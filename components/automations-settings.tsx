@@ -1,8 +1,10 @@
 "use client";
 
+import { Button, Checkbox, Input, Label, TextField } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { SelectField } from "@/components/ui/select-field";
 import {
   createAutomationAction,
   deleteAutomationAction,
@@ -66,8 +68,7 @@ const ACTION_TYPES = [
 type CondDraft = { field: string; op: string; value: string };
 type ActionDraft = { type: string; value: string };
 
-const inputClass =
-  "h-8 rounded-md border border-separator bg-transparent px-2 text-[13px]";
+const compactInput = "!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none";
 
 /** The rows of an action's value picker for the given action type. */
 function valueOptions(type: string, options: Options): [string, string][] {
@@ -230,14 +231,19 @@ export function AutomationsSettings({
           <ul className="divide-y divide-separator rounded-lg border border-separator">
             {automations.map((rule) => (
               <li key={rule.id} className="flex items-start gap-3 px-3 py-2.5">
-                <input
+                <Checkbox
                   aria-label={`Enable ${rule.name}`}
-                  checked={rule.enabled}
-                  className="mt-1 h-4 w-4 cursor-pointer accent-[var(--accent)]"
-                  disabled={pending}
-                  type="checkbox"
-                  onChange={(e) => toggle(rule.id, e.target.checked)}
-                />
+                  className="mt-1"
+                  isDisabled={pending}
+                  isSelected={rule.enabled}
+                  onChange={(checked) => toggle(rule.id, checked)}
+                >
+                  <Checkbox.Content>
+                    <Checkbox.Control>
+                      <Checkbox.Indicator />
+                    </Checkbox.Control>
+                  </Checkbox.Content>
+                </Checkbox>
                 <div className="min-w-0 flex-1">
                   <p
                     className={
@@ -254,14 +260,15 @@ export function AutomationsSettings({
                       : ""}
                   </p>
                 </div>
-                <button
+                <Button
                   className="text-xs text-danger"
-                  disabled={pending}
-                  type="button"
-                  onClick={() => remove(rule.id)}
+                  isDisabled={pending}
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => remove(rule.id)}
                 >
                   Delete
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
@@ -270,28 +277,27 @@ export function AutomationsSettings({
 
       <section className="space-y-3 rounded-lg border border-separator p-3">
         <h2 className="font-medium">New automation</h2>
-        <input
-          aria-label="Automation name"
-          className={`${inputClass} w-full`}
-          maxLength={100}
-          placeholder="Name, for example: Urgent bugs go to triage"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
+        <TextField className="w-full" value={name} onChange={setName}>
+          <Label className="sr-only">Automation name</Label>
+          <Input
+            className={compactInput}
+            maxLength={100}
+            placeholder="Name, for example: Urgent bugs go to triage"
+          />
+        </TextField>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-muted">When</span>
-          <select
+          <SelectField
+            hideLabel
             aria-label="Trigger"
-            className={inputClass}
+            className="w-56"
+            fullWidth={false}
+            label="Trigger"
+            options={TRIGGERS.map((t) => ({ id: t.id, label: t.label }))}
+            size="sm"
             value={trigger}
-            onChange={(e) => setTrigger(e.target.value)}
-          >
-            {TRIGGERS.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.label}
-              </option>
-            ))}
-          </select>
+            onChange={(key) => setTrigger(String(key ?? ""))}
+          />
         </div>
 
         <div className="space-y-2">
@@ -300,75 +306,81 @@ export function AutomationsSettings({
           </p>
           {conds.map((cond, index) => (
             <div key={index} className="flex flex-wrap items-center gap-2">
-              <select
+              <SelectField
+                hideLabel
                 aria-label="Condition field"
-                className={inputClass}
+                className="w-40"
+                fullWidth={false}
+                label="Condition field"
+                options={COND_FIELDS.map((f) => ({ id: f.id, label: f.label }))}
+                size="sm"
                 value={cond.field}
-                onChange={(e) =>
+                onChange={(key) =>
                   setConds((list) =>
                     list.map((c, i) =>
                       i === index
-                        ? { field: e.target.value, op: "is", value: "" }
+                        ? { field: String(key ?? ""), op: "is", value: "" }
                         : c,
                     ),
                   )
                 }
-              >
-                {COND_FIELDS.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
+              />
               {cond.field === "title" ? (
-                <input
+                <TextField
                   aria-label="Title text"
-                  className={inputClass}
+                  className="w-56"
                   value={cond.value}
-                  onChange={(e) =>
+                  onChange={(value) =>
+                    setConds((list) =>
+                      list.map((c, i) => (i === index ? { ...c, value } : c)),
+                    )
+                  }
+                >
+                  <Label className="sr-only">Title text</Label>
+                  <Input className={compactInput} />
+                </TextField>
+              ) : (
+                <SelectField
+                  hideLabel
+                  aria-label="Condition value"
+                  className="w-48"
+                  fullWidth={false}
+                  label="Condition value"
+                  options={[
+                    { id: "", label: "Choose…" },
+                    ...condValues(cond.field).map(([value, label]) => ({
+                      id: value,
+                      label,
+                    })),
+                  ]}
+                  size="sm"
+                  value={cond.value}
+                  onChange={(key) =>
                     setConds((list) =>
                       list.map((c, i) =>
-                        i === index ? { ...c, value: e.target.value } : c,
+                        i === index ? { ...c, value: String(key ?? "") } : c,
                       ),
                     )
                   }
                 />
-              ) : (
-                <select
-                  aria-label="Condition value"
-                  className={inputClass}
-                  value={cond.value}
-                  onChange={(e) =>
-                    setConds((list) =>
-                      list.map((c, i) =>
-                        i === index ? { ...c, value: e.target.value } : c,
-                      ),
-                    )
-                  }
-                >
-                  <option value="">Choose…</option>
-                  {condValues(cond.field).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
               )}
-              <button
+              <Button
                 className="text-xs text-muted hover:text-foreground"
-                type="button"
-                onClick={() =>
+                size="sm"
+                variant="ghost"
+                onPress={() =>
                   setConds((list) => list.filter((_, i) => i !== index))
                 }
               >
                 Remove
-              </button>
+              </Button>
             </div>
           ))}
-          <button
+          <Button
             className="text-[12px] text-accent hover:underline"
-            type="button"
-            onClick={() =>
+            size="sm"
+            variant="ghost"
+            onPress={() =>
               setConds((list) => [
                 ...list,
                 { field: "status", op: "is", value: "" },
@@ -376,106 +388,112 @@ export function AutomationsSettings({
             }
           >
             + Add condition
-          </button>
+          </Button>
         </div>
 
         <div className="space-y-2">
           <p className="text-muted">Then</p>
           {acts.map((act, index) => (
             <div key={index} className="flex flex-wrap items-center gap-2">
-              <select
+              <SelectField
+                hideLabel
                 aria-label="Action"
-                className={inputClass}
+                className="w-40"
+                fullWidth={false}
+                label="Action"
+                options={ACTION_TYPES.map(([id, label]) => ({ id, label }))}
+                size="sm"
                 value={act.type}
-                onChange={(e) =>
+                onChange={(key) =>
                   setActs((list) =>
                     list.map((a, i) =>
-                      i === index ? { type: e.target.value, value: "" } : a,
+                      i === index ? { type: String(key ?? ""), value: "" } : a,
                     ),
                   )
                 }
-              >
-                {ACTION_TYPES.map(([id, label]) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+              />
               {act.type === "add_comment" ? (
-                <input
+                <TextField
                   aria-label="Comment text"
-                  className={`${inputClass} min-w-60 flex-1`}
+                  className="min-w-60 flex-1"
                   maxLength={2000}
-                  placeholder="Comment text"
                   value={act.value}
-                  onChange={(e) =>
+                  onChange={(value) =>
+                    setActs((list) =>
+                      list.map((a, i) => (i === index ? { ...a, value } : a)),
+                    )
+                  }
+                >
+                  <Label className="sr-only">Comment text</Label>
+                  <Input className={compactInput} placeholder="Comment text" />
+                </TextField>
+              ) : (
+                <SelectField
+                  hideLabel
+                  aria-label="Action value"
+                  className="w-48"
+                  fullWidth={false}
+                  label="Action value"
+                  options={[
+                    ...(["set_assignee", "set_cycle", "set_project"].includes(
+                      act.type,
+                    )
+                      ? []
+                      : [{ id: "", label: "Choose…" }]),
+                    ...valueOptions(act.type, options).map(
+                      ([value, label]) => ({
+                        id: value,
+                        label,
+                      }),
+                    ),
+                  ]}
+                  size="sm"
+                  value={act.value}
+                  onChange={(key) =>
                     setActs((list) =>
                       list.map((a, i) =>
-                        i === index ? { ...a, value: e.target.value } : a,
+                        i === index ? { ...a, value: String(key ?? "") } : a,
                       ),
                     )
                   }
                 />
-              ) : (
-                <select
-                  aria-label="Action value"
-                  className={inputClass}
-                  value={act.value}
-                  onChange={(e) =>
-                    setActs((list) =>
-                      list.map((a, i) =>
-                        i === index ? { ...a, value: e.target.value } : a,
-                      ),
-                    )
-                  }
-                >
-                  {["set_assignee", "set_cycle", "set_project"].includes(
-                    act.type,
-                  ) ? null : (
-                    <option value="">Choose…</option>
-                  )}
-                  {valueOptions(act.type, options).map(([value, label]) => (
-                    <option key={value || "none"} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
               )}
               {acts.length > 1 ? (
-                <button
+                <Button
                   className="text-xs text-muted hover:text-foreground"
-                  type="button"
-                  onClick={() =>
+                  size="sm"
+                  variant="ghost"
+                  onPress={() =>
                     setActs((list) => list.filter((_, i) => i !== index))
                   }
                 >
                   Remove
-                </button>
+                </Button>
               ) : null}
             </div>
           ))}
           {acts.length < 5 ? (
-            <button
+            <Button
               className="text-[12px] text-accent hover:underline"
-              type="button"
-              onClick={() =>
+              size="sm"
+              variant="ghost"
+              onPress={() =>
                 setActs((list) => [...list, { type: "set_status", value: "" }])
               }
             >
               + Add action
-            </button>
+            </Button>
           ) : null}
         </div>
 
         {error ? <p className="text-danger">{error}</p> : null}
-        <button
-          className="h-8 rounded-md bg-accent px-3 text-[13px] font-medium text-accent-foreground disabled:opacity-50"
-          disabled={pending || !name.trim()}
-          type="button"
-          onClick={save}
+        <Button
+          className="text-[13px]"
+          isDisabled={pending || !name.trim()}
+          onPress={save}
         >
           {pending ? "Saving…" : "Create automation"}
-        </button>
+        </Button>
       </section>
     </div>
   );

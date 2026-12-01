@@ -1,6 +1,7 @@
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { Input, Label, TextField } from "@/components/ui/form-controls";
 import {
   CreateInitiativeForm,
   EditInitiativeForm,
@@ -13,6 +14,8 @@ import { keyResultProgress } from "@/lib/key-results";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as projectsService from "@/lib/services/projects";
 import { listDocuments } from "@/lib/services/surface";
+
+const keyResultInput = "!h-7 !min-h-7 !px-1.5 !py-0 !text-[12px] leading-none";
 
 const HEALTH_CONFIG = {
   ON_TRACK: {
@@ -153,13 +156,43 @@ export default async function InitiativesPage({
                     </div>
                     {!isGuest ? (
                       <form
-                        action={createKeyResultAction.bind(null, teamSlug, initiative.id)}
+                        action={createKeyResultAction.bind(
+                          null,
+                          teamSlug,
+                          initiative.id,
+                        )}
                         className="flex flex-wrap gap-2 text-xs"
                       >
-                        <input className="h-7 rounded border border-separator px-1" name="name" placeholder="Key result" required />
-                        <input className="h-7 w-16 rounded border border-separator px-1" name="target" placeholder="Target" type="number" />
-                        <input className="h-7 w-16 rounded border border-separator px-1" name="current" placeholder="Now" type="number" />
-                        <input className="h-7 w-16 rounded border border-separator px-1" name="unit" placeholder="Unit" />
+                        <TextField isRequired className="w-40" name="name">
+                          <Label className="sr-only">Key result</Label>
+                          <Input
+                            className={keyResultInput}
+                            placeholder="Key result"
+                          />
+                        </TextField>
+                        <TextField className="w-16" name="target">
+                          <Label className="sr-only">Target</Label>
+                          <Input
+                            className={keyResultInput}
+                            placeholder="Target"
+                            type="number"
+                          />
+                        </TextField>
+                        <TextField className="w-16" name="current">
+                          <Label className="sr-only">Now</Label>
+                          <Input
+                            className={keyResultInput}
+                            placeholder="Now"
+                            type="number"
+                          />
+                        </TextField>
+                        <TextField className="w-16" name="unit">
+                          <Label className="sr-only">Unit</Label>
+                          <Input
+                            className={keyResultInput}
+                            placeholder="Unit"
+                          />
+                        </TextField>
                         <Button type="submit">Add</Button>
                       </form>
                     ) : null}

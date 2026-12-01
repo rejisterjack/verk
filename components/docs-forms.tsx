@@ -3,15 +3,13 @@
 import { Form, Input, Label, TextArea, TextField } from "@heroui/react";
 
 import { SubmitButton as Button } from "@/components/submit-button";
+import { SelectField } from "@/components/ui/select-field";
 import {
   createDocumentAction,
   updateDocumentAction,
 } from "@/lib/actions/documents";
 
 type LinkOption = { id: string; name: string };
-
-const selectClass =
-  "mt-1 block h-8 w-full rounded-md border border-separator bg-background px-2 text-[13px] text-foreground";
 
 function LinkFields({
   projects,
@@ -29,38 +27,38 @@ function LinkFields({
   return (
     <div className="flex flex-wrap gap-3">
       {projects ? (
-        <label className="min-w-40 text-[12px] text-muted">
-          Project
-          <select
-            className={selectClass}
-            defaultValue={projectId ?? ""}
-            name="projectId"
-          >
-            <option value="">None</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField
+          className="min-w-40"
+          defaultValue={projectId ?? ""}
+          fullWidth={false}
+          label="Project"
+          name="projectId"
+          options={[
+            { id: "", label: "None" },
+            ...projects.map((project) => ({
+              id: project.id,
+              label: project.name,
+            })),
+          ]}
+          size="sm"
+        />
       ) : null}
       {initiatives ? (
-        <label className="min-w-40 text-[12px] text-muted">
-          Initiative
-          <select
-            className={selectClass}
-            defaultValue={initiativeId ?? ""}
-            name="initiativeId"
-          >
-            <option value="">None</option>
-            {initiatives.map((initiative) => (
-              <option key={initiative.id} value={initiative.id}>
-                {initiative.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField
+          className="min-w-40"
+          defaultValue={initiativeId ?? ""}
+          fullWidth={false}
+          label="Initiative"
+          name="initiativeId"
+          options={[
+            { id: "", label: "None" },
+            ...initiatives.map((initiative) => ({
+              id: initiative.id,
+              label: initiative.name,
+            })),
+          ]}
+          size="sm"
+        />
       ) : null}
     </div>
   );

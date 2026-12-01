@@ -4,6 +4,7 @@ import { Button, Form, Input, Label, TextField } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { SelectField } from "@/components/ui/select-field";
 import { createApiKeyAction, revokeApiKeyAction } from "@/lib/actions/api-keys";
 
 type KeyRow = {
@@ -57,6 +58,7 @@ export function ApiKeysSettings({
         onSubmit={async (e) => {
           e.preventDefault();
           const form = e.currentTarget;
+
           setError(null);
           setPlaintext(null);
           const formData = new FormData(form);
@@ -76,22 +78,18 @@ export function ApiKeysSettings({
           <Label>Name</Label>
           <Input placeholder="Cursor agent" />
         </TextField>
-        <label className="text-sm text-muted">
-          Role
-          <select
-            className="mt-1 block h-10 rounded-lg border border-separator bg-background px-2 text-sm text-foreground"
-            defaultValue="MEMBER"
-            name="role"
-            title="A key never has more power than its creator"
-          >
-            {grantableRoles.map((role) => (
-              <option key={role} value={role}>
-                {role.charAt(0) + role.slice(1).toLowerCase()} ·{" "}
-                {ROLE_HINT[role]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField
+          className="w-72"
+          defaultValue="MEMBER"
+          fullWidth={false}
+          label="Role"
+          name="role"
+          options={grantableRoles.map((role) => ({
+            id: role,
+            label: `${role.charAt(0) + role.slice(1).toLowerCase()} · ${ROLE_HINT[role]}`,
+          }))}
+          size="sm"
+        />
         <Button type="submit">Create key</Button>
         {error ? <p className="w-full text-sm text-danger">{error}</p> : null}
         {plaintext ? (

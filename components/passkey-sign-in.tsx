@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@heroui/react";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { useState } from "react";
 
@@ -41,14 +42,14 @@ export function PasskeySignIn({ callbackUrl }: { callbackUrl: string }) {
 
   return (
     <div className="mt-3">
-      <button
-        className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-separator bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-default/40 disabled:opacity-50"
-        disabled={pending}
-        type="button"
-        onClick={() => void signIn()}
+      <Button
+        className="h-11 w-full"
+        isDisabled={pending}
+        variant="outline"
+        onPress={() => void signIn()}
       >
         {pending ? "Waiting for your device…" : "Sign in with a passkey"}
-      </button>
+      </Button>
       {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
     </div>
   );

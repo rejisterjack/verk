@@ -1,8 +1,10 @@
 "use client";
 
+import { Input, Label, TextArea, TextField } from "@heroui/react";
 import { useMemo, useState } from "react";
 
 import { SubmitButton as Button } from "@/components/submit-button";
+import { SelectField } from "@/components/ui/select-field";
 
 type Template = {
   id: string;
@@ -12,9 +14,6 @@ type Template = {
   labelId: string | null;
   labelName?: string | null;
 };
-
-const fieldClass =
-  "mt-1 block h-8 w-full rounded-md border border-separator bg-background px-2 text-[13px] text-foreground";
 
 export function IntakeForm({
   action,
@@ -41,67 +40,63 @@ export function IntakeForm({
 
   return (
     <form action={action} className="max-w-lg space-y-3 px-4 py-4">
-      <label className="block text-[12px] text-muted">
-        Template
-        <select
-          className={fieldClass}
-          name="templateId"
-          value={templateId}
-          onChange={(event) => choose(event.target.value)}
-        >
-          <option value="">None</option>
-          {templates.map((template) => (
-            <option key={template.id} value={template.id}>
-              {template.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SelectField
+        fullWidth={false}
+        label="Template"
+        name="templateId"
+        options={[
+          { id: "", label: "None" },
+          ...templates.map((template) => ({
+            id: template.id,
+            label: template.name,
+          })),
+        ]}
+        size="sm"
+        value={templateId}
+        onChange={(key) => choose(String(key ?? ""))}
+      />
       {selected?.labelName ? (
         <p className="text-[12px] text-muted">Label: {selected.labelName}</p>
       ) : null}
-      <label className="block text-[12px] text-muted">
-        Priority
-        <select
-          className={fieldClass}
-          name="priority"
-          value={priority}
-          onChange={(event) => setPriority(event.target.value)}
-        >
-          {["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"].map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="block text-[12px] text-muted">
-        Estimate
-        <select
-          className={fieldClass}
-          name="estimate"
-          value={estimate}
-          onChange={(event) => setEstimate(event.target.value)}
-        >
-          {["NONE", "XS", "S", "M", "L", "XL", "XXL"].map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="block text-[12px] text-muted">
-        Detail
-        <textarea
-          className="mt-1 block w-full rounded-md border border-separator bg-background px-2 py-1 text-[13px] text-foreground"
-          name="detail"
+      <SelectField
+        fullWidth={false}
+        label="Priority"
+        name="priority"
+        options={["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"].map((item) => ({
+          id: item,
+          label: item,
+        }))}
+        size="sm"
+        value={priority}
+        onChange={(key) => setPriority(String(key ?? "NONE"))}
+      />
+      <SelectField
+        fullWidth={false}
+        label="Estimate"
+        name="estimate"
+        options={["NONE", "XS", "S", "M", "L", "XL", "XXL"].map((item) => ({
+          id: item,
+          label: item,
+        }))}
+        size="sm"
+        value={estimate}
+        onChange={(key) => setEstimate(String(key ?? "NONE"))}
+      />
+      <TextField className="max-w-lg" name="detail">
+        <Label className="text-[12px] text-muted">Detail</Label>
+        <TextArea
+          className="!text-[13px]"
+          placeholder="What should the issue say?"
           rows={4}
         />
-      </label>
-      <label className="block text-[12px] text-muted">
-        Customer
-        <input className={fieldClass} name="customer" placeholder="Optional" />
-      </label>
+      </TextField>
+      <TextField className="max-w-lg" name="customer">
+        <Label className="text-[12px] text-muted">Customer</Label>
+        <Input
+          className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
+          placeholder="Optional"
+        />
+      </TextField>
       <Button size="sm" type="submit">
         Create issue
       </Button>

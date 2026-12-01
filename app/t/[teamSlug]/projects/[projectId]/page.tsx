@@ -16,6 +16,7 @@ import {
 } from "@/components/project-detail-forms";
 import { StatusChip } from "@/components/status-chip";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { SelectField } from "@/components/ui/select-field";
 import { deleteDocumentAction } from "@/lib/actions/documents";
 import { linkProjectTeamAction } from "@/lib/actions/planning";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -428,23 +429,19 @@ export default async function ProjectDetailPage({
               action={linkProjectTeamAction.bind(null, teamSlug, projectId)}
               className="mt-4 space-y-2 text-sm"
             >
-              <label
-                className="block text-[11px] uppercase text-muted"
-                htmlFor="contributing-team"
-              >
-                Contributing team
-              </label>
-              <select
-                className="h-8 w-full rounded border border-separator bg-surface px-2"
-                id="contributing-team"
+              <SelectField
+                fullWidth
+                hideLabel
+                className="w-full"
+                label="Contributing team"
                 name="teamId"
-              >
-                {siblings.map((team) => (
-                  <option key={team.id} value={team.id}>
-                    {team.name}
-                  </option>
-                ))}
-              </select>
+                options={siblings.map((team) => ({
+                  id: team.id,
+                  label: team.name,
+                }))}
+                placeholder="Contributing team"
+                size="sm"
+              />
               <Button type="submit">Link team</Button>
             </form>
           ) : null}

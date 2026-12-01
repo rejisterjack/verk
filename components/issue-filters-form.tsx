@@ -1,6 +1,6 @@
 "use client";
 
-import { Form, Input, Label, TextField } from "@heroui/react";
+import { Checkbox, Form, Input, Label, TextField } from "@heroui/react";
 
 import { ISSUE_FILTER_PRIORITY_OPTIONS } from "@/components/form-options";
 import { SelectField } from "@/components/ui/select-field";
@@ -162,10 +162,14 @@ export function SaveViewForm({
           placeholder="Save view…"
         />
       </TextField>
-      <label className="flex items-center gap-1 text-[11px] text-muted">
-        <input defaultChecked name="shared" type="checkbox" />
-        Shared
-      </label>
+      <Checkbox defaultSelected name="shared" value="on">
+        <Checkbox.Content>
+          <Checkbox.Control>
+            <Checkbox.Indicator />
+          </Checkbox.Control>
+          <Label className="text-[11px] text-muted">Shared</Label>
+        </Checkbox.Content>
+      </Checkbox>
       <Button
         className="h-7 px-2 text-[12px]"
         size="sm"

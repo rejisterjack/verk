@@ -1,8 +1,10 @@
 "use client";
 
+import { Button } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { SelectField } from "@/components/ui/select-field";
 import { importCsvAction, previewCsvAction } from "@/lib/actions/import";
 import { FIELDS, type ImportRow, type Mapping } from "@/lib/import/generic-csv";
 
@@ -15,9 +17,6 @@ type Preview = {
   problems: { line: number; message: string }[];
   truncated: boolean;
 };
-
-const selectClass =
-  "h-8 rounded-md border border-separator bg-transparent px-2 text-[13px]";
 
 /**
  * Upload a CSV, check the column mapping against a preview of the first rows, then import.
@@ -121,25 +120,21 @@ export function CsvImport({ teamSlug }: { teamSlug: string }) {
           </p>
           <div className="grid gap-2 sm:grid-cols-2">
             {FIELDS.map((field) => (
-              <label
+              <SelectField
                 key={field.id}
-                className="flex flex-col gap-1 text-[12px] text-muted"
-              >
-                {field.label}
-                {"required" in field ? " *" : ""}
-                <select
-                  className={selectClass}
-                  value={mapping[field.id] ?? ""}
-                  onChange={(e) => setField(field.id, e.target.value)}
-                >
-                  <option value="">Not imported</option>
-                  {preview.headers.map((header, index) => (
-                    <option key={index} value={index}>
-                      {header || `Column ${index + 1}`}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                fullWidth
+                label={`${field.label}${"required" in field ? " *" : ""}`}
+                options={[
+                  { id: "", label: "Not imported" },
+                  ...preview.headers.map((header, index) => ({
+                    id: String(index),
+                    label: header || `Column ${index + 1}`,
+                  })),
+                ]}
+                size="sm"
+                value={String(mapping[field.id] ?? "")}
+                onChange={(key) => setField(field.id, String(key ?? ""))}
+              />
             ))}
           </div>
 
@@ -176,16 +171,14 @@ export function CsvImport({ teamSlug }: { teamSlug: string }) {
             </ul>
           ) : null}
 
-          <button
-            className="h-9 rounded-md bg-accent px-4 text-sm font-medium text-accent-foreground disabled:opacity-50"
-            disabled={
+          <Button
+            isDisabled={
               pending || mapping.title === undefined || preview.count === 0
             }
-            type="button"
-            onClick={run}
+            onPress={run}
           >
             {pending ? "Working…" : `Import ${preview.count} issues`}
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>

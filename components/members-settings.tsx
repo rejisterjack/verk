@@ -55,6 +55,7 @@ export function MembersSettings({
           onSubmit={async (e) => {
             e.preventDefault();
             const form = e.currentTarget;
+
             setMessage(null);
             setInviteUrl(null);
             const formData = new FormData(form);
@@ -254,22 +255,19 @@ export function MembersSettings({
           Type {teamSlug} to leave. Your keys for this team stop working. Other
           members stay.
         </p>
-        <label className="block text-sm">
-          <span className="text-muted">Team slug</span>
-          <input
-            required
-            className="mt-1 h-10 w-full max-w-sm rounded-md border border-separator bg-background px-3 text-sm"
-            name="confirm"
+        <TextField isRequired className="w-full max-w-sm" name="confirm">
+          <Label className="text-muted">Team slug</Label>
+          <Input
+            className="!h-10 !min-h-10 !px-3 !py-0 !text-sm leading-none"
             placeholder={teamSlug}
           />
-        </label>
-        {leaveError ? <p className="text-danger text-sm">{leaveError}</p> : null}
-        <button
-          className="h-10 rounded-md border border-separator px-4 text-sm"
-          type="submit"
-        >
+        </TextField>
+        {leaveError ? (
+          <p className="text-danger text-sm">{leaveError}</p>
+        ) : null}
+        <Button size="sm" type="submit" variant="outline">
           Leave team
-        </button>
+        </Button>
       </form>
     </div>
   );

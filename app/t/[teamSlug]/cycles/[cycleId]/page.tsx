@@ -1,6 +1,7 @@
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
 
+import { Input, Label, TextField } from "@/components/ui/form-controls";
 import { BurndownChart, ScopeSummary } from "@/components/cycle-charts";
 import { UpdateCycleForm } from "@/components/cycle-forms";
 import { FavoriteButton } from "@/components/favorite-button";
@@ -162,22 +163,30 @@ export default async function CycleDetailPage({
               >
                 <input name="userId" type="hidden" value={row.userId} />
                 <span className="w-28 truncate">{row.name}</span>
-                <input
-                  aria-label={`${row.name} points`}
-                  className="h-7 w-16 rounded border border-separator bg-surface px-1"
-                  defaultValue={row.points}
-                  min={0}
+                <TextField
+                  className="w-16"
+                  defaultValue={String(row.points ?? "")}
                   name="points"
-                  type="number"
-                />
-                <input
-                  aria-label={`${row.name} days off`}
-                  className="h-7 w-16 rounded border border-separator bg-surface px-1"
-                  defaultValue={row.daysOff}
-                  min={0}
+                >
+                  <Label className="sr-only">{`${row.name} points`}</Label>
+                  <Input
+                    className="!h-7 !min-h-7 !px-1.5 !py-0 !text-[12px] leading-none"
+                    min={0}
+                    type="number"
+                  />
+                </TextField>
+                <TextField
+                  className="w-16"
+                  defaultValue={String(row.daysOff ?? "")}
                   name="daysOff"
-                  type="number"
-                />
+                >
+                  <Label className="sr-only">{`${row.name} days off`}</Label>
+                  <Input
+                    className="!h-7 !min-h-7 !px-1.5 !py-0 !text-[12px] leading-none"
+                    min={0}
+                    type="number"
+                  />
+                </TextField>
                 <Button type="submit">Save</Button>
               </form>
             ))}

@@ -1,11 +1,11 @@
 "use client";
 
+import { Button, Input, Label, TextField } from "@heroui/react";
 import { useState } from "react";
 
 import { changePasswordAction } from "@/lib/actions/password";
 
-const fieldClass =
-  "h-10 w-full rounded-md border border-separator bg-background px-3 text-sm";
+const fieldInput = "!h-10 !min-h-10 !px-3 !py-0 !text-sm leading-none";
 
 export function ChangePasswordForm({ hasPassword }: { hasPassword: boolean }) {
   const [error, setError] = useState<string | null>(null);
@@ -44,40 +44,23 @@ export function ChangePasswordForm({ hasPassword }: { hasPassword: boolean }) {
         setPending(false);
       }}
     >
-      <label className="block text-sm">
-        <span className="text-muted">Current password</span>
-        <input
-          required
-          autoComplete="current-password"
-          className={`${fieldClass} mt-1`}
-          name="current"
-          type="password"
-        />
-      </label>
-      <label className="block text-sm">
-        <span className="text-muted">New password</span>
-        <input
-          required
-          autoComplete="new-password"
-          className={`${fieldClass} mt-1`}
-          minLength={8}
-          name="next"
-          type="password"
-        />
-      </label>
+      <TextField isRequired autoComplete="current-password" name="current">
+        <Label className="text-muted">Current password</Label>
+        <Input className={fieldInput} type="password" />
+      </TextField>
+      <TextField isRequired autoComplete="new-password" name="next">
+        <Label className="text-muted">New password</Label>
+        <Input className={fieldInput} minLength={8} type="password" />
+      </TextField>
       {error ? <p className="text-danger text-sm">{error}</p> : null}
       {done ? (
         <p className="text-sm">
           Password updated. Sign in again with the new password.
         </p>
       ) : null}
-      <button
-        className="h-10 rounded-md bg-accent px-4 text-sm font-medium text-accent-foreground disabled:opacity-60"
-        disabled={pending}
-        type="submit"
-      >
+      <Button isDisabled={pending} type="submit">
         {pending ? "Saving…" : "Update password"}
-      </button>
+      </Button>
     </form>
   );
 }

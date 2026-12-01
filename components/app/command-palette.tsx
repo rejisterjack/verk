@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Input } from "@heroui/react";
 import { Command } from "cmdk";
 import { useTheme } from "next-themes";
 import { useRouter } from "next/navigation";
@@ -171,7 +172,13 @@ export function CommandPalette({
         return;
       }
     } else {
-      for (const key of ["status", "priority", "cycleId", "search", "assignee"]) {
+      for (const key of [
+        "status",
+        "priority",
+        "cycleId",
+        "search",
+        "assignee",
+      ]) {
         const v = params.get(key);
 
         if (v) filterJson[key === "assignee" ? "assigneeId" : key] = v;
@@ -198,11 +205,11 @@ export function CommandPalette({
 
   return (
     <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/40 pt-[15vh] px-4">
-      <button
+      <Button
         aria-label="Close command menu"
-        className="absolute inset-0 cursor-default"
-        type="button"
-        onClick={() => onOpenChange(false)}
+        className="absolute inset-0 h-auto w-full cursor-default rounded-none bg-transparent hover:bg-transparent"
+        variant="ghost"
+        onPress={() => onOpenChange(false)}
       />
       <Command
         className="relative z-10 w-full max-w-lg overflow-hidden rounded-xl border border-separator bg-background shadow-2xl"
@@ -221,30 +228,28 @@ export function CommandPalette({
                 void submitSaveView();
               }}
             >
-              <input
+              <Input
                 // eslint-disable-next-line jsx-a11y/no-autofocus -- intentional when save-view mode opens
                 autoFocus
-                className="min-w-0 flex-1 rounded-md border border-separator bg-transparent px-3 py-1.5 text-sm outline-none focus:border-accent"
+                className="min-w-0 flex-1 !px-3 !py-1.5 !text-sm"
                 placeholder="View name…"
                 value={viewName}
                 onChange={(e) => setViewName(e.target.value)}
               />
-              <button
-                className="rounded-md bg-accent px-3 py-1.5 text-[13px] font-medium text-accent-foreground"
-                type="submit"
-              >
+              <Button className="px-3 py-1.5 text-[13px]" type="submit">
                 Save
-              </button>
-              <button
-                className="rounded-md px-2 py-1.5 text-[13px] text-muted hover:text-foreground"
-                type="button"
-                onClick={() => {
+              </Button>
+              <Button
+                className="px-2 py-1.5 text-[13px] text-muted hover:text-foreground"
+                size="sm"
+                variant="ghost"
+                onPress={() => {
                   setSavingView(false);
                   setViewName("");
                 }}
               >
                 Cancel
-              </button>
+              </Button>
             </form>
           </div>
         ) : (
@@ -359,16 +364,15 @@ export function CommandPalette({
                           </span>{" "}
                           {issue.title}
                         </span>
-                        <button
-                          className="ml-2 shrink-0 text-[11px] text-accent"
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            go(`${base}/issues/${issue.number}`);
-                          }}
+                        <Button
+                          className="ml-2 h-4 shrink-0 px-0 text-[11px] text-accent"
+                          size="sm"
+                          variant="ghost"
+                          onClick={(e) => e.stopPropagation()}
+                          onPress={() => go(`${base}/issues/${issue.number}`)}
                         >
                           Open
-                        </button>
+                        </Button>
                       </Command.Item>
                     ))}
                   </Command.Group>

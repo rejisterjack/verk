@@ -20,6 +20,7 @@ export function ClarityIdentify({ userId }: { userId: string }) {
     if (typeof host.clarity !== "function") {
       host.clarity = function clarityQueue() {
         const fn = host.clarity!;
+
         (fn.q = fn.q || []).push(arguments);
       };
     }

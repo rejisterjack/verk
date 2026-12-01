@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 
+import { Button } from "@/components/ui/form-controls";
 import { auth } from "@/lib/auth";
 import { decideAuthorizationAction } from "@/lib/actions/oauth";
 import { SCOPES, parseScope } from "@/lib/oauth";
@@ -85,22 +86,18 @@ export default async function AuthorizePage({
         <input name="code_challenge_method" type="hidden" value={method} />
         <input name="scope" type="hidden" value={scope!} />
         <input name="state" type="hidden" value={state} />
-        <button
-          className="h-9 flex-1 rounded-md bg-accent px-3 font-medium text-accent-foreground"
-          name="decision"
-          type="submit"
-          value="allow"
-        >
+        <Button className="flex-1" name="decision" type="submit" value="allow">
           Allow
-        </button>
-        <button
-          className="h-9 flex-1 rounded-md border border-separator px-3"
+        </Button>
+        <Button
+          className="flex-1"
           name="decision"
           type="submit"
           value="deny"
+          variant="outline"
         >
           Deny
-        </button>
+        </Button>
       </form>
     </div>
   );

@@ -488,9 +488,6 @@ export default async function IssuesPage({
             labelIds: groupLabelIds,
           }}
           groupBy={listGroup}
-          keepServerList={
-            activeFilter != null || Boolean(query.workflowStatusId)
-          }
           initialCursor={listResult.nextCursor}
           initialIssues={listResult.issues.map((issue) => ({
             createdAt: issue.createdAt.toISOString(),
@@ -506,6 +503,9 @@ export default async function IssuesPage({
             cycle: issue.cycle,
             labelIds: issue.labels.map((row) => row.labelId),
           }))}
+          keepServerList={
+            activeFilter != null || Boolean(query.workflowStatusId)
+          }
           members={memberOpts}
           projectNames={Object.fromEntries(
             projectOpts.map((project) => [project.id, project.name]),

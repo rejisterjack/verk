@@ -1,6 +1,7 @@
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
 
+import { Input, Label, TextField } from "@/components/ui/form-controls";
 import {
   CreateDocumentForm,
   UpdateDocumentForm,
@@ -99,17 +100,16 @@ export default async function TeamDocsPage({
                 ))}
               </ul>
               {teamCtx.membership.role !== "GUEST" ? (
-                <form action={addDocumentCommentAction} className="mt-2 flex items-end gap-2">
+                <form
+                  action={addDocumentCommentAction}
+                  className="mt-2 flex items-end gap-2"
+                >
                   <input name="teamSlug" type="hidden" value={teamSlug} />
                   <input name="documentId" type="hidden" value={doc.id} />
-                  <label className="min-w-0 flex-1 text-[12px] text-muted">
-                    Comment
-                    <input
-                      required
-                      className="mt-1 block h-8 w-full rounded-md border border-separator bg-background px-2 text-[13px] text-foreground"
-                      name="body"
-                    />
-                  </label>
+                  <TextField isRequired className="min-w-0 flex-1" name="body">
+                    <Label className="text-[12px] text-muted">Comment</Label>
+                    <Input className="!h-8 !min-h-8 !px-2 !py-0 !text-[13px] leading-none" />
+                  </TextField>
                   <Button size="sm" type="submit" variant="tertiary">
                     Comment
                   </Button>

@@ -2,9 +2,10 @@
 
 import type { IssueStatus, Priority } from "@/lib/generated/prisma/client";
 
+import { Button, Checkbox } from "@heroui/react";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { IssuePeek } from "@/components/app/issue-peek";
 import {
@@ -12,6 +13,7 @@ import {
   type QuickPickerOption,
 } from "@/components/app/quick-picker";
 import { PriorityChip, StatusChip } from "@/components/status-chip";
+import { SelectField } from "@/components/ui/select-field";
 import { bulkIssuesAction } from "@/lib/actions/issues";
 import { useT } from "@/components/locale-provider";
 import { type GroupBy, orderForDisplay, type SortBy } from "@/lib/list-display";
@@ -84,9 +86,6 @@ const BULK_PRIORITIES = [
   ["LOW", "Low"],
   ["NONE", "No priority"],
 ] as const;
-
-const bulkSelectClass =
-  "h-7 rounded-md border border-separator bg-surface px-2 text-[12px] text-foreground";
 
 export function IssuesListClient({
   teamId,
@@ -169,6 +168,9 @@ export function IssuesListClient({
   const [peekOpen, setPeekOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [lastClicked, setLastClicked] = useState<number | null>(null);
+  // Remembers whether the click or key press that toggled a row checkbox was a shift press,
+  // so the checkbox can still do range selection like the native input did.
+  const shiftRef = useRef(false);
   const [bulkPending, setBulkPending] = useState(false);
   const [bulkMessage, setBulkMessage] = useState<string | null>(null);
   const [picker, setPicker] = useState<
@@ -337,7 +339,15 @@ export function IssuesListClient({
       cancelled = true;
       unsub();
     };
-  }, [teamId, teamSlug, teamName, initialIssues, filters, archived, keepServerList]);
+  }, [
+    teamId,
+    teamSlug,
+    teamName,
+    initialIssues,
+    filters,
+    archived,
+    keepServerList,
+  ]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -477,104 +487,109 @@ export function IssuesListClient({
           <span className="font-medium text-foreground">
             {selected.size} selected
           </span>
-          <button
-            className="text-muted hover:text-foreground"
-            type="button"
-            onClick={() =>
+          <Button
+            className="h-7 px-2 text-[12px] text-muted hover:text-foreground"
+            size="sm"
+            variant="ghost"
+            onPress={() => {
               setSelected(
                 allSelected ? new Set() : new Set(issues.map((row) => row.id)),
-              )
-            }
+              );
+            }}
           >
             {allSelected ? "Clear" : "Select all"}
-          </button>
+          </Button>
           {!archived ? (
             <>
-              <select
+              <SelectField
+                hideLabel
                 aria-label="Set status"
-                className={bulkSelectClass}
-                disabled={bulkPending}
-                value=""
-                onChange={(e) => {
-                  if (e.target.value)
-                    void runBulk("update", { status: e.target.value });
+                className="w-28"
+                fullWidth={false}
+                isDisabled={bulkPending}
+                label="Status"
+                options={BULK_STATUSES.map(([id, label]) => ({ id, label }))}
+                placeholder="Status…"
+                size="sm"
+                value={null}
+                onChange={(key) => {
+                  if (key != null)
+                    void runBulk("update", { status: String(key) });
                 }}
-              >
-                <option value="">Status…</option>
-                {BULK_STATUSES.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <select
+              />
+              <SelectField
+                hideLabel
                 aria-label="Set priority"
-                className={bulkSelectClass}
-                disabled={bulkPending}
-                value=""
-                onChange={(e) => {
-                  if (e.target.value)
-                    void runBulk("update", { priority: e.target.value });
+                className="w-28"
+                fullWidth={false}
+                isDisabled={bulkPending}
+                label="Priority"
+                options={BULK_PRIORITIES.map(([id, label]) => ({ id, label }))}
+                placeholder="Priority…"
+                size="sm"
+                value={null}
+                onChange={(key) => {
+                  if (key != null)
+                    void runBulk("update", { priority: String(key) });
                 }}
-              >
-                <option value="">Priority…</option>
-                {BULK_PRIORITIES.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+              />
               {members.length ? (
-                <select
+                <SelectField
+                  hideLabel
                   aria-label="Set assignee"
-                  className={bulkSelectClass}
-                  disabled={bulkPending}
-                  value=""
-                  onChange={(e) => {
-                    if (!e.target.value) return;
+                  className="w-32"
+                  fullWidth={false}
+                  isDisabled={bulkPending}
+                  label="Assignee"
+                  options={[
+                    { id: "__none", label: "Unassigned" },
+                    ...members.map((member) => ({
+                      id: member.id,
+                      label: member.name ?? member.email,
+                    })),
+                  ]}
+                  placeholder="Assignee…"
+                  size="sm"
+                  value={null}
+                  onChange={(key) => {
+                    if (key == null || key === "") return;
                     void runBulk("update", {
-                      assigneeId:
-                        e.target.value === "__none" ? null : e.target.value,
+                      assigneeId: key === "__none" ? null : String(key),
                     });
                   }}
-                >
-                  <option value="">Assignee…</option>
-                  <option value="__none">Unassigned</option>
-                  {members.map((member) => (
-                    <option key={member.id} value={member.id}>
-                      {member.name ?? member.email}
-                    </option>
-                  ))}
-                </select>
+                />
               ) : null}
-              <button
-                className="rounded-md border border-separator px-2 py-1 text-foreground hover:bg-default"
-                disabled={bulkPending}
-                type="button"
-                onClick={() => void runBulk("archive")}
+              <Button
+                className="h-7 px-2 text-[12px]"
+                isDisabled={bulkPending}
+                size="sm"
+                variant="outline"
+                onPress={() => void runBulk("archive")}
               >
                 Archive
-              </button>
+              </Button>
             </>
           ) : (
-            <button
-              className="rounded-md border border-separator px-2 py-1 text-foreground hover:bg-default"
-              disabled={bulkPending}
-              type="button"
-              onClick={() => void runBulk("restore")}
+            <Button
+              className="h-7 px-2 text-[12px]"
+              isDisabled={bulkPending}
+              size="sm"
+              variant="outline"
+              onPress={() => void runBulk("restore")}
             >
               Restore
-            </button>
+            </Button>
           )}
           {canBulkDelete ? (
-            <button
-              className="rounded-md border border-danger/40 px-2 py-1 text-danger hover:bg-danger/10"
-              disabled={bulkPending}
-              type="button"
-              onClick={() => void runBulk("delete")}
+            <Button
+              className="h-7 px-2 text-[12px]"
+              isDisabled={bulkPending}
+              size="sm"
+              variant="danger-soft"
+              onPress={() => void runBulk("delete")}
             >
               Delete
-            </button>
+            </Button>
           ) : null}
           {bulkPending ? <span className="text-muted">Working…</span> : null}
         </div>
@@ -625,8 +640,14 @@ export function IssuesListClient({
                 }`}
                 role="row"
                 tabIndex={focusedRow ? 0 : -1}
-                onClick={() => setFocusIndex(index)}
+                onClick={(e) => {
+                  // Clicks on the row checkbox toggle selection, not keyboard focus.
+                  if ((e.target as HTMLElement).closest("[data-row-checkbox]"))
+                    return;
+                  setFocusIndex(index);
+                }}
                 onKeyDown={(e) => {
+                  if (isTypingTarget(e.target)) return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     setFocusIndex(index);
@@ -634,21 +655,32 @@ export function IssuesListClient({
                 }}
               >
                 {!readOnly ? (
-                  <input
-                    aria-label={`Select ${issueKey(teamSlug, issue.number)}`}
-                    checked={selected.has(issue.id)}
-                    className={`h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--accent)] ${
+                  <span
+                    className={`shrink-0 ${
                       selected.size > 0
                         ? ""
-                        : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+                        : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
                     }`}
-                    type="checkbox"
-                    onChange={() => undefined}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleSelect(index, e.shiftKey);
+                    data-row-checkbox=""
+                    onKeyDownCapture={(e) => {
+                      if (e.key === " ") shiftRef.current = e.shiftKey;
                     }}
-                  />
+                    onPointerDownCapture={(e) => {
+                      shiftRef.current = e.shiftKey;
+                    }}
+                  >
+                    <Checkbox
+                      aria-label={`Select ${issueKey(teamSlug, issue.number)}`}
+                      isSelected={selected.has(issue.id)}
+                      onChange={() => toggleSelect(index, shiftRef.current)}
+                    >
+                      <Checkbox.Content>
+                        <Checkbox.Control>
+                          <Checkbox.Indicator />
+                        </Checkbox.Control>
+                      </Checkbox.Content>
+                    </Checkbox>
+                  </span>
                 ) : null}
                 <div className="hidden w-[6.5rem] shrink-0 sm:block">
                   <PriorityChip quiet priority={issue.priority} />
@@ -688,11 +720,12 @@ export function IssuesListClient({
         })}
       </div>
       {cursor ? (
-        <button
-          className="m-3 rounded-md border border-separator px-3 py-1.5 text-[13px] text-muted hover:bg-default hover:text-foreground"
-          disabled={loadingMore}
-          type="button"
-          onClick={() => {
+        <Button
+          className="m-3 text-[13px]"
+          isDisabled={loadingMore}
+          size="sm"
+          variant="outline"
+          onPress={() => {
             setLoadingMore(true);
             const params = new URLSearchParams();
 
@@ -717,7 +750,7 @@ export function IssuesListClient({
           }}
         >
           {loadingMore ? "Loading…" : "Load more"}
-        </button>
+        </Button>
       ) : null}
       {peekOpen ? (
         <IssuePeek

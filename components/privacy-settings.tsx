@@ -1,11 +1,13 @@
 "use client";
 
+import type { JSX } from "react";
+
+import { Button, Input, Label, TextField } from "@heroui/react";
 import { useState, useTransition } from "react";
 
 import { eraseAccountAction } from "@/lib/actions/privacy";
 
-const buttonClass =
-  "h-9 rounded-md border border-separator px-3 text-sm hover:bg-default disabled:opacity-50";
+const compactInput = "!h-9 !min-h-9 !px-2.5 !py-0 !text-sm leading-none";
 
 /** Account page: download your data, or erase the account. */
 export function PrivacySettings({ hasPassword }: { hasPassword: boolean }) {
@@ -23,19 +25,28 @@ export function PrivacySettings({ hasPassword }: { hasPassword: boolean }) {
         &ldquo;Deleted user&rdquo;.
       </p>
       <div className="flex flex-wrap gap-2">
-        <a
-          className={`${buttonClass} inline-flex items-center`}
-          href="/api/account/export"
+        <Button
+          render={(props) => (
+            // The anchor's content (children) arrives through the spread props.
+            // eslint-disable-next-line jsx-a11y/anchor-has-content
+            <a
+              {...(props as unknown as JSX.IntrinsicElements["a"])}
+              href="/api/account/export"
+            />
+          )}
+          size="sm"
+          variant="outline"
         >
           Download my data
-        </a>
-        <button
-          className={`${buttonClass} text-danger`}
-          type="button"
-          onClick={() => setOpen((value) => !value)}
+        </Button>
+        <Button
+          className="text-danger"
+          size="sm"
+          variant="outline"
+          onPress={() => setOpen((value) => !value)}
         >
           Erase my account…
-        </button>
+        </Button>
       </div>
       {open ? (
         <div className="space-y-2 rounded-lg border border-danger/40 p-3">
@@ -45,18 +56,24 @@ export function PrivacySettings({ hasPassword }: { hasPassword: boolean }) {
               ? "Enter your password to confirm."
               : "Type your email address to confirm."}
           </p>
-          <input
+          <TextField
             autoComplete={hasPassword ? "current-password" : "off"}
-            className="h-9 w-full rounded-md border border-separator bg-transparent px-2 text-sm"
-            type={hasPassword ? "password" : "text"}
+            className="w-full"
             value={confirmation}
-            onChange={(event) => setConfirmation(event.target.value)}
-          />
-          <button
-            className={`${buttonClass} text-danger`}
-            disabled={pending || !confirmation}
-            type="button"
-            onClick={() => {
+            onChange={setConfirmation}
+          >
+            <Label className="sr-only">Confirm erase</Label>
+            <Input
+              className={compactInput}
+              type={hasPassword ? "password" : "text"}
+            />
+          </TextField>
+          <Button
+            className="text-danger"
+            isDisabled={pending || !confirmation}
+            size="sm"
+            variant="outline"
+            onPress={() => {
               setError(null);
               startTransition(async () => {
                 const result = await eraseAccountAction(confirmation);
@@ -66,7 +83,7 @@ export function PrivacySettings({ hasPassword }: { hasPassword: boolean }) {
             }}
           >
             {pending ? "Erasing…" : "Erase permanently"}
-          </button>
+          </Button>
           {error ? (
             <p className="text-danger" role="alert">
               {error}

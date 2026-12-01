@@ -29,8 +29,12 @@ export default async function CalendarPage({
     notFound();
   }
 
-  const from = query.from ? new Date(`${query.from}T00:00:00.000Z`) : new Date();
-  const { start } = monthRange(Number.isNaN(from.getTime()) ? new Date() : from);
+  const from = query.from
+    ? new Date(`${query.from}T00:00:00.000Z`)
+    : new Date();
+  const { start } = monthRange(
+    Number.isNaN(from.getTime()) ? new Date() : from,
+  );
   const { issues } = await calendarIssues(
     teamCtx.team.id,
     teamCtx.user.id,
@@ -39,15 +43,23 @@ export default async function CalendarPage({
   const prev = shiftMonth(start, -1);
   const next = shiftMonth(start, 1);
   const t = await serverTranslator();
-  const label = start.toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" });
+  const label = start.toLocaleString("en", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
   const firstWeekday = start.getUTCDay();
   const daysInMonth = new Date(
     Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0),
   ).getUTCDate();
   const cells: Array<Date | null> = [
     ...Array.from({ length: firstWeekday }, () => null),
-    ...Array.from({ length: daysInMonth }, (_, index) =>
-      new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), index + 1)),
+    ...Array.from(
+      { length: daysInMonth },
+      (_, index) =>
+        new Date(
+          Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), index + 1),
+        ),
     ),
   ];
 
@@ -56,8 +68,12 @@ export default async function CalendarPage({
       <ViewToolbar
         actions={
           <div className="flex gap-2 text-sm">
-            <NextLink href={`/t/${teamSlug}/calendar?from=${dayKey(prev)}`}>Previous</NextLink>
-            <NextLink href={`/t/${teamSlug}/calendar?from=${dayKey(next)}`}>Next</NextLink>
+            <NextLink href={`/t/${teamSlug}/calendar?from=${dayKey(prev)}`}>
+              Previous
+            </NextLink>
+            <NextLink href={`/t/${teamSlug}/calendar?from=${dayKey(next)}`}>
+              Next
+            </NextLink>
           </div>
         }
         description={`${t("issue.startDate")} · ${t("issue.dueDate")}`}
@@ -65,12 +81,18 @@ export default async function CalendarPage({
       />
       <div className="grid grid-cols-7 gap-px bg-separator p-px text-sm">
         {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((name) => (
-          <div key={name} className="bg-surface px-2 py-1 text-[11px] text-muted">
+          <div
+            key={name}
+            className="bg-surface px-2 py-1 text-[11px] text-muted"
+          >
             {name}
           </div>
         ))}
         {cells.map((day, index) => (
-          <div key={day ? dayKey(day) : `pad-${index}`} className="min-h-24 bg-surface p-1">
+          <div
+            key={day ? dayKey(day) : `pad-${index}`}
+            className="min-h-24 bg-surface p-1"
+          >
             {day ? (
               <>
                 <div className="text-[11px] text-muted">{day.getUTCDate()}</div>
@@ -90,7 +112,8 @@ export default async function CalendarPage({
                           className="block truncate text-[12px]"
                           href={`/t/${issue.team.slug}/issues/${issue.id}`}
                         >
-                          {issueKey(issue.team.slug, issue.number)} {issue.title}
+                          {issueKey(issue.team.slug, issue.number)}{" "}
+                          {issue.title}
                         </NextLink>
                       </li>
                     ))}

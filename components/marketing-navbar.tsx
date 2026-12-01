@@ -97,18 +97,19 @@ export function MarketingNavbar({
         </div>
         <div className="flex sm:hidden items-center gap-2">
           <ThemeSwitch />
-          <button
+          <Button
+            isIconOnly
             aria-label="Toggle menu"
-            className="p-2"
-            type="button"
-            onClick={() => setOpen((v) => !v)}
+            className="size-10 min-w-0"
+            variant="ghost"
+            onPress={() => setOpen((v) => !v)}
           >
             {open ? (
               <XMarkIcon className="h-6 w-6" />
             ) : (
               <Bars3Icon className="h-6 w-6" />
             )}
-          </button>
+          </Button>
         </div>
       </header>
       {open && (

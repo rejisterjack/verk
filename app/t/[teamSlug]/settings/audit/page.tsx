@@ -1,8 +1,15 @@
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
 
+import {
+  Button as HeroUIButton,
+  Input,
+  Label,
+  TextField,
+} from "@/components/ui/form-controls";
 import { ViewToolbar } from "@/components/page-header";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { SelectField } from "@/components/ui/select-field";
 import { AUDIT_ACTIONS } from "@/lib/audit";
 import { setAuditRetentionAction } from "@/lib/actions/retention";
 import { RETENTION_CHOICES } from "@/lib/privacy";
@@ -10,9 +17,6 @@ import { requireTeamBySlug } from "@/lib/rbac";
 import { listAuditLog } from "@/lib/services/audit";
 
 type Search = { action?: string; from?: string; to?: string; cursor?: string };
-
-const inputClass =
-  "h-8 rounded-md border border-separator bg-transparent px-2 text-[13px]";
 
 export default async function AuditSettingsPage({
   params,
@@ -52,20 +56,18 @@ export default async function AuditSettingsPage({
           action={setAuditRetentionAction.bind(null, teamSlug)}
           className="flex items-end gap-2"
         >
-          <label className="flex flex-col gap-1 text-muted">
-            Keep entries for
-            <select
-              className={inputClass}
-              defaultValue={String(teamCtx.team.auditRetentionDays)}
-              name="days"
-            >
-              {RETENTION_CHOICES.map((choice) => (
-                <option key={choice.days} value={choice.days}>
-                  {choice.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SelectField
+            className="w-40"
+            defaultValue={String(teamCtx.team.auditRetentionDays)}
+            fullWidth={false}
+            label="Keep entries for"
+            name="days"
+            options={RETENTION_CHOICES.map((choice) => ({
+              id: String(choice.days),
+              label: choice.label,
+            }))}
+            size="sm"
+          />
           <Button size="sm" type="submit" variant="secondary">
             Save
           </Button>
@@ -82,45 +84,43 @@ export default async function AuditSettingsPage({
         className="mb-3 flex flex-wrap items-end gap-2 text-[12px]"
         method="get"
       >
-        <label className="flex flex-col gap-1 text-muted">
-          Action
-          <select
-            className={inputClass}
-            defaultValue={query.action ?? ""}
-            name="action"
-          >
-            <option value="">All actions</option>
-            {Object.entries(AUDIT_ACTIONS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-muted">
-          From
-          <input
-            className={inputClass}
-            defaultValue={query.from ?? ""}
-            name="from"
+        <SelectField
+          className="w-44"
+          defaultValue={query.action ?? ""}
+          fullWidth={false}
+          label="Action"
+          name="action"
+          options={[
+            { id: "", label: "All actions" },
+            ...Object.entries(AUDIT_ACTIONS).map(([value, label]) => ({
+              id: value,
+              label,
+            })),
+          ]}
+          size="sm"
+        />
+        <TextField className="w-36" defaultValue={query.from ?? ""} name="from">
+          <Label className="text-[12px] text-muted">From</Label>
+          <Input
+            className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
             type="date"
           />
-        </label>
-        <label className="flex flex-col gap-1 text-muted">
-          To
-          <input
-            className={inputClass}
-            defaultValue={query.to ?? ""}
-            name="to"
+        </TextField>
+        <TextField className="w-36" defaultValue={query.to ?? ""} name="to">
+          <Label className="text-[12px] text-muted">To</Label>
+          <Input
+            className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
             type="date"
           />
-        </label>
-        <button
-          className="h-8 rounded-md border border-separator px-3 text-[13px] hover:bg-default"
+        </TextField>
+        <HeroUIButton
+          className="h-8 px-3 text-[13px]"
+          size="sm"
           type="submit"
+          variant="outline"
         >
           Filter
-        </button>
+        </HeroUIButton>
       </form>
 
       {entries.length === 0 ? (

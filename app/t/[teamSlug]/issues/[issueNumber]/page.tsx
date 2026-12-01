@@ -81,7 +81,6 @@ export default async function IssueDetailPage({
         revision: issue.revision,
       }}
       initialLabelIds={issue.labels.map((l) => l.labelId)}
-      readerIds={readerIds}
       issueNumber={issue.number}
       labels={labels.map((l) => ({
         id: l.id,
@@ -95,6 +94,7 @@ export default async function IssueDetailPage({
       )}
       projects={projects.map((p) => ({ id: p.id, name: p.name }))}
       readOnly={isGuest}
+      readerIds={readerIds}
       slaHours={team.slaHours}
       slaWindow={{
         timezone: team.timezone,

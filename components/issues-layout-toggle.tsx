@@ -1,8 +1,7 @@
 "use client";
 
-import clsx from "clsx";
-import NextLink from "next/link";
-import { useSearchParams } from "next/navigation";
+import { Tabs } from "@heroui/react";
+import { useRouter, useSearchParams } from "next/navigation";
 
 function hrefWith(
   teamSlug: string,
@@ -21,6 +20,10 @@ function hrefWith(
   return `/t/${teamSlug}/issues${query ? `?${query}` : ""}`;
 }
 
+/** Compact tab styling so the switcher matches the 28px toolbar controls. */
+const tabClass = "!h-6 !min-h-6 !px-2.5 !text-[12px]";
+
+/** List / Board / Priority / Project switcher, as HeroUI tabs that navigate. */
 export function IssuesLayoutToggle({
   teamSlug,
   mine,
@@ -32,65 +35,69 @@ export function IssuesLayoutToggle({
   layout: "list" | "board";
   group?: string;
 }) {
+  const router = useRouter();
   const searchParams = useSearchParams();
 
-  const listHref = hrefWith(teamSlug, searchParams, {
-    layout: null,
-    group: null,
-    ...(mine ? { assignee: "me" } : {}),
-  });
-  const boardHref = hrefWith(teamSlug, searchParams, {
-    layout: "board",
-    group: null,
-    ...(mine ? { assignee: "me" } : {}),
-  });
-  const priorityHref = hrefWith(teamSlug, searchParams, {
-    layout: "board",
-    group: "priority",
-    ...(mine ? { assignee: "me" } : {}),
-  });
-  const projectHref = hrefWith(teamSlug, searchParams, {
-    layout: "board",
-    group: "project",
-    ...(mine ? { assignee: "me" } : {}),
-  });
+  const hrefs = {
+    list: hrefWith(teamSlug, searchParams, {
+      layout: null,
+      group: null,
+      ...(mine ? { assignee: "me" } : {}),
+    }),
+    board: hrefWith(teamSlug, searchParams, {
+      layout: "board",
+      group: null,
+      ...(mine ? { assignee: "me" } : {}),
+    }),
+    priority: hrefWith(teamSlug, searchParams, {
+      layout: "board",
+      group: "priority",
+      ...(mine ? { assignee: "me" } : {}),
+    }),
+    project: hrefWith(teamSlug, searchParams, {
+      layout: "board",
+      group: "project",
+      ...(mine ? { assignee: "me" } : {}),
+    }),
+  } as const;
 
-  const items = [
-    { href: listHref, label: "List", active: layout === "list" },
-    {
-      href: boardHref,
-      label: "Board",
-      active: layout === "board" && !group,
-    },
-    {
-      href: priorityHref,
-      label: "Priority",
-      active: group === "priority",
-    },
-    {
-      href: projectHref,
-      label: "Project",
-      active: group === "project",
-    },
-  ] as const;
+  const selectedKey =
+    layout === "list"
+      ? "list"
+      : group === "priority"
+        ? "priority"
+        : group === "project"
+          ? "project"
+          : "board";
 
   return (
-    <div className="inline-flex h-7 items-center rounded-md border border-separator p-0.5">
-      {items.map((item) => (
-        <NextLink
-          key={item.label}
-          prefetch
-          className={clsx(
-            "rounded px-2 py-0.5 text-[12px] transition-colors",
-            item.active
-              ? "bg-accent/15 font-medium text-accent"
-              : "text-muted hover:text-foreground",
-          )}
-          href={item.href}
-        >
-          {item.label}
-        </NextLink>
-      ))}
-    </div>
+    <Tabs
+      className="shrink-0"
+      selectedKey={selectedKey}
+      onSelectionChange={(key) => {
+        router.push(hrefs[key as keyof typeof hrefs]);
+      }}
+    >
+      <Tabs.ListContainer>
+        <Tabs.List aria-label="Layout" className="!p-0.5">
+          <Tabs.Tab className={tabClass} id="list">
+            List
+            <Tabs.Indicator />
+          </Tabs.Tab>
+          <Tabs.Tab className={tabClass} id="board">
+            Board
+            <Tabs.Indicator />
+          </Tabs.Tab>
+          <Tabs.Tab className={tabClass} id="priority">
+            Priority
+            <Tabs.Indicator />
+          </Tabs.Tab>
+          <Tabs.Tab className={tabClass} id="project">
+            Project
+            <Tabs.Indicator />
+          </Tabs.Tab>
+        </Tabs.List>
+      </Tabs.ListContainer>
+    </Tabs>
   );
 }

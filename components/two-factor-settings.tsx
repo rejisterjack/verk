@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Input, Label, TextField } from "@heroui/react";
 import { useState, useTransition } from "react";
 
 import {
@@ -9,10 +10,7 @@ import {
   regenerateRecoveryCodesAction,
 } from "@/lib/actions/two-factor";
 
-const inputClass =
-  "h-9 rounded-md border border-separator bg-transparent px-2 text-sm";
-const buttonClass =
-  "h-9 rounded-md border border-separator px-3 text-sm hover:bg-default disabled:opacity-50";
+const compactInput = "!h-9 !min-h-9 !px-2.5 !py-0 !text-sm leading-none";
 
 /**
  * Two-factor sign-in for password accounts. Setup is two steps (scan or type the secret, then
@@ -126,25 +124,20 @@ export function TwoFactorSettings({
               <li key={c}>{c}</li>
             ))}
           </ul>
-          <button
-            className={`${buttonClass} mt-3`}
-            type="button"
-            onClick={() => setCodes(null)}
+          <Button
+            className="mt-3"
+            variant="outline"
+            onPress={() => setCodes(null)}
           >
             I saved them
-          </button>
+          </Button>
         </div>
       ) : null}
 
       {!on && !setup ? (
-        <button
-          className={buttonClass}
-          disabled={pending}
-          type="button"
-          onClick={begin}
-        >
+        <Button isDisabled={pending} variant="outline" onPress={begin}>
           Set up two-factor sign-in
-        </button>
+        </Button>
       ) : null}
 
       {setup ? (
@@ -153,7 +146,10 @@ export function TwoFactorSettings({
             In your authenticator app choose “Enter a setup key” and type this
             secret (or open the link on your phone):
           </p>
-          <p className="break-all font-mono text-[13px]" data-clarity-mask="true">
+          <p
+            className="break-all font-mono text-[13px]"
+            data-clarity-mask="true"
+          >
             {setup.secret}
           </p>
           <a
@@ -164,24 +160,27 @@ export function TwoFactorSettings({
             Open in authenticator app
           </a>
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <input
-              aria-label="6-digit code"
+            <TextField
               autoComplete="one-time-code"
-              className={inputClass}
-              inputMode="numeric"
-              maxLength={7}
-              placeholder="6-digit code"
+              className="w-40"
               value={code}
-              onChange={(e) => setCode(e.target.value)}
-            />
-            <button
-              className={buttonClass}
-              disabled={pending || code.replace(/\s/g, "").length < 6}
-              type="button"
-              onClick={confirm}
+              onChange={setCode}
+            >
+              <Label className="sr-only">6-digit code</Label>
+              <Input
+                className={compactInput}
+                inputMode="numeric"
+                maxLength={7}
+                placeholder="6-digit code"
+              />
+            </TextField>
+            <Button
+              isDisabled={pending || code.replace(/\s/g, "").length < 6}
+              variant="outline"
+              onPress={confirm}
             >
               Turn on
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
@@ -191,42 +190,41 @@ export function TwoFactorSettings({
           <p className="text-[12px] text-muted">
             {left} recovery code{left === 1 ? "" : "s"} left.
           </p>
-          <button
-            className={buttonClass}
-            disabled={pending}
-            type="button"
-            onClick={regenerate}
-          >
+          <Button isDisabled={pending} variant="outline" onPress={regenerate}>
             Make new recovery codes
-          </button>
+          </Button>
           <div className="flex flex-wrap items-center gap-2">
             {hasPassword ? (
-              <input
-                aria-label="Password"
+              <TextField
                 autoComplete="current-password"
-                className={inputClass}
-                placeholder="Password to turn off"
-                type="password"
+                className="w-56"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
+                onChange={setPassword}
+              >
+                <Label className="sr-only">Password</Label>
+                <Input
+                  className={compactInput}
+                  placeholder="Password to turn off"
+                  type="password"
+                />
+              </TextField>
             ) : (
-              <input
-                aria-label="Code"
-                className={inputClass}
-                placeholder="Code to turn off"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-              />
+              <TextField className="w-40" value={code} onChange={setCode}>
+                <Label className="sr-only">Code</Label>
+                <Input
+                  className={compactInput}
+                  placeholder="Code to turn off"
+                />
+              </TextField>
             )}
-            <button
-              className={`${buttonClass} text-danger`}
-              disabled={pending || (hasPassword ? !password : !code)}
-              type="button"
-              onClick={disable}
+            <Button
+              className="text-danger"
+              isDisabled={pending || (hasPassword ? !password : !code)}
+              variant="outline"
+              onPress={disable}
             >
               Turn off
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}

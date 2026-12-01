@@ -1,8 +1,20 @@
 "use client";
 
+import {
+  Button,
+  Checkbox,
+  ColorArea,
+  ColorPicker,
+  ColorSlider,
+  ColorSwatch,
+  Input,
+  Label,
+  TextField,
+} from "@heroui/react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 
+import { SelectField } from "@/components/ui/select-field";
 import {
   addStatusAction,
   deleteStatusAction,
@@ -30,8 +42,71 @@ type Row = {
   requiredFields: string[];
 };
 
-const inputClass =
-  "h-8 rounded-md border border-separator bg-surface px-2 text-sm text-foreground";
+const compactInput = "!h-8 !min-h-8 !px-2.5 !py-0 !text-sm leading-none";
+
+/**
+ * The color controls shared by the add form and each status row. `onChange` mirrors every
+ * drag; `onCommit` fires once, a moment after the color stops changing, so the server is
+ * not written to on every pointer move.
+ */
+function StatusColorPicker({
+  ariaLabel,
+  defaultValue,
+  onChange,
+  onCommit,
+  value,
+}: {
+  ariaLabel: string;
+  defaultValue?: string;
+  value?: string;
+  onChange?: (hex: string) => void;
+  onCommit?: (hex: string) => void;
+}) {
+  // Commit mode keeps its own color so the swatch follows the drag before the save.
+  const [draft, setDraft] = useState(defaultValue ?? "#6366f1");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const live = value ?? draft ?? defaultValue;
+
+  return (
+    <ColorPicker
+      defaultValue={defaultValue}
+      value={live}
+      onChange={(next) => {
+        const hex = next.toString("hex");
+
+        setDraft(hex);
+        onChange?.(hex);
+        if (onCommit) {
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(() => onCommit(hex), 600);
+        }
+      }}
+    >
+      <ColorPicker.Trigger>
+        <ColorSwatch />
+        <Label className="sr-only">{ariaLabel}</Label>
+      </ColorPicker.Trigger>
+      <ColorPicker.Popover>
+        <ColorArea
+          aria-label="Color area"
+          className="max-w-full"
+          colorSpace="hsb"
+          xChannel="saturation"
+          yChannel="brightness"
+        >
+          <ColorArea.Thumb />
+        </ColorArea>
+        <ColorSlider channel="hue" className="gap-1 px-1" colorSpace="hsb">
+          <Label>Hue</Label>
+          <ColorSlider.Output className="text-muted" />
+          <ColorSlider.Track>
+            <ColorSlider.Thumb />
+          </ColorSlider.Track>
+        </ColorSlider>
+      </ColorPicker.Popover>
+    </ColorPicker>
+  );
+}
 
 /** Move `id` one step within the list (swap with its neighbour), keeping types grouped. */
 function moved(rows: Row[], id: string, dir: -1 | 1): string[] | null {
@@ -106,47 +181,37 @@ export function WorkflowEditor({
           });
         }}
       >
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          Name
-          <input
-            className={`${inputClass} w-44`}
+        <TextField className="w-44" value={name} onChange={setName}>
+          <Label className="text-xs text-muted">Name</Label>
+          <Input
+            className={compactInput}
             maxLength={40}
             placeholder="In review"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
           />
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          Type
-          <select
-            className={inputClass}
-            value={type}
-            onChange={(e) => setType(e.target.value as Row["type"])}
-          >
-            {WORKFLOW_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {TYPE_LABELS[t]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          Color
-          <input
-            aria-label="Color"
-            className="h-8 w-10 cursor-pointer rounded-md border border-separator bg-surface p-0.5"
-            type="color"
+        </TextField>
+        <SelectField
+          className="w-44"
+          fullWidth={false}
+          label="Type"
+          options={WORKFLOW_TYPES.map((t) => ({
+            id: t,
+            label: TYPE_LABELS[t],
+          }))}
+          size="sm"
+          value={type}
+          onChange={(key) => setType(String(key ?? "started") as Row["type"])}
+        />
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-muted">Color</span>
+          <StatusColorPicker
+            ariaLabel="Color"
             value={color}
-            onChange={(e) => setColor(e.target.value)}
+            onChange={setColor}
           />
-        </label>
-        <button
-          className="h-8 rounded-md bg-accent px-3 text-sm font-medium text-accent-foreground disabled:opacity-50"
-          disabled={pending || !name.trim()}
-          type="submit"
-        >
+        </div>
+        <Button isDisabled={pending || !name.trim()} type="submit">
           Add status
-        </button>
+        </Button>
       </form>
 
       <ul className="space-y-2">
@@ -162,107 +227,115 @@ export function WorkflowEditor({
               className="rounded-xl border border-separator p-3 text-sm"
             >
               <div className="flex flex-wrap items-center gap-2">
-                <input
-                  aria-label={`Color of ${row.name}`}
-                  className="h-7 w-8 cursor-pointer rounded border border-separator bg-surface p-0.5"
+                <StatusColorPicker
+                  ariaLabel={`Color of ${row.name}`}
                   defaultValue={row.color}
-                  type="color"
-                  onBlur={(e) => {
-                    if (e.target.value !== row.color) {
+                  onCommit={(hex) => {
+                    if (hex !== row.color) {
                       act(() =>
                         updateStatusAction(teamSlug, row.id, {
-                          color: e.target.value,
+                          color: hex,
                         }),
                       );
                     }
                   }}
                 />
-                <input
-                  aria-label={`Name of ${row.name}`}
-                  className={`${inputClass} min-w-0 flex-1`}
+                <TextField
+                  className="min-w-0 flex-1"
                   defaultValue={row.name}
                   maxLength={40}
-                  onBlur={(e) => {
-                    const next = e.target.value.trim();
+                >
+                  <Label className="sr-only">{`Name of ${row.name}`}</Label>
+                  <Input
+                    className={compactInput}
+                    onBlur={(e) => {
+                      const next = e.target.value.trim();
 
-                    if (next && next !== row.name) {
-                      act(() =>
-                        updateStatusAction(teamSlug, row.id, { name: next }),
-                      );
-                    } else {
-                      e.target.value = row.name;
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") e.currentTarget.blur();
-                  }}
-                />
+                      if (next && next !== row.name) {
+                        act(() =>
+                          updateStatusAction(teamSlug, row.id, { name: next }),
+                        );
+                      } else {
+                        e.target.value = row.name;
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.currentTarget.blur();
+                    }}
+                  />
+                </TextField>
                 <span className="rounded bg-default px-1.5 py-0.5 text-[11px] text-muted">
                   {TYPE_LABELS[row.type]}
                 </span>
                 <span className="flex flex-wrap gap-2 text-[11px] text-muted">
                   {REQUIRED_FIELDS.map((field) => (
-                    <label key={field} className="inline-flex items-center gap-1">
-                      <input
-                        checked={row.requiredFields.includes(field)}
-                        type="checkbox"
-                        onChange={(e) => {
-                          const next = e.target.checked
-                            ? [...row.requiredFields, field]
-                            : row.requiredFields.filter((item) => item !== field);
+                    <Checkbox
+                      key={field}
+                      isSelected={row.requiredFields.includes(field)}
+                      onChange={(checked) => {
+                        const next = checked
+                          ? [...row.requiredFields, field]
+                          : row.requiredFields.filter((item) => item !== field);
 
-                          act(() =>
-                            updateStatusAction(teamSlug, row.id, {
-                              requiredFields: next,
-                            }),
-                          );
-                        }}
-                      />
-                      {field}
-                    </label>
+                        act(() =>
+                          updateStatusAction(teamSlug, row.id, {
+                            requiredFields: next,
+                          }),
+                        );
+                      }}
+                    >
+                      <Checkbox.Content>
+                        <Checkbox.Control>
+                          <Checkbox.Indicator />
+                        </Checkbox.Control>
+                        <Label className="text-[11px] text-muted">
+                          {field}
+                        </Label>
+                      </Checkbox.Content>
+                    </Checkbox>
                   ))}
                 </span>
                 <span className="w-16 text-right text-[11px] text-muted">
                   {row.count} issue{row.count === 1 ? "" : "s"}
                 </span>
-                <button
+                <Button
+                  isIconOnly
                   aria-label={`Move ${row.name} up`}
-                  className="rounded px-1.5 py-1 text-muted hover:bg-default disabled:opacity-30"
-                  disabled={pending || !up}
-                  type="button"
-                  onClick={() =>
+                  className="h-7 w-7 min-w-0 text-muted"
+                  isDisabled={pending || !up}
+                  size="sm"
+                  variant="ghost"
+                  onPress={() =>
                     up && act(() => reorderStatusesAction(teamSlug, up))
                   }
                 >
                   ↑
-                </button>
-                <button
+                </Button>
+                <Button
+                  isIconOnly
                   aria-label={`Move ${row.name} down`}
-                  className="rounded px-1.5 py-1 text-muted hover:bg-default disabled:opacity-30"
-                  disabled={pending || !down}
-                  type="button"
-                  onClick={() =>
+                  className="h-7 w-7 min-w-0 text-muted"
+                  isDisabled={pending || !down}
+                  size="sm"
+                  variant="ghost"
+                  onPress={() =>
                     down && act(() => reorderStatusesAction(teamSlug, down))
                   }
                 >
                   ↓
-                </button>
-                <button
-                  className="rounded px-2 py-1 text-danger hover:bg-danger/10 disabled:opacity-30"
-                  disabled={pending || targets.length === 0}
-                  title={
-                    targets.length === 0
-                      ? `Keep at least one ${TYPE_LABELS[row.type].toLowerCase()} status`
-                      : "Delete"
-                  }
-                  type="button"
-                  onClick={() => {
+                </Button>
+                <Button
+                  className="h-7 px-2 text-danger"
+                  isDisabled={pending || targets.length === 0}
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => {
                     setDeleting(isDeleting ? null : row.id);
                     setMoveTo(targets[0]?.id ?? "");
                   }}
                 >
                   Delete
-                </button>
+                </Button>
               </div>
               {isDeleting ? (
                 <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-separator pt-3">
@@ -271,23 +344,21 @@ export function WorkflowEditor({
                       ? `Move its ${row.count} issue${row.count === 1 ? "" : "s"} to`
                       : "Delete it. Any issues would move to"}
                   </span>
-                  <select
+                  <SelectField
+                    hideLabel
                     aria-label="Move issues to"
-                    className={inputClass}
+                    className="w-40"
+                    fullWidth={false}
+                    label="Move issues to"
+                    options={targets.map((t) => ({ id: t.id, label: t.name }))}
+                    size="sm"
                     value={moveTo}
-                    onChange={(e) => setMoveTo(e.target.value)}
-                  >
-                    {targets.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    className="h-8 rounded-md bg-danger px-3 text-sm font-medium text-white disabled:opacity-50"
-                    disabled={pending || !moveTo}
-                    type="button"
-                    onClick={() =>
+                    onChange={(key) => setMoveTo(String(key ?? ""))}
+                  />
+                  <Button
+                    isDisabled={pending || !moveTo}
+                    variant="danger"
+                    onPress={() =>
                       act(async () => {
                         const result = await deleteStatusAction(
                           teamSlug,
@@ -302,14 +373,15 @@ export function WorkflowEditor({
                     }
                   >
                     Delete status
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     className="text-muted hover:text-foreground"
-                    type="button"
-                    onClick={() => setDeleting(null)}
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => setDeleting(null)}
                   >
                     Cancel
-                  </button>
+                  </Button>
                 </div>
               ) : null}
               <p className="sr-only">

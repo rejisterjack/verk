@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@heroui/react";
 import { useEffect, useState } from "react";
 
 import { issueKey, slugify } from "@/lib/utils";
@@ -41,10 +42,11 @@ export function IssueBranch({
       <p className="text-[11px] text-muted">Branch for {githubRepo}</p>
       <div className="mt-1 flex items-center justify-between gap-2">
         <code className="truncate font-mono text-[12px]">{name}</code>
-        <button
-          className="shrink-0 text-[11px] text-accent"
-          type="button"
-          onClick={() => {
+        <Button
+          className="h-5 shrink-0 px-1 text-[11px] text-accent"
+          size="sm"
+          variant="ghost"
+          onPress={() => {
             void navigator.clipboard.writeText(name).then(() => {
               setCopied(true);
               window.setTimeout(() => setCopied(false), 1500);
@@ -52,7 +54,7 @@ export function IssueBranch({
           }}
         >
           {copied ? "Copied" : "Copy"}
-        </button>
+        </Button>
       </div>
       {pulls.length ? (
         <ul className="mt-2 space-y-1 text-[12px]">

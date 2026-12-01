@@ -106,13 +106,14 @@ export function IssueSubIssues({
             {issueKey(teamSlug, parent.number)} {parent.title}
           </a>
           {readOnly ? null : (
-            <button
-              className="ml-2 text-[12px] text-muted hover:text-foreground"
-              type="button"
-              onClick={() => void detach()}
+            <Button
+              className="ml-2 h-5 px-1 text-[12px] text-muted hover:text-foreground"
+              size="sm"
+              variant="ghost"
+              onPress={() => void detach()}
             >
               Remove parent
-            </button>
+            </Button>
           )}
         </p>
       ) : null}

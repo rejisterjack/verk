@@ -16,6 +16,7 @@ type SelectFieldProps = {
   value?: Key | null;
   onChange?: (key: Key | null) => void;
   isRequired?: boolean;
+  isDisabled?: boolean;
   clearable?: boolean;
   fullWidth?: boolean;
   hideLabel?: boolean;
@@ -35,6 +36,7 @@ export function SelectField({
   value,
   onChange,
   isRequired,
+  isDisabled,
   clearable,
   fullWidth = true,
   hideLabel = false,
@@ -58,7 +60,7 @@ export function SelectField({
 
   function handleChange(key: Key | null) {
     if (!controlled) setUncontrolledKey(key);
-  const next = key == null ? "" : String(key);
+    const next = key == null ? "" : String(key);
 
     if (hiddenRef.current) hiddenRef.current.value = next;
     onChange?.(key);
@@ -69,55 +71,57 @@ export function SelectField({
       {name ? (
         <input
           ref={hiddenRef}
-          defaultValue={
-            submittedValue == null ? "" : String(submittedValue)
-          }
+          defaultValue={submittedValue == null ? "" : String(submittedValue)}
           name={name}
           type="hidden"
         />
       ) : null}
-    <Select
-      {...(controlled
-        ? { value: value ?? null, onChange: handleChange }
-        : { defaultValue: defaultValue ?? undefined, onChange: handleChange })}
-      aria-label={hideLabel ? undefined : ariaLabel}
-      className={className}
-      fullWidth={fullWidth}
-      isRequired={isRequired}
-      placeholder={
-        hideLabel ? (placeholder ?? label) : (placeholder ?? "Select…")
-      }
-    >
-      {hideLabel ? null : <Label>{label}</Label>}
-      <Select.Trigger
-        className={[
-          "min-w-0",
-          compact &&
-            "!h-7 !min-h-7 !items-center !gap-1 !px-2.5 !py-0 !text-[12px] !leading-none [&_.select__value]:!flex [&_.select__value]:!h-full [&_.select__value]:!items-center [&_.select__value]:!text-[12px] [&_.select__value]:!leading-none [&>svg]:!static [&>svg]:!m-0 [&>svg]:!top-auto [&_.select__indicator]:!size-3.5 [&_.select__clear-button]:!size-4",
-          triggerClassName,
-        ]
-          .filter(Boolean)
-          .join(" ")}
+      <Select
+        {...(controlled
+          ? { value: value ?? null, onChange: handleChange }
+          : {
+              defaultValue: defaultValue ?? undefined,
+              onChange: handleChange,
+            })}
+        aria-label={hideLabel ? (ariaLabel ?? label) : ariaLabel}
+        className={className}
+        fullWidth={fullWidth}
+        isDisabled={isDisabled}
+        isRequired={isRequired}
+        placeholder={
+          hideLabel ? (placeholder ?? label) : (placeholder ?? "Select…")
+        }
       >
-        <Select.Value className="min-w-0 truncate" />
-        {clearable ? <Select.ClearButton /> : null}
-        <Select.Indicator />
-      </Select.Trigger>
-      <Select.Popover>
-        <ListBox>
-          {options.map((option) => (
-            <ListBox.Item
-              key={option.id}
-              id={option.id}
-              textValue={option.label}
-            >
-              {option.label}
-              <ListBox.ItemIndicator />
-            </ListBox.Item>
-          ))}
-        </ListBox>
-      </Select.Popover>
-    </Select>
+        {hideLabel ? null : <Label>{label}</Label>}
+        <Select.Trigger
+          className={[
+            "min-w-0",
+            compact &&
+              "!h-7 !min-h-7 !items-center !gap-1 !px-2.5 !py-0 !text-[12px] !leading-none [&_.select__value]:!flex [&_.select__value]:!h-full [&_.select__value]:!items-center [&_.select__value]:!text-[12px] [&_.select__value]:!leading-none [&>svg]:!static [&>svg]:!m-0 [&>svg]:!top-auto [&_.select__indicator]:!size-3.5 [&_.select__clear-button]:!size-4",
+            triggerClassName,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        >
+          <Select.Value className="min-w-0 truncate" />
+          {clearable ? <Select.ClearButton /> : null}
+          <Select.Indicator />
+        </Select.Trigger>
+        <Select.Popover>
+          <ListBox>
+            {options.map((option) => (
+              <ListBox.Item
+                key={option.id}
+                id={option.id}
+                textValue={option.label}
+              >
+                {option.label}
+                <ListBox.ItemIndicator />
+              </ListBox.Item>
+            ))}
+          </ListBox>
+        </Select.Popover>
+      </Select>
     </>
   );
 }

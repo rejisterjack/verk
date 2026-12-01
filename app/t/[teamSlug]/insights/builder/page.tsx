@@ -1,16 +1,15 @@
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
 
+import { Button, Input, Label, TextField } from "@/components/ui/form-controls";
 import { InsightReports } from "@/components/insight-reports";
 import { ViewToolbar } from "@/components/page-header";
+import { SelectField } from "@/components/ui/select-field";
 import { DIMENSIONS, isDimension, isMeasure, MEASURES } from "@/lib/insights";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { roleAtLeast } from "@/lib/roles";
 import { listReports } from "@/lib/services/insight-reports";
 import { runInsight } from "@/lib/services/insights";
-
-const selectClass =
-  "h-8 rounded-md border border-separator bg-transparent px-2 text-[13px]";
 
 /**
  * A small chart builder: choose what to measure and how to group it, and optionally narrow the
@@ -65,45 +64,45 @@ export default async function InsightsBuilderPage({
         className="flex flex-wrap items-end gap-3 border-b border-separator px-4 py-3 text-[12px]"
         method="get"
       >
-        <label className="flex flex-col gap-1 text-muted">
-          Measure
-          <select className={selectClass} defaultValue={measure} name="measure">
-            {MEASURES.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-muted">
-          Group by
-          <select
-            className={selectClass}
-            defaultValue={dimension}
-            name="dimension"
-          >
-            {DIMENSIONS.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex min-w-60 flex-1 flex-col gap-1 text-muted">
-          Filter (optional JSON)
-          <input
-            className={`${selectClass} font-mono`}
-            defaultValue={query.filter ?? ""}
-            name="filter"
+        <SelectField
+          className="w-44"
+          defaultValue={measure}
+          fullWidth={false}
+          label="Measure"
+          name="measure"
+          options={MEASURES.map((m) => ({ id: m.id, label: m.label }))}
+          size="sm"
+        />
+        <SelectField
+          className="w-44"
+          defaultValue={dimension}
+          fullWidth={false}
+          label="Group by"
+          name="dimension"
+          options={DIMENSIONS.map((d) => ({ id: d.id, label: d.label }))}
+          size="sm"
+        />
+        <TextField
+          className="min-w-60 flex-1"
+          defaultValue={query.filter ?? ""}
+          name="filter"
+        >
+          <Label className="text-[12px] text-muted">
+            Filter (optional JSON)
+          </Label>
+          <Input
+            className="!h-8 !min-h-8 !px-2.5 !py-0 font-mono !text-[13px] leading-none"
             placeholder='{"field":"status","op":"is","value":"TODO"}'
           />
-        </label>
-        <button
-          className="h-8 rounded-md border border-separator px-3 text-[13px] hover:bg-default"
+        </TextField>
+        <Button
+          className="h-8 px-3 text-[13px]"
+          size="sm"
           type="submit"
+          variant="outline"
         >
           Run
-        </button>
+        </Button>
       </form>
 
       <InsightReports

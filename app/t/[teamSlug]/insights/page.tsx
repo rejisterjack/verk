@@ -1,7 +1,9 @@
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { Button, Input, Label, TextField } from "@/components/ui/form-controls";
 import { ViewToolbar } from "@/components/page-header";
+import { SelectField } from "@/components/ui/select-field";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as cyclesService from "@/lib/services/cycles";
 import * as labelsService from "@/lib/services/labels";
@@ -121,15 +123,16 @@ export default async function InsightsPage({
     group: pick("group"),
   };
   const teamId = teamCtx.team.id;
-  const [stats, members, projects, cycles, labels, saved, flow] = await Promise.all([
-    insightCounts(teamId, filter),
-    membersService.listMembers(teamId),
-    projectsService.listProjects(teamId),
-    cyclesService.listCycles(teamId),
-    labelsService.listLabels(teamId),
-    listSavedInsights(teamId),
-    flowReport(teamId, teamCtx.user.id),
-  ]);
+  const [stats, members, projects, cycles, labels, saved, flow] =
+    await Promise.all([
+      insightCounts(teamId, filter),
+      membersService.listMembers(teamId),
+      projectsService.listProjects(teamId),
+      cyclesService.listCycles(teamId),
+      labelsService.listLabels(teamId),
+      listSavedInsights(teamId),
+      flowReport(teamId, teamCtx.user.id),
+    ]);
   const cards = await Promise.all(
     saved.map(async (card) => ({
       card,
@@ -139,8 +142,8 @@ export default async function InsightsPage({
       ),
     })),
   );
-  const fieldClass =
-    "mt-1 block h-8 rounded-md border border-separator bg-background px-2 text-[13px] text-foreground";
+  const statuses = ["BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"];
+  const priorities = ["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"];
 
   return (
     <div className="flex min-h-full flex-col">
@@ -158,18 +161,23 @@ export default async function InsightsPage({
       />
       <section className="grid gap-4 border-b border-separator px-4 py-3 md:grid-cols-2">
         <div>
-          <h2 className="mb-2 text-[12px] font-medium uppercase text-muted">Cumulative flow</h2>
+          <h2 className="mb-2 text-[12px] font-medium uppercase text-muted">
+            Cumulative flow
+          </h2>
           <ul className="space-y-1 text-[12px]">
             {flow.flow.map((day) => (
               <li key={day.day}>
-                {day.day}: {day.counts.BACKLOG}/{day.counts.TODO}/{day.counts.IN_PROGRESS}/
-                {day.counts.DONE}/{day.counts.CANCELLED}
+                {day.day}: {day.counts.BACKLOG}/{day.counts.TODO}/
+                {day.counts.IN_PROGRESS}/{day.counts.DONE}/
+                {day.counts.CANCELLED}
               </li>
             ))}
           </ul>
         </div>
         <div>
-          <h2 className="mb-2 text-[12px] font-medium uppercase text-muted">Cycle time</h2>
+          <h2 className="mb-2 text-[12px] font-medium uppercase text-muted">
+            Cycle time
+          </h2>
           <p className="text-[13px]">
             {flow.cycleTimes.length
               ? `${flow.cycleTimes.length} completed · median ${flow.cycleTimes.slice().sort((a, b) => a - b)[Math.floor(flow.cycleTimes.length / 2)]} days`
@@ -244,154 +252,139 @@ export default async function InsightsPage({
           }}
           className="mt-3 flex items-end gap-2"
         >
-          <label className="text-[12px] text-muted">
-            Save this filter
-            <input
-              required
-              className="mt-1 block h-8 rounded-md border border-separator bg-background px-2 text-[13px] text-foreground"
-              name="name"
-            />
-          </label>
-          <button
-            className="h-8 rounded-md border border-separator px-3 text-[12px]"
+          <TextField isRequired className="w-56" name="name">
+            <Label className="text-[12px] text-muted">Save this filter</Label>
+            <Input className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none" />
+          </TextField>
+          <Button
+            className="h-8 px-3 text-[12px]"
+            size="sm"
             type="submit"
+            variant="outline"
           >
             Save card
-          </button>
+          </Button>
         </form>
       </section>
       <form
         className="flex flex-wrap items-end gap-2 border-b border-separator px-4 py-3"
         method="get"
       >
-        <label className="text-[12px] text-muted">
-          Status
-          <select
-            className={fieldClass}
-            defaultValue={pick("status") ?? ""}
-            name="status"
-          >
-            <option value="">Any</option>
-            {["BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"].map(
-              (status) => (
-                <option key={status} value={status}>
-                  {status}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
-        <label className="text-[12px] text-muted">
-          Priority
-          <select
-            className={fieldClass}
-            defaultValue={pick("priority") ?? ""}
-            name="priority"
-          >
-            <option value="">Any</option>
-            {["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"].map((priority) => (
-              <option key={priority} value={priority}>
-                {priority}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-[12px] text-muted">
-          Assignee
-          <select
-            className={fieldClass}
-            defaultValue={pick("assigneeId") ?? ""}
-            name="assigneeId"
-          >
-            <option value="">Any</option>
-            {members.map((member) => (
-              <option key={member.user.id} value={member.user.id}>
-                {member.user.name ?? member.user.email}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-[12px] text-muted">
-          Project
-          <select
-            className={fieldClass}
-            defaultValue={pick("projectId") ?? ""}
-            name="projectId"
-          >
-            <option value="">Any</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-[12px] text-muted">
-          Cycle
-          <select
-            className={fieldClass}
-            defaultValue={pick("cycleId") ?? ""}
-            name="cycleId"
-          >
-            <option value="">Any</option>
-            {cycles.map((cycle) => (
-              <option key={cycle.id} value={cycle.id}>
-                {cycle.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-[12px] text-muted">
-          Label
-          <select
-            className={fieldClass}
-            defaultValue={pick("labelId") ?? ""}
-            name="labelId"
-          >
-            <option value="">Any</option>
-            {labels.map((label) => (
-              <option key={label.id} value={label.id}>
-                {label.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-[12px] text-muted">
-          Group
-          <select
-            className={fieldClass}
-            defaultValue={pick("group") ?? "assignee"}
-            name="group"
-          >
-            <option value="assignee">Assignee</option>
-            <option value="label">Label</option>
-            <option value="project">Project</option>
-          </select>
-        </label>
-        <label className="text-[12px] text-muted">
-          From
-          <input
-            className={fieldClass}
-            defaultValue={pick("from") ?? ""}
-            name="from"
-            type="date"
-          />
-        </label>
-        <label className="text-[12px] text-muted">
-          To
-          <input
-            className={fieldClass}
-            defaultValue={pick("to") ?? ""}
-            name="to"
-            type="date"
-          />
-        </label>
-        <button
-          className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-accent-foreground"
-          type="submit"
+        <SelectField
+          className="w-36"
+          defaultValue={pick("status") ?? ""}
+          fullWidth={false}
+          label="Status"
+          name="status"
+          options={[
+            { id: "", label: "Any" },
+            ...statuses.map((status) => ({ id: status, label: status })),
+          ]}
+          size="sm"
+        />
+        <SelectField
+          className="w-36"
+          defaultValue={pick("priority") ?? ""}
+          fullWidth={false}
+          label="Priority"
+          name="priority"
+          options={[
+            { id: "", label: "Any" },
+            ...priorities.map((priority) => ({
+              id: priority,
+              label: priority,
+            })),
+          ]}
+          size="sm"
+        />
+        <SelectField
+          className="w-44"
+          defaultValue={pick("assigneeId") ?? ""}
+          fullWidth={false}
+          label="Assignee"
+          name="assigneeId"
+          options={[
+            { id: "", label: "Any" },
+            ...members.map((member) => ({
+              id: member.user.id,
+              label: member.user.name ?? member.user.email,
+            })),
+          ]}
+          size="sm"
+        />
+        <SelectField
+          className="w-44"
+          defaultValue={pick("projectId") ?? ""}
+          fullWidth={false}
+          label="Project"
+          name="projectId"
+          options={[
+            { id: "", label: "Any" },
+            ...projects.map((project) => ({
+              id: project.id,
+              label: project.name,
+            })),
+          ]}
+          size="sm"
+        />
+        <SelectField
+          className="w-44"
+          defaultValue={pick("cycleId") ?? ""}
+          fullWidth={false}
+          label="Cycle"
+          name="cycleId"
+          options={[
+            { id: "", label: "Any" },
+            ...cycles.map((cycle) => ({ id: cycle.id, label: cycle.name })),
+          ]}
+          size="sm"
+        />
+        <SelectField
+          className="w-44"
+          defaultValue={pick("labelId") ?? ""}
+          fullWidth={false}
+          label="Label"
+          name="labelId"
+          options={[
+            { id: "", label: "Any" },
+            ...labels.map((label) => ({ id: label.id, label: label.name })),
+          ]}
+          size="sm"
+        />
+        <SelectField
+          className="w-36"
+          defaultValue={pick("group") ?? "assignee"}
+          fullWidth={false}
+          label="Group"
+          name="group"
+          options={[
+            { id: "assignee", label: "Assignee" },
+            { id: "label", label: "Label" },
+            { id: "project", label: "Project" },
+          ]}
+          size="sm"
+        />
+        <TextField
+          className="w-36"
+          defaultValue={pick("from") ?? ""}
+          name="from"
         >
+          <Label className="text-[12px] text-muted">From</Label>
+          <Input
+            className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
+            type="date"
+          />
+        </TextField>
+        <TextField className="w-36" defaultValue={pick("to") ?? ""} name="to">
+          <Label className="text-[12px] text-muted">To</Label>
+          <Input
+            className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
+            type="date"
+          />
+        </TextField>
+        <Button className="h-8 px-3 text-[12px]" size="sm" type="submit">
           Apply
-        </button>
+        </Button>
       </form>
       <WeeklyBars weekly={stats.weekly} />
       <ul className="divide-y divide-separator border-b border-separator text-[13px]">

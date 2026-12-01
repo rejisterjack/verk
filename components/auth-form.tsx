@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  Button,
-  FieldError,
-  Input,
-  Label,
-  TextField,
-} from "@heroui/react";
+import { Button, FieldError, Input, Label, TextField } from "@heroui/react";
 import NextLink from "next/link";
 import { useState } from "react";
 
@@ -149,8 +143,8 @@ export function LoginForm({
             {/* Email and password stay in the form (hidden) while the code is asked for. */}
             <div className={needsCode ? "hidden" : "contents"}>
               <TextField
-                defaultValue={initialEmail}
                 isRequired
+                defaultValue={initialEmail}
                 name="email"
                 type="email"
               >
@@ -186,13 +180,9 @@ export function LoginForm({
               </TextField>
             ) : null}
             {error ? <p className="text-danger text-sm">{error}</p> : null}
-            <button
-              className="h-11 w-full rounded-xl bg-accent text-sm font-medium text-accent-foreground disabled:opacity-60"
-              disabled={pending}
-              type="submit"
-            >
+            <Button className="h-11 w-full" isDisabled={pending} type="submit">
               {pending ? "Signing in…" : needsCode ? "Verify" : "Sign in"}
-            </button>
+            </Button>
           </form>
         )}
 
@@ -342,7 +332,9 @@ export function RegisterForm({ githubEnabled }: { githubEnabled: boolean }) {
             <FieldError />
           </TextField>
           {error ? <p className="text-danger text-sm">{error}</p> : null}
-          {message ? <p className="text-sm text-foreground">{message}</p> : null}
+          {message ? (
+            <p className="text-sm text-foreground">{message}</p>
+          ) : null}
           <Button className="h-11 w-full" isDisabled={pending} type="submit">
             {pending ? "Creating…" : "Create account"}
           </Button>

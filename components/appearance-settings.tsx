@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Checkbox, Label } from "@heroui/react";
 import clsx from "clsx";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
@@ -63,15 +64,16 @@ export function AppearanceSettings() {
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
           {LOCALES.map((option) => (
-            <button
+            <Button
               key={option.id}
               aria-pressed={locale === option.id}
               className={optionClass(locale === option.id)}
-              type="button"
-              onClick={() => setLocale(option.id)}
+              size="sm"
+              variant="ghost"
+              onPress={() => setLocale(option.id)}
             >
               {option.label}
-            </button>
+            </Button>
           ))}
         </div>
       </section>
@@ -83,15 +85,16 @@ export function AppearanceSettings() {
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
           {THEMES.map((option) => (
-            <button
+            <Button
               key={option.id}
               aria-pressed={theme === option.id}
               className={optionClass(theme === option.id)}
-              type="button"
-              onClick={() => setTheme(option.id)}
+              size="sm"
+              variant="ghost"
+              onPress={() => setTheme(option.id)}
             >
               {option.label}
-            </button>
+            </Button>
           ))}
         </div>
       </section>
@@ -103,15 +106,16 @@ export function AppearanceSettings() {
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
           {ACCENTS.map((accent) => (
-            <button
+            <Button
               key={accent.id}
               aria-pressed={appearance.accent === accent.id}
               className={clsx(
                 optionClass(appearance.accent === accent.id),
                 "flex items-center gap-2",
               )}
-              type="button"
-              onClick={() => update({ accent: accent.id })}
+              size="sm"
+              variant="ghost"
+              onPress={() => update({ accent: accent.id })}
             >
               <span
                 aria-hidden
@@ -119,7 +123,7 @@ export function AppearanceSettings() {
                 style={{ background: accent.swatch }}
               />
               {accent.label}
-            </button>
+            </Button>
           ))}
         </div>
       </section>
@@ -131,50 +135,53 @@ export function AppearanceSettings() {
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
           {DENSITIES.map((density) => (
-            <button
+            <Button
               key={density.id}
               aria-pressed={appearance.density === density.id}
               className={optionClass(appearance.density === density.id)}
-              type="button"
-              onClick={() => update({ density: density.id })}
+              size="sm"
+              variant="ghost"
+              onPress={() => update({ density: density.id })}
             >
               {density.label}
               <span className="ml-2 text-[11px] font-normal text-muted">
                 {density.hint}
               </span>
-            </button>
+            </Button>
           ))}
         </div>
       </section>
 
       <section>
-        <div className="flex items-start gap-3">
-          <input
-            checked={appearance.highContrast}
-            className="mt-0.5 h-4 w-4 cursor-pointer accent-[var(--accent)]"
-            id="appearance-contrast"
-            type="checkbox"
-            onChange={(e) => update({ highContrast: e.target.checked })}
-          />
-          <label className="cursor-pointer" htmlFor="appearance-contrast">
-            <span className="font-medium">Higher contrast</span>
-            <span className="block text-[12px] text-muted">
-              Darker secondary text and stronger borders.
-            </span>
-          </label>
-        </div>
+        <Checkbox
+          isSelected={appearance.highContrast}
+          onChange={(checked) => update({ highContrast: checked })}
+        >
+          <Checkbox.Content>
+            <Checkbox.Control>
+              <Checkbox.Indicator />
+            </Checkbox.Control>
+            <Label>
+              <span className="font-medium">Higher contrast</span>
+              <span className="block text-[12px] text-muted">
+                Darker secondary text and stronger borders.
+              </span>
+            </Label>
+          </Checkbox.Content>
+        </Checkbox>
       </section>
 
-      <button
+      <Button
         className="text-[12px] text-muted underline hover:text-foreground"
-        type="button"
-        onClick={() => {
+        size="sm"
+        variant="ghost"
+        onPress={() => {
           setTheme("light");
           update({ ...DEFAULT_APPEARANCE });
         }}
       >
         Reset to defaults
-      </button>
+      </Button>
 
       <p className="text-[12px] text-muted">
         These choices are saved in this browser, not on your account.

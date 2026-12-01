@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "@heroui/react";
+
 import { SHORTCUTS } from "@/lib/shortcuts/registry";
 
 export function ShortcutHelp({
@@ -15,11 +17,11 @@ export function ShortcutHelp({
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4">
-      <button
+      <Button
         aria-label="Close"
-        className="absolute inset-0"
-        type="button"
-        onClick={onClose}
+        className="absolute inset-0 h-auto w-full rounded-none bg-transparent hover:bg-transparent"
+        variant="ghost"
+        onPress={onClose}
       />
       <div className="relative z-10 w-full max-w-md rounded-xl border border-separator bg-background p-5 shadow-xl">
         <h2 className="font-display text-lg font-semibold">

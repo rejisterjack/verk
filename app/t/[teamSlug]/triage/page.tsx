@@ -5,6 +5,7 @@ import { ViewToolbar } from "@/components/page-header";
 import { TriageSuggest } from "@/components/triage-suggest";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { TriageRulesForm } from "@/components/triage-rules-form";
+import { SelectField } from "@/components/ui/select-field";
 import { triageIssueAction } from "@/lib/actions/issues";
 import { suggestTriage } from "@/lib/ai";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -191,49 +192,48 @@ export default async function TriagePage({
             }}
             className="mt-3 flex flex-wrap items-end gap-2"
           >
-            <label className="text-[12px] text-muted">
-              Status
-              <select
-                className="mt-1 block h-8 rounded-md border border-separator bg-background px-2 text-[13px]"
-                name="fromStatus"
-              >
-                {["BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"].map(
-                  (status) => (
-                    <option key={status} value={status}>
-                      {status}
-                    </option>
-                  ),
-                )}
-              </select>
-            </label>
-            <label className="text-[12px] text-muted">
-              Assign
-              <select
-                className="mt-1 block h-8 rounded-md border border-separator bg-background px-2 text-[13px]"
-                name="setAssigneeId"
-              >
-                <option value="">No change</option>
-                {members.map((member) => (
-                  <option key={member.user.id} value={member.user.id}>
-                    {member.user.name ?? member.user.email}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-[12px] text-muted">
-              Add label
-              <select
-                className="mt-1 block h-8 rounded-md border border-separator bg-background px-2 text-[13px]"
-                name="addLabelId"
-              >
-                <option value="">No label</option>
-                {labels.map((label) => (
-                  <option key={label.id} value={label.id}>
-                    {label.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <SelectField
+              className="w-40"
+              fullWidth={false}
+              label="Status"
+              name="fromStatus"
+              options={[
+                "BACKLOG",
+                "TODO",
+                "IN_PROGRESS",
+                "DONE",
+                "CANCELLED",
+              ].map((status) => ({ id: status, label: status }))}
+              size="sm"
+            />
+            <SelectField
+              className="w-44"
+              fullWidth={false}
+              label="Assign"
+              name="setAssigneeId"
+              options={[
+                { id: "", label: "No change" },
+                ...members.map((member) => ({
+                  id: member.user.id,
+                  label: member.user.name ?? member.user.email,
+                })),
+              ]}
+              size="sm"
+            />
+            <SelectField
+              className="w-44"
+              fullWidth={false}
+              label="Add label"
+              name="addLabelId"
+              options={[
+                { id: "", label: "No label" },
+                ...labels.map((label) => ({
+                  id: label.id,
+                  label: label.name,
+                })),
+              ]}
+              size="sm"
+            />
             <Button size="sm" type="submit">
               Add status rule
             </Button>

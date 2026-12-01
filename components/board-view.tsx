@@ -24,6 +24,7 @@ import {
   ArrowPathIcon,
   ExclamationTriangleIcon,
 } from "@heroicons/react/24/outline";
+import { Button } from "@heroui/react";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -138,16 +139,18 @@ function SortableCard({
             <ArrowPathIcon className="size-3 text-muted" title="Syncing" />
           ) : null}
           {issue.syncStatus === "conflict" ? (
-            <button
-              className="text-amber-600"
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onConflict(issue.id);
-              }}
-            >
-              <ExclamationTriangleIcon className="size-3" />
-            </button>
+            <span onPointerDown={(e) => e.stopPropagation()}>
+              <Button
+                isIconOnly
+                aria-label="Resolve sync conflict"
+                className="h-5 w-5 min-w-0 text-amber-600"
+                size="sm"
+                variant="ghost"
+                onPress={() => onConflict(issue.id)}
+              >
+                <ExclamationTriangleIcon className="size-3" />
+              </Button>
+            </span>
           ) : null}
           <PriorityChip quiet priority={issue.priority} />
         </div>

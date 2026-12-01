@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@heroui/react";
 import { useState } from "react";
 import {
   SparklesIcon,
@@ -103,25 +104,24 @@ export function McpShowcase() {
               <div className="flex items-center justify-between border-b border-separator/50 pb-3">
                 <div className="flex gap-2">
                   {(["cursor", "claude", "windsurf"] as const).map((tab) => (
-                    <button
+                    <Button
                       key={tab}
-                      className={`rounded-md px-3 py-1 font-mono text-xs font-medium capitalize transition-colors ${
-                        activeTab === tab
-                          ? "bg-accent text-accent-foreground font-semibold"
-                          : "text-muted hover:text-foreground"
-                      }`}
-                      type="button"
-                      onClick={() => setActiveTab(tab)}
+                      aria-pressed={activeTab === tab}
+                      className={`h-auto rounded-md px-3 py-1 font-mono text-xs font-medium capitalize ${activeTab === tab ? "bg-accent text-accent-foreground font-semibold" : "text-muted hover:text-foreground"}`}
+                      size="sm"
+                      variant="ghost"
+                      onPress={() => setActiveTab(tab)}
                     >
                       {tab}
-                    </button>
+                    </Button>
                   ))}
                 </div>
 
-                <button
-                  className="flex items-center gap-1 font-mono text-xs text-muted hover:text-foreground transition-colors cursor-pointer"
-                  type="button"
-                  onClick={handleCopy}
+                <Button
+                  className="h-auto items-center gap-1 font-mono text-xs text-muted hover:text-foreground"
+                  size="sm"
+                  variant="ghost"
+                  onPress={handleCopy}
                 >
                   {copied ? (
                     <>
@@ -134,7 +134,7 @@ export function McpShowcase() {
                       <span>Copy Config</span>
                     </>
                   )}
-                </button>
+                </Button>
               </div>
 
               <pre className="mt-3 overflow-x-auto font-mono text-xs leading-relaxed text-foreground/90 p-1">
@@ -164,17 +164,17 @@ export function McpShowcase() {
                     agent-session: claude-code
                   </span>
                 </div>
-                <button
-                  className="flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 font-mono text-xs font-semibold text-accent-foreground shadow-xs hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                  disabled={isSimulating}
-                  type="button"
-                  onClick={runSimulation}
+                <Button
+                  className="h-auto items-center gap-1.5 rounded-md px-3 py-1 font-mono text-xs font-semibold shadow-xs"
+                  isDisabled={isSimulating}
+                  size="sm"
+                  onPress={runSimulation}
                 >
                   <PlayIcon className="h-3.5 w-3.5" />
                   <span>
                     {isSimulating ? "Executing..." : "Run Agent Simulation"}
                   </span>
-                </button>
+                </Button>
               </div>
 
               {/* Console log area */}

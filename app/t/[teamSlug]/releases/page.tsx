@@ -1,14 +1,20 @@
 import { notFound, redirect } from "next/navigation";
 import NextLink from "next/link";
 
+import {
+  Button as HeroUIButton,
+  Input,
+  Label,
+  TextField,
+} from "@/components/ui/form-controls";
 import { ViewToolbar } from "@/components/page-header";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { SelectField } from "@/components/ui/select-field";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as releases from "@/lib/services/releases";
 import { issueKey } from "@/lib/utils";
 
-const fieldClass =
-  "mt-1 block h-8 rounded-md border border-separator bg-background px-2 text-[13px] text-foreground";
+const compactInput = "!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none";
 
 export default async function ReleasesPage({
   params,
@@ -117,10 +123,10 @@ export default async function ReleasesPage({
             action={createPipeline}
             className="flex flex-wrap items-end gap-2 border-b border-separator px-4 py-3"
           >
-            <label className="text-[12px] text-muted">
-              New pipeline
-              <input required className={fieldClass} name="name" />
-            </label>
+            <TextField isRequired className="w-48" name="name">
+              <Label className="text-[12px] text-muted">New pipeline</Label>
+              <Input className={compactInput} />
+            </TextField>
             <Button size="sm" type="submit" variant="tertiary">
               Add pipeline
             </Button>
@@ -129,24 +135,25 @@ export default async function ReleasesPage({
             action={create}
             className="flex flex-wrap items-end gap-2 border-b border-separator px-4 py-3"
           >
-            <label className="text-[12px] text-muted">
-              Name
-              <input required className={fieldClass} name="name" />
-            </label>
-            <label className="text-[12px] text-muted">
-              Target
-              <input className={fieldClass} name="targetDate" type="date" />
-            </label>
-            <label className="text-[12px] text-muted">
-              Pipeline
-              <select className={fieldClass} name="pipelineId">
-                {pipelines.map((pipeline) => (
-                  <option key={pipeline.id} value={pipeline.id}>
-                    {pipeline.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <TextField isRequired className="w-48" name="name">
+              <Label className="text-[12px] text-muted">Name</Label>
+              <Input className={compactInput} />
+            </TextField>
+            <TextField className="w-40" name="targetDate">
+              <Label className="text-[12px] text-muted">Target</Label>
+              <Input className={compactInput} type="date" />
+            </TextField>
+            <SelectField
+              className="w-44"
+              fullWidth={false}
+              label="Pipeline"
+              name="pipelineId"
+              options={pipelines.map((pipeline) => ({
+                id: pipeline.id,
+                label: pipeline.name,
+              }))}
+              size="sm"
+            />
             <Button size="sm" type="submit">
               Add release
             </Button>
@@ -173,18 +180,26 @@ export default async function ReleasesPage({
                         className="flex items-center gap-1"
                       >
                         <input name="stageId" type="hidden" value={stage.id} />
-                        <input
+                        <TextField
                           aria-label={`Rename ${stage.name}`}
-                          className="h-7 w-36 rounded-md border border-separator bg-background px-2 text-[12px]"
+                          className="w-36"
                           defaultValue={stage.name}
                           name="name"
-                        />
-                        <button
-                          className="text-[12px] text-muted"
+                        >
+                          <Label className="sr-only">{`Rename ${stage.name}`}</Label>
+                          <Input
+                            className="!h-7 !min-h-7 !px-2 !py-0 !text-[12px] leading-none"
+                            placeholder={stage.name}
+                          />
+                        </TextField>
+                        <HeroUIButton
+                          className="h-7 px-1 text-[12px] text-muted"
+                          size="sm"
                           type="submit"
+                          variant="ghost"
                         >
                           Rename
-                        </button>
+                        </HeroUIButton>
                       </form>
                     ) : (
                       <span>{stage.name}</span>
@@ -203,12 +218,14 @@ export default async function ReleasesPage({
                               type="hidden"
                               value={direction}
                             />
-                            <button
-                              className="text-[12px] text-muted"
+                            <HeroUIButton
+                              className="h-7 px-1 text-[12px] text-muted"
+                              size="sm"
                               type="submit"
+                              variant="ghost"
                             >
                               {direction === "up" ? "Up" : "Down"}
-                            </button>
+                            </HeroUIButton>
                           </form>
                         ))}
                         {pipeline.stages.length > 1 ? (
@@ -218,12 +235,14 @@ export default async function ReleasesPage({
                               type="hidden"
                               value={stage.id}
                             />
-                            <button
-                              className="text-[12px] text-danger"
+                            <HeroUIButton
+                              className="h-7 px-1 text-[12px] text-danger"
+                              size="sm"
                               type="submit"
+                              variant="ghost"
                             >
                               Delete
-                            </button>
+                            </HeroUIButton>
                           </form>
                         ) : null}
                       </>
@@ -234,10 +253,10 @@ export default async function ReleasesPage({
               {canEdit ? (
                 <form action={addStage} className="mt-2 flex items-end gap-2">
                   <input name="pipelineId" type="hidden" value={pipeline.id} />
-                  <label className="text-[12px] text-muted">
-                    New stage
-                    <input required className={fieldClass} name="name" />
-                  </label>
+                  <TextField isRequired className="w-48" name="name">
+                    <Label className="text-[12px] text-muted">New stage</Label>
+                    <Input className={compactInput} />
+                  </TextField>
                   <Button size="sm" type="submit" variant="tertiary">
                     Add stage
                   </Button>
@@ -278,17 +297,20 @@ export default async function ReleasesPage({
                         type="hidden"
                         value={release.id}
                       />
-                      <select
-                        className="h-8 rounded-md border border-separator bg-background px-2 text-[12px]"
-                        defaultValue={release.stageId ?? firstStageId}
+                      <SelectField
+                        hideLabel
+                        className="w-40"
+                        defaultValue={release.stageId ?? firstStageId ?? ""}
+                        fullWidth={false}
+                        label="Stage"
                         name="stageId"
-                      >
-                        {stages.map((stage) => (
-                          <option key={stage.id} value={stage.id}>
-                            {stage.name}
-                          </option>
-                        ))}
-                      </select>
+                        options={stages.map((stage) => ({
+                          id: stage.id,
+                          label: stage.name,
+                        }))}
+                        placeholder="Stage"
+                        size="sm"
+                      />
                       <Button size="sm" type="submit" variant="tertiary">
                         Save
                       </Button>

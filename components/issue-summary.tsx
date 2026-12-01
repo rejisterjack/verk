@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@heroui/react";
 import { useState } from "react";
 
 /** A "Summarize" button for the issue page. The result is shown, never saved or applied. */
@@ -39,14 +40,15 @@ export function IssueSummary({
 
   return (
     <div className="mt-4 text-sm">
-      <button
-        className="h-7 rounded-md border border-separator px-2 text-[12px] hover:bg-default disabled:opacity-50"
-        disabled={pending}
-        type="button"
-        onClick={() => void run()}
+      <Button
+        className="h-7 px-2 text-[12px]"
+        isDisabled={pending}
+        size="sm"
+        variant="outline"
+        onPress={() => void run()}
       >
         {pending ? "Summarizing…" : "Summarize"}
-      </button>
+      </Button>
       {text ? (
         <div className="mt-2 rounded-lg border border-separator bg-surface/60 p-3">
           <p className="text-[11px] font-medium uppercase tracking-wide text-muted">

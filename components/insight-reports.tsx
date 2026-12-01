@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Checkbox, Input, Label, TextField } from "@heroui/react";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -9,8 +10,7 @@ import {
   saveInsightReportAction,
 } from "@/lib/actions/insight-reports";
 
-const inputClass =
-  "h-7 rounded-md border border-separator bg-transparent px-2 text-[12px]";
+const compactInput = "!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none";
 
 type Report = {
   id: string;
@@ -70,12 +70,14 @@ export function InsightReports({
                 <span className="text-[11px] text-muted">private</span>
               ) : null}
               {report.mine || isAdmin ? (
-                <button
+                <Button
+                  isIconOnly
                   aria-label={`Delete ${report.name}`}
-                  className="text-muted hover:text-danger"
-                  disabled={pending}
-                  type="button"
-                  onClick={() =>
+                  className="h-5 w-5 min-w-0 text-muted hover:text-danger"
+                  isDisabled={pending}
+                  size="sm"
+                  variant="ghost"
+                  onPress={() =>
                     startTransition(async () => {
                       const result = await deleteInsightReportAction(
                         teamSlug,
@@ -88,7 +90,7 @@ export function InsightReports({
                   }
                 >
                   ×
-                </button>
+                </Button>
               ) : null}
             </li>
           ))}
@@ -117,24 +119,31 @@ export function InsightReports({
             });
           }}
         >
-          <input
-            required
-            className={inputClass}
-            maxLength={80}
-            name="name"
-            placeholder="Name this report"
-          />
-          <label className="inline-flex items-center gap-1 text-muted">
-            <input defaultChecked name="shared" type="checkbox" />
-            Share with the team
-          </label>
-          <button
-            className="h-7 rounded-md border border-separator px-2 hover:bg-default disabled:opacity-50"
-            disabled={pending}
+          <TextField isRequired className="w-44" name="name">
+            <Label className="sr-only">Name this report</Label>
+            <Input
+              className={compactInput}
+              maxLength={80}
+              placeholder="Name this report"
+            />
+          </TextField>
+          <Checkbox defaultSelected name="shared" value="on">
+            <Checkbox.Content>
+              <Checkbox.Control>
+                <Checkbox.Indicator />
+              </Checkbox.Control>
+              <Label className="text-muted">Share with the team</Label>
+            </Checkbox.Content>
+          </Checkbox>
+          <Button
+            className="h-7 px-2 text-[12px]"
+            isDisabled={pending}
+            size="sm"
             type="submit"
+            variant="outline"
           >
             Save this query
-          </button>
+          </Button>
         </form>
       ) : null}
       {error ? (

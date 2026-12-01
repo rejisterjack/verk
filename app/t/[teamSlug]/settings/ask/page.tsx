@@ -1,11 +1,19 @@
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 
+import {
+  Checkbox,
+  Input,
+  Label,
+  TextField,
+} from "@/components/ui/form-controls";
 import { AskSettings } from "@/components/ask-settings";
 import { ViewToolbar } from "@/components/page-header";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { createAskForm, getAskLink, listAskForms } from "@/lib/services/asks";
 import { SubmitButton as Button } from "@/components/submit-button";
+
+const compactInput = "!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none";
 
 export default async function AskSettingsPage({
   params,
@@ -26,9 +34,15 @@ export default async function AskSettingsPage({
   async function addForm(formData: FormData) {
     "use server";
     const ctx = await requireTeamBySlug(teamSlug, "ADMIN");
-    const fields = ["title", "details", "name", "email", "priority", "label", "project"].filter(
-      (field) => formData.get(field) === "on" || field === "title",
-    );
+    const fields = [
+      "title",
+      "details",
+      "name",
+      "email",
+      "priority",
+      "label",
+      "project",
+    ].filter((field) => formData.get(field) === "on" || field === "title");
     const showField = String(formData.get("showField") ?? "");
     const showEquals = String(formData.get("showEquals") ?? "");
 
@@ -66,17 +80,33 @@ export default async function AskSettingsPage({
       />
       <form action={addForm} className="mt-6 space-y-2 text-sm">
         <h2 className="font-medium">Another form</h2>
-        <input className="h-8 rounded border border-separator px-2" name="name" placeholder="Name" required />
+        <TextField isRequired className="w-64" name="name">
+          <Label className="sr-only">Name</Label>
+          <Input className={compactInput} placeholder="Name" />
+        </TextField>
         <div className="flex flex-wrap gap-3 text-[12px]">
-          {["details", "name", "email", "priority", "label", "project"].map((field) => (
-            <label key={field} className="inline-flex items-center gap-1">
-              <input name={field} type="checkbox" /> {field}
-            </label>
-          ))}
+          {["details", "name", "email", "priority", "label", "project"].map(
+            (field) => (
+              <Checkbox key={field} name={field} value="on">
+                <Checkbox.Content>
+                  <Checkbox.Control>
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                  <Label className="text-[12px]">{field}</Label>
+                </Checkbox.Content>
+              </Checkbox>
+            ),
+          )}
         </div>
         <div className="flex gap-2">
-          <input className="h-8 rounded border border-separator px-2" name="showField" placeholder="Show if field" />
-          <input className="h-8 rounded border border-separator px-2" name="showEquals" placeholder="equals" />
+          <TextField className="w-48" name="showField">
+            <Label className="sr-only">Show if field</Label>
+            <Input className={compactInput} placeholder="Show if field" />
+          </TextField>
+          <TextField className="w-48" name="showEquals">
+            <Label className="sr-only">equals</Label>
+            <Input className={compactInput} placeholder="equals" />
+          </TextField>
         </div>
         <Button type="submit">Create form</Button>
         <ul className="text-[12px] text-muted">

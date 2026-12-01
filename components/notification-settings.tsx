@@ -1,5 +1,6 @@
 "use client";
 
+import { Checkbox, Label } from "@heroui/react";
 import { useState, useTransition } from "react";
 
 import { saveNotificationPrefsAction } from "@/lib/actions/notifications";
@@ -45,25 +46,30 @@ export function NotificationSettings({
     <div className="space-y-1 text-sm">
       {NOTIFICATION_TYPES.map((type) => {
         const on = !muted.has(type.id);
-        const id = `notify-${type.id}`;
 
         return (
           <div
             key={type.id}
             className="flex items-start gap-3 rounded-md px-1 py-2"
           >
-            <input
-              checked={on}
-              className="mt-0.5 h-4 w-4 cursor-pointer accent-[var(--accent)]"
-              disabled={pending}
-              id={id}
-              type="checkbox"
-              onChange={(e) => toggle(type.id, e.target.checked)}
-            />
-            <label className="cursor-pointer" htmlFor={id}>
-              <span className="font-medium">{type.label}</span>
-              <span className="block text-[12px] text-muted">{type.hint}</span>
-            </label>
+            <Checkbox
+              className="mt-0.5"
+              isDisabled={pending}
+              isSelected={on}
+              onChange={(checked) => toggle(type.id, checked)}
+            >
+              <Checkbox.Content>
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+                <Label>
+                  <span className="font-medium">{type.label}</span>
+                  <span className="block text-[12px] text-muted">
+                    {type.hint}
+                  </span>
+                </Label>
+              </Checkbox.Content>
+            </Checkbox>
           </div>
         );
       })}

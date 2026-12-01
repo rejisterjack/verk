@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@heroui/react";
 import { useState } from "react";
 import {
   ViewColumnsIcon,
@@ -47,19 +48,17 @@ export function FeatureTabs() {
             const isActive = activeTab === tab.id;
 
             return (
-              <button
+              <Button
                 key={tab.id}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition-all cursor-pointer ${
-                  isActive
-                    ? "bg-accent text-accent-foreground shadow-md font-semibold"
-                    : "border border-separator/70 bg-surface/80 text-muted hover:border-foreground/30 hover:text-foreground"
-                }`}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
+                aria-pressed={isActive}
+                className={`h-auto items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium ${isActive ? "bg-accent text-accent-foreground shadow-md font-semibold" : "border border-separator/70 bg-surface/80 text-muted hover:border-foreground/30 hover:text-foreground"}`}
+                size="sm"
+                variant="ghost"
+                onPress={() => setActiveTab(tab.id)}
               >
                 <Icon className="h-4 w-4" />
                 <span>{tab.label}</span>
-              </button>
+              </Button>
             );
           })}
         </div>

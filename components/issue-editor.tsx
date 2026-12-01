@@ -7,6 +7,7 @@ import { parseDate } from "@internationalized/date";
 import {
   Button,
   Calendar,
+  Checkbox,
   DateField,
   DatePicker,
   Input,
@@ -631,7 +632,8 @@ export function IssueEditor({
           ) : null}
           {readOnly ? (
             <p className="text-sm text-muted">
-              Visibility: {issue.visibility === "RESTRICTED" ? "Restricted" : "Team"}
+              Visibility:{" "}
+              {issue.visibility === "RESTRICTED" ? "Restricted" : "Team"}
             </p>
           ) : (
             <SelectField
@@ -652,16 +654,22 @@ export function IssueEditor({
             {members
               .filter((member) => member.id !== currentUserId)
               .map((member) => (
-                <label key={member.id} className="flex items-center gap-2">
-                  <input
-                    defaultChecked={readerIds.includes(member.id)}
-                    disabled={readOnly}
-                    name="readerIds"
-                    type="checkbox"
-                    value={member.id}
-                  />
-                  {member.name ?? member.email}
-                </label>
+                <Checkbox
+                  key={member.id}
+                  defaultSelected={readerIds.includes(member.id)}
+                  isDisabled={readOnly}
+                  name="readerIds"
+                  value={member.id}
+                >
+                  <Checkbox.Content>
+                    <Checkbox.Control>
+                      <Checkbox.Indicator />
+                    </Checkbox.Control>
+                    <Label className="text-sm">
+                      {member.name ?? member.email}
+                    </Label>
+                  </Checkbox.Content>
+                </Checkbox>
               ))}
           </fieldset>
           {!readOnly ? (

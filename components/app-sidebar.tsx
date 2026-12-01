@@ -74,14 +74,14 @@ function TeamSwitcher({
 
   return (
     <div ref={rootRef} className="relative min-w-0">
-      <button
+      <Button
         aria-controls={listId}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-label="Switch team"
-        className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors hover:bg-default focus-visible:ring-2 focus-visible:ring-accent/40"
-        type="button"
-        onClick={() => setOpen((value) => !value)}
+        className="h-8 w-full min-w-0 justify-start gap-2 rounded-md px-1.5 text-left font-normal"
+        variant="ghost"
+        onPress={() => setOpen((value) => !value)}
       >
         <span
           aria-hidden
@@ -89,7 +89,7 @@ function TeamSwitcher({
         >
           {initial}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-tight text-foreground">
+        <span className="min-w-0 flex-1 truncate text-left text-[13px] font-semibold tracking-tight text-foreground">
           {current?.name ?? "Team"}
         </span>
         <ChevronDownIcon
@@ -98,7 +98,7 @@ function TeamSwitcher({
             open && "rotate-180",
           )}
         />
-      </button>
+      </Button>
       {open ? (
         <ul
           aria-label="Teams"
@@ -112,15 +112,15 @@ function TeamSwitcher({
 
             return (
               <li key={team.slug} aria-selected={selected} role="option">
-                <button
+                <Button
                   className={clsx(
-                    "flex w-full min-w-0 items-center gap-2 px-2 py-1.5 text-left text-[13px] transition-colors",
+                    "h-auto w-full min-w-0 justify-start gap-2 rounded-none px-2 py-1.5 text-left text-[13px] font-normal",
                     selected
                       ? "bg-accent/10 text-accent"
                       : "text-foreground hover:bg-default",
                   )}
-                  type="button"
-                  onClick={() => {
+                  variant="ghost"
+                  onPress={() => {
                     setOpen(false);
                     if (team.slug !== teamSlug) {
                       router.push(`/t/${team.slug}/issues`);
@@ -133,7 +133,7 @@ function TeamSwitcher({
                   >
                     {letter}
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-medium">
+                  <span className="min-w-0 flex-1 truncate text-left font-medium">
                     {team.name}
                   </span>
                   {selected ? (
@@ -141,7 +141,7 @@ function TeamSwitcher({
                       Current
                     </span>
                   ) : null}
-                </button>
+                </Button>
               </li>
             );
           })}
@@ -236,10 +236,11 @@ function Section({
 }) {
   return (
     <div className="space-y-0.5">
-      <button
-        className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium uppercase tracking-wide text-muted hover:bg-default hover:text-foreground"
-        type="button"
-        onClick={onToggle}
+      <Button
+        className="h-auto w-full justify-start gap-1 rounded-md px-2 py-1 text-left text-[11px] font-medium uppercase tracking-wide text-muted hover:text-foreground"
+        size="sm"
+        variant="ghost"
+        onPress={onToggle}
       >
         <ChevronDownIcon
           className={clsx(
@@ -248,7 +249,7 @@ function Section({
           )}
         />
         {title}
-      </button>
+      </Button>
       {open ? <div className="space-y-0.5">{children}</div> : null}
     </div>
   );
@@ -306,49 +307,50 @@ function FavoriteRow({
       >
         <span className="truncate">{link.label}</span>
       </NextLink>
-      <button
+      <Button
         aria-expanded={menu}
         aria-label={`Options for ${link.label}`}
-        className="absolute right-1 hidden rounded px-1 text-[12px] text-muted hover:text-foreground group-hover:block focus:block"
-        type="button"
-        onClick={() => setMenu((open) => !open)}
+        className="absolute right-1 hidden h-auto rounded px-1 py-0 text-[12px] font-normal text-muted hover:text-foreground group-hover:block focus:block"
+        size="sm"
+        variant="ghost"
+        onPress={() => setMenu((open) => !open)}
       >
         ⋯
-      </button>
+      </Button>
       {menu ? (
         <div
           className="absolute right-1 top-full z-30 w-40 rounded-md border border-separator bg-surface p-1 text-[12px] shadow-lg"
           role="menu"
         >
-          <button
-            className="block w-full rounded px-2 py-1 text-left hover:bg-default disabled:opacity-40"
-            disabled={index === 0}
-            role="menuitem"
-            type="button"
-            onClick={() => {
+          <Button
+            className="block h-auto w-full justify-start rounded px-2 py-1 text-left text-[12px] font-normal"
+            isDisabled={index === 0}
+            size="sm"
+            variant="ghost"
+            onPress={() => {
               onMove(index, index - 1);
               setMenu(false);
             }}
           >
             Move up
-          </button>
-          <button
-            className="block w-full rounded px-2 py-1 text-left hover:bg-default disabled:opacity-40"
-            disabled={index === total - 1}
-            role="menuitem"
-            type="button"
-            onClick={() => {
+          </Button>
+          <Button
+            className="block h-auto w-full justify-start rounded px-2 py-1 text-left text-[12px] font-normal"
+            isDisabled={index === total - 1}
+            size="sm"
+            variant="ghost"
+            onPress={() => {
               onMove(index, index + 1);
               setMenu(false);
             }}
           >
             Move down
-          </button>
-          <button
-            className="block w-full rounded px-2 py-1 text-left hover:bg-default"
-            role="menuitem"
-            type="button"
-            onClick={() => {
+          </Button>
+          <Button
+            className="block h-auto w-full justify-start rounded px-2 py-1 text-left text-[12px] font-normal"
+            size="sm"
+            variant="ghost"
+            onPress={() => {
               const name = window.prompt(
                 "Folder name (leave empty for none)",
                 link.folder ?? "",
@@ -359,7 +361,7 @@ function FavoriteRow({
             }}
           >
             {link.folder ? "Change folder…" : "Move to folder…"}
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>
@@ -423,11 +425,12 @@ function FavoritesSection({
 
         return (
           <div key={folder} className="space-y-0.5">
-            <button
+            <Button
               aria-expanded={!isClosed}
-              className="flex w-full items-center gap-1 rounded-md px-2 py-1 pl-5 text-[12px] font-medium text-muted hover:bg-default hover:text-foreground"
-              type="button"
-              onClick={() =>
+              className="h-auto w-full justify-start gap-1 rounded-md px-2 py-1 pl-5 text-left text-[12px] font-medium text-muted hover:text-foreground"
+              size="sm"
+              variant="ghost"
+              onPress={() =>
                 setClosed((prev) => {
                   const next = new Set(prev);
 
@@ -443,7 +446,7 @@ function FavoritesSection({
               />
               <span className="truncate">{folder}</span>
               <span className="ml-auto text-[10px]">{items.length}</span>
-            </button>
+            </Button>
             {isClosed
               ? null
               : items.map((link) => (
@@ -686,60 +689,60 @@ export function AppSidebar({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
-      <nav className="flex flex-col gap-0.5">
-        {topLinks.map((item) => (
-          <NavLink key={item.label + item.href} item={item} />
-        ))}
-      </nav>
+        <nav className="flex flex-col gap-0.5">
+          {topLinks.map((item) => (
+            <NavLink key={item.label + item.href} item={item} />
+          ))}
+        </nav>
 
-      {useFavorites ? (
-        <FavoritesSection favorites={favorites} teamSlug={teamSlug} />
-      ) : null}
+        {useFavorites ? (
+          <FavoritesSection favorites={favorites} teamSlug={teamSlug} />
+        ) : null}
 
-      {!useFavorites && views.length ? (
+        {!useFavorites && views.length ? (
+          <Section
+            open={favOpen}
+            title="Favorites"
+            onToggle={() => setFavOpen((v) => !v)}
+          >
+            {views.map((v) => (
+              <NextLink
+                key={v.id}
+                className="flex items-center gap-2 rounded-md px-2 py-1 pl-7 text-[13px] text-muted hover:bg-default hover:text-foreground"
+                href={`${base}/issues?view=${v.id}`}
+              >
+                {v.name}
+              </NextLink>
+            ))}
+          </Section>
+        ) : null}
+
         <Section
-          open={favOpen}
-          title="Favorites"
-          onToggle={() => setFavOpen((v) => !v)}
+          open={teamOpen}
+          title={teamName ?? "Team"}
+          onToggle={() => setTeamOpen((v) => !v)}
         >
-          {views.map((v) => (
-            <NextLink
-              key={v.id}
-              className="flex items-center gap-2 rounded-md px-2 py-1 pl-7 text-[13px] text-muted hover:bg-default hover:text-foreground"
-              href={`${base}/issues?view=${v.id}`}
-            >
-              {v.name}
-            </NextLink>
+          {teamLinks.map((item) => (
+            <NavLink
+              key={item.label + item.href}
+              indent
+              item={item}
+              nested={item.label === "Current" || item.label === "Upcoming"}
+            />
           ))}
         </Section>
-      ) : null}
 
-      <Section
-        open={teamOpen}
-        title={teamName ?? "Team"}
-        onToggle={() => setTeamOpen((v) => !v)}
-      >
-        {teamLinks.map((item) => (
-          <NavLink
-            key={item.label + item.href}
-            indent
-            item={item}
-            nested={item.label === "Current" || item.label === "Upcoming"}
-          />
-        ))}
-      </Section>
+        <Section
+          open={moreOpen}
+          title="More"
+          onToggle={() => setMoreManualOpen((v) => !v)}
+        >
+          {moreLinks.map((item) => (
+            <NavLink key={item.label + item.href} indent item={item} />
+          ))}
+        </Section>
 
-      <Section
-        open={moreOpen}
-        title="More"
-        onToggle={() => setMoreManualOpen((v) => !v)}
-      >
-        {moreLinks.map((item) => (
-          <NavLink key={item.label + item.href} indent item={item} />
-        ))}
-      </Section>
-
-      <InstallPrompt />
+        <InstallPrompt />
       </div>
       <div className="flex flex-col gap-0.5 px-1 pb-1 text-[11px] text-muted">
         <span className="px-1">⌘K · C · ?</span>
@@ -752,20 +755,23 @@ export function AppSidebar({
             Workspace
           </NextLink>
         ) : null}
-        <button
-          className="rounded-md px-2 py-1 text-left hover:bg-default hover:text-foreground"
-          type="button"
-          onClick={() => router.push("/onboarding")}
+        <Button
+          className="h-auto w-full justify-start rounded-md px-2 py-1 text-left text-[11px] font-normal hover:text-foreground"
+          size="sm"
+          variant="ghost"
+          onPress={() => router.push("/onboarding")}
         >
           New team
-        </button>
+        </Button>
         <form action={logoutAction}>
-          <button
-            className="w-full rounded-md px-2 py-1 text-left hover:bg-default hover:text-foreground"
+          <Button
+            className="h-auto w-full justify-start rounded-md px-2 py-1 text-left text-[11px] font-normal hover:text-foreground"
+            size="sm"
             type="submit"
+            variant="ghost"
           >
             Sign out
-          </button>
+          </Button>
         </form>
       </div>
     </aside>
