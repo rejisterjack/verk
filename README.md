@@ -1,12 +1,42 @@
 # Verk
 
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Frejisterjack%2Fverk&env=DATABASE_URL,DIRECT_URL,AUTH_SECRET,AUTH_URL&envDescription=Required%3A%20DATABASE_URL%20(Neon%20pooled)%2C%20DIRECT_URL%20(Neon%20direct)%2C%20AUTH_SECRET%2C%20AUTH_URL&project-name=verk&repository-name=verk)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0d9488.svg)](LICENSE)
+[![Next.js](https://img.shields.io/badge/Next.js-16-000000.svg)](https://nextjs.org)
+[![HeroUI](https://img.shields.io/badge/HeroUI-v3-0d9488.svg)](https://heroui.com)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-0d9488.svg)](CONTRIBUTING.md)
+
 **Linear UX, Vercel deploy, Neon database, free forever.**
 
 Minimal project management for solo developers and small teams — issues, cycles, board & list views, team RBAC, and a built-in MCP server so AI agents can work your backlog natively.
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Frejisterjack%2Fverk&env=DATABASE_URL,DIRECT_URL,AUTH_SECRET,AUTH_URL&envDescription=Required%3A%20DATABASE_URL%20(Neon%20pooled)%2C%20DIRECT_URL%20(Neon%20direct)%2C%20AUTH_SECRET%2C%20AUTH_URL&project-name=verk&repository-name=verk)
+**Live demo (fake data, resets daily): [verk.rejisterjack.com](https://verk.rejisterjack.com) — sign in as `demo@verk.dev` / `demo1234`**
 
-Demo (fake data): [verk.rejisterjack.com](https://verk.rejisterjack.com)
+## Screenshots
+
+| Issues — keyboard-driven list | Board — drag and drop |
+|---|---|
+| ![Issues list](docs/screenshots/issues-list.png) | ![Board view](docs/screenshots/board.png) |
+
+| Issue detail | Bulk actions (select rows, shift-click a range) |
+|---|---|
+| ![Issue detail](docs/screenshots/issue-detail.png) | ![Bulk actions](docs/screenshots/bulk-actions.png) |
+
+| ⌘K command menu | Advanced filter builder |
+|---|---|
+| ![Command palette](docs/screenshots/command-palette.png) | ![Filter builder](docs/screenshots/filter-builder.png) |
+
+| Insights | Sprint cycles |
+|---|---|
+| ![Insights](docs/screenshots/insights.png) | ![Cycles](docs/screenshots/cycles.png) |
+
+| Dark mode | Appearance settings |
+|---|---|
+| ![Board in dark mode](docs/screenshots/board-dark.png) | ![Appearance settings](docs/screenshots/settings-appearance.png) |
+
+| Landing page | Mobile |
+|---|---|
+| ![Landing page](docs/screenshots/landing.png) | <img src="docs/screenshots/mobile-menu.png" alt="Mobile menu" width="300"> |
 
 ## Features
 
