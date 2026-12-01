@@ -133,7 +133,8 @@ export async function leaveTeamAction(teamSlug: string, formData: FormData) {
     return { ok: true as const };
   } catch (error) {
     return {
-      error: error instanceof Error ? error.message : "Could not leave the team",
+      error:
+        error instanceof Error ? error.message : "Could not leave the team",
     };
   }
 }

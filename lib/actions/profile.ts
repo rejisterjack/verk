@@ -20,7 +20,9 @@ export async function updateProfileAction(formData: FormData) {
   if (!user) return { error: "Sign in first." };
 
   const name = String(formData.get("name") ?? "").trim();
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const email = String(formData.get("email") ?? "")
+    .trim()
+    .toLowerCase();
   const password = String(formData.get("password") ?? "");
 
   if (!name || name.length > 100) {

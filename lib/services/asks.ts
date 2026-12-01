@@ -115,7 +115,15 @@ export async function findTeamByAskToken(token: string) {
   };
 }
 
-const ASK_FIELDS = ["title", "details", "name", "email", "priority", "label", "project"];
+const ASK_FIELDS = [
+  "title",
+  "details",
+  "name",
+  "email",
+  "priority",
+  "label",
+  "project",
+];
 
 export async function listAskForms(teamId: string) {
   return prisma.askForm.findMany({

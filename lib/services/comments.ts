@@ -106,12 +106,7 @@ export async function addComment(
   await notifyTeamSlack(team, `Comment on ${issue.title}`);
   const { runAutomations } = await import("@/lib/services/automations");
 
-  await runAutomations(
-    teamId,
-    issueId,
-    { commentCreated: true },
-    authorId,
-  );
+  await runAutomations(teamId, issueId, { commentCreated: true }, authorId);
 
   return comment;
 }

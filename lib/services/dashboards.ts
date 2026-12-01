@@ -1,7 +1,8 @@
+import type { Role } from "@/lib/generated/prisma/client";
+
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
-import type { Role } from "@/lib/generated/prisma/client";
 
 const KINDS = ["insight", "burndown", "velocity", "markdown"] as const;
 

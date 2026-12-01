@@ -25,9 +25,13 @@ export async function resendVerificationAction() {
   });
 
   if (!user) return { error: "Sign in first." };
-  if (user.emailVerified) return { message: "This email is already confirmed." };
+  if (user.emailVerified)
+    return { message: "This email is already confirmed." };
 
-  const result = await issueEmailVerification(user.email, await requestOrigin());
+  const result = await issueEmailVerification(
+    user.email,
+    await requestOrigin(),
+  );
 
   return {
     message: result.mailed

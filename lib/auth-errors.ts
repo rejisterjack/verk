@@ -2,7 +2,11 @@
 export function isStaleSessionError(error: unknown) {
   if (!error || typeof error !== "object") return false;
 
-  const record = error as { name?: unknown; message?: unknown; cause?: unknown };
+  const record = error as {
+    name?: unknown;
+    message?: unknown;
+    cause?: unknown;
+  };
   const name = typeof record.name === "string" ? record.name : "";
   const message = typeof record.message === "string" ? record.message : "";
   const cause =
@@ -13,7 +17,6 @@ export function isStaleSessionError(error: unknown) {
   const text = `${name} ${message} ${causeMessage}`;
 
   return (
-    name === "JWTSessionError" ||
-    text.includes("no matching decryption secret")
+    name === "JWTSessionError" || text.includes("no matching decryption secret")
   );
 }

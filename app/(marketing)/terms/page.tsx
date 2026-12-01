@@ -27,8 +27,8 @@ export default function TermsPage() {
       </p>
       <h2>Availability</h2>
       <p>
-        Uptime and backups are your responsibility. Free Neon and Vercel tiers may
-        sleep or impose usage limits documented by those vendors.
+        Uptime and backups are your responsibility. Free Neon and Vercel tiers
+        may sleep or impose usage limits documented by those vendors.
       </p>
       <h2>Changes</h2>
       <p>

@@ -1,9 +1,5 @@
 export type FlowStatus =
-  | "BACKLOG"
-  | "TODO"
-  | "IN_PROGRESS"
-  | "DONE"
-  | "CANCELLED";
+  "BACKLOG" | "TODO" | "IN_PROGRESS" | "DONE" | "CANCELLED";
 
 export const FLOW_STATUSES: FlowStatus[] = [
   "BACKLOG",
@@ -46,7 +42,9 @@ function statusOn(issue: FlowIssue, end: Date): FlowStatus {
     }
   }
   if (!issue.changes.length) return issue.status;
-  const first = [...issue.changes].sort((a, b) => a.at.getTime() - b.at.getTime())[0];
+  const first = [...issue.changes].sort(
+    (a, b) => a.at.getTime() - b.at.getTime(),
+  )[0];
 
   if (first && end.getTime() < first.at.getTime()) {
     return "BACKLOG";

@@ -1,6 +1,6 @@
-import { NextRequest } from "next/server";
-
 import { createHash } from "node:crypto";
+
+import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
 import { summarizeIssue } from "@/lib/ai";

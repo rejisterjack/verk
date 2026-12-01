@@ -1,5 +1,8 @@
 import { prisma } from "@/lib/db";
-import { guestIssueScope, readableIssueScope } from "@/lib/services/guest-scope";
+import {
+  guestIssueScope,
+  readableIssueScope,
+} from "@/lib/services/guest-scope";
 import {
   buildRoadmap,
   type InitiativeInput,

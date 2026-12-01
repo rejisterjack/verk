@@ -161,7 +161,14 @@ const updateSchema = z.object({
   color: z.string().optional(),
   requiredFields: z
     .array(
-      z.enum(["assignee", "estimate", "dueDate", "startDate", "project", "cycle"]),
+      z.enum([
+        "assignee",
+        "estimate",
+        "dueDate",
+        "startDate",
+        "project",
+        "cycle",
+      ]),
     )
     .max(6)
     .optional(),

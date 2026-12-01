@@ -51,7 +51,9 @@ export async function recordGitStatus(input: StatusPatch) {
       await prisma.issueLink.update({
         where: { id: link.id },
         data: {
-          ...(input.checkName !== undefined ? { checkName: input.checkName } : {}),
+          ...(input.checkName !== undefined
+            ? { checkName: input.checkName }
+            : {}),
           ...(input.checkStatus !== undefined
             ? { checkStatus: input.checkStatus }
             : {}),
@@ -62,7 +64,9 @@ export async function recordGitStatus(input: StatusPatch) {
           ...(input.deployStatus !== undefined
             ? { deployStatus: input.deployStatus }
             : {}),
-          ...(input.deployUrl !== undefined ? { deployUrl: input.deployUrl } : {}),
+          ...(input.deployUrl !== undefined
+            ? { deployUrl: input.deployUrl }
+            : {}),
         },
       });
       updated += 1;

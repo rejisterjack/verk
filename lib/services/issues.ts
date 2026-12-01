@@ -510,9 +510,8 @@ export async function createIssue(
             title: `Triage: ${issue.title}`,
           },
         });
-        const { emailInboxNotices } = await import(
-          "@/lib/services/notifications"
-        );
+        const { emailInboxNotices } =
+          await import("@/lib/services/notifications");
 
         await emailInboxNotices({
           userIds: [owner],
@@ -524,7 +523,8 @@ export async function createIssue(
     }
     await notifyTeamSlack(team, `Created: ${issue.title}`);
     if (issue.assigneeId && issue.assigneeId !== userId) {
-      const { emailInboxNotices } = await import("@/lib/services/notifications");
+      const { emailInboxNotices } =
+        await import("@/lib/services/notifications");
 
       await emailInboxNotices({
         userIds: [issue.assigneeId],

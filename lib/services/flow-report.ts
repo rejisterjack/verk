@@ -1,5 +1,10 @@
 import { prisma } from "@/lib/db";
-import { cumulativeFlow, cycleTimeDays, dayKeys, type FlowStatus } from "@/lib/flow";
+import {
+  cumulativeFlow,
+  cycleTimeDays,
+  dayKeys,
+  type FlowStatus,
+} from "@/lib/flow";
 import { readableIssueScope } from "@/lib/services/guest-scope";
 
 export async function flowReport(teamId: string, userId?: string | null) {
