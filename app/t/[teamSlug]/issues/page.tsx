@@ -1,5 +1,6 @@
 import type { IssueStatus, Priority } from "@/lib/generated/prisma/client";
 
+import { ArchiveBoxIcon, ArrowDownTrayIcon } from "@heroicons/react/24/outline";
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import NextLink from "next/link";
@@ -18,6 +19,7 @@ import { parseGroupBy, parseSortBy } from "@/lib/list-display";
 import { IssuesListClient } from "@/components/issues-list-client";
 import { ViewToolbar } from "@/components/page-header";
 import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as issuesService from "@/lib/services/issues";
 import * as cyclesService from "@/lib/services/cycles";
@@ -27,7 +29,7 @@ import * as projectsService from "@/lib/services/projects";
 import * as viewsService from "@/lib/services/views";
 import { statusToWorkflowKey } from "@/lib/labels";
 import { getWorkflow } from "@/lib/services/workflow";
-import { TYPE_TO_STATUS } from "@/lib/workflow";
+import { TYPE_COLORS, TYPE_TO_STATUS } from "@/lib/workflow";
 import { listTemplates } from "@/lib/services/surface";
 import { type Filter } from "@/lib/issue-filter";
 import { serverTranslator } from "@/lib/server-locale";
@@ -232,6 +234,27 @@ export default async function IssuesPage({
     : listResult.issues;
 
   const activeCycle = cycles.find((c) => c.isActive);
+  const labelById = new Map(labels.map((label) => [label.id, label]));
+  // Cycle progress counts every issue in the cycle, whatever the board filter shows.
+  const cycleProgress = activeCycle
+    ? await prisma.issue.groupBy({
+        by: ["status"],
+        where: { teamId: team.id, cycleId: activeCycle.id, archivedAt: null },
+        _count: { _all: true },
+      })
+    : [];
+  const cycleTotal = cycleProgress.reduce(
+    (sum, row) => sum + row._count._all,
+    0,
+  );
+  const cycleDone =
+    cycleProgress.find((row) => row.status === "DONE")?._count._all ?? 0;
+  const cycleDaysLeft = activeCycle?.endDate
+    ? Math.max(
+        0,
+        Math.ceil((activeCycle.endDate.getTime() - Date.now()) / 86_400_000),
+      )
+    : null;
   const title = archivedView
     ? "Archive"
     : mine
@@ -266,20 +289,24 @@ export default async function IssuesPage({
         actions={
           <>
             <NextLink
-              className="text-[12px] text-muted hover:text-foreground"
+              aria-label={archivedView ? "Back to issues" : "Archive"}
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-muted/60 hover:text-foreground"
               href={
                 archivedView
                   ? `/t/${teamSlug}/issues`
                   : `/t/${teamSlug}/issues?archived=true`
               }
+              title={archivedView ? "Back to issues" : "Archive"}
             >
-              {archivedView ? "Back to issues" : "Archive"}
+              <ArchiveBoxIcon className="size-4" />
             </NextLink>
             <a
-              className="text-[12px] text-muted hover:text-foreground"
+              aria-label="Export CSV"
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-muted/60 hover:text-foreground"
               href={`/api/teams/${team.id}/export`}
+              title="Export CSV"
             >
-              Export CSV
+              <ArrowDownTrayIcon className="size-4" />
             </a>
             {archivedView || isBoard ? null : (
               <IssuesDisplayMenu groupBy={listGroup} sortBy={listSort} />
@@ -293,9 +320,6 @@ export default async function IssuesPage({
               />
             )}
           </>
-        }
-        description={
-          activeCycle ? `Active cycle: ${activeCycle.name}` : undefined
         }
         filters={
           <>
@@ -355,6 +379,41 @@ export default async function IssuesPage({
           </>
         }
         title={title}
+        titleAdornment={
+          activeCycle ? (
+            <NextLink
+              className="group inline-flex shrink-0 items-center gap-2 rounded-full border border-separator bg-surface/60 py-0.5 pl-2.5 pr-2 text-[12px] leading-5 text-muted transition-colors hover:border-accent/40 hover:text-foreground"
+              href={`/t/${teamSlug}/cycles/${activeCycle.id}`}
+              title={`Open ${activeCycle.name}`}
+            >
+              <span aria-hidden className="size-1.5 rounded-full bg-accent" />
+              <span className="font-medium text-foreground">
+                {activeCycle.name}
+              </span>
+              <span
+                aria-hidden
+                className="h-1 w-10 overflow-hidden rounded-full bg-muted/70"
+              >
+                <span
+                  className="block h-full rounded-full bg-accent"
+                  style={{
+                    width: `${cycleTotal ? Math.round((cycleDone / cycleTotal) * 100) : 0}%`,
+                  }}
+                />
+              </span>
+              <span className="tabular-nums">
+                {cycleDone}/{cycleTotal}
+              </span>
+              {cycleDaysLeft != null ? (
+                <span className="text-muted/70">
+                  {cycleDaysLeft === 0
+                    ? "ends today"
+                    : `${cycleDaysLeft}d left`}
+                </span>
+              ) : null}
+            </NextLink>
+          ) : null
+        }
       />
 
       {issues.length === 0 && archivedView ? (
@@ -419,6 +478,10 @@ export default async function IssuesPage({
         )
       ) : isBoard ? (
         <BoardView
+          canCreate={!isGuest}
+          columnColors={Object.fromEntries(
+            visibleWorkflows.map((w) => [w.key, w.color ?? TYPE_COLORS[w.type]]),
+          )}
           columnLabels={columnLabels}
           columnStatus={columnStatus}
           columnWorkflowIds={columnWorkflowIds}
@@ -445,6 +508,19 @@ export default async function IssuesPage({
           initialIssues={issues.map((i) => ({
             ...i,
             number: i.number,
+            labels:
+              "labels" in i && Array.isArray(i.labels)
+                ? i.labels
+                    .map((row) => labelById.get(row.labelId))
+                    .filter((label): label is NonNullable<typeof label> =>
+                      Boolean(label),
+                    )
+                    .map((label) => ({
+                      id: label.id,
+                      name: label.name,
+                      color: label.color,
+                    }))
+                : [],
             columnKey:
               query.group === "priority"
                 ? i.priority

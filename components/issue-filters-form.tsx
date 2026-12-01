@@ -1,10 +1,22 @@
 "use client";
 
-import { Checkbox, Form, Input, Label, TextField } from "@heroui/react";
+import { BookmarkIcon, MagnifyingGlassIcon } from "@heroicons/react/24/outline";
+import {
+  Button,
+  Checkbox,
+  Form,
+  Input,
+  Label,
+  Popover,
+  PopoverContent,
+  PopoverDialog,
+  TextField,
+} from "@heroui/react";
+import { useState } from "react";
 
 import { ISSUE_FILTER_PRIORITY_OPTIONS } from "@/components/form-options";
 import { SelectField } from "@/components/ui/select-field";
-import { SubmitButton as Button } from "@/components/submit-button";
+import { SubmitButton } from "@/components/submit-button";
 
 type Workflow = { id: string; name: string };
 type Cycle = { id: string; name: string };
@@ -74,18 +86,20 @@ export function IssueFiltersForm({
       {hidden.group ? (
         <input name="group" type="hidden" value={hidden.group} />
       ) : null}
-      <TextField
-        className="w-36"
-        defaultValue={search ?? ""}
-        id="issue-filter-search"
-        name="search"
-      >
-        <Label className="sr-only">Filter</Label>
-        <Input
-          className="!h-7 !min-h-7 !px-2.5 !py-0 text-[12px] leading-none"
-          placeholder="Filter…"
-        />
-      </TextField>
+      <div className="relative w-40">
+        <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-muted/70" />
+        <TextField
+          defaultValue={search ?? ""}
+          id="issue-filter-search"
+          name="search"
+        >
+          <Label className="sr-only">Search issues</Label>
+          <Input
+            className="!h-7 !min-h-7 !py-0 !pr-2.5 !pl-7 text-[12px] leading-none"
+            placeholder="Search…"
+          />
+        </TextField>
+      </div>
       <SelectField
         clearable
         hideLabel
@@ -136,14 +150,6 @@ export function IssueFiltersForm({
           size="sm"
         />
       ) : null}
-      <Button
-        className="h-7 px-2 text-[12px]"
-        size="sm"
-        type="submit"
-        variant="ghost"
-      >
-        Apply
-      </Button>
     </form>
   );
 }
@@ -153,31 +159,59 @@ export function SaveViewForm({
 }: {
   action: (formData: FormData) => void | Promise<void>;
 }) {
+  const [open, setOpen] = useState(false);
+
   return (
-    <Form action={action} className="flex h-7 items-center gap-1">
-      <TextField className="w-32" name="name">
-        <Label className="sr-only">View name</Label>
-        <Input
-          className="!h-7 !min-h-7 !px-2.5 !py-0 text-[12px] leading-none"
-          placeholder="Save view…"
-        />
-      </TextField>
-      <Checkbox defaultSelected name="shared" value="on">
-        <Checkbox.Content>
-          <Checkbox.Control>
-            <Checkbox.Indicator />
-          </Checkbox.Control>
-          <Label className="text-[11px] text-muted">Shared</Label>
-        </Checkbox.Content>
-      </Checkbox>
+    <Popover isOpen={open} onOpenChange={setOpen}>
       <Button
-        className="h-7 px-2 text-[12px]"
+        className="ml-auto h-7 gap-1 px-2 text-[12px] text-muted data-[hover=true]:bg-muted/60 data-[hover=true]:text-foreground"
         size="sm"
-        type="submit"
         variant="ghost"
       >
-        Save
+        <BookmarkIcon className="size-3.5" />
+        Save view
       </Button>
-    </Form>
+      <PopoverContent className="w-64" placement="bottom end">
+        <PopoverDialog>
+          <Form
+            action={action}
+            className="flex flex-col gap-2.5 p-3"
+            onSubmit={() => setOpen(false)}
+          >
+            <p className="text-[12px] font-semibold">Save current view</p>
+            <TextField name="name">
+              <Label
+                className="text-[11px] text-muted"
+                htmlFor="save-view-name"
+              >
+                Name
+              </Label>
+              <Input
+                className="!h-8 !min-h-8 !px-2.5 !py-0 text-[12px] leading-none"
+                id="save-view-name"
+                placeholder="e.g. My sprint"
+              />
+            </TextField>
+            <Checkbox defaultSelected name="shared" value="on">
+              <Checkbox.Content>
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+                <Label className="text-[12px] text-muted">
+                  Shared with team
+                </Label>
+              </Checkbox.Content>
+            </Checkbox>
+            <SubmitButton
+              className="h-8 w-full text-[12px]"
+              size="sm"
+              type="submit"
+            >
+              Save view
+            </SubmitButton>
+          </Form>
+        </PopoverDialog>
+      </PopoverContent>
+    </Popover>
   );
 }

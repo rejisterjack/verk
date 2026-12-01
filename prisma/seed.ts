@@ -2,7 +2,6 @@ import "dotenv/config";
 import bcrypt from "bcryptjs";
 
 import { createPrismaAdapter } from "../lib/prisma-adapter";
-
 import {
   IssueStatus,
   Priority,
@@ -89,19 +88,39 @@ export async function seedDemo() {
   await prisma.cycle.deleteMany({ where: { teamId: team.id } });
 
   const workflowDefaults = [
-    { key: "backlog", name: "Backlog", type: "backlog" as const, position: 0 },
-    { key: "todo", name: "Todo", type: "unstarted" as const, position: 1 },
+    {
+      key: "backlog",
+      name: "Backlog",
+      type: "backlog" as const,
+      color: "#94a3b8",
+      position: 0,
+    },
+    {
+      key: "todo",
+      name: "Todo",
+      type: "unstarted" as const,
+      color: "#64748b",
+      position: 1,
+    },
     {
       key: "in_progress",
       name: "In Progress",
       type: "started" as const,
+      color: "#f59e0b",
       position: 2,
     },
-    { key: "done", name: "Done", type: "completed" as const, position: 3 },
+    {
+      key: "done",
+      name: "Done",
+      type: "completed" as const,
+      color: "#22c55e",
+      position: 3,
+    },
     {
       key: "canceled",
       name: "Canceled",
       type: "canceled" as const,
+      color: "#ef4444",
       position: 4,
     },
   ];

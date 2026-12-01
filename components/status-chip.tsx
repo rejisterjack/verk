@@ -103,3 +103,81 @@ export function PriorityChip({
     </Chip>
   );
 }
+
+/** Linear-style signal bars: quiet, scannable priority that does not compete with titles. */
+export function PriorityIcon({
+  priority,
+  className,
+}: {
+  priority: Priority;
+  className?: string;
+}) {
+  const { t } = useT();
+  const label = t(`priority.${priority}`);
+
+  if (priority === "NONE") {
+    return (
+      <span
+        aria-label={label}
+        className={clsx(
+          "inline-block text-[11px] leading-none text-muted/40",
+          className,
+        )}
+        role="img"
+        title={label}
+      >
+        —
+      </span>
+    );
+  }
+
+  if (priority === "URGENT") {
+    return (
+      <span
+        aria-label={label}
+        className={clsx(
+          "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] bg-danger",
+          className,
+        )}
+        role="img"
+        title={label}
+      >
+        <span aria-hidden className="flex items-end gap-[2px]">
+          {[3, 5, 7].map((h) => (
+            <span
+              key={h}
+              className="w-[2px] rounded-[1px] bg-white"
+              style={{ height: h }}
+            />
+          ))}
+        </span>
+      </span>
+    );
+  }
+
+  const filled = priority === "HIGH" ? 3 : priority === "MEDIUM" ? 2 : 1;
+
+  return (
+    <span
+      aria-label={label}
+      className={clsx(
+        "inline-flex shrink-0 items-end gap-[2px]",
+        priorityTone[priority],
+        className,
+      )}
+      role="img"
+      title={label}
+    >
+      {[5, 8, 11].map((h, i) => (
+        <span
+          key={h}
+          className={clsx(
+            "w-[3px] rounded-[1.5px] bg-current",
+            i < filled ? "" : "opacity-25",
+          )}
+          style={{ height: h }}
+        />
+      ))}
+    </span>
+  );
+}

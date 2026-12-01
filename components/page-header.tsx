@@ -8,6 +8,7 @@ export function ViewToolbar({
   description,
   actions,
   filters,
+  titleAdornment,
   className,
   sticky = true,
 }: {
@@ -15,6 +16,8 @@ export function ViewToolbar({
   description?: string;
   actions?: ReactNode;
   filters?: ReactNode;
+  /** Small status element (a cycle pill, a count) rendered right beside the title. */
+  titleAdornment?: ReactNode;
   className?: string;
   sticky?: boolean;
 }) {
@@ -28,9 +31,12 @@ export function ViewToolbar({
     >
       <div className="flex min-h-[var(--toolbar-h)] items-center gap-3 px-4 py-2">
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">
-            {title}
-          </h1>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+              {title}
+            </h1>
+            {titleAdornment}
+          </div>
           {description ? (
             <p className="truncate text-[12px] text-muted">{description}</p>
           ) : null}

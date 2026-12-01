@@ -28,6 +28,15 @@ export const TYPE_LABELS: Record<WorkflowStatusType, string> = {
   canceled: "Canceled",
 };
 
+/** Fallback swatch for a status whose color was never set (older or seeded rows). */
+export const TYPE_COLORS: Record<WorkflowStatusType, string> = {
+  backlog: "#94a3b8",
+  unstarted: "#64748b",
+  started: "#f59e0b",
+  completed: "#22c55e",
+  canceled: "#ef4444",
+};
+
 export const WORKFLOW_TYPES = [
   "backlog",
   "unstarted",

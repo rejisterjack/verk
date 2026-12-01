@@ -23,15 +23,17 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   ArrowPathIcon,
   ExclamationTriangleIcon,
+  PlusIcon,
 } from "@heroicons/react/24/outline";
 import { Button } from "@heroui/react";
+import clsx from "clsx";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { IssuePeek } from "@/components/app/issue-peek";
 import { ConflictModal } from "@/components/pwa/conflict-modal";
-import { PriorityChip } from "@/components/status-chip";
+import { PriorityIcon } from "@/components/status-chip";
 import {
   BOARD_COLUMNS,
   STATUS_LABELS,
@@ -68,6 +70,7 @@ type BoardIssue = {
     email: string;
     image: string | null;
   } | null;
+  labels?: { id: string; name: string; color: string | null }[];
 };
 
 function uniqueBoardIssues(rows: BoardIssue[]) {
@@ -82,6 +85,44 @@ function uniqueBoardIssues(rows: BoardIssue[]) {
 
     return true;
   });
+}
+
+function AssigneeAvatar({
+  name,
+  email,
+  image,
+}: {
+  name: string | null;
+  email: string;
+  image: string | null;
+}) {
+  const label = name ?? email;
+  const initials =
+    label
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase())
+      .join("") || "?";
+
+  if (image) {
+    return (
+      <img
+        alt={label}
+        className="size-5 shrink-0 rounded-full object-cover"
+        src={image}
+      />
+    );
+  }
+
+  return (
+    <span
+      className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[9px] font-semibold leading-none text-accent"
+      title={label}
+    >
+      {initials}
+    </span>
+  );
 }
 
 function SortableCard({
@@ -116,11 +157,18 @@ function SortableCard({
     issue.number != null
       ? `/t/${teamSlug}/issues/${issue.number}`
       : `/t/${teamSlug}/issues/tmp/${issue.id}`;
+  const settled = issue.status === "DONE" || issue.status === "CANCELLED";
+  const labels = issue.labels ?? [];
 
   return (
     <div
       ref={setNodeRef}
-      className="rounded-md border border-separator/80 bg-background px-2.5 py-2 data-[draggable=true]:cursor-grab data-[draggable=true]:active:cursor-grabbing"
+      className={clsx(
+        "rounded-lg border border-separator/70 bg-background px-2.5 py-2 shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-shadow",
+        "hover:border-separator hover:shadow-sm",
+        "data-[draggable=true]:cursor-grab data-[draggable=true]:active:cursor-grabbing",
+        settled && "opacity-80",
+      )}
       data-draggable={listeners ? "true" : "false"}
       style={style}
       {...attributes}
@@ -128,13 +176,13 @@ function SortableCard({
     >
       <div className="flex items-center justify-between gap-2">
         <NextLink
-          className="font-mono text-[11px] text-muted hover:text-accent"
+          className="font-mono text-[11px] tracking-wide text-muted/90 hover:text-accent"
           href={href}
           onClick={(e) => e.stopPropagation()}
         >
           {issueKey(teamSlug, issue.number)}
         </NextLink>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           {issue.syncStatus === "pending" ? (
             <ArrowPathIcon className="size-3 text-muted" title="Syncing" />
           ) : null}
@@ -152,10 +200,15 @@ function SortableCard({
               </Button>
             </span>
           ) : null}
-          <PriorityChip quiet priority={issue.priority} />
+          <PriorityIcon priority={issue.priority} />
         </div>
       </div>
-      <p className="mt-1 text-[13px] font-medium leading-snug">
+      <p
+        className={clsx(
+          "mt-1 text-[13px] font-medium leading-snug",
+          settled && "text-muted",
+        )}
+      >
         {issue.title}
         {issue.createdAt &&
         slaBreached(
@@ -169,10 +222,36 @@ function SortableCard({
           <span className="ml-1.5 text-[10px] text-danger">SLA</span>
         ) : null}
       </p>
-      {issue.assignee ? (
-        <p className="mt-1.5 truncate text-[11px] text-muted">
-          {issue.assignee.name ?? issue.assignee.email}
-        </p>
+      {labels.length || issue.assignee ? (
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+            {labels.slice(0, 2).map((label) => (
+              <span
+                key={label.id}
+                className="inline-flex max-w-[7.5rem] items-center gap-1 rounded-full border border-separator/70 px-1.5 py-px text-[10px] leading-4 text-muted"
+              >
+                <span
+                  aria-hidden
+                  className="size-1.5 shrink-0 rounded-full"
+                  style={{ background: label.color ?? "#94a3b8" }}
+                />
+                <span className="truncate">{label.name}</span>
+              </span>
+            ))}
+            {labels.length > 2 ? (
+              <span className="shrink-0 text-[10px] text-muted/70">
+                +{labels.length - 2}
+              </span>
+            ) : null}
+          </div>
+          {issue.assignee ? (
+            <AssigneeAvatar
+              email={issue.assignee.email}
+              image={issue.assignee.image}
+              name={issue.assignee.name}
+            />
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -182,37 +261,74 @@ function Column({
   status,
   label,
   issues,
+  color,
   teamSlug,
   onConflict,
   slaHours,
   slaWindow,
+  workflowId,
+  canCreate,
 }: {
   status: string;
   label: string;
   issues: BoardIssue[];
+  color?: string;
   teamSlug: string;
   onConflict: (id: string) => void;
   slaHours?: unknown;
   slaWindow?: SlaWindow;
+  workflowId?: string;
+  canCreate?: boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: status });
 
   return (
     <div
       ref={setNodeRef}
-      className={`flex min-h-[calc(100vh-8rem)] w-64 shrink-0 flex-col border-r border-separator bg-surface/40 ${
-        isOver ? "bg-accent/5" : ""
-      }`}
+      className={clsx(
+        "group flex w-[252px] shrink-0 flex-col rounded-xl bg-surface/60 transition-colors",
+        isOver && "bg-accent/5 ring-1 ring-accent/30",
+      )}
     >
-      <div className="sticky top-0 z-10 flex h-9 items-center justify-between border-b border-separator bg-surface/80 px-3 backdrop-blur-sm">
-        <h3 className="text-[13px] font-semibold">{label}</h3>
-        <span className="text-[11px] text-muted">{issues.length}</span>
+      <div className="flex h-10 shrink-0 items-center gap-2 px-3">
+        <span
+          aria-hidden
+          className="size-2 shrink-0 rounded-full"
+          style={{ background: color ?? "#94a3b8" }}
+        />
+        <h3 className="text-[13px] font-semibold leading-none">{label}</h3>
+        <span className="rounded-full bg-muted/60 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-muted">
+          {issues.length}
+        </span>
+        {canCreate && workflowId ? (
+          <Button
+            isIconOnly
+            aria-label={`New issue in ${label}`}
+            className="ml-auto h-6 w-6 min-w-0 text-muted opacity-0 transition-opacity group-hover:opacity-100 data-[hover=true]:bg-muted/60 data-[hover=true]:text-foreground"
+            size="sm"
+            variant="ghost"
+            onPress={() => {
+              window.dispatchEvent(
+                new CustomEvent("verk:resume-draft", {
+                  detail: { id: "", fields: { workflowStatusId: workflowId } },
+                }),
+              );
+            }}
+          >
+            <PlusIcon className="size-3.5" />
+          </Button>
+        ) : null}
       </div>
       <SortableContext
         items={issues.map((i) => i.id)}
         strategy={verticalListSortingStrategy}
       >
-        <div className="flex flex-1 flex-col gap-1.5 p-1.5">
+        <div className="flex min-h-[calc(100vh-12rem)] flex-1 flex-col gap-1.5 p-1.5">
+          {issues.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-separator/60 p-3 text-[11px] text-muted/60">
+              No issues — drop one here
+            </div>
+          ) : null}
           {issues.map((issue) => (
             <SortableCard
               key={issue.id}
@@ -238,12 +354,14 @@ export function BoardView({
   columnLabels,
   columnStatus,
   columnWorkflowIds,
+  columnColors,
   groupBy = "status",
   workflows = [],
   filters,
   slaHours,
   slaWindow,
   readOnly = false,
+  canCreate = false,
 }: {
   teamId: string;
   teamSlug: string;
@@ -253,6 +371,7 @@ export function BoardView({
   columnLabels?: Record<string, string>;
   columnStatus?: Record<string, IssueStatus>;
   columnWorkflowIds?: Record<string, string>;
+  columnColors?: Record<string, string | null>;
   groupBy?: "status" | "priority" | "assignee" | "project";
   workflows?: { id: string; name: string; key?: string }[];
   filters?: {
@@ -264,6 +383,7 @@ export function BoardView({
   slaHours?: unknown;
   slaWindow?: SlaWindow;
   readOnly?: boolean;
+  canCreate?: boolean;
 }) {
   const router = useRouter();
   const [issues, setIssues] = useState(() => uniqueBoardIssues(initialIssues));
@@ -533,10 +653,12 @@ export function BoardView({
         onDragEnd={onDragEnd}
         onDragStart={onDragStart}
       >
-        <div className="flex overflow-x-auto">
+        <div className="flex gap-2 overflow-x-auto p-2 pb-8">
           {columnIds.map((status) => (
             <Column
               key={status}
+              canCreate={canCreate && !readOnly && groupBy === "status"}
+              color={columnColors?.[status] ?? undefined}
               issues={byStatus[status] ?? []}
               label={
                 columnLabels?.[status] ??
@@ -547,14 +669,23 @@ export function BoardView({
               slaWindow={slaWindow}
               status={status}
               teamSlug={teamSlug}
+              workflowId={columnWorkflowIds?.[status]}
               onConflict={(id) => void openConflict(id)}
             />
           ))}
         </div>
         <DragOverlay>
           {activeIssue ? (
-            <div className="w-72 rounded-lg border border-accent bg-background p-3 shadow-lg">
-              <p className="text-sm font-medium">{activeIssue.title}</p>
+            <div className="w-[252px] rotate-1 rounded-lg border border-accent/40 bg-background p-2.5 shadow-xl ring-2 ring-accent/20">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] tracking-wide text-muted/90">
+                  {issueKey(teamSlug, activeIssue.number)}
+                </span>
+                <PriorityIcon priority={activeIssue.priority} />
+              </div>
+              <p className="mt-1 text-[13px] font-medium leading-snug">
+                {activeIssue.title}
+              </p>
             </div>
           ) : null}
         </DragOverlay>
