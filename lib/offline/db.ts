@@ -60,6 +60,8 @@ export type OutboxOp = {
   nextAttemptAt?: number;
   /** Board column the user dragged to — local only, never sent to the server. */
   columnKey?: string;
+  /** Set once a conflicting op has been rebased onto the server revision (one retry). */
+  rebased?: boolean;
   clientMutationId: string;
 };
 

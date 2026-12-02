@@ -112,6 +112,27 @@ async function enqueue(op: Omit<OutboxOp, "id">) {
   }
 }
 
+/**
+ * Move/edit ops are last-write-wins: a new drag or quick edit replaces the queued
+ * update/reorder ops for that issue instead of piling up behind them. Without this,
+ * rapid successive drags all carry the same base revision and every op after the
+ * first successful ack conflicts. Additive ops (comments, labels, drafts) are kept.
+ */
+async function supersedeMoveOps(issueId: string) {
+  const db = getOfflineDb();
+  const staleIds = await db.outbox
+    .where("issueId")
+    .equals(issueId)
+    .filter(
+      (o) =>
+        (o.op === "update" || o.op === "reorder") &&
+        (o.status === "queued" || o.status === "failed"),
+    )
+    .primaryKeys();
+
+  if (staleIds.length) await db.outbox.bulkDelete(staleIds);
+}
+
 async function evictOldest(teamId: string) {
   const db = getOfflineDb();
   const count = await db.issues.where("teamId").equals(teamId).count();
@@ -380,6 +401,7 @@ export async function updateIssueLocal(
   };
 
   await db.issues.put(next);
+  await supersedeMoveOps(issueId);
   await enqueue({
     teamId,
     op: "update",
@@ -417,6 +439,7 @@ export async function reorderIssueLocal(
   };
 
   await db.issues.put(next);
+  await supersedeMoveOps(issueId);
   await enqueue({
     teamId,
     op: "reorder",

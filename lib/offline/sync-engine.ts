@@ -258,11 +258,20 @@ async function processQueue() {
 
   const ordered = ops.slice().sort((a, b) => a.createdAt - b.createdAt);
 
+  let progressed = false;
+
   for (const op of ordered) {
     if (blockedIssues.has(op.issueId)) continue;
     if (op.lastError === "HTTP 404" && targetsServerIssue(op)) {
       // Stale op left over from before the issue disappeared server-side
       await dropStaleOp(db, op);
+      progressed = true;
+      continue;
+    }
+    if (op.lastError === "conflict") {
+      // Parked for the user to resolve (keep mine / keep server) — replaying a
+      // conflict op can only 409 again, so it never re-enters the queue.
+      blockedIssues.add(op.issueId);
       continue;
     }
     if (op.status === "failed" && op.attempts >= MAX_ATTEMPTS) {
@@ -278,22 +287,29 @@ async function processQueue() {
 
     const result = await flushOne(op);
 
+    progressed = true;
+
     // "retry" also blocks the issue: an older op must land before newer ones.
     if (result !== "ok") blockedIssues.add(op.issueId);
   }
 
-  // Re-arm a flush for whichever op is next to become due.
+  // Re-arm a flush for whichever op is next to become due. Ops that are already
+  // due but were held back (blocked chain) or enqueued mid-pass only re-arm when
+  // this pass made progress — otherwise a conflict-parked chain would busy-loop.
   const queued = await db.outbox.where("status").equals("queued").toArray();
   let nextAt: number | undefined;
 
   for (const o of queued) {
-    if (
-      o.nextAttemptAt != null &&
-      o.nextAttemptAt > Date.now() &&
-      (nextAt == null || o.nextAttemptAt < nextAt)
-    ) {
-      nextAt = o.nextAttemptAt;
-    }
+    const waitingOnBackoff =
+      o.nextAttemptAt != null && o.nextAttemptAt > Date.now();
+    const due = waitingOnBackoff
+      ? o.nextAttemptAt!
+      : progressed
+        ? Date.now()
+        : null;
+
+    if (due == null) continue;
+    if (nextAt == null || due < nextAt) nextAt = due;
   }
   if (nextAt != null) scheduleRetryFlush(nextAt - Date.now());
 }
@@ -321,6 +337,31 @@ async function flushOne(op: OutboxOp): Promise<FlushResult> {
       const body = (await res.json().catch(() => null)) as {
         issue?: ServerIssue;
       } | null;
+
+      // A drag or quick edit is the user's latest intent, and the usual conflict
+      // source is our own earlier write (rapid successive drags share a base
+      // revision). Rebase onto the server revision and retry once; only a second
+      // conflict parks the issue for manual resolution.
+      const serverRevision = body?.issue?.revision;
+      const canRebase =
+        !op.rebased &&
+        (op.op === "reorder" || op.op === "update") &&
+        typeof serverRevision === "number";
+
+      if (canRebase && serverRevision != null) {
+        await db.issues.update(op.issueId, { revision: serverRevision });
+        await db.outbox.update(op.id, {
+          status: "queued",
+          rebased: true,
+          baseRevision: serverRevision,
+          lastError: undefined,
+          nextAttemptAt: undefined,
+        });
+        syncLog("sync_rebased", { op: op.op, issueId: op.issueId });
+        scheduleRetryFlush(250);
+
+        return "retry";
+      }
 
       if (body?.issue) {
         await markConflict(op.issueId, body.issue, op.teamId);
