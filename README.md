@@ -188,6 +188,28 @@ Example Cursor / Claude config:
 }
 ```
 
+### Agent skill (Codex and Cursor)
+
+Verk ships a portable Agent Skill at [`.agents/skills/verk`](.agents/skills/verk). Codex and Cursor discover it automatically when working in this repository. The skill teaches agents Verk's domain model, safe tool sequences, role boundaries, document merge behavior, and coding-agent claim lifecycle; MCP remains the authenticated connection to live team data.
+
+To use the skill from any repository, copy the **whole** `verk` folder (including `references/` and `agents/`) to `~/.agents/skills/verk`. Codex users can instead ask:
+
+```text
+Use $skill-installer to install the verk skill from
+https://github.com/rejisterjack/verk/tree/main/.agents/skills/verk
+```
+
+Connect Codex to a self-hosted Verk deployment without storing the key in project files:
+
+```sh
+export VERK_API_KEY="verk_..."
+codex mcp add verk \
+  --url "https://your-app.vercel.app/api/mcp" \
+  --bearer-token-env-var VERK_API_KEY
+```
+
+The skill and MCP connection are complementary: installing the skill does not grant access, and connecting MCP does not install the workflow guidance. Create a separate team-scoped key for each agent or trust boundary.
+
 Tools (47):
 
 - Issues, read: `list_issues` (pass `archived: true` for the archive), `get_issue`, `list_comments`, `list_sub_issues`, `search`, `find_similar_issues`

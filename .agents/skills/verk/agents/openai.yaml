@@ -1,0 +1,11 @@
+interface:
+  display_name: "Verk"
+  short_description: "Operate and extend Verk safely with MCP"
+  default_prompt: "Use $verk to inspect this workspace and handle the requested Verk task through its MCP tools."
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "verk"
+      description: "Team-scoped Verk MCP server; configure the deployment URL and bearer key in the client."
+policy:
+  allow_implicit_invocation: true

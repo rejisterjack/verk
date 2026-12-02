@@ -151,6 +151,25 @@ npm run dev`}</pre>
               </code>
               .
             </p>
+            <p className="leading-relaxed text-muted">
+              For reliable workflows, install the portable Verk Agent Skill from{" "}
+              <a
+                className="font-medium text-accent"
+                href={`${siteConfig.links.github}/tree/main/.agents/skills/verk`}
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                .agents/skills/verk
+              </a>
+              . Codex and Cursor discover it automatically inside this
+              repository. To use it from any project, copy the complete folder,
+              including its references, to{" "}
+              <code className="font-mono text-sm text-foreground">
+                ~/.agents/skills/verk
+              </code>
+              . The skill supplies workflow guidance; MCP supplies authenticated
+              access to one Verk team.
+            </p>
             <pre className="overflow-x-auto rounded-xl border border-separator/70 bg-background/80 p-4 font-mono text-sm text-foreground">{`{
   "mcpServers": {
     "verk": {
@@ -161,6 +180,14 @@ npm run dev`}</pre>
     }
   }
 }`}</pre>
+            <p className="text-sm leading-relaxed text-muted">
+              Codex CLI can keep the key outside project files and register the
+              deployment directly:
+            </p>
+            <pre className="overflow-x-auto rounded-xl border border-separator/70 bg-background/80 p-4 font-mono text-sm text-foreground">{`export VERK_API_KEY="verk_..."
+codex mcp add verk \\
+  --url "https://your-app.vercel.app/api/mcp" \\
+  --bearer-token-env-var VERK_API_KEY`}</pre>
             <p className="text-sm leading-relaxed text-muted">
               47 tools. Issues: list_issues, get_issue, create_issue,
               update_issue, archive_issue, restore_issue, bulk_update_issues,
