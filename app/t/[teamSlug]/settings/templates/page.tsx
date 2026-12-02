@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 
 import { EmptyState } from "@/components/empty-state";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import {
   CreateTemplateForm,
   UpdateTemplateForm,
@@ -44,8 +44,8 @@ export default async function TemplatesPage({
   }
 
   return (
-    <div className="px-4 py-3 max-w-lg space-y-4">
-      <ViewToolbar
+    <SettingsPage className="space-y-4" width="md">
+      <SettingsHeader
         description="Apply these from the new-issue form"
         title="Templates"
       />
@@ -96,6 +96,6 @@ export default async function TemplatesPage({
           ))}
         </ul>
       )}
-    </div>
+    </SettingsPage>
   );
 }

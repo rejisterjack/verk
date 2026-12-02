@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { ZodError } from "zod";
 
 import { AuthError } from "@/lib/errors";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { CreateWebhookForm } from "@/components/webhooks-form";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -62,8 +62,8 @@ export default async function WebhooksPage({
   }
 
   return (
-    <div className="px-4 py-3 max-w-lg">
-      <ViewToolbar
+    <SettingsPage width="md">
+      <SettingsHeader
         description="POST JSON to your endpoint on issue and comment events"
         title="Webhooks"
       />
@@ -73,9 +73,13 @@ export default async function WebhooksPage({
         </p>
       ) : null}
       {query.secret ? (
-        <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-          <p className="font-medium">Copy your signing secret now</p>
-          <p className="mt-1 break-all font-mono text-xs">{query.secret}</p>
+        <div className="mb-4 rounded-xl border border-warning/40 bg-warning/10 p-3.5 text-sm">
+          <p className="font-medium text-warning">
+            Copy your signing secret now
+          </p>
+          <p className="mt-1 break-all font-mono text-xs text-foreground">
+            {query.secret}
+          </p>
           <p className="mt-2 text-xs text-muted">It will not be shown again.</p>
         </div>
       ) : null}
@@ -181,6 +185,6 @@ export default async function WebhooksPage({
           </ul>
         )}
       </section>
-    </div>
+    </SettingsPage>
   );
 }

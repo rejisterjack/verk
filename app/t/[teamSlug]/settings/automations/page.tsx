@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 
 import { AutomationsSettings } from "@/components/automations-settings";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import {
   describeAction,
   parseActions,
@@ -45,8 +45,8 @@ export default async function AutomationsSettingsPage({
   };
 
   return (
-    <div className="max-w-3xl px-4 py-3">
-      <ViewToolbar
+    <SettingsPage width="md">
+      <SettingsHeader
         description="When something happens to an issue and it matches your conditions, apply actions automatically. Automations never trigger other automations. Admins only."
         title="Automations"
       />
@@ -85,6 +85,6 @@ export default async function AutomationsSettingsPage({
         }}
         teamSlug={teamSlug}
       />
-    </div>
+    </SettingsPage>
   );
 }

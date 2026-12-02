@@ -78,3 +78,19 @@ export async function deleteDashboard(
 
   await prisma.dashboard.delete({ where: { id: dashboardId } });
 }
+
+export async function deleteWidget(
+  teamId: string,
+  widgetId: string,
+  role: Role,
+) {
+  assertRole(role, "MEMBER");
+  const widget = await prisma.dashboardWidget.findFirst({
+    where: { id: widgetId, dashboard: { teamId } },
+    select: { id: true },
+  });
+
+  if (!widget) throw new AuthError("Widget not found", "NOT_FOUND", 404);
+
+  await prisma.dashboardWidget.delete({ where: { id: widgetId } });
+}

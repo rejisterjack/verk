@@ -2,7 +2,14 @@
 
 import type { IssueStatus, Priority } from "@/lib/generated/prisma/client";
 
+import {
+  CalendarIcon,
+  CheckCircleIcon,
+  FolderIcon,
+  PlusIcon,
+} from "@heroicons/react/24/outline";
 import { Button, Checkbox } from "@heroui/react";
+import clsx from "clsx";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -12,13 +19,13 @@ import {
   QuickPicker,
   type QuickPickerOption,
 } from "@/components/app/quick-picker";
-import { PriorityChip, StatusChip } from "@/components/status-chip";
+import { useT } from "@/components/locale-provider";
+import { PriorityIcon, StatusChip } from "@/components/status-chip";
 import { SelectField } from "@/components/ui/select-field";
 import { bulkIssuesAction } from "@/lib/actions/issues";
-import { useT } from "@/components/locale-provider";
+import { ESTIMATE_LABELS } from "@/lib/labels";
 import { type GroupBy, orderForDisplay, type SortBy } from "@/lib/list-display";
 import { isOfflineEnabled } from "@/lib/offline/feature";
-import { chord } from "@/lib/shortcuts/registry";
 import {
   hydrateIssuesFromServer,
   listLocalIssues,
@@ -27,8 +34,11 @@ import {
   upsertTeam,
   type ServerIssue,
 } from "@/lib/offline/issue-repository";
+import { chord } from "@/lib/shortcuts/registry";
 import { slaBreached, type SlaWindow } from "@/lib/sla";
 import { issueKey } from "@/lib/utils";
+
+type ListLabel = { id: string; name: string; color: string | null };
 
 type ListIssue = {
   id: string;
@@ -39,11 +49,19 @@ type ListIssue = {
   priority: Priority;
   workflowStatusId?: string | null;
   projectId?: string | null;
-  assignee?: { name: string | null; email: string } | null;
+  projectName?: string | null;
+  dueDate?: string | null;
+  estimate?: string | null;
+  assignee?: {
+    name: string | null;
+    email: string;
+    image?: string | null;
+  } | null;
   cycle?: { name: string } | null;
   createdAt?: string;
   syncStatus?: string;
   labelIds?: string[];
+  labels?: ListLabel[];
 };
 
 function isTypingTarget(target: EventTarget | null) {
@@ -70,6 +88,47 @@ function uniqueIssues(rows: ListIssue[]) {
 
     return true;
   });
+}
+
+function formatDueShort(
+  dueDate: string | null | undefined,
+  settled: boolean,
+): { label: string; tone: "danger" | "warning" | "muted" } | null {
+  if (!dueDate) return null;
+  const d = new Date(dueDate);
+
+  if (Number.isNaN(d.getTime())) return null;
+  const label = d.toLocaleDateString("en", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+
+  if (settled) return { label, tone: "muted" };
+  const now = new Date();
+  const todayUtc = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate(),
+  );
+  const dueUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const diffDays = Math.round((dueUtc - todayUtc) / 86_400_000);
+
+  if (diffDays < 0) return { label, tone: "danger" };
+  if (diffDays <= 2) return { label, tone: "warning" };
+
+  return { label, tone: "muted" };
+}
+
+function initialsFor(name: string | null | undefined, email: string) {
+  const src = (name ?? email).trim();
+  const parts = src.split(/\s+/);
+
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
+  }
+
+  return src.slice(0, 2).toUpperCase();
 }
 
 const BULK_STATUSES = [
@@ -106,13 +165,10 @@ export function IssuesListClient({
   projectNames = {},
   keepServerList = false,
 }: {
-  /** Group headers and sort order for the loaded rows (kept in the URL). */
   groupBy?: GroupBy;
   sortBy?: SortBy;
   projectNames?: Record<string, string>;
-  /** A text query was applied on the server. The local cache cannot replay it. */
   keepServerList?: boolean;
-  /** Showing the archive: no offline cache, restore instead of archive. */
   archived?: boolean;
   readOnly?: boolean;
   members?: { id: string; name: string | null; email: string }[];
@@ -135,8 +191,17 @@ export function IssuesListClient({
 }) {
   const router = useRouter();
   const [rawIssues, setIssues] = useState(() => uniqueIssues(initialIssues));
-  // Everything below (focus, selection ranges, J/K) works on this ordered list, so grouping and
-  // sorting never desync the keyboard from what is on screen.
+  const serverMetaRef = useRef<Map<string, ListIssue>>(new Map());
+
+  useEffect(() => {
+    const map = new Map<string, ListIssue>();
+
+    for (const item of initialIssues) {
+      map.set(item.id, item);
+    }
+    serverMetaRef.current = map;
+  }, [initialIssues]);
+
   const { rows: issues, groups } = useMemo(
     () => orderForDisplay(rawIssues, groupBy, sortBy, projectNames),
     [rawIssues, groupBy, sortBy, projectNames],
@@ -164,12 +229,10 @@ export function IssuesListClient({
   }
   const [cursor, setCursor] = useState(initialCursor);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [focusIndex, setFocusIndex] = useState(0);
+  const [focusIndex, setFocusIndex] = useState(-1);
   const [peekOpen, setPeekOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [lastClicked, setLastClicked] = useState<number | null>(null);
-  // Remembers whether the click or key press that toggled a row checkbox was a shift press,
-  // so the checkbox can still do range selection like the native input did.
   const shiftRef = useRef(false);
   const [bulkPending, setBulkPending] = useState(false);
   const [bulkMessage, setBulkMessage] = useState<string | null>(null);
@@ -179,7 +242,7 @@ export function IssuesListClient({
 
   useEffect(() => {
     setIssues(uniqueIssues(initialIssues));
-    setFocusIndex(0);
+    setFocusIndex(-1);
     setSelected(new Set());
     setLastClicked(null);
   }, [initialIssues]);
@@ -247,7 +310,6 @@ export function IssuesListClient({
       "failed" in result ? (result.failed ?? []) : [];
 
     if (action === "update") {
-      // Keep the rows, apply the visible fields locally; the refresh below reconciles.
       setIssues((curr) =>
         curr.map((row) =>
           ok.has(row.id)
@@ -279,7 +341,6 @@ export function IssuesListClient({
   }
 
   useEffect(() => {
-    // The offline cache only holds live issues. Never let it overwrite the archive list.
     if (archived || keepServerList || !isOfflineEnabled()) return;
 
     void upsertTeam({ id: teamId, slug: teamSlug, name: teamName });
@@ -288,17 +349,32 @@ export function IssuesListClient({
       void listLocalIssues(teamId, filters).then((rows) => {
         setIssues(
           uniqueIssues(
-            rows.map((r) => ({
-              id: r.id,
-              number: r.number,
-              title: r.title,
-              description: r.description,
-              status: r.status as IssueStatus,
-              priority: r.priority as Priority,
-              assignee: r.assignee,
-              cycle: r.cycleId ? { name: "" } : null,
-              syncStatus: r.syncStatus,
-            })),
+            rows.map((r) => {
+              const meta = serverMetaRef.current.get(r.id);
+
+              return {
+                id: r.id,
+                number: r.number,
+                title: r.title,
+                description: r.description,
+                status: r.status as IssueStatus,
+                priority: r.priority as Priority,
+                workflowStatusId: meta?.workflowStatusId,
+                projectId: r.projectId ?? meta?.projectId,
+                projectName:
+                  (r.projectId ? projectNames[r.projectId] : null) ??
+                  meta?.projectName ??
+                  null,
+                dueDate: r.dueDate ?? meta?.dueDate ?? null,
+                estimate: r.estimate ?? meta?.estimate ?? null,
+                assignee: r.assignee ?? meta?.assignee ?? null,
+                cycle: meta?.cycle ?? (r.cycleId ? { name: "" } : null),
+                labels: meta?.labels,
+                labelIds: r.labelIds ?? meta?.labelIds,
+                createdAt: r.createdAt ?? meta?.createdAt,
+                syncStatus: r.syncStatus,
+              };
+            }),
           ),
         );
       });
@@ -317,6 +393,9 @@ export function IssuesListClient({
               title: issue.title,
               status: issue.status,
               priority: issue.priority,
+              estimate: issue.estimate ?? "NONE",
+              dueDate: issue.dueDate ?? null,
+              projectId: issue.projectId ?? null,
               order: 0,
               teamId,
               labels: (issue.labelIds ?? []).map((id) => ({ labelId: id })),
@@ -325,7 +404,7 @@ export function IssuesListClient({
                     id: "",
                     name: issue.assignee.name,
                     email: issue.assignee.email,
-                    image: null,
+                    image: issue.assignee.image ?? null,
                   }
                 : null,
             }) as ServerIssue,
@@ -347,28 +426,32 @@ export function IssuesListClient({
     filters,
     archived,
     keepServerList,
+    projectNames,
   ]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (isTypingTarget(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      // `G then S` is navigation, not "set status": leave the key to the shell.
       if (chord.goArmed || e.defaultPrevented) return;
       if (!issues.length) return;
 
       if (e.key === "j" || e.key === "J") {
         e.preventDefault();
-        setFocusIndex((i) => Math.min(issues.length - 1, i + 1));
+        setFocusIndex((i) => (i < 0 ? 0 : Math.min(issues.length - 1, i + 1)));
         setPeekOpen(false);
       } else if (e.key === "k" || e.key === "K") {
         e.preventDefault();
-        setFocusIndex((i) => Math.max(0, i - 1));
+        setFocusIndex((i) => (i < 0 ? issues.length - 1 : Math.max(0, i - 1)));
         setPeekOpen(false);
       } else if (e.key === " " || e.code === "Space") {
         e.preventDefault();
+        const idx = Math.max(0, focusIndex);
+
+        if (focusIndex < 0) setFocusIndex(idx);
         setPeekOpen((open) => !open);
       } else if (e.key === "Enter") {
+        if (focusIndex < 0) return;
         e.preventDefault();
         const issue = issues[focusIndex];
 
@@ -382,20 +465,24 @@ export function IssuesListClient({
       } else if (e.key === "x" || e.key === "X") {
         if (readOnly) return;
         e.preventDefault();
-        toggleSelect(focusIndex, false);
+        const idx = Math.max(0, focusIndex);
+
+        if (focusIndex < 0) setFocusIndex(idx);
+        toggleSelect(idx, false);
       } else if (
         !readOnly &&
         !archived &&
         (e.key === "s" || e.key === "p" || e.key === "a")
       ) {
-        // S / P / A open a type-to-filter picker for the selected rows, or the focused one.
         e.preventDefault();
+        if (focusIndex < 0) setFocusIndex(0);
         setPicker(
           e.key === "s" ? "status" : e.key === "p" ? "priority" : "assignee",
         );
       } else if (e.key === "Escape") {
         setPeekOpen(false);
         setSelected(new Set());
+        setFocusIndex(-1);
       }
     }
 
@@ -406,10 +493,9 @@ export function IssuesListClient({
 
   if (issues.length === 0) return null;
 
-  /** Rows a keyboard action applies to: the selection, else the focused row. */
   function targetIds(): string[] {
     if (selected.size) return [...selected];
-    const row = issues[Math.min(focusIndex, issues.length - 1)];
+    const row = issues[Math.min(Math.max(0, focusIndex), issues.length - 1)];
 
     return row && row.number != null ? [row.id] : [];
   }
@@ -462,14 +548,15 @@ export function IssuesListClient({
     }
   }
 
-  const focused = issues[Math.min(focusIndex, issues.length - 1)] ?? null;
-
+  const focused =
+    focusIndex >= 0
+      ? (issues[Math.min(focusIndex, issues.length - 1)] ?? null)
+      : null;
   const allSelected = selected.size === issues.length && issues.length > 0;
-
   const pickerConfig = picker ? pickerOptions() : null;
 
   return (
-    <>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {pickerConfig ? (
         <QuickPicker
           options={pickerConfig.options}
@@ -478,13 +565,14 @@ export function IssuesListClient({
           onPick={onPick}
         />
       ) : null}
+
       {selected.size > 0 && !readOnly ? (
         <div
           aria-label="Bulk actions"
-          className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-separator bg-surface px-4 py-2 text-[12px]"
+          className="z-10 flex shrink-0 flex-wrap items-center gap-2 border-b border-separator bg-surface px-4 py-2 text-[12px]"
           role="toolbar"
         >
-          <span className="font-medium text-foreground">
+          <span className="font-semibold tabular-nums text-foreground">
             {selected.size} selected
           </span>
           <Button
@@ -597,165 +685,370 @@ export function IssuesListClient({
           {bulkPending ? <span className="text-muted">Working…</span> : null}
         </div>
       ) : null}
+
       {bulkMessage ? (
         <p
-          className="border-b border-separator px-4 py-1.5 text-[12px] text-muted"
+          className="shrink-0 border-b border-separator px-4 py-1.5 text-[12px] text-muted"
           role="status"
         >
           {bulkMessage}
         </p>
       ) : null}
-      <div className="divide-y divide-separator border-b border-separator">
-        {issues.map((issue, index) => {
-          const href =
-            issue.number != null
-              ? `/t/${teamSlug}/issues/${issue.number}`
-              : `/t/${teamSlug}/issues/tmp/${issue.id}`;
-          const focusedRow = index === focusIndex;
-          const breached =
-            issue.createdAt &&
-            slaBreached(
-              issue.priority,
-              issue.status,
-              new Date(issue.createdAt),
-              slaHours,
-              new Date(),
-              slaWindow,
-            );
 
-          const header = groupAt.get(index);
+      {/* Minimal column header bar with Select-all & matching column slots */}
+      <div className="hidden h-8 shrink-0 items-center gap-3 border-b border-separator bg-surface/50 px-4 text-[11px] font-medium uppercase tracking-wider text-muted sm:flex">
+        {!readOnly ? (
+          <div className="flex w-5 shrink-0 items-center justify-center">
+            <Checkbox
+              aria-label="Select all visible issues"
+              isSelected={allSelected}
+              onChange={() => {
+                setSelected(
+                  allSelected
+                    ? new Set()
+                    : new Set(issues.map((row) => row.id)),
+                );
+              }}
+            >
+              <Checkbox.Content>
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+              </Checkbox.Content>
+            </Checkbox>
+          </div>
+        ) : null}
+        <span className="w-5 shrink-0 text-center" title="Priority">
+          P
+        </span>
+        <span className="w-16 shrink-0">ID</span>
+        <span className="hidden w-28 shrink-0 md:block">Status</span>
+        <span className="min-w-0 flex-1">Issue</span>
+        <span className="hidden w-20 shrink-0 text-right xl:block">Due</span>
+        <span className="hidden w-24 shrink-0 xl:block">Cycle</span>
+        <span className="hidden w-32 shrink-0 lg:block">Assignee</span>
+      </div>
 
-          return (
-            <div key={issue.id} className="contents">
-              {header ? (
-                <div
-                  className="flex items-center gap-2 bg-default/40 px-4 py-1 text-[12px] font-medium text-muted"
-                  role="presentation"
-                >
-                  {groupTitle(header.key)}
-                  <span className="font-normal">{header.count}</span>
-                </div>
-              ) : null}
-              <div
-                aria-selected={focusedRow}
-                className={`group flex h-[var(--row-h)] min-h-[var(--row-h)] cursor-default items-center gap-3 px-4 text-[13px] hover:bg-default/50 ${
-                  focusedRow ? "bg-accent/10" : ""
-                }`}
-                role="row"
-                tabIndex={focusedRow ? 0 : -1}
-                onClick={(e) => {
-                  // Clicks on the row checkbox toggle selection, not keyboard focus.
-                  if ((e.target as HTMLElement).closest("[data-row-checkbox]"))
-                    return;
-                  setFocusIndex(index);
-                }}
-                onKeyDown={(e) => {
-                  if (isTypingTarget(e.target)) return;
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setFocusIndex(index);
-                  }
-                }}
-              >
-                {!readOnly ? (
-                  <span
-                    className={`shrink-0 ${
-                      selected.size > 0
-                        ? ""
-                        : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
-                    }`}
-                    data-row-checkbox=""
-                    onKeyDownCapture={(e) => {
-                      if (e.key === " ") shiftRef.current = e.shiftKey;
-                    }}
-                    onPointerDownCapture={(e) => {
-                      shiftRef.current = e.shiftKey;
-                    }}
+      <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto">
+        <div className="divide-y divide-separator border-b border-separator">
+          {issues.map((issue, index) => {
+            const href =
+              issue.number != null
+                ? `/t/${teamSlug}/issues/${issue.number}`
+                : `/t/${teamSlug}/issues/tmp/${issue.id}`;
+            const focusedRow = index === focusIndex;
+            const isSelected = selected.has(issue.id);
+            const settled =
+              issue.status === "DONE" || issue.status === "CANCELLED";
+            const breached =
+              issue.createdAt &&
+              slaBreached(
+                issue.priority,
+                issue.status,
+                new Date(issue.createdAt),
+                slaHours,
+                new Date(),
+                slaWindow,
+              );
+            const due = formatDueShort(issue.dueDate, settled);
+            const estimateLabel =
+              issue.estimate && issue.estimate !== "NONE"
+                ? (ESTIMATE_LABELS[
+                    issue.estimate as keyof typeof ESTIMATE_LABELS
+                  ] ?? issue.estimate)
+                : null;
+            const labels = issue.labels ?? [];
+            const header = groupAt.get(index);
+
+            return (
+              <div key={issue.id} className="contents">
+                {header ? (
+                  <div
+                    className="flex items-center justify-between gap-2 border-y border-separator/80 bg-surface/75 px-4 py-1.5 text-[12px] font-semibold text-foreground"
+                    role="presentation"
                   >
-                    <Checkbox
-                      aria-label={`Select ${issueKey(teamSlug, issue.number)}`}
-                      id={`select-issue-${issue.id}`}
-                      isSelected={selected.has(issue.id)}
-                      onChange={() => toggleSelect(index, shiftRef.current)}
-                    >
-                      <Checkbox.Content>
-                        <Checkbox.Control>
-                          <Checkbox.Indicator />
-                        </Checkbox.Control>
-                      </Checkbox.Content>
-                    </Checkbox>
-                  </span>
+                    <span>{groupTitle(header.key)}</span>
+                    <span className="rounded-full border border-separator bg-background px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-muted">
+                      {header.count}
+                    </span>
+                  </div>
                 ) : null}
-                <div className="hidden w-[6.5rem] shrink-0 sm:block">
-                  <PriorityChip quiet priority={issue.priority} />
-                </div>
-                <NextLink
-                  className="w-14 shrink-0 truncate font-mono text-[11px] text-muted hover:text-accent"
-                  href={href}
+                <div
+                  aria-selected={focusedRow}
+                  className={clsx(
+                    "group flex h-[var(--row-h)] min-h-[var(--row-h)] cursor-default items-center gap-3 border-l-2 px-4 text-[13px] transition-colors",
+                    focusedRow
+                      ? "border-l-accent bg-accent/[0.06]"
+                      : isSelected
+                        ? "border-l-accent/50 bg-accent/[0.03]"
+                        : "border-l-transparent hover:bg-default/50",
+                  )}
+                  role="row"
+                  tabIndex={
+                    focusedRow || (focusIndex < 0 && index === 0) ? 0 : -1
+                  }
+                  onClick={(e) => {
+                    if (
+                      (e.target as HTMLElement).closest("[data-row-checkbox]")
+                    )
+                      return;
+                    setFocusIndex(index);
+                  }}
+                  onKeyDown={(e) => {
+                    if (isTypingTarget(e.target)) return;
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setFocusIndex(index);
+                    }
+                  }}
                 >
-                  {issueKey(teamSlug, issue.number)}
-                </NextLink>
-                <div className="hidden w-28 shrink-0 md:block">
-                  <StatusChip quiet status={issue.status} />
-                </div>
-                <NextLink
-                  className="min-w-0 flex-1 truncate font-medium text-foreground hover:text-accent"
-                  href={href}
-                >
-                  {issue.title}
-                  {issue.syncStatus === "pending" ? (
-                    <span className="ml-2 text-[11px] font-normal text-muted">
-                      syncing
+                  {!readOnly ? (
+                    <span
+                      className={clsx(
+                        "flex w-5 shrink-0 items-center justify-center transition-opacity",
+                        selected.size > 0 || isSelected
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+                      )}
+                      data-row-checkbox=""
+                      onKeyDownCapture={(e) => {
+                        if (e.key === " ") shiftRef.current = e.shiftKey;
+                      }}
+                      onPointerDownCapture={(e) => {
+                        shiftRef.current = e.shiftKey;
+                      }}
+                    >
+                      <Checkbox
+                        aria-label={`Select ${issueKey(teamSlug, issue.number)}`}
+                        id={`select-issue-${issue.id}`}
+                        isSelected={isSelected}
+                        onChange={() => toggleSelect(index, shiftRef.current)}
+                      >
+                        <Checkbox.Content>
+                          <Checkbox.Control>
+                            <Checkbox.Indicator />
+                          </Checkbox.Control>
+                        </Checkbox.Content>
+                      </Checkbox>
                     </span>
                   ) : null}
-                </NextLink>
-                <span className="hidden w-28 shrink-0 truncate text-[12px] text-muted lg:block">
-                  {issue.assignee?.name ?? issue.assignee?.email ?? "—"}
-                </span>
-                <span className="hidden w-24 shrink-0 truncate text-[12px] text-muted xl:block">
-                  {issue.cycle?.name || "—"}
-                  {breached ? (
-                    <span className="ml-1 text-[11px] text-danger">SLA</span>
-                  ) : null}
-                </span>
+
+                  {/* Priority signal icon */}
+                  <div className="hidden w-5 shrink-0 items-center justify-center sm:flex">
+                    <PriorityIcon priority={issue.priority} />
+                  </div>
+
+                  {/* Mono key */}
+                  <NextLink
+                    className="w-16 shrink-0 truncate font-mono text-[11px] tabular-nums text-muted transition-colors hover:text-accent"
+                    href={href}
+                  >
+                    {issueKey(teamSlug, issue.number)}
+                  </NextLink>
+
+                  {/* Status */}
+                  <div className="hidden w-28 shrink-0 md:block">
+                    <StatusChip quiet status={issue.status} />
+                  </div>
+
+                  {/* Title + right-aligned labels / project */}
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      {issue.status === "DONE" ? (
+                        <CheckCircleIcon
+                          aria-hidden
+                          className="size-3.5 shrink-0 text-success md:hidden"
+                        />
+                      ) : null}
+                      <NextLink
+                        className={clsx(
+                          "min-w-0 truncate font-medium transition-colors hover:text-accent",
+                          settled ? "text-muted" : "text-foreground",
+                        )}
+                        href={href}
+                      >
+                        {issue.title}
+                      </NextLink>
+                      {issue.syncStatus === "pending" ? (
+                        <span className="shrink-0 rounded-full border border-separator bg-surface px-1.5 py-px text-[10px] text-muted">
+                          syncing
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {labels.length > 0 ||
+                    (issue.projectName && groupBy !== "project") ||
+                    breached ||
+                    estimateLabel ? (
+                      <div className="hidden shrink-0 items-center gap-1.5 lg:flex">
+                        {labels.slice(0, 2).map((label) => {
+                          const color = label.color ?? "#94a3b8";
+
+                          return (
+                            <span
+                              key={label.id}
+                              className="inline-flex max-w-[7rem] items-center gap-1 rounded-full border px-1.5 py-px text-[10.5px] font-medium leading-4 text-foreground/85"
+                              style={{
+                                backgroundColor: `color-mix(in oklch, ${color} 12%, transparent)`,
+                                borderColor: `color-mix(in oklch, ${color} 30%, var(--separator))`,
+                              }}
+                            >
+                              <span
+                                aria-hidden
+                                className="size-1.5 shrink-0 rounded-full"
+                                style={{ background: color }}
+                              />
+                              <span className="truncate">{label.name}</span>
+                            </span>
+                          );
+                        })}
+                        {labels.length > 2 ? (
+                          <span className="rounded-full bg-default px-1.5 py-px text-[10px] font-medium text-muted">
+                            +{labels.length - 2}
+                          </span>
+                        ) : null}
+                        {issue.projectName && groupBy !== "project" ? (
+                          <span className="inline-flex max-w-[8.5rem] items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[10.5px] text-muted">
+                            <FolderIcon className="size-3 shrink-0" />
+                            <span className="truncate">
+                              {issue.projectName}
+                            </span>
+                          </span>
+                        ) : null}
+                        {breached ? (
+                          <span className="shrink-0 rounded border border-danger/30 bg-danger/12 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-danger">
+                            SLA
+                          </span>
+                        ) : null}
+                        {estimateLabel ? (
+                          <span
+                            className="hidden shrink-0 rounded border border-separator bg-surface px-1.5 py-px font-mono text-[10px] font-medium text-muted xl:inline-flex"
+                            title="Estimate"
+                          >
+                            {estimateLabel}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Due date */}
+                  <span className="hidden w-20 shrink-0 justify-end xl:flex">
+                    {due ? (
+                      <span
+                        className={clsx(
+                          "inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-medium tabular-nums",
+                          due.tone === "danger"
+                            ? "bg-danger/12 text-danger"
+                            : due.tone === "warning"
+                              ? "bg-warning/15 text-warning"
+                              : "text-muted",
+                        )}
+                      >
+                        <CalendarIcon className="size-3 shrink-0" />
+                        {due.label}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-muted/35">—</span>
+                    )}
+                  </span>
+
+                  {/* Cycle */}
+                  <span className="hidden w-24 shrink-0 truncate text-[12px] text-muted xl:block">
+                    {issue.cycle?.name ? (
+                      <span className="inline-flex items-center rounded-md border border-separator/70 bg-surface px-1.5 py-0.5 text-[11px] font-medium text-foreground/80">
+                        {issue.cycle.name}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-muted/35">—</span>
+                    )}
+                  </span>
+
+                  {/* Assignee */}
+                  <div className="hidden w-32 shrink-0 items-center gap-1.5 lg:flex">
+                    {issue.assignee ? (
+                      <>
+                        <span
+                          aria-hidden
+                          className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[9.5px] font-semibold text-accent ring-1 ring-accent/25"
+                        >
+                          {initialsFor(
+                            issue.assignee.name,
+                            issue.assignee.email,
+                          )}
+                        </span>
+                        <span className="truncate text-[12px] text-foreground/85">
+                          {issue.assignee.name ?? issue.assignee.email}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-[11px] text-muted/35">—</span>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
+
+        {/* Footer quick-add & Load more */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+          {!readOnly && !archived ? (
+            <Button
+              className="h-7 px-2 text-[12px] text-muted hover:text-foreground"
+              size="sm"
+              variant="ghost"
+              onPress={() =>
+                window.dispatchEvent(new CustomEvent("verk:create-issue"))
+              }
+            >
+              <PlusIcon className="mr-1 size-3.5" />
+              New issue
+            </Button>
+          ) : (
+            <span />
+          )}
+
+          {cursor ? (
+            <Button
+              className="h-7 px-3 text-[12px]"
+              isDisabled={loadingMore}
+              size="sm"
+              variant="outline"
+              onPress={() => {
+                setLoadingMore(true);
+                const params = new URLSearchParams();
+
+                if (filters?.status) params.set("status", filters.status);
+                if (filters?.priority) params.set("priority", filters.priority);
+                if (filters?.cycleId) params.set("cycleId", filters.cycleId);
+                if (filters?.search) params.set("search", filters.search);
+                if (archived) params.set("archived", "true");
+                params.set("cursor", cursor);
+                params.set("take", "100");
+                void fetch(`/api/teams/${teamId}/issues?${params}`, {
+                  credentials: "same-origin",
+                })
+                  .then((res) => res.json())
+                  .then((data) => {
+                    const next = (data.issues ?? []) as ListIssue[];
+
+                    setIssues((curr) => [...curr, ...next]);
+                    setCursor(data.nextCursor);
+                  })
+                  .finally(() => setLoadingMore(false));
+              }}
+            >
+              {loadingMore ? "Loading…" : "Load more"}
+            </Button>
+          ) : (
+            <span className="text-[11px] tabular-nums text-muted">
+              {issues.length} {issues.length === 1 ? "issue" : "issues"}
+            </span>
+          )}
+        </div>
       </div>
-      {cursor ? (
-        <Button
-          className="m-3 text-[13px]"
-          isDisabled={loadingMore}
-          size="sm"
-          variant="outline"
-          onPress={() => {
-            setLoadingMore(true);
-            const params = new URLSearchParams();
 
-            if (filters?.status) params.set("status", filters.status);
-            if (filters?.priority) params.set("priority", filters.priority);
-            if (filters?.cycleId) params.set("cycleId", filters.cycleId);
-            if (filters?.search) params.set("search", filters.search);
-            if (archived) params.set("archived", "true");
-            params.set("cursor", cursor);
-            params.set("take", "100");
-            void fetch(`/api/teams/${teamId}/issues?${params}`, {
-              credentials: "same-origin",
-            })
-              .then((res) => res.json())
-              .then((data) => {
-                const next = (data.issues ?? []) as ListIssue[];
-
-                setIssues((curr) => [...curr, ...next]);
-                setCursor(data.nextCursor);
-              })
-              .finally(() => setLoadingMore(false));
-          }}
-        >
-          {loadingMore ? "Loading…" : "Load more"}
-        </Button>
-      ) : null}
       {peekOpen ? (
         <IssuePeek
           issue={focused}
@@ -765,6 +1058,6 @@ export function IssuesListClient({
           onClose={() => setPeekOpen(false)}
         />
       ) : null}
-    </>
+    </div>
   );
 }

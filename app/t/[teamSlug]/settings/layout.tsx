@@ -23,9 +23,11 @@ export default async function SettingsLayout({
     teamCtx.membership.role === "ADMIN" || teamCtx.membership.role === "OWNER";
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <SettingsNav canAdmin={canAdmin} teamSlug={teamSlug} />
-      <div className="flex-1">{children}</div>
+      <div className="verk-scroll-thin min-w-0 flex-1 overflow-y-auto">
+        {children}
+      </div>
     </div>
   );
 }

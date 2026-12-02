@@ -9,8 +9,8 @@ import {
   shiftProjectAction,
 } from "@/lib/actions/roadmap";
 
-const smallButton = "h-6 px-1.5 text-[11px]";
-const dateClass = "!h-6 !min-h-6 !px-1.5 !py-0 !text-[11px] leading-none";
+const smallButton = "h-7 px-2 text-[11px]";
+const dateClass = "!h-7 !min-h-7 !px-2 !py-0 !text-[11px] leading-none";
 
 /** Move a project on the roadmap: nudge both dates by a week, or edit them. Hidden for guests. */
 export function RoadmapReschedule({
@@ -46,7 +46,7 @@ export function RoadmapReschedule({
   }
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
+    <span className="inline-flex flex-wrap items-center gap-1.5">
       {editing ? (
         <>
           <TextField className="w-32" value={from} onChange={setFrom}>
@@ -61,7 +61,7 @@ export function RoadmapReschedule({
             className={smallButton}
             isDisabled={pending}
             size="sm"
-            variant="outline"
+            variant="primary"
             onPress={() =>
               run(() => setProjectDatesAction(teamSlug, projectId, from, to))
             }
@@ -71,7 +71,7 @@ export function RoadmapReschedule({
           <Button
             className={smallButton}
             size="sm"
-            variant="outline"
+            variant="ghost"
             onPress={() => {
               setEditing(false);
               setFrom(start);
@@ -83,13 +83,13 @@ export function RoadmapReschedule({
           </Button>
         </>
       ) : (
-        <>
+        <span className="inline-flex items-center gap-1">
           <Button
             aria-label="Move a week earlier"
             className={smallButton}
             isDisabled={pending}
             size="sm"
-            variant="outline"
+            variant="secondary"
             onPress={() =>
               run(() => shiftProjectAction(teamSlug, projectId, -7))
             }
@@ -101,7 +101,7 @@ export function RoadmapReschedule({
             className={smallButton}
             isDisabled={pending}
             size="sm"
-            variant="outline"
+            variant="secondary"
             onPress={() =>
               run(() => shiftProjectAction(teamSlug, projectId, 7))
             }
@@ -116,7 +116,7 @@ export function RoadmapReschedule({
           >
             Edit dates
           </Button>
-        </>
+        </span>
       )}
       {error ? (
         <span className="text-[11px] text-danger" role="alert">

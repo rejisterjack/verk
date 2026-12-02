@@ -298,7 +298,7 @@ export default async function IssuesPage({
   return (
     <div
       className={
-        isBoard
+        isBoard || issues.length > 0
           ? "flex h-full min-h-0 flex-col overflow-hidden"
           : "flex min-h-full flex-col"
       }
@@ -594,6 +594,8 @@ export default async function IssuesPage({
           initialCursor={listResult.nextCursor}
           initialIssues={listResult.issues.map((issue) => ({
             createdAt: issue.createdAt.toISOString(),
+            dueDate: issue.dueDate ? issue.dueDate.toISOString() : null,
+            estimate: issue.estimate,
             id: issue.id,
             number: issue.number,
             title: issue.title,
@@ -602,9 +604,15 @@ export default async function IssuesPage({
             priority: issue.priority,
             workflowStatusId: issue.workflowStatusId,
             projectId: issue.projectId,
+            projectName: issue.project?.name ?? null,
             assignee: issue.assignee,
             cycle: issue.cycle,
             labelIds: issue.labels.map((row) => row.labelId),
+            labels: issue.labels.map((row) => ({
+              id: row.label.id,
+              name: row.label.name,
+              color: row.label.color,
+            })),
           }))}
           keepServerList={
             activeFilter != null || Boolean(query.workflowStatusId)

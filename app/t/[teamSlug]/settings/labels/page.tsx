@@ -5,7 +5,7 @@ import {
   CreateLabelForm,
   RenameLabelForm,
 } from "@/components/labels-settings-forms";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as labelsService from "@/lib/services/labels";
@@ -66,13 +66,15 @@ export default async function LabelsSettingsPage({
   }
 
   return (
-    <div className="px-4 py-3 max-w-lg">
-      <ViewToolbar
+    <SettingsPage width="md">
+      <SettingsHeader
         description="Team-scoped labels for filtering"
         title="Labels"
       />
-      <CreateLabelForm action={create} />
-      <ul className="divide-y divide-separator rounded-xl border border-separator">
+      <div className="mb-5 rounded-xl border border-separator bg-overlay p-4 shadow-sm">
+        <CreateLabelForm action={create} />
+      </div>
+      <ul className="divide-y divide-separator rounded-xl border border-separator bg-overlay shadow-sm">
         {labels.map((l) => (
           <li key={l.id} className="flex items-center gap-3 px-4 py-2 text-sm">
             <span
@@ -94,6 +96,6 @@ export default async function LabelsSettingsPage({
           </li>
         ))}
       </ul>
-    </div>
+    </SettingsPage>
   );
 }

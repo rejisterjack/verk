@@ -1,7 +1,8 @@
 import { notFound, redirect } from "next/navigation";
 
 import { ImportApiForm } from "@/components/import-settings-forms";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
+import { SettingsTabs } from "@/components/settings-tabs";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { rateLimitShared } from "@/lib/rate-limit";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -94,10 +95,24 @@ export default async function ImportPage({
   }
 
   return (
-    <div className="px-4 py-3 max-w-xl">
-      <ViewToolbar
-        description="Bring issues from Linear via CSV export or personal API key"
+    <SettingsPage width="md">
+      <SettingsHeader
+        description="Bring issues from Linear via CSV export or personal API key, or upload any generic CSV."
         title="Import from Linear"
+      />
+      <SettingsTabs
+        tabs={[
+          {
+            label: "Linear",
+            href: `/t/${teamSlug}/settings/import`,
+            active: true,
+          },
+          {
+            label: "CSV (Jira, GitHub, Asana…)",
+            href: `/t/${teamSlug}/settings/import/csv`,
+            active: false,
+          },
+        ]}
       />
 
       {query.created != null ? (
@@ -117,32 +132,40 @@ export default async function ImportPage({
         </div>
       ) : null}
 
-      <section className="mb-8 space-y-3">
-        <h2 className="text-sm font-semibold">CSV import</h2>
-        <p className="text-sm text-muted">
-          In Linear: Issues → Export CSV. Map columns Title, Description,
-          Status, Priority, Assignee.
-        </p>
-        <form action={importCsv} className="space-y-3">
-          <input
-            required
-            accept=".csv,text/csv"
-            className="block w-full text-sm"
-            name="file"
-            type="file"
-          />
-          <Button type="submit">Upload CSV</Button>
-        </form>
-      </section>
+      <div className="space-y-5">
+        <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+          <h2 className="text-[14px] font-semibold text-foreground">
+            CSV import
+          </h2>
+          <p className="text-[13px] text-muted">
+            In Linear: Issues → Export CSV. Map columns Title, Description,
+            Status, Priority, Assignee.
+          </p>
+          <form action={importCsv} className="space-y-3">
+            <input
+              required
+              accept=".csv,text/csv"
+              className="block w-full rounded-md border border-separator bg-surface px-3 py-2 text-[13px] text-foreground file:mr-3 file:rounded file:border-0 file:bg-default file:px-2.5 file:py-1 file:text-[12px] file:font-medium"
+              name="file"
+              type="file"
+            />
+            <Button size="sm" type="submit">
+              Upload CSV
+            </Button>
+          </form>
+        </section>
 
-      <section className="space-y-3 border-t border-separator pt-8">
-        <h2 className="text-sm font-semibold">Linear API import</h2>
-        <p className="text-sm text-muted">
-          Paste a Linear personal API key. Imports up to 2,000 issues (Linear
-          API cap for this launch). Keys are used once and not stored.
-        </p>
-        <ImportApiForm action={importApi} />
-      </section>
-    </div>
+        <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+          <h2 className="text-[14px] font-semibold text-foreground">
+            Linear API import
+          </h2>
+          <p className="text-[13px] text-muted">
+            Paste a Linear personal API key. Imports up to 2,000 issues (Linear
+            API cap for this launch). Keys are used once and not stored.
+          </p>
+          <ImportApiForm action={importApi} />
+        </section>
+      </div>
+    </SettingsPage>
   );
 }

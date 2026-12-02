@@ -1,3 +1,4 @@
+import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { IntakeForm } from "@/components/intake-form";
@@ -63,23 +64,34 @@ export default async function IntakePage({
   }
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div className="flex flex-col">
       <ViewToolbar
-        description="Create an issue from a template. Add a customer name to record a request."
+        actions={
+          <NextLink
+            className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+            href={`/t/${teamSlug}/settings/templates`}
+          >
+            Manage templates →
+          </NextLink>
+        }
+        description="Create an issue from a template. Add a customer name to record a linked request."
         title="Intake"
       />
-      <IntakeForm
-        action={submit}
-        templates={templates.map((template) => ({
-          id: template.id,
-          name: template.name,
-          priority: template.priority,
-          estimate: template.estimate,
-          labelId: template.labelId,
-          labelName:
-            labels.find((label) => label.id === template.labelId)?.name ?? null,
-        }))}
-      />
+      <div className="mx-auto w-full max-w-2xl px-4 py-6 md:px-6">
+        <IntakeForm
+          action={submit}
+          templates={templates.map((template) => ({
+            id: template.id,
+            name: template.name,
+            priority: template.priority,
+            estimate: template.estimate,
+            labelId: template.labelId,
+            labelName:
+              labels.find((label) => label.id === template.labelId)?.name ??
+              null,
+          }))}
+        />
+      </div>
     </div>
   );
 }

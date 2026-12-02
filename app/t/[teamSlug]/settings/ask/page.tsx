@@ -1,14 +1,15 @@
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 
 import {
-  Checkbox,
+  CheckboxField,
   Input,
   Label,
   TextField,
 } from "@/components/ui/form-controls";
 import { AskSettings } from "@/components/ask-settings";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { createAskForm, getAskLink, listAskForms } from "@/lib/services/asks";
 import { SubmitButton as Button } from "@/components/submit-button";
@@ -53,6 +54,7 @@ export default async function AskSettingsPage({
       showField && showEquals ? { field: showField, equals: showEquals } : null,
       ctx.membership.role,
     );
+    revalidatePath(`/t/${teamSlug}/settings/ask`);
   }
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
@@ -60,8 +62,8 @@ export default async function AskSettingsPage({
   const origin = process.env.AUTH_URL ?? `${proto}://${host}`;
 
   return (
-    <div className="max-w-2xl px-4 py-3">
-      <ViewToolbar
+    <SettingsPage width="md">
+      <SettingsHeader
         description="A public form anyone can use to send your team a request, with no account. Requests arrive in Triage. Admins only."
         title="Ask link"
       />
@@ -78,8 +80,11 @@ export default async function AskSettingsPage({
         origin={origin}
         teamSlug={teamSlug}
       />
-      <form action={addForm} className="mt-6 space-y-2 text-sm">
-        <h2 className="font-medium">Another form</h2>
+      <form
+        action={addForm}
+        className="mt-6 space-y-3 rounded-xl border border-separator bg-overlay p-5 text-sm shadow-sm"
+      >
+        <h2 className="font-semibold text-foreground">Additional ask forms</h2>
         <TextField isRequired className="w-64" name="name">
           <Label className="sr-only">Name</Label>
           <Input className={compactInput} placeholder="Name" />
@@ -87,14 +92,13 @@ export default async function AskSettingsPage({
         <div className="flex flex-wrap gap-3 text-[12px]">
           {["details", "name", "email", "priority", "label", "project"].map(
             (field) => (
-              <Checkbox key={field} name={field} value="on">
-                <Checkbox.Content>
-                  <Checkbox.Control>
-                    <Checkbox.Indicator />
-                  </Checkbox.Control>
-                  <Label className="text-[12px]">{field}</Label>
-                </Checkbox.Content>
-              </Checkbox>
+              <CheckboxField
+                key={field}
+                label={field}
+                labelClassName="text-[12px]"
+                name={field}
+                value="on"
+              />
             ),
           )}
         </div>
@@ -117,6 +121,6 @@ export default async function AskSettingsPage({
           ))}
         </ul>
       </form>
-    </div>
+    </SettingsPage>
   );
 }

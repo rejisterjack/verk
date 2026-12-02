@@ -57,14 +57,18 @@ export default async function RootLayout({
     : pickLocale((await headers()).get("accept-language"));
 
   return (
-    <html suppressHydrationWarning lang={locale}>
+    <html
+      suppressHydrationWarning
+      className="has-[[data-team-shell]]:overflow-hidden"
+      lang={locale}
+    >
       <head>
         {/* Sets accent / density / contrast before first paint so they never flash. */}
         <script dangerouslySetInnerHTML={{ __html: APPEARANCE_SCRIPT }} />
       </head>
       <body
         className={clsx(
-          "min-h-screen text-foreground bg-background font-sans antialiased",
+          "flex min-h-dvh flex-col bg-background font-sans text-foreground antialiased has-[[data-team-shell]]:h-dvh has-[[data-team-shell]]:overflow-hidden",
           fontSans.variable,
           fontDisplay.variable,
           fontMono.variable,

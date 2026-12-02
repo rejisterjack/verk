@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 
 import { ApiKeysSettings } from "@/components/api-keys-settings";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
+import { SettingsTabs } from "@/components/settings-tabs";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as apiKeysService from "@/lib/services/api-keys";
 
@@ -27,10 +28,24 @@ export default async function ApiKeysPage({
     : [];
 
   return (
-    <div className="px-4 py-3 max-w-3xl space-y-6">
-      <ViewToolbar
-        description="Use Bearer keys with /api/mcp and the JSON API"
-        title="API keys"
+    <SettingsPage width="md">
+      <SettingsHeader
+        description="Manage Bearer keys for /api/mcp, /api/agent, and the REST API."
+        title="API & keys"
+      />
+      <SettingsTabs
+        tabs={[
+          {
+            label: "API keys",
+            href: `/t/${teamSlug}/settings/api-keys`,
+            active: true,
+          },
+          {
+            label: "REST & events reference",
+            href: `/t/${teamSlug}/settings/api`,
+            active: false,
+          },
+        ]}
       />
       <ApiKeysSettings
         canAdmin={canAdmin}
@@ -38,6 +53,6 @@ export default async function ApiKeysPage({
         keys={keys}
         teamSlug={teamSlug}
       />
-    </div>
+    </SettingsPage>
   );
 }

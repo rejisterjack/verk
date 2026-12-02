@@ -414,10 +414,14 @@ function BoardCardContent({
     fields.project && groupBy !== "project" && Boolean(issue.projectName);
   const showSubIssues = fields.counts && (issue.subIssueTotal ?? 0) > 0;
   const showComments = fields.counts && (issue.commentCount ?? 0) > 0;
-  const hasMetaRow =
-    showProject || estimateLabel || due || showSubIssues || showComments;
   const hasFooter =
-    labels.length > 0 || (fields.assignee && issue.assignee !== null);
+    showProject ||
+    Boolean(estimateLabel) ||
+    Boolean(due) ||
+    showSubIssues ||
+    showComments ||
+    labels.length > 0 ||
+    (fields.assignee && issue.assignee !== null);
 
   return (
     <>
@@ -490,69 +494,26 @@ function BoardCardContent({
         </div>
       </div>
 
-      <p
-        className={clsx(
-          "mt-1.5 line-clamp-2 text-[13px] font-medium leading-[1.35] text-foreground",
-          settled && "text-muted line-through decoration-muted/40",
-        )}
-      >
-        {issue.title}
-      </p>
-
-      {hasMetaRow ? (
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted">
-          {showProject ? (
-            <span className="inline-flex max-w-[8.5rem] items-center gap-1 rounded bg-default/80 px-1.5 py-0.5 text-foreground/80">
-              <FolderIcon className="size-3 shrink-0 text-muted" />
-              <span className="truncate">{issue.projectName}</span>
-            </span>
-          ) : null}
-          {estimateLabel ? (
-            <span className="rounded bg-default/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-foreground/80">
-              {estimateLabel}
-            </span>
-          ) : null}
-          {due ? (
-            <span
-              className={clsx(
-                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium",
-                due.tone === "danger"
-                  ? "bg-danger/12 text-danger"
-                  : due.tone === "warning"
-                    ? "bg-warning/15 text-warning"
-                    : "bg-default/80 text-muted",
-              )}
-            >
-              <CalendarIcon className="size-3 shrink-0" />
-              <span>{due.label}</span>
-            </span>
-          ) : null}
-          {showSubIssues ? (
-            <span
-              className="inline-flex items-center gap-1 tabular-nums text-muted"
-              title="Sub-issues completed"
-            >
-              <CheckCircleIcon className="size-3 shrink-0" />
-              <span>
-                {issue.subIssueDone ?? 0}/{issue.subIssueTotal}
-              </span>
-            </span>
-          ) : null}
-          {showComments ? (
-            <span
-              className="inline-flex items-center gap-0.5 tabular-nums text-muted"
-              title="Comments"
-            >
-              <ChatBubbleLeftIcon className="size-3 shrink-0" />
-              <span>{issue.commentCount}</span>
-            </span>
-          ) : null}
-        </div>
-      ) : null}
+      <div className="mt-1.5 flex items-start gap-1.5">
+        {issue.status === "DONE" ? (
+          <CheckCircleIcon
+            aria-hidden="true"
+            className="mt-0.5 size-3.5 shrink-0 text-success"
+          />
+        ) : null}
+        <p
+          className={clsx(
+            "line-clamp-2 text-[13px] font-medium leading-[1.35]",
+            settled ? "text-muted" : "text-foreground",
+          )}
+        >
+          {issue.title}
+        </p>
+      </div>
 
       {hasFooter ? (
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+        <div className="mt-2.5 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10.5px] text-muted">
             {labels.slice(0, 2).map((label) => {
               const color = label.color ?? "#94a3b8";
 
@@ -583,6 +544,52 @@ function BoardCardContent({
                   .join(", ")}
               >
                 +{labels.length - 2}
+              </span>
+            ) : null}
+            {showProject ? (
+              <span className="inline-flex max-w-[8.5rem] items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-foreground/80">
+                <FolderIcon className="size-3 shrink-0 text-muted" />
+                <span className="truncate">{issue.projectName}</span>
+              </span>
+            ) : null}
+            {estimateLabel ? (
+              <span className="rounded-md border border-separator/70 bg-surface px-1.5 py-px font-mono text-[10px] font-medium text-foreground/80">
+                {estimateLabel}
+              </span>
+            ) : null}
+            {due ? (
+              <span
+                className={clsx(
+                  "inline-flex items-center gap-1 rounded-md px-1.5 py-px font-medium tabular-nums",
+                  due.tone === "danger"
+                    ? "bg-danger/12 text-danger"
+                    : due.tone === "warning"
+                      ? "bg-warning/15 text-warning"
+                      : "bg-surface text-muted",
+                )}
+              >
+                <CalendarIcon className="size-3 shrink-0" />
+                <span>{due.label}</span>
+              </span>
+            ) : null}
+            {showSubIssues ? (
+              <span
+                className="inline-flex items-center gap-1 tabular-nums text-muted"
+                title="Sub-issues completed"
+              >
+                <CheckCircleIcon className="size-3 shrink-0" />
+                <span>
+                  {issue.subIssueDone ?? 0}/{issue.subIssueTotal}
+                </span>
+              </span>
+            ) : null}
+            {showComments ? (
+              <span
+                className="inline-flex items-center gap-0.5 tabular-nums text-muted"
+                title="Comments"
+              >
+                <ChatBubbleLeftIcon className="size-3 shrink-0" />
+                <span>{issue.commentCount}</span>
               </span>
             ) : null}
           </div>
@@ -667,15 +674,16 @@ function SortableCard({
         cardRef.current = node;
       }}
       className={clsx(
-        "group/card rounded-lg border bg-overlay p-2.5 shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-[border-color,box-shadow,background-color]",
-        "hover:border-separator hover:shadow-sm",
+        "group/card rounded-lg border bg-overlay p-3 shadow-sm transition-[border-color,box-shadow,background-color]",
+        "hover:border-separator hover:shadow-md",
         "data-[draggable=true]:cursor-grab data-[draggable=true]:active:cursor-grabbing",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
         isFocused
-          ? "border-accent/70 ring-2 ring-accent/75"
+          ? "border-accent/70 bg-accent/[0.03] shadow-sm"
           : isSelected
-            ? "border-accent/50 bg-accent/[0.04] ring-1 ring-accent/50"
+            ? "border-accent/55 bg-accent/[0.04] ring-1 ring-accent/45"
             : "border-separator/75",
-        settled && !isFocused && "opacity-85",
+        settled && !isFocused && !isSelected && "opacity-90",
       )}
       data-board-card={issue.id}
       data-draggable={listeners ? "true" : "false"}
@@ -915,11 +923,11 @@ function Column({
     <div
       ref={setNodeRef}
       className={clsx(
-        "group/col flex h-full min-h-0 w-[280px] [[data-density=compact]_&]:w-[252px] shrink-0 flex-col rounded-xl border border-separator/60 bg-surface/60 transition-colors",
+        "group/col flex h-full min-h-0 min-w-[268px] flex-1 basis-[280px] max-w-[440px] [[data-density=compact]_&]:min-w-[240px] [[data-density=compact]_&]:basis-[252px] flex-col rounded-xl border border-separator/75 bg-surface/80 transition-colors",
         isOver && "border-accent/50 bg-accent/[0.04] ring-1 ring-accent/25",
       )}
     >
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-separator/45 px-3">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-separator/55 px-3">
         {groupBy === "priority" ? (
           <PriorityIcon priority={status as Priority} />
         ) : avatar ? (
@@ -931,14 +939,14 @@ function Column({
         ) : (
           <span
             aria-hidden
-            className="size-2 shrink-0 rounded-full"
+            className="size-2.5 shrink-0 rounded-full ring-2 ring-background/80"
             style={{ background: color ?? "#94a3b8" }}
           />
         )}
         <h3 className="min-w-0 truncate text-[13px] font-semibold leading-none text-foreground">
           {label}
         </h3>
-        <span className="rounded-full bg-default px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums text-foreground/80">
+        <span className="rounded-full border border-separator/70 bg-background/90 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums text-foreground/80">
           {issues.length}
         </span>
         <div className="ml-auto flex items-center gap-0.5">
@@ -957,7 +965,7 @@ function Column({
           <Button
             isIconOnly
             aria-label={`Collapse ${label}`}
-            className="h-6 w-6 min-w-0 text-muted opacity-0 transition-opacity group-hover/col:opacity-100 focus:opacity-100 data-[hover=true]:bg-default data-[hover=true]:text-foreground"
+            className="h-6 w-6 min-w-0 text-muted opacity-45 transition-opacity group-hover/col:opacity-100 focus:opacity-100 data-[hover=true]:bg-default data-[hover=true]:text-foreground"
             size="sm"
             variant="ghost"
             onPress={onToggleCollapse}
@@ -992,11 +1000,11 @@ function Column({
           ) : null}
 
           {issues.length === 0 && !quickCreateOpen ? (
-            <div className="flex min-h-[120px] flex-1 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-separator/70 p-4 text-center text-[11.5px] text-muted/75">
-              <span>No issues</span>
+            <div className="flex min-h-[120px] flex-1 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-separator/70 p-4 text-center text-[11.5px] text-muted/80">
+              <span>No issues · Drop here</span>
               {canCreate && workflowId ? (
                 <button
-                  className="rounded px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-default hover:text-foreground"
+                  className="rounded-md px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-default hover:text-foreground"
                   type="button"
                   onClick={onOpenQuickCreate}
                 >
@@ -1024,6 +1032,16 @@ function Column({
               onToggleSelect={() => onToggleSelect(issue.id)}
             />
           ))}
+
+          {issues.length > 0 && canCreate && workflowId && !quickCreateOpen ? (
+            <button
+              className="mt-0.5 flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-[11.5px] font-medium text-muted/80 opacity-0 transition-[opacity,background-color,color] group-hover/col:opacity-100 focus:opacity-100 hover:bg-default/70 hover:text-foreground"
+              type="button"
+              onClick={onOpenQuickCreate}
+            >
+              + Add issue
+            </button>
+          ) : null}
         </div>
       </SortableContext>
     </div>
@@ -1087,9 +1105,7 @@ export function BoardView({
   const [issues, setIssues] = useState(() => uniqueBoardIssues(initialIssues));
   const [activeId, setActiveId] = useState<string | null>(null);
   const [conflictIssue, setConflictIssue] = useState<LocalIssue | null>(null);
-  const [focusedId, setFocusedId] = useState<string | null>(
-    () => initialIssues[0]?.id ?? null,
-  );
+  const [focusedId, setFocusedId] = useState<string | null>(null);
   const [peekOpen, setPeekOpen] = useState(false);
   const [quickCreateCol, setQuickCreateCol] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -1249,34 +1265,43 @@ export function BoardView({
   );
 
   const focusedIndex = useMemo(() => {
-    if (!flatIssues.length) return -1;
-    const idx = flatIssues.findIndex((i) => i.id === focusedId);
+    if (!flatIssues.length || !focusedId) return -1;
 
-    return idx >= 0 ? idx : 0;
+    return flatIssues.findIndex((i) => i.id === focusedId);
   }, [flatIssues, focusedId]);
 
+  const activeFocusIndex =
+    focusedIndex >= 0 ? focusedIndex : flatIssues.length ? 0 : -1;
+
   const peekIssue =
-    focusedIndex >= 0 ? (flatIssues[focusedIndex] ?? null) : null;
+    activeFocusIndex >= 0 ? (flatIssues[activeFocusIndex] ?? null) : null;
 
   function moveFocusVertical(delta: number) {
     if (!flatIssues.length) return;
-    const nextIdx = Math.max(
-      0,
-      Math.min(flatIssues.length - 1, focusedIndex + delta),
-    );
+    const base =
+      focusedIndex >= 0 ? focusedIndex : delta > 0 ? -1 : flatIssues.length;
+    const nextIdx = Math.max(0, Math.min(flatIssues.length - 1, base + delta));
 
     setFocusedId(flatIssues[nextIdx]!.id);
   }
 
   function moveFocusHorizontal(delta: number) {
     if (!flatIssues.length) return;
-    const current = flatIssues[focusedIndex];
-    const currentCol = current?.columnKey ?? visibleColumns[0];
     const nonEmptyCols = visibleColumns.filter(
       (c) => (byStatus[c]?.length ?? 0) > 0,
     );
 
     if (!nonEmptyCols.length) return;
+    if (focusedIndex < 0) {
+      const firstCol = delta > 0 ? nonEmptyCols[0]! : nonEmptyCols.at(-1)!;
+      const firstItem = byStatus[firstCol]?.[0];
+
+      if (firstItem) setFocusedId(firstItem.id);
+
+      return;
+    }
+    const current = flatIssues[focusedIndex];
+    const currentCol = current?.columnKey ?? visibleColumns[0];
     const colIdx = Math.max(0, nonEmptyCols.indexOf(currentCol!));
     const targetCol =
       nonEmptyCols[
@@ -1317,14 +1342,15 @@ export function BoardView({
         moveFocusHorizontal(-1);
       } else if (e.key === " " || e.code === "Space") {
         e.preventDefault();
-        if (!peekOpen && focusedIndex >= 0) {
-          setFocusedId(flatIssues[focusedIndex]!.id);
+        if (!peekOpen && activeFocusIndex >= 0) {
+          setFocusedId(flatIssues[activeFocusIndex]!.id);
         }
         setPeekOpen((o) => !o);
       } else if (e.key === "Escape") {
         if (peekOpen) setPeekOpen(false);
         else if (quickCreateCol) setQuickCreateCol(null);
         else if (selectedIds.size) setSelectedIds(new Set());
+        else if (focusedId) setFocusedId(null);
       } else if (
         e.key === "Enter" &&
         focusedIndex >= 0 &&
@@ -1336,9 +1362,11 @@ export function BoardView({
         );
       } else if (!readOnly && (e.key === "x" || e.key === "X")) {
         e.preventDefault();
-        const target = flatIssues[focusedIndex];
+        const target =
+          activeFocusIndex >= 0 ? flatIssues[activeFocusIndex] : null;
 
         if (!target) return;
+        setFocusedId(target.id);
         setSelectedIds((prev) => {
           const next = new Set(prev);
 
@@ -1352,6 +1380,9 @@ export function BoardView({
         (e.key === "s" || e.key === "p" || e.key === "a")
       ) {
         e.preventDefault();
+        if (activeFocusIndex >= 0 && focusedIndex < 0) {
+          setFocusedId(flatIssues[activeFocusIndex]!.id);
+        }
         setPicker(
           e.key === "s" ? "status" : e.key === "p" ? "priority" : "assignee",
         );
@@ -1768,7 +1799,7 @@ export function BoardView({
 
         <DragOverlay>
           {activeIssue ? (
-            <div className="w-[280px] rotate-[1.5deg] scale-[1.02] rounded-lg border border-accent/50 bg-overlay p-2.5 shadow-2xl ring-2 ring-accent/25">
+            <div className="w-[296px] rotate-[1.5deg] scale-[1.02] rounded-lg border border-accent/50 bg-overlay p-3 shadow-2xl ring-2 ring-accent/25">
               <BoardCardContent
                 readOnly
                 fields={prefs.fields}

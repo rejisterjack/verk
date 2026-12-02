@@ -1,6 +1,9 @@
 import { notFound } from "next/navigation";
 
-import { ViewToolbar } from "@/components/page-header";
+import {
+  SettingsHeader,
+  SettingsPage as SettingsShell,
+} from "@/components/settings-page";
 import {
   TeamDeleteForm,
   TeamSettingsForm,
@@ -36,8 +39,11 @@ export default async function SettingsPage({
     : [];
 
   return (
-    <div className="px-4 py-3 max-w-2xl space-y-8">
-      <ViewToolbar title="Team settings" />
+    <SettingsShell className="space-y-8" width="sm">
+      <SettingsHeader
+        description="Manage team name, identifier, estimates, and ownership."
+        title="Team settings"
+      />
 
       {canAdmin ? (
         <TeamSettingsForm
@@ -71,6 +77,6 @@ export default async function SettingsPage({
           daily via cron (secret-gated). Do not put real secrets here.
         </p>
       ) : null}
-    </div>
+    </SettingsShell>
   );
 }

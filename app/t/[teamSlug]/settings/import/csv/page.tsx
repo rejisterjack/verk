@@ -1,8 +1,8 @@
 import { notFound } from "next/navigation";
-import NextLink from "next/link";
 
 import { CsvImport } from "@/components/csv-import";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
+import { SettingsTabs } from "@/components/settings-tabs";
 import { requireTeamBySlug } from "@/lib/rbac";
 
 export default async function CsvImportPage({
@@ -19,22 +19,28 @@ export default async function CsvImportPage({
   }
 
   return (
-    <div className="max-w-2xl px-4 py-3">
-      <ViewToolbar
+    <SettingsPage width="md">
+      <SettingsHeader
         description="Any CSV: Jira, GitHub, Asana, Trello or a spreadsheet. You check the column mapping and a preview before anything is created."
         title="Import from CSV"
       />
-      <CsvImport teamSlug={teamSlug} />
-      <p className="mt-6 text-[12px] text-muted">
-        Importing from Linear?{" "}
-        <NextLink
-          className="text-accent hover:underline"
-          href={`/t/${teamSlug}/settings/import`}
-        >
-          Use the Linear importer
-        </NextLink>
-        .
-      </p>
-    </div>
+      <SettingsTabs
+        tabs={[
+          {
+            label: "Linear",
+            href: `/t/${teamSlug}/settings/import`,
+            active: false,
+          },
+          {
+            label: "CSV (Jira, GitHub, Asana…)",
+            href: `/t/${teamSlug}/settings/import/csv`,
+            active: true,
+          },
+        ]}
+      />
+      <div className="rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <CsvImport teamSlug={teamSlug} />
+      </div>
+    </SettingsPage>
   );
 }

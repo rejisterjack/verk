@@ -2,7 +2,6 @@
 
 import { useEffect } from "react";
 
-import { InstallPrompt } from "@/components/pwa/install-prompt";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { isOfflineEnabled } from "@/lib/offline/feature";
 import { startSyncEngine, flushOutbox } from "@/lib/offline/sync-engine";
@@ -61,7 +60,6 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     <>
       <OfflineBanner />
       {children}
-      <InstallPrompt />
     </>
   );
 }

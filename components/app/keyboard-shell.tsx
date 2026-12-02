@@ -16,11 +16,13 @@ import { chord, isTypingTarget } from "@/lib/shortcuts/registry";
 type ShellCtx = {
   openCreate: () => void;
   openCommand: () => void;
+  openHelp: () => void;
 };
 
 const Ctx = createContext<ShellCtx>({
   openCreate: () => undefined,
   openCommand: () => undefined,
+  openHelp: () => undefined,
 });
 
 export function useKeyboardShell() {
@@ -144,7 +146,13 @@ export function KeyboardShell({
   }, [base, openCreate, router, goArmed, setGoArmed]);
 
   return (
-    <Ctx.Provider value={{ openCreate, openCommand: () => setCmdOpen(true) }}>
+    <Ctx.Provider
+      value={{
+        openCreate,
+        openCommand: () => setCmdOpen(true),
+        openHelp: () => setHelpOpen(true),
+      }}
+    >
       {children}
       <CommandPalette
         open={cmdOpen}

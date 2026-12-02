@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { changePasswordAction } from "@/lib/actions/password";
 
-const fieldInput = "!h-10 !min-h-10 !px-3 !py-0 !text-sm leading-none";
+const fieldInput = "!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none";
 
 export function ChangePasswordForm({ hasPassword }: { hasPassword: boolean }) {
   const [error, setError] = useState<string | null>(null);
@@ -14,15 +14,16 @@ export function ChangePasswordForm({ hasPassword }: { hasPassword: boolean }) {
 
   if (!hasPassword) {
     return (
-      <p className="text-muted text-sm">
-        This account has no password. Use the provider it was created with.
+      <p className="text-[13px] text-muted">
+        This account has no password. Use the identity provider it was created
+        with.
       </p>
     );
   }
 
   return (
     <form
-      className="space-y-3"
+      className="space-y-4"
       onSubmit={async (event) => {
         event.preventDefault();
         setPending(true);
@@ -44,23 +45,36 @@ export function ChangePasswordForm({ hasPassword }: { hasPassword: boolean }) {
         setPending(false);
       }}
     >
-      <TextField isRequired autoComplete="current-password" name="current">
-        <Label className="text-muted">Current password</Label>
-        <Input className={fieldInput} type="password" />
-      </TextField>
-      <TextField isRequired autoComplete="new-password" name="next">
-        <Label className="text-muted">New password</Label>
-        <Input className={fieldInput} minLength={8} type="password" />
-      </TextField>
-      {error ? <p className="text-danger text-sm">{error}</p> : null}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField isRequired autoComplete="current-password" name="current">
+          <Label className="text-[12px] font-medium text-muted">
+            Current password
+          </Label>
+          <Input className={fieldInput} type="password" />
+        </TextField>
+        <TextField isRequired autoComplete="new-password" name="next">
+          <Label className="text-[12px] font-medium text-muted">
+            New password
+          </Label>
+          <Input className={fieldInput} minLength={8} type="password" />
+        </TextField>
+      </div>
+      {error ? <p className="text-[13px] text-danger">{error}</p> : null}
       {done ? (
-        <p className="text-sm">
+        <p className="text-[13px] text-success">
           Password updated. Sign in again with the new password.
         </p>
       ) : null}
-      <Button isDisabled={pending} type="submit">
-        {pending ? "Saving…" : "Update password"}
-      </Button>
+      <div className="flex justify-end">
+        <Button
+          isDisabled={pending}
+          size="sm"
+          type="submit"
+          variant="secondary"
+        >
+          {pending ? "Saving…" : "Update password"}
+        </Button>
+      </div>
     </form>
   );
 }

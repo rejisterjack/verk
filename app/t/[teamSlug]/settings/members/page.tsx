@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { GuestAccessSettings } from "@/components/guest-access-settings";
 import { MembersSettings } from "@/components/members-settings";
 import * as projectsService from "@/lib/services/projects";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as membersService from "@/lib/services/members";
 
@@ -31,8 +31,11 @@ export default async function MembersPage({
     teamCtx.membership.role === "ADMIN" || teamCtx.membership.role === "OWNER";
 
   return (
-    <div className="px-4 py-3 max-w-3xl space-y-6">
-      <ViewToolbar title="Members" />
+    <SettingsPage className="space-y-6" width="md">
+      <SettingsHeader
+        description="Manage team members, pending invitations, and guest project access."
+        title="Members"
+      />
       <MembersSettings
         canAdmin={canAdmin}
         invites={invites}
@@ -52,6 +55,6 @@ export default async function MembersPage({
           teamSlug={teamSlug}
         />
       ) : null}
-    </div>
+    </SettingsPage>
   );
 }

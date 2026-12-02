@@ -1,59 +1,206 @@
 "use client";
 
+import type { ComponentType } from "react";
 import type { MessageKey } from "@/lib/i18n";
 
+import {
+  AdjustmentsHorizontalIcon,
+  ArrowDownTrayIcon,
+  ArrowsRightLeftIcon,
+  ArrowUpTrayIcon,
+  BellIcon,
+  BoltIcon,
+  ChatBubbleBottomCenterTextIcon,
+  ClipboardDocumentListIcon,
+  CpuChipIcon,
+  DocumentDuplicateIcon,
+  KeyIcon,
+  PaintBrushIcon,
+  QueueListIcon,
+  ShieldCheckIcon,
+  SwatchIcon,
+  TagIcon,
+  UsersIcon,
+} from "@heroicons/react/24/outline";
 import clsx from "clsx";
 import NextLink from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 
 import { useT } from "@/components/locale-provider";
+import { SelectField } from "@/components/ui/select-field";
 
 type SettingsLink = {
   key: string;
   path: string;
+  matchPaths?: string[];
   label: MessageKey;
+  icon: ComponentType<{ className?: string }>;
   adminOnly?: boolean;
 };
 
-const LINKS: SettingsLink[] = [
-  { key: "general", path: "", label: "settings.general" },
-  { key: "appearance", path: "/appearance", label: "settings.appearance" },
+type SettingsGroup = {
+  key: string;
+  label: MessageKey;
+  items: SettingsLink[];
+};
+
+const NAV_GROUPS: SettingsGroup[] = [
   {
-    key: "notifications",
-    path: "/notifications",
-    label: "settings.notifications",
+    key: "preferences",
+    label: "settings.group.preferences",
+    items: [
+      {
+        key: "appearance",
+        path: "/appearance",
+        label: "settings.appearance",
+        icon: PaintBrushIcon,
+      },
+      {
+        key: "notifications",
+        path: "/notifications",
+        label: "settings.notifications",
+        icon: BellIcon,
+      },
+    ],
   },
-  { key: "members", path: "/members", label: "settings.members" },
-  { key: "labels", path: "/labels", label: "settings.labels" },
-  { key: "templates", path: "/templates", label: "settings.templates" },
-  { key: "views", path: "/views", label: "settings.views" },
+  {
+    key: "workspace",
+    label: "settings.group.workspace",
+    items: [
+      {
+        key: "general",
+        path: "",
+        label: "settings.general",
+        icon: AdjustmentsHorizontalIcon,
+      },
+      {
+        key: "members",
+        path: "/members",
+        label: "settings.members",
+        icon: UsersIcon,
+      },
+      {
+        key: "ask",
+        path: "/ask",
+        label: "settings.ask",
+        icon: ChatBubbleBottomCenterTextIcon,
+        adminOnly: true,
+      },
+    ],
+  },
   {
     key: "workflow",
-    path: "/workflow",
-    label: "settings.workflow",
-    adminOnly: true,
+    label: "settings.group.workflow",
+    items: [
+      {
+        key: "views",
+        path: "/views",
+        label: "settings.views",
+        icon: QueueListIcon,
+      },
+      {
+        key: "labels",
+        path: "/labels",
+        label: "settings.labels",
+        icon: TagIcon,
+      },
+      {
+        key: "templates",
+        path: "/templates",
+        label: "settings.templates",
+        icon: DocumentDuplicateIcon,
+      },
+      {
+        key: "workflow",
+        path: "/workflow",
+        label: "settings.workflow",
+        icon: SwatchIcon,
+        adminOnly: true,
+      },
+      {
+        key: "automations",
+        path: "/automations",
+        label: "settings.automations",
+        icon: BoltIcon,
+        adminOnly: true,
+      },
+    ],
   },
   {
-    key: "automations",
-    path: "/automations",
-    label: "settings.automations",
-    adminOnly: true,
+    key: "data",
+    label: "settings.group.data",
+    items: [
+      {
+        key: "import",
+        path: "/import",
+        matchPaths: ["/import", "/import/csv"],
+        label: "settings.import",
+        icon: ArrowDownTrayIcon,
+      },
+      {
+        key: "export",
+        path: "/export",
+        label: "settings.export",
+        icon: ArrowUpTrayIcon,
+      },
+    ],
   },
-  { key: "import", path: "/import", label: "settings.importLinear" },
-  { key: "import-csv", path: "/import/csv", label: "settings.importCsv" },
-  { key: "export", path: "/export", label: "settings.export" },
-  { key: "api-keys", path: "/api-keys", label: "settings.apiKeys" },
   {
-    key: "webhooks",
-    path: "/webhooks",
-    label: "settings.webhooks",
-    adminOnly: true,
+    key: "developers",
+    label: "settings.group.developers",
+    items: [
+      {
+        key: "api-keys",
+        path: "/api-keys",
+        matchPaths: ["/api-keys", "/api"],
+        label: "settings.apiAndKeys",
+        icon: KeyIcon,
+      },
+      {
+        key: "webhooks",
+        path: "/webhooks",
+        label: "settings.webhooks",
+        icon: ArrowsRightLeftIcon,
+        adminOnly: true,
+      },
+      {
+        key: "oauth",
+        path: "/oauth",
+        label: "settings.oauth",
+        icon: ShieldCheckIcon,
+        adminOnly: true,
+      },
+      {
+        key: "agents",
+        path: "/agents",
+        label: "settings.agents",
+        icon: CpuChipIcon,
+        adminOnly: true,
+      },
+      {
+        key: "audit",
+        path: "/audit",
+        label: "settings.audit",
+        icon: ClipboardDocumentListIcon,
+        adminOnly: true,
+      },
+    ],
   },
-  { key: "oauth", path: "/oauth", label: "settings.oauth", adminOnly: true },
-  { key: "ask", path: "/ask", label: "settings.ask", adminOnly: true },
-  { key: "agents", path: "/agents", label: "settings.agents", adminOnly: true },
-  { key: "audit", path: "/audit", label: "settings.audit", adminOnly: true },
 ];
+
+function isRouteActive(pathname: string, base: string, item: SettingsLink) {
+  const clean =
+    pathname.endsWith("/") && pathname.length > 1
+      ? pathname.slice(0, -1)
+      : pathname;
+  const targets = item.matchPaths ?? [item.path];
+
+  return targets.some((path) => {
+    const href = path === "" ? base : `${base}${path}`;
+
+    return clean === href;
+  });
+}
 
 export function SettingsNav({
   teamSlug,
@@ -63,37 +210,98 @@ export function SettingsNav({
   canAdmin?: boolean;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { t } = useT();
   const base = `/t/${teamSlug}/settings`;
-  const links = LINKS.filter((link) => !link.adminOnly || canAdmin);
+
+  const visibleGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !item.adminOnly || canAdmin),
+  })).filter((group) => group.items.length > 0);
+
+  const flatItems = visibleGroups.flatMap((group) =>
+    group.items.map((item) => ({
+      ...item,
+      groupLabel: t(group.label),
+    })),
+  );
+  const activeItem =
+    flatItems.find((item) => isRouteActive(pathname, base, item)) ??
+    flatItems[0];
 
   return (
-    <nav
-      aria-label="Settings sections"
-      className="z-10 flex flex-wrap gap-0.5 border-b border-separator bg-background px-4 py-1.5"
-    >
-      {links.map((link) => {
-        const href = `${base}${link.path}`;
-        const active =
-          link.path === ""
-            ? pathname === base || pathname === `${base}/`
-            : pathname.startsWith(`${base}${link.path}`);
+    <>
+      {/* Mobile compact section picker */}
+      <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-separator bg-background/95 px-4 py-2.5 backdrop-blur-md md:hidden">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+          {t("nav.settings")}
+        </span>
+        <div className="min-w-0 flex-1">
+          <SelectField
+            hideLabel
+            aria-label="Settings section"
+            label="Settings section"
+            options={flatItems.map((item) => ({
+              id: item.key,
+              label: `${item.groupLabel} — ${t(item.label)}`,
+            }))}
+            size="sm"
+            value={activeItem?.key ?? "general"}
+            onChange={(key) => {
+              const chosen = flatItems.find((item) => item.key === String(key));
 
-        return (
-          <NextLink
-            key={link.key}
-            className={clsx(
-              "rounded px-2 py-1 text-[12px] transition-colors",
-              active
-                ? "bg-accent/15 font-medium text-accent"
-                : "text-muted hover:bg-default hover:text-foreground",
-            )}
-            href={href}
-          >
-            {t(link.label)}
-          </NextLink>
-        );
-      })}
-    </nav>
+              if (chosen) router.push(`${base}${chosen.path}`);
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Desktop grouped vertical rail */}
+      <nav
+        aria-label="Settings sections"
+        className="verk-scroll-thin hidden w-52 shrink-0 flex-col gap-4 overflow-y-auto border-r border-separator bg-background/60 px-2.5 py-5 md:flex"
+      >
+        <div className="px-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+            {t("nav.settings")}
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-4">
+          {visibleGroups.map((group) => (
+            <div key={group.key} className="space-y-1">
+              <div className="px-2 text-[11px] font-medium text-muted">
+                {t(group.label)}
+              </div>
+              <ul className="space-y-0.5">
+                {group.items.map((item) => {
+                  const href = `${base}${item.path}`;
+                  const active = isRouteActive(pathname, base, item);
+                  const Icon = item.icon;
+
+                  return (
+                    <li key={item.key}>
+                      <NextLink
+                        aria-current={active ? "page" : undefined}
+                        className={clsx(
+                          "flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors",
+                          active
+                            ? "bg-accent/15 font-medium text-accent"
+                            : "text-muted hover:bg-default hover:text-foreground",
+                        )}
+                        href={href}
+                      >
+                        <Icon className="size-3.5 shrink-0" />
+                        <span className="truncate">{t(item.label)}</span>
+                      </NextLink>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </nav>
+    </>
   );
 }

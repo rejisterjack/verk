@@ -3,19 +3,31 @@
 import type { MessageKey } from "@/lib/i18n";
 
 import {
+  ArrowPathIcon,
+  ArrowRightStartOnRectangleIcon,
+  BookOpenIcon,
+  BuildingOffice2Icon,
   CalendarDaysIcon,
-  ChartBarIcon,
+  ChartBarSquareIcon,
   ChevronDownIcon,
   Cog6ToothIcon,
   DocumentTextIcon,
+  EllipsisHorizontalIcon,
   FlagIcon,
   FolderIcon,
   FunnelIcon,
+  InboxArrowDownIcon,
   InboxIcon,
   MagnifyingGlassIcon,
+  MapIcon,
   PlusIcon,
+  PresentationChartLineIcon,
+  QuestionMarkCircleIcon,
   QueueListIcon,
+  RectangleStackIcon,
   RocketLaunchIcon,
+  Squares2X2Icon,
+  UserCircleIcon,
   UserGroupIcon,
   UserIcon,
 } from "@heroicons/react/24/outline";
@@ -79,13 +91,13 @@ function TeamSwitcher({
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-label={`Switch team: ${current?.name ?? "Team"}`}
-        className="h-8 w-full min-w-0 justify-start gap-2 rounded-md px-1.5 text-left font-normal"
+        className="h-8 w-full min-w-0 justify-start gap-2 rounded-md px-1.5 text-left font-normal hover:bg-default"
         variant="ghost"
         onPress={() => setOpen((value) => !value)}
       >
         <span
           aria-hidden
-          className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-accent text-[10px] font-bold text-accent-foreground"
+          className="flex size-5 shrink-0 items-center justify-center rounded-md bg-accent text-[10px] font-bold text-accent-foreground"
         >
           {initial}
         </span>
@@ -114,7 +126,7 @@ function TeamSwitcher({
               <li key={team.slug} aria-selected={selected} role="option">
                 <Button
                   className={clsx(
-                    "h-auto w-full min-w-0 justify-start gap-2 rounded-none px-2 py-1.5 text-left text-[13px] font-normal",
+                    "h-auto w-full min-w-0 justify-start gap-2 rounded-none px-2.5 py-1.5 text-left text-[13px] font-normal",
                     selected
                       ? "bg-accent/10 text-accent"
                       : "text-foreground hover:bg-default",
@@ -129,7 +141,7 @@ function TeamSwitcher({
                 >
                   <span
                     aria-hidden
-                    className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-default text-[10px] font-semibold"
+                    className="flex size-5 shrink-0 items-center justify-center rounded-md bg-default text-[10px] font-semibold"
                   >
                     {letter}
                   </span>
@@ -145,6 +157,19 @@ function TeamSwitcher({
               </li>
             );
           })}
+          <li className="mt-1 border-t border-separator pt-1" role="none">
+            <Button
+              className="h-auto w-full justify-start gap-2 rounded-none px-2.5 py-1.5 text-left text-[12px] font-medium text-muted hover:bg-default hover:text-foreground"
+              variant="ghost"
+              onPress={() => {
+                setOpen(false);
+                router.push("/onboarding");
+              }}
+            >
+              <PlusIcon className="size-3.5 shrink-0" />
+              <span>New team</span>
+            </Button>
+          </li>
         </ul>
       ) : null}
     </div>
@@ -191,31 +216,34 @@ function NavLink({
   const search = useSearchParams();
   const { t } = useT();
   const Icon = item.icon;
-  // Known labels are translated; anything else (a saved view's name) is shown as written.
   const labelKey = NAV_LABEL_KEYS[item.label];
   const label = labelKey ? t(labelKey) : item.label;
   const active = item.match
     ? item.match()
     : pathname.startsWith(item.href.split("?")[0]!);
 
-  // silence unused when match uses search externally
   void search;
 
   return (
     <NextLink
+      aria-current={active ? "page" : undefined}
       className={clsx(
-        "flex items-center gap-2 rounded-md py-1 text-[13px] transition-colors",
-        nested ? "px-2 pl-10" : indent ? "px-2 pl-7" : "px-2",
+        "flex items-center gap-2 rounded-md py-1.5 transition-colors",
+        nested
+          ? "px-2 pl-8 text-[12px]"
+          : indent
+            ? "px-2 pl-4 text-[13px]"
+            : "px-2 text-[13px]",
         active
           ? "bg-accent/15 font-medium text-accent"
           : "text-muted hover:bg-default hover:text-foreground",
       )}
       href={item.href}
     >
-      {!nested ? <Icon className="h-3.5 w-3.5 shrink-0" /> : null}
+      {!nested ? <Icon className="size-3.5 shrink-0" /> : null}
       <span className="flex-1 truncate">{label}</span>
       {item.badge ? (
-        <span className="rounded bg-accent/20 px-1.5 text-[10px] font-medium text-accent">
+        <span className="rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums text-accent">
           {item.badge}
         </span>
       ) : null}
@@ -235,20 +263,21 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <div className="space-y-0.5">
+    <div className="space-y-0.5 pt-1">
       <Button
-        className="h-auto w-full justify-start gap-1 rounded-md px-2 py-1 text-left text-[11px] font-medium uppercase tracking-wide text-muted hover:text-foreground"
+        aria-expanded={open}
+        className="h-auto w-full justify-start gap-1 rounded-md px-1.5 py-1 text-left text-[11px] font-semibold uppercase tracking-wider text-muted hover:text-foreground"
         size="sm"
         variant="ghost"
         onPress={onToggle}
       >
         <ChevronDownIcon
           className={clsx(
-            "h-3 w-3 transition-transform",
+            "size-3 shrink-0 transition-transform",
             !open && "-rotate-90",
           )}
         />
-        {title}
+        <span className="truncate">{title}</span>
       </Button>
       {open ? <div className="space-y-0.5">{children}</div> : null}
     </div>
@@ -272,7 +301,6 @@ const FAVORITE_KIND_LABEL: Record<string, string> = {
   initiative: "Initiative",
 };
 
-/** Move the favorite at `from` so it sits where `to` is, returning the new id order. */
 function moveId(ids: string[], from: number, to: number): string[] {
   if (from < 0 || to < 0 || from >= ids.length || to >= ids.length) return ids;
   const next = [...ids];
@@ -301,25 +329,26 @@ function FavoriteRow({
   return (
     <div className="group relative flex items-center">
       <NextLink
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 pl-7 text-[13px] text-muted hover:bg-default hover:text-foreground"
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 pl-4 text-[13px] text-muted transition-colors hover:bg-default hover:text-foreground"
         href={link.href}
         title={`${FAVORITE_KIND_LABEL[link.kind] ?? link.kind}: ${link.label}`}
       >
         <span className="truncate">{link.label}</span>
       </NextLink>
       <Button
+        isIconOnly
         aria-expanded={menu}
         aria-label={`Options for ${link.label}`}
-        className="absolute right-1 hidden h-auto rounded px-1 py-0 text-[12px] font-normal text-muted hover:text-foreground group-hover:block focus:block"
+        className="absolute right-1 hidden size-5 rounded p-0 text-muted hover:text-foreground group-hover:flex focus:flex"
         size="sm"
         variant="ghost"
         onPress={() => setMenu((open) => !open)}
       >
-        ⋯
+        <EllipsisHorizontalIcon className="size-3.5" />
       </Button>
       {menu ? (
         <div
-          className="absolute right-1 top-full z-30 w-40 rounded-md border border-separator bg-surface p-1 text-[12px] shadow-lg"
+          className="absolute right-1 top-full z-30 w-40 rounded-md border border-separator bg-background p-1 text-[12px] shadow-lg"
           role="menu"
         >
           <Button
@@ -380,7 +409,6 @@ function FavoritesSection({
   const [closed, setClosed] = useState<Set<string>>(() => new Set());
   const [order, setOrder] = useState<string[] | null>(null);
 
-  // The server list is the truth; a local order only lasts until the next refresh.
   const byId = new Map(favorites.map((link) => [link.id, link]));
   const ids = (order ?? favorites.map((link) => link.id)).filter((id) =>
     byId.has(id),
@@ -427,7 +455,7 @@ function FavoritesSection({
           <div key={folder} className="space-y-0.5">
             <Button
               aria-expanded={!isClosed}
-              className="h-auto w-full justify-start gap-1 rounded-md px-2 py-1 pl-5 text-left text-[12px] font-medium text-muted hover:text-foreground"
+              className="h-auto w-full justify-start gap-1 rounded-md px-2 py-1 pl-3 text-left text-[12px] font-medium text-muted hover:text-foreground"
               size="sm"
               variant="ghost"
               onPress={() =>
@@ -442,10 +470,12 @@ function FavoritesSection({
               }
             >
               <ChevronDownIcon
-                className={clsx("h-3 w-3", isClosed && "-rotate-90")}
+                className={clsx("size-3 shrink-0", isClosed && "-rotate-90")}
               />
               <span className="truncate">{folder}</span>
-              <span className="ml-auto text-[10px]">{items.length}</span>
+              <span className="ml-auto text-[10px] tabular-nums">
+                {items.length}
+              </span>
             </Button>
             {isClosed
               ? null
@@ -480,7 +510,6 @@ export function AppSidebar({
   teams: TeamOption[];
   role: string;
   views?: ViewOption[];
-  /** The user's real favorites. Without it the sidebar falls back to pinned views. */
   favorites?: FavoriteLink[];
   inboxCount?: number;
   workspaceSlug?: string | null;
@@ -488,24 +517,32 @@ export function AppSidebar({
 }) {
   const pathname = usePathname();
   const search = useSearchParams();
-  const router = useRouter();
   const shell = useKeyboardShell();
+  const { t } = useT();
   const base = `/t/${teamSlug}`;
   const isGuest = role === "GUEST";
-  const moreActive =
+
+  const planningActive =
     pathname.startsWith(`${base}/initiatives`) ||
     pathname.startsWith(`${base}/roadmap`) ||
     pathname.startsWith(`${base}/timeline`) ||
     pathname.startsWith(`${base}/calendar`) ||
     pathname.startsWith(`${base}/dashboards`) ||
     pathname.startsWith(`${base}/insights`) ||
+    pathname.startsWith(`${base}/releases`);
+
+  const toolsActive =
+    pathname.startsWith(`${base}/intake`) ||
     pathname.startsWith(`${base}/docs`) ||
-    pathname.startsWith(`${base}/customers`) ||
-    pathname.startsWith(`${base}/settings`);
+    pathname.startsWith(`${base}/customers`);
+
   const [teamOpen, setTeamOpen] = useState(true);
-  const [moreManualOpen, setMoreManualOpen] = useState(false);
+  const [planningManualOpen, setPlanningManualOpen] = useState(false);
+  const [toolsManualOpen, setToolsManualOpen] = useState(false);
   const [favOpen, setFavOpen] = useState(true);
-  const moreOpen = moreActive || moreManualOpen;
+
+  const planningOpen = planningActive || planningManualOpen;
+  const toolsOpen = toolsActive || toolsManualOpen;
   const useFavorites = favorites !== undefined;
 
   const topLinks: NavItem[] = [
@@ -543,14 +580,14 @@ export function AppSidebar({
           {
             href: `${base}/cycles`,
             label: "Cycles",
-            icon: CalendarDaysIcon,
+            icon: ArrowPathIcon,
             match: () =>
               pathname.startsWith(`${base}/cycles`) && !search.get("scope"),
           },
           {
             href: `${base}/cycles?scope=current`,
             label: "Current",
-            icon: CalendarDaysIcon,
+            icon: ArrowPathIcon,
             match: () =>
               pathname.startsWith(`${base}/cycles`) &&
               search.get("scope") === "current",
@@ -558,7 +595,7 @@ export function AppSidebar({
           {
             href: `${base}/cycles?scope=upcoming`,
             label: "Upcoming",
-            icon: CalendarDaysIcon,
+            icon: ArrowPathIcon,
             match: () =>
               pathname.startsWith(`${base}/cycles`) &&
               search.get("scope") === "upcoming",
@@ -571,7 +608,7 @@ export function AppSidebar({
           {
             href: `${base}/settings/views`,
             label: "Views",
-            icon: QueueListIcon,
+            icon: RectangleStackIcon,
             match: () => pathname.startsWith(`${base}/settings/views`),
           },
           {
@@ -588,7 +625,7 @@ export function AppSidebar({
       : []),
   ];
 
-  const moreLinks: NavItem[] = [
+  const planningLinks: NavItem[] = [
     {
       href: `${base}/initiatives`,
       label: "Initiatives",
@@ -597,12 +634,12 @@ export function AppSidebar({
     {
       href: `${base}/roadmap`,
       label: "Roadmap",
-      icon: CalendarDaysIcon,
+      icon: MapIcon,
     },
     {
       href: `${base}/timeline`,
       label: "Timeline",
-      icon: CalendarDaysIcon,
+      icon: ChartBarSquareIcon,
     },
     {
       href: `${base}/calendar`,
@@ -612,27 +649,30 @@ export function AppSidebar({
     {
       href: `${base}/dashboards`,
       label: "Dashboards",
-      icon: ChartBarIcon,
+      icon: Squares2X2Icon,
     },
     {
       href: `${base}/insights`,
       label: "Insights",
-      icon: ChartBarIcon,
+      icon: PresentationChartLineIcon,
     },
     {
       href: `${base}/releases`,
       label: "Releases",
       icon: RocketLaunchIcon,
     },
+  ];
+
+  const toolLinks: NavItem[] = [
     {
       href: `${base}/intake`,
       label: "Intake",
-      icon: InboxIcon,
+      icon: InboxArrowDownIcon,
     },
     {
       href: `${base}/docs`,
       label: "Docs",
-      icon: DocumentTextIcon,
+      icon: BookOpenIcon,
     },
     ...(!isGuest
       ? ([
@@ -641,36 +681,37 @@ export function AppSidebar({
             label: "Customers",
             icon: UserGroupIcon,
           },
-          {
-            href: `${base}/settings`,
-            label: "Settings",
-            icon: Cog6ToothIcon,
-          },
-          {
-            href: `${base}/settings/api`,
-            label: "API",
-            icon: Cog6ToothIcon,
-          },
         ] satisfies NavItem[])
       : []),
   ];
 
+  const settingsItem: NavItem = {
+    href: `${base}/settings`,
+    label: "Settings",
+    icon: Cog6ToothIcon,
+    match: () =>
+      pathname.startsWith(`${base}/settings`) &&
+      !pathname.startsWith(`${base}/settings/views`),
+  };
+
   return (
-    <aside className="flex h-full min-h-0 w-[var(--sidebar-w)] shrink-0 flex-col gap-1.5 overflow-hidden border-r border-separator bg-surface px-2 py-2">
-      <div className="min-w-0 px-0.5">
+    <aside className="flex h-full min-h-0 w-[var(--sidebar-w)] shrink-0 flex-col gap-2 overflow-hidden border-r border-separator bg-surface px-2.5 py-2.5">
+      {/* Team switcher */}
+      <div className="min-w-0">
         <TeamSwitcher teamSlug={teamSlug} teams={teams} />
       </div>
 
-      <div className="flex items-center gap-1 px-0.5">
+      {/* Search + Quick create */}
+      <div className="flex items-center gap-1.5">
         <Button
-          className="h-7 min-w-0 flex-1 justify-start px-2 text-[12px] text-muted"
+          className="h-7 min-w-0 flex-1 justify-start rounded-md border border-separator bg-background px-2 text-[12px] text-muted shadow-sm hover:text-foreground"
           size="sm"
           variant="secondary"
           onPress={() => shell.openCommand()}
         >
           <MagnifyingGlassIcon className="mr-1.5 size-3.5 shrink-0" />
           <span className="truncate">Search</span>
-          <kbd className="ml-auto hidden rounded border border-separator px-1 font-sans text-[10px] text-muted sm:inline">
+          <kbd className="ml-auto hidden rounded border border-separator bg-surface px-1 font-sans text-[10px] text-muted sm:inline">
             ⌘K
           </kbd>
         </Button>
@@ -688,8 +729,9 @@ export function AppSidebar({
         ) : null}
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
-        <nav className="flex flex-col gap-0.5">
+      {/* Main scrollable navigation */}
+      <div className="verk-scroll-thin flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-0.5">
+        <nav aria-label="Primary" className="flex flex-col gap-0.5">
           {topLinks.map((item) => (
             <NavLink key={item.label + item.href} item={item} />
           ))}
@@ -708,10 +750,10 @@ export function AppSidebar({
             {views.map((v) => (
               <NextLink
                 key={v.id}
-                className="flex items-center gap-2 rounded-md px-2 py-1 pl-7 text-[13px] text-muted hover:bg-default hover:text-foreground"
+                className="flex items-center gap-2 rounded-md px-2 py-1 pl-4 text-[13px] text-muted transition-colors hover:bg-default hover:text-foreground"
                 href={`${base}/issues?view=${v.id}`}
               >
-                {v.name}
+                <span className="truncate">{v.name}</span>
               </NextLink>
             ))}
           </Section>
@@ -733,46 +775,82 @@ export function AppSidebar({
         </Section>
 
         <Section
-          open={moreOpen}
-          title="More"
-          onToggle={() => setMoreManualOpen((v) => !v)}
+          open={planningOpen}
+          title="Planning"
+          onToggle={() => setPlanningManualOpen((v) => !v)}
         >
-          {moreLinks.map((item) => (
+          {planningLinks.map((item) => (
             <NavLink key={item.label + item.href} indent item={item} />
           ))}
         </Section>
 
-        <InstallPrompt />
-      </div>
-      <div className="flex flex-col gap-0.5 px-1 pb-1 text-[11px] text-muted">
-        <span className="px-1">⌘K · C · ?</span>
-        {workspaceSlug ? (
-          <NextLink
-            prefetch
-            className="rounded-md px-2 py-1 hover:bg-default hover:text-foreground"
-            href={`/w/${workspaceSlug}`}
-          >
-            Workspace
-          </NextLink>
-        ) : null}
-        <Button
-          className="h-auto w-full justify-start rounded-md px-2 py-1 text-left text-[11px] font-normal hover:text-foreground"
-          size="sm"
-          variant="ghost"
-          onPress={() => router.push("/onboarding")}
+        <Section
+          open={toolsOpen}
+          title="More"
+          onToggle={() => setToolsManualOpen((v) => !v)}
         >
-          New team
-        </Button>
-        <form action={logoutAction}>
-          <Button
-            className="h-auto w-full justify-start rounded-md px-2 py-1 text-left text-[11px] font-normal hover:text-foreground"
-            size="sm"
-            type="submit"
-            variant="ghost"
+          {toolLinks.map((item) => (
+            <NavLink key={item.label + item.href} indent item={item} />
+          ))}
+        </Section>
+      </div>
+
+      {/* Utility & Account Footer */}
+      <div className="shrink-0 space-y-1 border-t border-separator pt-2">
+        <InstallPrompt />
+
+        {!isGuest ? <NavLink item={settingsItem} /> : null}
+
+        <div className="flex items-center gap-1">
+          {workspaceSlug ? (
+            <NextLink
+              prefetch
+              className={clsx(
+                "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] transition-colors",
+                pathname.startsWith(`/w/${workspaceSlug}`)
+                  ? "bg-accent/15 font-medium text-accent"
+                  : "text-muted hover:bg-default hover:text-foreground",
+              )}
+              href={`/w/${workspaceSlug}?team=${teamSlug}`}
+            >
+              <BuildingOffice2Icon className="size-3.5 shrink-0" />
+              <span className="truncate">Workspace</span>
+            </NextLink>
+          ) : null}
+
+          <NextLink
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-muted transition-colors hover:bg-default hover:text-foreground"
+            href={`/account?team=${teamSlug}`}
           >
-            Sign out
+            <UserCircleIcon className="size-3.5 shrink-0" />
+            <span className="truncate">Account</span>
+          </NextLink>
+        </div>
+
+        <div className="flex items-center justify-between gap-1 pt-0.5">
+          <Button
+            aria-label={t("shortcuts.title")}
+            className="h-7 justify-start gap-1.5 rounded-md px-2 text-[11px] font-normal text-muted hover:text-foreground"
+            size="sm"
+            variant="ghost"
+            onPress={() => shell.openHelp()}
+          >
+            <QuestionMarkCircleIcon className="size-3.5 shrink-0" />
+            <span>Shortcuts</span>
           </Button>
-        </form>
+
+          <form action={logoutAction}>
+            <Button
+              className="h-7 gap-1.5 rounded-md px-2 text-[11px] font-normal text-muted hover:text-foreground"
+              size="sm"
+              type="submit"
+              variant="ghost"
+            >
+              <ArrowRightStartOnRectangleIcon className="size-3.5 shrink-0" />
+              <span>Sign out</span>
+            </Button>
+          </form>
+        </div>
       </div>
     </aside>
   );

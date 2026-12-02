@@ -1,5 +1,9 @@
 "use client";
 
+import type { ComponentProps, ReactNode } from "react";
+
+import { Checkbox, Label } from "@heroui/react";
+
 /**
  * HeroUI form controls behind a client boundary.
  *
@@ -15,3 +19,27 @@ export {
   TextArea,
   TextField,
 } from "@heroui/react";
+
+/**
+ * Composed checkbox for Server Components, which cannot access dot-notation
+ * subcomponents (`Checkbox.Content`, `Checkbox.Control`) across a client boundary.
+ */
+export function CheckboxField({
+  label,
+  labelClassName,
+  ...props
+}: ComponentProps<typeof Checkbox> & {
+  label: ReactNode;
+  labelClassName?: string;
+}) {
+  return (
+    <Checkbox {...props}>
+      <Checkbox.Content>
+        <Checkbox.Control>
+          <Checkbox.Indicator />
+        </Checkbox.Control>
+        <Label className={labelClassName}>{label}</Label>
+      </Checkbox.Content>
+    </Checkbox>
+  );
+}

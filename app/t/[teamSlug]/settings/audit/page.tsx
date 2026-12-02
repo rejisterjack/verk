@@ -7,7 +7,7 @@ import {
   Label,
   TextField,
 } from "@/components/ui/form-controls";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { SelectField } from "@/components/ui/select-field";
 import { AUDIT_ACTIONS } from "@/lib/audit";
@@ -46,8 +46,8 @@ export default async function AuditSettingsPage({
   if (nextCursor) older.set("cursor", nextCursor);
 
   return (
-    <div className="max-w-4xl px-4 py-3">
-      <ViewToolbar
+    <SettingsPage width="lg">
+      <SettingsHeader
         description="Who changed members, API keys, webhooks, settings and exports. Admins only."
         title="Audit log"
       />
@@ -156,6 +156,6 @@ export default async function AuditSettingsPage({
           Older entries →
         </NextLink>
       ) : null}
-    </div>
+    </SettingsPage>
   );
 }

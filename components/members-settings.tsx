@@ -85,7 +85,9 @@ export function MembersSettings({
             <Input placeholder="teammate@company.com" />
           </TextField>
           <SelectField
+            className="w-36"
             defaultValue="MEMBER"
+            fullWidth={false}
             label="Role"
             name="role"
             options={[
