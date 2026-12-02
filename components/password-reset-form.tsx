@@ -17,7 +17,7 @@ export function ForgotPasswordForm() {
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
-      <div className="rounded-2xl border border-separator/80 bg-surface/90 p-8 shadow-xl shadow-black/5 backdrop-blur-md">
+      <div className="rounded-xl border border-separator/80 bg-surface/90 p-8 shadow-xl backdrop-blur-md">
         <VerkIcon glow={false} size={44} />
         <div className="mt-5">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
@@ -83,7 +83,7 @@ export function SetPasswordForm({ token }: { token: string }) {
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
-      <div className="rounded-2xl border border-separator/80 bg-surface/90 p-8 shadow-xl shadow-black/5 backdrop-blur-md">
+      <div className="rounded-xl border border-separator/80 bg-surface/90 p-8 shadow-xl backdrop-blur-md">
         <VerkIcon glow={false} size={44} />
         <div className="mt-5">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">

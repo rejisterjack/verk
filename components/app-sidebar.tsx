@@ -78,7 +78,7 @@ function TeamSwitcher({
         aria-controls={listId}
         aria-expanded={open}
         aria-haspopup="listbox"
-        aria-label="Switch team"
+        aria-label={`Switch team: ${current?.name ?? "Team"}`}
         className="h-8 w-full min-w-0 justify-start gap-2 rounded-md px-1.5 text-left font-normal"
         variant="ghost"
         onPress={() => setOpen((value) => !value)}

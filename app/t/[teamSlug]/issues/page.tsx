@@ -517,6 +517,7 @@ export default async function IssuesPage({
             priority: filters.priority,
             search: filters.search,
             labelIds: groupLabelIds,
+            workflowStatusId: filters.workflowStatusId,
           }}
           groupBy={boardGroup}
           initialIssues={boardIssues

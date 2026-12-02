@@ -33,7 +33,7 @@ export function QuickPicker({
         onPress={onClose}
       />
       <Command
-        className="relative z-10 w-full max-w-xs overflow-hidden rounded-xl border border-separator bg-background shadow-2xl"
+        className="relative z-10 w-full max-w-xs overflow-hidden rounded-md border border-separator bg-background shadow-2xl"
         label={title}
         onKeyDown={(e) => {
           if (e.key === "Escape") {

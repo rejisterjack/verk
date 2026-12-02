@@ -218,7 +218,7 @@ export function SaveViewForm({
   return (
     <Popover isOpen={open} onOpenChange={setOpen}>
       <Button
-        className="ml-auto h-7 gap-1 px-2 text-[12px] text-muted data-[hover=true]:bg-default data-[hover=true]:text-foreground"
+        className="ml-auto h-7 gap-1 rounded-md px-2 text-[12px] text-muted data-[hover=true]:bg-default data-[hover=true]:text-foreground"
         size="sm"
         variant="ghost"
       >

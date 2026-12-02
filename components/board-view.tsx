@@ -1074,6 +1074,7 @@ export function BoardView({
     priority?: string;
     search?: string;
     labelIds?: string[];
+    workflowStatusId?: string;
   };
   slaHours?: unknown;
   slaWindow?: SlaWindow;
@@ -1133,41 +1134,51 @@ export function BoardView({
 
         setIssues(
           uniqueBoardIssues(
-            rows.map((row) => {
-              const meta = metaById.get(row.id);
+            rows
+              // The offline cache can't evaluate a workflow-status filter, so the
+              // filtered server set is the truth: hide rows it didn't include,
+              // except local-only work (offline creates and pending edits).
+              .filter(
+                (row) =>
+                  !filters?.workflowStatusId ||
+                  metaById.has(row.id) ||
+                  row.syncStatus === "pending",
+              )
+              .map((row) => {
+                const meta = metaById.get(row.id);
 
-              return {
-                id: row.id,
-                number: row.number,
-                title: row.title,
-                description: row.description,
-                status: row.status as IssueStatus,
-                workflowStatusId: meta?.workflowStatusId,
-                columnKey:
-                  groupBy === "status"
-                    ? localRowColumnKey(row, meta)
-                    : groupBy === "priority"
-                      ? row.priority
-                      : groupBy === "assignee"
-                        ? (row.assigneeId ?? "none")
-                        : (row.projectId ?? "none"),
-                priority: row.priority as Priority,
-                estimate: row.estimate ?? meta?.estimate,
-                dueDate: row.dueDate ?? meta?.dueDate,
-                projectId: row.projectId ?? meta?.projectId,
-                projectName: meta?.projectName ?? null,
-                subIssueTotal: meta?.subIssueTotal,
-                subIssueDone: meta?.subIssueDone,
-                commentCount: meta?.commentCount,
-                order: row.order,
-                revision: row.revision,
-                syncStatus: row.syncStatus,
-                createdAt: row.createdAt ?? meta?.createdAt,
-                assigneeId: row.assigneeId,
-                assignee: row.assignee ?? null,
-                labels: meta?.labels ?? [],
-              };
-            }),
+                return {
+                  id: row.id,
+                  number: row.number,
+                  title: row.title,
+                  description: row.description,
+                  status: row.status as IssueStatus,
+                  workflowStatusId: meta?.workflowStatusId,
+                  columnKey:
+                    groupBy === "status"
+                      ? localRowColumnKey(row, meta)
+                      : groupBy === "priority"
+                        ? row.priority
+                        : groupBy === "assignee"
+                          ? (row.assigneeId ?? "none")
+                          : (row.projectId ?? "none"),
+                  priority: row.priority as Priority,
+                  estimate: row.estimate ?? meta?.estimate,
+                  dueDate: row.dueDate ?? meta?.dueDate,
+                  projectId: row.projectId ?? meta?.projectId,
+                  projectName: meta?.projectName ?? null,
+                  subIssueTotal: meta?.subIssueTotal,
+                  subIssueDone: meta?.subIssueDone,
+                  commentCount: meta?.commentCount,
+                  order: row.order,
+                  revision: row.revision,
+                  syncStatus: row.syncStatus,
+                  createdAt: row.createdAt ?? meta?.createdAt,
+                  assigneeId: row.assigneeId,
+                  assignee: row.assignee ?? null,
+                  labels: meta?.labels ?? [],
+                };
+              }),
           ),
         );
       });
