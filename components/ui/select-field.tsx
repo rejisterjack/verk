@@ -3,7 +3,6 @@
 import type { Key } from "@heroui/react";
 
 import { Label, ListBox, Select } from "@heroui/react";
-import { useEffect, useRef, useState } from "react";
 
 export type SelectOption = { id: string; label: string };
 
@@ -47,81 +46,56 @@ export function SelectField({
 }: SelectFieldProps) {
   const controlled = value !== undefined;
   const compact = size === "sm";
-  const [uncontrolledKey, setUncontrolledKey] = useState<Key | null>(
-    defaultValue ?? null,
-  );
-
-  useEffect(() => {
-    if (!controlled) setUncontrolledKey(defaultValue ?? null);
-  }, [controlled, defaultValue]);
-
-  const submittedValue = controlled ? (value ?? null) : uncontrolledKey;
-  const hiddenRef = useRef<HTMLInputElement>(null);
-
-  function handleChange(key: Key | null) {
-    if (!controlled) setUncontrolledKey(key);
-    const next = key == null ? "" : String(key);
-
-    if (hiddenRef.current) hiddenRef.current.value = next;
-    onChange?.(key);
-  }
 
   return (
-    <>
-      {name ? (
-        <input
-          ref={hiddenRef}
-          defaultValue={submittedValue == null ? "" : String(submittedValue)}
-          name={name}
-          type="hidden"
-        />
-      ) : null}
-      <Select
-        {...(controlled
-          ? { value: value ?? null, onChange: handleChange }
-          : {
-              defaultValue: defaultValue ?? undefined,
-              onChange: handleChange,
-            })}
-        aria-label={hideLabel ? (ariaLabel ?? label) : ariaLabel}
-        className={className}
-        fullWidth={fullWidth}
-        isDisabled={isDisabled}
-        isRequired={isRequired}
-        placeholder={
-          hideLabel ? (placeholder ?? label) : (placeholder ?? "Select…")
-        }
+    <Select
+      {...(controlled
+        ? { value: value ?? null }
+        : { defaultValue: defaultValue ?? undefined })}
+      aria-label={hideLabel ? (ariaLabel ?? label) : ariaLabel}
+      className={className}
+      fullWidth={fullWidth}
+      isDisabled={isDisabled}
+      isRequired={isRequired}
+      // Forwarded so React Aria's hidden native <select> carries the name and
+      // submits the selected key with the form — and so the form field has a
+      // name attribute (DevTools: "A form field element should have an id or
+      // name attribute").
+      name={name}
+      placeholder={
+        hideLabel ? (placeholder ?? label) : (placeholder ?? "Select…")
+      }
+      onChange={(key) => onChange?.(key)}
+    >
+      {hideLabel ? null : <Label>{label}</Label>}
+      <Select.Trigger
+        className={[
+          "min-w-0",
+          compact &&
+            "!h-7 !min-h-7 !items-center !gap-1 !px-2.5 !py-0 !text-[12px] !leading-none [&_.select__value]:!flex [&_.select__value]:!h-full [&_.select__value]:!items-center [&_.select__value]:!text-[12px] [&_.select__value]:!leading-none [&>svg]:!static [&>svg]:!m-0 [&>svg]:!top-auto [&_.select__indicator]:!size-3.5 [&_.select__clear-button]:!size-4",
+          triggerClassName,
+        ]
+          .filter(Boolean)
+          .join(" ")}
       >
-        {hideLabel ? null : <Label>{label}</Label>}
-        <Select.Trigger
-          className={[
-            "min-w-0",
-            compact &&
-              "!h-7 !min-h-7 !items-center !gap-1 !px-2.5 !py-0 !text-[12px] !leading-none [&_.select__value]:!flex [&_.select__value]:!h-full [&_.select__value]:!items-center [&_.select__value]:!text-[12px] [&_.select__value]:!leading-none [&>svg]:!static [&>svg]:!m-0 [&>svg]:!top-auto [&_.select__indicator]:!size-3.5 [&_.select__clear-button]:!size-4",
-            triggerClassName,
-          ]
-            .filter(Boolean)
-            .join(" ")}
-        >
-          <Select.Value className="min-w-0 truncate" />
-          {clearable ? <Select.ClearButton /> : null}
-          <Select.Indicator />
-        </Select.Trigger>
-        <Select.Popover>
-          <ListBox>
-            {options.map((option) => (
-              <ListBox.Item
-                key={option.id}
-                id={option.id}
-                textValue={option.label}
-              >
-                {option.label}
-                <ListBox.ItemIndicator />
-              </ListBox.Item>
-            ))}
-          </ListBox>
-        </Select.Popover>
-      </Select>
-    </>
+        <Select.Value className="min-w-0 truncate" />
+        {clearable ? <Select.ClearButton /> : null}
+        <Select.Indicator />
+      </Select.Trigger>
+      <Select.Popover>
+        <ListBox>
+          {options.map((option) => (
+            <ListBox.Item
+              key={option.id}
+              id={option.id}
+              textValue={option.label}
+            >
+              {option.label}
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+          ))}
+        </ListBox>
+      </Select.Popover>
+    </Select>
   );
 }

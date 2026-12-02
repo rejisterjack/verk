@@ -6,6 +6,7 @@ import {
   type OutboxOp,
 } from "@/lib/offline/db";
 import { isOfflineEnabled } from "@/lib/offline/feature";
+import { staleLocalRowIds } from "@/lib/offline/reconcile";
 import {
   isTmpIssueId,
   newClientMutationId,
@@ -54,6 +55,8 @@ export function subscribeIssues(listener: Listener): () => void {
 function notify() {
   for (const listener of listeners) listener();
 }
+
+export { notify as notifyIssueSubscribers };
 
 function toLocal(
   issue: ServerIssue,
@@ -145,23 +148,27 @@ export async function hydrateIssuesFromServer(
   if (!isOfflineEnabled() || typeof window === "undefined") return;
 
   const db = getOfflineDb();
+  const teamRows = await db.issues.where("teamId").equals(teamId).toArray();
   const pendingIds = new Set(
-    (
-      await db.issues
-        .where("teamId")
-        .equals(teamId)
-        .filter(
-          (i) => i.syncStatus === "pending" || i.syncStatus === "conflict",
-        )
-        .toArray()
-    ).map((i) => i.id),
+    teamRows
+      .filter((i) => i.syncStatus === "pending" || i.syncStatus === "conflict")
+      .map((i) => i.id),
   );
 
   const rows = issues
     .filter((i) => !pendingIds.has(i.id))
     .map((i) => toLocal(i, teamId, "synced"));
 
+  // Rows left over from a previous database seed keep their old ids forever: they
+  // win by-number dedupe and every write against them 404s. Whenever the server
+  // claims a number under a different id, the cached row is stale — evict it.
+  const staleIds = staleLocalRowIds(
+    issues.map((i) => ({ id: i.id, number: i.number ?? null })),
+    teamRows,
+  );
+
   await db.transaction("rw", db.issues, db.meta, async () => {
+    if (staleIds.size) await db.issues.bulkDelete([...staleIds]);
     if (rows.length) await db.issues.bulkPut(rows);
     await db.meta.put({
       key: lastSyncKey(teamId),
@@ -393,6 +400,7 @@ export async function reorderIssueLocal(
   issueId: string,
   status: string,
   order: number,
+  columnKey?: string,
 ): Promise<LocalIssue | undefined> {
   const db = getOfflineDb();
   const existing = await db.issues.get(issueId);
@@ -403,6 +411,7 @@ export async function reorderIssueLocal(
     ...existing,
     status,
     order,
+    ...(columnKey ? { columnKey } : {}),
     updatedAt: new Date().toISOString(),
     syncStatus: "pending",
   };
@@ -412,7 +421,11 @@ export async function reorderIssueLocal(
     teamId,
     op: "reorder",
     issueId,
+    // Keep the wire payload exactly {status, order}: the PATCH route routes that
+    // shape to reorderIssue, which re-pairs status with its workflow status. The
+    // board column rides on the op itself — it must never join the request body.
     payload: { status, order },
+    ...(columnKey ? { columnKey } : {}),
     baseRevision: existing.revision,
     createdAt: Date.now(),
     status: "queued",

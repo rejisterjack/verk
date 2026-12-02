@@ -217,7 +217,10 @@ export function IssueAttachments({
             ref={input}
             multiple
             accept={ACCEPT}
+            aria-label="Upload attachments"
             className="hidden"
+            id="issue-attachments-input"
+            name="attachments"
             type="file"
             onChange={(e) => {
               void upload([...(e.target.files ?? [])]);

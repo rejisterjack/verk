@@ -1,6 +1,10 @@
 "use client";
 
-import { BookmarkIcon, MagnifyingGlassIcon } from "@heroicons/react/24/outline";
+import {
+  BookmarkIcon,
+  MagnifyingGlassIcon,
+  XMarkIcon,
+} from "@heroicons/react/24/outline";
 import {
   Button,
   Checkbox,
@@ -12,7 +16,8 @@ import {
   PopoverDialog,
   TextField,
 } from "@heroui/react";
-import { useState } from "react";
+import NextLink from "next/link";
+import { useRef, useState } from "react";
 
 import { ISSUE_FILTER_PRIORITY_OPTIONS } from "@/components/form-options";
 import { SelectField } from "@/components/ui/select-field";
@@ -32,6 +37,8 @@ export function IssueFiltersForm({
   activeCycleId,
   labelGroups,
   hidden,
+  clearHref,
+  hasActiveFilters = false,
 }: {
   search?: string;
   workflowStatusId?: string;
@@ -42,13 +49,18 @@ export function IssueFiltersForm({
   cycles: Cycle[];
   activeCycleId?: string;
   labelGroups: string[];
+  clearHref?: string;
+  hasActiveFilters?: boolean;
   hidden: {
     assignee?: string;
     layout?: string;
     view?: string;
     group?: string;
+    boardSort?: string;
   };
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const [searchValue, setSearchValue] = useState(search ?? "");
   const cycleOptions = [
     ...(activeCycleId
       ? [{ id: activeCycleId, label: "Active cycle" as const }]
@@ -58,8 +70,17 @@ export function IssueFiltersForm({
       .map((c) => ({ id: c.id, label: c.name })),
   ];
 
+  // HeroUI/React Aria updates its hidden native <select> programmatically, which
+  // never dispatches a DOM change event — so the form-level onChange never fires.
+  // Submit from the SelectField's React callback instead, one frame later so the
+  // committed select value is what gets submitted.
+  const submitAfterCommit = () => {
+    window.requestAnimationFrame(() => formRef.current?.requestSubmit());
+  };
+
   return (
     <form
+      ref={formRef}
       data-issue-filters
       className="flex flex-wrap items-center gap-1.5"
       method="get"
@@ -86,19 +107,38 @@ export function IssueFiltersForm({
       {hidden.group ? (
         <input name="group" type="hidden" value={hidden.group} />
       ) : null}
-      <div className="relative w-40">
+      {hidden.boardSort ? (
+        <input name="boardSort" type="hidden" value={hidden.boardSort} />
+      ) : null}
+      <div className="relative w-44">
         <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-muted/70" />
         <TextField
-          defaultValue={search ?? ""}
           id="issue-filter-search"
           name="search"
+          value={searchValue}
+          onChange={setSearchValue}
         >
           <Label className="sr-only">Search issues</Label>
           <Input
-            className="!h-7 !min-h-7 !py-0 !pr-2.5 !pl-7 text-[12px] leading-none"
-            placeholder="Search…"
+            className="!h-7 !min-h-7 !py-0 !pr-6 !pl-7 text-[12px] leading-none"
+            placeholder="Search… (F)"
           />
         </TextField>
+        {searchValue ? (
+          <button
+            aria-label="Clear search"
+            className="absolute top-1/2 right-1.5 z-10 inline-flex size-4 -translate-y-1/2 items-center justify-center rounded text-muted hover:bg-default hover:text-foreground"
+            type="button"
+            onClick={() => {
+              setSearchValue("");
+              window.requestAnimationFrame(() =>
+                formRef.current?.requestSubmit(),
+              );
+            }}
+          >
+            <XMarkIcon className="size-3" />
+          </button>
+        ) : null}
       </div>
       <SelectField
         clearable
@@ -111,11 +151,12 @@ export function IssueFiltersForm({
         options={workflows.map((w) => ({ id: w.id, label: w.name }))}
         placeholder="Status"
         size="sm"
+        onChange={submitAfterCommit}
       />
       <SelectField
         clearable
         hideLabel
-        className="w-32"
+        className="w-28"
         defaultValue={priority ?? undefined}
         fullWidth={false}
         label="Priority"
@@ -123,6 +164,7 @@ export function IssueFiltersForm({
         options={ISSUE_FILTER_PRIORITY_OPTIONS.filter((o) => o.id !== "")}
         placeholder="Priority"
         size="sm"
+        onChange={submitAfterCommit}
       />
       <SelectField
         clearable
@@ -135,12 +177,13 @@ export function IssueFiltersForm({
         options={cycleOptions}
         placeholder="Cycle"
         size="sm"
+        onChange={submitAfterCommit}
       />
       {labelGroups.length ? (
         <SelectField
           clearable
           hideLabel
-          className="w-32"
+          className="w-28"
           defaultValue={labelGroup ?? undefined}
           fullWidth={false}
           label="Label group"
@@ -148,7 +191,17 @@ export function IssueFiltersForm({
           options={labelGroups.map((group) => ({ id: group, label: group }))}
           placeholder="Labels"
           size="sm"
+          onChange={submitAfterCommit}
         />
+      ) : null}
+      {hasActiveFilters && clearHref ? (
+        <NextLink
+          className="inline-flex h-7 items-center gap-1 rounded-md border border-separator/80 bg-surface/80 px-2 text-[11.5px] font-medium text-muted transition-colors hover:border-separator hover:bg-default hover:text-foreground"
+          href={clearHref}
+        >
+          <XMarkIcon className="size-3" />
+          <span>Clear</span>
+        </NextLink>
       ) : null}
     </form>
   );
@@ -160,11 +213,12 @@ export function SaveViewForm({
   action: (formData: FormData) => void | Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
 
   return (
     <Popover isOpen={open} onOpenChange={setOpen}>
       <Button
-        className="ml-auto h-7 gap-1 px-2 text-[12px] text-muted data-[hover=true]:bg-muted/60 data-[hover=true]:text-foreground"
+        className="ml-auto h-7 gap-1 px-2 text-[12px] text-muted data-[hover=true]:bg-default data-[hover=true]:text-foreground"
         size="sm"
         variant="ghost"
       >
@@ -176,10 +230,13 @@ export function SaveViewForm({
           <Form
             action={action}
             className="flex flex-col gap-2.5 p-3"
-            onSubmit={() => setOpen(false)}
+            onSubmit={() => {
+              setOpen(false);
+              setName("");
+            }}
           >
             <p className="text-[12px] font-semibold">Save current view</p>
-            <TextField name="name">
+            <TextField isRequired name="name" value={name} onChange={setName}>
               <Label
                 className="text-[11px] text-muted"
                 htmlFor="save-view-name"
@@ -204,6 +261,7 @@ export function SaveViewForm({
             </Checkbox>
             <SubmitButton
               className="h-8 w-full text-[12px]"
+              isDisabled={!name.trim()}
               size="sm"
               type="submit"
             >

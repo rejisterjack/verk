@@ -3,6 +3,7 @@ import { isOfflineEnabled } from "@/lib/offline/feature";
 import {
   applyServerAck,
   markConflict,
+  notifyIssueSubscribers,
   type ServerIssue,
 } from "@/lib/offline/issue-repository";
 
@@ -23,8 +24,58 @@ let started = false;
 const BACKOFF_MS = [1000, 5000, 30000, 120000];
 const MAX_ATTEMPTS = 10;
 
+/** Sync telemetry is opt-in: pass ?sync-debug or set localStorage "verk-sync-debug"=1 */
+function syncDebugEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+
+  try {
+    if (new URLSearchParams(window.location.search).has("sync-debug")) {
+      return true;
+    }
+
+    return window.localStorage.getItem("verk-sync-debug") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function syncLog(message: string, detail: Record<string, unknown>) {
+  if (!syncDebugEnabled()) return;
+  // eslint-disable-next-line no-console -- gated sync telemetry
+  console.info(message, detail);
+}
+
+/** Issue-targeting ops whose replay can 404 when the issue is gone server-side */
+function targetsServerIssue(op: OutboxOp): boolean {
+  return op.op !== "create" && op.op !== "draft";
+}
+
+async function dropStaleOp(db: ReturnType<typeof getOfflineDb>, op: OutboxOp) {
+  syncLog("sync_dropped_stale", { op: op.op, issueId: op.issueId });
+  await db.issues.delete(op.issueId);
+  if (op.id != null) await db.outbox.delete(op.id);
+}
+
 function emptyState(): SyncState {
   return { queued: 0, inflight: 0, failed: 0, sessionExpired };
+}
+
+function retryDelay(attempts: number): number {
+  return BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)];
+}
+
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleRetryFlush(delayMs: number) {
+  if (retryTimer != null) return;
+
+  retryTimer = setTimeout(
+    () => {
+      retryTimer = undefined;
+      void flushOutbox();
+    },
+    Math.max(delayMs, 250),
+  );
 }
 
 export function getSyncState(): SyncState {
@@ -176,6 +227,20 @@ export async function flushOutbox(): Promise<void> {
 
 async function processQueue() {
   const db = getOfflineDb();
+
+  // Recover ops orphaned in "inflight" by a crashed or closed tab. We hold the
+  // exclusive outbox lock here, so no other flusher is running — any op still
+  // marked inflight is stale and must be re-queued or it blocks the state
+  // counter forever without ever being retried.
+  const inflightIds = await db.outbox
+    .where("status")
+    .equals("inflight")
+    .primaryKeys();
+
+  for (const id of inflightIds) {
+    await db.outbox.update(id, { status: "queued" });
+  }
+
   const ops = (await db.outbox.orderBy("createdAt").toArray()).filter(
     (o) => o.status === "queued" || o.status === "failed",
   );
@@ -195,20 +260,42 @@ async function processQueue() {
 
   for (const op of ordered) {
     if (blockedIssues.has(op.issueId)) continue;
-    if (op.op === "delete" && op.lastError === "HTTP 404" && op.id != null) {
-      await db.outbox.delete(op.id);
-      await db.issues.delete(op.issueId);
+    if (op.lastError === "HTTP 404" && targetsServerIssue(op)) {
+      // Stale op left over from before the issue disappeared server-side
+      await dropStaleOp(db, op);
       continue;
     }
     if (op.status === "failed" && op.attempts >= MAX_ATTEMPTS) {
       blockedIssues.add(op.issueId);
       continue;
     }
+    if (op.nextAttemptAt != null && op.nextAttemptAt > Date.now()) {
+      // Backing off — never sleep inline (one failing op must not stall the
+      // queue). Hold only this issue's later ops so their ordering holds.
+      blockedIssues.add(op.issueId);
+      continue;
+    }
 
     const result = await flushOne(op);
 
-    if (result === "block") blockedIssues.add(op.issueId);
+    // "retry" also blocks the issue: an older op must land before newer ones.
+    if (result !== "ok") blockedIssues.add(op.issueId);
   }
+
+  // Re-arm a flush for whichever op is next to become due.
+  const queued = await db.outbox.where("status").equals("queued").toArray();
+  let nextAt: number | undefined;
+
+  for (const o of queued) {
+    if (
+      o.nextAttemptAt != null &&
+      o.nextAttemptAt > Date.now() &&
+      (nextAt == null || o.nextAttemptAt < nextAt)
+    ) {
+      nextAt = o.nextAttemptAt;
+    }
+  }
+  if (nextAt != null) scheduleRetryFlush(nextAt - Date.now());
 }
 
 type FlushResult = "ok" | "block" | "retry";
@@ -243,15 +330,16 @@ async function flushOne(op: OutboxOp): Promise<FlushResult> {
         lastError: "conflict",
         attempts: op.attempts + 1,
       });
-      // eslint-disable-next-line no-console -- gated sync telemetry
-      console.info("sync_conflict", { op: op.op, issueId: op.issueId });
+      syncLog("sync_conflict", { op: op.op, issueId: op.issueId });
 
       return "block";
     }
 
-    if (op.op === "delete" && res.status === 404) {
-      await db.issues.delete(op.issueId);
-      await db.outbox.delete(op.id);
+    if (res.status === 404 && targetsServerIssue(op)) {
+      // 404 = the issue no longer exists server-side (deleted elsewhere or
+      // data reset). Replaying can never succeed — drop the queued change and
+      // the cached copy instead of retrying until MAX_ATTEMPTS.
+      await dropStaleOp(db, op);
 
       return "ok";
     }
@@ -259,21 +347,19 @@ async function flushOne(op: OutboxOp): Promise<FlushResult> {
     if (!res.ok) {
       const attempts = op.attempts + 1;
       const failed = attempts >= MAX_ATTEMPTS;
+      const delay = retryDelay(attempts);
 
       await db.outbox.update(op.id, {
         status: failed ? "failed" : "queued",
         attempts,
         lastError: `HTTP ${res.status}`,
+        ...(failed ? {} : { nextAttemptAt: Date.now() + delay }),
       });
       if (failed) {
-        // eslint-disable-next-line no-console -- gated sync telemetry
-        console.info("sync_failed", { op: op.op, issueId: op.issueId });
+        syncLog("sync_failed", { op: op.op, issueId: op.issueId });
 
         return "block";
       }
-      const delay = BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)];
-
-      await sleep(delay);
 
       return "retry";
     }
@@ -294,23 +380,33 @@ async function flushOne(op: OutboxOp): Promise<FlushResult> {
       const issue = (await res.json()) as ServerIssue;
 
       await applyServerAck(op.issueId, issue, op.teamId);
+
+      // The ack row replaces the local one — carry the drop's board column over
+      // so the board keeps rendering the card where the user put it instead of
+      // snapping back to the server-rendered column until the next refresh.
+      if (op.op === "reorder" && typeof op.columnKey === "string") {
+        await db.issues.update(op.issueId, { columnKey: op.columnKey });
+        notifyIssueSubscribers();
+      }
     }
 
     await db.outbox.delete(op.id);
-    // eslint-disable-next-line no-console -- gated sync telemetry
-    console.info("sync_flush_ok", { op: op.op, issueId: op.issueId });
+    syncLog("sync_flush_ok", { op: op.op, issueId: op.issueId });
 
     return "ok";
   } catch (error) {
     const attempts = op.attempts + 1;
+    const failed = attempts >= MAX_ATTEMPTS;
+    const delay = retryDelay(attempts);
 
     await db.outbox.update(op.id, {
-      status: attempts >= MAX_ATTEMPTS ? "failed" : "queued",
+      status: failed ? "failed" : "queued",
       attempts,
       lastError: error instanceof Error ? error.message : "network",
+      ...(failed ? {} : { nextAttemptAt: Date.now() + delay }),
     });
 
-    return attempts >= MAX_ATTEMPTS ? "block" : "retry";
+    return failed ? "block" : "retry";
   }
 }
 
@@ -398,8 +494,4 @@ async function executeOp(op: OutboxOp): Promise<Response> {
         : {}),
     }),
   });
-}
-
-function sleep(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
 }

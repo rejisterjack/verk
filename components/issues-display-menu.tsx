@@ -44,6 +44,7 @@ export function IssuesDisplayMenu({
         className="w-32"
         fullWidth={false}
         label={t("display.group")}
+        name="listGroup"
         options={GROUP_OPTIONS.map((option) => ({
           id: option,
           label: t(`group.${option}`),
@@ -62,6 +63,7 @@ export function IssuesDisplayMenu({
         className="w-32"
         fullWidth={false}
         label={t("display.sort")}
+        name="listSort"
         options={SORT_OPTIONS.map((option) => ({
           id: option,
           label: t(`sort.${option}`),

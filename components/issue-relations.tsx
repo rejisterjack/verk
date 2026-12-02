@@ -149,6 +149,7 @@ export function IssueRelations({
           <SelectField
             fullWidth
             label="Relation"
+            name="relationType"
             options={[
               { id: "RELATED", label: "Related" },
               { id: "BLOCKS", label: "Blocks" },

@@ -518,6 +518,7 @@ export function IssueEditor({
             )}
           />
           <DatePicker
+            aria-label="Start date"
             className="w-full"
             defaultValue={
               issue.startDate ? parseDate(issue.startDate.slice(0, 10)) : null
@@ -533,6 +534,7 @@ export function IssueEditor({
             </DateField.Group>
           </DatePicker>
           <DatePicker
+            aria-label="Due date"
             className="w-full"
             defaultValue={dueValue ? parseDate(dueValue) : null}
             isReadOnly={readOnly}
@@ -657,6 +659,7 @@ export function IssueEditor({
                 <Checkbox
                   key={member.id}
                   defaultSelected={readerIds.includes(member.id)}
+                  id={`reader-${member.id}`}
                   isDisabled={readOnly}
                   name="readerIds"
                   value={member.id}
@@ -750,6 +753,7 @@ function SubscribeToggle({
   return (
     <Switch
       className="mt-2"
+      id={`subscribe-${issueId}`}
       isSelected={on}
       onChange={(selected) => {
         void fetch(`/api/teams/${teamId}/issues/${issueId}/subscription`, {

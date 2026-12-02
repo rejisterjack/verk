@@ -27,7 +27,19 @@ export const SHORTCUTS: ShortcutDef[] = [
   },
   { id: "create", keys: "C", description: "Create issue", group: "issue" },
   { id: "filter", keys: "F", description: "Focus filters", group: "issue" },
-  { id: "peek", keys: "Space", description: "Peek issue", group: "issue" },
+  {
+    id: "peek",
+    keys: "Space",
+    description: "Peek issue",
+    group: "issue",
+  },
+  {
+    id: "board-drag",
+    keys: "M",
+    description:
+      "Board: pick up card — arrows move, Enter or Space drops, Esc cancels",
+    group: "issue",
+  },
   { id: "open", keys: "Enter", description: "Open issue", group: "issue" },
   { id: "up", keys: "K / ↑", description: "Previous issue", group: "issue" },
   { id: "down", keys: "J / ↓", description: "Next issue", group: "issue" },

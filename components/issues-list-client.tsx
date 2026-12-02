@@ -508,6 +508,7 @@ export function IssuesListClient({
                 fullWidth={false}
                 isDisabled={bulkPending}
                 label="Status"
+                name="bulk-status"
                 options={BULK_STATUSES.map(([id, label]) => ({ id, label }))}
                 placeholder="Status…"
                 size="sm"
@@ -524,6 +525,7 @@ export function IssuesListClient({
                 fullWidth={false}
                 isDisabled={bulkPending}
                 label="Priority"
+                name="bulk-priority"
                 options={BULK_PRIORITIES.map(([id, label]) => ({ id, label }))}
                 placeholder="Priority…"
                 size="sm"
@@ -541,6 +543,7 @@ export function IssuesListClient({
                   fullWidth={false}
                   isDisabled={bulkPending}
                   label="Assignee"
+                  name="bulk-assignee"
                   options={[
                     { id: "__none", label: "Unassigned" },
                     ...members.map((member) => ({
@@ -671,6 +674,7 @@ export function IssuesListClient({
                   >
                     <Checkbox
                       aria-label={`Select ${issueKey(teamSlug, issue.number)}`}
+                      id={`select-issue-${issue.id}`}
                       isSelected={selected.has(issue.id)}
                       onChange={() => toggleSelect(index, shiftRef.current)}
                     >

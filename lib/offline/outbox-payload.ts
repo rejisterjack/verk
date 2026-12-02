@@ -19,6 +19,7 @@ export type UpdateIssueLocalPatch = {
   title?: string;
   description?: string;
   status?: string;
+  workflowStatusId?: string | null;
   priority?: string;
   estimate?: string;
   startDate?: string | null;
