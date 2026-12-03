@@ -1,7 +1,6 @@
 import NextLink from "next/link";
 import { redirect } from "next/navigation";
 
-import { AppearanceSettings } from "@/components/appearance-settings";
 import { ChangePasswordForm } from "@/components/change-password-form";
 import { PasskeySettings } from "@/components/passkey-settings";
 import { PrivacySettings } from "@/components/privacy-settings";
@@ -21,7 +20,6 @@ const SECTIONS = [
   { id: "security", label: "Password & 2FA" },
   { id: "passkeys", label: "Passkeys" },
   { id: "teams", label: "Teams" },
-  { id: "appearance", label: "Appearance" },
   { id: "privacy", label: "Data & privacy" },
 ] as const;
 
@@ -253,22 +251,6 @@ export default async function AccountPage({
                 </li>
               ))}
             </ul>
-          </section>
-
-          {/* Appearance */}
-          <section
-            className="scroll-mt-20 space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
-            id="appearance"
-          >
-            <div>
-              <h2 className="text-[14px] font-semibold text-foreground">
-                Appearance
-              </h2>
-              <p className="text-[12px] text-muted">
-                Personal browser theme, accent, language, and density.
-              </p>
-            </div>
-            <AppearanceSettings />
           </section>
 
           {/* Data & privacy */}

@@ -18,6 +18,7 @@ export const createProjectSchema = z.object({
   summary: z.string().max(10000).optional().default(""),
   status: projectStatusSchema.optional(),
   leadId: z.string().cuid().nullable().optional(),
+  initiativeId: z.string().cuid().nullable().optional(),
   startDate: z.coerce.date().nullable().optional(),
   targetDate: z.coerce.date().nullable().optional(),
 });
@@ -91,6 +92,7 @@ export async function createProject(teamId: string, input: unknown) {
       summary: data.summary ?? "",
       status: data.status ?? "BACKLOG",
       leadId: data.leadId ?? null,
+      initiativeId: data.initiativeId ?? null,
       startDate: data.startDate ?? null,
       targetDate: data.targetDate ?? null,
     },

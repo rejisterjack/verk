@@ -24,7 +24,6 @@ import {
   PresentationChartLineIcon,
   QuestionMarkCircleIcon,
   QueueListIcon,
-  RectangleStackIcon,
   RocketLaunchIcon,
   Squares2X2Icon,
   UserCircleIcon,
@@ -182,7 +181,6 @@ const NAV_LABEL_KEYS: Record<string, MessageKey> = {
   Issues: "nav.issues",
   Cycles: "nav.cycles",
   Projects: "nav.projects",
-  Views: "nav.views",
   Triage: "nav.triage",
   Drafts: "nav.drafts",
   Initiatives: "nav.initiatives",
@@ -606,12 +604,6 @@ export function AppSidebar({
             icon: FolderIcon,
           },
           {
-            href: `${base}/settings/views`,
-            label: "Views",
-            icon: RectangleStackIcon,
-            match: () => pathname.startsWith(`${base}/settings/views`),
-          },
-          {
             href: `${base}/triage`,
             label: "Triage",
             icon: FunnelIcon,
@@ -689,9 +681,7 @@ export function AppSidebar({
     href: `${base}/settings`,
     label: "Settings",
     icon: Cog6ToothIcon,
-    match: () =>
-      pathname.startsWith(`${base}/settings`) &&
-      !pathname.startsWith(`${base}/settings/views`),
+    match: () => pathname.startsWith(`${base}/settings`),
   };
 
   return (

@@ -1,7 +1,16 @@
 "use client";
 
+import { CheckIcon, SparklesIcon } from "@heroicons/react/24/outline";
 import { Button } from "@heroui/react";
 import { useState } from "react";
+
+const PRIORITY_LABELS: Record<string, string> = {
+  URGENT: "Urgent",
+  HIGH: "High",
+  MEDIUM: "Medium",
+  LOW: "Low",
+  NONE: "No priority",
+};
 
 export function TriageSuggest({
   suggest,
@@ -15,37 +24,48 @@ export function TriageSuggest({
     labels: string[];
   } | null>(null);
   const [pending, setPending] = useState(false);
+  const [applying, setApplying] = useState(false);
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-1.5">
       <Button
-        isDisabled={pending}
+        className="h-7 px-2 text-[12px] text-muted hover:text-foreground"
+        isDisabled={pending || applying}
         size="sm"
-        variant="tertiary"
+        variant="ghost"
         onPress={() => {
           setPending(true);
           void suggest()
             .then(setPreview)
+            .catch(() => undefined)
             .finally(() => setPending(false));
         }}
       >
-        Suggest
+        <SparklesIcon className="mr-1 size-3.5 text-accent" />
+        <span>{pending ? "Thinking…" : "Suggest"}</span>
       </Button>
       {preview ? (
-        <>
-          <span className="text-[12px] text-muted">
-            {preview.priority}
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 py-0.5 pl-2.5 pr-1 text-[11px] font-medium text-foreground">
+          <span>
+            {PRIORITY_LABELS[preview.priority] ?? preview.priority}
             {preview.labels.length ? ` · ${preview.labels.join(", ")}` : ""}
           </span>
           <Button
+            className="h-5 min-w-0 px-2 text-[11px]"
+            isDisabled={applying}
             size="sm"
+            variant="primary"
             onPress={() => {
-              void apply(preview.priority, preview.labels);
+              setApplying(true);
+              void apply(preview.priority, preview.labels).finally(() =>
+                setApplying(false),
+              );
             }}
           >
-            Accept
+            <CheckIcon className="mr-0.5 size-3" />
+            Apply
           </Button>
-        </>
+        </div>
       ) : null}
     </div>
   );

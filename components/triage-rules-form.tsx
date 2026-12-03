@@ -17,10 +17,10 @@ export function TriageRulesForm({
   labels: Option[];
 }) {
   return (
-    <Form action={action} className="grid gap-3 sm:grid-cols-2">
+    <Form action={action} className="grid gap-2.5 sm:grid-cols-2">
       <TextField className="sm:col-span-2" name="titleContains">
-        <Label>Title contains</Label>
-        <Input placeholder="bug, outage, …" />
+        <Label className="text-[11.5px] text-muted">Title contains</Label>
+        <Input placeholder="bug, outage, billing…" />
       </TextField>
       <SelectField
         clearable
@@ -33,6 +33,7 @@ export function TriageRulesForm({
           { id: "LOW", label: "Low" },
         ]}
         placeholder="Any priority"
+        size="sm"
       />
       <SelectField
         clearable
@@ -40,6 +41,7 @@ export function TriageRulesForm({
         name="labelId"
         options={labels}
         placeholder="Any label"
+        size="sm"
       />
       <SelectField
         clearable
@@ -47,6 +49,7 @@ export function TriageRulesForm({
         name="setAssigneeId"
         options={members}
         placeholder="Leave assignee"
+        size="sm"
       />
       <SelectField
         clearable
@@ -55,21 +58,24 @@ export function TriageRulesForm({
         options={[
           { id: "BACKLOG", label: "Backlog" },
           { id: "TODO", label: "Todo" },
-          { id: "IN_PROGRESS", label: "In Progress" },
+          { id: "IN_PROGRESS", label: "In progress" },
           { id: "DONE", label: "Done" },
           { id: "CANCELLED", label: "Canceled" },
         ]}
         placeholder="Leave status"
+        size="sm"
       />
       <SelectField
         clearable
+        className="sm:col-span-2"
         label="Then add label"
         name="addLabelId"
         options={labels}
         placeholder="No extra label"
+        size="sm"
       />
-      <div className="sm:col-span-2">
-        <Button size="sm" type="submit">
+      <div className="pt-0.5 sm:col-span-2">
+        <Button size="sm" type="submit" variant="primary">
           Add rule
         </Button>
       </div>

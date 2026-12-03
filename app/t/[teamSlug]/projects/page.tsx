@@ -1,15 +1,14 @@
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 
-import {
-  CreateInitiativeForm,
-  EditInitiativeInlineForm,
-} from "@/components/initiative-forms";
-import { EmptyState } from "@/components/empty-state";
 import { ViewToolbar } from "@/components/page-header";
-import { CreateProjectForm } from "@/components/projects-page-forms";
-import { SubmitButton as Button } from "@/components/submit-button";
-import { requireTeamBySlug } from "@/lib/rbac";
+import {
+  ProjectsDirectoryClient,
+  type ProjectDirectoryItem,
+} from "@/components/projects-directory-client";
+import { prisma } from "@/lib/db";
+import { requireTeamBySlug, roleAtLeast } from "@/lib/rbac";
+import * as membersService from "@/lib/services/members";
 import * as projectsService from "@/lib/services/projects";
 
 export default async function ProjectsPage({
@@ -21,38 +20,56 @@ export default async function ProjectsPage({
   let teamCtx: Awaited<ReturnType<typeof requireTeamBySlug>>;
 
   try {
-    teamCtx = await requireTeamBySlug(teamSlug);
+    teamCtx = await requireTeamBySlug(teamSlug, "GUEST");
   } catch {
     notFound();
   }
 
   const teamId = teamCtx.team.id;
-  const projects = await projectsService.listProjects(teamId, teamCtx.user.id);
-  const initiatives = await projectsService.listInitiatives(teamId);
+  const canCreate = roleAtLeast(teamCtx.membership.role, "MEMBER");
 
-  async function createInitiative(formData: FormData) {
-    "use server";
-    const name = String(formData.get("name") ?? "").trim();
-    const targetRaw = String(formData.get("targetDate") ?? "");
+  const [projects, initiatives, members, issueStats] = await Promise.all([
+    projectsService.listProjects(teamId, teamCtx.user.id),
+    projectsService.listInitiatives(teamId),
+    membersService.listMembers(teamId),
+    prisma.issue.groupBy({
+      by: ["projectId", "status"],
+      where: { teamId, projectId: { not: null }, archivedAt: null },
+      _count: { _all: true },
+    }),
+  ]);
 
-    if (!name) return;
-    await projectsService.createInitiative(teamId, {
-      name,
-      targetDate: targetRaw ? new Date(targetRaw) : null,
-    });
-    redirect(`/t/${teamSlug}/projects`);
+  const countsByProject = new Map<string, { total: number; done: number }>();
+
+  for (const row of issueStats) {
+    if (!row.projectId) continue;
+    const entry = countsByProject.get(row.projectId) ?? { total: 0, done: 0 };
+
+    entry.total += row._count._all;
+    if (row.status === "DONE" || row.status === "CANCELLED") {
+      entry.done += row._count._all;
+    }
+    countsByProject.set(row.projectId, entry);
   }
 
   async function createProject(formData: FormData) {
     "use server";
+    const ctx = await requireTeamBySlug(teamSlug);
     const name = String(formData.get("name") ?? "").trim();
 
     if (!name) return;
     const startRaw = String(formData.get("startDate") ?? "");
     const targetRaw = String(formData.get("targetDate") ?? "");
-    const created = await projectsService.createProject(teamId, {
+    const statusRaw = String(formData.get("status") ?? "").trim();
+    const leadId = String(formData.get("leadId") ?? "").trim();
+    const initiativeId = String(formData.get("initiativeId") ?? "").trim();
+
+    const created = await projectsService.createProject(ctx.team.id, {
       name,
       summary: String(formData.get("summary") ?? ""),
+      ...(statusRaw ? { status: statusRaw } : {}),
+      leadId: leadId || null,
+      initiativeId: initiativeId || null,
       startDate: startRaw ? new Date(startRaw) : null,
       targetDate: targetRaw ? new Date(targetRaw) : null,
     });
@@ -60,97 +77,74 @@ export default async function ProjectsPage({
     redirect(`/t/${teamSlug}/projects/${created.id}`);
   }
 
-  return (
-    <div className="flex min-h-full flex-col">
-      <ViewToolbar title="Projects" />
-      <section className="space-y-3 border-b border-separator px-4 py-3">
-        <h2 className="text-[12px] font-medium uppercase tracking-wide text-muted">
-          Initiatives
-        </h2>
-        <CreateInitiativeForm
-          action={createInitiative}
-          submitLabel="Create initiative"
-          variant="secondary"
-        />
-        {initiatives.length === 0 ? (
-          <p className="text-sm text-muted">No initiatives yet.</p>
-        ) : (
-          initiatives.map((initiative) => (
-            <div
-              key={initiative.id}
-              className="flex flex-wrap items-center gap-2"
-            >
-              <EditInitiativeInlineForm
-                action={async (formData) => {
-                  "use server";
-                  const name = String(formData.get("name") ?? "").trim();
-                  const targetRaw = String(formData.get("targetDate") ?? "");
+  const directoryItems: ProjectDirectoryItem[] = projects.map((project) => {
+    const stats = countsByProject.get(project.id);
 
-                  if (!name) return;
-                  await projectsService.updateInitiative(
-                    teamId,
-                    initiative.id,
-                    {
-                      name,
-                      health: String(formData.get("health") ?? "ON_TRACK"),
-                      targetDate: targetRaw ? new Date(targetRaw) : null,
-                    },
-                  );
-                  redirect(`/t/${teamSlug}/projects`);
-                }}
-                health={initiative.health}
-                name={initiative.name}
-                projectCount={initiative._count.projects}
-                targetDate={initiative.targetDate}
-              />
-              <form
-                action={async () => {
-                  "use server";
-                  await projectsService.deleteInitiative(teamId, initiative.id);
-                  redirect(`/t/${teamSlug}/projects`);
-                }}
-              >
-                <Button size="sm" type="submit" variant="danger">
-                  Delete
-                </Button>
-              </form>
-            </div>
-          ))
-        )}
-      </section>
-      <div className="px-4 py-3">
-        <CreateProjectForm action={createProject} />
-      </div>
-      {projects.length === 0 ? (
-        <EmptyState
-          description="Create a project to group related issues and track progress."
-          title="No projects yet"
-        />
-      ) : (
-        <ul className="divide-y divide-separator border-t border-separator">
-          {projects.map((p) => (
-            <li key={p.id}>
-              <NextLink
-                className="flex items-center gap-3 px-4 py-2 text-[13px] transition-colors hover:bg-default/40"
-                href={`/t/${teamSlug}/projects/${p.id}`}
-              >
-                <span className="min-w-0 flex-1 truncate font-medium">
-                  {p.name}
-                </span>
-                <span className="hidden truncate text-[12px] text-muted sm:inline">
-                  {p.summary || "No summary"}
-                </span>
-                <span className="shrink-0 text-[11px] text-muted">
-                  {p._count.issues} issues
-                </span>
-                <span className="shrink-0 rounded-md bg-default px-1.5 py-0.5 text-[11px] capitalize text-muted">
-                  {p.status.replaceAll("_", " ").toLowerCase()}
-                </span>
-              </NextLink>
-            </li>
-          ))}
-        </ul>
-      )}
+    return {
+      id: project.id,
+      name: project.name,
+      summary: project.summary,
+      status: project.status,
+      startDate: project.startDate ? project.startDate.toISOString() : null,
+      targetDate: project.targetDate ? project.targetDate.toISOString() : null,
+      updatedAt: project.updatedAt.toISOString(),
+      lead: project.lead,
+      initiative: project.initiative,
+      milestoneCount: project.milestones.length,
+      issueCount: stats?.total ?? project._count.issues,
+      doneCount: stats?.done ?? 0,
+    };
+  });
+
+  const memberOptions = members.map((member) => ({
+    id: member.user.id,
+    label: member.user.name ?? member.user.email,
+  }));
+
+  const initiativeOptions = initiatives.map((initiative) => ({
+    id: initiative.id,
+    label: initiative.name,
+  }));
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <ViewToolbar
+        actions={
+          <>
+            <NextLink
+              className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+              href={`/t/${teamSlug}/initiatives`}
+            >
+              Initiatives →
+            </NextLink>
+            <NextLink
+              className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+              href={`/t/${teamSlug}/roadmap`}
+            >
+              Roadmap →
+            </NextLink>
+          </>
+        }
+        description="Plan deliverables, track milestones, and monitor project progress."
+        title="Projects"
+        titleAdornment={
+          projects.length > 0 ? (
+            <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+              {projects.length}
+            </span>
+          ) : null
+        }
+      />
+
+      <ProjectsDirectoryClient
+        canCreate={canCreate}
+        createAction={createProject}
+        initiatives={initiativeOptions}
+        members={memberOptions}
+        projects={directoryItems}
+        teamSlug={teamSlug}
+        todayIso={new Date().toISOString().slice(0, 10)}
+      />
     </div>
   );
 }
