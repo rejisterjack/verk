@@ -1,33 +1,38 @@
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { CreateDocumentForm } from "@/components/docs-forms";
+import { EmptyState } from "@/components/empty-state";
 import {
   CreateInitiativeForm,
   EditInitiativeForm,
 } from "@/components/initiative-forms";
-import { CreateDocumentForm } from "@/components/docs-forms";
 import { ViewToolbar } from "@/components/page-header";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { Input, Label, TextField } from "@/components/ui/form-controls";
 import { createKeyResultAction } from "@/lib/actions/planning";
 import { keyResultProgress } from "@/lib/key-results";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as projectsService from "@/lib/services/projects";
-import { listDocuments, saveDocument } from "@/lib/services/surface";
+import { listDocuments } from "@/lib/services/surface";
+
+const keyResultInput = "!h-7 !min-h-7 !px-2 !py-0 !text-[12px] leading-none";
 
 const HEALTH_CONFIG = {
   ON_TRACK: {
     label: "On track",
-    className:
-      "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
+    className: "border-success/30 bg-success/15 text-success",
+    dotClass: "bg-success",
   },
   AT_RISK: {
     label: "At risk",
-    className:
-      "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
+    className: "border-warning/30 bg-warning/15 text-warning",
+    dotClass: "bg-warning",
   },
   OFF_TRACK: {
     label: "Off track",
-    className: "bg-danger/10 text-danger border-danger/30",
+    className: "border-danger/30 bg-danger/15 text-danger",
+    dotClass: "bg-danger",
   },
 } as const;
 
@@ -93,162 +98,363 @@ export default async function InitiativesPage({
   }
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div className="flex flex-col">
       <ViewToolbar
-        description="Group projects toward shared outcomes"
+        actions={
+          <NextLink
+            className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+            href={`/t/${teamSlug}/roadmap`}
+          >
+            View roadmap →
+          </NextLink>
+        }
+        description="Group projects toward shared outcomes and measurable key results."
         title="Initiatives"
+        titleAdornment={
+          initiatives.length > 0 ? (
+            <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+              {initiatives.length}
+            </span>
+          ) : null
+        }
       />
 
-      {!isGuest ? (
-        <section className="border-b border-separator px-4 py-3">
-          <CreateInitiativeForm
-            action={createInitiative}
-            parents={initiatives.map((item) => ({
-              id: item.id,
-              label: item.name,
-            }))}
-            submitLabel="Create initiative"
-          />
-        </section>
-      ) : null}
+      <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 md:px-6">
+        {!isGuest ? (
+          <section className="rounded-xl border border-separator bg-overlay p-4 shadow-sm">
+            <div className="mb-3">
+              <h2 className="text-[13px] font-semibold text-foreground">
+                Create initiative
+              </h2>
+              <p className="text-[11px] text-muted">
+                Set an outcome, optional parent initiative, and target date.
+              </p>
+            </div>
+            <CreateInitiativeForm
+              action={createInitiative}
+              parents={initiatives.map((item) => ({
+                id: item.id,
+                label: item.name,
+              }))}
+              submitLabel="Create initiative"
+            />
+          </section>
+        ) : null}
 
-      <section>
-        {initiatives.length === 0 ? (
-          <p className="px-4 py-8 text-center text-[13px] text-muted">
-            No initiatives created yet.
-          </p>
-        ) : (
-          <ul className="divide-y divide-separator">
-            {initiatives.map((initiative) => {
-              const healthKey = (
-                initiative.health in HEALTH_CONFIG
-                  ? initiative.health
-                  : "ON_TRACK"
-              ) as keyof typeof HEALTH_CONFIG;
-              const healthStyle = HEALTH_CONFIG[healthKey];
+        <section>
+          {initiatives.length === 0 ? (
+            <EmptyState
+              description="Create an initiative above to align projects, track key results, and monitor health."
+              title="No initiatives yet"
+            />
+          ) : (
+            <ul className="space-y-4">
+              {initiatives.map((initiative) => {
+                const healthKey = (
+                  initiative.health in HEALTH_CONFIG
+                    ? initiative.health
+                    : "ON_TRACK"
+                ) as keyof typeof HEALTH_CONFIG;
+                const healthStyle = HEALTH_CONFIG[healthKey];
+                const krPct = keyResultProgress(initiative.keyResults);
+                const krPercent =
+                  krPct == null ? null : Math.round(krPct * 100);
+                const linkedDocs = documents.filter(
+                  (doc) => doc.initiativeId === initiative.id,
+                );
 
-              return (
-                <li
-                  key={initiative.id}
-                  className="flex flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-foreground">
-                        {initiative.name}
-                      </span>
-                      <span
-                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${healthStyle.className}`}
-                      >
-                        {healthStyle.label}
-                      </span>
-                    </div>
-                    <div className="text-xs text-muted">
-                      Key results{" "}
-                      {keyResultProgress(initiative.keyResults) == null
-                        ? "not set"
-                        : `${Math.round((keyResultProgress(initiative.keyResults) ?? 0) * 100)}%`}
-                      {" · "}
-                      {initiative.projects.length} projects
-                    </div>
-                    {!isGuest ? (
-                      <form
-                        action={createKeyResultAction.bind(null, teamSlug, initiative.id)}
-                        className="flex flex-wrap gap-2 text-xs"
-                      >
-                        <input className="h-7 rounded border border-separator px-1" name="name" placeholder="Key result" required />
-                        <input className="h-7 w-16 rounded border border-separator px-1" name="target" placeholder="Target" type="number" />
-                        <input className="h-7 w-16 rounded border border-separator px-1" name="current" placeholder="Now" type="number" />
-                        <input className="h-7 w-16 rounded border border-separator px-1" name="unit" placeholder="Unit" />
-                        <Button type="submit">Add</Button>
-                      </form>
-                    ) : null}
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
-                      {initiative.targetDate ? (
-                        <span>
-                          Target:{" "}
-                          {new Date(initiative.targetDate).toLocaleDateString(
-                            undefined,
-                            {
-                              month: "short",
-                              day: "numeric",
-                              year: "numeric",
-                            },
+                return (
+                  <li
+                    key={initiative.id}
+                    className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
+                  >
+                    {/* Initiative Header */}
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-separator pb-3.5">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-[16px] font-semibold text-foreground">
+                            {initiative.name}
+                          </h2>
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${healthStyle.className}`}
+                          >
+                            <span
+                              className={`size-1.5 rounded-full ${healthStyle.dotClass}`}
+                            />
+                            {healthStyle.label}
+                          </span>
+                          {initiative.parent ? (
+                            <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] text-muted">
+                              Under {initiative.parent.name}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3 text-[12px] text-muted">
+                          {initiative.targetDate ? (
+                            <span className="tabular-nums">
+                              Target{" "}
+                              {new Date(
+                                initiative.targetDate,
+                              ).toLocaleDateString(undefined, {
+                                month: "short",
+                                day: "numeric",
+                                year: "numeric",
+                              })}
+                            </span>
+                          ) : (
+                            <span>No target date</span>
                           )}
-                        </span>
-                      ) : (
-                        <span>No target date</span>
-                      )}
-                      <span>·</span>
-                      <NextLink
-                        className="text-accent hover:underline"
-                        href={`/t/${teamSlug}/roadmap`}
-                      >
-                        {initiative._count.projects}{" "}
-                        {initiative._count.projects === 1
-                          ? "project"
-                          : "projects"}
-                      </NextLink>
-                    </div>
-                    <ul className="space-y-1 text-[12px] text-muted">
-                      {documents
-                        .filter((doc) => doc.initiativeId === initiative.id)
-                        .map((doc) => (
-                          <li key={doc.id}>
-                            <NextLink
-                              className="text-accent hover:underline"
-                              href={`/t/${teamSlug}/docs`}
-                            >
-                              {doc.title}
-                            </NextLink>
-                          </li>
-                        ))}
-                    </ul>
-                    {!isGuest ? (
-                      <CreateDocumentForm
-                        action={async (formData) => {
-                          "use server";
-                          await saveDocument(teamId, teamCtx.user.id, {
-                            title: String(formData.get("title") ?? ""),
-                            body: String(formData.get("body") ?? ""),
-                            initiativeId: String(
-                              formData.get("initiativeId") ?? "",
-                            ),
-                          });
-                          redirect(`/t/${teamSlug}/initiatives`);
-                        }}
-                        hiddenInitiativeId={initiative.id}
-                      />
-                    ) : null}
-                  </div>
+                          <span>·</span>
+                          <NextLink
+                            className="font-medium text-accent hover:underline"
+                            href={`/t/${teamSlug}/roadmap`}
+                          >
+                            {initiative._count.projects}{" "}
+                            {initiative._count.projects === 1
+                              ? "project"
+                              : "projects"}
+                          </NextLink>
+                          <span>·</span>
+                          <span>
+                            Key results:{" "}
+                            {krPercent == null ? "not set" : `${krPercent}%`}
+                          </span>
+                        </div>
+                      </div>
 
-                  {!isGuest ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <EditInitiativeForm
-                        action={updateInitiative}
-                        health={initiative.health}
-                        initiativeId={initiative.id}
-                        name={initiative.name}
-                        targetDate={initiative.targetDate}
-                      />
-                      <form action={deleteInitiative}>
-                        <input
-                          name="initiativeId"
-                          type="hidden"
-                          value={initiative.id}
-                        />
-                        <Button size="sm" type="submit" variant="danger">
-                          Delete
-                        </Button>
-                      </form>
+                      {krPercent != null ? (
+                        <div className="flex items-center gap-2.5 pt-1">
+                          <div className="h-2 w-28 overflow-hidden rounded-full bg-default">
+                            <div
+                              className="h-full rounded-full bg-accent"
+                              style={{ width: `${Math.min(100, krPercent)}%` }}
+                            />
+                          </div>
+                          <span className="text-[12px] font-semibold tabular-nums text-foreground">
+                            {krPercent}%
+                          </span>
+                        </div>
+                      ) : null}
                     </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+
+                    {/* 2-Column Body: Key Results + Linked Projects/Docs */}
+                    <div className="grid gap-4 lg:grid-cols-2">
+                      {/* Key Results */}
+                      <div className="space-y-3 rounded-lg border border-separator bg-surface/50 p-3.5">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                            Key results
+                          </h3>
+                          <span className="text-[11px] tabular-nums text-muted">
+                            {initiative.keyResults.length}
+                          </span>
+                        </div>
+
+                        {initiative.keyResults.length === 0 ? (
+                          <p className="text-[12px] text-muted">
+                            No key results added yet.
+                          </p>
+                        ) : (
+                          <ul className="space-y-2 text-[12px]">
+                            {initiative.keyResults.map((kr) => {
+                              const pct =
+                                kr.target > 0
+                                  ? Math.min(
+                                      100,
+                                      Math.max(
+                                        0,
+                                        Math.round(
+                                          (kr.current / kr.target) * 100,
+                                        ),
+                                      ),
+                                    )
+                                  : 0;
+
+                              return (
+                                <li key={kr.id} className="space-y-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="truncate font-medium text-foreground">
+                                      {kr.name}
+                                    </span>
+                                    <span className="shrink-0 tabular-nums text-muted">
+                                      {kr.current} / {kr.target}
+                                      {kr.unit ? ` ${kr.unit}` : ""} ({pct}%)
+                                    </span>
+                                  </div>
+                                  <div className="h-1.5 overflow-hidden rounded-full bg-default">
+                                    <div
+                                      className="h-full rounded-full bg-accent"
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+
+                        {!isGuest ? (
+                          <form
+                            data-compact-form
+                            action={createKeyResultAction.bind(
+                              null,
+                              teamSlug,
+                              initiative.id,
+                            )}
+                            className="flex flex-wrap items-center gap-2 border-t border-separator/70 pt-2.5 text-xs"
+                          >
+                            <TextField
+                              isRequired
+                              className="min-w-36 flex-1"
+                              name="name"
+                            >
+                              <Label className="sr-only">Key result</Label>
+                              <Input
+                                className={keyResultInput}
+                                placeholder="Add key result…"
+                              />
+                            </TextField>
+                            <TextField className="w-16" name="target">
+                              <Label className="sr-only">Target</Label>
+                              <Input
+                                className={keyResultInput}
+                                placeholder="Target"
+                                type="number"
+                              />
+                            </TextField>
+                            <TextField className="w-16" name="current">
+                              <Label className="sr-only">Now</Label>
+                              <Input
+                                className={keyResultInput}
+                                placeholder="Now"
+                                type="number"
+                              />
+                            </TextField>
+                            <TextField className="w-16" name="unit">
+                              <Label className="sr-only">Unit</Label>
+                              <Input
+                                className={keyResultInput}
+                                placeholder="Unit"
+                              />
+                            </TextField>
+                            <Button
+                              className="h-7 px-2.5 text-[12px]"
+                              size="sm"
+                              type="submit"
+                              variant="secondary"
+                            >
+                              Add
+                            </Button>
+                          </form>
+                        ) : null}
+                      </div>
+
+                      {/* Projects & Documents */}
+                      <div className="space-y-3 rounded-lg border border-separator bg-surface/50 p-3.5">
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                              Linked projects
+                            </h3>
+                            <span className="text-[11px] tabular-nums text-muted">
+                              {initiative.projects.length}
+                            </span>
+                          </div>
+                          {initiative.projects.length === 0 ? (
+                            <p className="text-[12px] text-muted">
+                              No projects linked yet.
+                            </p>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {initiative.projects.map((project) => (
+                                <NextLink
+                                  key={project.id}
+                                  className="inline-flex items-center gap-1.5 rounded-md border border-separator bg-background px-2.5 py-1 text-[12px] font-medium text-foreground transition-colors hover:border-accent/40 hover:bg-default"
+                                  href={`/t/${teamSlug}/projects/${project.id}`}
+                                >
+                                  <span>{project.name}</span>
+                                </NextLink>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-2 border-t border-separator/70 pt-2.5">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                              Documents
+                            </h3>
+                            <span className="text-[11px] tabular-nums text-muted">
+                              {linkedDocs.length}
+                            </span>
+                          </div>
+                          {linkedDocs.length > 0 ? (
+                            <ul className="space-y-1 text-[12px]">
+                              {linkedDocs.map((doc) => (
+                                <li key={doc.id}>
+                                  <NextLink
+                                    className="font-medium text-accent hover:underline"
+                                    href={`/t/${teamSlug}/docs`}
+                                  >
+                                    {doc.title}
+                                  </NextLink>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          {!isGuest ? (
+                            <details className="group">
+                              <summary className="cursor-pointer select-none text-[12px] font-medium text-muted hover:text-foreground">
+                                + Attach document
+                              </summary>
+                              <div className="mt-2 rounded-lg border border-separator bg-background p-3">
+                                <CreateDocumentForm
+                                  hiddenInitiativeId={initiative.id}
+                                  redirectTo={`/t/${teamSlug}/initiatives`}
+                                  teamSlug={teamSlug}
+                                />
+                              </div>
+                            </details>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Edit & Delete Footer */}
+                    {!isGuest ? (
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-separator pt-3">
+                        <EditInitiativeForm
+                          action={updateInitiative}
+                          health={initiative.health}
+                          initiativeId={initiative.id}
+                          name={initiative.name}
+                          targetDate={initiative.targetDate}
+                        />
+                        <form action={deleteInitiative}>
+                          <input
+                            name="initiativeId"
+                            type="hidden"
+                            value={initiative.id}
+                          />
+                          <Button
+                            className="h-7 px-2.5 text-[12px] text-danger hover:bg-danger/10"
+                            size="sm"
+                            type="submit"
+                            variant="ghost"
+                          >
+                            Delete
+                          </Button>
+                        </form>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

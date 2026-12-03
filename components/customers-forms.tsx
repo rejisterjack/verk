@@ -2,8 +2,8 @@
 
 import { Form, Input, Label, TextField } from "@heroui/react";
 
-import { SelectField } from "@/components/ui/select-field";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { SelectField } from "@/components/ui/select-field";
 
 type IssueOpt = { number: number; title: string };
 
@@ -15,29 +15,35 @@ export function CreateCustomerForm({
   action: (formData: FormData) => void | Promise<void>;
 }) {
   return (
-    <Form action={action} className="flex flex-wrap items-center gap-2">
+    <Form
+      data-compact-form
+      action={action}
+      className="grid items-end gap-2.5 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_1fr_auto]"
+    >
       <TextField isRequired name="name">
-        <Label className="sr-only">Name</Label>
-        <Input className={compactInput} placeholder="Name" />
+        <Label className="text-[12px] font-medium text-muted">Name</Label>
+        <Input className={compactInput} placeholder="Acme Corp" />
       </TextField>
       <TextField name="domain">
-        <Label className="sr-only">Domain</Label>
-        <Input className={compactInput} placeholder="domain.com" />
+        <Label className="text-[12px] font-medium text-muted">Domain</Label>
+        <Input className={compactInput} placeholder="acme.com" />
       </TextField>
       <TextField name="tier">
-        <Label className="sr-only">Tier</Label>
-        <Input className={compactInput} placeholder="Tier (Enterprise)" />
+        <Label className="text-[12px] font-medium text-muted">Tier</Label>
+        <Input className={compactInput} placeholder="Enterprise" />
       </TextField>
       <TextField name="arr">
-        <Label className="sr-only">Annual revenue</Label>
+        <Label className="text-[12px] font-medium text-muted">
+          Annual revenue
+        </Label>
         <Input
           className={compactInput}
           inputMode="numeric"
-          placeholder="Annual revenue"
+          placeholder="50000"
         />
       </TextField>
-      <Button className="h-7 px-2.5 text-[12px]" size="sm" type="submit">
-        Add
+      <Button className="h-7 px-3 text-[12px]" size="sm" type="submit">
+        Add customer
       </Button>
     </Form>
   );
@@ -53,13 +59,19 @@ export function CustomerValueForm({
   arr: number;
 }) {
   return (
-    <Form action={action} className="flex flex-wrap items-center gap-2">
+    <Form
+      data-compact-form
+      action={action}
+      className="grid items-end gap-2.5 sm:grid-cols-[1fr_1fr_auto]"
+    >
       <TextField defaultValue={tier} name="tier">
-        <Label className="sr-only">Tier</Label>
-        <Input className={compactInput} placeholder="Tier" />
+        <Label className="text-[12px] font-medium text-muted">Tier</Label>
+        <Input className={compactInput} placeholder="Enterprise" />
       </TextField>
       <TextField defaultValue={arr ? String(arr) : ""} name="arr">
-        <Label className="sr-only">Annual revenue</Label>
+        <Label className="text-[12px] font-medium text-muted">
+          Annual revenue
+        </Label>
         <Input
           className={compactInput}
           inputMode="numeric"
@@ -70,7 +82,7 @@ export function CustomerValueForm({
         className="h-7 px-2.5 text-[12px]"
         size="sm"
         type="submit"
-        variant="tertiary"
+        variant="secondary"
       >
         Save value
       </Button>
@@ -86,15 +98,19 @@ export function LinkCustomerRequestForm({
   issues: IssueOpt[];
 }) {
   return (
-    <Form action={action} className="flex flex-wrap items-center gap-2">
+    <Form
+      data-compact-form
+      action={action}
+      className="flex flex-wrap items-center gap-2"
+    >
       <TextField isRequired className="min-w-40 flex-1" name="body">
         <Label className="sr-only">Request</Label>
-        <Input className={compactInput} placeholder="Request" />
+        <Input className={compactInput} placeholder="Log a request or quote…" />
       </TextField>
       <SelectField
         clearable
         hideLabel
-        className="w-48"
+        className="w-52"
         fullWidth={false}
         label="Issue"
         name="issueNumber"
@@ -102,10 +118,15 @@ export function LinkCustomerRequestForm({
           id: String(issue.number),
           label: `#${issue.number} ${issue.title}`,
         }))}
-        placeholder="No issue"
+        placeholder="Link issue (optional)"
         size="sm"
       />
-      <Button className="h-7 px-2.5 text-[12px]" size="sm" type="submit">
+      <Button
+        className="h-7 px-2.5 text-[12px]"
+        size="sm"
+        type="submit"
+        variant="secondary"
+      >
         Link
       </Button>
     </Form>

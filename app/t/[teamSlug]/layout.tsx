@@ -62,7 +62,7 @@ export default async function TeamLayout({
   return (
     <KeyboardShell teamId={team.id} teamSlug={teamSlug}>
       <ClarityIdentify userId={session.user.id} />
-      <div className="flex h-dvh overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden" data-team-shell="">
         <Suspense
           fallback={
             <aside className="h-full w-[var(--sidebar-w)] shrink-0 border-r border-separator" />

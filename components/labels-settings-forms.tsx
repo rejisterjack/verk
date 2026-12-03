@@ -15,7 +15,7 @@ export function CreateLabelForm({
     <Form
       data-compact-form
       action={action}
-      className="mb-4 flex flex-wrap items-end gap-2"
+      className="flex flex-wrap items-end gap-2"
     >
       <TextField isRequired className="min-w-32 flex-1" name="name">
         <Label className="text-[12px] text-muted">Name</Label>

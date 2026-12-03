@@ -1,12 +1,8 @@
-import { notFound, redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { notFound } from "next/navigation";
 
-import { EmptyState } from "@/components/empty-state";
-import { ViewToolbar } from "@/components/page-header";
-import { SubmitButton as Button } from "@/components/submit-button";
-import {
-  CreateViewForm,
-  UpdateViewForm,
-} from "@/components/views-settings-forms";
+import { SettingsPage } from "@/components/settings-page";
+import { ViewsManager } from "@/components/views-settings-forms";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as cyclesService from "@/lib/services/cycles";
 import * as membersService from "@/lib/services/members";
@@ -29,6 +25,11 @@ function collectFilters(formData: FormData) {
   if (projectId) filterJson.projectId = projectId;
 
   return filterJson;
+}
+
+function revalidateViews(teamSlug: string) {
+  revalidatePath(`/t/${teamSlug}`, "layout");
+  revalidatePath(`/t/${teamSlug}/settings/views`);
 }
 
 export default async function ViewsSettingsPage({
@@ -62,7 +63,7 @@ export default async function ViewsSettingsPage({
   }));
   const projectOpts = projects.map((p) => ({ id: p.id, label: p.name }));
 
-  async function create(formData: FormData) {
+  async function createViewAction(formData: FormData) {
     "use server";
     const name = String(formData.get("name") ?? "").trim();
     const layout = String(formData.get("layout") ?? "LIST") as "LIST" | "BOARD";
@@ -72,73 +73,57 @@ export default async function ViewsSettingsPage({
       name,
       layout,
       filterJson: collectFilters(formData),
-      pinned: true,
+      pinned: formData.get("pinned") === "on",
     });
-    redirect(`/t/${teamSlug}/settings/views`);
+    revalidateViews(teamSlug);
+  }
+
+  async function updateViewAction(viewId: string, formData: FormData) {
+    "use server";
+    const preserveFilter = formData.get("preserveFilter") === "1";
+
+    await viewsService.updateView(teamId, viewId, {
+      name: String(formData.get("name") ?? "").trim() || undefined,
+      layout: String(formData.get("layout") ?? "LIST") as "LIST" | "BOARD",
+      pinned: formData.get("pinned") === "on",
+      ...(preserveFilter ? {} : { filterJson: collectFilters(formData) }),
+    });
+    revalidateViews(teamSlug);
+  }
+
+  async function togglePinAction(viewId: string, nextPinned: boolean) {
+    "use server";
+    await viewsService.updateView(teamId, viewId, { pinned: nextPinned });
+    revalidateViews(teamSlug);
+  }
+
+  async function deleteViewAction(viewId: string) {
+    "use server";
+    await viewsService.deleteView(teamId, viewId);
+    revalidateViews(teamSlug);
   }
 
   return (
-    <div className="max-w-3xl px-4 py-3">
-      <ViewToolbar
-        description="Saved filters pinned in the sidebar"
-        title="Views"
-      />
-      <CreateViewForm
-        action={create}
+    <SettingsPage width="md">
+      <ViewsManager
         cycles={cycleOpts}
         members={memberOpts}
         projects={projectOpts}
+        teamSlug={teamSlug}
+        views={views.map((v) => ({
+          id: v.id,
+          name: v.name,
+          layout: v.layout,
+          pinned: v.pinned,
+          shared: v.shared,
+          filterJson: v.filterJson,
+        }))}
         workflows={workflowOpts}
+        onCreate={createViewAction}
+        onDelete={deleteViewAction}
+        onTogglePin={togglePinAction}
+        onUpdate={updateViewAction}
       />
-      {views.length === 0 ? (
-        <EmptyState
-          description="Save a filter from Issues, or create one here."
-          title="No saved views yet"
-        />
-      ) : (
-        <ul className="space-y-2 text-sm">
-          {views.map((v) => (
-            <li
-              key={v.id}
-              className="space-y-2 rounded-lg border border-separator px-3 py-3"
-            >
-              <UpdateViewForm
-                action={async (formData) => {
-                  "use server";
-                  await viewsService.updateView(teamId, v.id, {
-                    name: String(formData.get("name") ?? v.name),
-                    layout: String(formData.get("layout") ?? v.layout),
-                    pinned: formData.get("pinned") === "on",
-                    filterJson: collectFilters(formData),
-                  });
-                  redirect(`/t/${teamSlug}/settings/views`);
-                }}
-                cycles={cycleOpts}
-                members={memberOpts}
-                projects={projectOpts}
-                view={v}
-                workflows={workflowOpts}
-              />
-              <form
-                action={async () => {
-                  "use server";
-                  await viewsService.deleteView(teamId, v.id);
-                  redirect(`/t/${teamSlug}/settings/views`);
-                }}
-              >
-                <Button
-                  className="h-7 px-2 text-[12px]"
-                  size="sm"
-                  type="submit"
-                  variant="danger"
-                >
-                  Delete
-                </Button>
-              </form>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    </SettingsPage>
   );
 }

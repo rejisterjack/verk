@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@heroui/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -179,13 +180,14 @@ export function IssueAttachments({
               <span className="text-xs text-muted">{formatBytes(a.size)}</span>
             </div>
             {readOnly ? null : (
-              <button
-                className="text-xs text-danger"
-                type="button"
-                onClick={() => void remove(a.id)}
+              <Button
+                className="h-5 px-1 text-xs text-danger"
+                size="sm"
+                variant="ghost"
+                onPress={() => void remove(a.id)}
               >
                 Delete
-              </button>
+              </Button>
             )}
           </li>
         ))}
@@ -199,14 +201,15 @@ export function IssueAttachments({
             dragging ? "border-accent bg-accent/10" : "border-separator"
           }`}
         >
-          <button
-            className="h-8 rounded-md border border-separator px-3 text-[13px] hover:bg-default disabled:opacity-50"
-            disabled={busy > 0}
-            type="button"
-            onClick={() => input.current?.click()}
+          <Button
+            className="h-8 px-3 text-[13px]"
+            isDisabled={busy > 0}
+            size="sm"
+            variant="outline"
+            onPress={() => input.current?.click()}
           >
             {busy > 0 ? `Uploading ${busy}…` : "Upload files"}
-          </button>
+          </Button>
           <span className="text-[12px] text-muted">
             or drop files here · images, PDF, text, zip · up to 10 MB each
           </span>
@@ -214,7 +217,10 @@ export function IssueAttachments({
             ref={input}
             multiple
             accept={ACCEPT}
+            aria-label="Upload attachments"
             className="hidden"
+            id="issue-attachments-input"
+            name="attachments"
             type="file"
             onChange={(e) => {
               void upload([...(e.target.files ?? [])]);

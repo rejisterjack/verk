@@ -7,6 +7,7 @@ import { parseDate } from "@internationalized/date";
 import {
   Button,
   Calendar,
+  Checkbox,
   DateField,
   DatePicker,
   Input,
@@ -405,13 +406,17 @@ export function IssueEditor({
         onChange={(e) => {
           if (readOnly) return;
           const target = e.target as HTMLElement;
+          const form = e.currentTarget;
 
           if (
             target.tagName === "SELECT" ||
             target.getAttribute("role") === "combobox" ||
             target.getAttribute("type") === "checkbox"
           ) {
-            void onSave(new FormData(e.currentTarget));
+            // HeroUI Select updates companion hidden inputs after its onChange.
+            queueMicrotask(() => {
+              void onSave(new FormData(form));
+            });
           }
         }}
         onSubmit={async (e) => {
@@ -513,6 +518,7 @@ export function IssueEditor({
             )}
           />
           <DatePicker
+            aria-label="Start date"
             className="w-full"
             defaultValue={
               issue.startDate ? parseDate(issue.startDate.slice(0, 10)) : null
@@ -528,6 +534,7 @@ export function IssueEditor({
             </DateField.Group>
           </DatePicker>
           <DatePicker
+            aria-label="Due date"
             className="w-full"
             defaultValue={dueValue ? parseDate(dueValue) : null}
             isReadOnly={readOnly}
@@ -627,7 +634,8 @@ export function IssueEditor({
           ) : null}
           {readOnly ? (
             <p className="text-sm text-muted">
-              Visibility: {issue.visibility === "RESTRICTED" ? "Restricted" : "Team"}
+              Visibility:{" "}
+              {issue.visibility === "RESTRICTED" ? "Restricted" : "Team"}
             </p>
           ) : (
             <SelectField
@@ -648,16 +656,23 @@ export function IssueEditor({
             {members
               .filter((member) => member.id !== currentUserId)
               .map((member) => (
-                <label key={member.id} className="flex items-center gap-2">
-                  <input
-                    defaultChecked={readerIds.includes(member.id)}
-                    disabled={readOnly}
-                    name="readerIds"
-                    type="checkbox"
-                    value={member.id}
-                  />
-                  {member.name ?? member.email}
-                </label>
+                <Checkbox
+                  key={member.id}
+                  defaultSelected={readerIds.includes(member.id)}
+                  id={`reader-${member.id}`}
+                  isDisabled={readOnly}
+                  name="readerIds"
+                  value={member.id}
+                >
+                  <Checkbox.Content>
+                    <Checkbox.Control>
+                      <Checkbox.Indicator />
+                    </Checkbox.Control>
+                    <Label className="text-sm">
+                      {member.name ?? member.email}
+                    </Label>
+                  </Checkbox.Content>
+                </Checkbox>
               ))}
           </fieldset>
           {!readOnly ? (
@@ -738,6 +753,7 @@ function SubscribeToggle({
   return (
     <Switch
       className="mt-2"
+      id={`subscribe-${issueId}`}
       isSelected={on}
       onChange={(selected) => {
         void fetch(`/api/teams/${teamId}/issues/${issueId}/subscription`, {

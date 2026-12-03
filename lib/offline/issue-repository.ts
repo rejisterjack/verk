@@ -6,6 +6,7 @@ import {
   type OutboxOp,
 } from "@/lib/offline/db";
 import { isOfflineEnabled } from "@/lib/offline/feature";
+import { staleLocalRowIds } from "@/lib/offline/reconcile";
 import {
   isTmpIssueId,
   newClientMutationId,
@@ -54,6 +55,8 @@ export function subscribeIssues(listener: Listener): () => void {
 function notify() {
   for (const listener of listeners) listener();
 }
+
+export { notify as notifyIssueSubscribers };
 
 function toLocal(
   issue: ServerIssue,
@@ -109,6 +112,27 @@ async function enqueue(op: Omit<OutboxOp, "id">) {
   }
 }
 
+/**
+ * Move/edit ops are last-write-wins: a new drag or quick edit replaces the queued
+ * update/reorder ops for that issue instead of piling up behind them. Without this,
+ * rapid successive drags all carry the same base revision and every op after the
+ * first successful ack conflicts. Additive ops (comments, labels, drafts) are kept.
+ */
+async function supersedeMoveOps(issueId: string) {
+  const db = getOfflineDb();
+  const staleIds = await db.outbox
+    .where("issueId")
+    .equals(issueId)
+    .filter(
+      (o) =>
+        (o.op === "update" || o.op === "reorder") &&
+        (o.status === "queued" || o.status === "failed"),
+    )
+    .primaryKeys();
+
+  if (staleIds.length) await db.outbox.bulkDelete(staleIds);
+}
+
 async function evictOldest(teamId: string) {
   const db = getOfflineDb();
   const count = await db.issues.where("teamId").equals(teamId).count();
@@ -145,23 +169,27 @@ export async function hydrateIssuesFromServer(
   if (!isOfflineEnabled() || typeof window === "undefined") return;
 
   const db = getOfflineDb();
+  const teamRows = await db.issues.where("teamId").equals(teamId).toArray();
   const pendingIds = new Set(
-    (
-      await db.issues
-        .where("teamId")
-        .equals(teamId)
-        .filter(
-          (i) => i.syncStatus === "pending" || i.syncStatus === "conflict",
-        )
-        .toArray()
-    ).map((i) => i.id),
+    teamRows
+      .filter((i) => i.syncStatus === "pending" || i.syncStatus === "conflict")
+      .map((i) => i.id),
   );
 
   const rows = issues
     .filter((i) => !pendingIds.has(i.id))
     .map((i) => toLocal(i, teamId, "synced"));
 
+  // Rows left over from a previous database seed keep their old ids forever: they
+  // win by-number dedupe and every write against them 404s. Whenever the server
+  // claims a number under a different id, the cached row is stale — evict it.
+  const staleIds = staleLocalRowIds(
+    issues.map((i) => ({ id: i.id, number: i.number ?? null })),
+    teamRows,
+  );
+
   await db.transaction("rw", db.issues, db.meta, async () => {
+    if (staleIds.size) await db.issues.bulkDelete([...staleIds]);
     if (rows.length) await db.issues.bulkPut(rows);
     await db.meta.put({
       key: lastSyncKey(teamId),
@@ -373,6 +401,7 @@ export async function updateIssueLocal(
   };
 
   await db.issues.put(next);
+  await supersedeMoveOps(issueId);
   await enqueue({
     teamId,
     op: "update",
@@ -393,6 +422,7 @@ export async function reorderIssueLocal(
   issueId: string,
   status: string,
   order: number,
+  columnKey?: string,
 ): Promise<LocalIssue | undefined> {
   const db = getOfflineDb();
   const existing = await db.issues.get(issueId);
@@ -403,16 +433,22 @@ export async function reorderIssueLocal(
     ...existing,
     status,
     order,
+    ...(columnKey ? { columnKey } : {}),
     updatedAt: new Date().toISOString(),
     syncStatus: "pending",
   };
 
   await db.issues.put(next);
+  await supersedeMoveOps(issueId);
   await enqueue({
     teamId,
     op: "reorder",
     issueId,
+    // Keep the wire payload exactly {status, order}: the PATCH route routes that
+    // shape to reorderIssue, which re-pairs status with its workflow status. The
+    // board column rides on the op itself — it must never join the request body.
     payload: { status, order },
+    ...(columnKey ? { columnKey } : {}),
     baseRevision: existing.revision,
     createdAt: Date.now(),
     status: "queued",

@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@heroui/react";
 import { Command } from "cmdk";
 
 export type QuickPickerOption = {
@@ -25,14 +26,14 @@ export function QuickPicker({
 }) {
   return (
     <div className="fixed inset-0 z-[85] flex items-start justify-center bg-black/30 px-4 pt-[18vh]">
-      <button
+      <Button
         aria-label="Close"
-        className="absolute inset-0 cursor-default"
-        type="button"
-        onClick={onClose}
+        className="absolute inset-0 h-auto w-full cursor-default rounded-none bg-transparent hover:bg-transparent"
+        variant="ghost"
+        onPress={onClose}
       />
       <Command
-        className="relative z-10 w-full max-w-xs overflow-hidden rounded-xl border border-separator bg-background shadow-2xl"
+        className="relative z-10 w-full max-w-xs overflow-hidden rounded-md border border-separator bg-background shadow-2xl"
         label={title}
         onKeyDown={(e) => {
           if (e.key === "Escape") {

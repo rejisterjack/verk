@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Input } from "@heroui/react";
 import { useEffect, useState } from "react";
 
 import {
@@ -56,34 +57,32 @@ export function ReactionBar({
   return (
     <div className="relative mt-2 flex flex-wrap items-center gap-1">
       {[...groups, ...quick].map(({ emoji, count, mine }) => (
-        <button
+        <Button
           key={emoji}
           aria-label={`${emoji}${count ? ` ${count}` : ""}${mine ? ", you reacted" : ""}`}
           aria-pressed={mine}
-          className={`rounded-full border px-2 py-0.5 text-xs transition-colors ${
-            mine
-              ? "border-accent bg-accent/10"
-              : "border-separator hover:bg-default"
-          }`}
-          disabled={disabled}
-          type="button"
-          onClick={() => onToggle(emoji)}
+          className={`h-auto rounded-full border px-2 py-0.5 text-xs ${mine ? "border-accent bg-accent/10" : "border-separator"}`}
+          isDisabled={disabled}
+          size="sm"
+          variant="ghost"
+          onPress={() => onToggle(emoji)}
         >
           {emoji}
           {count > 0 ? <span className="ml-1 text-muted">{count}</span> : null}
-        </button>
+        </Button>
       ))}
-      <button
+      <Button
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label="Add reaction"
-        className="rounded-full border border-dashed border-separator px-2 py-0.5 text-xs text-muted hover:text-foreground"
-        disabled={disabled}
-        type="button"
-        onClick={() => setOpen((value) => !value)}
+        className="h-auto rounded-full border border-dashed border-separator px-2 py-0.5 text-xs text-muted hover:text-foreground"
+        isDisabled={disabled}
+        size="sm"
+        variant="ghost"
+        onPress={() => setOpen((value) => !value)}
       >
         +
-      </button>
+      </Button>
       {open ? (
         <div
           aria-label="Pick an emoji"
@@ -92,15 +91,17 @@ export function ReactionBar({
         >
           <div className="grid grid-cols-8 gap-1">
             {PICKER_EMOJIS.map((emoji) => (
-              <button
+              <Button
                 key={emoji}
+                isIconOnly
                 aria-label={emoji}
-                className="rounded p-1 text-base hover:bg-default"
-                type="button"
-                onClick={() => pick(emoji)}
+                className="h-7 w-7 min-w-0 text-base"
+                size="sm"
+                variant="ghost"
+                onPress={() => pick(emoji)}
               >
                 {emoji}
-              </button>
+              </Button>
             ))}
           </div>
           <form
@@ -110,21 +111,22 @@ export function ReactionBar({
               if (customValid) pick(custom.trim());
             }}
           >
-            <input
+            <Input
               aria-label="Any emoji"
-              className="min-w-0 flex-1 rounded border border-separator bg-transparent px-2 py-1 text-sm"
+              className="!h-7 !min-h-7 min-w-0 flex-1 !px-2 !py-0 !text-xs leading-none"
               maxLength={16}
               placeholder="Paste any emoji"
               value={custom}
               onChange={(event) => setCustom(event.target.value)}
             />
-            <button
-              className="rounded border border-separator px-2 text-xs disabled:opacity-40"
-              disabled={!customValid}
+            <Button
+              isDisabled={!customValid}
+              size="sm"
               type="submit"
+              variant="outline"
             >
               Add
-            </button>
+            </Button>
           </form>
         </div>
       ) : null}

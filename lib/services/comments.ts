@@ -106,12 +106,7 @@ export async function addComment(
   await notifyTeamSlack(team, `Comment on ${issue.title}`);
   const { runAutomations } = await import("@/lib/services/automations");
 
-  await runAutomations(
-    teamId,
-    issueId,
-    { commentCreated: true },
-    authorId,
-  );
+  await runAutomations(teamId, issueId, { commentCreated: true }, authorId);
 
   return comment;
 }
@@ -161,6 +156,16 @@ async function notifyMentions(
       title: `Mentioned: ${title}`,
       body: body.slice(0, 200),
     })),
+  });
+
+  const { emailInboxNotices } = await import("@/lib/services/notifications");
+
+  await emailInboxNotices({
+    userIds: recipients.map((member) => member.userId),
+    type: "MENTIONED",
+    title: `Mentioned: ${title}`,
+    body: body.slice(0, 200),
+    issueId,
   });
 }
 

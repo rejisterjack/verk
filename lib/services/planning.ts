@@ -1,10 +1,11 @@
+import type { Role } from "@/lib/generated/prisma/client";
+
 import { prisma } from "@/lib/db";
 import { capacityOverflow } from "@/lib/capacity";
 import { monthRange } from "@/lib/dates";
 import { AuthError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
 import { readableIssueScope } from "@/lib/services/guest-scope";
-import type { Role } from "@/lib/generated/prisma/client";
 
 export async function listCycleCapacity(teamId: string, cycleId: string) {
   const cycle = await prisma.cycle.findFirst({
@@ -115,7 +116,11 @@ export async function linkProjectTeam(
 
   if (!project) throw new AuthError("Project not found", "NOT_FOUND", 404);
   if (otherTeamId === ownerTeamId) {
-    throw new AuthError("The owning team is already on this project", "BAD_REQUEST", 400);
+    throw new AuthError(
+      "The owning team is already on this project",
+      "BAD_REQUEST",
+      400,
+    );
   }
   const other = await prisma.team.findFirst({
     where: { id: otherTeamId, workspaceId: project.team.workspaceId },
@@ -149,7 +154,8 @@ export async function createKeyResult(
     select: { id: true },
   });
 
-  if (!initiative) throw new AuthError("Initiative not found", "NOT_FOUND", 404);
+  if (!initiative)
+    throw new AuthError("Initiative not found", "NOT_FOUND", 404);
 
   return prisma.keyResult.create({
     data: {

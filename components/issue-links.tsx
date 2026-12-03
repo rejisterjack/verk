@@ -113,6 +113,7 @@ export function IssueLinks({
         <SelectField
           fullWidth
           label="Kind"
+          name="linkKind"
           options={[
             { id: "figma", label: "Figma" },
             { id: "sentry", label: "Sentry" },

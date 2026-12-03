@@ -1,8 +1,11 @@
 "use client";
 
+import { Button, Input } from "@heroui/react";
+import clsx from "clsx";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
+import { SelectField } from "@/components/ui/select-field";
 import { saveFilterViewAction } from "@/lib/actions/views";
 import {
   FILTER_SPEC,
@@ -81,8 +84,8 @@ const ENUM_LABELS: Record<string, string> = {
   LOW: "Low",
 };
 
-const controlClass =
-  "h-7 rounded-md border border-separator bg-surface px-2 text-[12px] text-foreground";
+/** Compact 28px styling so HeroUI inputs match the filter row height. */
+const compactInput = "!h-7 !min-h-7 !px-2.5 !py-0 text-[12px] leading-none";
 
 function toggleIn(list: string[], id: string): string[] {
   return list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
@@ -107,9 +110,9 @@ function ValueEditor({
   if (isDayCountOp(op)) {
     return (
       <span className="inline-flex items-center gap-1 text-[12px] text-muted">
-        <input
+        <Input
           aria-label="Number of days"
-          className={`${controlClass} w-16`}
+          className={`${compactInput} w-16`}
           max={3650}
           min={1}
           type="number"
@@ -122,9 +125,9 @@ function ValueEditor({
   }
   if (isDateOp(op)) {
     return (
-      <input
+      <Input
         aria-label={label}
-        className={controlClass}
+        className={`${compactInput} w-36`}
         type="date"
         value={typeof value === "string" ? value : ""}
         onChange={(e) => onChange(e.target.value)}
@@ -163,19 +166,21 @@ function ValueEditor({
           const on = chosen.includes(choice.id);
 
           return (
-            <button
+            <Button
               key={choice.id}
               aria-pressed={on}
-              className={`rounded-full border px-2 py-0.5 text-[11px] ${
+              className={clsx(
+                "h-auto rounded-full border px-2 py-0.5 text-[11px]",
                 on
-                  ? "border-accent bg-accent/10"
-                  : "border-separator text-muted"
-              }`}
-              type="button"
-              onClick={() => onChange(toggleIn(chosen, choice.id))}
+                  ? "border-accent bg-accent/10 text-foreground"
+                  : "border-separator text-muted",
+              )}
+              size="sm"
+              variant="ghost"
+              onPress={() => onChange(toggleIn(chosen, choice.id))}
             >
               {choice.label}
-            </button>
+            </Button>
           );
         })}
         {choices.length === 0 ? (
@@ -188,62 +193,77 @@ function ValueEditor({
   switch (spec.kind) {
     case "enum":
       return (
-        <select
+        <SelectField
+          hideLabel
           aria-label={label}
-          className={controlClass}
+          className="w-36"
+          fullWidth={false}
+          label={label}
+          options={(spec.options ?? []).map((o) => ({
+            id: o,
+            label: ENUM_LABELS[o] ?? o,
+          }))}
+          placeholder="Choose…"
+          size="sm"
           value={String(value ?? "")}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          {(spec.options ?? []).map((o) => (
-            <option key={o} value={o}>
-              {ENUM_LABELS[o] ?? o}
-            </option>
-          ))}
-        </select>
+          onChange={(key) => {
+            if (key != null) onChange(String(key));
+          }}
+        />
       );
     case "person":
       return (
-        <select
+        <SelectField
+          hideLabel
           aria-label={label}
-          className={controlClass}
+          className="w-40"
+          fullWidth={false}
+          label={label}
+          options={[
+            { id: "me", label: "Me" },
+            ...options.members.map((m) => ({
+              id: m.id,
+              label: m.name ?? m.email,
+            })),
+          ]}
+          placeholder="Choose…"
+          size="sm"
           value={String(value ?? "me")}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          <option value="me">Me</option>
-          {options.members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name ?? m.email}
-            </option>
-          ))}
-        </select>
+          onChange={(key) => {
+            if (key != null) onChange(String(key));
+          }}
+        />
       );
     case "ref": {
       const choices = optionsFor(field, options);
 
       return (
-        <select
+        <SelectField
+          hideLabel
           aria-label={label}
-          className={controlClass}
+          className="w-40"
+          fullWidth={false}
+          label={label}
+          options={[
+            ...(field === "cycle"
+              ? [{ id: "active", label: "Active cycle" }]
+              : []),
+            ...choices.map((c) => ({ id: c.id, label: c.label })),
+          ]}
+          placeholder="Choose…"
+          size="sm"
           value={String(value ?? "")}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          <option value="">Choose…</option>
-          {field === "cycle" ? (
-            <option value="active">Active cycle</option>
-          ) : null}
-          {choices.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.label}
-            </option>
-          ))}
-        </select>
+          onChange={(key) => {
+            if (key != null) onChange(String(key));
+          }}
+        />
       );
     }
     case "number":
       return (
-        <input
+        <Input
           aria-label={label}
-          className={`${controlClass} w-20`}
+          className={`${compactInput} w-20`}
           min={0}
           type="number"
           value={typeof value === "number" ? value : 0}
@@ -254,21 +274,29 @@ function ValueEditor({
       );
     case "bool":
       return (
-        <select
+        <SelectField
+          hideLabel
           aria-label={label}
-          className={controlClass}
+          className="w-24"
+          fullWidth={false}
+          label={label}
+          options={[
+            { id: "yes", label: "Yes" },
+            { id: "no", label: "No" },
+          ]}
+          placeholder="Choose…"
+          size="sm"
           value={value === false ? "no" : "yes"}
-          onChange={(e) => onChange(e.target.value === "yes")}
-        >
-          <option value="yes">Yes</option>
-          <option value="no">No</option>
-        </select>
+          onChange={(key) => {
+            if (key != null) onChange(String(key) === "yes");
+          }}
+        />
       );
     default:
       return (
-        <input
+        <Input
           aria-label={label}
-          className={`${controlClass} w-40`}
+          className={`${compactInput} w-40`}
           maxLength={200}
           placeholder={field === "label_group" ? "Group name" : "Text"}
           type="text"
@@ -321,24 +349,26 @@ function Node({
         {node.rules.length > 1 || !isRoot ? (
           <div className="flex items-center gap-2 text-[12px] text-muted">
             Match
-            <button
+            <Button
               aria-label={`Match ${node.op === "and" ? "all" : "any"} of these. Click to switch`}
-              className="rounded border border-separator px-2 py-0.5 font-medium text-foreground"
-              type="button"
-              onClick={() => onChange(toggleGroupOp(root, path))}
+              className="h-6 px-2 text-[12px] font-medium"
+              size="sm"
+              variant="outline"
+              onPress={() => onChange(toggleGroupOp(root, path))}
             >
               {node.op === "and" ? "all" : "any"}
-            </button>
+            </Button>
             of the following
             {isRoot ? null : (
-              <button
+              <Button
                 aria-label="Remove group"
-                className="ml-auto text-muted hover:text-danger"
-                type="button"
-                onClick={() => onChange(removeNode(root, path))}
+                className="ml-auto h-6 px-1 text-[12px] text-muted hover:text-danger"
+                size="sm"
+                variant="ghost"
+                onPress={() => onChange(removeNode(root, path))}
               >
                 Remove group
-              </button>
+              </Button>
             )}
           </div>
         ) : null}
@@ -353,21 +383,23 @@ function Node({
           />
         ))}
         <div className="flex gap-3 text-[12px]">
-          <button
-            className="text-accent hover:underline disabled:opacity-40"
-            disabled={countConditions(root) >= MAX_FILTER_CONDITIONS}
-            type="button"
-            onClick={() => onChange(addCondition(root, path))}
+          <Button
+            className="h-6 px-1 text-[12px] text-accent hover:underline disabled:opacity-40"
+            isDisabled={countConditions(root) >= MAX_FILTER_CONDITIONS}
+            size="sm"
+            variant="ghost"
+            onPress={() => onChange(addCondition(root, path))}
           >
             + Add filter
-          </button>
-          <button
-            className="text-muted hover:text-foreground"
-            type="button"
-            onClick={() => onChange(addGroup(root, path))}
+          </Button>
+          <Button
+            className="h-6 px-1 text-[12px] text-muted hover:text-foreground"
+            size="sm"
+            variant="ghost"
+            onPress={() => onChange(addGroup(root, path))}
           >
             + Add group
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -377,42 +409,43 @@ function Node({
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <select
+      <SelectField
+        hideLabel
         aria-label="Field"
-        className={controlClass}
+        className="w-36"
+        fullWidth={false}
+        label="Field"
+        options={BUILDER_FIELDS.map((f) => ({
+          id: f,
+          label: FILTER_SPEC[f].label,
+        }))}
+        placeholder="Field"
+        size="sm"
         value={node.field}
-        onChange={(e) =>
+        onChange={(key) => {
+          if (key == null) return;
           onChange(
-            updateNode(
-              root,
-              path,
-              withField(node, e.target.value as FilterField),
-            ),
-          )
-        }
-      >
-        {BUILDER_FIELDS.map((f) => (
-          <option key={f} value={f}>
-            {FILTER_SPEC[f].label}
-          </option>
-        ))}
-      </select>
-      <select
+            updateNode(root, path, withField(node, String(key) as FilterField)),
+          );
+        }}
+      />
+      <SelectField
+        hideLabel
         aria-label="Condition"
-        className={controlClass}
+        className="w-36"
+        fullWidth={false}
+        label="Condition"
+        options={spec.ops.map((op) => ({ id: op, label: OP_LABELS[op] }))}
+        placeholder="Condition"
+        size="sm"
         value={node.op}
-        onChange={(e) =>
+        onChange={(key) => {
+          if (key == null) return;
           onChange(
-            updateNode(root, path, withOp(node, e.target.value as FilterOp)),
-          )
-        }
-      >
-        {spec.ops.map((op) => (
-          <option key={op} value={op}>
-            {OP_LABELS[op]}
-          </option>
-        ))}
-      </select>
+            updateNode(root, path, withOp(node, String(key) as FilterOp)),
+          );
+        }}
+      />
       <ValueEditor
         condition={node}
         options={options}
@@ -420,14 +453,15 @@ function Node({
           onChange(updateNode(root, path, { ...node, value } as Condition))
         }
       />
-      <button
+      <Button
         aria-label="Remove filter"
-        className="ml-auto text-[12px] text-muted hover:text-danger"
-        type="button"
-        onClick={() => onChange(removeNode(root, path))}
+        className="ml-auto h-6 w-6 min-w-0 text-[12px] text-muted hover:text-danger"
+        size="sm"
+        variant="ghost"
+        onPress={() => onChange(removeNode(root, path))}
       >
         ✕
-      </button>
+      </Button>
     </div>
   );
 }
@@ -507,16 +541,18 @@ export function FilterBuilder({
 
   return (
     <div className="relative">
-      <button
+      <Button
         aria-expanded={open}
-        className={`h-7 rounded-md border px-2.5 text-[12px] ${
-          count ? "border-accent text-accent" : "border-separator text-muted"
-        } hover:text-foreground`}
-        type="button"
-        onClick={() => setOpen((value) => !value)}
+        className={clsx(
+          "h-7 rounded-md px-2.5 text-[12px]",
+          count ? "border-accent text-accent" : "text-muted",
+        )}
+        size="sm"
+        variant="outline"
+        onPress={() => setOpen((value) => !value)}
       >
         Filters{count ? ` · ${count}` : ""}
-      </button>
+      </Button>
       {open ? (
         <div
           aria-label="Filter builder"
@@ -545,42 +581,40 @@ export function FilterBuilder({
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2 border-t border-separator pt-3">
-            <button
-              className="h-7 rounded-md bg-accent px-3 text-[12px] font-medium text-accent-foreground"
-              type="button"
-              onClick={apply}
-            >
+            <Button className="h-7 px-3 text-[12px]" size="sm" onPress={apply}>
               Apply
-            </button>
-            <button
-              className="h-7 rounded-md border border-separator px-3 text-[12px] text-muted hover:text-foreground"
-              type="button"
-              onClick={() => {
+            </Button>
+            <Button
+              className="h-7 px-3 text-[12px]"
+              size="sm"
+              variant="outline"
+              onPress={() => {
                 setDraft(EMPTY_FILTER);
                 go(null);
                 setOpen(false);
               }}
             >
               Clear
-            </button>
+            </Button>
             {canSave ? (
               <span className="ml-auto flex items-center gap-1">
-                <input
+                <Input
                   aria-label="View name"
-                  className={`${controlClass} w-36`}
+                  className={`${compactInput} w-36`}
                   maxLength={80}
                   placeholder="Save as view…"
                   value={viewName}
                   onChange={(e) => setViewName(e.target.value)}
                 />
-                <button
-                  className="h-7 rounded-md border border-separator px-2 text-[12px] hover:bg-default disabled:opacity-40"
-                  disabled={pending || !viewName.trim()}
-                  type="button"
-                  onClick={() => void saveView()}
+                <Button
+                  className="h-7 px-2 text-[12px]"
+                  isDisabled={pending || !viewName.trim()}
+                  size="sm"
+                  variant="outline"
+                  onPress={() => void saveView()}
                 >
                   Save
-                </button>
+                </Button>
               </span>
             ) : null}
           </div>

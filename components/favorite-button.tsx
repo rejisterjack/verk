@@ -2,6 +2,7 @@
 
 import { StarIcon as StarOutline } from "@heroicons/react/24/outline";
 import { StarIcon as StarSolid } from "@heroicons/react/24/solid";
+import { Button } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -27,17 +28,15 @@ export function FavoriteButton({
   const [pending, start] = useTransition();
 
   return (
-    <button
-      aria-label={on ? "Remove from favorites" : "Add to favorites"}
+    <Button
+      isIconOnly
+      aria-label={error ?? (on ? "Remove from favorites" : "Add to favorites")}
       aria-pressed={on}
-      className={
-        className ??
-        "inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-default hover:text-foreground"
-      }
-      disabled={pending}
-      title={error ?? (on ? "Remove from favorites" : "Add to favorites")}
-      type="button"
-      onClick={() => {
+      className={className ?? "size-7 min-w-0 rounded-md text-muted"}
+      isDisabled={pending}
+      size="sm"
+      variant="ghost"
+      onPress={() => {
         const next = !on;
 
         setOn(next); // optimistic
@@ -60,6 +59,6 @@ export function FavoriteButton({
       ) : (
         <StarOutline className="size-4" />
       )}
-    </button>
+    </Button>
   );
 }

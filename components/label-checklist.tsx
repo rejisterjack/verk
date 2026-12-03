@@ -56,7 +56,11 @@ export function LabelChecklist({
             <Label>{group.name || "Labels"}</Label>
             <div className="flex flex-wrap gap-x-4 gap-y-2">
               {group.labels.map((label) => (
-                <Checkbox key={label.id} value={label.id}>
+                <Checkbox
+                  key={label.id}
+                  id={`label-check-${label.id}`}
+                  value={label.id}
+                >
                   <Checkbox.Content>
                     <Checkbox.Control>
                       <Checkbox.Indicator />

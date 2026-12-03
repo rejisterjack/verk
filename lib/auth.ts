@@ -8,16 +8,22 @@ import GitHub from "next-auth/providers/github";
 import Google from "next-auth/providers/google";
 
 import { isPrivateHost } from "@/lib/auth-allowlist";
+import { isStaleSessionError } from "@/lib/auth-errors";
 import { authConfig } from "@/lib/auth.config";
 import { prisma } from "@/lib/db";
 import { rateLimitShared } from "@/lib/rate-limit";
 import { isSamlEnabled, SAML_PROVIDER_ID, verifySamlTicket } from "@/lib/saml";
+import { hasPendingEmailVerification } from "@/lib/services/email-verification";
 import { finishAuthentication } from "@/lib/services/passkeys";
 import {
   isTwoFactorEnabled,
   verifySecondFactor,
 } from "@/lib/services/two-factor";
-import { isEmailDisabled, isUserActive } from "@/lib/user-status";
+import {
+  isEmailDisabled,
+  isUserActive,
+  getPasswordStamp,
+} from "@/lib/user-status";
 import { loginSchema } from "@/lib/validators";
 
 const providers: Provider[] = [
@@ -47,6 +53,7 @@ const providers: Provider[] = [
       );
 
       if (!valid) return null;
+      if (await hasPendingEmailVerification(user.email)) return null;
 
       // Second factor: a correct password alone is never enough once 2FA is on. Guessing is
       // throttled per account so a six-digit code can't be brute-forced.
@@ -196,9 +203,24 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async jwt(params) {
       const token = await authConfig.callbacks.jwt(params);
 
-      if (typeof token?.id === "string" && !(await isUserActive(token.id))) {
-        return null;
+      if (typeof token?.id !== "string") return token;
+      if (!(await isUserActive(token.id))) return null;
+
+      const stamp = await getPasswordStamp(token.id);
+
+      // A new sign-in records the current stamp. An older JWT ends once the password changes.
+      if (params.user) {
+        token.passwordChangedAt = stamp;
+
+        return token;
       }
+
+      const issued =
+        typeof token.passwordChangedAt === "string"
+          ? token.passwordChangedAt
+          : "";
+
+      if (issued !== stamp) return null;
 
       return token;
     },
@@ -206,4 +228,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: PrismaAdapter(prisma),
   providers,
   trustHost: true,
+  logger: {
+    error(error) {
+      if (isStaleSessionError(error)) return;
+      console.error("[auth][error]", error);
+    },
+  },
 });

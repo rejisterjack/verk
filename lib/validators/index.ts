@@ -17,14 +17,22 @@ export const prioritySchema = z.enum([
 ]);
 
 export const registerSchema = z.object({
-  name: z.string().min(1).max(100),
-  email: z.string().email(),
+  name: z.string().trim().min(1).max(100),
+  email: z.string().trim().email(),
   password: z.string().min(8).max(128),
 });
 
 export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
+});
+
+export const passwordResetRequestSchema = z.object({
+  email: z.string().trim().email(),
+});
+
+export const passwordResetSchema = z.object({
+  password: z.string().min(8).max(128),
 });
 
 export const createTeamSchema = z.object({
@@ -110,7 +118,7 @@ export const estimateSchema = z.enum([
 ]);
 
 export const createIssueSchema = z.object({
-  title: z.string().min(1).max(200),
+  title: z.string().trim().min(1).max(200),
   description: z.string().max(20000).optional().default(""),
   status: issueStatusSchema.optional(),
   priority: prioritySchema.optional(),
@@ -130,7 +138,7 @@ export const createIssueSchema = z.object({
 });
 
 export const updateIssueSchema = z.object({
-  title: z.string().min(1).max(200).optional(),
+  title: z.string().trim().min(1).max(200).optional(),
   description: z.string().max(20000).optional(),
   status: issueStatusSchema.optional(),
   priority: prioritySchema.optional(),

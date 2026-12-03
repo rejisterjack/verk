@@ -15,6 +15,7 @@ type SelectFieldProps = {
   value?: Key | null;
   onChange?: (key: Key | null) => void;
   isRequired?: boolean;
+  isDisabled?: boolean;
   clearable?: boolean;
   fullWidth?: boolean;
   hideLabel?: boolean;
@@ -34,6 +35,7 @@ export function SelectField({
   value,
   onChange,
   isRequired,
+  isDisabled,
   clearable,
   fullWidth = true,
   hideLabel = false,
@@ -48,16 +50,22 @@ export function SelectField({
   return (
     <Select
       {...(controlled
-        ? { value: value ?? null, onChange }
-        : { defaultValue: defaultValue ?? undefined, onChange })}
-      aria-label={hideLabel ? undefined : ariaLabel}
+        ? { value: value ?? null }
+        : { defaultValue: defaultValue ?? undefined })}
+      aria-label={hideLabel ? (ariaLabel ?? label) : ariaLabel}
       className={className}
       fullWidth={fullWidth}
+      isDisabled={isDisabled}
       isRequired={isRequired}
+      // Forwarded so React Aria's hidden native <select> carries the name and
+      // submits the selected key with the form — and so the form field has a
+      // name attribute (DevTools: "A form field element should have an id or
+      // name attribute").
       name={name}
       placeholder={
         hideLabel ? (placeholder ?? label) : (placeholder ?? "Select…")
       }
+      onChange={(key) => onChange?.(key)}
     >
       {hideLabel ? null : <Label>{label}</Label>}
       <Select.Trigger

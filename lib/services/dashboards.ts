@@ -1,7 +1,8 @@
+import type { Role } from "@/lib/generated/prisma/client";
+
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
-import type { Role } from "@/lib/generated/prisma/client";
 
 const KINDS = ["insight", "burndown", "velocity", "markdown"] as const;
 
@@ -60,4 +61,36 @@ export async function addWidget(
       position: count,
     },
   });
+}
+
+export async function deleteDashboard(
+  teamId: string,
+  dashboardId: string,
+  role: Role,
+) {
+  assertRole(role, "MEMBER");
+  const dashboard = await prisma.dashboard.findFirst({
+    where: { id: dashboardId, teamId },
+    select: { id: true },
+  });
+
+  if (!dashboard) throw new AuthError("Dashboard not found", "NOT_FOUND", 404);
+
+  await prisma.dashboard.delete({ where: { id: dashboardId } });
+}
+
+export async function deleteWidget(
+  teamId: string,
+  widgetId: string,
+  role: Role,
+) {
+  assertRole(role, "MEMBER");
+  const widget = await prisma.dashboardWidget.findFirst({
+    where: { id: widgetId, dashboard: { teamId } },
+    select: { id: true },
+  });
+
+  if (!widget) throw new AuthError("Widget not found", "NOT_FOUND", 404);
+
+  await prisma.dashboardWidget.delete({ where: { id: widgetId } });
 }

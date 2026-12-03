@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@heroui/react";
 import { useEffect } from "react";
 import NextLink from "next/link";
 
@@ -41,13 +42,9 @@ export default function ErrorBoundary({
           ) : null}
         </p>
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-          <button
-            className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground transition-opacity hover:opacity-90"
-            type="button"
-            onClick={() => reset()}
-          >
+          <Button type="button" onPress={() => reset()}>
             Try again
-          </button>
+          </Button>
           <NextLink
             className="rounded-lg border border-separator bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-default"
             href="/t"

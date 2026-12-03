@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Input, Label, TextField } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -8,10 +9,8 @@ import {
   shiftProjectAction,
 } from "@/lib/actions/roadmap";
 
-const buttonClass =
-  "rounded border border-separator px-1.5 py-0.5 text-[11px] text-muted hover:bg-default hover:text-foreground disabled:opacity-50";
-const dateClass =
-  "h-6 rounded border border-separator bg-surface px-1 text-[11px] text-foreground";
+const smallButton = "h-7 px-2 text-[11px]";
+const dateClass = "!h-7 !min-h-7 !px-2 !py-0 !text-[11px] leading-none";
 
 /** Move a project on the roadmap: nudge both dates by a week, or edit them. Hidden for guests. */
 export function RoadmapReschedule({
@@ -47,37 +46,33 @@ export function RoadmapReschedule({
   }
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
+    <span className="inline-flex flex-wrap items-center gap-1.5">
       {editing ? (
         <>
-          <input
-            aria-label="Start date"
-            className={dateClass}
-            type="date"
-            value={from}
-            onChange={(event) => setFrom(event.target.value)}
-          />
-          <input
-            aria-label="Target date"
-            className={dateClass}
-            type="date"
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
-          />
-          <button
-            className={buttonClass}
-            disabled={pending}
-            type="button"
-            onClick={() =>
+          <TextField className="w-32" value={from} onChange={setFrom}>
+            <Label className="sr-only">Start date</Label>
+            <Input className={dateClass} type="date" />
+          </TextField>
+          <TextField className="w-32" value={to} onChange={setTo}>
+            <Label className="sr-only">Target date</Label>
+            <Input className={dateClass} type="date" />
+          </TextField>
+          <Button
+            className={smallButton}
+            isDisabled={pending}
+            size="sm"
+            variant="primary"
+            onPress={() =>
               run(() => setProjectDatesAction(teamSlug, projectId, from, to))
             }
           >
             Save
-          </button>
-          <button
-            className={buttonClass}
-            type="button"
-            onClick={() => {
+          </Button>
+          <Button
+            className={smallButton}
+            size="sm"
+            variant="ghost"
+            onPress={() => {
               setEditing(false);
               setFrom(start);
               setTo(target);
@@ -85,40 +80,43 @@ export function RoadmapReschedule({
             }}
           >
             Cancel
-          </button>
+          </Button>
         </>
       ) : (
-        <>
-          <button
+        <span className="inline-flex items-center gap-1">
+          <Button
             aria-label="Move a week earlier"
-            className={buttonClass}
-            disabled={pending}
-            type="button"
-            onClick={() =>
+            className={smallButton}
+            isDisabled={pending}
+            size="sm"
+            variant="secondary"
+            onPress={() =>
               run(() => shiftProjectAction(teamSlug, projectId, -7))
             }
           >
             −1w
-          </button>
-          <button
+          </Button>
+          <Button
             aria-label="Move a week later"
-            className={buttonClass}
-            disabled={pending}
-            type="button"
-            onClick={() =>
+            className={smallButton}
+            isDisabled={pending}
+            size="sm"
+            variant="secondary"
+            onPress={() =>
               run(() => shiftProjectAction(teamSlug, projectId, 7))
             }
           >
             +1w
-          </button>
-          <button
-            className={buttonClass}
-            type="button"
-            onClick={() => setEditing(true)}
+          </Button>
+          <Button
+            className={smallButton}
+            size="sm"
+            variant="outline"
+            onPress={() => setEditing(true)}
           >
             Edit dates
-          </button>
-        </>
+          </Button>
+        </span>
       )}
       {error ? (
         <span className="text-[11px] text-danger" role="alert">

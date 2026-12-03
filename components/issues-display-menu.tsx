@@ -3,15 +3,13 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { useT } from "@/components/locale-provider";
+import { SelectField } from "@/components/ui/select-field";
 import {
   GROUP_OPTIONS,
   type GroupBy,
   SORT_OPTIONS,
   type SortBy,
 } from "@/lib/list-display";
-
-const selectClass =
-  "h-7 rounded-md border border-separator bg-surface px-1.5 text-[12px] text-foreground";
 
 /** Group and sort controls for the list. The choice lives in the URL, so it can be shared and saved in a view. */
 export function IssuesDisplayMenu({
@@ -39,36 +37,44 @@ export function IssuesDisplayMenu({
 
   return (
     <div className="inline-flex items-center gap-1.5 text-[12px] text-muted">
-      <label className="inline-flex items-center gap-1">
-        {t("display.group")}
-        <select
-          aria-label={t("display.group")}
-          className={selectClass}
-          value={groupBy}
-          onChange={(event) => set("listGroup", event.target.value)}
-        >
-          {GROUP_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {t(`group.${option}`)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="inline-flex items-center gap-1">
-        {t("display.sort")}
-        <select
-          aria-label={t("display.sort")}
-          className={selectClass}
-          value={sortBy}
-          onChange={(event) => set("listSort", event.target.value)}
-        >
-          {SORT_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {t(`sort.${option}`)}
-            </option>
-          ))}
-        </select>
-      </label>
+      <span>{t("display.group")}</span>
+      <SelectField
+        hideLabel
+        aria-label={t("display.group")}
+        className="w-32"
+        fullWidth={false}
+        label={t("display.group")}
+        name="listGroup"
+        options={GROUP_OPTIONS.map((option) => ({
+          id: option,
+          label: t(`group.${option}`),
+        }))}
+        placeholder={t("display.group")}
+        size="sm"
+        value={groupBy}
+        onChange={(key) => {
+          if (key != null) set("listGroup", String(key));
+        }}
+      />
+      <span>{t("display.sort")}</span>
+      <SelectField
+        hideLabel
+        aria-label={t("display.sort")}
+        className="w-32"
+        fullWidth={false}
+        label={t("display.sort")}
+        name="listSort"
+        options={SORT_OPTIONS.map((option) => ({
+          id: option,
+          label: t(`sort.${option}`),
+        }))}
+        placeholder={t("display.sort")}
+        size="sm"
+        value={sortBy}
+        onChange={(key) => {
+          if (key != null) set("listSort", String(key));
+        }}
+      />
     </div>
   );
 }

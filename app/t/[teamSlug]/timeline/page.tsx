@@ -16,6 +16,9 @@ import {
   type TimelineZoom,
 } from "@/lib/timeline";
 
+const segmentClass =
+  "inline-flex h-7 items-center px-2.5 text-[12px] font-medium transition-colors";
+
 export default async function TimelinePage({
   params,
   searchParams,
@@ -58,44 +61,55 @@ export default async function TimelinePage({
 
     return `${base}?${search.toString()}`;
   };
-  const linkClass =
-    "rounded px-2 py-1 text-[12px] text-muted hover:bg-default hover:text-foreground";
+
+  const totalScheduled = sections.reduce((sum, s) => sum + s.rows.length, 0);
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div className="flex flex-col">
       <ViewToolbar
         actions={
-          <>
-            <NextLink
-              className={linkClass}
-              href={href({ from: shiftRange(range, -1).from })}
-            >
-              ← Earlier
-            </NextLink>
-            <NextLink className={linkClass} href={href({})}>
-              Today
-            </NextLink>
-            <NextLink
-              className={linkClass}
-              href={href({ from: shiftRange(range, 1).from })}
-            >
-              Later →
-            </NextLink>
-            <span className="mx-1 h-4 w-px bg-separator" />
-            {ZOOMS.map((option) => (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center divide-x divide-separator overflow-hidden rounded-md border border-separator bg-surface">
               <NextLink
-                key={option.id}
-                className={`${linkClass} ${
-                  option.id === zoom
-                    ? "bg-accent/15 font-medium !text-accent"
-                    : ""
-                }`}
-                href={href({ zoom: option.id, from: fromParam })}
+                className={`${segmentClass} text-foreground hover:bg-default`}
+                href={href({ from: shiftRange(range, -1).from })}
               >
-                {option.label}
+                ← Earlier
               </NextLink>
-            ))}
-          </>
+              <NextLink
+                className={`${segmentClass} text-foreground hover:bg-default`}
+                href={href({})}
+              >
+                Today
+              </NextLink>
+              <NextLink
+                className={`${segmentClass} text-foreground hover:bg-default`}
+                href={href({ from: shiftRange(range, 1).from })}
+              >
+                Later →
+              </NextLink>
+            </div>
+
+            <div className="inline-flex items-center divide-x divide-separator overflow-hidden rounded-md border border-separator bg-surface">
+              {ZOOMS.map((option) => {
+                const active = option.id === zoom;
+
+                return (
+                  <NextLink
+                    key={option.id}
+                    className={`${segmentClass} ${
+                      active
+                        ? "bg-accent/15 text-accent"
+                        : "text-muted hover:bg-default hover:text-foreground"
+                    }`}
+                    href={href({ zoom: option.id, from: fromParam })}
+                  >
+                    {option.label}
+                  </NextLink>
+                );
+              })}
+            </div>
+          </div>
         }
         description={`${isoDay(range.from)} → ${isoDay(range.to)}${
           undated
@@ -103,8 +117,24 @@ export default async function TimelinePage({
             : ""
         }`}
         title="Timeline"
+        titleAdornment={
+          totalScheduled > 0 ? (
+            <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+              {totalScheduled} scheduled
+            </span>
+          ) : null
+        }
       />
-      <TimelineChart range={range} sections={sections} zoom={zoom} />
+
+      <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 md:px-6">
+        <TimelineChart
+          range={range}
+          sections={sections}
+          teamSlug={teamSlug}
+          undated={undated}
+          zoom={zoom}
+        />
+      </div>
     </div>
   );
 }

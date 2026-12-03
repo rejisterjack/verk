@@ -68,7 +68,9 @@ export async function POST(request: Request) {
       provider: "github",
       repo,
       url: pull,
-      text: payload.deployment?.description ?? payload.deployment_status?.description,
+      text:
+        payload.deployment?.description ??
+        payload.deployment_status?.description,
       ...(githubEvent === "check_run"
         ? {
             checkName: payload.check_run?.name ?? "",

@@ -22,6 +22,8 @@ export type LocalIssue = {
   updatedAt: string;
   createdAt: string;
   syncStatus: SyncStatus;
+  /** Board column the user last dragged this issue to (fresh through sync acks). */
+  columnKey?: string;
   assignee?: {
     id: string;
     name: string | null;
@@ -54,6 +56,12 @@ export type OutboxOp = {
   status: OutboxStatus;
   attempts: number;
   lastError?: string;
+  /** Earliest time a retrying op may be flushed again (epoch ms). Absent = due now. */
+  nextAttemptAt?: number;
+  /** Board column the user dragged to — local only, never sent to the server. */
+  columnKey?: string;
+  /** Set once a conflicting op has been rebased onto the server revision (one retry). */
+  rebased?: boolean;
   clientMutationId: string;
 };
 

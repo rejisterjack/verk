@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 
 import { OAuthSettings } from "@/components/oauth-settings";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { listOAuthApps } from "@/lib/services/oauth";
 
@@ -26,8 +26,8 @@ export default async function OAuthSettingsPage({
   const origin = process.env.AUTH_URL ?? `${proto}://${host}`;
 
   return (
-    <div className="max-w-3xl px-4 py-3">
-      <ViewToolbar
+    <SettingsPage width="md">
+      <SettingsHeader
         description="Let other apps sign in with Verk. They use the authorization-code flow with PKCE, and every token can be revoked here. Admins only."
         title="OAuth apps"
       />
@@ -42,6 +42,6 @@ export default async function OAuthSettingsPage({
         origin={origin}
         teamSlug={teamSlug}
       />
-    </div>
+    </SettingsPage>
   );
 }

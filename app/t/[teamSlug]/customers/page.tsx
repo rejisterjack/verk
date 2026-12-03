@@ -6,11 +6,12 @@ import {
   CustomerValueForm,
   LinkCustomerRequestForm,
 } from "@/components/customers-forms";
+import { EmptyState } from "@/components/empty-state";
 import { ViewToolbar } from "@/components/page-header";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { prisma } from "@/lib/db";
 import { formatArr } from "@/lib/demand";
 import { requireTeamBySlug } from "@/lib/rbac";
-import { prisma } from "@/lib/db";
 import {
   addCustomerRequest,
   createCustomer,
@@ -19,6 +20,7 @@ import {
   listCustomers,
   updateCustomerValue,
 } from "@/lib/services/surface";
+import { issueKey } from "@/lib/utils";
 
 export default async function CustomersPage({
   params,
@@ -38,11 +40,17 @@ export default async function CustomersPage({
     listCustomers(teamId),
     prisma.issue.findMany({
       where: { teamId, archivedAt: null },
-      select: { number: true, title: true },
+      select: { id: true, number: true, title: true },
       orderBy: { number: "desc" },
       take: 200,
     }),
   ]);
+  const issueById = new Map(issues.map((issue) => [issue.id, issue]));
+  const totalArr = customers.reduce((sum, c) => sum + (c.arr || 0), 0);
+  const totalRequests = customers.reduce(
+    (sum, c) => sum + c._count.requests,
+    0,
+  );
 
   async function create(formData: FormData) {
     "use server";
@@ -56,116 +64,267 @@ export default async function CustomersPage({
   }
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div className="flex flex-col">
       <ViewToolbar
         actions={
           <NextLink
-            className="rounded px-2 py-1 text-[12px] text-accent hover:bg-default"
+            className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
             href={`/t/${teamSlug}/customers/demand`}
           >
-            See demand by issue →
+            Demand by issue →
           </NextLink>
         }
+        description="Track customer accounts, ARR, and feature requests linked to issues."
         title="Customers"
+        titleAdornment={
+          customers.length > 0 ? (
+            <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+              {customers.length}
+            </span>
+          ) : null
+        }
       />
-      <section className="border-b border-separator px-4 py-3 text-[12px] text-muted">
-        <p className="font-medium text-foreground">Intake endpoint</p>
-        <p className="mt-1 font-mono">POST /api/teams/{teamId}/intake</p>
-        <p>Authorization: Bearer $INTAKE_TOKEN</p>
-        <pre className="mt-2 whitespace-pre-wrap">{`{
-  "title": "Request title",
-  "customer": "Customer name",
-  "detail": "What they asked for"
-}`}</pre>
-      </section>
-      <div className="border-b border-separator px-4 py-3">
-        <CreateCustomerForm action={create} />
-      </div>
-      <ul className="divide-y divide-separator text-[13px]">
-        {customers.map((customer) => (
-          <li key={customer.id} className="space-y-2 px-4 py-3">
-            <p className="font-medium">
-              {customer.name}{" "}
-              <span className="font-normal text-muted">
-                · {customer._count.requests} requests
-                {customer.tier ? ` · ${customer.tier}` : ""}
-                {customer.arr ? ` · ${formatArr(customer.arr)} / yr` : ""}
-              </span>
+
+      <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 md:px-6">
+        {/* KPI summary */}
+        <section className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-separator bg-overlay px-4 py-3 shadow-sm">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+              Customers
             </p>
-            <CustomerValueForm
-              action={async (formData) => {
-                "use server";
-                await updateCustomerValue(
-                  teamId,
-                  customer.id,
-                  {
-                    tier: String(formData.get("tier") ?? ""),
-                    arr: String(formData.get("arr") ?? "").trim() || 0,
-                  },
-                  teamCtx.membership.role,
-                );
-                redirect(`/t/${teamSlug}/customers`);
-              }}
-              arr={customer.arr}
-              tier={customer.tier}
-            />
-            <ul className="text-xs text-muted">
-              {customer.requests.map((request) => (
-                <li key={request.id} className="flex items-center gap-2">
-                  <span>{request.body}</span>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
+              {customers.length}
+            </p>
+          </div>
+          <div className="rounded-xl border border-separator bg-overlay px-4 py-3 shadow-sm">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+              Total ARR
+            </p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
+              {totalArr > 0 ? formatArr(totalArr) : "—"}
+            </p>
+          </div>
+          <div className="rounded-xl border border-separator bg-overlay px-4 py-3 shadow-sm">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+              Logged requests
+            </p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
+              {totalRequests}
+            </p>
+          </div>
+        </section>
+
+        {/* Add customer */}
+        <section className="rounded-xl border border-separator bg-overlay p-4 shadow-sm">
+          <div className="mb-3">
+            <h2 className="text-[13px] font-semibold text-foreground">
+              Add customer
+            </h2>
+            <p className="text-[11px] text-muted">
+              Record an organization to attach feature requests and weight issue
+              demand by ARR.
+            </p>
+          </div>
+          <CreateCustomerForm action={create} />
+        </section>
+
+        {/* Customers list */}
+        {customers.length === 0 ? (
+          <EmptyState
+            description="Add a customer above to track tier, ARR, and link incoming requests to issues."
+            title="No customers yet"
+          />
+        ) : (
+          <ul className="space-y-4">
+            {customers.map((customer) => (
+              <li
+                key={customer.id}
+                className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-separator pb-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-[15px] font-semibold text-foreground">
+                        {customer.name}
+                      </h2>
+                      {customer.domain ? (
+                        <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] text-muted">
+                          {customer.domain}
+                        </span>
+                      ) : null}
+                      {customer.tier ? (
+                        <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
+                          {customer.tier}
+                        </span>
+                      ) : null}
+                      {customer.arr ? (
+                        <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+                          {formatArr(customer.arr)} / yr
+                        </span>
+                      ) : null}
+                      <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] tabular-nums text-muted">
+                        {customer._count.requests}{" "}
+                        {customer._count.requests === 1
+                          ? "request"
+                          : "requests"}
+                      </span>
+                    </div>
+                  </div>
+
                   <form
                     action={async () => {
                       "use server";
-                      await deleteCustomerRequest(teamId, request.id);
+                      await deleteCustomer(teamId, customer.id);
                       redirect(`/t/${teamSlug}/customers`);
                     }}
                   >
                     <Button
-                      className="h-7 px-2 text-[12px]"
+                      className="h-7 px-2.5 text-[12px] text-danger hover:bg-danger/10"
                       size="sm"
                       type="submit"
-                      variant="danger"
+                      variant="ghost"
                     >
-                      Remove
+                      Delete customer
                     </Button>
                   </form>
-                </li>
-              ))}
-            </ul>
-            <LinkCustomerRequestForm
-              action={async (formData) => {
-                "use server";
-                const issueNumber = Number(formData.get("issueNumber"));
+                </div>
 
-                await addCustomerRequest(teamId, customer.id, {
-                  body: String(formData.get("body") ?? ""),
-                  ...(Number.isFinite(issueNumber) && issueNumber > 0
-                    ? { issueNumber }
-                    : {}),
-                });
-                redirect(`/t/${teamSlug}/customers`);
-              }}
-              issues={issues}
-            />
-            <form
-              action={async () => {
-                "use server";
-                await deleteCustomer(teamId, customer.id);
-                redirect(`/t/${teamSlug}/customers`);
-              }}
-            >
-              <Button
-                className="h-7 px-2 text-[12px]"
-                size="sm"
-                type="submit"
-                variant="danger"
-              >
-                Delete customer
-              </Button>
-            </form>
-          </li>
-        ))}
-      </ul>
+                <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+                  {/* Feature requests */}
+                  <div className="space-y-3 rounded-lg border border-separator bg-surface/50 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        Requests
+                      </h3>
+                      <span className="text-[11px] tabular-nums text-muted">
+                        {customer.requests.length}
+                      </span>
+                    </div>
+
+                    {customer.requests.length === 0 ? (
+                      <p className="text-[12px] text-muted">
+                        No requests logged yet.
+                      </p>
+                    ) : (
+                      <ul className="divide-y divide-separator rounded-md border border-separator bg-background text-[12px]">
+                        {customer.requests.map((request) => {
+                          const linked = request.issueId
+                            ? issueById.get(request.issueId)
+                            : undefined;
+
+                          return (
+                            <li
+                              key={request.id}
+                              className="flex items-center justify-between gap-2 px-3 py-2"
+                            >
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
+                                {linked ? (
+                                  <NextLink
+                                    className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent hover:underline"
+                                    href={`/t/${teamSlug}/issues/${linked.number}`}
+                                  >
+                                    {issueKey(teamSlug, linked.number)}
+                                  </NextLink>
+                                ) : null}
+                                <span className="truncate text-foreground">
+                                  {request.body}
+                                </span>
+                              </div>
+                              <form
+                                action={async () => {
+                                  "use server";
+                                  await deleteCustomerRequest(
+                                    teamId,
+                                    request.id,
+                                  );
+                                  redirect(`/t/${teamSlug}/customers`);
+                                }}
+                              >
+                                <Button
+                                  className="h-6 px-2 text-[11px] text-danger hover:bg-danger/10"
+                                  size="sm"
+                                  type="submit"
+                                  variant="ghost"
+                                >
+                                  Remove
+                                </Button>
+                              </form>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+
+                    <div className="border-t border-separator/70 pt-2.5">
+                      <LinkCustomerRequestForm
+                        action={async (formData) => {
+                          "use server";
+                          const issueNumber = Number(
+                            formData.get("issueNumber"),
+                          );
+
+                          await addCustomerRequest(teamId, customer.id, {
+                            body: String(formData.get("body") ?? ""),
+                            ...(Number.isFinite(issueNumber) && issueNumber > 0
+                              ? { issueNumber }
+                              : {}),
+                          });
+                          redirect(`/t/${teamSlug}/customers`);
+                        }}
+                        issues={issues}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Account tier & ARR */}
+                  <div className="space-y-3 rounded-lg border border-separator bg-surface/50 p-3.5">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                      Account value
+                    </h3>
+                    <CustomerValueForm
+                      action={async (formData) => {
+                        "use server";
+                        await updateCustomerValue(
+                          teamId,
+                          customer.id,
+                          {
+                            tier: String(formData.get("tier") ?? ""),
+                            arr: String(formData.get("arr") ?? "").trim() || 0,
+                          },
+                          teamCtx.membership.role,
+                        );
+                        redirect(`/t/${teamSlug}/customers`);
+                      }}
+                      arr={customer.arr}
+                      tier={customer.tier}
+                    />
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {/* Collapsible API intake reference */}
+        <details className="rounded-xl border border-separator bg-surface/50 p-4 text-[12px] text-muted">
+          <summary className="cursor-pointer select-none font-medium text-foreground">
+            Intake API endpoint &amp; payload example
+          </summary>
+          <div className="mt-3 space-y-2 border-t border-separator pt-3">
+            <p className="font-mono text-foreground">
+              POST /api/teams/{teamId}/intake
+            </p>
+            <p className="font-mono">Authorization: Bearer $INTAKE_TOKEN</p>
+            <pre className="overflow-x-auto rounded-lg border border-separator bg-background p-3 font-mono text-[11px] text-foreground">
+              {`{
+  "title": "Request title",
+  "customer": "Customer name",
+  "detail": "What they asked for"
+}`}
+            </pre>
+          </div>
+        </details>
+      </div>
     </div>
   );
 }

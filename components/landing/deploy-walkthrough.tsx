@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Link } from "@heroui/react";
 import { useState } from "react";
 import {
   ArrowRightIcon,
@@ -36,10 +37,11 @@ export function DeployWalkthrough() {
           <span className="truncate text-muted mr-2">
             DATABASE_URL=&quot;postgresql://...&quot;
           </span>
-          <button
-            className="flex items-center gap-1 text-accent hover:underline shrink-0 cursor-pointer"
-            type="button"
-            onClick={handleCopy}
+          <Button
+            className="h-auto shrink-0 items-center gap-1 text-accent hover:underline"
+            size="sm"
+            variant="ghost"
+            onPress={handleCopy}
           >
             {copied ? (
               <>
@@ -52,7 +54,7 @@ export function DeployWalkthrough() {
                 <span>Copy</span>
               </>
             )}
-          </button>
+          </Button>
         </div>
       ),
     },
@@ -65,7 +67,7 @@ export function DeployWalkthrough() {
         "Click the Vercel Deploy button. Paste your Neon URL and an AUTH_SECRET. Vercel provisions the full Next.js App Router project and sets up edge caching.",
       callout: (
         <div className="mt-4">
-          <a
+          <Link
             className="inline-flex items-center gap-2 rounded-lg border border-separator bg-background px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-surface"
             href={siteConfig.links.deploy}
             rel="noopener noreferrer"
@@ -76,7 +78,7 @@ export function DeployWalkthrough() {
             </svg>
             <span>Deploy to Vercel Template</span>
             <ArrowRightIcon className="h-3 w-3" />
-          </a>
+          </Link>
         </div>
       ),
     },

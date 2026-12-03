@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@heroui/react";
 import { useState } from "react";
 import {
   SparklesIcon,
@@ -149,10 +150,11 @@ export function HeroShowcase() {
                 Verk Workspace
               </span>
               <span className="text-muted/60">/</span>
-              <button
-                className="flex items-center gap-1 rounded px-2 py-0.5 text-xs text-foreground bg-background/70 border border-separator/50 hover:border-foreground/30 transition-colors cursor-pointer"
-                type="button"
-                onClick={() =>
+              <Button
+                className="h-auto items-center gap-1 rounded border border-separator/50 bg-background/70 px-2 py-0.5 text-xs text-foreground hover:border-foreground/30"
+                size="sm"
+                variant="ghost"
+                onPress={() =>
                   setActiveCycle((prev) =>
                     prev.includes("04")
                       ? "Active: Cycle 05 (Next Sprint)"
@@ -162,7 +164,7 @@ export function HeroShowcase() {
               >
                 <span>{activeCycle}</span>
                 <ChevronDownIcon className="h-3 w-3 text-muted" />
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -177,15 +179,15 @@ export function HeroShowcase() {
               <span>MCP Native</span>
             </span>
 
-            <button
-              className="flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-semibold text-accent-foreground transition-opacity hover:opacity-90 cursor-pointer shadow-xs"
-              type="button"
-              onClick={handleSimulateAgentAdd}
+            <Button
+              className="h-auto items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold shadow-xs"
+              size="sm"
+              onPress={handleSimulateAgentAdd}
             >
               <PlusIcon className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Add Agent Issue</span>
               <span className="sm:hidden">Add</span>
-            </button>
+            </Button>
           </div>
         </div>
 

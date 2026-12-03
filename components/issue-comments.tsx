@@ -100,17 +100,18 @@ export function IssueComments({
             </p>
             <p className="whitespace-pre-wrap">{reply.body}</p>
             {!reply.id.startsWith("tmp-") && depth < MAX_COMMENT_DEPTH ? (
-              <button
-                className="mt-1 text-xs text-muted hover:text-foreground"
-                type="button"
-                onClick={() =>
+              <Button
+                className="mt-1 h-5 px-1 text-xs text-muted hover:text-foreground"
+                size="sm"
+                variant="ghost"
+                onPress={() =>
                   setReplyTo((current) =>
                     current === reply.id ? null : reply.id,
                   )
                 }
               >
                 Reply
-              </button>
+              </Button>
             ) : null}
             {replyTo === reply.id && depth < MAX_COMMENT_DEPTH ? (
               <div className="mt-2 flex flex-col gap-2">
@@ -174,21 +175,23 @@ export function IssueComments({
                 />
                 {!c.id.startsWith("tmp-") ? (
                   <div className="mt-2 flex gap-3">
-                    <button
-                      className="text-xs text-muted hover:text-foreground"
-                      type="button"
-                      onClick={() =>
+                    <Button
+                      className="h-5 px-1 text-xs text-muted hover:text-foreground"
+                      size="sm"
+                      variant="ghost"
+                      onPress={() =>
                         setReplyTo((current) =>
                           current === c.id ? null : c.id,
                         )
                       }
                     >
                       Reply
-                    </button>
-                    <button
-                      className="text-xs text-danger"
-                      type="button"
-                      onClick={() => {
+                    </Button>
+                    <Button
+                      className="h-5 px-1 text-xs text-danger"
+                      size="sm"
+                      variant="ghost"
+                      onPress={() => {
                         void fetch(
                           `/api/teams/${teamId}/issues/${issueId}/comments`,
                           {
@@ -201,7 +204,7 @@ export function IssueComments({
                       }}
                     >
                       Delete
-                    </button>
+                    </Button>
                   </div>
                 ) : null}
                 {renderReplies(c.id, 2)}

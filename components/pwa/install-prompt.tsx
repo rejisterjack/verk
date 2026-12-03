@@ -1,5 +1,7 @@
 "use client";
 
+import { ArrowDownTrayIcon } from "@heroicons/react/24/outline";
+import { Button } from "@heroui/react";
 import { useEffect, useState } from "react";
 
 type BeforeInstallPromptEvent = Event & {
@@ -23,15 +25,17 @@ export function InstallPrompt() {
   if (!event) return null;
 
   return (
-    <button
-      className="mx-3 mb-3 rounded-lg border border-separator px-2 py-1.5 text-left text-xs text-muted hover:text-foreground"
-      type="button"
-      onClick={() => {
+    <Button
+      className="h-7 w-full justify-start gap-2 rounded-md px-2 text-left text-[12px] font-medium text-muted hover:text-foreground"
+      size="sm"
+      variant="secondary"
+      onPress={() => {
         void event.prompt();
         setEvent(null);
       }}
     >
-      Install Verk
-    </button>
+      <ArrowDownTrayIcon className="size-3.5 shrink-0" />
+      <span>Install Verk</span>
+    </Button>
   );
 }

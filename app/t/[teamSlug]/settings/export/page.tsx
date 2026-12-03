@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { requireTeamBySlug } from "@/lib/rbac";
 
 const linkClass =
@@ -22,8 +22,8 @@ export default async function ExportSettingsPage({
   const api = `/api/teams/${teamCtx.team.id}/export`;
 
   return (
-    <div className="max-w-2xl px-4 py-3">
-      <ViewToolbar
+    <SettingsPage width="sm">
+      <SettingsHeader
         description="Download every issue in this team. CSV opens in Excel or Sheets; JSON keeps the same fields for scripts."
         title="Export"
       />
@@ -56,6 +56,6 @@ export default async function ExportSettingsPage({
           </p>
         </section>
       </div>
-    </div>
+    </SettingsPage>
   );
 }

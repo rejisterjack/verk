@@ -1,16 +1,14 @@
 import "dotenv/config";
-import { PrismaNeon } from "@prisma/adapter-neon";
 import bcrypt from "bcryptjs";
 
+import { createPrismaAdapter } from "../lib/prisma-adapter";
 import {
   IssueStatus,
   Priority,
   PrismaClient,
 } from "../lib/generated/prisma/client";
 
-const adapter = new PrismaNeon({
-  connectionString: process.env.DATABASE_URL!,
-});
+const adapter = createPrismaAdapter(process.env.DATABASE_URL!);
 const prisma = new PrismaClient({ adapter });
 
 export async function seedDemo() {
@@ -90,19 +88,39 @@ export async function seedDemo() {
   await prisma.cycle.deleteMany({ where: { teamId: team.id } });
 
   const workflowDefaults = [
-    { key: "backlog", name: "Backlog", type: "backlog" as const, position: 0 },
-    { key: "todo", name: "Todo", type: "unstarted" as const, position: 1 },
+    {
+      key: "backlog",
+      name: "Backlog",
+      type: "backlog" as const,
+      color: "#94a3b8",
+      position: 0,
+    },
+    {
+      key: "todo",
+      name: "Todo",
+      type: "unstarted" as const,
+      color: "#64748b",
+      position: 1,
+    },
     {
       key: "in_progress",
       name: "In Progress",
       type: "started" as const,
+      color: "#f59e0b",
       position: 2,
     },
-    { key: "done", name: "Done", type: "completed" as const, position: 3 },
+    {
+      key: "done",
+      name: "Done",
+      type: "completed" as const,
+      color: "#22c55e",
+      position: 3,
+    },
     {
       key: "canceled",
       name: "Canceled",
       type: "canceled" as const,
+      color: "#ef4444",
       position: 4,
     },
   ];
@@ -110,6 +128,10 @@ export async function seedDemo() {
   await prisma.workflowStatus.createMany({
     data: workflowDefaults.map((d) => ({ ...d, teamId: team.id })),
   });
+  const workflowRows = await prisma.workflowStatus.findMany({
+    where: { teamId: team.id },
+  });
+  const workflowByType = new Map(workflowRows.map((row) => [row.type, row.id]));
 
   const bug = await prisma.label.create({
     data: { teamId: team.id, name: "bug", color: "#ef4444" },
@@ -290,6 +312,18 @@ export async function seedDemo() {
         title: item.title,
         description: `${item.title}\n\nSeeded demo issue for Verk.`,
         status: item.status,
+        workflowStatusId:
+          workflowByType.get(
+            item.status === "BACKLOG"
+              ? "backlog"
+              : item.status === "TODO"
+                ? "unstarted"
+                : item.status === "IN_PROGRESS"
+                  ? "started"
+                  : item.status === "DONE"
+                    ? "completed"
+                    : "canceled",
+          ) ?? null,
         priority: item.priority,
         order: i + 1,
         cycleId: item.cycle ? cycle.id : null,

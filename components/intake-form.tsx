@@ -1,8 +1,11 @@
 "use client";
 
+import { Input, Label, TextArea, TextField } from "@heroui/react";
 import { useMemo, useState } from "react";
 
 import { SubmitButton as Button } from "@/components/submit-button";
+import { SelectField } from "@/components/ui/select-field";
+import { ESTIMATE_LABELS, PRIORITY_LABELS } from "@/lib/labels";
 
 type Template = {
   id: string;
@@ -13,8 +16,8 @@ type Template = {
   labelName?: string | null;
 };
 
-const fieldClass =
-  "mt-1 block h-8 w-full rounded-md border border-separator bg-background px-2 text-[13px] text-foreground";
+const PRIORITIES = ["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"] as const;
+const ESTIMATES = ["NONE", "XS", "S", "M", "L", "XL", "XXL"] as const;
 
 export function IntakeForm({
   action,
@@ -40,71 +43,83 @@ export function IntakeForm({
   }
 
   return (
-    <form action={action} className="max-w-lg space-y-3 px-4 py-4">
-      <label className="block text-[12px] text-muted">
-        Template
-        <select
-          className={fieldClass}
+    <form
+      action={action}
+      className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
+    >
+      <div className="grid gap-3 sm:grid-cols-3">
+        <SelectField
+          label="Template"
           name="templateId"
+          options={[
+            { id: "", label: "None" },
+            ...templates.map((template) => ({
+              id: template.id,
+              label: template.name,
+            })),
+          ]}
+          size="sm"
           value={templateId}
-          onChange={(event) => choose(event.target.value)}
-        >
-          <option value="">None</option>
-          {templates.map((template) => (
-            <option key={template.id} value={template.id}>
-              {template.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {selected?.labelName ? (
-        <p className="text-[12px] text-muted">Label: {selected.labelName}</p>
-      ) : null}
-      <label className="block text-[12px] text-muted">
-        Priority
-        <select
-          className={fieldClass}
-          name="priority"
-          value={priority}
-          onChange={(event) => setPriority(event.target.value)}
-        >
-          {["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"].map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="block text-[12px] text-muted">
-        Estimate
-        <select
-          className={fieldClass}
-          name="estimate"
-          value={estimate}
-          onChange={(event) => setEstimate(event.target.value)}
-        >
-          {["NONE", "XS", "S", "M", "L", "XL", "XXL"].map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="block text-[12px] text-muted">
-        Detail
-        <textarea
-          className="mt-1 block w-full rounded-md border border-separator bg-background px-2 py-1 text-[13px] text-foreground"
-          name="detail"
-          rows={4}
+          onChange={(key) => choose(String(key ?? ""))}
         />
-      </label>
-      <label className="block text-[12px] text-muted">
-        Customer
-        <input className={fieldClass} name="customer" placeholder="Optional" />
-      </label>
-      <Button size="sm" type="submit">
-        Create issue
-      </Button>
+        <SelectField
+          label="Priority"
+          name="priority"
+          options={PRIORITIES.map((item) => ({
+            id: item,
+            label: PRIORITY_LABELS[item],
+          }))}
+          size="sm"
+          value={priority}
+          onChange={(key) => setPriority(String(key ?? "NONE"))}
+        />
+        <SelectField
+          label="Estimate"
+          name="estimate"
+          options={ESTIMATES.map((item) => ({
+            id: item,
+            label: ESTIMATE_LABELS[item],
+          }))}
+          size="sm"
+          value={estimate}
+          onChange={(key) => setEstimate(String(key ?? "NONE"))}
+        />
+      </div>
+
+      {selected?.labelName ? (
+        <div className="flex items-center gap-2 text-[12px] text-muted">
+          <span>Auto-applied label:</span>
+          <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground">
+            {selected.labelName}
+          </span>
+        </div>
+      ) : null}
+
+      <TextField name="detail">
+        <Label className="text-[12px] font-medium text-muted">Detail</Label>
+        <TextArea
+          className="!text-[13px]"
+          placeholder="Describe the request, context, or reproduction steps…"
+          rows={5}
+        />
+      </TextField>
+
+      <TextField name="customer">
+        <Label className="text-[12px] font-medium text-muted">Customer</Label>
+        <Input
+          className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
+          placeholder="Optional customer name (links as a customer request)"
+        />
+      </TextField>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-separator pt-3">
+        <span className="text-[12px] text-muted">
+          Files a new issue in Backlog and opens it immediately.
+        </span>
+        <Button size="sm" type="submit" variant="primary">
+          Create issue
+        </Button>
+      </div>
     </form>
   );
 }

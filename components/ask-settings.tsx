@@ -1,9 +1,12 @@
 "use client";
 
+import { Button, Input, Label, TextField } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { rotateAskLinkAction, setAskLinkAction } from "@/lib/actions/asks";
+
+const compactInput = "!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none";
 
 export function AskSettings({
   teamSlug,
@@ -76,45 +79,48 @@ export function AskSettings({
         <p className="text-muted">No public link yet.</p>
       )}
       <div className="flex flex-wrap gap-2">
-        <button
-          className="h-8 rounded-md border border-separator px-3 text-[13px] hover:bg-default disabled:opacity-50"
-          disabled={pending}
-          type="button"
-          onClick={rotate}
+        <Button
+          className="h-8 px-3 text-[13px]"
+          isDisabled={pending}
+          size="sm"
+          variant="outline"
+          onPress={rotate}
         >
           {link ? "Make a new link" : "Create a link"}
-        </button>
+        </Button>
         {link ? (
-          <button
-            className="h-8 rounded-md border border-separator px-3 text-[13px] hover:bg-default disabled:opacity-50"
-            disabled={pending}
-            type="button"
-            onClick={() => save(!link.enabled)}
+          <Button
+            className="h-8 px-3 text-[13px]"
+            isDisabled={pending}
+            size="sm"
+            variant="outline"
+            onPress={() => save(!link.enabled)}
           >
             {link.enabled ? "Turn off" : "Turn on"}
-          </button>
+          </Button>
         ) : null}
       </div>
       {link ? (
         <div className="flex items-end gap-2">
-          <label className="flex flex-1 flex-col gap-1 text-[12px] text-muted">
-            Heading on the form
-            <input
-              className="h-8 rounded-md border border-separator bg-transparent px-2 text-[13px] text-foreground"
+          <TextField className="flex-1" value={heading} onChange={setHeading}>
+            <Label className="text-[12px] text-muted">
+              Heading on the form
+            </Label>
+            <Input
+              className={compactInput}
               maxLength={120}
               placeholder="For example: Report a problem"
-              value={heading}
-              onChange={(e) => setHeading(e.target.value)}
             />
-          </label>
-          <button
-            className="h-8 rounded-md border border-separator px-3 text-[13px] hover:bg-default disabled:opacity-50"
-            disabled={pending}
-            type="button"
-            onClick={() => save(link.enabled)}
+          </TextField>
+          <Button
+            className="h-8 px-3 text-[13px]"
+            isDisabled={pending}
+            size="sm"
+            variant="outline"
+            onPress={() => save(link.enabled)}
           >
             Save
-          </button>
+          </Button>
         </div>
       ) : null}
       {error ? <p className="text-danger">{error}</p> : null}

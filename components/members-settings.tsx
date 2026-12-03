@@ -6,6 +6,7 @@ import { useState } from "react";
 import { SelectField } from "@/components/ui/select-field";
 import {
   inviteMemberAction,
+  leaveTeamAction,
   removeMemberAction,
   resendInviteAction,
   revokeInviteAction,
@@ -44,6 +45,7 @@ export function MembersSettings({
 }) {
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
 
   return (
     <div className="space-y-8">
@@ -53,6 +55,7 @@ export function MembersSettings({
           onSubmit={async (e) => {
             e.preventDefault();
             const form = e.currentTarget;
+
             setMessage(null);
             setInviteUrl(null);
             const formData = new FormData(form);
@@ -82,7 +85,9 @@ export function MembersSettings({
             <Input placeholder="teammate@company.com" />
           </TextField>
           <SelectField
+            className="w-36"
             defaultValue="MEMBER"
+            fullWidth={false}
             label="Role"
             name="role"
             options={[
@@ -228,6 +233,44 @@ export function MembersSettings({
           </ul>
         </div>
       ) : null}
+
+      <form
+        className="space-y-3 rounded-xl border border-separator p-4"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setLeaveError(null);
+          const result = await leaveTeamAction(
+            teamSlug,
+            new FormData(event.currentTarget),
+          );
+
+          if (result.error) {
+            setLeaveError(result.error);
+
+            return;
+          }
+          window.location.href = "/account";
+        }}
+      >
+        <h3 className="font-semibold">Leave team</h3>
+        <p className="text-sm text-muted">
+          Type {teamSlug} to leave. Your keys for this team stop working. Other
+          members stay.
+        </p>
+        <TextField isRequired className="w-full max-w-sm" name="confirm">
+          <Label className="text-muted">Team slug</Label>
+          <Input
+            className="!h-10 !min-h-10 !px-3 !py-0 !text-sm leading-none"
+            placeholder={teamSlug}
+          />
+        </TextField>
+        {leaveError ? (
+          <p className="text-danger text-sm">{leaveError}</p>
+        ) : null}
+        <Button size="sm" type="submit" variant="outline">
+          Leave team
+        </Button>
+      </form>
     </div>
   );
 }

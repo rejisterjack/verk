@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  Button,
-  FieldError,
-  Input,
-  Label,
-  TextField,
-} from "@heroui/react";
+import { Button, FieldError, Input, Label, TextField } from "@heroui/react";
 import NextLink from "next/link";
 import { useState } from "react";
 
@@ -72,7 +66,7 @@ export function LoginForm({
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
-      <div className="rounded-2xl border border-separator/80 bg-surface/90 p-8 shadow-xl shadow-black/5 backdrop-blur-md">
+      <div className="rounded-xl border border-separator/80 bg-surface/90 p-8 shadow-xl backdrop-blur-md">
         <VerkIcon glow={false} size={44} />
         <div className="mt-5">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
@@ -149,8 +143,8 @@ export function LoginForm({
             {/* Email and password stay in the form (hidden) while the code is asked for. */}
             <div className={needsCode ? "hidden" : "contents"}>
               <TextField
-                defaultValue={initialEmail}
                 isRequired
+                defaultValue={initialEmail}
                 name="email"
                 type="email"
               >
@@ -163,6 +157,14 @@ export function LoginForm({
                 <Input placeholder="••••••••" />
                 <FieldError />
               </TextField>
+              {privateHost || demoMode ? null : (
+                <NextLink
+                  className="text-sm text-accent underline"
+                  href="/forgot"
+                >
+                  Forgot password?
+                </NextLink>
+              )}
             </div>
             {needsCode ? (
               <TextField isRequired name="code">
@@ -178,13 +180,9 @@ export function LoginForm({
               </TextField>
             ) : null}
             {error ? <p className="text-danger text-sm">{error}</p> : null}
-            <button
-              className="h-11 w-full rounded-xl bg-accent text-sm font-medium text-accent-foreground disabled:opacity-60"
-              disabled={pending}
-              type="submit"
-            >
+            <Button className="h-11 w-full" isDisabled={pending} type="submit">
               {pending ? "Signing in…" : needsCode ? "Verify" : "Sign in"}
-            </button>
+            </Button>
           </form>
         )}
 
@@ -281,11 +279,12 @@ function GitHubMark() {
 
 export function RegisterForm({ githubEnabled }: { githubEnabled: boolean }) {
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
-      <div className="rounded-2xl border border-separator/80 bg-surface/90 p-8 shadow-xl shadow-black/5 backdrop-blur-md">
+      <div className="rounded-xl border border-separator/80 bg-surface/90 p-8 shadow-xl backdrop-blur-md">
         <VerkIcon glow={false} size={44} />
         <div className="mt-5">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
@@ -306,10 +305,14 @@ export function RegisterForm({ githubEnabled }: { githubEnabled: boolean }) {
             e.preventDefault();
             setPending(true);
             setError(null);
+            setMessage(null);
             const formData = new FormData(e.currentTarget);
             const result = await registerAction(formData);
 
             if (result?.error) setError(result.error);
+            if (result && "message" in result && result.message) {
+              setMessage(result.message);
+            }
             setPending(false);
           }}
         >
@@ -329,6 +332,9 @@ export function RegisterForm({ githubEnabled }: { githubEnabled: boolean }) {
             <FieldError />
           </TextField>
           {error ? <p className="text-danger text-sm">{error}</p> : null}
+          {message ? (
+            <p className="text-sm text-foreground">{message}</p>
+          ) : null}
           <Button className="h-11 w-full" isDisabled={pending} type="submit">
             {pending ? "Creating…" : "Create account"}
           </Button>

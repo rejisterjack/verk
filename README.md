@@ -1,12 +1,42 @@
 # Verk
 
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Frejisterjack%2Fverk&env=DATABASE_URL,DIRECT_URL,AUTH_SECRET,AUTH_URL&envDescription=Required%3A%20DATABASE_URL%20(Neon%20pooled)%2C%20DIRECT_URL%20(Neon%20direct)%2C%20AUTH_SECRET%2C%20AUTH_URL&project-name=verk&repository-name=verk)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0d9488.svg)](LICENSE)
+[![Next.js](https://img.shields.io/badge/Next.js-16-000000.svg)](https://nextjs.org)
+[![HeroUI](https://img.shields.io/badge/HeroUI-v3-0d9488.svg)](https://heroui.com)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-0d9488.svg)](CONTRIBUTING.md)
+
 **Linear UX, Vercel deploy, Neon database, free forever.**
 
 Minimal project management for solo developers and small teams — issues, cycles, board & list views, team RBAC, and a built-in MCP server so AI agents can work your backlog natively.
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Frejisterjack%2Fverk&env=DATABASE_URL,DIRECT_URL,AUTH_SECRET,AUTH_URL&envDescription=Required%3A%20DATABASE_URL%20(Neon%20pooled)%2C%20DIRECT_URL%20(Neon%20direct)%2C%20AUTH_SECRET%2C%20AUTH_URL&project-name=verk&repository-name=verk)
+**Live demo (fake data, resets daily): [verk.rejisterjack.com](https://verk.rejisterjack.com) — sign in as `demo@verk.dev` / `demo1234`**
 
-Demo (fake data): [verk.rejisterjack.com](https://verk.rejisterjack.com)
+## Screenshots
+
+| Issues — keyboard-driven list | Board — drag and drop |
+|---|---|
+| ![Issues list](docs/screenshots/issues-list.png) | ![Board view](docs/screenshots/board.png) |
+
+| Issue detail | Bulk actions (select rows, shift-click a range) |
+|---|---|
+| ![Issue detail](docs/screenshots/issue-detail.png) | ![Bulk actions](docs/screenshots/bulk-actions.png) |
+
+| ⌘K command menu | Advanced filter builder |
+|---|---|
+| ![Command palette](docs/screenshots/command-palette.png) | ![Filter builder](docs/screenshots/filter-builder.png) |
+
+| Insights | Sprint cycles |
+|---|---|
+| ![Insights](docs/screenshots/insights.png) | ![Cycles](docs/screenshots/cycles.png) |
+
+| Dark mode | Appearance settings |
+|---|---|
+| ![Board in dark mode](docs/screenshots/board-dark.png) | ![Appearance settings](docs/screenshots/settings-appearance.png) |
+
+| Landing page | Mobile |
+|---|---|
+| ![Landing page](docs/screenshots/landing.png) | <img src="docs/screenshots/mobile-menu.png" alt="Mobile menu" width="300"> |
 
 ## Features
 
@@ -100,7 +130,7 @@ Seeded demo login: `demo@verk.dev` / `demo1234` · team slug `acme-engineering`
 6. Cron routes are `GET /api/cron/cycles` and `GET /api/cron/demo-reset`. Send `Authorization: Bearer $CRON_SECRET`. Without the secret they stay off (404).
 7. A private host is a normal deployment: sign-in is required and data stays in your database. `DEMO_MODE=true` is the public demo only. It resets on the demo cron and must not be set on a private host.
 8. Turn on Slack with `SLACK_SIGNING_SECRET` and `SLACK_BOT_TOKEN`, SCIM with `SCIM_TOKEN`, AI summaries and triage with `AI_API_KEY`, and git status with `GITHUB_WEBHOOK_SECRET` plus `GITLAB_WEBHOOK_SECRET`. Missing `AI_API_KEY` is a supported setup: summaries fall back to a keyword extract.
-9. Microsoft Clarity records sessions only when `NEXT_PUBLIC_CLARITY_PROJECT_ID` is set on the production environment. Leave it empty for preview deploys and for a private self-host. The value is read at build time, so a new production deployment is required after setting it.
+9. Microsoft Clarity records sessions only when `NEXT_PUBLIC_CLARITY_PROJECT_ID` is set on the production environment. Leave it empty for a private self-host. The value is read at build time, so a new production deployment is required after setting it. There is no preview deployment.
 
 ## Environment variables
 
@@ -130,7 +160,7 @@ Copy [`.env.example`](.env.example). Core + integrations for full product surfac
 
 Every variable the code reads is listed in [`.env.example`](.env.example).
 
-The Vercel build script (`scripts/vercel-build.mjs`) runs `prisma migrate deploy` before `next build`. It skips the migration when `DIRECT_URL` and `DATABASE_URL` are both empty or point at localhost, so preview builds without a database still succeed. `postinstall` only runs `prisma generate`.
+The Vercel build script (`scripts/vercel-build.mjs`) runs `prisma migrate deploy` before `next build`. It skips the migration when `DIRECT_URL` and `DATABASE_URL` are both empty or point at localhost, so a build without a database still succeeds. Vercel builds only when the git ref is `main`, and that build is production. `postinstall` only runs `prisma generate`.
 
 GitHub sign-in uses `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`. Create a GitHub OAuth App whose callback is `{AUTH_URL}/api/auth/callback/github`. On a private host, set `AUTH_ALLOWED_GITHUB` to a comma-separated list of GitHub usernames or numeric account ids; an empty value leaves sign-up open. A pull request that mentions the team key (`ACM-123` for slug `acme-engineering`) is stored as one GitHub link on that issue (`GITHUB_WEBHOOK_SECRET`, webhook URL `{AUTH_URL}/api/github/webhook`). When the issue status changes and `GITHUB_TOKEN` is set, Verk posts a comment on that pull request that links back to the issue. Verk does not merge pull requests. Outbound webhooks are configured in Settings → Webhooks.
 
@@ -157,6 +187,28 @@ Example Cursor / Claude config:
   }
 }
 ```
+
+### Agent skill (Codex and Cursor)
+
+Verk ships a portable Agent Skill at [`.agents/skills/verk`](.agents/skills/verk). Codex and Cursor discover it automatically when working in this repository. The skill teaches agents Verk's domain model, safe tool sequences, role boundaries, document merge behavior, and coding-agent claim lifecycle; MCP remains the authenticated connection to live team data.
+
+To use the skill from any repository, copy the **whole** `verk` folder (including `references/` and `agents/`) to `~/.agents/skills/verk`. Codex users can instead ask:
+
+```text
+Use $skill-installer to install the verk skill from
+https://github.com/rejisterjack/verk/tree/main/.agents/skills/verk
+```
+
+Connect Codex to a self-hosted Verk deployment without storing the key in project files:
+
+```sh
+export VERK_API_KEY="verk_..."
+codex mcp add verk \
+  --url "https://your-app.vercel.app/api/mcp" \
+  --bearer-token-env-var VERK_API_KEY
+```
+
+The skill and MCP connection are complementary: installing the skill does not grant access, and connecting MCP does not install the workflow guidance. Create a separate team-scoped key for each agent or trust boundary.
 
 Tools (47):
 
@@ -191,9 +243,9 @@ On seeded `acme-engineering` after migrate + seed:
 7. Settings → Import page loads  
 8. Attachments: without Blob token shows config error; with token uploads  
 
-## CI / Playwright
+## CI/CD
 
-GitHub Actions lint, typecheck, unit tests, and a production build always run. The **Migrate, seed + Playwright** step runs only when repository secret `DATABASE_URL` is set (plus `DIRECT_URL` / `AUTH_SECRET`). Use a throwaway Neon branch: the seed resets the `acme-engineering` demo team. Without those secrets the job still passes, but it prints an "E2E skipped" warning and step summary, so a green check is never mistaken for a tested UI. There is no Docker Postgres in CI.
+Workflows run only on a push to `main`. A pull request, any other branch, a tag push, a schedule, and a manual run do not start CI or CD. The only deploy target is production. Vercel builds only when the git ref is `main`. Lint, typecheck, unit tests, and a production build run on that push. The **Migrate, seed + Playwright** step runs only when repository secret `DATABASE_URL` is set (plus `DIRECT_URL` / `AUTH_SECRET`). Use a throwaway Neon branch: the seed resets the `acme-engineering` demo team. Without those secrets the job still passes, but it prints an "E2E skipped" warning and step summary, so a green check is never mistaken for a tested UI. There is no Docker Postgres in CI.
 
 ## SCIM
 

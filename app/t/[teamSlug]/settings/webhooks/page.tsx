@@ -1,7 +1,9 @@
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
+import { ZodError } from "zod";
 
-import { ViewToolbar } from "@/components/page-header";
+import { AuthError } from "@/lib/errors";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { CreateWebhookForm } from "@/components/webhooks-form";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -12,7 +14,7 @@ export default async function WebhooksPage({
   searchParams,
 }: {
   params: Promise<{ teamSlug: string }>;
-  searchParams: Promise<{ secret?: string; created?: string }>;
+  searchParams: Promise<{ secret?: string; created?: string; error?: string }>;
 }) {
   const { teamSlug } = await params;
   const query = await searchParams;
@@ -33,10 +35,25 @@ export default async function WebhooksPage({
 
   async function create(formData: FormData) {
     "use server";
-    const hook = await webhooksService.createWebhook(teamId, userId, {
-      url: String(formData.get("url") ?? ""),
-      events: ["issue.created", "issue.updated", "comment.created"],
-    });
+    let hook;
+
+    try {
+      hook = await webhooksService.createWebhook(teamId, userId, {
+        url: String(formData.get("url") ?? ""),
+        events: ["issue.created", "issue.updated", "comment.created"],
+      });
+    } catch (error) {
+      const message =
+        error instanceof AuthError
+          ? error.message
+          : error instanceof ZodError
+            ? "Enter a valid webhook URL."
+            : "Could not add that webhook.";
+
+      redirect(
+        `/t/${teamSlug}/settings/webhooks?error=${encodeURIComponent(message)}`,
+      );
+    }
 
     revalidatePath(`/t/${teamSlug}/settings/webhooks`);
     redirect(
@@ -45,15 +62,24 @@ export default async function WebhooksPage({
   }
 
   return (
-    <div className="px-4 py-3 max-w-lg">
-      <ViewToolbar
+    <SettingsPage width="md">
+      <SettingsHeader
         description="POST JSON to your endpoint on issue and comment events"
         title="Webhooks"
       />
+      {query.error ? (
+        <p className="mb-4 rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger">
+          {query.error}
+        </p>
+      ) : null}
       {query.secret ? (
-        <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-          <p className="font-medium">Copy your signing secret now</p>
-          <p className="mt-1 break-all font-mono text-xs">{query.secret}</p>
+        <div className="mb-4 rounded-xl border border-warning/40 bg-warning/10 p-3.5 text-sm">
+          <p className="font-medium text-warning">
+            Copy your signing secret now
+          </p>
+          <p className="mt-1 break-all font-mono text-xs text-foreground">
+            {query.secret}
+          </p>
           <p className="mt-2 text-xs text-muted">It will not be shown again.</p>
         </div>
       ) : null}
@@ -159,6 +185,6 @@ export default async function WebhooksPage({
           </ul>
         )}
       </section>
-    </div>
+    </SettingsPage>
   );
 }

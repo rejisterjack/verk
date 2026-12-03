@@ -432,7 +432,9 @@ export function CreateIssueForm({
                         <Label>Start date</Label>
                         <DateField.Group>
                           <DateField.Input>
-                            {(segment) => <DateField.Segment segment={segment} />}
+                            {(segment) => (
+                              <DateField.Segment segment={segment} />
+                            )}
                           </DateField.Input>
                         </DateField.Group>
                       </DateField>

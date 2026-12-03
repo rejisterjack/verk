@@ -1,7 +1,7 @@
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
 
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { forceReleaseClaimAction } from "@/lib/actions/agents";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -31,8 +31,8 @@ export default async function AgentsSettingsPage({
   const claims = await listClaims(teamCtx.team.id);
 
   return (
-    <div className="px-4 py-3">
-      <ViewToolbar
+    <SettingsPage width="md">
+      <SettingsHeader
         description="Issues handed to coding agents. An agent takes a lease, keeps it alive while it works and reports back; if it goes quiet the lease runs out and the issue is free again. Agents use the API (/agent/claims) or the MCP tools claim_issue, agent_heartbeat, report_result and release_issue."
         title="Agents"
       />
@@ -92,6 +92,6 @@ export default async function AgentsSettingsPage({
           ))}
         </ul>
       )}
-    </div>
+    </SettingsPage>
   );
 }

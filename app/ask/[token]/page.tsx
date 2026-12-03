@@ -1,6 +1,13 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 
+import {
+  Button,
+  Input,
+  Label,
+  TextArea,
+  TextField,
+} from "@/components/ui/form-controls";
 import { validateAsk, LIMITS } from "@/lib/asks";
 import { rateLimitShared } from "@/lib/rate-limit";
 import { findTeamByAskToken, submitAsk } from "@/lib/services/asks";
@@ -9,9 +16,6 @@ export const metadata = {
   title: "Ask the team",
   robots: { index: false, follow: false },
 };
-
-const field =
-  "mt-1 block w-full rounded-md border border-separator bg-background px-3 py-2 text-sm text-foreground";
 
 /**
  * A public page for sending a request to a team. No account needed. A wrong or switched-off
@@ -74,39 +78,23 @@ export default async function AskPage({
       ) : (
         <form action={send} className="mt-6 space-y-4 text-sm">
           {query.error ? <p className="text-danger">{query.error}</p> : null}
-          <label className="block">
-            Title
-            <input
-              required
-              className={field}
-              maxLength={LIMITS.title}
-              minLength={4}
-              name="title"
-            />
-          </label>
-          <label className="block">
-            Details
-            <textarea
-              className={field}
-              maxLength={LIMITS.details}
-              name="details"
-              rows={6}
-            />
-          </label>
+          <TextField isRequired name="title">
+            <Label>Title</Label>
+            <Input maxLength={LIMITS.title} minLength={4} />
+          </TextField>
+          <TextField name="details">
+            <Label>Details</Label>
+            <TextArea maxLength={LIMITS.details} rows={6} />
+          </TextField>
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="block">
-              Your name (optional)
-              <input className={field} maxLength={LIMITS.name} name="name" />
-            </label>
-            <label className="block">
-              Your email (optional)
-              <input
-                className={field}
-                maxLength={LIMITS.email}
-                name="email"
-                type="email"
-              />
-            </label>
+            <TextField name="name">
+              <Label>Your name (optional)</Label>
+              <Input maxLength={LIMITS.name} />
+            </TextField>
+            <TextField name="email">
+              <Label>Your email (optional)</Label>
+              <Input maxLength={LIMITS.email} type="email" />
+            </TextField>
           </div>
           {/* Honeypot: hidden from people and from assistive tech; only bots fill it. */}
           <div
@@ -118,12 +106,7 @@ export default async function AskPage({
               <input autoComplete="off" name="website" tabIndex={-1} />
             </label>
           </div>
-          <button
-            className="h-10 rounded-md bg-accent px-4 font-medium text-accent-foreground"
-            type="submit"
-          >
-            Send
-          </button>
+          <Button type="submit">Send</Button>
         </form>
       )}
     </main>

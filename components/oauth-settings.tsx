@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Button,
+  Checkbox,
+  Input,
+  Label,
+  TextArea,
+  TextField,
+} from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -16,8 +24,7 @@ type AppRow = {
   confidential: boolean;
 };
 
-const inputClass =
-  "h-8 w-full rounded-md border border-separator bg-transparent px-2 text-[13px]";
+const compactInput = "!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none";
 
 export function OAuthSettings({
   teamSlug,
@@ -119,14 +126,15 @@ export function OAuthSettings({
                     {app.redirectUris.join(", ")}
                   </p>
                 </div>
-                <button
+                <Button
                   className="text-xs text-danger"
-                  disabled={pending}
-                  type="button"
-                  onClick={() => remove(app.id)}
+                  isDisabled={pending}
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => remove(app.id)}
                 >
                   Delete
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
@@ -135,43 +143,39 @@ export function OAuthSettings({
 
       <section className="space-y-2 rounded-lg border border-separator p-3">
         <h2 className="font-medium">Register an app</h2>
-        <input
-          aria-label="App name"
-          className={inputClass}
-          placeholder="App name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <textarea
-          aria-label="Redirect URIs"
-          className={`${inputClass} h-20 py-1`}
-          placeholder={
-            "Redirect URIs, one per line\nhttps://example.com/callback"
-          }
-          value={uris}
-          onChange={(e) => setUris(e.target.value)}
-        />
-        <div className="flex items-center gap-2">
-          <input
-            checked={confidential}
-            className="h-4 w-4 accent-[var(--accent)]"
-            id="oauth-confidential"
-            type="checkbox"
-            onChange={(e) => setConfidential(e.target.checked)}
+        <TextField className="w-full" value={name} onChange={setName}>
+          <Label className="sr-only">App name</Label>
+          <Input className={compactInput} placeholder="App name" />
+        </TextField>
+        <TextField className="w-full" value={uris} onChange={setUris}>
+          <Label className="sr-only">Redirect URIs</Label>
+          <TextArea
+            className="!h-20 !text-[13px]"
+            placeholder={
+              "Redirect URIs, one per line\nhttps://example.com/callback"
+            }
           />
-          <label htmlFor="oauth-confidential">
-            Server-side app (gets a client secret)
-          </label>
-        </div>
+        </TextField>
+        <Checkbox
+          className="items-center"
+          isSelected={confidential}
+          onChange={setConfidential}
+        >
+          <Checkbox.Content>
+            <Checkbox.Control>
+              <Checkbox.Indicator />
+            </Checkbox.Control>
+            <Label>Server-side app (gets a client secret)</Label>
+          </Checkbox.Content>
+        </Checkbox>
         {error ? <p className="text-danger">{error}</p> : null}
-        <button
-          className="h-8 rounded-md bg-accent px-3 text-[13px] font-medium text-accent-foreground disabled:opacity-50"
-          disabled={pending || !name.trim() || !uris.trim()}
-          type="button"
-          onClick={create}
+        <Button
+          className="text-[13px]"
+          isDisabled={pending || !name.trim() || !uris.trim()}
+          onPress={create}
         >
           Register app
-        </button>
+        </Button>
       </section>
 
       <section className="text-[12px] text-muted">

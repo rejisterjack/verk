@@ -1,9 +1,11 @@
 import type { IssueStatus, Priority } from "@/lib/generated/prisma/client";
 
+import { ArchiveBoxIcon, ArrowDownTrayIcon } from "@heroicons/react/24/outline";
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import NextLink from "next/link";
 
+import { BoardDisplayMenu } from "@/components/board-display-menu";
 import { BoardView } from "@/components/board-view";
 import { CreateIssueForm } from "@/components/create-issue-form";
 import {
@@ -14,10 +16,17 @@ import { EmptyState } from "@/components/empty-state";
 import { FilterBuilder } from "@/components/filter-builder";
 import { IssuesDisplayMenu } from "@/components/issues-display-menu";
 import { IssuesLayoutToggle } from "@/components/issues-layout-toggle";
+import {
+  buildBoardColumns,
+  parseBoardGroupBy,
+  parseBoardSortBy,
+  resolveIssueColumnKey,
+} from "@/lib/board-columns";
 import { parseGroupBy, parseSortBy } from "@/lib/list-display";
 import { IssuesListClient } from "@/components/issues-list-client";
 import { ViewToolbar } from "@/components/page-header";
 import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as issuesService from "@/lib/services/issues";
 import * as cyclesService from "@/lib/services/cycles";
@@ -25,9 +34,7 @@ import * as labelsService from "@/lib/services/labels";
 import * as membersService from "@/lib/services/members";
 import * as projectsService from "@/lib/services/projects";
 import * as viewsService from "@/lib/services/views";
-import { statusToWorkflowKey } from "@/lib/labels";
 import { getWorkflow } from "@/lib/services/workflow";
-import { TYPE_TO_STATUS } from "@/lib/workflow";
 import { listTemplates } from "@/lib/services/surface";
 import { type Filter } from "@/lib/issue-filter";
 import { serverTranslator } from "@/lib/server-locale";
@@ -47,6 +54,7 @@ export default async function IssuesPage({
     layout?: string;
     view?: string;
     group?: string;
+    boardSort?: string;
     workflowStatusId?: string;
     labelGroup?: string;
     archived?: string;
@@ -68,6 +76,8 @@ export default async function IssuesPage({
   const isGuest = membership.role === "GUEST";
   let listGroup = parseGroupBy(query.listGroup);
   let listSort = parseSortBy(query.listSort);
+  const boardGroup = parseBoardGroupBy(query.group);
+  const boardSort = parseBoardSortBy(query.boardSort);
 
   // An advanced filter tree: from a saved v2 view, or from `?filter=<json>`.
   let advancedFilter: unknown = query.filter || undefined;
@@ -185,19 +195,6 @@ export default async function IssuesPage({
     listTemplates(team.id),
   ]);
 
-  const visibleWorkflows = workflows.filter((w) => w.type !== "canceled");
-  const boardColumns = visibleWorkflows.map((w) => w.key);
-  const columnLabels = Object.fromEntries(
-    visibleWorkflows.map((w) => [w.key, w.name]),
-  );
-  // A column's coarse status comes from its type alone, so custom statuses work like the
-  // built-in ones (a status's key says nothing about what it means).
-  const columnStatus = Object.fromEntries(
-    visibleWorkflows.map((w) => [w.key, TYPE_TO_STATUS[w.type]]),
-  );
-  const columnWorkflowIds = Object.fromEntries(
-    visibleWorkflows.map((w) => [w.key, w.id]),
-  );
   const workflowById = new Map(workflows.map((w) => [w.id, w.key]));
 
   const projectOpts = projects.map((p) => ({ id: p.id, name: p.name }));
@@ -224,14 +221,51 @@ export default async function IssuesPage({
     : undefined;
   const cycleOpts = cycles.map((c) => ({ id: c.id, name: c.name }));
   const memberOpts = members.map((m) => m.user);
+  const boardColumnMeta = buildBoardColumns({
+    groupBy: boardGroup,
+    workflows,
+    projects: projectOpts,
+    members: memberOpts,
+  });
 
   const issues = isBoard
-    ? boardIssues.filter((i) =>
-        filters.assigneeId ? i.assigneeId === filters.assigneeId : true,
-      )
+    ? boardIssues.filter((i) => {
+        if (filters.assigneeId && i.assigneeId !== filters.assigneeId) {
+          return false;
+        }
+        if (
+          filters.workflowStatusId &&
+          i.workflowStatusId !== filters.workflowStatusId
+        ) {
+          return false;
+        }
+
+        return true;
+      })
     : listResult.issues;
 
   const activeCycle = cycles.find((c) => c.isActive);
+  const labelById = new Map(labels.map((label) => [label.id, label]));
+  // Cycle progress counts every issue in the cycle, whatever the board filter shows.
+  const cycleProgress = activeCycle
+    ? await prisma.issue.groupBy({
+        by: ["status"],
+        where: { teamId: team.id, cycleId: activeCycle.id, archivedAt: null },
+        _count: { _all: true },
+      })
+    : [];
+  const cycleTotal = cycleProgress.reduce(
+    (sum, row) => sum + row._count._all,
+    0,
+  );
+  const cycleDone =
+    cycleProgress.find((row) => row.status === "DONE")?._count._all ?? 0;
+  const cycleDaysLeft = activeCycle?.endDate
+    ? Math.max(
+        0,
+        Math.ceil((activeCycle.endDate.getTime() - Date.now()) / 86_400_000),
+      )
+    : null;
   const title = archivedView
     ? "Archive"
     : mine
@@ -255,47 +289,60 @@ export default async function IssuesPage({
     if (mine) params.set("assignee", "me");
     if (isBoard) params.set("layout", "board");
     if (query.group) params.set("group", query.group);
+    if (query.boardSort) params.set("boardSort", query.boardSort);
     const qs = params.toString();
 
     return `/t/${teamSlug}/issues${qs ? `?${qs}` : ""}`;
   })();
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div
+      className={
+        isBoard || issues.length > 0
+          ? "flex h-full min-h-0 flex-col overflow-hidden"
+          : "flex min-h-full flex-col"
+      }
+    >
       <ViewToolbar
         actions={
           <>
             <NextLink
-              className="text-[12px] text-muted hover:text-foreground"
+              aria-label={archivedView ? "Back to issues" : "Archive"}
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
               href={
                 archivedView
                   ? `/t/${teamSlug}/issues`
                   : `/t/${teamSlug}/issues?archived=true`
               }
+              title={archivedView ? "Back to issues" : "Archive"}
             >
-              {archivedView ? "Back to issues" : "Archive"}
+              <ArchiveBoxIcon className="size-4" />
             </NextLink>
             <a
-              className="text-[12px] text-muted hover:text-foreground"
+              aria-label="Export CSV"
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
               href={`/api/teams/${team.id}/export`}
+              title="Export CSV"
             >
-              Export CSV
+              <ArrowDownTrayIcon className="size-4" />
             </a>
-            {archivedView || isBoard ? null : (
+            {archivedView ? null : isBoard ? (
+              <BoardDisplayMenu
+                groupBy={boardGroup}
+                sortBy={boardSort}
+                teamId={team.id}
+              />
+            ) : (
               <IssuesDisplayMenu groupBy={listGroup} sortBy={listSort} />
             )}
             {archivedView ? null : (
               <IssuesLayoutToggle
-                group={query.group}
                 layout={isBoard ? "board" : "list"}
                 mine={mine}
                 teamSlug={teamSlug}
               />
             )}
           </>
-        }
-        description={
-          activeCycle ? `Active cycle: ${activeCycle.name}` : undefined
         }
         filters={
           <>
@@ -315,13 +362,16 @@ export default async function IssuesPage({
             />
             <IssueFiltersForm
               activeCycleId={activeCycle?.id}
+              clearHref={clearFiltersHref}
               cycleId={query.cycleId}
               cycles={cycles.map((c) => ({ id: c.id, name: c.name }))}
+              hasActiveFilters={hasActiveFilters}
               hidden={{
                 assignee: mine ? "me" : undefined,
                 layout: isBoard ? "board" : undefined,
                 view: query.view,
                 group: query.group,
+                boardSort: query.boardSort,
               }}
               labelGroup={filters.labelGroup}
               labelGroups={labelGroups}
@@ -355,6 +405,41 @@ export default async function IssuesPage({
           </>
         }
         title={title}
+        titleAdornment={
+          activeCycle ? (
+            <NextLink
+              className="group inline-flex shrink-0 items-center gap-2 rounded-full border border-separator bg-surface/70 py-0.5 pl-2.5 pr-2.5 text-[12px] leading-5 text-muted transition-colors hover:border-accent/40 hover:text-foreground"
+              href={`/t/${teamSlug}/cycles/${activeCycle.id}`}
+              title={`Open ${activeCycle.name}`}
+            >
+              <span aria-hidden className="size-1.5 rounded-full bg-accent" />
+              <span className="font-medium text-foreground">
+                {activeCycle.name}
+              </span>
+              <span
+                aria-hidden
+                className="h-1.5 w-11 overflow-hidden rounded-full bg-separator/85"
+              >
+                <span
+                  className="block h-full rounded-full bg-accent transition-[width]"
+                  style={{
+                    width: `${cycleTotal ? Math.round((cycleDone / cycleTotal) * 100) : 0}%`,
+                  }}
+                />
+              </span>
+              <span className="font-medium tabular-nums text-foreground/80">
+                {cycleDone}/{cycleTotal}
+              </span>
+              {cycleDaysLeft != null ? (
+                <span className="text-muted">
+                  {cycleDaysLeft === 0
+                    ? "ends today"
+                    : `${cycleDaysLeft}d left`}
+                </span>
+              ) : null}
+            </NextLink>
+          ) : null
+        }
       />
 
       {issues.length === 0 && archivedView ? (
@@ -362,7 +447,7 @@ export default async function IssuesPage({
           description="Archived issues stay here for 30 days, then are deleted for good. Restore one to bring it back."
           title="Nothing archived"
         />
-      ) : issues.length === 0 ? (
+      ) : issues.length === 0 && !(isBoard && hasActiveFilters) ? (
         hasActiveFilters ? (
           <EmptyState
             action={
@@ -375,6 +460,11 @@ export default async function IssuesPage({
             }
             description="Try adjusting search or filters, or clear them to see all issues."
             title={(await serverTranslator())("issues.empty")}
+          />
+        ) : mine ? (
+          <EmptyState
+            description="Issues assigned to you show up here."
+            title="Nothing assigned to you"
           />
         ) : (
           <EmptyState
@@ -414,44 +504,61 @@ export default async function IssuesPage({
         )
       ) : isBoard ? (
         <BoardView
-          columnLabels={columnLabels}
-          columnStatus={columnStatus}
-          columnWorkflowIds={columnWorkflowIds}
-          columns={
-            query.group === "priority"
-              ? ["URGENT", "HIGH", "MEDIUM", "LOW", "NONE"]
-              : query.group === "project"
-                ? ["none", ...projectOpts.map((project) => project.id)]
-                : boardColumns.length
-                  ? boardColumns
-                  : (["backlog", "todo", "in_progress", "done"] as string[])
-          }
+          canCreate={!isGuest}
+          clearFiltersHref={hasActiveFilters ? clearFiltersHref : undefined}
+          columnAvatars={boardColumnMeta.columnAvatars}
+          columnColors={boardColumnMeta.columnColors}
+          columnLabels={boardColumnMeta.columnLabels}
+          columnStatus={boardColumnMeta.columnStatus}
+          columnWorkflowIds={boardColumnMeta.columnWorkflowIds}
+          columns={boardColumnMeta.columns}
           filters={{
             cycleId: filters.cycleId,
             priority: filters.priority,
             search: filters.search,
             labelIds: groupLabelIds,
+            workflowStatusId: filters.workflowStatusId,
           }}
-          groupBy={
-            query.group === "priority" || query.group === "project"
-              ? query.group
-              : "status"
-          }
-          initialIssues={issues.map((i) => ({
-            ...i,
-            number: i.number,
-            columnKey:
-              query.group === "priority"
-                ? i.priority
-                : query.group === "project"
-                  ? (i.projectId ?? "none")
-                  : ("workflowStatusId" in i &&
-                      typeof i.workflowStatusId === "string" &&
-                      workflowById.get(i.workflowStatusId)) ||
-                    statusToWorkflowKey(i.status),
-            revision:
-              "revision" in i ? (i as { revision?: number }).revision : 0,
-          }))}
+          groupBy={boardGroup}
+          initialIssues={boardIssues
+            .filter((i) => {
+              if (filters.assigneeId && i.assigneeId !== filters.assigneeId) {
+                return false;
+              }
+              if (
+                filters.workflowStatusId &&
+                i.workflowStatusId !== filters.workflowStatusId
+              ) {
+                return false;
+              }
+
+              return true;
+            })
+            .map((i) => ({
+              ...i,
+              number: i.number,
+              createdAt: i.createdAt,
+              dueDate: i.dueDate,
+              estimate: i.estimate,
+              projectName: i.project?.name ?? null,
+              subIssueTotal: i.children.length,
+              subIssueDone: i.children.filter((c) => c.status === "DONE")
+                .length,
+              commentCount: i._count.comments,
+              labels: i.labels
+                .map((row) => labelById.get(row.labelId))
+                .filter((label): label is NonNullable<typeof label> =>
+                  Boolean(label),
+                )
+                .map((label) => ({
+                  id: label.id,
+                  name: label.name,
+                  color: label.color,
+                })),
+              columnKey: resolveIssueColumnKey(i, boardGroup, workflowById),
+              revision: i.revision,
+            }))}
+          members={memberOpts}
           readOnly={isGuest}
           slaHours={team.slaHours}
           slaWindow={{
@@ -460,6 +567,7 @@ export default async function IssuesPage({
             endHour: team.slaEndHour,
             weekdays: team.slaWeekdays,
           }}
+          sortBy={boardSort}
           teamId={team.id}
           teamName={team.name}
           teamSlug={teamSlug}
@@ -483,10 +591,11 @@ export default async function IssuesPage({
             labelIds: groupLabelIds,
           }}
           groupBy={listGroup}
-          keepServerList={activeFilter != null}
           initialCursor={listResult.nextCursor}
           initialIssues={listResult.issues.map((issue) => ({
             createdAt: issue.createdAt.toISOString(),
+            dueDate: issue.dueDate ? issue.dueDate.toISOString() : null,
+            estimate: issue.estimate,
             id: issue.id,
             number: issue.number,
             title: issue.title,
@@ -495,10 +604,19 @@ export default async function IssuesPage({
             priority: issue.priority,
             workflowStatusId: issue.workflowStatusId,
             projectId: issue.projectId,
+            projectName: issue.project?.name ?? null,
             assignee: issue.assignee,
             cycle: issue.cycle,
             labelIds: issue.labels.map((row) => row.labelId),
+            labels: issue.labels.map((row) => ({
+              id: row.label.id,
+              name: row.label.name,
+              color: row.label.color,
+            })),
           }))}
+          keepServerList={
+            activeFilter != null || Boolean(query.workflowStatusId)
+          }
           members={memberOpts}
           projectNames={Object.fromEntries(
             projectOpts.map((project) => [project.id, project.name]),

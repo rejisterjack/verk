@@ -1,11 +1,20 @@
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 
+import {
+  CheckboxField,
+  Input,
+  Label,
+  TextField,
+} from "@/components/ui/form-controls";
 import { AskSettings } from "@/components/ask-settings";
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { createAskForm, getAskLink, listAskForms } from "@/lib/services/asks";
 import { SubmitButton as Button } from "@/components/submit-button";
+
+const compactInput = "!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none";
 
 export default async function AskSettingsPage({
   params,
@@ -26,9 +35,15 @@ export default async function AskSettingsPage({
   async function addForm(formData: FormData) {
     "use server";
     const ctx = await requireTeamBySlug(teamSlug, "ADMIN");
-    const fields = ["title", "details", "name", "email", "priority", "label", "project"].filter(
-      (field) => formData.get(field) === "on" || field === "title",
-    );
+    const fields = [
+      "title",
+      "details",
+      "name",
+      "email",
+      "priority",
+      "label",
+      "project",
+    ].filter((field) => formData.get(field) === "on" || field === "title");
     const showField = String(formData.get("showField") ?? "");
     const showEquals = String(formData.get("showEquals") ?? "");
 
@@ -39,6 +54,7 @@ export default async function AskSettingsPage({
       showField && showEquals ? { field: showField, equals: showEquals } : null,
       ctx.membership.role,
     );
+    revalidatePath(`/t/${teamSlug}/settings/ask`);
   }
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
@@ -46,8 +62,8 @@ export default async function AskSettingsPage({
   const origin = process.env.AUTH_URL ?? `${proto}://${host}`;
 
   return (
-    <div className="max-w-2xl px-4 py-3">
-      <ViewToolbar
+    <SettingsPage width="md">
+      <SettingsHeader
         description="A public form anyone can use to send your team a request, with no account. Requests arrive in Triage. Admins only."
         title="Ask link"
       />
@@ -64,19 +80,37 @@ export default async function AskSettingsPage({
         origin={origin}
         teamSlug={teamSlug}
       />
-      <form action={addForm} className="mt-6 space-y-2 text-sm">
-        <h2 className="font-medium">Another form</h2>
-        <input className="h-8 rounded border border-separator px-2" name="name" placeholder="Name" required />
+      <form
+        action={addForm}
+        className="mt-6 space-y-3 rounded-xl border border-separator bg-overlay p-5 text-sm shadow-sm"
+      >
+        <h2 className="font-semibold text-foreground">Additional ask forms</h2>
+        <TextField isRequired className="w-64" name="name">
+          <Label className="sr-only">Name</Label>
+          <Input className={compactInput} placeholder="Name" />
+        </TextField>
         <div className="flex flex-wrap gap-3 text-[12px]">
-          {["details", "name", "email", "priority", "label", "project"].map((field) => (
-            <label key={field} className="inline-flex items-center gap-1">
-              <input name={field} type="checkbox" /> {field}
-            </label>
-          ))}
+          {["details", "name", "email", "priority", "label", "project"].map(
+            (field) => (
+              <CheckboxField
+                key={field}
+                label={field}
+                labelClassName="text-[12px]"
+                name={field}
+                value="on"
+              />
+            ),
+          )}
         </div>
         <div className="flex gap-2">
-          <input className="h-8 rounded border border-separator px-2" name="showField" placeholder="Show if field" />
-          <input className="h-8 rounded border border-separator px-2" name="showEquals" placeholder="equals" />
+          <TextField className="w-48" name="showField">
+            <Label className="sr-only">Show if field</Label>
+            <Input className={compactInput} placeholder="Show if field" />
+          </TextField>
+          <TextField className="w-48" name="showEquals">
+            <Label className="sr-only">equals</Label>
+            <Input className={compactInput} placeholder="equals" />
+          </TextField>
         </div>
         <Button type="submit">Create form</Button>
         <ul className="text-[12px] text-muted">
@@ -87,6 +121,6 @@ export default async function AskSettingsPage({
           ))}
         </ul>
       </form>
-    </div>
+    </SettingsPage>
   );
 }

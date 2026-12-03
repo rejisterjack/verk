@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Checkbox, Label } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -80,35 +81,36 @@ export function GuestAccessSettings({
           ) : (
             <div className="flex flex-wrap gap-x-4 gap-y-1">
               {projects.map((project) => {
-                const id = `guest-${guest.membershipId}-${project.id}`;
-
                 return (
-                  <div key={project.id} className="flex items-center gap-1.5">
-                    <input
-                      checked={
-                        selected[guest.membershipId]?.has(project.id) ?? false
-                      }
-                      className="h-4 w-4 accent-[var(--accent)]"
-                      id={id}
-                      type="checkbox"
-                      onChange={(e) =>
-                        toggle(guest.membershipId, project.id, e.target.checked)
-                      }
-                    />
-                    <label htmlFor={id}>{project.name}</label>
-                  </div>
+                  <Checkbox
+                    key={project.id}
+                    isSelected={
+                      selected[guest.membershipId]?.has(project.id) ?? false
+                    }
+                    onChange={(checked) =>
+                      toggle(guest.membershipId, project.id, checked)
+                    }
+                  >
+                    <Checkbox.Content>
+                      <Checkbox.Control>
+                        <Checkbox.Indicator />
+                      </Checkbox.Control>
+                      <Label className="text-sm">{project.name}</Label>
+                    </Checkbox.Content>
+                  </Checkbox>
                 );
               })}
             </div>
           )}
-          <button
-            className="h-8 rounded-md border border-separator px-3 text-[13px] hover:bg-default disabled:opacity-50"
-            disabled={pending}
-            type="button"
-            onClick={() => save(guest.membershipId)}
+          <Button
+            className="h-8 px-3 text-[13px]"
+            isDisabled={pending}
+            size="sm"
+            variant="outline"
+            onPress={() => save(guest.membershipId)}
           >
             Save
-          </button>
+          </Button>
         </div>
       ))}
       {message ? <p className="text-[12px] text-muted">{message}</p> : null}

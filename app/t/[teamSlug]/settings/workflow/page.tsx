@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 
-import { ViewToolbar } from "@/components/page-header";
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { WorkflowEditor } from "@/components/workflow-editor";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { getWorkflow, statusIssueCounts } from "@/lib/services/workflow";
@@ -26,8 +26,8 @@ export default async function WorkflowSettingsPage({
   ]);
 
   return (
-    <div className="max-w-2xl px-4 py-3">
-      <ViewToolbar
+    <SettingsPage width="md">
+      <SettingsHeader
         description="Statuses are grouped by type: backlog, unstarted, started, completed, canceled. The type decides what a status means (for example, completed counts as done in cycles and insights). Rename, recolor, reorder within a type, add your own, or delete one by moving its issues to another status of the same type."
         title="Workflow"
       />
@@ -43,6 +43,6 @@ export default async function WorkflowSettingsPage({
         }))}
         teamSlug={teamSlug}
       />
-    </div>
+    </SettingsPage>
   );
 }

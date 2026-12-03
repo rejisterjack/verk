@@ -1,22 +1,22 @@
 import NextLink from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 import {
   CreateDocumentForm,
   UpdateDocumentForm,
 } from "@/components/docs-forms";
-import { MarkdownBody } from "@/components/markdown-body";
 import { EmptyState } from "@/components/empty-state";
+import { MarkdownBody } from "@/components/markdown-body";
 import { ViewToolbar } from "@/components/page-header";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { Input, Label, TextField } from "@/components/ui/form-controls";
+import {
+  addDocumentCommentAction,
+  deleteDocumentAction,
+} from "@/lib/actions/documents";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as projectsService from "@/lib/services/projects";
-import {
-  addDocumentComment,
-  deleteDocument,
-  listDocuments,
-  saveDocument,
-} from "@/lib/services/surface";
+import { listDocuments } from "@/lib/services/surface";
 
 export default async function TeamDocsPage({
   params,
@@ -36,8 +36,6 @@ export default async function TeamDocsPage({
     projectsService.listProjects(teamCtx.team.id),
     projectsService.listInitiatives(teamCtx.team.id),
   ]);
-  const userId = teamCtx.user.id;
-  const teamId = teamCtx.team.id;
   const projectName = new Map(
     projects.map((project) => [project.id, project.name]),
   );
@@ -45,166 +43,198 @@ export default async function TeamDocsPage({
     initiatives.map((initiative) => [initiative.id, initiative.name]),
   );
 
-  function linkIds(formData: FormData) {
-    const projectId = String(formData.get("projectId") ?? "").trim();
-    const initiativeId = String(formData.get("initiativeId") ?? "").trim();
-
-    return {
-      projectId: projectId || null,
-      initiativeId: initiativeId || null,
-    };
-  }
-
-  async function create(formData: FormData) {
-    "use server";
-    await saveDocument(teamId, userId, {
-      title: String(formData.get("title") ?? ""),
-      body: String(formData.get("body") ?? ""),
-      ...linkIds(formData),
-    });
-    redirect(`/t/${teamSlug}/docs`);
-  }
+  const linkOptions = {
+    projects: projects.map((item) => ({ id: item.id, name: item.name })),
+    initiatives: initiatives.map((item) => ({ id: item.id, name: item.name })),
+  };
+  const canEdit = teamCtx.membership.role !== "GUEST";
 
   return (
-    <div className="flex min-h-full flex-col">
-      <ViewToolbar title="Documents" />
-      {teamCtx.membership.role !== "GUEST" ? (
-        <div className="border-b border-separator px-4 py-3">
-          <CreateDocumentForm
-            action={create}
-            initiatives={initiatives.map((item) => ({
-              id: item.id,
-              name: item.name,
-            }))}
-            projects={projects.map((item) => ({
-              id: item.id,
-              name: item.name,
-            }))}
-          />
-        </div>
-      ) : null}
-      {docs.length === 0 ? (
-        <EmptyState
-          description="Capture specs, notes, and decisions for the team."
-          title="No documents yet"
-        />
-      ) : (
-        <ul className="divide-y divide-separator">
-          {docs.map((doc) => (
-            <li key={doc.id} className="px-4 py-4">
-              <h2 className="text-[15px] font-semibold tracking-tight">
-                {doc.title}
+    <div className="flex flex-col">
+      <ViewToolbar
+        description="Capture specs, architecture notes, and decisions for your team."
+        title="Documents"
+        titleAdornment={
+          docs.length > 0 ? (
+            <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+              {docs.length}
+            </span>
+          ) : null
+        }
+      />
+
+      <div className="mx-auto w-full max-w-4xl space-y-6 px-4 py-6 md:px-6">
+        {canEdit ? (
+          <section className="rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+            <div className="mb-3">
+              <h2 className="text-[13px] font-semibold text-foreground">
+                New document
               </h2>
-              {doc.projectId || doc.initiativeId ? (
-                <p className="mt-1 text-[12px] text-muted">
-                  {doc.projectId
-                    ? `Project: ${projectName.get(doc.projectId) ?? "Project"}`
-                    : null}
-                  {doc.projectId && doc.initiativeId ? " · " : null}
-                  {doc.initiativeId
-                    ? `Initiative: ${initiativeName.get(doc.initiativeId) ?? "Initiative"}`
-                    : null}
-                </p>
-              ) : null}
-              <div className="mt-2 text-[13px]">
-                <MarkdownBody text={doc.body} />
-              </div>
-              <ul className="mt-3 space-y-2 text-[13px]">
-                {doc.comments.map((comment) => (
-                  <li
-                    key={comment.id}
-                    className="rounded-md border border-separator px-3 py-2"
-                  >
-                    <p className="text-[11px] text-muted">
-                      {comment.author.name ?? comment.author.email}
-                    </p>
-                    <p className="whitespace-pre-wrap">{comment.body}</p>
-                  </li>
-                ))}
-              </ul>
-              {teamCtx.membership.role !== "GUEST" ? (
-                <form
-                  action={async (formData) => {
-                    "use server";
-                    await addDocumentComment(
-                      teamId,
-                      doc.id,
-                      userId,
-                      String(formData.get("body") ?? ""),
-                    );
-                    redirect(`/t/${teamSlug}/docs`);
-                  }}
-                  className="mt-2 flex items-end gap-2"
-                >
-                  <label className="min-w-0 flex-1 text-[12px] text-muted">
-                    Comment
-                    <input
-                      required
-                      className="mt-1 block h-8 w-full rounded-md border border-separator bg-background px-2 text-[13px] text-foreground"
-                      name="body"
-                    />
-                  </label>
-                  <Button size="sm" type="submit" variant="tertiary">
-                    Comment
-                  </Button>
-                </form>
-              ) : null}
-              <NextLink
-                className="mt-3 inline-block text-[12px] text-accent hover:underline"
-                href={`/t/${teamSlug}/docs/${doc.id}/history`}
+              <p className="text-[11px] text-muted">
+                Write in Markdown and optionally link to a project or
+                initiative.
+              </p>
+            </div>
+            <CreateDocumentForm
+              initiatives={linkOptions.initiatives}
+              projects={linkOptions.projects}
+              teamSlug={teamSlug}
+            />
+          </section>
+        ) : null}
+
+        {docs.length === 0 ? (
+          <EmptyState
+            description="Capture specs, notes, and decisions for the team."
+            title="No documents yet"
+          />
+        ) : (
+          <ul className="space-y-5">
+            {docs.map((doc) => (
+              <li
+                key={doc.id}
+                className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
               >
-                Version history
-              </NextLink>
-              {teamCtx.membership.role !== "GUEST" ? (
-                <div className="mt-3 space-y-2">
-                  <UpdateDocumentForm
-                    action={async (formData) => {
-                      "use server";
-                      await saveDocument(
-                        teamId,
-                        userId,
-                        {
-                          title: String(formData.get("title") ?? ""),
-                          body: String(formData.get("body") ?? ""),
-                          ...(formData.has("baseBody")
-                            ? { baseBody: String(formData.get("baseBody")) }
-                            : {}),
-                          ...linkIds(formData),
-                        },
-                        doc.id,
-                      );
-                      redirect(`/t/${teamSlug}/docs`);
-                    }}
-                    body={doc.body}
-                    initiativeId={doc.initiativeId}
-                    initiatives={initiatives.map((item) => ({
-                      id: item.id,
-                      name: item.name,
-                    }))}
-                    projectId={doc.projectId}
-                    projects={projects.map((item) => ({
-                      id: item.id,
-                      name: item.name,
-                    }))}
-                    title={doc.title}
-                  />
-                  <form
-                    action={async () => {
-                      "use server";
-                      await deleteDocument(teamId, doc.id);
-                      redirect(`/t/${teamSlug}/docs`);
-                    }}
-                  >
-                    <Button size="sm" type="submit" variant="danger">
-                      Delete
-                    </Button>
-                  </form>
+                {/* Header */}
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-separator pb-3">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <h2 className="text-[16px] font-semibold tracking-tight text-foreground">
+                      {doc.title}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      {doc.projectId ? (
+                        <NextLink
+                          className="rounded-full border border-separator bg-surface px-2 py-0.5 font-medium text-muted hover:text-accent"
+                          href={`/t/${teamSlug}/projects/${doc.projectId}`}
+                        >
+                          Project: {projectName.get(doc.projectId) ?? "Project"}
+                        </NextLink>
+                      ) : null}
+                      {doc.initiativeId ? (
+                        <NextLink
+                          className="rounded-full border border-separator bg-surface px-2 py-0.5 font-medium text-muted hover:text-accent"
+                          href={`/t/${teamSlug}/initiatives`}
+                        >
+                          Initiative:{" "}
+                          {initiativeName.get(doc.initiativeId) ?? "Initiative"}
+                        </NextLink>
+                      ) : null}
+                      <span className="rounded-full border border-separator bg-surface px-2 py-0.5 tabular-nums text-muted">
+                        {doc.comments.length}{" "}
+                        {doc.comments.length === 1 ? "comment" : "comments"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <NextLink
+                      className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+                      href={`/t/${teamSlug}/docs/${doc.id}/history`}
+                    >
+                      Version history
+                    </NextLink>
+                    {canEdit ? (
+                      <form action={deleteDocumentAction}>
+                        <input name="documentId" type="hidden" value={doc.id} />
+                        <input name="teamSlug" type="hidden" value={teamSlug} />
+                        <Button
+                          className="h-7 px-2.5 text-[12px] text-danger hover:bg-danger/10"
+                          size="sm"
+                          type="submit"
+                          variant="ghost"
+                        >
+                          Delete
+                        </Button>
+                      </form>
+                    ) : null}
+                  </div>
                 </div>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      )}
+
+                {/* Rendered markdown body */}
+                <div className="rounded-lg border border-separator/70 bg-background p-4 text-[13px] leading-relaxed">
+                  {doc.body ? (
+                    <MarkdownBody text={doc.body} />
+                  ) : (
+                    <p className="italic text-muted">No content yet.</p>
+                  )}
+                </div>
+
+                {/* Comments */}
+                <div className="space-y-2.5">
+                  {doc.comments.length > 0 ? (
+                    <ul className="space-y-2 text-[13px]">
+                      {doc.comments.map((comment) => (
+                        <li
+                          key={comment.id}
+                          className="rounded-lg border border-separator bg-surface/50 px-3 py-2"
+                        >
+                          <p className="text-[11px] font-medium text-muted">
+                            {comment.author.name ?? comment.author.email}
+                          </p>
+                          <p className="mt-0.5 whitespace-pre-wrap text-foreground">
+                            {comment.body}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+
+                  {canEdit ? (
+                    <form
+                      data-compact-form
+                      action={addDocumentCommentAction}
+                      className="flex items-end gap-2"
+                    >
+                      <input name="teamSlug" type="hidden" value={teamSlug} />
+                      <input name="documentId" type="hidden" value={doc.id} />
+                      <TextField
+                        isRequired
+                        className="min-w-0 flex-1"
+                        name="body"
+                      >
+                        <Label className="sr-only">Comment</Label>
+                        <Input
+                          className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none"
+                          placeholder="Add a comment…"
+                        />
+                      </TextField>
+                      <Button
+                        className="h-7 px-2.5 text-[12px]"
+                        size="sm"
+                        type="submit"
+                        variant="secondary"
+                      >
+                        Comment
+                      </Button>
+                    </form>
+                  ) : null}
+                </div>
+
+                {/* Collapsible document editor */}
+                {canEdit ? (
+                  <details className="border-t border-separator pt-3">
+                    <summary className="cursor-pointer select-none text-[12px] font-medium text-muted hover:text-foreground">
+                      Edit document
+                    </summary>
+                    <div className="mt-3 rounded-lg border border-separator bg-surface/40 p-4">
+                      <UpdateDocumentForm
+                        body={doc.body}
+                        documentId={doc.id}
+                        initiativeId={doc.initiativeId}
+                        initiatives={linkOptions.initiatives}
+                        projectId={doc.projectId}
+                        projects={linkOptions.projects}
+                        teamSlug={teamSlug}
+                        title={doc.title}
+                      />
+                    </div>
+                  </details>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }

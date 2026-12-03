@@ -22,7 +22,12 @@ const FIELD_ALIASES: Record<string, FilterField> = {
 
 type Token =
   | { kind: "and" | "or" | "lparen" | "rparen" }
-  | { kind: "cond"; field: FilterField; op: "is" | "lt" | "lte" | "gt" | "gte"; value: string }
+  | {
+      kind: "cond";
+      field: FilterField;
+      op: "is" | "lt" | "lte" | "gt" | "gte";
+      value: string;
+    }
   | { kind: "text"; value: string };
 
 function tokenize(input: string): Token[] {
@@ -65,7 +70,9 @@ function tokenize(input: string): Token[] {
   return tokens;
 }
 
-function conditionFrom(token: Extract<Token, { kind: "cond" | "text" }>): Filter {
+function conditionFrom(
+  token: Extract<Token, { kind: "cond" | "text" }>,
+): Filter {
   if (token.kind === "text") {
     return { field: "title", op: "contains", value: token.value };
   }
@@ -84,7 +91,11 @@ function conditionFrom(token: Extract<Token, { kind: "cond" | "text" }>): Filter
     }
   }
   if (token.field === "number") {
-    return { field: "number", op: token.op === "is" ? "is" : token.op, value: Number(token.value) };
+    return {
+      field: "number",
+      op: token.op === "is" ? "is" : token.op,
+      value: Number(token.value),
+    };
   }
 
   return { field: token.field, op: "is", value: token.value };

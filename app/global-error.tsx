@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@heroui/react";
 import { useEffect } from "react";
 
 export default function GlobalError({
@@ -28,13 +29,9 @@ export default function GlobalError({
             ) : null}
           </p>
           <div className="mt-6 flex justify-center gap-3">
-            <button
-              className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground hover:opacity-90"
-              type="button"
-              onClick={() => reset()}
-            >
+            <Button type="button" onPress={() => reset()}>
               Reload application
-            </button>
+            </Button>
           </div>
         </div>
       </body>

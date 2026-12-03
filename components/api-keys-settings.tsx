@@ -4,6 +4,7 @@ import { Button, Form, Input, Label, TextField } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { SelectField } from "@/components/ui/select-field";
 import { createApiKeyAction, revokeApiKeyAction } from "@/lib/actions/api-keys";
 
 type KeyRow = {
@@ -53,10 +54,12 @@ export function ApiKeysSettings({
   return (
     <div className="space-y-6">
       <Form
-        className="flex flex-wrap items-end gap-2 rounded-xl border border-separator p-4"
+        data-compact-form
+        className="flex flex-wrap items-end gap-2.5 rounded-xl border border-separator bg-overlay p-4 shadow-sm"
         onSubmit={async (e) => {
           e.preventDefault();
           const form = e.currentTarget;
+
           setError(null);
           setPlaintext(null);
           const formData = new FormData(form);
@@ -72,27 +75,28 @@ export function ApiKeysSettings({
           router.refresh();
         }}
       >
-        <TextField isRequired className="min-w-56 flex-1" name="name">
-          <Label>Name</Label>
-          <Input placeholder="Cursor agent" />
+        <TextField isRequired className="min-w-48 flex-1" name="name">
+          <Label className="text-[12px] font-medium text-muted">Name</Label>
+          <Input
+            className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none"
+            placeholder="Cursor agent"
+          />
         </TextField>
-        <label className="text-sm text-muted">
-          Role
-          <select
-            className="mt-1 block h-10 rounded-lg border border-separator bg-background px-2 text-sm text-foreground"
-            defaultValue="MEMBER"
-            name="role"
-            title="A key never has more power than its creator"
-          >
-            {grantableRoles.map((role) => (
-              <option key={role} value={role}>
-                {role.charAt(0) + role.slice(1).toLowerCase()} ·{" "}
-                {ROLE_HINT[role]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Button type="submit">Create key</Button>
+        <SelectField
+          className="w-72"
+          defaultValue="MEMBER"
+          fullWidth={false}
+          label="Role"
+          name="role"
+          options={grantableRoles.map((role) => ({
+            id: role,
+            label: `${role.charAt(0) + role.slice(1).toLowerCase()} · ${ROLE_HINT[role]}`,
+          }))}
+          size="sm"
+        />
+        <Button className="h-7 px-3 text-[12px]" size="sm" type="submit">
+          Create key
+        </Button>
         {error ? <p className="w-full text-sm text-danger">{error}</p> : null}
         {plaintext ? (
           <div className="w-full space-y-2">

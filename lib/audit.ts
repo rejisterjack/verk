@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 export const AUDIT_ACTIONS = {
   "member.role_changed": "Changed a member's role",
   "member.removed": "Removed a member",
+  "member.left": "Left the team",
   "invite.created": "Invited someone",
   "invite.revoked": "Revoked an invite",
   "api_key.created": "Created an API key",
@@ -124,11 +125,22 @@ export async function recordUserAudit(
  */
 export async function recordAudit(event: AuditEvent): Promise<void> {
   try {
+    let actor = event.actor;
+
+    if (actor?.id && !actor.name && !actor.email) {
+      const user = await prisma.user.findUnique({
+        where: { id: actor.id },
+        select: { id: true, name: true, email: true },
+      });
+
+      if (user) actor = user;
+    }
+
     await prisma.auditLog.create({
       data: {
         teamId: event.teamId,
-        actorId: event.actor?.id ?? null,
-        actorLabel: actorLabel(event.actor).slice(0, 120),
+        actorId: actor?.id ?? null,
+        actorLabel: actorLabel(actor).slice(0, 120),
         action: event.action,
         targetType: event.targetType ?? "",
         targetId: event.targetId ?? null,

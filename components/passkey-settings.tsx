@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Input, Label, TextField } from "@heroui/react";
 import { startRegistration } from "@simplewebauthn/browser";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -18,8 +19,7 @@ type Passkey = {
   backedUp: boolean;
 };
 
-const buttonClass =
-  "h-9 rounded-md border border-separator px-3 text-sm hover:bg-default disabled:opacity-50";
+const compactInput = "!h-9 !min-h-9 !px-2.5 !py-0 !text-sm leading-none";
 
 /** Passkeys on the account page: add one for this device, see them, remove one. */
 export function PasskeySettings({ passkeys }: { passkeys: Passkey[] }) {
@@ -80,11 +80,11 @@ export function PasskeySettings({ passkeys }: { passkeys: Passkey[] }) {
                   {passkey.backedUp ? " · synced" : ""}
                 </span>
               </span>
-              <button
-                className={buttonClass}
-                disabled={pending}
-                type="button"
-                onClick={() =>
+              <Button
+                isDisabled={pending}
+                size="sm"
+                variant="outline"
+                onPress={() =>
                   startTransition(async () => {
                     const result = await removePasskeyAction(passkey.id);
 
@@ -94,28 +94,29 @@ export function PasskeySettings({ passkeys }: { passkeys: Passkey[] }) {
                 }
               >
                 Remove
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
       ) : null}
       {supported ? (
         <div className="flex flex-wrap gap-2">
-          <input
-            className="h-9 rounded-md border border-separator bg-transparent px-2 text-sm"
-            maxLength={60}
-            placeholder="Name (for example, Work laptop)"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <button
-            className={buttonClass}
-            disabled={pending}
-            type="button"
-            onClick={add}
+          <TextField className="w-64" value={name} onChange={setName}>
+            <Label className="sr-only">Passkey name</Label>
+            <Input
+              className={compactInput}
+              maxLength={60}
+              placeholder="Name (for example, Work laptop)"
+            />
+          </TextField>
+          <Button
+            isDisabled={pending}
+            size="sm"
+            variant="outline"
+            onPress={add}
           >
             {pending ? "Waiting for your device…" : "Add a passkey"}
-          </button>
+          </Button>
         </div>
       ) : (
         <p className="text-muted">This browser does not support passkeys.</p>

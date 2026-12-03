@@ -2,6 +2,7 @@
 
 import type { DraftFields } from "@/lib/drafts";
 
+import { Button } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -13,9 +14,6 @@ type DraftRow = {
   fields: DraftFields;
   updatedAt: string;
 };
-
-const buttonClass =
-  "h-7 rounded-md border border-separator px-2 text-[12px] hover:bg-default disabled:opacity-50";
 
 export function DraftsList({
   teamSlug,
@@ -79,11 +77,12 @@ export function DraftsList({
                   : ""}
               </p>
             </div>
-            <button
-              className={buttonClass}
-              disabled={pending}
-              type="button"
-              onClick={() =>
+            <Button
+              className="h-7 px-2 text-[12px]"
+              isDisabled={pending}
+              size="sm"
+              variant="outline"
+              onPress={() =>
                 window.dispatchEvent(
                   new CustomEvent("verk:resume-draft", {
                     detail: { id: draft.id, fields: draft.fields },
@@ -92,23 +91,25 @@ export function DraftsList({
               }
             >
               Resume
-            </button>
-            <button
-              className={buttonClass}
-              disabled={pending}
-              type="button"
-              onClick={() => publish(draft.id)}
+            </Button>
+            <Button
+              className="h-7 px-2 text-[12px]"
+              isDisabled={pending}
+              size="sm"
+              variant="outline"
+              onPress={() => publish(draft.id)}
             >
               Create issue
-            </button>
-            <button
-              className={`${buttonClass} text-danger`}
-              disabled={pending}
-              type="button"
-              onClick={() => remove(draft.id)}
+            </Button>
+            <Button
+              className="h-7 px-2 text-[12px] text-danger"
+              isDisabled={pending}
+              size="sm"
+              variant="outline"
+              onPress={() => remove(draft.id)}
             >
               Delete
-            </button>
+            </Button>
           </li>
         ))}
       </ul>

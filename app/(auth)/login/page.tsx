@@ -22,8 +22,6 @@ export default async function LoginPage({
       askForCode={params.step === "code"}
       callbackUrl={params.callbackUrl ?? "/onboarding"}
       credentialsError={params.error === "CredentialsSignin"}
-      throttled={params.error === "Throttle"}
-      initialEmail={params.email ?? ""}
       demoMode={demo}
       githubEnabled={Boolean(
         process.env.AUTH_GITHUB_ID && process.env.AUTH_GITHUB_SECRET,
@@ -31,12 +29,14 @@ export default async function LoginPage({
       googleEnabled={Boolean(
         process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET,
       )}
+      initialEmail={params.email ?? ""}
       oidcEnabled={Boolean(
         process.env.AUTH_OIDC_ISSUER && process.env.AUTH_OIDC_CLIENT_ID,
       )}
       privateHost={isPrivateHost()}
       samlEnabled={isSamlEnabled()}
       samlError={params.error?.startsWith("Saml") ? params.error : undefined}
+      throttled={params.error === "Throttle"}
     />
   );
 }

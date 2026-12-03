@@ -87,7 +87,11 @@ export async function readableIssueScope(
       select: { role: true },
     });
 
-    if (membership && membership.role !== "ADMIN" && membership.role !== "OWNER") {
+    if (
+      membership &&
+      membership.role !== "ADMIN" &&
+      membership.role !== "OWNER"
+    ) {
       parts.push({
         OR: [
           { visibility: "TEAM" },
