@@ -5,6 +5,8 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { ClarityIdentify } from "@/components/clarity-identify";
 import { LiveIssueRefresh } from "@/components/live-issue-refresh";
 import { KeyboardShell } from "@/components/app/keyboard-shell";
+import { MobileTopBar } from "@/components/app/mobile-top-bar";
+import { SidebarDrawerProvider } from "@/components/app/sidebar-drawer";
 import { GlobalCreateIssue } from "@/components/global-create-issue";
 import { auth } from "@/lib/auth";
 import { listUserTeams } from "@/lib/rbac";
@@ -62,41 +64,52 @@ export default async function TeamLayout({
   return (
     <KeyboardShell teamId={team.id} teamSlug={teamSlug}>
       <ClarityIdentify userId={session.user.id} />
-      <div className="flex min-h-0 flex-1 overflow-hidden" data-team-shell="">
-        <Suspense
-          fallback={
-            <aside className="h-full w-[var(--sidebar-w)] shrink-0 border-r border-separator" />
-          }
+      <SidebarDrawerProvider>
+        <div
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          data-team-shell=""
         >
-          <AppSidebar
-            favorites={favorites.map((item) => ({
-              id: item.id,
-              kind: item.kind,
-              label: item.label,
-              href: item.href,
-              folder: item.folder,
-            }))}
-            inboxCount={inboxCount}
-            role={membership.role}
+          <MobileTopBar
+            canCreate={membership.role !== "GUEST"}
             teamName={team.name}
-            teamSlug={teamSlug}
-            teams={memberships.map((m) => ({
-              slug: m.team.slug,
-              name: m.team.name,
-            }))}
-            workspaceSlug={workspace?.slug}
           />
-        </Suspense>
-        <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-          <LiveIssueRefresh teamId={team.id} />
-          {children}
-        </main>
-        {membership.role !== "GUEST" ? (
-          <Suspense fallback={null}>
-            <GlobalCreateIssue teamId={team.id} teamSlug={teamSlug} />
-          </Suspense>
-        ) : null}
-      </div>
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <Suspense
+              fallback={
+                <aside className="hidden h-full w-[var(--sidebar-w)] shrink-0 border-r border-separator lg:flex" />
+              }
+            >
+              <AppSidebar
+                favorites={favorites.map((item) => ({
+                  id: item.id,
+                  kind: item.kind,
+                  label: item.label,
+                  href: item.href,
+                  folder: item.folder,
+                }))}
+                inboxCount={inboxCount}
+                role={membership.role}
+                teamName={team.name}
+                teamSlug={teamSlug}
+                teams={memberships.map((m) => ({
+                  slug: m.team.slug,
+                  name: m.team.name,
+                }))}
+                workspaceSlug={workspace?.slug}
+              />
+            </Suspense>
+            <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+              <LiveIssueRefresh teamId={team.id} />
+              {children}
+            </main>
+            {membership.role !== "GUEST" ? (
+              <Suspense fallback={null}>
+                <GlobalCreateIssue teamId={team.id} teamSlug={teamSlug} />
+              </Suspense>
+            ) : null}
+          </div>
+        </div>
+      </SidebarDrawerProvider>
     </KeyboardShell>
   );
 }

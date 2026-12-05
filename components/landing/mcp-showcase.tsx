@@ -77,7 +77,7 @@ export function McpShowcase() {
       <div className="mx-auto max-w-6xl px-6">
         <div className="grid gap-12 lg:grid-cols-12 lg:items-center">
           {/* Left Column: Context & Copy */}
-          <div className="lg:col-span-6 space-y-6">
+          <div className="min-w-0 space-y-6 lg:col-span-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs font-mono font-semibold text-accent">
               <SparklesIcon className="h-4 w-4" />
               <span>Native Model Context Protocol (MCP)</span>
@@ -101,7 +101,7 @@ export function McpShowcase() {
 
             {/* Config Snippet Switcher */}
             <div className="rounded-xl border border-separator/80 bg-surface/70 p-4">
-              <div className="flex items-center justify-between border-b border-separator/50 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator/50 pb-3">
                 <div className="flex gap-2">
                   {(["cursor", "claude", "windsurf"] as const).map((tab) => (
                     <Button
@@ -154,10 +154,10 @@ export function McpShowcase() {
           </div>
 
           {/* Right Column: Live Terminal Simulation */}
-          <div className="lg:col-span-6">
+          <div className="min-w-0 lg:col-span-6">
             <div className="rounded-2xl border border-separator/80 bg-surface/90 shadow-2xl backdrop-blur-xl overflow-hidden">
               {/* Terminal Titlebar */}
-              <div className="flex items-center justify-between border-b border-separator/60 bg-surface px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator/60 bg-surface px-4 py-3">
                 <div className="flex items-center gap-2">
                   <CommandLineIcon className="h-4 w-4 text-accent" />
                   <span className="font-mono text-xs font-semibold text-foreground">

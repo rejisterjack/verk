@@ -463,8 +463,9 @@ export function ProjectsDirectoryClient({
                         className="group flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-[13px] transition-colors hover:bg-default/45 md:flex-nowrap"
                         href={`/t/${teamSlug}/projects/${project.id}`}
                       >
-                        {/* Project Title + Summary */}
-                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        {/* Project Title + Summary — basis-full keeps the title
+                            readable on phones; fixed-width siblings wrap below. */}
+                        <div className="flex min-w-0 flex-1 basis-full items-start gap-2.5 md:basis-0">
                           <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-separator bg-surface text-muted transition-colors group-hover:border-accent/40 group-hover:text-accent">
                             <FolderIcon className="size-3.5" />
                           </span>

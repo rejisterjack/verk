@@ -36,12 +36,12 @@ export function IssuesDisplayMenu({
   }
 
   return (
-    <div className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-muted">
       <span>{t("display.group")}</span>
       <SelectField
         hideLabel
         aria-label={t("display.group")}
-        className="w-32"
+        className="w-32 shrink-0"
         fullWidth={false}
         label={t("display.group")}
         name="listGroup"
@@ -60,7 +60,7 @@ export function IssuesDisplayMenu({
       <SelectField
         hideLabel
         aria-label={t("display.sort")}
-        className="w-32"
+        className="w-32 shrink-0"
         fullWidth={false}
         label={t("display.sort")}
         name="listSort"

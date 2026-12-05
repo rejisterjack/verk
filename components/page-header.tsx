@@ -42,7 +42,7 @@ export function ViewToolbar({
           ) : null}
         </div>
         {actions ? (
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+          <div className="flex w-full min-w-0 flex-wrap items-center justify-start gap-1.5 lg:w-auto lg:shrink-0 lg:justify-end">
             {actions}
           </div>
         ) : null}

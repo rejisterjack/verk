@@ -112,8 +112,8 @@ export default async function WorkspacePage({
             >
               {backLabel}
             </NextLink>
-            <span className="h-4 w-px bg-separator" />
-            <span className="truncate text-[13px] font-semibold tracking-tight text-foreground">
+            <span className="hidden h-4 w-px bg-separator sm:block" />
+            <span className="hidden truncate text-[13px] font-semibold tracking-tight text-foreground sm:block">
               Workspace
             </span>
           </div>
@@ -147,7 +147,7 @@ export default async function WorkspacePage({
         </div>
 
         {/* Summary KPI strip */}
-        <section className="grid gap-3 sm:grid-cols-3">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-separator bg-overlay px-4 py-3 shadow-sm">
             <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
               Teams

@@ -29,6 +29,7 @@ import {
   UserCircleIcon,
   UserGroupIcon,
   UserIcon,
+  XMarkIcon,
 } from "@heroicons/react/24/outline";
 import { Button } from "@heroui/react";
 import clsx from "clsx";
@@ -37,6 +38,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useKeyboardShell } from "@/components/app/keyboard-shell";
+import { useSidebarDrawer } from "@/components/app/sidebar-drawer";
 import { useT } from "@/components/locale-provider";
 import { InstallPrompt } from "@/components/pwa/install-prompt";
 import { logoutAction } from "@/lib/actions/auth";
@@ -515,9 +517,30 @@ export function AppSidebar({
   const pathname = usePathname();
   const search = useSearchParams();
   const shell = useKeyboardShell();
+  const drawer = useSidebarDrawer();
   const { t } = useT();
   const base = `/t/${teamSlug}`;
   const isGuest = role === "GUEST";
+
+  // Move focus into the drawer when it opens. Desktop never opens it — the
+  // sidebar is a static column there and the toggle button is hidden. The
+  // double rAF waits for the visibility transition's first frame: focusing a
+  // visibility:hidden element is silently rejected by the browser.
+  useEffect(() => {
+    if (!drawer.open) return;
+
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        document.getElementById("verk-sidebar-close")?.focus();
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
+  }, [drawer.open]);
 
   const planningActive =
     pathname.startsWith(`${base}/initiatives`) ||
@@ -684,10 +707,31 @@ export function AppSidebar({
   };
 
   return (
-    <aside className="flex h-full min-h-0 w-[var(--sidebar-w)] shrink-0 flex-col gap-2 overflow-hidden border-r border-separator bg-surface px-2.5 py-2.5">
-      {/* Team switcher */}
-      <div className="min-w-0">
-        <TeamSwitcher teamSlug={teamSlug} teams={teams} />
+    <aside
+      aria-label="Sidebar"
+      className={clsx(
+        "fixed inset-y-0 left-0 z-50 flex h-full min-h-0 w-[17.5rem] max-w-[85vw] flex-col gap-2 overflow-hidden border-r border-separator bg-surface px-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pt-2.5 transition-[transform,visibility] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+        drawer.open ? "visible translate-x-0" : "invisible -translate-x-full",
+        "lg:visible lg:static lg:z-auto lg:w-[var(--sidebar-w)] lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:pb-2.5 lg:transition-none",
+      )}
+      id="verk-sidebar"
+    >
+      {/* Team switcher + mobile drawer close */}
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <TeamSwitcher teamSlug={teamSlug} teams={teams} />
+        </div>
+        <Button
+          isIconOnly
+          aria-label="Close navigation"
+          className="size-7 shrink-0 lg:hidden"
+          id="verk-sidebar-close"
+          size="sm"
+          variant="ghost"
+          onPress={() => drawer.setOpen(false)}
+        >
+          <XMarkIcon className="size-4" />
+        </Button>
       </div>
 
       {/* Search + Quick create */}

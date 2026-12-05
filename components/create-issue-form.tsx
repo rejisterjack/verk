@@ -523,7 +523,10 @@ export function CreateIssueForm({
                     {draftNote ? (
                       <p className="text-[12px] text-muted">{draftNote}</p>
                     ) : null}
-                    <div className="flex justify-end gap-2 pt-2">
+                    {/* Sticky footer: the primary action stays visible while the
+                        modal body scrolls — essential on phones where the form
+                        exceeds the viewport. */}
+                    <div className="sticky bottom-0 -mx-6 -mb-6 flex flex-wrap justify-end gap-2 bg-overlay/95 px-6 pb-6 pt-3 backdrop-blur-md">
                       <Button slot="close" variant="tertiary">
                         Cancel
                       </Button>

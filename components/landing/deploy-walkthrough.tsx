@@ -123,7 +123,7 @@ export function DeployWalkthrough() {
             return (
               <div
                 key={item.step}
-                className="relative flex flex-col justify-between rounded-2xl border border-separator/80 bg-surface/90 p-7 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-accent/40 hover:shadow-lg"
+                className="relative flex min-w-0 flex-col justify-between rounded-2xl border border-separator/80 bg-surface/90 p-7 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-accent/40 hover:shadow-lg"
               >
                 <div>
                   <div className="flex items-center justify-between">

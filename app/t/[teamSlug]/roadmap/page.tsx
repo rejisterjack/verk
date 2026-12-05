@@ -259,7 +259,7 @@ export default async function RoadmapPage({
 
       <div className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6 md:px-6">
         {!empty ? (
-          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-xl border border-separator bg-overlay px-4 py-3 shadow-sm">
               <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
                 Initiatives
