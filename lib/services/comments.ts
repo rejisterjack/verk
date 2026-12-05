@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import { roleAtLeast } from "@/lib/roles";
 import { recordDomainEvent } from "@/lib/services/domain-events";
+import { removeSearchDocument } from "@/lib/services/search-index";
 import { dispatchDomainEvent } from "@/lib/services/event-handlers";
 
 const commentSchema = z.object({
@@ -139,4 +140,5 @@ export async function deleteComment(
   }
 
   await prisma.comment.delete({ where: { id: commentId } });
+  await removeSearchDocument(teamId, "comment", commentId);
 }

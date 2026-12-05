@@ -4,6 +4,7 @@ import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { listRecentDomainEvents } from "@/lib/services/domain-events";
 import { teamDiagnostics } from "@/lib/services/diagnostics";
+import { searchIndexStatus } from "@/lib/services/search-index";
 
 function timestamp(value: Date) {
   return value.toISOString().slice(0, 16).replace("T", " ");
@@ -68,12 +69,26 @@ export default async function SystemHealthPage({
     notFound();
   }
 
-  const [diagnostics, events] = await Promise.all([
+  const [diagnostics, events, searchStatus] = await Promise.all([
     teamDiagnostics(teamCtx.team.id),
     listRecentDomainEvents(teamCtx.team.id, 50),
+    searchIndexStatus(teamCtx.team.id),
   ]);
   const { jobs: health, webhooks, migration, config } = diagnostics;
   const handlers = diagnostics.events.handlers;
+
+  async function reindexSearch() {
+    "use server";
+    const { team } = await requireTeamBySlug(teamSlug, "ADMIN");
+    const { enqueueJob } = await import("@/lib/services/jobs");
+
+    await enqueueJob({
+      kind: "search.reindex_team",
+      teamId: team.id,
+      payload: { teamId: team.id },
+      dedupeKey: `search-reindex:${team.id}`,
+    });
+  }
 
   return (
     <SettingsPage width="lg">
@@ -144,6 +159,45 @@ export default async function SystemHealthPage({
             No failed jobs.
           </p>
         )}
+      </section>
+
+      <section aria-labelledby="search-heading" className="mt-8">
+        <SectionTitle id="search-heading" title="Search index">
+          One row per searchable issue, comment, project, initiative, document,
+          customer, cycle, release and person. Mutations update it as they
+          happen; failed writes are repaired by a background job.
+        </SectionTitle>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <dl className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-4">
+            <Stat label="Documents" value={searchStatus.total} />
+            <Stat label="Issues" value={searchStatus.byKind.issue ?? 0} />
+            <Stat
+              label="Pending jobs"
+              tone={
+                searchStatus.pendingJobs > 0
+                  ? "text-warning"
+                  : "text-foreground"
+              }
+              value={searchStatus.pendingJobs}
+            />
+            <Stat
+              label="Oldest row"
+              value={
+                searchStatus.oldestIndexedAt
+                  ? timestamp(searchStatus.oldestIndexedAt)
+                  : "empty"
+              }
+            />
+          </dl>
+          <form action={reindexSearch}>
+            <button
+              className="rounded-md border border-separator bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-default"
+              type="submit"
+            >
+              Rebuild index
+            </button>
+          </form>
+        </div>
       </section>
 
       <section aria-labelledby="webhooks-heading" className="mt-8">

@@ -203,6 +203,7 @@ describe("domain event dispatch", () => {
       "slack",
       "assignee-email",
       "activity",
+      "search-index",
       "automations",
     ]);
     expect(
@@ -215,16 +216,31 @@ describe("domain event dispatch", () => {
       "slack-status",
       "github-pr-comment",
       "webhooks",
+      "search-index",
       "automations",
     ]);
     expect(
       registeredEventHandlers("comment.created").map((handler) => handler.name),
-    ).toEqual(["subscribers", "mentions", "webhooks", "slack", "automations"]);
+    ).toEqual([
+      "subscribers",
+      "mentions",
+      "webhooks",
+      "slack",
+      "search-index",
+      "automations",
+    ]);
     expect(
       registeredEventHandlers("issue.archived").map((h) => h.name),
-    ).toEqual(["activity", "webhooks"]);
+    ).toEqual(["activity", "webhooks", "search-index"]);
     expect(registeredEventHandlers("issue.labeled").map((h) => h.name)).toEqual(
       ["activity", "automations"],
+    );
+    // Planning resources index too, riding the events recorded in Month 2.
+    expect(registeredEventHandlers("release.created").map((h) => h.name)).toEqual(
+      ["search-index"],
+    );
+    expect(registeredEventHandlers("project.deleted").map((h) => h.name)).toEqual(
+      ["search-index"],
     );
   });
 });

@@ -5,6 +5,10 @@ import { prisma } from "@/lib/db";
 import { AuthError, assertRole } from "@/lib/rbac";
 import { randomToken, sha256 } from "@/lib/utils";
 import { inviteSchema, updateMemberRoleSchema } from "@/lib/validators";
+import {
+  indexSearchDocument,
+  removeSearchDocument,
+} from "@/lib/services/search-index";
 
 export async function listMembers(teamId: string) {
   return prisma.membership.findMany({
@@ -102,6 +106,7 @@ export async function removeMember(
     where: { teamId, createdById: membership.userId, revokedAt: null },
     data: { revokedAt: new Date() },
   });
+  await removeSearchDocument(teamId, "person", membership.userId);
   await recordAudit({
     teamId,
     actor,
@@ -145,6 +150,7 @@ export async function leaveTeam(
     where: { teamId, createdById: userId, revokedAt: null },
     data: { revokedAt: new Date() },
   });
+  await removeSearchDocument(teamId, "person", userId);
   await recordAudit({
     teamId,
     actor,
@@ -328,6 +334,21 @@ export async function acceptInvite(
       data: { acceptedAt: new Date() },
     });
   });
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { name: true, email: true },
+  });
+
+  if (user) {
+    await indexSearchDocument({
+      teamId: invite.teamId,
+      kind: "person",
+      resourceId: userId,
+      title: user.name || user.email,
+      body: user.email,
+    });
+  }
 
   return invite.team;
 }

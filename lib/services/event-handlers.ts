@@ -49,8 +49,28 @@ const recentRuns: HandlerRun[] = [];
 export function registerEventHandlers(
   type: string,
   handlers: NamedEventHandler[],
+  options: { before?: string } = {},
 ) {
-  registry.set(type, [...(registry.get(type) ?? []), ...handlers]);
+  const existing = registry.get(type) ?? [];
+
+  if (!options.before) {
+    registry.set(type, [...existing, ...handlers]);
+
+    return;
+  }
+  // Keep a named handler last even when later modules register more consumers — the
+  // `automations` handler relies on this to stay the final writer on every event.
+  const at = existing.findIndex((handler) => handler.name === options.before);
+
+  if (at === -1) {
+    registry.set(type, [...existing, ...handlers]);
+  } else {
+    registry.set(type, [
+      ...existing.slice(0, at),
+      ...handlers,
+      ...existing.slice(at),
+    ]);
+  }
 }
 
 export function registeredEventHandlers(type: string) {
@@ -65,7 +85,10 @@ let domainHandlersLoaded: Promise<void> | null = null;
  * import between the engine and the modules that use it.
  */
 async function ensureDomainHandlers() {
-  domainHandlersLoaded ??= import("./issue-event-handlers").then(
+  domainHandlersLoaded ??= Promise.all([
+    import("./issue-event-handlers"),
+    import("./search-event-handlers"),
+  ]).then(
     () => undefined,
     (error) => {
       logger.error("event.handlers.load_failed", {}, error);

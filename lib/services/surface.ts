@@ -5,6 +5,10 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
+import {
+  indexSearchDocument,
+  removeSearchDocument,
+} from "@/lib/services/search-index";
 import { isValidEmoji, MAX_DISTINCT_EMOJI } from "@/lib/reactions";
 import { assertRole } from "@/lib/roles";
 import { postSlackMessage } from "@/lib/slack";
@@ -289,7 +293,7 @@ export async function saveDocument(
       }
     }
 
-    return prisma.document.update({
+    const updated = await prisma.document.update({
       where: { id },
       data: {
         title: data.title,
@@ -301,9 +305,20 @@ export async function saveDocument(
           : {}),
       },
     });
+
+    await indexSearchDocument({
+      teamId,
+      kind: "doc",
+      resourceId: updated.id,
+      projectId: updated.projectId,
+      title: updated.title,
+      body: updated.body,
+    });
+
+    return updated;
   }
 
-  return prisma.document.create({
+  const document = await prisma.document.create({
     data: {
       teamId,
       title: data.title,
@@ -313,6 +328,17 @@ export async function saveDocument(
       initiativeId: data.initiativeId ?? null,
     },
   });
+
+  await indexSearchDocument({
+    teamId,
+    kind: "doc",
+    resourceId: document.id,
+    projectId: document.projectId,
+    title: document.title,
+    body: document.body,
+  });
+
+  return document;
 }
 
 export async function listDocumentRevisions(
@@ -390,6 +416,7 @@ export async function deleteDocument(teamId: string, documentId: string) {
 
   if (!existing) throw new AuthError("Document not found", "NOT_FOUND", 404);
   await prisma.document.delete({ where: { id: documentId } });
+  await removeSearchDocument(teamId, "doc", documentId);
 }
 
 export async function listCustomers(teamId: string) {
@@ -418,7 +445,7 @@ export async function createCustomer(teamId: string, input: unknown) {
     })
     .parse(input);
 
-  return prisma.customer.create({
+  const customer = await prisma.customer.create({
     data: {
       teamId,
       name: data.name,
@@ -427,6 +454,16 @@ export async function createCustomer(teamId: string, input: unknown) {
       arr: data.arr ?? 0,
     },
   });
+
+  await indexSearchDocument({
+    teamId,
+    kind: "customer",
+    resourceId: customer.id,
+    title: customer.name,
+    body: customer.domain,
+  });
+
+  return customer;
 }
 
 /** Change a customer's tier or annual revenue. Scoped to the team. */
@@ -444,13 +481,23 @@ export async function updateCustomerValue(
   if (!existing) throw new AuthError("Customer not found", "NOT_FOUND", 404);
   const data = z.object(customerValueSchema).parse(input);
 
-  return prisma.customer.update({
+  const updated = await prisma.customer.update({
     where: { id: customerId },
     data: {
       ...(data.tier !== undefined ? { tier: data.tier } : {}),
       ...(data.arr !== undefined ? { arr: data.arr } : {}),
     },
   });
+
+  await indexSearchDocument({
+    teamId,
+    kind: "customer",
+    resourceId: updated.id,
+    title: updated.name,
+    body: updated.domain,
+  });
+
+  return updated;
 }
 
 export async function addCustomerRequest(

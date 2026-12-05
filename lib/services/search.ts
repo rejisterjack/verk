@@ -1,5 +1,4 @@
-import type { Prisma } from "@/lib/generated/prisma/client";
-
+import { Prisma, Role } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { readableIssueScope } from "@/lib/services/guest-scope";
 import {
@@ -8,8 +7,10 @@ import {
   recencyBonus,
   type Scored,
   scoreMatch,
+  SEARCH_KINDS,
   type SearchKind,
   snippet,
+  toTsQuery,
 } from "@/lib/search";
 
 export type SearchHit = {
@@ -30,6 +31,8 @@ export type SearchResult = {
   hits: Scored<SearchHit>[];
   /** Operators that were understood, so the UI can echo them back. */
   applied: string[];
+  /** Keyset cursor for the next page of the same query; null on the last page. */
+  nextCursor: string | null;
 };
 
 const PER_KIND = 8;
@@ -92,8 +95,12 @@ const PRIORITIES = ["URGENT", "HIGH", "MEDIUM", "LOW", "NONE"];
 /**
  * Search the team's issues, projects, initiatives, docs, customers, cycles and people.
  * Operators (assignee:me, status:todo, ...) narrow issues; plain words match across everything.
+ *
+ * This is the live-table implementation: the source of truth for operator queries (which
+ * the denormalised index deliberately does not answer — labels, statuses and cycles
+ * change too often to mirror) and the fallback while a team's index is being built.
  */
-export async function searchTeam(
+async function searchTeamLive(
   teamId: string,
   teamSlug: string,
   rawQuery: string,
@@ -103,7 +110,8 @@ export async function searchTeam(
   const parsed = parseQuery(rawQuery, key);
   const applied: string[] = [];
 
-  if (isEmptyQuery(parsed)) return { query: rawQuery, hits: [], applied };
+  if (isEmptyQuery(parsed))
+    return { query: rawQuery, hits: [], applied, nextCursor: null };
 
   const base = `/t/${teamSlug}`;
   const want = (kind: SearchKind) =>
@@ -427,5 +435,347 @@ export async function searchTeam(
     .sort((a, b) => b.score - a.score)
     .slice(0, cap);
 
-  return { query: rawQuery, hits: ranked, applied };
+  return { query: rawQuery, hits: ranked, applied, nextCursor: null };
+}
+
+// ---- the indexed path --------------------------------------------------------------------
+
+type IndexRow = {
+  id: string;
+  kind: string;
+  resourceId: string;
+  issueId: string | null;
+  issueNumber: number | null;
+  projectId: string | null;
+  title: string;
+  body: string;
+  score: number;
+};
+
+type Cursor = { s: number; id: string };
+
+function encodeCursor(cursor: Cursor): string {
+  return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+}
+
+/** A malformed or foreign cursor is ignored rather than failing the search. */
+function decodeCursor(raw?: string | null): Cursor | null {
+  if (!raw) return null;
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(raw, "base64url").toString("utf8"),
+    ) as Cursor;
+
+    return typeof parsed.s === "number" && typeof parsed.id === "string"
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Word search against the denormalised index. Every term must match the vector or the
+ * title (trigram similarity covers typos); exclusions must not; permission and guest
+ * project filters run in the same WHERE, strictly before ranking; pages key on
+ * (score, id) so they are stable while the index is.
+ */
+async function searchIndex(
+  teamId: string,
+  teamSlug: string,
+  parsed: ReturnType<typeof parseQuery>,
+  opts: {
+    userId?: string | null;
+    role?: Role;
+    limit?: number;
+    cursor?: string | null;
+  },
+): Promise<SearchResult> {
+  const key = teamSlug.slice(0, 3).toUpperCase();
+  const me = opts.userId ?? "";
+  const isAdmin = opts.role === "ADMIN" || opts.role === "OWNER" ? true : false;
+  const limit = opts.limit ?? 20;
+  const cursor = decodeCursor(opts.cursor);
+
+  const requested = parsed.kinds.length ? parsed.kinds : SEARCH_KINDS;
+  // A comment row presents as its issue, so `type:issue` searches both.
+  const docKinds = new Set<string>();
+
+  for (const kind of requested) {
+    if (kind === "issue") {
+      docKinds.add("issue");
+      docKinds.add("comment");
+    } else {
+      docKinds.add(kind);
+    }
+  }
+
+  const guestScope = await readableIssueScope(teamId, opts.userId).catch(
+    () => null,
+  );
+  const guestProjects = guestScope
+    ? (guestScope.projectId as { in: string[] } | undefined)?.in
+    : null;
+
+  const termConds = parsed.terms.map(
+    (term) => Prisma.sql`(
+      d."searchVector" @@ to_tsquery('simple', ${toTsQuery([term])})
+      OR d."title" % ${term}
+      -- Typo tolerance inside long titles: whole-string trigram similarity is diluted
+      -- by surrounding words, so each title word gets its own comparison.
+      OR EXISTS (
+        SELECT 1 FROM unnest(string_to_array(d."title", ' ')) w WHERE w % ${term}
+      )
+    )`,
+  );
+  const excludedConds = parsed.excluded.map(
+    (word) =>
+      Prisma.sql`NOT (d."searchVector" @@ to_tsquery('simple', ${toTsQuery([word])}) OR d."title" % ${word})`,
+  );
+  const similarity = parsed.terms.map(
+    (term) => Prisma.sql`similarity(d."title", ${term})`,
+  );
+  const score = Prisma.sql`round((
+    ts_rank(d."searchVector", to_tsquery('simple', ${toTsQuery(parsed.terms)})) * 10
+    + GREATEST(${Prisma.join(similarity, ", ")}) * 5
+    + CASE
+        WHEN d."updatedAt" > now() - interval '7 days' THEN 2
+        WHEN d."updatedAt" > now() - interval '30 days' THEN 1
+        ELSE 0
+      END
+  )::numeric, 8)::float8`;
+  // A comment presents as its issue, so when the issue row itself matches the query the
+  // comment row must not also surface — otherwise it reappears as a duplicate hit on a
+  // later page, beyond the reach of per-page dedupe.
+  const issueMatches = Prisma.sql`EXISTS (
+    SELECT 1 FROM "SearchDocument" di
+    WHERE di."teamId" = d."teamId"
+      AND di."kind" = 'issue'
+      AND di."resourceId" = d."issueId"
+      AND di."archivedAt" IS NULL
+      ${
+        parsed.terms.length
+          ? Prisma.sql`AND ${Prisma.join(
+              parsed.terms.map(
+                (term) =>
+                  Prisma.sql`(di."searchVector" @@ to_tsquery('simple', ${toTsQuery([term])}) OR di."title" % ${term})`,
+              ),
+              " AND ",
+            )}`
+          : Prisma.empty
+      }
+  )`;
+  const notDuplicatedComment = Prisma.sql`AND NOT (d."kind" = 'comment' AND ${issueMatches})`;
+  const kindsArray = [...docKinds];
+  const permission = Prisma.sql`AND (
+    d."isRestricted" = FALSE
+    OR d."creatorId" = ${me}
+    OR d."assigneeId" = ${me}
+    OR ${isAdmin}::boolean
+    OR EXISTS (
+      SELECT 1 FROM "IssueReader" r
+      WHERE r."issueId" = d."issueId" AND r."userId" = ${me}
+    )
+  )`;
+  const guestFilter = Prisma.sql`AND (
+    d."kind" NOT IN ('issue', 'comment', 'project')
+    OR d."projectId" = ANY(${guestProjects ?? []}::text[])
+  )`;
+  const cursorFilter = cursor
+    ? Prisma.sql`WHERE (s."score" < ${cursor.s} OR (s."score" = ${cursor.s} AND s."id" > ${cursor.id}))`
+    : Prisma.empty;
+
+  const rows = await prisma.$queryRaw<IndexRow[]>(Prisma.sql`
+    WITH s AS (
+      SELECT
+        d."id", d."kind", d."resourceId", d."issueId", d."issueNumber",
+        d."projectId", d."title", LEFT(d."body", 500) AS "body",
+        ${score} AS "score"
+      FROM "SearchDocument" d
+      WHERE d."teamId" = ${teamId}
+        AND d."archivedAt" IS NULL
+        AND d."kind" = ANY(${kindsArray}::text[])
+        ${parsed.terms.length ? Prisma.sql`AND ${Prisma.join(termConds, " AND ")}` : Prisma.empty}
+        ${parsed.excluded.length ? Prisma.sql`AND ${Prisma.join(excludedConds, " AND ")}` : Prisma.empty}
+        ${notDuplicatedComment}
+        ${permission}
+        ${guestProjects ? guestFilter : Prisma.empty}
+    )
+    SELECT * FROM s
+    ${cursorFilter}
+    ORDER BY s."score" DESC, s."id" ASC
+    LIMIT ${limit + 1}
+  `);
+
+  const base = `/t/${teamSlug}`;
+  const hits = new Map<string, Scored<SearchHit>>();
+
+  // Comment rows present as their issue; the better-scoring row of the two wins.
+  const keep = (mapKey: string, hit: Scored<SearchHit>) => {
+    const existing = hits.get(mapKey);
+
+    if (!existing || hit.score > existing.score) hits.set(mapKey, hit);
+  };
+
+  for (const row of rows.slice(0, limit)) {
+    const rounded = Math.round(row.score * 1000) / 1000;
+
+    if (row.kind === "issue" || row.kind === "comment") {
+      const issueKey = row.issueId ?? row.resourceId;
+
+      keep(issueKey, {
+        kind: "issue",
+        id: issueKey,
+        title: row.title,
+        subtitle: `${key}-${row.issueNumber ?? "?"}${row.kind === "comment" ? " · comment" : ""}`,
+        snippet: snippet(row.body, parsed.terms),
+        href: `${base}/issues/${row.issueNumber ?? ""}`,
+        number: row.issueNumber ?? undefined,
+        score: rounded,
+      });
+      continue;
+    }
+    if (row.kind === "project") {
+      keep(row.resourceId, {
+        kind: "project",
+        id: row.resourceId,
+        title: row.title,
+        subtitle: "Project",
+        snippet: snippet(row.body, parsed.terms),
+        href: `${base}/projects/${row.resourceId}`,
+        score: rounded,
+      });
+    } else if (row.kind === "initiative") {
+      keep(row.resourceId, {
+        kind: "initiative",
+        id: row.resourceId,
+        title: row.title,
+        subtitle: "Initiative",
+        href: `${base}/initiatives`,
+        score: rounded,
+      });
+    } else if (row.kind === "doc") {
+      keep(row.resourceId, {
+        kind: "doc",
+        id: row.resourceId,
+        title: row.title,
+        subtitle: "Doc",
+        snippet: snippet(row.body, parsed.terms),
+        href: `${base}/docs#${row.resourceId}`,
+        score: rounded,
+      });
+    } else if (row.kind === "customer") {
+      keep(row.resourceId, {
+        kind: "customer",
+        id: row.resourceId,
+        title: row.title,
+        subtitle: row.body ? `Customer · ${row.body}` : "Customer",
+        href: `${base}/customers`,
+        score: rounded,
+      });
+    } else if (row.kind === "cycle") {
+      keep(row.resourceId, {
+        kind: "cycle",
+        id: row.resourceId,
+        title: row.title,
+        subtitle: row.body ? `Cycle · ${row.body}` : "Cycle",
+        href: `${base}/cycles/${row.resourceId}`,
+        score: rounded,
+      });
+    } else if (row.kind === "release") {
+      keep(row.resourceId, {
+        kind: "release",
+        id: row.resourceId,
+        title: row.title,
+        subtitle: "Release",
+        href: `${base}/releases`,
+        score: rounded,
+      });
+    } else {
+      keep(`person:${row.resourceId}`, {
+        kind: "person",
+        id: row.resourceId,
+        title: row.title,
+        subtitle: row.body,
+        href: `${base}/issues?filter=${encodeURIComponent(
+          JSON.stringify({
+            op: "and",
+            rules: [{ field: "assignee", op: "is", value: row.resourceId }],
+          }),
+        )}`,
+        score: rounded,
+      });
+    }
+  }
+  const ranked = [...hits.values()].sort((a, b) => b.score - a.score);
+  const hasMore = rows.length > limit;
+  const last = hasMore ? rows[limit - 1] : null;
+
+  return {
+    query: "",
+    hits: ranked,
+    applied: [],
+    nextCursor:
+      hasMore && last ? encodeCursor({ s: last.score, id: last.id }) : null,
+  };
+}
+
+/** False when the team's index has not been built yet (upgrade window). */
+async function hasIndex(teamId: string): Promise<boolean> {
+  try {
+    const count = await prisma.searchDocument.count({ where: { teamId } });
+
+    return count > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The search entry point. Operator and issue-number queries stay on the live tables
+ * (their behavior is unchanged; the index deliberately does not mirror labels, statuses
+ * or cycles); word searches run against the index, falling back to the live path while
+ * a team's index is still being built — and queuing the rebuild that ends that state.
+ */
+export async function searchTeam(
+  teamId: string,
+  teamSlug: string,
+  rawQuery: string,
+  opts: {
+    userId?: string | null;
+    role?: Role;
+    limit?: number;
+    cursor?: string | null;
+  } = {},
+): Promise<SearchResult> {
+  const parsed = parseQuery(rawQuery, teamSlug.slice(0, 3).toUpperCase());
+
+  if (isEmptyQuery(parsed)) {
+    return { query: rawQuery, hits: [], applied: [], nextCursor: null };
+  }
+  if (parsed.operators.length > 0 || parsed.issueNumber !== null) {
+    return searchTeamLive(teamId, teamSlug, rawQuery, opts);
+  }
+
+  const indexed = await hasIndex(teamId);
+
+  if (!indexed) {
+    // First search after the upgrade: answer from the live tables this once and
+    // queue the durable rebuild so the next one is fast.
+    const { enqueueJob } = await import("@/lib/services/jobs");
+
+    await enqueueJob({
+      kind: "search.reindex_team",
+      teamId,
+      payload: { teamId },
+      dedupeKey: `search-reindex:${teamId}`,
+    }).catch(() => undefined);
+
+    return searchTeamLive(teamId, teamSlug, rawQuery, opts);
+  }
+
+  const result = await searchIndex(teamId, teamSlug, parsed, opts);
+
+  return { ...result, query: rawQuery };
 }

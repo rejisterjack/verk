@@ -5,9 +5,11 @@ import { MAX_QUERY_LENGTH } from "@/lib/search";
 import { searchTeam } from "@/lib/services/search";
 
 /**
- * `GET ?q=login assignee:me status:todo&limit=20`
- * Searches issues (title, description and comments), projects, initiatives, docs, customers,
- * cycles and people. Operators: assignee, creator, status, priority, label, project, cycle, type.
+ * `GET ?q=login assignee:me status:todo&limit=20&cursor=...`
+ * Searches issues (title, description and comments), projects, initiatives, docs,
+ * customers, cycles, releases and people through the team's search index; operator
+ * queries run against live tables unchanged. Word-search pages key on (score, id) —
+ * pass back `nextCursor` for the next page.
  */
 export async function GET(
   request: NextRequest,
@@ -22,11 +24,14 @@ export async function GET(
       50,
       Math.max(1, Number(url.searchParams.get("limit")) || 20),
     );
+    const cursor = url.searchParams.get("cursor");
 
     return Response.json(
       await searchTeam(teamId, auth.team.slug, q, {
         userId: auth.user.id,
+        role: auth.role,
         limit,
+        cursor,
       }),
     );
   } catch (error) {

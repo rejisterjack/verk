@@ -15,6 +15,7 @@ export const SEARCH_KINDS = [
   "doc",
   "customer",
   "cycle",
+  "release",
   "person",
 ] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
@@ -121,6 +122,26 @@ export function isEmptyQuery(query: ParsedQuery): boolean {
     query.operators.length === 0 &&
     query.issueNumber === null
   );
+}
+
+/**
+ * One lexeme for `to_tsquery`: tsquery syntax characters are dropped so user text can
+ * never inject operators, and empty results are skipped by the caller.
+ */
+function lexeme(word: string): string {
+  return word.replace(/[&|!():'"\\]/g, "").trim();
+}
+
+/**
+ * Build a `to_tsquery('simple', …)` string from parsed terms. Words inside one term
+ * (a quoted phrase became a term with spaces) must appear in sequence (`<->`); separate
+ * terms are all required (`&`). Empty when nothing survives cleaning.
+ */
+export function toTsQuery(terms: string[]): string {
+  return terms
+    .map((term) => term.split(/\s+/).map(lexeme).filter(Boolean).join(" <-> "))
+    .filter(Boolean)
+    .join(" & ");
 }
 
 /** Escape `%`, `_` and `\` so user text is matched literally inside a SQL LIKE pattern. */

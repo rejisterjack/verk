@@ -11,7 +11,12 @@ import { getJobHandler, registerJobHandler } from "@/lib/services/job-handlers";
  * register from their own modules with `registerJobHandler` — this union only keeps the
  * built-in kinds typed for producers that import them from here.
  */
-export const JOB_KINDS = ["maintenance.daily", "webhook.retry_due"] as const;
+export const JOB_KINDS = [
+  "maintenance.daily",
+  "webhook.retry_due",
+  "search.reindex_team",
+  "search.repair_document",
+] as const;
 
 export type JobKind = (typeof JOB_KINDS)[number];
 export type JobPayload = Record<string, unknown>;
@@ -33,6 +38,18 @@ registerJobHandler("webhook.retry_due", async ({ payload, teamId }) => {
     typeof payload.limit === "number" ? Math.min(200, payload.limit) : 100;
 
   await retryDueDeliveries(limit, teamId ?? undefined);
+});
+
+registerJobHandler("search.reindex_team", async ({ payload, teamId }) => {
+  const { reindexTeam } = await import("@/lib/services/search-index");
+
+  await reindexTeam(String(payload.teamId ?? teamId));
+});
+
+registerJobHandler("search.repair_document", async ({ payload }) => {
+  const { repairSearchDocument } = await import("@/lib/services/search-index");
+
+  await repairSearchDocument(payload);
 });
 
 function jsonPayload(value: JobPayload): Prisma.InputJsonValue {

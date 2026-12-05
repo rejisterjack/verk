@@ -1,10 +1,12 @@
 generator client {
-  provider = "prisma-client"
-  output   = "../lib/generated/prisma"
+  provider        = "prisma-client"
+  output          = "../lib/generated/prisma"
+  previewFeatures = ["postgresqlExtensions"]
 }
 
 datasource db {
-  provider = "postgresql"
+  provider   = "postgresql"
+  extensions = [pg_trgm]
 }
 
 enum Role {
@@ -306,6 +308,7 @@ model Team {
   askForms            AskForm[]
   domainEvents        DomainEvent[]
   backgroundJobs      BackgroundJob[]
+  searchDocuments     SearchDocument[]
 
   @@unique([slackTeamId, slackChannelId])
   @@index([slackTeamId])
@@ -1475,6 +1478,45 @@ model TrackedSession {
 
   @@index([userId, revokedAt])
   @@index([expiresAt])
+}
+
+/// One row per searchable thing, denormalised so a search never touches the source
+/// tables. `searchVector` is maintained by a database trigger over title + body and
+/// indexed with GIN; `title` also carries a trigram index for typo tolerance. Permission
+/// data (restricted flag, creator, assignee, project) lives on the row so filtering
+/// happens before ranking, in the database, on every path.
+model SearchDocument {
+  id           String                      @id @default(cuid())
+  teamId       String
+  /// The workspace the team belonged to when the row was written.
+  workspaceId  String?
+  /// issue | comment | project | initiative | doc | customer | cycle | release | person
+  kind         String
+  /// The source row's id (a user id for people, a comment id for comments).
+  resourceId   String
+  /// The parent issue for comment rows; lets permission checks and links resolve.
+  issueId      String?
+  issueNumber  Int?
+  /// The project for issue/comment rows, or the project's own id for project rows.
+  projectId    String?
+  /// Restricted issues stay out of search except for their allowed readers.
+  creatorId    String?
+  assigneeId   String?
+  isRestricted Boolean                     @default(false)
+  title        String
+  body         String                      @default("") @db.Text
+  archivedAt   DateTime?
+  createdAt    DateTime                    @default(now())
+  updatedAt    DateTime                    @updatedAt
+  searchVector Unsupported("tsvector")?
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, kind, resourceId])
+  @@index([teamId, kind, updatedAt])
+  @@index([teamId, updatedAt])
+  @@index([searchVector], type: Gin)
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin)
 }
 
 /// PostgreSQL-backed work queue for retryable tasks. Workers claim rows with a
