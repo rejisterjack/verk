@@ -8,6 +8,7 @@ import {
   MAX_SUBISSUE_DEPTH,
   subIssueProgress,
 } from "@/lib/sub-issues";
+import { emitDomainEvent } from "@/lib/services/domain-events";
 
 const personSelect = {
   id: true,
@@ -95,29 +96,18 @@ export async function setParent(
     data: { parentId, revision: { increment: 1 } },
   });
 
-  try {
-    const { recordActivity } = await import("@/lib/services/surface");
-    const { dispatchWebhooks } = await import("@/lib/services/webhooks");
-    const numbers = await prisma.issue.findMany({
-      where: {
-        id: { in: [issue.parentId, parentId].filter(Boolean) as string[] },
-      },
-      select: { id: true, number: true },
-    });
-    const label = (id: string | null) =>
-      id ? `#${numbers.find((row) => row.id === id)?.number ?? "?"}` : "";
-
-    await recordActivity(
-      issueId,
-      userId,
-      "parent",
-      label(issue.parentId),
-      label(parentId),
-    );
-    await dispatchWebhooks(teamId, "issue.updated", { id: issueId, parentId });
-  } catch {
-    // non-blocking
-  }
+  // The activity entry and the webhook both describe the stored event.
+  await emitDomainEvent(
+    {
+      teamId,
+      type: "issue.parent_changed",
+      actorId: userId,
+      resourceType: "issue",
+      resourceId: issueId,
+      payload: { parentId },
+    },
+    { snapshot: { previousParentId: issue.parentId }, bestEffort: true },
+  );
 
   return getIssue(teamId, issueId);
 }

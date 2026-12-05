@@ -10,6 +10,7 @@ import {
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import { roleAtLeast } from "@/lib/roles";
+import { emitDomainEvent } from "@/lib/services/domain-events";
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
@@ -53,11 +54,17 @@ async function noteAttachment(
   event: "attachment.created" | "attachment.deleted",
   name: string,
 ) {
-  const { recordActivity } = await import("@/lib/services/surface");
-  const { dispatchWebhooks } = await import("@/lib/services/webhooks");
-
-  await recordActivity(issueId, userId, event, "", name);
-  await dispatchWebhooks(teamId, event, { issueId, name });
+  await emitDomainEvent(
+    {
+      teamId,
+      type: event,
+      actorId: userId,
+      resourceType: "issue",
+      resourceId: issueId,
+      payload: { issueId, name },
+    },
+    { bestEffort: true },
+  );
 }
 
 export async function listAttachments(teamId: string, issueId: string) {

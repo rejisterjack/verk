@@ -81,21 +81,10 @@ const serwist = new Serwist({
         ],
       }),
     },
-    {
-      matcher: ({ url, request, sameOrigin }) =>
-        sameOrigin &&
-        request.method === "GET" &&
-        /^\/api\/teams\/[^/]+\/issues/.test(url.pathname),
-      handler: new StaleWhileRevalidate({
-        cacheName: "verk-api-issues",
-        plugins: [
-          new ExpirationPlugin({
-            maxEntries: 32,
-            maxAgeSeconds: 60 * 60,
-          }),
-        ],
-      }),
-    },
+    // Issue reads and sync responses deliberately stay network-only. Offline
+    // issue state lives in IndexedDB; caching API responses here can replay an
+    // old revision (or an empty comment list) immediately after a successful
+    // write and undermine the outbox's concurrency guarantees.
     {
       matcher: ({ url, sameOrigin }) =>
         sameOrigin &&

@@ -93,6 +93,7 @@ const en = {
   "settings.api": "API",
   "settings.audit": "Audit log",
   "settings.agents": "Agents",
+  "settings.system": "System health",
   "settings.group.preferences": "Preferences",
   "settings.group.workspace": "Workspace",
   "settings.group.team": "Team",

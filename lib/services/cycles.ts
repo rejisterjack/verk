@@ -1,6 +1,7 @@
 import { Role } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { AuthError, assertRole } from "@/lib/rbac";
+import { emitDomainEvent } from "@/lib/services/domain-events";
 import { createCycleSchema, updateCycleSchema } from "@/lib/validators";
 
 export async function listCycles(teamId: string) {
@@ -149,11 +150,16 @@ export async function advanceDueCycles() {
     ready.setDate(ready.getDate() + (cycle.team.cycleCooldownDays || 0));
     if (ready > new Date()) continue;
     await advanceCycle(cycle.teamId, "OWNER");
-    const { dispatchWebhooks } = await import("@/lib/services/webhooks");
-
-    await dispatchWebhooks(cycle.teamId, "cycle.advanced", {
-      cycleId: cycle.id,
-    });
+    await emitDomainEvent(
+      {
+        teamId: cycle.teamId,
+        type: "cycle.advanced",
+        resourceType: "cycle",
+        resourceId: cycle.id,
+        payload: { cycleId: cycle.id },
+      },
+      { bestEffort: true },
+    );
     advanced.push(cycle.teamId);
   }
 

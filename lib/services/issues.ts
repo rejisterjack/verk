@@ -1,3 +1,5 @@
+import type { DomainEvent } from "@/lib/generated/prisma/client";
+
 import {
   IssueStatus,
   Prisma,
@@ -9,6 +11,11 @@ import { lifecycleStamps } from "@/lib/cycle-stats";
 import { assertStartNotAfterDue } from "@/lib/dates";
 import { missingRequiredFields } from "@/lib/required-fields";
 import { readableIssueScope } from "@/lib/services/guest-scope";
+import {
+  emitDomainEvent,
+  recordDomainEvent,
+} from "@/lib/services/domain-events";
+import { dispatchDomainEvent } from "@/lib/services/event-handlers";
 import {
   isAllowedEstimate,
   normalizeScale,
@@ -341,6 +348,7 @@ export async function createIssue(
     issueData.workflowStatusId = resolved.workflowStatusId;
   }
 
+  let createdEvent: DomainEvent | undefined;
   const issue = await prisma.$transaction(
     async (tx) => {
       const team = await tx.team.update({
@@ -435,6 +443,28 @@ export async function createIssue(
         });
       }
 
+      createdEvent = await recordDomainEvent(
+        {
+          teamId,
+          type: "issue.created",
+          actorId: userId,
+          resourceType: "issue",
+          resourceId: created.id,
+          payload: {
+            number: created.number,
+            title: created.title,
+            status: created.status,
+            priority: created.priority,
+            assigneeId: created.assigneeId,
+            projectId: created.projectId,
+            cycleId: created.cycleId,
+            workflowStatusId: created.workflowStatusId,
+            revision: created.revision,
+          },
+        },
+        tx,
+      );
+
       return created;
     },
     { maxWait: 10_000, timeout: 20_000 },
@@ -453,98 +483,17 @@ export async function createIssue(
     });
   }
 
-  try {
-    const { dispatchWebhooks } = await import("@/lib/services/webhooks");
-    const { notifyTeamSlack } = await import("@/lib/services/surface");
+  // Everything that reacts to a new issue hangs off the stored event, in one place.
+  const result = createdEvent
+    ? await dispatchDomainEvent({
+        event: createdEvent,
+        snapshot: { issue },
+      })
+    : { automationsRan: 0 };
 
-    await dispatchWebhooks(teamId, "issue.created", issue);
-    const team = await prisma.team.findUnique({ where: { id: teamId } });
-
-    if (team?.triageAutoApply) {
-      const { suggestTriage } = await import("@/lib/ai");
-      const labels = await prisma.label.findMany({
-        where: { teamId },
-        select: { id: true, name: true },
-      });
-      const suggestion = await suggestTriage(
-        issue.title,
-        issue.description,
-        labels.map((label) => label.name),
-      );
-
-      if (suggestion.source === "ai") {
-        await prisma.issue.update({
-          where: { id: issue.id },
-          data: { priority: suggestion.priority },
-        });
-        const chosen = labels.filter((label) =>
-          suggestion.labels.includes(label.name),
-        );
-
-        if (chosen.length) {
-          await prisma.issueLabel.createMany({
-            data: chosen.map((label) => ({
-              issueId: issue.id,
-              labelId: label.id,
-            })),
-            skipDuplicates: true,
-          });
-        }
-      }
-    }
-    if (
-      !issue.assigneeId &&
-      team?.triageOwnerId &&
-      team.triageOwnerId !== userId
-    ) {
-      const { filterUnmuted } = await import("@/lib/services/notifications");
-      const [owner] = await filterUnmuted([team.triageOwnerId], "ASSIGNED");
-
-      if (owner) {
-        await prisma.notification.create({
-          data: {
-            userId: owner,
-            teamId,
-            issueId: issue.id,
-            type: "ASSIGNED",
-            title: `Triage: ${issue.title}`,
-          },
-        });
-        const { emailInboxNotices } =
-          await import("@/lib/services/notifications");
-
-        await emailInboxNotices({
-          userIds: [owner],
-          type: "ASSIGNED",
-          title: `Triage: ${issue.title}`,
-          issueId: issue.id,
-        });
-      }
-    }
-    await notifyTeamSlack(team, `Created: ${issue.title}`);
-    if (issue.assigneeId && issue.assigneeId !== userId) {
-      const { emailInboxNotices } =
-        await import("@/lib/services/notifications");
-
-      await emailInboxNotices({
-        userIds: [issue.assigneeId],
-        type: "ASSIGNED",
-        title: `Assigned: ${issue.title}`,
-        issueId: issue.id,
-      });
-    }
-    const { recordActivity } = await import("@/lib/services/surface");
-
-    await recordActivity(issue.id, userId, "created", "", issue.title);
-  } catch {
-    // non-blocking
-  }
-
-  // Automations run last and write straight to the row, so they can't re-trigger themselves.
-  const { runAutomations } = await import("@/lib/services/automations");
-  const ranOnCreate = await runAutomations(teamId, issue.id, "created", userId);
-
-  if (ranOnCreate) {
+  // Automations ran last from the event and write straight to the row, so they can't
+  // re-trigger themselves. The caller gets the issue as they left it.
+  if (result.automationsRan > 0) {
     const fresh = await prisma.issue.findFirst({
       where: { id: issue.id, teamId },
       include: issueInclude,
@@ -619,17 +568,11 @@ export async function updateIssue(
   }
 
   if (data.assigneeId && data.assigneeId !== existing.assigneeId) {
-    const { ensureSubscribed, notifyIssueSubscribers } =
-      await import("@/lib/services/notifications");
+    // The assignee watches the issue from now on; the "Assigned" notice itself is a
+    // consumer of the issue.updated event.
+    const { ensureSubscribed } = await import("@/lib/services/notifications");
 
     await ensureSubscribed(issueId, data.assigneeId);
-    await notifyIssueSubscribers({
-      teamId,
-      issueId,
-      actorId: userId,
-      type: "ASSIGNED",
-      title: `Assigned: ${existing.title}`,
-    });
   }
 
   const triageAt = nextTriageAt(existing, {
@@ -734,23 +677,65 @@ export async function updateIssue(
     throw new ConflictError("Issue revision conflict", current);
   }
 
+  let updatedEvent: DomainEvent | undefined;
   const { readerIds, ...columnData } = data;
-  const updated = await prisma.issue.updateMany({
-    where: {
-      id: issueId,
-      teamId,
-      ...(expected != null ? { revision: expected } : {}),
-    },
-    data: {
-      ...columnData,
-      assigneeId: data.assigneeId === undefined ? undefined : data.assigneeId,
-      cycleId: data.cycleId === undefined ? undefined : data.cycleId,
-      ...(triageAt !== undefined ? { triageAt } : {}),
-      ...(data.status
-        ? lifecycleStamps(existing.status, data.status, existing, new Date())
-        : {}),
-      revision: { increment: 1 },
-    },
+  const updated = await prisma.$transaction(async (tx) => {
+    const result = await tx.issue.updateMany({
+      where: {
+        id: issueId,
+        teamId,
+        ...(expected != null ? { revision: expected } : {}),
+      },
+      data: {
+        ...columnData,
+        assigneeId: data.assigneeId === undefined ? undefined : data.assigneeId,
+        cycleId: data.cycleId === undefined ? undefined : data.cycleId,
+        ...(triageAt !== undefined ? { triageAt } : {}),
+        ...(data.status
+          ? lifecycleStamps(existing.status, data.status, existing, new Date())
+          : {}),
+        revision: { increment: 1 },
+      },
+    });
+
+    if (result.count === 0) return result;
+
+    if (readerIds) {
+      await tx.issueReader.deleteMany({ where: { issueId } });
+      if (readerIds.length) {
+        await tx.issueReader.createMany({
+          data: readerIds.map((readerId) => ({ issueId, userId: readerId })),
+        });
+      }
+    }
+
+    updatedEvent = await recordDomainEvent(
+      {
+        teamId,
+        type: "issue.updated",
+        actorId: userId,
+        resourceType: "issue",
+        resourceId: issueId,
+        payload: {
+          previousRevision: existing.revision,
+          revision: existing.revision + 1,
+          changes: data,
+          // What the changed fields held before, so the fact alone can explain the change.
+          before: {
+            title: existing.title,
+            status: existing.status,
+            priority: existing.priority,
+            assigneeId: existing.assigneeId,
+            cycleId: existing.cycleId,
+            projectId: existing.projectId,
+            dueDate: existing.dueDate,
+          },
+        },
+      },
+      tx,
+    );
+
+    return result;
   });
 
   if (updated.count === 0) {
@@ -759,14 +744,6 @@ export async function updateIssue(
     throw new ConflictError("Issue revision conflict", current);
   }
 
-  if (readerIds) {
-    await prisma.issueReader.deleteMany({ where: { issueId } });
-    if (readerIds.length) {
-      await prisma.issueReader.createMany({
-        data: readerIds.map((readerId) => ({ issueId, userId: readerId })),
-      });
-    }
-  }
   if (
     data.visibility === "RESTRICTED" &&
     existing.visibility !== "RESTRICTED"
@@ -784,109 +761,19 @@ export async function updateIssue(
 
   const saved = await getIssueById(teamId, issueId);
 
-  if (data.status && data.status !== existing.status && saved) {
-    const { notifyIssueSubscribers } =
-      await import("@/lib/services/notifications");
+  // Notifications, activity, Slack, GitHub, webhooks and automations all hang off the
+  // stored event, in that order, each isolated from the others.
+  const result = updatedEvent
+    ? await dispatchDomainEvent({
+        event: updatedEvent,
+        snapshot: { before: existing, after: saved, changes: data },
+      })
+    : { automationsRan: 0 };
 
-    await notifyIssueSubscribers({
-      teamId,
-      issueId,
-      actorId: userId,
-      type: "STATUS_CHANGED",
-      title: `Status changed: ${saved.title}`,
-    });
-  }
+  if (result.automationsRan > 0) {
+    const fresh = await getIssueById(teamId, issueId);
 
-  if (saved) {
-    const { recordActivity, notifyTeamSlack } =
-      await import("@/lib/services/surface");
-    const fields = [
-      "title",
-      "description",
-      "status",
-      "priority",
-      "estimate",
-      "dueDate",
-      "assigneeId",
-      "cycleId",
-      "projectId",
-      "parentId",
-    ] as const;
-
-    const asText = (value: unknown) => {
-      if (value == null || value === "") return "";
-      if (value instanceof Date) return value.toISOString();
-
-      return String(value);
-    };
-
-    for (const field of fields) {
-      if (
-        data[field] !== undefined &&
-        asText(data[field]) !== asText(existing[field])
-      ) {
-        await recordActivity(
-          issueId,
-          userId,
-          field,
-          asText(existing[field]),
-          asText(data[field]),
-        );
-      }
-    }
-    const team = await prisma.team.findUnique({ where: { id: teamId } });
-
-    if (data.assigneeId && data.assigneeId !== existing.assigneeId) {
-      await notifyTeamSlack(team, `Assigned: ${saved.title}`);
-    }
-    if (data.status && data.status !== existing.status) {
-      await notifyTeamSlack(
-        team,
-        `Status ${existing.status} → ${data.status}: ${saved.title}`,
-      );
-      try {
-        const { commentOnLinkedPullRequest } = await import("@/lib/github");
-
-        await commentOnLinkedPullRequest(issueId, String(data.status));
-      } catch (error) {
-        // eslint-disable-next-line no-console
-        console.error("GitHub status comment failed", error);
-      }
-    }
-    const { dispatchWebhooks } = await import("@/lib/services/webhooks");
-
-    await dispatchWebhooks(teamId, "issue.updated", saved);
-  }
-
-  if (saved) {
-    const { runAutomations } = await import("@/lib/services/automations");
-    const ran = await runAutomations(
-      teamId,
-      issueId,
-      {
-        statusChanged: Boolean(data.status && data.status !== existing.status),
-        priorityChanged: Boolean(
-          data.priority && data.priority !== existing.priority,
-        ),
-        assigneeChanged: Boolean(
-          data.assigneeId && data.assigneeId !== existing.assigneeId,
-        ),
-        dueChanged: Boolean(
-          data.dueDate !== undefined &&
-          String(data.dueDate ?? "") !== String(existing.dueDate ?? ""),
-        ),
-        cycleChanged: Boolean(
-          data.cycleId !== undefined && data.cycleId !== existing.cycleId,
-        ),
-      },
-      userId,
-    );
-
-    if (ran) {
-      const fresh = await getIssueById(teamId, issueId);
-
-      if (fresh) return fresh;
-    }
+    if (fresh) return fresh;
   }
 
   // A finished sub-issue may finish its parent (team setting).
@@ -1014,9 +901,17 @@ export async function deleteIssue(
     });
   });
 
-  const { dispatchWebhooks } = await import("@/lib/services/webhooks");
-
-  await dispatchWebhooks(teamId, "issue.deleted", { id: issueId });
+  await emitDomainEvent(
+    {
+      teamId,
+      type: "issue.deleted",
+      actorId: userId,
+      resourceType: "issue",
+      resourceId: issueId,
+      payload: { number: existing.number },
+    },
+    { bestEffort: true },
+  );
 }
 
 export const BOARD_STATUSES: IssueStatus[] = [
@@ -1173,15 +1068,17 @@ export async function archiveIssue(
   });
   const saved = await getIssueById(teamId, issueId);
 
-  try {
-    const { recordActivity } = await import("@/lib/services/surface");
-    const { dispatchWebhooks } = await import("@/lib/services/webhooks");
-
-    await recordActivity(issueId, userId, "archived", "", "archived");
-    await dispatchWebhooks(teamId, "issue.archived", saved);
-  } catch {
-    // non-blocking
-  }
+  await emitDomainEvent(
+    {
+      teamId,
+      type: "issue.archived",
+      actorId: userId,
+      resourceType: "issue",
+      resourceId: issueId,
+      payload: {},
+    },
+    { snapshot: { issue: saved }, bestEffort: true },
+  );
 
   return saved;
 }
@@ -1206,15 +1103,17 @@ export async function restoreIssue(
   });
   const saved = await getIssueById(teamId, issueId);
 
-  try {
-    const { recordActivity } = await import("@/lib/services/surface");
-    const { dispatchWebhooks } = await import("@/lib/services/webhooks");
-
-    await recordActivity(issueId, userId, "archived", "archived", "");
-    await dispatchWebhooks(teamId, "issue.restored", saved);
-  } catch {
-    // non-blocking
-  }
+  await emitDomainEvent(
+    {
+      teamId,
+      type: "issue.restored",
+      actorId: userId,
+      resourceType: "issue",
+      resourceId: issueId,
+      payload: {},
+    },
+    { snapshot: { issue: saved }, bestEffort: true },
+  );
 
   return saved;
 }

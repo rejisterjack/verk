@@ -34,6 +34,7 @@ export default defineConfig([globalIgnores([
     "**/.DS_Store",
     "**/node_modules",
     "**/coverage",
+    "lib/generated/**",
     "**/.next",
     "**/build",
     "!**/.commitlintrc.cjs",

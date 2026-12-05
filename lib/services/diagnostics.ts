@@ -1,0 +1,156 @@
+import { Prisma } from "@/lib/generated/prisma/client";
+import { deploymentHealth } from "@/lib/config-health";
+import { prisma } from "@/lib/db";
+import {
+  type HandlerRun,
+  recentHandlerRuns,
+} from "@/lib/services/event-handlers";
+import { jobHealth } from "@/lib/services/jobs";
+
+const DAY_MS = 86_400_000;
+const REMEMBERED_HANDLER_RUNS = 25;
+
+async function databaseCheck() {
+  const started = Date.now();
+
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+
+    return { ok: true, latencyMs: Date.now() - started };
+  } catch (error) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      error: error instanceof Error ? error.message : "Database unreachable",
+    };
+  }
+}
+
+/** The newest applied migration, or null when the database was created with `db push`. */
+async function lastMigration() {
+  try {
+    const rows = await prisma.$queryRaw<
+      { migration_name: string; finished_at: Date }[]
+    >(Prisma.sql`
+      SELECT migration_name, finished_at
+      FROM "_prisma_migrations"
+      WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL
+      ORDER BY finished_at DESC
+      LIMIT 1
+    `);
+    const row = rows[0];
+
+    return row
+      ? { name: row.migration_name, finishedAt: row.finished_at }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function eventStats(teamId: string, since: Date) {
+  const [total, last24h, newest, byType] = await Promise.all([
+    prisma.domainEvent.count({ where: { teamId } }),
+    prisma.domainEvent.count({ where: { teamId, createdAt: { gte: since } } }),
+    prisma.domainEvent.findFirst({
+      where: { teamId },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    }),
+    prisma.domainEvent.groupBy({
+      by: ["type"],
+      where: { teamId, createdAt: { gte: since } },
+      _count: { _all: true },
+    }),
+  ]);
+
+  return {
+    total,
+    last24h,
+    newestAt: newest?.createdAt ?? null,
+    byType: byType
+      .map((row) => ({ type: row.type, count: row._count._all }))
+      .sort((a, b) => b.count - a.count),
+  };
+}
+
+async function webhookStats(teamId: string, since: Date) {
+  const [configured, enabled, pending, failed, delivered24h, attention] =
+    await Promise.all([
+      prisma.webhook.count({ where: { teamId } }),
+      prisma.webhook.count({ where: { teamId, disabledAt: null } }),
+      prisma.webhookDelivery.count({
+        where: { teamId, status: "pending" },
+      }),
+      prisma.webhookDelivery.count({ where: { teamId, status: "failed" } }),
+      prisma.webhookDelivery.count({
+        where: { teamId, status: "delivered", deliveredAt: { gte: since } },
+      }),
+      prisma.webhookDelivery.findMany({
+        where: { teamId, status: { in: ["failed", "pending"] } },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+        select: {
+          id: true,
+          event: true,
+          status: true,
+          attempts: true,
+          lastCode: true,
+          lastError: true,
+          nextAttemptAt: true,
+          createdAt: true,
+          webhook: { select: { url: true } },
+        },
+      }),
+    ]);
+
+  return {
+    configured,
+    enabled,
+    pending,
+    failed,
+    delivered24h,
+    attention,
+  };
+}
+
+/**
+ * Everything an admin needs to judge whether this team's background work is healthy:
+ * the queue, the events and their handlers, webhook deliveries, the database and the
+ * deployment's configuration. Never throws on a single missing piece.
+ */
+export async function teamDiagnostics(teamId: string, now = new Date()) {
+  const since = new Date(now.getTime() - DAY_MS);
+  const [database, migration, config, jobs, workspaceJobs, events, webhooks] =
+    await Promise.all([
+      databaseCheck(),
+      lastMigration(),
+      deploymentHealth(),
+      jobHealth(teamId),
+      jobHealth(),
+      eventStats(teamId, since),
+      webhookStats(teamId, since),
+    ]);
+  const handlerRuns = recentHandlerRuns(100)
+    .filter((run: HandlerRun) => run.teamId === teamId)
+    .slice(0, REMEMBERED_HANDLER_RUNS);
+
+  return {
+    generatedAt: now.toISOString(),
+    database,
+    migration,
+    config,
+    jobs: { ...jobs, workspace: workspaceJobs },
+    events: {
+      ...events,
+      handlers: {
+        remembered: handlerRuns.length,
+        failed: handlerRuns.filter((run) => !run.ok).length,
+        recent: handlerRuns,
+      },
+    },
+    webhooks,
+  };
+}
+
+export type TeamDiagnostics = Awaited<ReturnType<typeof teamDiagnostics>>;

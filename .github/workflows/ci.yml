@@ -7,9 +7,25 @@ on:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: verk
+          POSTGRES_PASSWORD: verk
+          POSTGRES_DB: verk_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U verk -d verk_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
-      # The `secrets` context is not allowed in a step-level `if:`, so expose the one bit we need.
-      HAS_E2E_DB: ${{ secrets.DATABASE_URL != '' && 'true' || 'false' }}
+      DATABASE_URL: postgresql://verk:verk@localhost:5432/verk_test
+      DIRECT_URL: postgresql://verk:verk@localhost:5432/verk_test
+      AUTH_SECRET: ci-only-secret-not-for-production
+      AUTH_URL: http://localhost:3000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,44 +34,29 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx prisma generate
+      - name: Validate schema.prisma
+        run: npx prisma validate
       - run: npm run lint
       - run: npx tsc --noEmit
       - run: npm test
       - name: Production build (Serwist SW)
-        env:
-          # Build without DB migrate; generate client already ran
-          DATABASE_URL: postgresql://user:pass@localhost:5432/verk
-          DIRECT_URL: postgresql://user:pass@localhost:5432/verk
-          AUTH_SECRET: ci-build-secret-not-for-production
-          AUTH_URL: http://localhost:3000
         run: npx next build --webpack
       - name: PWA manifest + SW artifacts
         run: |
           test -f public/manifest.webmanifest
           test -f public/sw.js
           test -f public/icons/icon-192.png
-      # E2E needs a Postgres database (use a throwaway Neon branch, never production: the seed
-      # resets the demo team's data). Without the secret the job still passes, but says so loudly.
-      - name: E2E skipped (no DATABASE_URL secret)
-        if: ${{ env.HAS_E2E_DB != 'true' }}
+      - name: Apply migrations to the service database
+        run: npx prisma migrate deploy
+      - name: Migrations reproduce schema.prisma (no drift)
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+      - name: Seed + Playwright
         run: |
-          echo "::warning title=E2E skipped::Set the DATABASE_URL, DIRECT_URL and AUTH_SECRET repository secrets (a throwaway Neon branch) to run the Playwright suite."
-          echo "### E2E skipped" >> "$GITHUB_STEP_SUMMARY"
-          echo "No \`DATABASE_URL\` secret, so \`tests/e2e\` did not run. Unit tests, types, lint and the build did." >> "$GITHUB_STEP_SUMMARY"
-      - name: Migrate, seed + Playwright
-        if: ${{ env.HAS_E2E_DB == 'true' }}
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          DIRECT_URL: ${{ secrets.DIRECT_URL }}
-          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
-          AUTH_URL: http://localhost:3000
-        run: |
-          npx prisma migrate deploy
           npm run db:seed
           npx playwright install --with-deps chromium
           npm run test:e2e
       - name: Upload Playwright report on failure
-        if: ${{ failure() && env.HAS_E2E_DB == 'true' }}
+        if: ${{ failure() }}
         uses: actions/upload-artifact@v4
         with:
           name: test-results

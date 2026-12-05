@@ -179,13 +179,26 @@ export function samplePayload(event: string) {
 }
 
 /** One HTTP attempt for a recorded delivery; updates its row and schedules a retry if due. */
+async function scheduleRetry(teamId: string, runAt: Date) {
+  const { enqueueJob } = await import("@/lib/services/jobs");
+  const minute = Math.floor(runAt.getTime() / 60_000);
+
+  await enqueueJob({
+    kind: "webhook.retry_due",
+    teamId,
+    runAt,
+    payload: { limit: 100 },
+    dedupeKey: `webhook-retry:${teamId}:${minute}`,
+  });
+}
+
 async function attemptDelivery(deliveryId: string) {
   const delivery = await prisma.webhookDelivery.findUnique({
     where: { id: deliveryId },
     include: { webhook: true },
   });
 
-  if (!delivery || delivery.status === "delivered") return;
+  if (!delivery || delivery.status === "delivered") return delivery;
   const hook = delivery.webhook;
   const attempts = delivery.attempts + 1;
   let code: number | null = null;
@@ -193,7 +206,7 @@ async function attemptDelivery(deliveryId: string) {
 
   if (hook.disabledAt || !isSafeWebhookUrl(hook.url)) {
     // A disabled hook, or one whose address is now refused, is not retried at all.
-    await prisma.webhookDelivery.update({
+    return prisma.webhookDelivery.update({
       where: { id: deliveryId },
       data: {
         status: "failed",
@@ -204,8 +217,6 @@ async function attemptDelivery(deliveryId: string) {
         nextAttemptAt: null,
       },
     });
-
-    return;
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DELIVERY_TIMEOUT_MS);
@@ -234,7 +245,7 @@ async function attemptDelivery(deliveryId: string) {
   }
 
   if (!failure) {
-    await prisma.webhookDelivery.update({
+    return prisma.webhookDelivery.update({
       where: { id: deliveryId },
       data: {
         status: "delivered",
@@ -245,12 +256,10 @@ async function attemptDelivery(deliveryId: string) {
         nextAttemptAt: null,
       },
     });
-
-    return;
   }
   const next = nextAttemptAt(attempts, code);
 
-  await prisma.webhookDelivery.update({
+  const updated = await prisma.webhookDelivery.update({
     where: { id: deliveryId },
     data: {
       status: next ? "pending" : "failed",
@@ -260,6 +269,10 @@ async function attemptDelivery(deliveryId: string) {
       nextAttemptAt: next,
     },
   });
+
+  if (next) await scheduleRetry(delivery.teamId, next);
+
+  return updated;
 }
 
 /**

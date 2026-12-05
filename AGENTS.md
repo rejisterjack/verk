@@ -43,14 +43,31 @@ If a code change seems to "not apply" (old styling, old logic running), suspect 
 - Retries use `nextAttemptAt` scheduling — never `await sleep()` inline in the queue loop (one failing op must not block others).
 - The cache self-heals stale seed rows on hydrate (`lib/offline/reconcile.ts`): rows whose number the server serves under a different id get evicted. Don't "fix" 404s by deleting the 404-drop logic.
 
+## Domain events, handlers & logs (`lib/services/event-handlers.ts`)
+
+- Services **record** a `DomainEvent` (inside the mutation's transaction when there is one) and dispatch it. They never call `dispatchWebhooks`, `notifyIssueSubscribers`, `notifyTeamSlack` or `runAutomations` directly — consumers live in `lib/services/issue-event-handlers.ts`, in the order the services used to call them.
+- **Automations run last and stay synchronous**: `createIssue`/`updateIssue` return the row as automations left it (they re-read when `automationsRan > 0`). Don't move automations into a job without changing those callers.
+- Handlers are isolated: one failing handler logs `event.handler.failed` with its `eventId` and the rest still run. `snapshot` carries the resource as the caller saw it; `cache` is shared per dispatch (use `teamFor(ctx)` for the team row).
+- Paths that were never transactional emit with `bestEffort: true`: a failed event write is logged and handlers still run on an `unrecorded-*` event, so side effects are never lost.
+- New logs go through `lib/logger.ts` as JSON lines — don't add `console.log` to services (a few older modules still do; migrate them when you touch them). Ids (`requestId`, `workerId`, `jobId`, `eventId`) come from the AsyncLocalStorage in `lib/request-context.ts`. `LOG_LEVEL=debug` traces every handler; the logger is quiet under vitest unless `LOG_LEVEL` is set.
+- Admin diagnostics: `/t/{team}/settings/system` and `GET /api/teams/{id}/diagnostics` (ADMIN) show queue, handler, webhook-delivery, database and configuration health — never a credential value.
+- Migrations are additive from the platform kernel on; see `docs/migrations.md`. CI runs `prisma validate` and a `prisma migrate diff` drift check.
+
 ## Board drag & drop (`components/board-view.tsx`)
 
 Guards that must survive refactors: self-drop no-op (`over.id === active.id`), bounded collision detection (off-board drops cancel), Escape-to-cancel with `dragCancelledRef`, `columnKey` persisted through sync acks (via the op's top-level `columnKey`, never the payload), and the KeyboardSensor (M picks up, arrows move, Enter/Space drop).
 
+## Browser verification
+
+- Use the `chrome-devtools` MCP server as the primary tool for live UI inspection. Use it to navigate flows, inspect the console and network, capture screenshots, measure computed styles, test responsive states, and run Lighthouse where relevant.
+- For stale UI, use DevTools to inspect `navigator.serviceWorker.controller`, unregister development service workers, clear caches, and reload with cache disabled before changing code.
+- Playwright is the automated regression gate, not a substitute for interactive DevTools inspection. Run the existing targeted spec while iterating and the broader suite only when the change warrants it or the user requests it.
+- Do not install Playwright browsers, launch a broad Playwright suite, or create new browser-test infrastructure merely to inspect a page when Chrome DevTools MCP is available. If the MCP is missing from the current tool catalog after configuration, say that a Codex restart/new thread is required instead of silently switching tools.
+
 ## Gates — run before declaring anything done
 
 ```sh
-npx tsc --noEmit && npx eslint <changed files> && npx vitest run   # 663 tests
+npx tsc --noEmit && npx eslint <changed files> && npx vitest run   # 690 tests
 ```
 
-Live-verify UI changes in the browser (computed styles + a Lighthouse snapshot for a11y-relevant work). Demo login: `demo@verk.dev` / `demo1234`. If you move demo data while testing, restore it.
+Live-verify UI changes with Chrome DevTools MCP (computed styles + a Lighthouse snapshot for a11y-relevant work). Demo login: `demo@verk.dev` / `demo1234`. If you move demo data while testing, restore it.

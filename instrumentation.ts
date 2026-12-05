@@ -1,27 +1,35 @@
+/**
+ * Next compiles this file for every runtime and calls `register` in each, so anything that is
+ * not needed everywhere is imported lazily inside the function that needs it (the pattern from
+ * node_modules/next/dist/docs/01-app/02-guides/instrumentation.md).
+ */
+
 export async function register() {
-  if (process.env.NEXT_RUNTIME === "nodejs") {
-    if (process.env.NODE_ENV === "production") {
-      const missing: string[] = [];
+  if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  if (process.env.NODE_ENV !== "production") return;
 
-      if (!process.env.DATABASE_URL) missing.push("DATABASE_URL");
-      if (!process.env.AUTH_SECRET) missing.push("AUTH_SECRET");
-      if (!process.env.AUTH_URL) missing.push("AUTH_URL");
+  const { deploymentHealth } = await import("@/lib/config-health");
+  const { logger } = await import("@/lib/logger");
+  const health = deploymentHealth();
 
-      if (missing.length) {
-        // eslint-disable-next-line no-console
-        console.error(
-          `CRITICAL CONFIG: missing required env: ${missing.join(", ")}`,
-        );
-      }
-
-      if (process.env.DEMO_MODE === "true") {
-        // eslint-disable-next-line no-console
-        console.warn(
-          "DEMO_MODE=true: open registration/team deletion are locked; treat as shared playground.",
-        );
-      }
-    }
+  if (health.missingRequired.length) {
+    logger.error("config.missing_required_env", {
+      missing: health.missingRequired,
+    });
   }
+
+  if (health.demoMode) {
+    logger.warn("config.demo_mode", {
+      note: "open registration and team deletion are locked; treat as a shared playground",
+    });
+  }
+
+  logger.info("server.started", {
+    nodeEnv: health.nodeEnv,
+    integrations: health.integrations
+      .filter((integration) => integration.configured)
+      .map((integration) => integration.key),
+  });
 }
 
 export async function onRequestError(
@@ -29,6 +37,7 @@ export async function onRequestError(
   request: {
     path: string;
     method: string;
+    headers?: NodeJS.Dict<string | string[]>;
   },
   context: {
     routerKind: string;
@@ -36,11 +45,39 @@ export async function onRequestError(
     routeType: string;
   },
 ) {
-  // eslint-disable-next-line no-console
-  console.error(`[Unhandled Error] ${request.method} ${request.path}:`, {
-    message: err.message,
-    digest: err.digest,
+  const facts = {
+    method: request.method,
+    path: request.path,
     routePath: context.routePath,
     routeType: context.routeType,
-  });
+    routerKind: context.routerKind,
+    digest: err.digest,
+  };
+
+  if (process.env.NEXT_RUNTIME !== "nodejs") {
+    // eslint-disable-next-line no-console -- the structured logger is Node-only
+    console.error(
+      `[Unhandled Error] ${request.method} ${request.path}`,
+      facts,
+      err,
+    );
+
+    return;
+  }
+
+  const { logger } = await import("@/lib/logger");
+  const { REQUEST_ID_HEADER, sanitizeRequestId } =
+    await import("@/lib/request-context");
+  const header = request.headers?.[REQUEST_ID_HEADER];
+
+  logger.error(
+    "request.unhandled_error",
+    {
+      ...facts,
+      requestId: sanitizeRequestId(
+        typeof header === "string" ? header : header?.[0],
+      ),
+    },
+    err,
+  );
 }

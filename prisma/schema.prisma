@@ -301,6 +301,8 @@ model Team {
   projectContributions ProjectTeam[]
   dashboards          Dashboard[]
   askForms            AskForm[]
+  domainEvents        DomainEvent[]
+  backgroundJobs      BackgroundJob[]
 
   @@unique([slackTeamId, slackChannelId])
   @@index([slackTeamId])
@@ -1397,4 +1399,51 @@ model AskForm {
   team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
 
   @@index([teamId])
+}
+
+/// Durable, versioned facts emitted by domain services. Integrations, live updates,
+/// notifications, and automations can consume these without coupling themselves to
+/// the request that performed the mutation.
+model DomainEvent {
+  id            String   @id @default(cuid())
+  teamId        String
+  type          String
+  schemaVersion Int      @default(1)
+  actorId       String?
+  resourceType  String
+  resourceId    String?
+  payload       Json
+  createdAt     DateTime @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId, createdAt])
+  @@index([teamId, type, createdAt])
+  @@index([resourceType, resourceId])
+}
+
+/// PostgreSQL-backed work queue for retryable tasks. Workers claim rows with a
+/// lease so an interrupted serverless invocation can be recovered safely.
+model BackgroundJob {
+  id          String    @id @default(cuid())
+  teamId      String?
+  kind        String
+  payload     Json
+  status      String    @default("queued")
+  runAt       DateTime  @default(now())
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(8)
+  lockedAt    DateTime?
+  lockedBy    String?
+  lastError   String?
+  dedupeKey   String?   @unique
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  team Team? @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([status, runAt])
+  @@index([lockedAt])
+  @@index([teamId, createdAt])
 }

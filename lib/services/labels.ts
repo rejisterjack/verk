@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import { emitDomainEvent } from "@/lib/services/domain-events";
 
 const labelSchema = z.object({
   name: z.string().min(1).max(40),
@@ -98,22 +99,22 @@ export async function setIssueLabels(
       .map((row) => row.label.name)
       .sort()
       .join(", ");
-
-    if (before !== after) {
-      const { recordActivity } = await import("@/lib/services/surface");
-
-      await recordActivity(issueId, actorId, "labels", before, after);
-    }
-
     // Only labels that were not there before count as "added".
     const had = new Set(issue.labels.map((row) => row.labelId));
     const labelsAdded = [...new Set(labelIds)].filter((id) => !had.has(id));
 
-    if (labelsAdded.length) {
-      const { runAutomations } = await import("@/lib/services/automations");
-
-      await runAutomations(teamId, issueId, { labelsAdded }, actorId);
-    }
+    // The activity entry and the label automations both describe the stored event.
+    await emitDomainEvent(
+      {
+        teamId,
+        type: "issue.labeled",
+        actorId,
+        resourceType: "issue",
+        resourceId: issueId,
+        payload: { added: labelsAdded, before, after },
+      },
+      { bestEffort: true },
+    );
   }
 
   return saved;

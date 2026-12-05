@@ -1,0 +1,386 @@
+import { notFound } from "next/navigation";
+
+import { SettingsHeader, SettingsPage } from "@/components/settings-page";
+import { requireTeamBySlug } from "@/lib/rbac";
+import { listRecentDomainEvents } from "@/lib/services/domain-events";
+import { teamDiagnostics } from "@/lib/services/diagnostics";
+
+function timestamp(value: Date) {
+  return value.toISOString().slice(0, 16).replace("T", " ");
+}
+
+function host(url: string) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/** One figure in a row of cards. `tone` is a semantic text color class. */
+function Stat({
+  label,
+  value,
+  tone = "text-foreground",
+}: {
+  label: string;
+  value: number | string;
+  tone?: string;
+}) {
+  return (
+    <div className="rounded-lg border border-separator bg-surface px-3 py-2.5">
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className={`mt-0.5 text-xl font-semibold ${tone}`}>{value}</dd>
+    </div>
+  );
+}
+
+function SectionTitle({
+  id,
+  title,
+  children,
+}: {
+  id: string;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <h2 className="text-sm font-semibold" id={id}>
+        {title}
+      </h2>
+      <p className="text-xs text-muted">{children}</p>
+    </div>
+  );
+}
+
+export default async function SystemHealthPage({
+  params,
+}: {
+  params: Promise<{ teamSlug: string }>;
+}) {
+  const { teamSlug } = await params;
+  let teamCtx;
+
+  try {
+    teamCtx = await requireTeamBySlug(teamSlug, "ADMIN");
+  } catch {
+    notFound();
+  }
+
+  const [diagnostics, events] = await Promise.all([
+    teamDiagnostics(teamCtx.team.id),
+    listRecentDomainEvents(teamCtx.team.id, 50),
+  ]);
+  const { jobs: health, webhooks, migration, config } = diagnostics;
+  const handlers = diagnostics.events.handlers;
+
+  return (
+    <SettingsPage width="lg">
+      <SettingsHeader
+        description="Queue, event, webhook, database and configuration health for this team. Admins only."
+        title="System health"
+      />
+
+      <section aria-labelledby="queue-heading">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold" id="queue-heading">
+              Background jobs
+            </h2>
+            <p className="text-xs text-muted">
+              Retryable work is leased from Postgres and recovered if a worker
+              stops unexpectedly. Workspace-wide: {health.workspace.queued}{" "}
+              queued · {health.workspace.running} running ·{" "}
+              {health.workspace.failed} failed.
+            </p>
+          </div>
+          {health.oldestQueuedAt ? (
+            <p className="text-xs text-muted">
+              Oldest due: {timestamp(health.oldestQueuedAt)} UTC
+            </p>
+          ) : null}
+        </div>
+
+        <dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <Stat label="Queued" value={health.queued} />
+          <Stat label="Running" tone="text-accent" value={health.running} />
+          <Stat
+            label="Failed"
+            tone={health.failed > 0 ? "text-danger" : "text-foreground"}
+            value={health.failed}
+          />
+        </dl>
+
+        {health.recentFailures.length > 0 ? (
+          <div className="mt-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
+              Recent failures
+            </h3>
+            <ul className="mt-2 divide-y divide-separator rounded-lg border border-separator text-xs">
+              {health.recentFailures.map((failure) => (
+                <li key={failure.id} className="px-3 py-2">
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <span className="font-mono text-danger">
+                      {failure.kind}
+                    </span>
+                    <time
+                      className="text-muted"
+                      dateTime={failure.updatedAt.toISOString()}
+                    >
+                      {timestamp(failure.updatedAt)} UTC
+                    </time>
+                  </div>
+                  <p className="mt-1 text-muted">
+                    {failure.attempts} attempts ·{" "}
+                    {failure.lastError ?? "Unknown error"}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p className="mt-3 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+            No failed jobs.
+          </p>
+        )}
+      </section>
+
+      <section aria-labelledby="webhooks-heading" className="mt-8">
+        <SectionTitle id="webhooks-heading" title="Webhook deliveries">
+          Outgoing deliveries for this team. A pending delivery is waiting for
+          its next retry; a failed one gave up or was refused.
+        </SectionTitle>
+
+        <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Stat
+            label="Endpoints"
+            value={`${webhooks.enabled} / ${webhooks.configured}`}
+          />
+          <Stat
+            label="Pending"
+            tone={webhooks.pending > 0 ? "text-warning" : "text-foreground"}
+            value={webhooks.pending}
+          />
+          <Stat
+            label="Failed"
+            tone={webhooks.failed > 0 ? "text-danger" : "text-foreground"}
+            value={webhooks.failed}
+          />
+          <Stat label="Delivered 24h" value={webhooks.delivered24h} />
+        </dl>
+
+        {webhooks.attention.length > 0 ? (
+          <ul className="mt-4 divide-y divide-separator rounded-lg border border-separator text-xs">
+            {webhooks.attention.map((delivery) => (
+              <li
+                key={delivery.id}
+                className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2"
+              >
+                <span className="font-mono text-accent">{delivery.event}</span>
+                <span className="text-foreground">
+                  {host(delivery.webhook.url)}
+                </span>
+                <span
+                  className={
+                    delivery.status === "failed"
+                      ? "font-medium text-danger"
+                      : "font-medium text-warning"
+                  }
+                >
+                  {delivery.status}
+                </span>
+                <span className="text-muted">
+                  {delivery.attempts} attempts
+                  {delivery.lastCode ? ` · HTTP ${delivery.lastCode}` : ""}
+                  {delivery.lastError ? ` · ${delivery.lastError}` : ""}
+                </span>
+                <time
+                  className="text-muted sm:ml-auto"
+                  dateTime={delivery.createdAt.toISOString()}
+                >
+                  {timestamp(delivery.createdAt)} UTC
+                </time>
+              </li>
+            ))}
+          </ul>
+        ) : webhooks.configured === 0 ? (
+          <p className="mt-3 text-sm text-muted">No webhooks configured.</p>
+        ) : (
+          <p className="mt-4 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+            Nothing waiting and nothing failed.
+          </p>
+        )}
+      </section>
+
+      <section aria-labelledby="handlers-heading" className="mt-8">
+        <SectionTitle id="handlers-heading" title="Event processing">
+          Every stored event is handed to its handlers in order and each one is
+          isolated. Outcomes are remembered by this server instance; set{" "}
+          <code className="font-mono text-foreground">LOG_LEVEL=debug</code> to
+          trace every handler in the logs.
+        </SectionTitle>
+
+        <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Stat label="Events 24h" value={diagnostics.events.last24h} />
+          <Stat
+            label="Event types 24h"
+            value={diagnostics.events.byType.length}
+          />
+          <Stat
+            label="Handlers failed"
+            tone={handlers.failed > 0 ? "text-danger" : "text-foreground"}
+            value={handlers.failed}
+          />
+          <Stat label="Runs remembered" value={handlers.remembered} />
+        </dl>
+
+        {handlers.recent.length > 0 ? (
+          <ul className="mt-4 divide-y divide-separator rounded-lg border border-separator text-xs">
+            {handlers.recent.map((run) => (
+              <li
+                key={`${run.eventId}:${run.handler}`}
+                className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2"
+              >
+                <span className="font-medium text-foreground">
+                  {run.handler}
+                </span>
+                <span className="font-mono text-accent">{run.type}</span>
+                <span className={run.ok ? "text-success" : "text-danger"}>
+                  {run.ok ? "ok" : "failed"}
+                </span>
+                <span className="text-muted">
+                  {run.durationMs} ms{run.error ? ` · ${run.error}` : ""}
+                </span>
+                <time className="text-muted sm:ml-auto" dateTime={run.at}>
+                  {timestamp(new Date(run.at))} UTC
+                </time>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-3 text-sm text-muted">
+            No handler runs remembered yet on this server instance.
+          </p>
+        )}
+      </section>
+
+      <section aria-labelledby="database-heading" className="mt-8">
+        <SectionTitle id="database-heading" title="Database &amp; migrations">
+          A round trip to Postgres and the newest migration applied to it.
+        </SectionTitle>
+
+        <dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <Stat
+            label="Database"
+            tone={diagnostics.database.ok ? "text-success" : "text-danger"}
+            value={diagnostics.database.ok ? "Reachable" : "Unreachable"}
+          />
+          <Stat
+            label="Latency"
+            value={`${diagnostics.database.latencyMs} ms`}
+          />
+          <Stat
+            label="Last migration"
+            tone="text-accent"
+            value={migration ? migration.name : "None (db push)"}
+          />
+        </dl>
+        {migration ? (
+          <p className="mt-2 text-xs text-muted">
+            Applied {timestamp(migration.finishedAt)} UTC
+          </p>
+        ) : null}
+        {diagnostics.database.ok ? null : (
+          <p className="mt-2 text-xs text-danger">
+            {diagnostics.database.error}
+          </p>
+        )}
+      </section>
+
+      <section aria-labelledby="config-heading" className="mt-8">
+        <SectionTitle id="config-heading" title="Configuration">
+          Which capabilities this deployment has credentials for. Values are
+          never shown.
+        </SectionTitle>
+
+        {config.missingRequired.length > 0 ? (
+          <p className="mt-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+            Missing required environment: {config.missingRequired.join(", ")}
+          </p>
+        ) : (
+          <p className="mt-3 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+            All required environment variables are set.
+          </p>
+        )}
+
+        <ul className="mt-3 flex flex-wrap gap-1.5">
+          {config.demoMode ? (
+            <li className="rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-xs text-warning">
+              Demo mode
+            </li>
+          ) : null}
+          {config.integrations.map((integration) => (
+            <li
+              key={integration.key}
+              className={
+                integration.configured
+                  ? "rounded-full border border-success/30 bg-success/10 px-2.5 py-0.5 text-xs text-success"
+                  : "rounded-full border border-separator bg-surface px-2.5 py-0.5 text-xs text-muted"
+              }
+            >
+              {integration.label}
+              <span className="sr-only">
+                {integration.configured ? " configured" : " not configured"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section aria-labelledby="events-heading" className="mt-8">
+        <h2 className="text-sm font-semibold" id="events-heading">
+          Recent domain events
+        </h2>
+        <p className="text-xs text-muted">
+          Versioned facts committed with product changes and retained for 90
+          days.
+        </p>
+        {diagnostics.events.byType.length > 0 ? (
+          <p className="mt-2 text-xs text-muted">
+            Last 24 hours:{" "}
+            {diagnostics.events.byType
+              .map((row) => `${row.type} ${row.count}`)
+              .join(" · ")}
+          </p>
+        ) : null}
+        {events.length > 0 ? (
+          <ul className="mt-3 divide-y divide-separator rounded-lg border border-separator text-xs">
+            {events.map((event) => (
+              <li
+                key={event.id}
+                className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2"
+              >
+                <span className="font-mono text-accent">{event.type}</span>
+                <span className="min-w-0 break-all text-muted">
+                  {event.resourceType}
+                  {event.resourceId ? ` · ${event.resourceId}` : ""}
+                </span>
+                <time
+                  className="text-muted sm:ml-auto"
+                  dateTime={event.createdAt.toISOString()}
+                >
+                  {timestamp(event.createdAt)} UTC · v{event.schemaVersion}
+                </time>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-3 text-sm text-muted">
+            Events will appear after an issue or comment is created or updated.
+          </p>
+        )}
+      </section>
+    </SettingsPage>
+  );
+}

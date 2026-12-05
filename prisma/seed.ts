@@ -61,6 +61,8 @@ export async function seedDemo() {
     create: { userId: teammate.id, teamId: team.id, role: "MEMBER" },
   });
 
+  await prisma.backgroundJob.deleteMany({ where: { teamId: team.id } });
+  await prisma.domainEvent.deleteMany({ where: { teamId: team.id } });
   await prisma.attachment.deleteMany({
     where: { issue: { teamId: team.id } },
   });

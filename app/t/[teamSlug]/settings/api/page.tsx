@@ -14,6 +14,7 @@ const GROUPS = [
   "members",
   "views",
   "webhooks",
+  "diagnostics",
 ];
 
 export default async function ApiSettingsPage({

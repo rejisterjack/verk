@@ -1,0 +1,272 @@
+import { randomUUID } from "node:crypto";
+
+import { Prisma, type BackgroundJob } from "@/lib/generated/prisma/client";
+import { prisma } from "@/lib/db";
+import { logger } from "@/lib/logger";
+import { runWithContext } from "@/lib/request-context";
+
+export const JOB_KINDS = ["maintenance.daily", "webhook.retry_due"] as const;
+
+export type JobKind = (typeof JOB_KINDS)[number];
+export type JobPayload = Record<string, unknown>;
+
+const DEFAULT_LEASE_MS = 5 * 60_000;
+const DEFAULT_RUN_BUDGET_MS = 8_000;
+
+function jsonPayload(value: JobPayload): Prisma.InputJsonValue {
+  return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+}
+
+export async function enqueueJob(input: {
+  kind: JobKind;
+  payload?: JobPayload;
+  teamId?: string | null;
+  runAt?: Date;
+  maxAttempts?: number;
+  dedupeKey?: string | null;
+}) {
+  const data = {
+    kind: input.kind,
+    payload: jsonPayload(input.payload ?? {}),
+    teamId: input.teamId ?? null,
+    runAt: input.runAt ?? new Date(),
+    maxAttempts: Math.min(25, Math.max(1, input.maxAttempts ?? 8)),
+    dedupeKey: input.dedupeKey ?? null,
+  };
+
+  if (!data.dedupeKey) return prisma.backgroundJob.create({ data });
+
+  return prisma.backgroundJob.upsert({
+    where: { dedupeKey: data.dedupeKey },
+    create: data,
+    // A duplicate producer may make a queued job eligible sooner, but it must
+    // never resurrect a completed, failed, or currently running job.
+    update: {},
+  });
+}
+
+async function claimJobs(
+  workerId: string,
+  limit: number,
+  now = new Date(),
+  leaseMs = DEFAULT_LEASE_MS,
+): Promise<BackgroundJob[]> {
+  const stale = new Date(now.getTime() - leaseMs);
+
+  return prisma.$queryRaw<BackgroundJob[]>(Prisma.sql`
+    UPDATE "BackgroundJob" AS job
+    SET
+      "status" = 'running',
+      "lockedAt" = ${now},
+      "lockedBy" = ${workerId},
+      "attempts" = job."attempts" + 1,
+      "updatedAt" = ${now}
+    WHERE job."id" IN (
+      SELECT candidate."id"
+      FROM "BackgroundJob" AS candidate
+      WHERE (
+        candidate."status" = 'queued'
+        AND candidate."runAt" <= ${now}
+      ) OR (
+        candidate."status" = 'running'
+        AND candidate."lockedAt" < ${stale}
+      )
+      ORDER BY candidate."runAt" ASC, candidate."createdAt" ASC
+      FOR UPDATE SKIP LOCKED
+      LIMIT ${Math.min(50, Math.max(1, limit))}
+    )
+    RETURNING job.*
+  `);
+}
+
+function jobPayload(job: BackgroundJob): JobPayload {
+  return job.payload &&
+    typeof job.payload === "object" &&
+    !Array.isArray(job.payload)
+    ? (job.payload as JobPayload)
+    : {};
+}
+
+async function performJob(job: BackgroundJob) {
+  const payload = jobPayload(job);
+
+  switch (job.kind as JobKind) {
+    case "maintenance.daily": {
+      const { runDailyMaintenance } =
+        await import("@/lib/services/maintenance");
+
+      await runDailyMaintenance();
+
+      return;
+    }
+    case "webhook.retry_due": {
+      const { retryDueDeliveries } = await import("@/lib/services/webhooks");
+      const limit =
+        typeof payload.limit === "number" ? Math.min(200, payload.limit) : 100;
+
+      await retryDueDeliveries(limit, job.teamId ?? undefined);
+
+      return;
+    }
+    default:
+      throw new Error(`Unknown background job kind: ${job.kind}`);
+  }
+}
+
+function retryAt(attempts: number, now = new Date()) {
+  const delay = Math.min(
+    6 * 60 * 60_000,
+    30_000 * 2 ** Math.max(0, attempts - 1),
+  );
+
+  return new Date(now.getTime() + delay);
+}
+
+async function completeJob(job: BackgroundJob) {
+  const now = new Date();
+
+  await prisma.backgroundJob.updateMany({
+    where: { id: job.id, status: "running", lockedBy: job.lockedBy },
+    data: {
+      status: "completed",
+      completedAt: now,
+      lockedAt: null,
+      lockedBy: null,
+      lastError: null,
+    },
+  });
+}
+
+async function failJob(job: BackgroundJob, error: unknown) {
+  const exhausted = job.attempts >= job.maxAttempts;
+  const message =
+    error instanceof Error
+      ? error.message.slice(0, 500)
+      : "Background job failed";
+
+  await prisma.backgroundJob.updateMany({
+    where: { id: job.id, status: "running", lockedBy: job.lockedBy },
+    data: {
+      status: exhausted ? "failed" : "queued",
+      runAt: exhausted ? job.runAt : retryAt(job.attempts),
+      lockedAt: null,
+      lockedBy: null,
+      lastError: message,
+    },
+  });
+}
+
+export async function runDueJobs(
+  options: {
+    maxJobs?: number;
+    budgetMs?: number;
+    workerId?: string;
+  } = {},
+) {
+  const maxJobs = Math.min(100, Math.max(1, options.maxJobs ?? 25));
+  const deadline =
+    Date.now() + Math.max(250, options.budgetMs ?? DEFAULT_RUN_BUDGET_MS);
+  const workerId = options.workerId ?? randomUUID();
+  const startedAt = Date.now();
+  let claimed = 0;
+  let completed = 0;
+  let failed = 0;
+
+  while (claimed < maxJobs && Date.now() < deadline) {
+    const batch = await claimJobs(workerId, Math.min(10, maxJobs - claimed));
+
+    if (!batch.length) break;
+    claimed += batch.length;
+    for (const job of batch) {
+      const jobStarted = Date.now();
+
+      try {
+        // Every log line written while the job runs carries the worker, job and team ids.
+        await runWithContext({ workerId, jobId: job.id }, () =>
+          performJob(job),
+        );
+        await completeJob(job);
+        completed += 1;
+        logger.info("job.completed", {
+          kind: job.kind,
+          teamId: job.teamId,
+          attempts: job.attempts,
+          durationMs: Date.now() - jobStarted,
+        });
+      } catch (error) {
+        await failJob(job, error);
+        failed += 1;
+        logger.error(
+          "job.failed",
+          {
+            kind: job.kind,
+            teamId: job.teamId,
+            attempts: job.attempts,
+            maxAttempts: job.maxAttempts,
+            durationMs: Date.now() - jobStarted,
+          },
+          error,
+        );
+      }
+    }
+  }
+
+  logger.info("jobs.run", {
+    claimed,
+    completed,
+    failed,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return { workerId, claimed, completed, failed };
+}
+
+export async function jobHealth(teamId?: string) {
+  const where = teamId ? { teamId } : {};
+  const [queued, running, failed, oldestQueued, recentFailures] =
+    await Promise.all([
+      prisma.backgroundJob.count({ where: { ...where, status: "queued" } }),
+      prisma.backgroundJob.count({ where: { ...where, status: "running" } }),
+      prisma.backgroundJob.count({ where: { ...where, status: "failed" } }),
+      prisma.backgroundJob.findFirst({
+        where: { ...where, status: "queued" },
+        orderBy: { runAt: "asc" },
+        select: { runAt: true },
+      }),
+      prisma.backgroundJob.findMany({
+        where: { ...where, status: "failed" },
+        orderBy: { updatedAt: "desc" },
+        take: 10,
+        select: {
+          id: true,
+          kind: true,
+          attempts: true,
+          lastError: true,
+          updatedAt: true,
+        },
+      }),
+    ]);
+
+  return {
+    queued,
+    running,
+    failed,
+    oldestQueuedAt: oldestQueued?.runAt ?? null,
+    recentFailures,
+  };
+}
+
+export async function pruneJobs(now = new Date()): Promise<number> {
+  const completedCutoff = new Date(now.getTime() - 14 * 86_400_000);
+  const failedCutoff = new Date(now.getTime() - 30 * 86_400_000);
+  const result = await prisma.backgroundJob.deleteMany({
+    where: {
+      OR: [
+        { status: "completed", updatedAt: { lt: completedCutoff } },
+        { status: "failed", updatedAt: { lt: failedCutoff } },
+      ],
+    },
+  });
+
+  return result.count;
+}

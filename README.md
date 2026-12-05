@@ -82,7 +82,8 @@ Minimal project management for solo developers and small teams — issues, cycle
 - Guest access: a guest can be limited to specific projects (Settings → Members). Every issue read path (lists, search, live updates, export, demand) is filtered by that scope
 - Generic CSV import (Settings → Import → CSV): upload any CSV, map columns to fields, preview, then import
 - AI assist: summaries on issues and triage suggestions (status, priority, labels, assignee). Set `AI_API_KEY` (and optionally `AI_API_URL`, `AI_MODEL`) for an OpenAI-compatible model; without it a keyword/extractive fallback is used. Also in MCP (`summarize_issue`, `suggest_triage`)
-- Webhook delivery log (Settings → Webhooks): every delivery with status and response, automatic retries with backoff (a team's overdue retries run whenever it fires another event, and the daily cron sweeps the rest, since Vercel Hobby crons run once a day), manual retry,
+- Webhook delivery log (Settings → Webhooks): every delivery with status and response, automatic retries with backoff through the durable background-job queue (a team's overdue retries also run whenever it fires another event, and the daily cron drains anything still waiting), manual retry,
+- System health (Settings → System health, admins only; `GET /api/teams/{id}/diagnostics`): the background-job queue, recent domain events with per-handler outcomes, webhook deliveries waiting or failed, database latency with the last applied migration, and which integrations have credentials — names and counts only, never a value. Logs are structured JSON (`LOG_LEVEL=debug` traces every event handler); page and health responses carry an `x-request-id` you can quote in a bug report
  and an SSRF guard that refuses private addresses (set `WEBHOOK_ALLOW_PRIVATE=1` only for local development). Zapier-style REST hooks: `/api/teams/{id}/hooks` (subscribe/unsubscribe, sample payloads)
 - Slack link unfurls (needs scopes `links:read`, `links:write`; see `docs/slack-app-manifest.json`) and GitHub PR automation: a PR that says "fixes ENG-12" links, starts and (on merge) closes the issue
 - Agent platform: `GET /api/teams/{id}/agent/next` hands a coding agent the next unblocked issue, and `/.well-known/verk-agent.json` describes the endpoints
@@ -127,7 +128,7 @@ Seeded demo login: `demo@verk.dev` / `demo1234` · team slug `acme-engineering`
 3. `vercel-build` runs `prisma migrate deploy` then `next build --webpack`.
 4. Sign in (or seed), confirm issues/board, point your domain.
 5. `GET /api/health` should return 200 once the app and database are up.
-6. Cron routes are `GET /api/cron/cycles` and `GET /api/cron/demo-reset`. Send `Authorization: Bearer $CRON_SECRET`. Without the secret they stay off (404).
+6. Cron routes are `GET /api/cron/cycles`, `GET /api/cron/jobs`, and `GET /api/cron/demo-reset`. Send `Authorization: Bearer $CRON_SECRET`. Without the secret they stay off (404). The daily cycles route also drains due background jobs; call the jobs route more frequently when you need lower retry latency.
 7. A private host is a normal deployment: sign-in is required and data stays in your database. `DEMO_MODE=true` is the public demo only. It resets on the demo cron and must not be set on a private host.
 8. Turn on Slack with `SLACK_SIGNING_SECRET` and `SLACK_BOT_TOKEN`, SCIM with `SCIM_TOKEN`, AI summaries and triage with `AI_API_KEY`, and git status with `GITHUB_WEBHOOK_SECRET` plus `GITLAB_WEBHOOK_SECRET`. Missing `AI_API_KEY` is a supported setup: summaries fall back to a keyword extract.
 9. Microsoft Clarity records sessions only when `NEXT_PUBLIC_CLARITY_PROJECT_ID` is set on the production environment. Leave it empty for a private self-host. The value is read at build time, so a new production deployment is required after setting it. There is no preview deployment.
@@ -149,7 +150,8 @@ Copy [`.env.example`](.env.example). Core + integrations for full product surfac
 | `GITHUB_WEBHOOK_SECRET` | HMAC secret for `POST /api/github/webhook` |
 | `GITHUB_TOKEN` | Comments on linked pull requests when issue status changes, and lists open pull requests for an issue's branch |
 | `DEMO_RESET_SECRET` | Header `x-demo-reset-secret` for `POST /api/demo/reset` when `DEMO_MODE=true` |
-| `CRON_SECRET` | Bearer for the Vercel crons `/api/cron/cycles` and `/api/cron/demo-reset`. Without it both return 404 |
+| `CRON_SECRET` | Bearer for the Vercel crons `/api/cron/cycles`, `/api/cron/jobs`, and `/api/cron/demo-reset`. Without it they return 404 |
+| `LOG_LEVEL` | Optional. Structured log verbosity: `debug` (also traces every domain-event handler), `info` (default), `warn`, `error` |
 | `INTAKE_TOKEN` | Bearer for `POST /api/teams/{teamId}/intake` (create an issue from an outside form) |
 | `EMAIL_INTAKE_TOKEN` | Bearer for `POST /api/teams/{teamId}/email`. Turns inbound email into a triage issue. See [Email intake](#email-intake) |
 | `SENTRY_WEBHOOK_SECRET` | Client secret of a Sentry internal integration. Turns on `POST /api/teams/{teamId}/sentry`. See [Sentry](#sentry) |
@@ -245,7 +247,7 @@ On seeded `acme-engineering` after migrate + seed:
 
 ## CI/CD
 
-Workflows run only on a push to `main`. A pull request, any other branch, a tag push, a schedule, and a manual run do not start CI or CD. The only deploy target is production. Vercel builds only when the git ref is `main`. Lint, typecheck, unit tests, and a production build run on that push. The **Migrate, seed + Playwright** step runs only when repository secret `DATABASE_URL` is set (plus `DIRECT_URL` / `AUTH_SECRET`). Use a throwaway Neon branch: the seed resets the `acme-engineering` demo team. Without those secrets the job still passes, but it prints an "E2E skipped" warning and step summary, so a green check is never mistaken for a tested UI. There is no Docker Postgres in CI.
+Workflows run only on a push to `main`. A pull request, any other branch, a tag push, a schedule, and a manual run do not start CI or CD. The only deploy target is production. Vercel builds only when the git ref is `main`. Lint, typecheck, unit tests, a production build, migrations, seed, and the Playwright suite run on that push. CI provisions an isolated PostgreSQL 16 service for the browser tests, so it never needs a shared database secret and never skips E2E silently.
 
 ## SCIM
 
