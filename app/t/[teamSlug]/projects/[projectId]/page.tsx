@@ -210,6 +210,7 @@ export default async function ProjectDetailPage({
                     documentId={doc.id}
                     lockProjectId={projectId}
                     redirectTo={`/t/${teamSlug}/projects/${projectId}`}
+                    teamId={teamId}
                     teamSlug={teamSlug}
                     title={doc.title}
                   />

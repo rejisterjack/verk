@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
-import { toggleReaction } from "@/lib/services/surface";
+import { setReaction, toggleReaction } from "@/lib/services/surface";
 
 export async function POST(
   request: NextRequest,
@@ -13,6 +13,8 @@ export async function POST(
     const body = (await request.json()) as {
       commentId?: string;
       emoji?: string;
+      /** Desired state. Absent = toggle (the live UI); present = idempotent (offline). */
+      active?: boolean;
     };
 
     if (!body.commentId || !body.emoji) {
@@ -21,12 +23,21 @@ export async function POST(
         { status: 400 },
       );
     }
-    const result = await toggleReaction(
-      teamId,
-      body.commentId,
-      authResult.user.id!,
-      body.emoji,
-    );
+    const result =
+      body.active === undefined
+        ? await toggleReaction(
+            teamId,
+            body.commentId,
+            authResult.user.id!,
+            body.emoji,
+          )
+        : await setReaction(
+            teamId,
+            body.commentId,
+            authResult.user.id!,
+            body.emoji,
+            body.active,
+          );
 
     return Response.json(result);
   } catch (error) {

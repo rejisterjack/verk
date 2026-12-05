@@ -1,4 +1,5 @@
 import { getOfflineDb, type OutboxOp } from "@/lib/offline/db";
+import { applyDocumentSaveAck } from "@/lib/offline/document-repository";
 import { isOfflineEnabled } from "@/lib/offline/feature";
 import {
   applyServerAck,
@@ -45,14 +46,23 @@ function syncLog(message: string, detail: Record<string, unknown>) {
   console.info(message, detail);
 }
 
-/** Issue-targeting ops whose replay can 404 when the issue is gone server-side */
+/**
+ * Issue-targeting ops whose replay can 404 when the issue is gone server-side. The
+ * Month 5 ops target other resources (comments, relations, documents) that 404 for
+ * their own reasons and are dropped on replay failure like any stale op.
+ */
 function targetsServerIssue(op: OutboxOp): boolean {
   return op.op !== "create" && op.op !== "draft";
 }
 
 async function dropStaleOp(db: ReturnType<typeof getOfflineDb>, op: OutboxOp) {
   syncLog("sync_dropped_stale", { op: op.op, issueId: op.issueId });
-  await db.issues.delete(op.issueId);
+  if (op.op === "documentSave") {
+    // The op targets a document: clear its pending flag instead of touching issues.
+    await db.documents.update(op.issueId, { pendingSave: false });
+  } else {
+    await db.issues.delete(op.issueId);
+  }
   if (op.id != null) await db.outbox.delete(op.id);
 }
 
@@ -411,12 +421,26 @@ async function flushOne(op: OutboxOp): Promise<FlushResult> {
       await applyServerAck(op.issueId, issue, op.teamId);
     } else if (op.op === "delete") {
       await db.issues.delete(op.issueId);
+    } else if (op.op === "documentSave") {
+      // The save landed (server merged against baseBody); the cache row is clean.
+      const doc = (await res.json()) as {
+        title: string;
+        body: string;
+        updatedAt?: string;
+      };
+
+      await applyDocumentSaveAck(op.issueId, doc);
     } else if (
       op.op === "comment" ||
       op.op === "setLabels" ||
-      op.op === "draft"
+      op.op === "draft" ||
+      op.op === "reaction" ||
+      op.op === "relation" ||
+      op.op === "subscription" ||
+      op.op === "subIssue"
     ) {
-      // Side-effect ops — no local issue merge required
+      // Side-effect ops — no local issue merge required; the next sync/SSE refresh
+      // brings the cached issue (relations, parent) up to date.
     } else if (res.status !== 204) {
       const issue = (await res.json()) as ServerIssue;
 
@@ -513,6 +537,75 @@ async function executeOp(op: OutboxOp): Promise<Response> {
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ labelIds: op.payload.labelIds ?? [] }),
+    });
+  }
+
+  // ---- Month 5: state-based additive ops ----------------------------------------------
+
+  if (op.op === "reaction") {
+    // `active` makes the endpoint idempotent: replaying a crashed op re-applies the
+    // desired state instead of blindly toggling it off.
+    return fetch(`${base}/${op.issueId}/reactions`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        commentId: op.payload.commentId,
+        emoji: op.payload.emoji,
+        active: op.payload.active === true,
+      }),
+    });
+  }
+
+  if (op.op === "relation") {
+    if (op.payload.action === "remove" && op.payload.relationId) {
+      return fetch(`${base}/${op.issueId}/relations/${op.payload.relationId}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+    }
+
+    return fetch(`${base}/${op.issueId}/relations`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: op.payload.type,
+        toIssueId: op.payload.toIssueId,
+      }),
+    });
+  }
+
+  if (op.op === "subscription") {
+    return fetch(`${base}/${op.issueId}/subscription`, {
+      method: op.payload.subscribed === true ? "POST" : "DELETE",
+      credentials: "same-origin",
+    });
+  }
+
+  if (op.op === "subIssue") {
+    return fetch(`${base}/${op.issueId}/sub-issues`, {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ parentId: op.payload.parentId ?? null }),
+    });
+  }
+
+  if (op.op === "documentSave") {
+    // The op's issueId field carries the document id. PUT merges server-side against
+    // baseBody; a true same-line conflict comes back 409 and is parked for the user.
+    return fetch(`/api/teams/${op.teamId}/documents/${op.issueId}`, {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: op.payload.title,
+        body: op.payload.body,
+        baseBody: op.payload.baseBody ?? null,
+        projectId: op.payload.projectId ?? null,
+        initiativeId: op.payload.initiativeId ?? null,
+      }),
     });
   }
 

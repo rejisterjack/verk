@@ -73,3 +73,62 @@ export function buildUpdateOutboxPayload(
 
   return out;
 }
+
+// ---- state-based additive ops (Month 5) ---------------------------------------------------
+// Each payload carries the DESIRED state, so replaying a queued op after a crash can
+// never flip a toggle the wrong way.
+
+export function buildReactionPayload(input: {
+  commentId: string;
+  emoji: string;
+  active: boolean;
+}): Record<string, unknown> {
+  return {
+    commentId: input.commentId,
+    emoji: input.emoji,
+    active: input.active,
+  };
+}
+
+export function buildRelationPayload(input: {
+  action: "add" | "remove";
+  type: string;
+  toIssueId: string;
+  relationId?: string | null;
+}): Record<string, unknown> {
+  return {
+    action: input.action,
+    type: input.type,
+    toIssueId: input.toIssueId,
+    relationId: input.relationId ?? null,
+  };
+}
+
+export function buildSubscriptionPayload(input: {
+  subscribed: boolean;
+}): Record<string, unknown> {
+  return { subscribed: input.subscribed };
+}
+
+export function buildSubIssuePayload(input: {
+  parentId: string | null;
+}): Record<string, unknown> {
+  return { parentId: input.parentId };
+}
+
+export function buildDocumentSavePayload(input: {
+  title: string;
+  body: string;
+  /** The body this edit started from — the server merges against it. */
+  baseBody: string | null;
+  projectId?: string | null;
+  initiativeId?: string | null;
+}): Record<string, unknown> {
+  return {
+    title: input.title,
+    body: input.body,
+    baseBody: input.baseBody,
+    projectId: input.projectId ?? null,
+    initiativeId: input.initiativeId ?? null,
+  };
+}

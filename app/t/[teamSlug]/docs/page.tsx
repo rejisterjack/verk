@@ -224,6 +224,7 @@ export default async function TeamDocsPage({
                         initiatives={linkOptions.initiatives}
                         projectId={doc.projectId}
                         projects={linkOptions.projects}
+                        teamId={teamCtx.team.id}
                         teamSlug={teamSlug}
                         title={doc.title}
                       />

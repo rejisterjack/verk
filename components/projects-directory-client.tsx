@@ -231,11 +231,11 @@ export function ProjectsDirectoryClient({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Sticky Filter & Controls Strip */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-separator bg-background/95 px-4 py-2 backdrop-blur-md">
-        {/* Status Filter Pills */}
+        {/* Status Filter Pills — toggle buttons, not tabs (they filter, no panels) */}
         <div
           aria-label="Filter projects by status"
           className="flex flex-wrap items-center gap-1"
-          role="tablist"
+          role="group"
         >
           {STATUS_TABS.map((tab) => {
             const count = statusCounts[tab.key] ?? 0;
@@ -248,14 +248,13 @@ export function ProjectsDirectoryClient({
             return (
               <button
                 key={tab.key}
-                aria-selected={active}
+                aria-pressed={active}
                 className={clsx(
                   "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
                   active
                     ? "bg-accent/15 text-accent"
                     : "text-muted hover:bg-default hover:text-foreground",
                 )}
-                role="tab"
                 type="button"
                 onClick={() => setStatusFilter(tab.key)}
               >

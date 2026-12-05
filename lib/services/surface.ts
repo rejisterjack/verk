@@ -61,6 +61,62 @@ export async function toggleReaction(
   return { on: true };
 }
 
+/**
+ * Idempotent reaction state (the offline outbox replays ops after crashes, and a
+ * replayed blind toggle would un-react). With `active` the caller states the desired
+ * end state; without it the behaviour stays a toggle for the live UI.
+ */
+export async function setReaction(
+  teamId: string,
+  commentId: string,
+  userId: string,
+  symbol: string,
+  active: boolean,
+) {
+  if (!isValidEmoji(symbol)) {
+    throw new AuthError("That is not an emoji", "BAD_REQUEST", 400);
+  }
+  const comment = await prisma.comment.findFirst({
+    where: { id: commentId, issue: { teamId } },
+  });
+
+  if (!comment) throw new AuthError("Comment not found", "NOT_FOUND", 404);
+  const existing = await prisma.commentReaction.findFirst({
+    where: { commentId, userId, emoji: symbol },
+  });
+
+  if (!active) {
+    if (existing) {
+      await prisma.commentReaction.delete({ where: { id: existing.id } });
+    }
+
+    return { on: false };
+  }
+  if (existing) return { on: true };
+  // Keep one comment from turning into an emoji wall.
+  const distinct = await prisma.commentReaction.findMany({
+    where: { commentId },
+    distinct: ["emoji"],
+    select: { emoji: true },
+  });
+
+  if (
+    distinct.length >= MAX_DISTINCT_EMOJI &&
+    !distinct.some((row) => row.emoji === symbol)
+  ) {
+    throw new AuthError(
+      `A comment can have at most ${MAX_DISTINCT_EMOJI} different reactions`,
+      "BAD_REQUEST",
+      400,
+    );
+  }
+  await prisma.commentReaction.create({
+    data: { commentId, userId, emoji: symbol },
+  });
+
+  return { on: true };
+}
+
 export async function listProjectUpdates(teamId: string, projectId: string) {
   return prisma.projectUpdate.findMany({
     where: { projectId, project: { teamId } },

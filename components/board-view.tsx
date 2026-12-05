@@ -943,9 +943,9 @@ function Column({
             style={{ background: color ?? "#94a3b8" }}
           />
         )}
-        <h3 className="min-w-0 truncate text-[13px] font-semibold leading-none text-foreground">
+        <h2 className="min-w-0 truncate text-[13px] font-semibold leading-none text-foreground">
           {label}
-        </h3>
+        </h2>
         <span className="rounded-full border border-separator/70 bg-background/90 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums text-foreground/80">
           {issues.length}
         </span>

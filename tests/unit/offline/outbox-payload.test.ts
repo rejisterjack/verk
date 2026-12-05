@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildCreateOutboxPayload,
+  buildDocumentSavePayload,
+  buildReactionPayload,
+  buildRelationPayload,
+  buildSubIssuePayload,
+  buildSubscriptionPayload,
   buildUpdateOutboxPayload,
   normalizeDueDate,
 } from "@/lib/offline/outbox-payload";
@@ -58,5 +63,54 @@ describe("outbox payloads", () => {
   it("normalizeDueDate rejects invalid", () => {
     expect(normalizeDueDate("not-a-date")).toBeNull();
     expect(normalizeDueDate(null)).toBeNull();
+  });
+
+  describe("Month 5 state-based payloads", () => {
+    it("carry the desired end state, never a blind toggle", () => {
+      expect(
+        buildReactionPayload({ commentId: "c1", emoji: "🎉", active: true }),
+      ).toEqual({ commentId: "c1", emoji: "🎉", active: true });
+      expect(buildSubscriptionPayload({ subscribed: false })).toEqual({
+        subscribed: false,
+      });
+      expect(buildSubIssuePayload({ parentId: null })).toEqual({ parentId: null });
+    });
+
+    it("relation removal carries the relation id; addition the target", () => {
+      expect(
+        buildRelationPayload({
+          action: "remove",
+          type: "BLOCKS",
+          toIssueId: "i2",
+          relationId: "rel-9",
+        }),
+      ).toEqual({
+        action: "remove",
+        type: "BLOCKS",
+        toIssueId: "i2",
+        relationId: "rel-9",
+      });
+      expect(
+        buildRelationPayload({ action: "add", type: "BLOCKS", toIssueId: "i2" })
+          .relationId,
+      ).toBeNull();
+    });
+
+    it("document saves carry baseBody for the server-side three-way merge", () => {
+      expect(
+        buildDocumentSavePayload({
+          title: "Runbook",
+          body: "v2",
+          baseBody: "v1",
+          projectId: "p1",
+        }),
+      ).toEqual({
+        title: "Runbook",
+        body: "v2",
+        baseBody: "v1",
+        projectId: "p1",
+        initiativeId: null,
+      });
+    });
   });
 });

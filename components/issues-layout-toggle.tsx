@@ -1,8 +1,8 @@
 "use client";
 
 import { QueueListIcon, ViewColumnsIcon } from "@heroicons/react/24/outline";
-import { Tabs } from "@heroui/react";
-import { useRouter, useSearchParams } from "next/navigation";
+import NextLink from "next/link";
+import { useSearchParams } from "next/navigation";
 
 function hrefWith(
   teamSlug: string,
@@ -21,10 +21,11 @@ function hrefWith(
   return `/t/${teamSlug}/issues${query ? `?${query}` : ""}`;
 }
 
-/** Compact tab styling so the switcher matches the 28px toolbar controls. */
-const tabClass = "!h-6 !min-h-6 !gap-1 !px-2.5 !text-[12px]";
-
-/** Crisp List / Board layout switcher matching toolbar height. */
+/**
+ * List / Board layout switcher. These navigate (the layout lives in the URL), so they
+ * are real links marked with aria-current — not tabs, which would promise tab panels
+ * that do not exist on this page.
+ */
 export function IssuesLayoutToggle({
   teamSlug,
   mine,
@@ -34,7 +35,6 @@ export function IssuesLayoutToggle({
   mine: boolean;
   layout: "list" | "board";
 }) {
-  const router = useRouter();
   const searchParams = useSearchParams();
 
   const hrefs = {
@@ -50,28 +50,35 @@ export function IssuesLayoutToggle({
     }),
   } as const;
 
+  const linkClass = (active: boolean) =>
+    `inline-flex h-6 items-center gap-1 rounded px-2.5 text-[12px] font-medium transition-colors ${
+      active
+        ? "bg-default text-foreground shadow-sm"
+        : "text-muted hover:bg-default/50 hover:text-foreground"
+    }`;
+
   return (
-    <Tabs
-      className="shrink-0"
-      selectedKey={layout}
-      onSelectionChange={(key) => {
-        router.push(hrefs[key as keyof typeof hrefs]);
-      }}
+    <div
+      aria-label="Layout"
+      className="flex shrink-0 items-center gap-0.5 rounded-md border border-separator bg-surface p-0.5"
+      role="group"
     >
-      <Tabs.ListContainer>
-        <Tabs.List aria-label="Layout" className="!p-0.5">
-          <Tabs.Tab className={tabClass} id="list">
-            <QueueListIcon className="size-3.5" />
-            <span>List</span>
-            <Tabs.Indicator />
-          </Tabs.Tab>
-          <Tabs.Tab className={tabClass} id="board">
-            <ViewColumnsIcon className="size-3.5" />
-            <span>Board</span>
-            <Tabs.Indicator />
-          </Tabs.Tab>
-        </Tabs.List>
-      </Tabs.ListContainer>
-    </Tabs>
+      <NextLink
+        aria-current={layout === "list" ? "page" : undefined}
+        className={linkClass(layout === "list")}
+        href={hrefs.list}
+      >
+        <QueueListIcon className="size-3.5" />
+        <span>List</span>
+      </NextLink>
+      <NextLink
+        aria-current={layout === "board" ? "page" : undefined}
+        className={linkClass(layout === "board")}
+        href={hrefs.board}
+      >
+        <ViewColumnsIcon className="size-3.5" />
+        <span>Board</span>
+      </NextLink>
+    </div>
   );
 }

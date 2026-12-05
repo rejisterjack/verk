@@ -62,3 +62,58 @@ export function shouldBlockIssueChain(
 ): boolean {
   return op.status === "failed" && op.attempts >= maxAttempts;
 }
+
+/**
+ * The supersede rule for the Month 5 state-based ops. Ops that set a target's state
+ * (subscribe/unsubscribe, attach/detach parent) replace the queued op for the same
+ * target — last write wins, exactly like drags. Additive ops (reactions on distinct
+ * emojis, relation adds) are kept.
+ */
+export function queuedOpSuperseded(
+  queued: { op: string; payload: Record<string, unknown> },
+  next: { op: string; payload: Record<string, unknown> },
+): boolean {
+  if (queued.op !== next.op) return false;
+
+  switch (next.op) {
+    case "subscription":
+    case "subIssue":
+      // Same issue target (the op's issueId is filtered by the caller): the newest
+      // desired state replaces the older one.
+      return true;
+    case "reaction":
+      return (
+        queued.payload.commentId === next.payload.commentId &&
+        queued.payload.emoji === next.payload.emoji
+      );
+    case "relation":
+      return (
+        queued.payload.toIssueId === next.payload.toIssueId &&
+        queued.payload.type === next.payload.type
+      );
+    case "documentSave":
+      // Per document (the op's issueId field carries the document id): the newest save
+      // wins, but the ORIGINAL baseBody must survive — see mergeDocumentSave.
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * When a documentSave supersedes an older queued save for the same document, the merged
+ * op must merge against what the user originally started from, not the intermediate
+ * state — otherwise changes made in between would be silently accepted as the base.
+ */
+export function mergeDocumentSave(
+  older: { payload: { baseBody?: string | null } },
+  next: { payload: Record<string, unknown> },
+): Record<string, unknown> {
+  return {
+    ...next.payload,
+    baseBody:
+      older.payload.baseBody !== undefined && older.payload.baseBody !== null
+        ? older.payload.baseBody
+        : next.payload.baseBody,
+  };
+}

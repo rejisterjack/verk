@@ -10,12 +10,12 @@ export function SettingsTabs({
     <div
       aria-label="Section tabs"
       className="mb-6 inline-flex items-center gap-1 rounded-lg border border-separator bg-surface p-1"
-      role="tablist"
+      role="group"
     >
       {tabs.map((tab) => (
         <NextLink
           key={tab.href}
-          aria-selected={tab.active}
+          aria-current={tab.active ? "page" : undefined}
           className={clsx(
             "rounded-md px-3 py-1 text-[12px] font-medium transition-colors",
             tab.active
@@ -23,7 +23,6 @@ export function SettingsTabs({
               : "text-muted hover:text-foreground",
           )}
           href={tab.href}
-          role="tab"
         >
           {tab.label}
         </NextLink>

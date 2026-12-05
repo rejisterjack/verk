@@ -41,7 +41,14 @@ export type OutboxOpType =
   | "delete"
   | "comment"
   | "setLabels"
-  | "draft";
+  | "draft"
+  /** State-based additive mutations (Month 5): safe to replay because each carries
+   * the desired end state, never a blind toggle. */
+  | "reaction"
+  | "relation"
+  | "subscription"
+  | "subIssue"
+  | "documentSave";
 
 export type OutboxStatus = "queued" | "inflight" | "failed";
 
@@ -71,6 +78,19 @@ export type LocalTeam = {
   name: string;
 };
 
+/** A cached document plus any save queued for it, so an offline edit survives restarts. */
+export type LocalDocument = {
+  id: string;
+  teamId: string;
+  title: string;
+  body: string;
+  projectId: string | null;
+  initiativeId: string | null;
+  updatedAt: string;
+  /** True while a documentSave op for this doc sits in the outbox. */
+  pendingSave: boolean;
+};
+
 export type MetaRow = {
   key: string;
   value: string;
@@ -80,6 +100,7 @@ class VerkOfflineDB extends Dexie {
   teams!: EntityTable<LocalTeam, "id">;
   issues!: EntityTable<LocalIssue, "id">;
   outbox!: EntityTable<OutboxOp, "id">;
+  documents!: EntityTable<LocalDocument, "id">;
   meta!: EntityTable<MetaRow, "key">;
 
   constructor() {
@@ -88,6 +109,14 @@ class VerkOfflineDB extends Dexie {
       teams: "id, slug",
       issues: "id, teamId, number, [teamId+status], updatedAt, syncStatus",
       outbox: "++id, teamId, createdAt, status, issueId",
+      meta: "key",
+    });
+    // Additive version: the documents cache for offline document saves.
+    this.version(2).stores({
+      teams: "id, slug",
+      issues: "id, teamId, number, [teamId+status], updatedAt, syncStatus",
+      outbox: "++id, teamId, createdAt, status, issueId",
+      documents: "id, teamId, updatedAt",
       meta: "key",
     });
   }

@@ -773,8 +773,12 @@ export function IssuesListClient({
                     </span>
                   </div>
                 ) : null}
+                {/* The row is a roving-focus power-user layer (j/k/x/s/p/a + Enter) that
+                    mirrors the real link inside it; screen readers reach the title link
+                    and the labelled checkbox directly, so the row stays a plain focusable
+                    container (a grid role would forbid those children). */}
+                {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
                 <div
-                  aria-selected={focusedRow}
                   className={clsx(
                     "group flex h-[var(--row-h)] min-h-[var(--row-h)] cursor-default items-center gap-3 border-l-2 px-4 text-[13px] transition-colors",
                     focusedRow
@@ -783,7 +787,9 @@ export function IssuesListClient({
                         ? "border-l-accent/50 bg-accent/[0.03]"
                         : "border-l-transparent hover:bg-default/50",
                   )}
-                  role="row"
+                  data-focused={focusedRow || undefined}
+                  data-selected={isSelected || undefined}
+                  // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
                   tabIndex={
                     focusedRow || (focusIndex < 0 && index === 0) ? 0 : -1
                   }
