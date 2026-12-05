@@ -43,6 +43,8 @@ export const createTeamSchema = z.object({
     .max(48)
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     .optional(),
+  /** When set, the team joins this workspace; otherwise one is created for it. */
+  workspaceId: z.string().min(1).optional(),
 });
 
 export const updateTeamSchema = z.object({

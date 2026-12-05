@@ -1,6 +1,6 @@
 # Ship plan
 
-This is the spec for taking Verk from built to ready for real use. Statuses below track the monthly release plan (`VISION.md` roadmap): **Month 1 (platform kernel + responsive shell) and Month 2 (correctness and gap closure) are shipped** — domain events, durable jobs, structured logs, admin diagnostics, tracked sessions, release deletion parity, and persisted handler outcomes. [SHIP_REPORT.md](SHIP_REPORT.md) records earlier live checks. Those checks do not satisfy the ship gates in this document.
+This is the spec for taking Verk from built to ready for real use. Statuses below track the monthly release plan (`VISION.md` roadmap): **Months 1–3 are shipped** — Month 1 (platform kernel + responsive shell), Month 2 (correctness and gap closure: tracked sessions, release deletion parity, persisted handler outcomes, job registry, structured logging), and Month 3 (mandatory workspace tenancy: expand/backfill/enforce migrations, atomic workspace+team creation, workspace admin APIs, `workspaceId` carried through events/jobs/audit/diagnostics/exports, cross-workspace isolation tests). [SHIP_REPORT.md](SHIP_REPORT.md) records earlier live checks. Those checks do not satisfy the ship gates in this document.
 
 ## Product summary
 

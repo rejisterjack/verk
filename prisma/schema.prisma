@@ -234,7 +234,7 @@ model Team {
   name               String
   slug               String   @unique
   issueCounter       Int      @default(0)
-  workspaceId        String?
+  workspaceId        String
   cycleDurationWeeks Int      @default(2)
   cyclesEnabled      Boolean  @default(false)
   createdAt          DateTime @default(now())
@@ -266,7 +266,9 @@ model Team {
 
   parent              Team?               @relation("SubTeams", fields: [parentId], references: [id], onDelete: SetNull)
   children            Team[]              @relation("SubTeams")
-  workspace           Workspace?          @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  /// Mandatory since the workspace-tenancy enforce step: a team always belongs to a
+  /// workspace, and a workspace with teams cannot be deleted out from under them.
+  workspace           Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   memberships         Membership[]
   invites             Invite[]
   issues              Issue[]
@@ -308,6 +310,7 @@ model Team {
   @@unique([slackTeamId, slackChannelId])
   @@index([slackTeamId])
   @@index([parentId])
+  @@index([workspaceId])
 }
 
 model Membership {
@@ -1083,21 +1086,25 @@ model SamlSeen {
 /// Who did what to the team's settings, members, keys and hooks. `actorId` has no foreign key and
 /// `actorLabel` is a snapshot, so the trail survives the person being removed or deleted.
 model AuditLog {
-  id         String   @id @default(cuid())
-  teamId     String
-  actorId    String?
-  actorLabel String   @default("")
-  action     String
-  targetType String   @default("")
-  targetId   String?
-  summary    String   @default("")
-  metadata   Json?
-  createdAt  DateTime @default(now())
+  id          String   @id @default(cuid())
+  teamId      String
+  /// The workspace the team belonged to when the entry was written, so workspace
+  /// audits survive a team moving and can be read without a join.
+  workspaceId String?
+  actorId     String?
+  actorLabel  String   @default("")
+  action      String
+  targetType  String   @default("")
+  targetId    String?
+  summary     String   @default("")
+  metadata    Json?
+  createdAt   DateTime @default(now())
 
   team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
 
   @@index([teamId, createdAt])
   @@index([teamId, action])
+  @@index([workspaceId, createdAt])
 }
 
 /// Which notification types a person has muted (in the inbox). One row per user, no row = nothing muted.
@@ -1408,6 +1415,8 @@ model AskForm {
 model DomainEvent {
   id            String   @id @default(cuid())
   teamId        String
+  /// The workspace the team belonged to when the fact was recorded.
+  workspaceId   String?
   type          String
   schemaVersion Int      @default(1)
   actorId       String?
@@ -1422,6 +1431,7 @@ model DomainEvent {
   @@index([teamId, createdAt])
   @@index([teamId, type, createdAt])
   @@index([resourceType, resourceId])
+  @@index([workspaceId, createdAt])
 }
 
 /// One row per handler execution per event: which consumer ran, whether it worked and
@@ -1472,6 +1482,8 @@ model TrackedSession {
 model BackgroundJob {
   id          String    @id @default(cuid())
   teamId      String?
+  /// The workspace the job's team belonged to when it was queued (null for global jobs).
+  workspaceId String?
   kind        String
   payload     Json
   status      String    @default("queued")
@@ -1491,4 +1503,5 @@ model BackgroundJob {
   @@index([status, runAt])
   @@index([lockedAt])
   @@index([teamId, createdAt])
+  @@index([workspaceId, createdAt])
 }

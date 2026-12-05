@@ -42,14 +42,21 @@ export async function GET(
         metadata: { format: "json", count: rows.length, includeArchived },
       });
 
-      return new Response(JSON.stringify({ issues: rows }, null, 2), {
-        headers: {
-          "Content-Type": "application/json; charset=utf-8",
-          "Content-Disposition": `attachment; filename="${name}.json"`,
-          "X-Truncated": truncated ? "1" : "0",
-          "Cache-Control": "no-store",
+      return new Response(
+        JSON.stringify(
+          { workspaceId: auth.team.workspaceId, issues: rows },
+          null,
+          2,
+        ),
+        {
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Disposition": `attachment; filename="${name}.json"`,
+            "X-Truncated": truncated ? "1" : "0",
+            "Cache-Control": "no-store",
+          },
         },
-      });
+      );
     }
     const { csv, count, truncated } = await exportIssuesCsv(
       teamId,
@@ -71,6 +78,7 @@ export async function GET(
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": `attachment; filename="${name}.csv"`,
         "X-Truncated": truncated ? "1" : "0",
+        "X-Workspace-Id": auth.team.workspaceId,
         "Cache-Control": "no-store",
       },
     });

@@ -34,19 +34,46 @@ export async function seedDemo() {
     },
   });
 
+  // A workspace is mandatory: every team belongs to one. The demo workspace carries
+  // the same slug as the team, and both demo users are mirrored into it the same way
+  // the tenancy backfill mirrors memberships.
+  const workspace = await prisma.workspace.upsert({
+    where: { slug: "acme-engineering" },
+    update: { name: "Acme Engineering" },
+    create: { name: "Acme Engineering", slug: "acme-engineering" },
+  });
+
   const team = await prisma.team.upsert({
     where: { slug: "acme-engineering" },
     update: {
       name: "Acme Engineering",
       cycleDurationWeeks: 2,
       cyclesEnabled: true,
+      workspaceId: workspace.id,
     },
     create: {
       name: "Acme Engineering",
       slug: "acme-engineering",
       cycleDurationWeeks: 2,
       cyclesEnabled: true,
+      workspaceId: workspace.id,
     },
+  });
+
+  await prisma.workspaceMember.upsert({
+    where: {
+      workspaceId_userId: { workspaceId: workspace.id, userId: demoUser.id },
+    },
+    update: { role: "OWNER" },
+    create: { workspaceId: workspace.id, userId: demoUser.id, role: "OWNER" },
+  });
+
+  await prisma.workspaceMember.upsert({
+    where: {
+      workspaceId_userId: { workspaceId: workspace.id, userId: teammate.id },
+    },
+    update: { role: "MEMBER" },
+    create: { workspaceId: workspace.id, userId: teammate.id, role: "MEMBER" },
   });
 
   await prisma.membership.upsert({

@@ -48,10 +48,26 @@ export type AuditEvent = {
   summary?: string;
   /** Small, non-secret facts (old and new role, key prefix). Never put tokens or secrets here. */
   metadata?: Record<string, unknown>;
+  /** Carried onto the row; resolved from the team when omitted. */
+  workspaceId?: string | null;
 };
 
 const MAX_SUMMARY = 300;
 const SECRET_KEY = /secret|token|password|hash|key(?!_?prefix)/i;
+
+/** The workspace a team belonged to, so workspace audits need no join. Degrades to null. */
+async function resolveWorkspaceId(teamId: string): Promise<string | null> {
+  try {
+    const team = await prisma.team.findUnique({
+      where: { id: teamId },
+      select: { workspaceId: true },
+    });
+
+    return team?.workspaceId ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /** Drop anything that looks like a credential, so a careless caller can't leak one into the log. */
 export function scrubMetadata(
@@ -149,6 +165,10 @@ export async function recordAudit(event: AuditEvent): Promise<void> {
           MAX_SUMMARY,
         ),
         metadata: scrubMetadata(event.metadata),
+        workspaceId:
+          event.workspaceId !== undefined
+            ? event.workspaceId
+            : await resolveWorkspaceId(event.teamId),
       },
     });
   } catch (error) {

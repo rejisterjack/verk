@@ -18,49 +18,40 @@ const workspaceSchema = z.object({
     .optional(),
 });
 
-export async function ensureWorkspaceForTeam(
-  teamId: string,
-  ownerId: string,
-  teamName: string,
-  teamSlug: string,
+/**
+ * Teams a person may see in a workspace: the ones they belong to plus the non-private
+ * ones. Deliberately role-independent — even a workspace OWNER does not see private
+ * teams they are not a member of. Names only; content stays behind team membership.
+ */
+export async function visibleWorkspaceTeams(
+  workspaceId: string,
+  userId: string,
 ) {
-  const team = await prisma.team.findUnique({ where: { id: teamId } });
-
-  if (!team) throw new AuthError("Team not found", "NOT_FOUND", 404);
-  if (team.workspaceId) {
-    return prisma.workspace.findUniqueOrThrow({
-      where: { id: team.workspaceId },
-    });
-  }
-
-  const workspace = await prisma.workspace.create({
-    data: {
-      name: teamName,
-      slug: teamSlug,
-      members: {
-        create: { userId: ownerId, role: "OWNER" },
-      },
+  return prisma.team.findMany({
+    where: {
+      workspaceId,
+      OR: [{ memberships: { some: { userId } } }, { isPrivate: false }],
     },
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      parentId: true,
+      isPrivate: true,
+    },
+    orderBy: { name: "asc" },
   });
-
-  await prisma.team.update({
-    where: { id: teamId },
-    data: { workspaceId: workspace.id },
-  });
-
-  return workspace;
 }
 
+/**
+ * Create a team inside an existing workspace. One transaction: the team row, its
+ * workspace link and the creator's OWNER membership commit together, so a crash can
+ * never leave a standalone team behind.
+ */
 export async function createTeamInWorkspace(workspaceId: string, name: string) {
   const { createTeam } = await import("@/lib/services/teams");
-  const team = await createTeam({ name });
 
-  await prisma.team.update({
-    where: { id: team.id },
-    data: { workspaceId },
-  });
-
-  return team;
+  return createTeam({ name, workspaceId });
 }
 
 export async function createWorkspace(userId: string, input: unknown) {

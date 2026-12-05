@@ -12,7 +12,6 @@ import { auth } from "@/lib/auth";
 import { listUserTeams } from "@/lib/rbac";
 import { prisma } from "@/lib/db";
 import { listFavorites } from "@/lib/services/favorites";
-import { ensureWorkspaceForTeam } from "@/lib/services/workspaces";
 import { getWorkflow } from "@/lib/services/workflow";
 
 export default async function TeamLayout({
@@ -39,12 +38,11 @@ export default async function TeamLayout({
 
   const memberships = await listUserTeams(session.user.id);
 
-  const workspace = await ensureWorkspaceForTeam(
-    team.id,
-    session.user.id,
-    team.name,
-    team.slug,
-  ).catch(() => null);
+  // Every team has a workspace (enforced at the database). Read it for the sidebar;
+  // viewing a page must never create or assign organisations.
+  const workspace = await prisma.workspace
+    .findUnique({ where: { id: team.workspaceId } })
+    .catch(() => null);
 
   // Makes sure the team has its statuses (seeds the five defaults for a brand-new team).
   await getWorkflow(team.id).catch(() => undefined);

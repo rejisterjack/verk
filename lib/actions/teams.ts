@@ -7,15 +7,15 @@ import { requireTeamBySlug, requireUser } from "@/lib/rbac";
 import * as teamsService from "@/lib/services/teams";
 import { listUserTeams } from "@/lib/rbac";
 import { acceptInvite } from "@/lib/services/members";
-import { ensureWorkspaceForTeam } from "@/lib/services/workspaces";
 
 export async function createTeamAction(formData: FormData): Promise<void> {
   const name = String(formData.get("name") ?? "");
   const slug = String(formData.get("slug") ?? "") || undefined;
-  const user = await requireUser();
+
+  // One transaction creates the workspace, the team and the creator's memberships —
+  // onboarding can no longer strand a team without a workspace.
   const team = await teamsService.createTeam({ name, slug });
 
-  await ensureWorkspaceForTeam(team.id, user.id, team.name, team.slug);
   redirect(`/t/${team.slug}/issues`);
 }
 

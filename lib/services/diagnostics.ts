@@ -70,6 +70,20 @@ async function eventStats(teamId: string, since: Date) {
   };
 }
 
+/** The workspace the team belongs to, reported so diagnostics can be grouped by org. */
+async function teamWorkspaceId(teamId: string) {
+  try {
+    const team = await prisma.team.findUnique({
+      where: { id: teamId },
+      select: { workspaceId: true },
+    });
+
+    return team?.workspaceId ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Handler outcomes read from the database, so diagnostics survive restarts and instances. */
 async function handlerStats(teamId: string, since: Date) {
   const [failed24h, recent] = await Promise.all([
@@ -164,6 +178,7 @@ export async function teamDiagnostics(teamId: string, now = new Date()) {
     events,
     handlers,
     webhooks,
+    workspaceId,
   ] = await Promise.all([
     databaseCheck(),
     lastMigration(),
@@ -173,10 +188,12 @@ export async function teamDiagnostics(teamId: string, now = new Date()) {
     eventStats(teamId, since),
     handlerStats(teamId, since),
     webhookStats(teamId, since),
+    teamWorkspaceId(teamId),
   ]);
 
   return {
     generatedAt: now.toISOString(),
+    workspaceId,
     database,
     migration,
     config,

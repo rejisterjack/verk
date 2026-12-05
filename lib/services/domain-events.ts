@@ -9,7 +9,7 @@ import { dispatchDomainEvent } from "@/lib/services/event-handlers";
 export const DOMAIN_EVENT_SCHEMA_VERSION = 1;
 export const DOMAIN_EVENT_RETENTION_DAYS = 90;
 
-type EventWriter = Pick<Prisma.TransactionClient, "domainEvent">;
+type EventWriter = Pick<Prisma.TransactionClient, "domainEvent" | "team">;
 
 export type DomainEventInput = {
   teamId: string;
@@ -19,12 +19,34 @@ export type DomainEventInput = {
   resourceId?: string | null;
   payload?: unknown;
   schemaVersion?: number;
+  /** Carried onto the fact; resolved from the team when omitted. */
+  workspaceId?: string | null;
 };
 
 function jsonPayload(value: unknown): Prisma.InputJsonValue {
   // Domain payloads are intentionally snapshots rather than live Prisma rows.
   // JSON serialization also normalizes Date values and removes undefined fields.
   return JSON.parse(JSON.stringify(value ?? {})) as Prisma.InputJsonValue;
+}
+
+/**
+ * The workspace a team belongs to. Events carry it so workspace-scoped consumers never
+ * need the join; a failed lookup degrades to null rather than losing the fact.
+ */
+async function resolveWorkspaceId(
+  teamId: string,
+  db: EventWriter,
+): Promise<string | null> {
+  try {
+    const team = await db.team.findUnique({
+      where: { id: teamId },
+      select: { workspaceId: true },
+    });
+
+    return team?.workspaceId ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -44,6 +66,10 @@ export async function recordDomainEvent(
       resourceType: input.resourceType,
       resourceId: input.resourceId ?? null,
       payload: jsonPayload(input.payload),
+      workspaceId:
+        input.workspaceId !== undefined
+          ? input.workspaceId
+          : await resolveWorkspaceId(input.teamId, db),
     },
   });
 }
@@ -96,6 +122,7 @@ export async function emitDomainEvent(
       resourceType: input.resourceType,
       resourceId: input.resourceId ?? null,
       payload: jsonPayload(input.payload) as Prisma.JsonValue,
+      workspaceId: input.workspaceId ?? null,
       createdAt: new Date(),
     };
   }

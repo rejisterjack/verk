@@ -43,6 +43,8 @@ export async function enqueueJob(input: {
   kind: JobKind;
   payload?: JobPayload;
   teamId?: string | null;
+  /** Carried onto the row for workspace-scoped queue views; resolved from the team. */
+  workspaceId?: string | null;
   runAt?: Date;
   maxAttempts?: number;
   dedupeKey?: string | null;
@@ -52,10 +54,25 @@ export async function enqueueJob(input: {
   if (!getJobHandler(input.kind)) {
     throw new Error(`Unknown background job kind: ${input.kind}`);
   }
+  let workspaceId = input.workspaceId ?? null;
+
+  if (input.workspaceId === undefined && input.teamId) {
+    try {
+      const team = await prisma.team.findUnique({
+        where: { id: input.teamId },
+        select: { workspaceId: true },
+      });
+
+      workspaceId = team?.workspaceId ?? null;
+    } catch {
+      // Queueing must never fail over a missing denormalised column.
+    }
+  }
   const data = {
     kind: input.kind,
     payload: jsonPayload(input.payload ?? {}),
     teamId: input.teamId ?? null,
+    workspaceId,
     runAt: input.runAt ?? new Date(),
     maxAttempts: Math.min(25, Math.max(1, input.maxAttempts ?? 8)),
     dedupeKey: input.dedupeKey ?? null,

@@ -11,6 +11,7 @@ const db = vi.hoisted(() => ({
     updateMany: vi.fn(),
     upsert: vi.fn(),
   },
+  team: { findUnique: vi.fn() },
 }));
 const retryDueDeliveries = vi.hoisted(() => vi.fn());
 
@@ -48,6 +49,7 @@ beforeEach(() => {
 describe("background jobs", () => {
   it("deduplicates producers by key", async () => {
     db.backgroundJob.upsert.mockResolvedValue(job);
+    db.team.findUnique.mockResolvedValue({ workspaceId: "ws-1" });
 
     await enqueueJob({
       kind: "webhook.retry_due",
@@ -62,6 +64,7 @@ describe("background jobs", () => {
         kind: "webhook.retry_due",
         teamId: "team-1",
         payload: { limit: 25 },
+        workspaceId: "ws-1",
       }),
       update: {},
     });

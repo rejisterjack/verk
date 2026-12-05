@@ -9,17 +9,36 @@ export async function createTeam(input: unknown) {
   const user = await requireUser();
   const data = createTeamSchema.parse(input);
   const base = data.slug ?? slugify(data.name);
+  // A first team brings its own workspace into existence, atomically. A team created
+  // inside an existing workspace just joins it. Either way the team can never exist
+  // without one — the database enforces it since the workspace-tenancy step.
+  const needsWorkspace = !data.workspaceId;
   let slug = base || "team";
   let attempt = 0;
 
-  while (await prisma.team.findUnique({ where: { slug } })) {
+  while (
+    (await prisma.team.findUnique({ where: { slug } })) ||
+    (needsWorkspace && (await prisma.workspace.findUnique({ where: { slug } })))
+  ) {
     attempt += 1;
     slug = `${base}-${attempt}`;
   }
 
   return prisma.$transaction(async (tx) => {
+    const workspaceId =
+      data.workspaceId ??
+      (
+        await tx.workspace.create({
+          data: {
+            name: data.name,
+            slug,
+            members: { create: { userId: user.id, role: "OWNER" } },
+          },
+        })
+      ).id;
+
     const team = await tx.team.create({
-      data: { name: data.name, slug },
+      data: { name: data.name, slug, workspaceId },
     });
 
     await tx.membership.create({
