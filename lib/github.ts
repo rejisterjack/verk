@@ -1,7 +1,7 @@
-/* eslint-disable no-console */
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { prisma } from "@/lib/db";
+import { logger } from "@/lib/logger";
 import { issueKey } from "@/lib/utils";
 
 export function matchIssueNumber(
@@ -93,7 +93,10 @@ export async function commentOnLinkedPullRequest(
     );
 
     if (!response.ok) {
-      console.error(`GitHub comment failed: ${response.status}`);
+      logger.error("github.comment_failed", {
+        issueId: issue.id,
+        status: response.status,
+      });
     }
   }
 }

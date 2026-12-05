@@ -32,10 +32,10 @@ export default async function ReleasesPage({
   }
   const teamId = teamCtx.team.id;
   const canEdit = teamCtx.membership.role !== "GUEST";
-  const [list, pipelines] = await Promise.all([
-    releases.listReleases(teamId),
-    releases.ensurePipelines(teamId),
-  ]);
+  // Ensure pipelines before listing: `listReleases` also ensures, so running both in
+  // parallel can race and create the same default pipeline twice.
+  const pipelines = await releases.ensurePipelines(teamId);
+  const list = await releases.listReleases(teamId);
   const back = `/t/${teamSlug}/releases`;
 
   async function createPipeline(formData: FormData) {
@@ -66,6 +66,16 @@ export default async function ReleasesPage({
     await releases.updateRelease(teamId, String(formData.get("releaseId")), {
       stageId: String(formData.get("stageId") ?? ""),
     });
+    redirect(back);
+  }
+
+  async function remove(formData: FormData) {
+    "use server";
+    await requireTeamBySlug(teamSlug);
+    await releases.deleteRelease(
+      teamId,
+      String(formData.get("releaseId") ?? ""),
+    );
     redirect(back);
   }
 
@@ -304,6 +314,25 @@ export default async function ReleasesPage({
                           >
                             Save
                           </Button>
+                        </form>
+                      ) : null}
+
+                      {canEdit ? (
+                        <form action={remove}>
+                          <input
+                            name="releaseId"
+                            type="hidden"
+                            value={release.id}
+                          />
+                          <HeroUIButton
+                            aria-label={`Delete release ${release.name}`}
+                            className="h-7 px-2 text-[12px] text-danger hover:bg-danger/10"
+                            size="sm"
+                            type="submit"
+                            variant="ghost"
+                          >
+                            Delete
+                          </HeroUIButton>
                         </form>
                       ) : null}
                     </div>

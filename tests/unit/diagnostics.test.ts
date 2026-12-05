@@ -4,6 +4,7 @@ const db = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   backgroundJob: { count: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
   domainEvent: { count: vi.fn(), findFirst: vi.fn(), groupBy: vi.fn() },
+  eventHandlerRun: { count: vi.fn(), findMany: vi.fn() },
   webhook: { count: vi.fn() },
   webhookDelivery: { count: vi.fn(), findMany: vi.fn() },
 }));
@@ -29,6 +30,8 @@ describe("team diagnostics", () => {
       { type: "issue.updated", _count: { _all: 4 } },
       { type: "comment.created", _count: { _all: 9 } },
     ]);
+    db.eventHandlerRun.count.mockResolvedValue(0);
+    db.eventHandlerRun.findMany.mockResolvedValue([]);
     db.webhook.count.mockResolvedValue(0);
     db.webhookDelivery.count.mockResolvedValue(0);
     db.webhookDelivery.findMany.mockResolvedValue([]);
@@ -177,39 +180,49 @@ describe("team diagnostics", () => {
     });
   });
 
-  it("scopes remembered handler runs to the team", async () => {
-    const { dispatchDomainEvent, registerEventHandlers } =
-      await import("@/lib/services/event-handlers");
-    const stored = (id: string, teamId: string) => ({
-      id,
-      teamId,
-      type: "test.diag",
-      schemaVersion: 1,
-      actorId: null,
-      resourceType: "test",
-      resourceId: null,
-      payload: {},
-      createdAt: now,
-    });
-
-    registerEventHandlers("test.diag", [
-      { name: "fine", run: async () => undefined },
+  it("reads persisted handler outcomes, scoped to the team", async () => {
+    db.eventHandlerRun.count.mockResolvedValue(1); // failed in the last 24h
+    db.eventHandlerRun.findMany.mockResolvedValue([
       {
-        name: "broken",
-        run: async () => {
-          throw new Error("nope");
-        },
+        eventId: "evt-1",
+        type: "issue.updated",
+        handler: "webhooks",
+        ok: false,
+        durationMs: 12,
+        error: "HTTP 502",
+        createdAt: now,
+      },
+      {
+        eventId: "evt-1",
+        type: "issue.updated",
+        handler: "activity",
+        ok: true,
+        durationMs: 3,
+        error: null,
+        createdAt: now,
       },
     ]);
-    await dispatchDomainEvent({ event: stored("evt-1", "team-1") });
-    await dispatchDomainEvent({ event: stored("evt-2", "team-2") });
 
     const result = await teamDiagnostics("team-1", now);
 
     expect(result.events.handlers.remembered).toBe(2);
     expect(result.events.handlers.failed).toBe(1);
-    expect(
-      result.events.handlers.recent.every((run) => run.eventId === "evt-1"),
-    ).toBe(true);
+    expect(result.events.handlers.recent[0]).toMatchObject({
+      eventId: "evt-1",
+      teamId: "team-1",
+      handler: "webhooks",
+      ok: false,
+      error: "HTTP 502",
+    });
+    expect(db.eventHandlerRun.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { teamId: "team-1" } }),
+    );
+    expect(db.eventHandlerRun.count).toHaveBeenCalledWith({
+      where: {
+        teamId: "team-1",
+        ok: false,
+        createdAt: { gte: new Date(now.getTime() - 86_400_000) },
+      },
+    });
   });
 });

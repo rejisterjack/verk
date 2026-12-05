@@ -6,12 +6,14 @@ import { headers } from "next/headers";
 
 import { isPrivateHost } from "@/lib/auth-allowlist";
 import { signIn, signOut } from "@/lib/auth";
+import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { rateLimitShared } from "@/lib/rate-limit";
 import {
   hasPendingEmailVerification,
   issueEmailVerification,
 } from "@/lib/services/email-verification";
+import { revokeSession } from "@/lib/services/sessions";
 import { isTwoFactorEnabled } from "@/lib/services/two-factor";
 import { isDemoMode } from "@/lib/utils";
 import { registerSchema } from "@/lib/validators";
@@ -155,6 +157,18 @@ export async function passkeySignInAction(
 }
 
 export async function logoutAction() {
+  // End the tracked session too, so a signed-out device cannot be replayed even if
+  // the cookie was copied before it cleared. Legacy tokens have no row to revoke.
+  try {
+    const session = await auth();
+
+    if (session?.user?.id && session.sessionId) {
+      await revokeSession(session.user.id, session.sessionId);
+    }
+  } catch {
+    // Sign-out must succeed even if the session registry is briefly unreachable.
+  }
+
   await signOut({ redirectTo: "/" });
 }
 

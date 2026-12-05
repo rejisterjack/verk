@@ -5,6 +5,7 @@ import { ChangePasswordForm } from "@/components/change-password-form";
 import { PasskeySettings } from "@/components/passkey-settings";
 import { PrivacySettings } from "@/components/privacy-settings";
 import { ProfileForm } from "@/components/profile-form";
+import { SessionSettings } from "@/components/session-settings";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { TwoFactorSettings } from "@/components/two-factor-settings";
 import { logoutAction } from "@/lib/actions/auth";
@@ -19,6 +20,7 @@ const SECTIONS = [
   { id: "profile", label: "Profile" },
   { id: "security", label: "Password & 2FA" },
   { id: "passkeys", label: "Passkeys" },
+  { id: "sessions", label: "Sessions" },
   { id: "teams", label: "Teams" },
   { id: "privacy", label: "Data & privacy" },
 ] as const;
@@ -205,6 +207,17 @@ export default async function AccountPage({
                 backedUp: passkey.backedUp,
               }))}
             />
+          </section>
+
+          {/* Sessions */}
+          <section
+            className="scroll-mt-20 space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
+            id="sessions"
+          >
+            <h2 className="text-[14px] font-semibold text-foreground">
+              Sessions
+            </h2>
+            <SessionSettings />
           </section>
 
           {/* Teams */}

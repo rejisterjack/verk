@@ -21,6 +21,7 @@ const db = vi.hoisted(() => ({
     create: vi.fn(),
     update: vi.fn(),
     updateMany: vi.fn(),
+    delete: vi.fn(),
   },
   issue: { findFirst: vi.fn() },
   issueRelease: {
@@ -28,6 +29,7 @@ const db = vi.hoisted(() => ({
     create: vi.fn(),
     updateMany: vi.fn(),
   },
+  domainEvent: { create: vi.fn() },
   $transaction: vi.fn(),
 }));
 
@@ -37,6 +39,7 @@ import {
   addPipelineStage,
   createRelease,
   deletePipelineStage,
+  deleteRelease,
   reorderIds,
   setIssueRelease,
   updateRelease,
@@ -50,8 +53,22 @@ const stage = (id: string, pipelineId: string, position = 0) => ({
   position,
 });
 
+/** Events recorded by the service resolve to a full row so dispatch behaves like production. */
+const storedEvent = (data: Record<string, unknown>) => ({
+  id: "evt-1",
+  schemaVersion: 1,
+  actorId: null,
+  resourceId: null,
+  payload: {},
+  createdAt: new Date("2026-12-06T10:00:00.000Z"),
+  ...data,
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
+  db.domainEvent.create.mockImplementation(async ({ data }: { data: never }) =>
+    storedEvent(data),
+  );
   db.$transaction.mockImplementation(async (ops: unknown) =>
     Array.isArray(ops) ? Promise.all(ops) : (ops as () => unknown)(),
   );
@@ -100,6 +117,47 @@ describe("createRelease", () => {
     await expect(
       createRelease("t1", { name: "v4", pipelineId: "nope" }),
     ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("records a versioned release.created fact", async () => {
+    db.release.create.mockImplementation(async ({ data }) => data);
+
+    await createRelease("t1", { name: "v5" });
+
+    expect(db.domainEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        teamId: "t1",
+        type: "release.created",
+        resourceType: "release",
+        schemaVersion: 1,
+      }),
+    });
+  });
+});
+
+describe("deleteRelease", () => {
+  it("removes the release and records release.deleted", async () => {
+    db.release.findFirst.mockResolvedValue({ id: "r1", name: "v1" });
+
+    await deleteRelease("t1", "r1");
+
+    expect(db.release.delete).toHaveBeenCalledWith({ where: { id: "r1" } });
+    expect(db.domainEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        type: "release.deleted",
+        resourceId: "r1",
+        payload: { name: "v1" },
+      }),
+    });
+  });
+
+  it("refuses a release from another team", async () => {
+    db.release.findFirst.mockResolvedValue(null);
+
+    await expect(deleteRelease("t2", "r1")).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(db.release.delete).not.toHaveBeenCalled();
   });
 });
 

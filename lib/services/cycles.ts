@@ -53,7 +53,7 @@ export async function createCycle(teamId: string, input: unknown, role: Role) {
   assertRole(role, "MEMBER");
   const data = createCycleSchema.parse(input);
 
-  return prisma.$transaction(async (tx) => {
+  const cycle = await prisma.$transaction(async (tx) => {
     if (data.isActive) {
       await tx.cycle.updateMany({
         where: { teamId, isActive: true },
@@ -71,6 +71,19 @@ export async function createCycle(teamId: string, input: unknown, role: Role) {
       },
     });
   });
+
+  await emitDomainEvent(
+    {
+      teamId,
+      type: "cycle.created",
+      resourceType: "cycle",
+      resourceId: cycle.id,
+      payload: { name: cycle.name, isActive: cycle.isActive },
+    },
+    { bestEffort: true },
+  );
+
+  return cycle;
 }
 
 export async function updateCycle(
@@ -89,7 +102,7 @@ export async function updateCycle(
   }
   const data = updateCycleSchema.parse(input);
 
-  return prisma.$transaction(async (tx) => {
+  const cycle = await prisma.$transaction(async (tx) => {
     if (data.isActive === true) {
       await tx.cycle.updateMany({
         where: { teamId, isActive: true, NOT: { id: cycleId } },
@@ -102,6 +115,19 @@ export async function updateCycle(
       data,
     });
   });
+
+  await emitDomainEvent(
+    {
+      teamId,
+      type: "cycle.updated",
+      resourceType: "cycle",
+      resourceId: cycleId,
+      payload: { name: cycle.name, isActive: cycle.isActive },
+    },
+    { bestEffort: true },
+  );
+
+  return cycle;
 }
 
 export async function deleteCycle(teamId: string, cycleId: string, role: Role) {
@@ -118,6 +144,16 @@ export async function deleteCycle(teamId: string, cycleId: string, role: Role) {
     data: { cycleId: null },
   });
   await prisma.cycle.delete({ where: { id: cycleId } });
+  await emitDomainEvent(
+    {
+      teamId,
+      type: "cycle.deleted",
+      resourceType: "cycle",
+      resourceId: cycleId,
+      payload: { name: existing.name },
+    },
+    { bestEffort: true },
+  );
 }
 
 /** Create next recurring cycle from team settings; optionally carry over unfinished issues. */

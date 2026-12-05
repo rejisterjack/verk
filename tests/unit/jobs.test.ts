@@ -17,6 +17,7 @@ const retryDueDeliveries = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db", () => ({ prisma: db }));
 vi.mock("@/lib/services/webhooks", () => ({ retryDueDeliveries }));
 
+import { registerJobHandler } from "@/lib/services/job-handlers";
 import { enqueueJob, jobHealth, runDueJobs } from "@/lib/services/jobs";
 
 const job = {
@@ -123,5 +124,31 @@ describe("background jobs", () => {
     expect(db.backgroundJob.count).toHaveBeenNthCalledWith(1, {
       where: { teamId: "team-1", status: "queued" },
     });
+  });
+
+  it("runs a kind registered from another module, without touching the worker", async () => {
+    const ran: unknown[] = [];
+
+    registerJobHandler("test.custom", async ({ payload, teamId }) => {
+      ran.push({ payload, teamId });
+    });
+    db.$queryRaw.mockReset();
+    db.$queryRaw
+      .mockResolvedValueOnce([
+        { ...job, kind: "test.custom", payload: { n: 5 }, teamId: "team-9" },
+      ])
+      .mockResolvedValueOnce([]);
+
+    await expect(
+      runDueJobs({ workerId: "worker-1", maxJobs: 1 }),
+    ).resolves.toMatchObject({ claimed: 1, completed: 1, failed: 0 });
+    expect(ran).toEqual([{ payload: { n: 5 }, teamId: "team-9" }]);
+  });
+
+  it("refuses to enqueue a kind no module registered", async () => {
+    await expect(
+      enqueueJob({ kind: "test.never-registered" as never }),
+    ).rejects.toThrow(/Unknown background job kind/);
+    expect(db.backgroundJob.create).not.toHaveBeenCalled();
   });
 });

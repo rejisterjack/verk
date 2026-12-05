@@ -1,5 +1,6 @@
-/* eslint-disable no-console */
 import { Resend } from "resend";
+
+import { logger } from "@/lib/logger";
 
 function escapeHtml(value: string) {
   return value
@@ -42,9 +43,8 @@ export async function sendInviteEmail(opts: {
   const content = buildInviteContent(opts);
 
   if (!apiKey) {
-    console.info(
-      `[verk] RESEND_API_KEY absent — share invite link manually: ${opts.inviteUrl}`,
-    );
+    // The invite URL carries the raw token, so it stays out of the log line.
+    logger.info("email.invite_not_configured", { to: opts.to });
 
     return {
       sent: false,
@@ -69,9 +69,8 @@ export async function sendInviteEmail(opts: {
     const message =
       error instanceof Error ? error.message : "Failed to send email";
 
-    console.info(
-      `[verk] Invite email failed (${message}) — share invite link manually: ${opts.inviteUrl}`,
-    );
+    // The invite URL carries the raw token, so it stays out of the log line.
+    logger.warn("email.invite_failed", { to: opts.to, message });
 
     return {
       sent: false,

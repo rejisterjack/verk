@@ -12,9 +12,11 @@ export async function GET(
 
     await authenticateRequest(request, teamId, "GUEST");
     const issueId = new URL(request.url).searchParams.get("issueId");
-    const [list, pipelines, selected] = await Promise.all([
+    // Ensure pipelines before listing: `listReleases` also ensures, so running both in
+    // parallel can race and create the same default pipeline twice.
+    const pipelines = await releases.ensurePipelines(teamId);
+    const [list, selected] = await Promise.all([
       releases.listReleases(teamId),
-      releases.ensurePipelines(teamId),
       issueId ? releases.listIssueRelease(issueId) : Promise.resolve(null),
     ]);
 

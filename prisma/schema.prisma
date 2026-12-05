@@ -146,6 +146,7 @@ model User {
   issueReads             IssueReader[]
   cycleCapacities        CycleCapacity[]
   dashboards             Dashboard[]
+  trackedSessions        TrackedSession[]
 }
 
 model Account {
@@ -1415,11 +1416,55 @@ model DomainEvent {
   payload       Json
   createdAt     DateTime @default(now())
 
-  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  team        Team              @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  handlerRuns EventHandlerRun[]
 
   @@index([teamId, createdAt])
   @@index([teamId, type, createdAt])
   @@index([resourceType, resourceId])
+}
+
+/// One row per handler execution per event: which consumer ran, whether it worked and
+/// how long it took. Admin diagnostics read these; they cascade away with their event.
+model EventHandlerRun {
+  id         String   @id @default(cuid())
+  eventId    String
+  teamId     String
+  type       String
+  handler    String
+  ok         Boolean
+  durationMs Int
+  error      String?
+  createdAt  DateTime @default(now())
+
+  event DomainEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId])
+  @@index([teamId, createdAt])
+  @@index([ok, createdAt])
+}
+
+/// A signed-in browser session, tracked so the account page can show every device and
+/// revoke one or all of them. The JWT keeps its `sessionId` claim; a request whose claim
+/// is missing here (or revoked) is refused. Tokens minted before this table existed carry
+/// no claim and are accepted until they expire on their own.
+model TrackedSession {
+  id         String    @id @default(cuid())
+  userId     String
+  userAgent  String    @default("")
+  browser    String    @default("")
+  os         String    @default("")
+  deviceType String    @default("")
+  ip         String    @default("")
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
 }
 
 /// PostgreSQL-backed work queue for retryable tasks. Workers claim rows with a

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import { emitDomainEvent } from "@/lib/services/domain-events";
 import { guestIssueScope } from "@/lib/services/guest-scope";
 
 const projectStatusSchema = z.enum([
@@ -80,12 +81,32 @@ export async function getProject(teamId: string, projectId: string) {
   });
 }
 
+/** Planning resources are user-visible mutations: every change leaves a versioned fact. */
+function planningEvent(
+  type: string,
+  resourceType: string,
+  teamId: string,
+  resourceId: string,
+  payload?: unknown,
+) {
+  return emitDomainEvent(
+    {
+      teamId,
+      type,
+      resourceType,
+      resourceId,
+      payload: payload ?? {},
+    },
+    { bestEffort: true },
+  );
+}
+
 export async function createProject(teamId: string, input: unknown) {
   const data = createProjectSchema.parse(input);
 
   assertDateOrder(data.startDate, data.targetDate);
 
-  return prisma.project.create({
+  const project = await prisma.project.create({
     data: {
       teamId,
       name: data.name,
@@ -97,6 +118,13 @@ export async function createProject(teamId: string, input: unknown) {
       targetDate: data.targetDate ?? null,
     },
   });
+
+  await planningEvent("project.created", "project", teamId, project.id, {
+    name: project.name,
+    status: project.status,
+  });
+
+  return project;
 }
 
 export async function updateProject(
@@ -117,13 +145,20 @@ export async function updateProject(
     data.targetDate !== undefined ? data.targetDate : existing.targetDate,
   );
 
-  return prisma.project.update({
+  const updated = await prisma.project.update({
     where: { id: projectId },
     data: {
       ...data,
       revision: { increment: 1 },
     } as Prisma.ProjectUpdateInput,
   });
+
+  await planningEvent("project.updated", "project", teamId, projectId, {
+    name: updated.name,
+    status: updated.status,
+  });
+
+  return updated;
 }
 
 export async function deleteProject(teamId: string, projectId: string) {
@@ -140,6 +175,9 @@ export async function deleteProject(teamId: string, projectId: string) {
     }),
     prisma.project.delete({ where: { id: projectId } }),
   ]);
+  await planningEvent("project.deleted", "project", teamId, projectId, {
+    name: existing.name,
+  });
 }
 
 export async function listInitiatives(teamId: string) {
@@ -166,7 +204,7 @@ export async function createInitiative(teamId: string, input: unknown) {
     })
     .parse(input);
 
-  return prisma.initiative.create({
+  const initiative = await prisma.initiative.create({
     data: {
       teamId,
       name: data.name,
@@ -174,6 +212,16 @@ export async function createInitiative(teamId: string, input: unknown) {
       parentId: data.parentId ?? null,
     },
   });
+
+  await planningEvent(
+    "initiative.created",
+    "initiative",
+    teamId,
+    initiative.id,
+    { name: initiative.name },
+  );
+
+  return initiative;
 }
 
 export async function updateInitiative(
@@ -194,10 +242,23 @@ export async function updateInitiative(
     })
     .parse(input);
 
-  return prisma.initiative.update({
+  const updated = await prisma.initiative.update({
     where: { id: initiativeId },
     data,
   });
+
+  await planningEvent(
+    "initiative.updated",
+    "initiative",
+    teamId,
+    initiativeId,
+    {
+      name: updated.name,
+      health: updated.health,
+    },
+  );
+
+  return updated;
 }
 
 export async function deleteInitiative(teamId: string, initiativeId: string) {
@@ -207,6 +268,15 @@ export async function deleteInitiative(teamId: string, initiativeId: string) {
 
   if (!existing) throw new AuthError("Initiative not found", "NOT_FOUND", 404);
   await prisma.initiative.delete({ where: { id: initiativeId } });
+  await planningEvent(
+    "initiative.deleted",
+    "initiative",
+    teamId,
+    initiativeId,
+    {
+      name: existing.name,
+    },
+  );
 }
 
 export async function setInitiativeHealth(

@@ -1,3 +1,5 @@
+import { logger } from "@/lib/logger";
+
 type Bucket = { count: number; resetAt: number };
 
 const buckets = new Map<string, Bucket>();
@@ -101,8 +103,7 @@ export async function rateLimitShared(
   } catch (error) {
     // Fail open to the per-instance limiter, but never silently: a broken shared
     // limiter should show up in the logs, not look like "no limit".
-    // eslint-disable-next-line no-console
-    console.error("rateLimitShared fell back to in-memory:", error);
+    logger.error("rate_limit.shared_fallback", { key }, error);
 
     return rateLimit(key, limit, windowMs);
   }

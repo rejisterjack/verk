@@ -1,5 +1,6 @@
 import { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import { logger } from "@/lib/logger";
 
 /** Every action name that can appear in the log. Keep this the single list the UI filters by. */
 export const AUDIT_ACTIONS = {
@@ -114,8 +115,7 @@ export async function recordUserAudit(
       ),
     );
   } catch (error) {
-    // eslint-disable-next-line no-console -- the only trace left when a log write fails
-    console.error("audit log write failed", action, error);
+    logger.error("audit.write_failed", { action, scope: "user" }, error);
   }
 }
 
@@ -152,7 +152,10 @@ export async function recordAudit(event: AuditEvent): Promise<void> {
       },
     });
   } catch (error) {
-    // eslint-disable-next-line no-console -- the only trace left when a log write fails
-    console.error("audit log write failed", event.action, error);
+    logger.error(
+      "audit.write_failed",
+      { action: event.action, teamId: event.teamId },
+      error,
+    );
   }
 }

@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const db = vi.hoisted(() => ({
+  eventHandlerRun: { createMany: vi.fn() },
+}));
+
+vi.mock("@/lib/db", () => ({ prisma: db }));
+
 import {
   type DispatchResult,
   dispatchDomainEvent,
@@ -27,6 +33,8 @@ function event(type: string, overrides: Record<string, unknown> = {}) {
 describe("domain event dispatch", () => {
   beforeEach(() => {
     resetRecentHandlerRuns();
+    db.eventHandlerRun.createMany.mockClear();
+    db.eventHandlerRun.createMany.mockResolvedValue({ count: 0 });
   });
 
   it("runs handlers in registration order with the snapshot", async () => {
@@ -106,6 +114,62 @@ describe("domain event dispatch", () => {
     });
     expect(remembered).toHaveLength(4);
     expect(remembered.some((run) => !run.ok)).toBe(true);
+  });
+
+  it("persists one outcome row per handler, including failures", async () => {
+    registerEventHandlers("test.persist", [
+      { name: "fine", run: async () => undefined },
+      {
+        name: "broken",
+        run: async () => {
+          throw new Error("nope");
+        },
+      },
+    ]);
+
+    await dispatchDomainEvent({ event: event("test.persist") });
+
+    expect(db.eventHandlerRun.createMany).toHaveBeenCalledTimes(1);
+    const arg = db.eventHandlerRun.createMany.mock.calls[0][0];
+
+    expect(arg.data).toHaveLength(2);
+    expect(arg.data[0]).toMatchObject({
+      eventId: "evt-1",
+      teamId: "team-1",
+      type: "test.persist",
+      handler: "fine",
+      ok: true,
+    });
+    expect(arg.data[1]).toMatchObject({
+      handler: "broken",
+      ok: false,
+      error: "nope",
+    });
+  });
+
+  it("skips persistence for unrecorded best-effort events", async () => {
+    registerEventHandlers("test.unrecorded", [
+      { name: "only", run: async () => undefined },
+    ]);
+
+    await dispatchDomainEvent({
+      event: event("test.unrecorded", { id: "unrecorded-abc" }),
+    });
+
+    expect(db.eventHandlerRun.createMany).not.toHaveBeenCalled();
+  });
+
+  it("survives a failed outcome write without failing the dispatch", async () => {
+    registerEventHandlers("test.persist-fail", [
+      { name: "only", run: async () => undefined },
+    ]);
+    db.eventHandlerRun.createMany.mockRejectedValueOnce(
+      new Error("connection lost"),
+    );
+
+    await expect(
+      dispatchDomainEvent({ event: event("test.persist-fail") }),
+    ).resolves.toMatchObject({ automationsRan: 0 });
   });
 
   it("is a no-op for a type nobody handles and never throws", async () => {

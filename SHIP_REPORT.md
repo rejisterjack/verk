@@ -45,7 +45,7 @@ Every feature, dependency-ordered. BUILD gaps (GAP-01, GAP-02) are included as r
 | ACC-01 | Account page and profile edit | P1 | NOT STARTED |  |  |  | name/email edit, teams list |
 | ACC-02 | Account data export | P1 | NOT STARTED |  |  |  | /api/account/export JSON download |
 | ACC-03 | Account erasure | P1 | NOT STARTED |  |  |  | password-confirmed, anonymizes content |
-| GAP-02 | Manage active sessions | P2 | NOT STARTED |  |  |  | BUILD gap: no UI to view/revoke sessions |
+| GAP-02 | Manage active sessions | P2 | SHIPPED (M2) |  |  |  | Tracked JWT sessions: device metadata, current-session marker, per-session revoke, "sign out everywhere"; legacy JWTs accepted until natural expiry |
 | TEAM-01 | Onboarding and first team | P0 | NOT STARTED |  |  |  | /onboarding creates first team |
 | TEAM-02 | Team list, switcher, and go-links | P0 | NOT STARTED |  |  |  | /t redirects, sidebar switcher, /t/go |
 | TEAM-03 | Roles and membership gate | P0 | NOT STARTED |  |  |  | OWNER/ADMIN/MEMBER/GUEST everywhere |
@@ -110,7 +110,7 @@ Every feature, dependency-ordered. BUILD gaps (GAP-01, GAP-02) are included as r
 | PLAN-08 | Timeline | P1 | NOT STARTED |  |  |  | Gantt, today marker, zoom in URL |
 | PLAN-09 | Calendar | P2 | NOT STARTED |  |  |  | month grid of start/due dates |
 | PLAN-10 | Releases and pipelines | P1 | NOT STARTED |  |  |  | pipelines, stages, issue assignment |
-| GAP-01 | Release deletion from the UI | P1 | NOT STARTED |  |  |  | BUILD gap: no release delete control |
+| GAP-01 | Release deletion from the UI | P1 | SHIPPED (M2) |  |  |  | Delete control on the Releases page + `DELETE /api/teams/{id}/releases/{releaseId}` (204); service covered by tests |
 | PLAN-11 | Documents with history | P1 | NOT STARTED |  |  |  | markdown docs, revisions, line merge |
 | PLAN-12 | Customers | P2 | NOT STARTED |  |  |  | name, domain, tier, ARR |
 | PLAN-13 | Customer demand | P2 | NOT STARTED |  |  |  | open issues ranked by requests/revenue |
@@ -167,8 +167,8 @@ Things a real user would expect that are missing or half-built. BUILD items appe
 
 | Gap | Decision | Reason |
 | --- | --- | --- |
-| GAP-01 Release deletion from the UI | BUILD | A release or pipeline cannot be removed from the Releases page (API and MCP create/assign only). A real user will create a wrong release and need to delete it. Added as feature GAP-01. |
-| GAP-02 Manage active sessions | BUILD | Session rows exist (Auth.js adapter) but the account page has no list of active sessions or "sign out everywhere". Expected on a product with 2FA and passkeys. Added as feature GAP-02. |
+| GAP-01 Release deletion from the UI | SHIPPED (Month 2) | The Releases page now has a delete control and `DELETE /api/teams/{id}/releases/{releaseId}` returns 204; `lib/services/releases.ts` emits `release.deleted`. |
+| GAP-02 Manage active sessions | SHIPPED (Month 2) | Sign-ins write a `TrackedSession` row (device, browser, OS, IP, last seen); the account page lists them with per-session revoke and "sign out everywhere"; the JWT callback refuses revoked or deleted rows. |
 | Payments and billing | DEFER | No billing exists by design; the privacy page states it. Customer ARR is a typed number, not an integration. |
 | Docker | DEFER | Product ships Vercel + Neon only; README says "no Docker" and no Dockerfile exists. |
 | Native desktop/mobile shells | DEFER | PWA-only by documented product decision (one release channel, no store accounts). |

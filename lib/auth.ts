@@ -6,15 +6,22 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import GitHub from "next-auth/providers/github";
 import Google from "next-auth/providers/google";
+import { headers } from "next/headers";
 
 import { isPrivateHost } from "@/lib/auth-allowlist";
 import { isStaleSessionError } from "@/lib/auth-errors";
 import { authConfig } from "@/lib/auth.config";
 import { prisma } from "@/lib/db";
+import { logger } from "@/lib/logger";
 import { rateLimitShared } from "@/lib/rate-limit";
 import { isSamlEnabled, SAML_PROVIDER_ID, verifySamlTicket } from "@/lib/saml";
 import { hasPendingEmailVerification } from "@/lib/services/email-verification";
 import { finishAuthentication } from "@/lib/services/passkeys";
+import {
+  createTrackedSession,
+  isSessionActive,
+  touchTrackedSession,
+} from "@/lib/services/sessions";
 import {
   isTwoFactorEnabled,
   verifySecondFactor,
@@ -185,6 +192,23 @@ if (
   });
 }
 
+/** The device behind the current sign-in, read from the request the JWT callback runs in. */
+async function requestMetadata() {
+  try {
+    const h = await headers();
+
+    return {
+      userAgent: h.get("user-agent") ?? "",
+      ip:
+        h.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+        h.get("x-real-ip") ??
+        "",
+    };
+  } catch {
+    return { userAgent: "", ip: "" };
+  }
+}
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
   callbacks: {
@@ -211,6 +235,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       // A new sign-in records the current stamp. An older JWT ends once the password changes.
       if (params.user) {
         token.passwordChangedAt = stamp;
+        // Track the sign-in so the account page can list and revoke this device. Best
+        // effort: an untracked session still works, it just cannot be revoked remotely.
+        const tracked = await createTrackedSession({
+          userId: token.id,
+          ...(await requestMetadata()),
+        });
+
+        if (tracked) token.sessionId = tracked.id;
 
         return token;
       }
@@ -222,7 +254,25 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
       if (issued !== stamp) return null;
 
+      // Tracked sessions: a revoked or deleted row ends the token on its next request.
+      // Tokens without a claim predate session tracking and are accepted until they
+      // expire on their own — one maximum session lifetime after the upgrade.
+      if (typeof token.sessionId === "string") {
+        if (!(await isSessionActive(token.sessionId))) return null;
+        void touchTrackedSession(token.sessionId);
+      }
+
       return token;
+    },
+    // Expose the tracked-session id so the account page can mark the current device.
+    async session(params) {
+      const session = await authConfig.callbacks.session(params);
+
+      if (typeof params.token?.sessionId === "string") {
+        session.sessionId = params.token.sessionId;
+      }
+
+      return session;
     },
   },
   adapter: PrismaAdapter(prisma),
@@ -231,7 +281,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   logger: {
     error(error) {
       if (isStaleSessionError(error)) return;
-      console.error("[auth][error]", error);
+      logger.error("auth.error", {}, error);
     },
   },
 });

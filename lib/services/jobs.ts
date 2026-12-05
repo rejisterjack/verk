@@ -4,7 +4,13 @@ import { Prisma, type BackgroundJob } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { runWithContext } from "@/lib/request-context";
+import { getJobHandler, registerJobHandler } from "@/lib/services/job-handlers";
 
+/**
+ * Job kinds this module provides. The registry is the real source of truth — new kinds
+ * register from their own modules with `registerJobHandler` — this union only keeps the
+ * built-in kinds typed for producers that import them from here.
+ */
 export const JOB_KINDS = ["maintenance.daily", "webhook.retry_due"] as const;
 
 export type JobKind = (typeof JOB_KINDS)[number];
@@ -12,6 +18,22 @@ export type JobPayload = Record<string, unknown>;
 
 const DEFAULT_LEASE_MS = 5 * 60_000;
 const DEFAULT_RUN_BUDGET_MS = 8_000;
+
+// The built-in handlers. Imports stay dynamic so this module never drags the whole
+// service graph into every producer that only wants to enqueue.
+registerJobHandler("maintenance.daily", async () => {
+  const { runDailyMaintenance } = await import("@/lib/services/maintenance");
+
+  await runDailyMaintenance();
+});
+
+registerJobHandler("webhook.retry_due", async ({ payload, teamId }) => {
+  const { retryDueDeliveries } = await import("@/lib/services/webhooks");
+  const limit =
+    typeof payload.limit === "number" ? Math.min(200, payload.limit) : 100;
+
+  await retryDueDeliveries(limit, teamId ?? undefined);
+});
 
 function jsonPayload(value: JobPayload): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
@@ -25,6 +47,11 @@ export async function enqueueJob(input: {
   maxAttempts?: number;
   dedupeKey?: string | null;
 }) {
+  // Fail fast on a kind no module registered: a queued row nobody can run would only
+  // surface as a permanently failing job.
+  if (!getJobHandler(input.kind)) {
+    throw new Error(`Unknown background job kind: ${input.kind}`);
+  }
   const data = {
     kind: input.kind,
     payload: jsonPayload(input.payload ?? {}),
@@ -88,29 +115,18 @@ function jobPayload(job: BackgroundJob): JobPayload {
 }
 
 async function performJob(job: BackgroundJob) {
-  const payload = jobPayload(job);
+  const handler = getJobHandler(job.kind);
 
-  switch (job.kind as JobKind) {
-    case "maintenance.daily": {
-      const { runDailyMaintenance } =
-        await import("@/lib/services/maintenance");
+  // A row queued before a handler was removed (or by an older deployment) fails loudly
+  // and exhausts its retries instead of crashing the worker loop.
+  if (!handler) throw new Error(`Unknown background job kind: ${job.kind}`);
 
-      await runDailyMaintenance();
-
-      return;
-    }
-    case "webhook.retry_due": {
-      const { retryDueDeliveries } = await import("@/lib/services/webhooks");
-      const limit =
-        typeof payload.limit === "number" ? Math.min(200, payload.limit) : 100;
-
-      await retryDueDeliveries(limit, job.teamId ?? undefined);
-
-      return;
-    }
-    default:
-      throw new Error(`Unknown background job kind: ${job.kind}`);
-  }
+  await handler({
+    id: job.id,
+    teamId: job.teamId,
+    payload: jobPayload(job),
+    attempts: job.attempts,
+  });
 }
 
 function retryAt(attempts: number, now = new Date()) {

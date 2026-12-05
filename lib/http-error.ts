@@ -1,6 +1,7 @@
 import { ZodError } from "zod";
 
 import { AuthError } from "@/lib/errors";
+import { logger } from "@/lib/logger";
 
 export function jsonError(error: unknown) {
   if (error instanceof ZodError) {
@@ -28,10 +29,8 @@ export function jsonError(error: unknown) {
       { status: error.status },
     );
   }
-  if (process.env.NODE_ENV !== "production") {
-    // eslint-disable-next-line no-console -- useful during local debugging
-    console.error(error);
-  }
+  // Unexpected errors surface in the structured log; the response stays generic.
+  logger.error("http.unhandled_error", {}, error);
 
   return Response.json(
     { error: "Internal server error", code: "INTERNAL" },

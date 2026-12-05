@@ -1,6 +1,6 @@
 # Ship plan
 
-This is the spec for taking Verk from built to ready for real use. Every feature status is **Not started**. [SHIP_REPORT.md](SHIP_REPORT.md) records earlier live checks. Those checks do not satisfy the ship gates in this document.
+This is the spec for taking Verk from built to ready for real use. Statuses below track the monthly release plan (`VISION.md` roadmap): **Month 1 (platform kernel + responsive shell) and Month 2 (correctness and gap closure) are shipped** — domain events, durable jobs, structured logs, admin diagnostics, tracked sessions, release deletion parity, and persisted handler outcomes. [SHIP_REPORT.md](SHIP_REPORT.md) records earlier live checks. Those checks do not satisfy the ship gates in this document.
 
 ## Product summary
 
@@ -47,7 +47,7 @@ A forgotten password has no in-app reset. Account privacy is export and erasure,
 | PLAN-03 | Cycles and capacity | P1 | Not started | ISSUE-01 |
 | PLAN-04 | Calendar and timeline | P1 | Not started | ISSUE-01 |
 | PLAN-05 | Roadmap | P1 | Not started | PLAN-02 |
-| PLAN-06 | Releases | P1 | Not started | ISSUE-01 |
+| PLAN-06 | Releases | P1 | Shipped (M2: delete UI + REST parity) | ISSUE-01 |
 | PLAN-07 | Documents | P1 | Not started | AUTH-11 |
 | PLAN-08 | Customers and demand | P1 | Not started | AUTH-11 |
 | PLAN-09 | Dashboards | P1 | Not started | ISSUE-01 |
@@ -328,9 +328,9 @@ Initiatives and projects render. Reschedule writes the new dates. Depends on PLA
 
 ### PLAN-06 Releases
 
-P1. Not started. Files: releases page and route, `Pipeline`, `Release`, `IssueRelease`.
+P1. Shipped in Month 2 (release deletion UI and `DELETE /api/teams/{id}/releases/{releaseId}` REST parity; every release mutation emits a versioned domain event). Files: releases page and route, `Pipeline`, `Release`, `IssueRelease`.
 
-A release sits on a pipeline stage. Putting an issue on a release is idempotent for the same pair. Depends on ISSUE-01.
+A release sits on a pipeline stage. Putting an issue on a release is idempotent for the same pair. Deleting a release removes its issue links and leaves the issues. Depends on ISSUE-01.
 
 ### PLAN-07 Documents
 

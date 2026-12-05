@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import { emitDomainEvent } from "@/lib/services/domain-events";
 
 const releaseSchema = z.object({
   name: z.string().min(1).max(120),
@@ -268,6 +269,25 @@ export async function listReleases(teamId: string) {
   });
 }
 
+/** Releases are user-visible mutations: every one leaves a versioned fact behind it. */
+function releaseEvent(
+  type: "release.created" | "release.updated" | "release.deleted",
+  teamId: string,
+  releaseId: string,
+  payload?: unknown,
+) {
+  return emitDomainEvent(
+    {
+      teamId,
+      type,
+      resourceType: "release",
+      resourceId: releaseId,
+      payload: payload ?? {},
+    },
+    { bestEffort: true },
+  );
+}
+
 export async function createRelease(teamId: string, input: unknown) {
   const data = releaseSchema.parse(input);
   const pipelines = await ensurePipelines(teamId);
@@ -288,7 +308,7 @@ export async function createRelease(teamId: string, input: unknown) {
     );
   }
 
-  return prisma.release.create({
+  const release = await prisma.release.create({
     data: {
       teamId,
       pipelineId: pipeline.id,
@@ -297,6 +317,14 @@ export async function createRelease(teamId: string, input: unknown) {
       targetDate: data.targetDate ?? null,
     },
   });
+
+  await releaseEvent("release.created", teamId, release.id, {
+    name: release.name,
+    pipelineId: release.pipelineId,
+    stageId: release.stageId,
+  });
+
+  return release;
 }
 
 export async function updateRelease(
@@ -329,7 +357,7 @@ export async function updateRelease(
     }
   }
 
-  return prisma.release.update({
+  const updated = await prisma.release.update({
     where: { id: releaseId },
     data: {
       ...(data.name !== undefined ? { name: data.name } : {}),
@@ -337,6 +365,15 @@ export async function updateRelease(
       ...(data.stageId !== undefined ? { stageId: data.stageId } : {}),
     },
   });
+
+  await releaseEvent("release.updated", teamId, releaseId, {
+    name: updated.name,
+    pipelineId: updated.pipelineId,
+    stageId: updated.stageId,
+    targetDate: updated.targetDate?.toISOString() ?? null,
+  });
+
+  return updated;
 }
 
 export async function deleteRelease(teamId: string, releaseId: string) {
@@ -346,6 +383,9 @@ export async function deleteRelease(teamId: string, releaseId: string) {
 
   if (!existing) throw new AuthError("Release not found", "NOT_FOUND", 404);
   await prisma.release.delete({ where: { id: releaseId } });
+  await releaseEvent("release.deleted", teamId, releaseId, {
+    name: existing.name,
+  });
 }
 
 export async function setIssueRelease(
@@ -395,6 +435,17 @@ export async function setIssueRelease(
       data: { issueId, releaseId, stageId: stage?.id ?? null },
     }),
   ]);
+
+  await emitDomainEvent(
+    {
+      teamId,
+      type: "issue.release_changed",
+      resourceType: "issue",
+      resourceId: issueId,
+      payload: { issueId, releaseId, stageId: stage?.id ?? null },
+    },
+    { bestEffort: true },
+  );
 
   return { releaseId, stageId: stage?.id ?? null };
 }

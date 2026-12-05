@@ -1,5 +1,6 @@
 import type { DomainEvent } from "@/lib/generated/prisma/client";
 
+import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { runWithContext } from "@/lib/request-context";
 
@@ -74,6 +75,39 @@ async function ensureDomainHandlers() {
 }
 
 /**
+ * Persist handler outcomes next to their event so admin diagnostics (and later audits)
+ * read them from the database instead of one server's memory. Unrecorded best-effort
+ * events have no row to attach to; a write failure is logged and never surfaces — the
+ * dispatch result already carries everything the caller needs.
+ */
+async function persistHandlerRuns(
+  event: DomainEvent,
+  runs: DispatchResult["handlers"],
+) {
+  if (!runs.length || event.id.startsWith("unrecorded-")) return;
+
+  try {
+    await prisma.eventHandlerRun.createMany({
+      data: runs.map((run) => ({
+        eventId: event.id,
+        teamId: event.teamId,
+        type: event.type,
+        handler: run.handler,
+        ok: run.ok,
+        durationMs: run.durationMs,
+        error: run.error ?? null,
+      })),
+    });
+  } catch (error) {
+    logger.warn(
+      "event.handler_runs_persist_failed",
+      { eventId: event.id, type: event.type, handlers: runs.length },
+      error,
+    );
+  }
+}
+
+/**
  * Run every handler for a stored event. Each handler is isolated: one failing handler is
  * logged with the event id and the rest still run, so a slow or broken consumer can never
  * take down the others. Never throws.
@@ -143,6 +177,8 @@ export async function dispatchDomainEvent(input: {
       });
     }
   }
+
+  await persistHandlerRuns(event, runs);
 
   return {
     eventId: event.id,

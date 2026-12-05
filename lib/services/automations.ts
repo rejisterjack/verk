@@ -15,6 +15,7 @@ import { lifecycleStamps } from "@/lib/cycle-stats";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import { compileFilter } from "@/lib/issue-filter";
+import { logger } from "@/lib/logger";
 import { assertRole } from "@/lib/roles";
 import { resolveStatus } from "@/lib/services/workflow";
 
@@ -335,13 +336,12 @@ export async function runAutomations(
         });
         ran += 1;
       } catch (error) {
-        // eslint-disable-next-line no-console -- one bad rule must not break the others
-        console.error("automation failed", rule.id, error);
+        // One bad rule must not break the others.
+        logger.error("automation.run_failed", { ruleId: rule.id }, error);
       }
     }
   } catch (error) {
-    // eslint-disable-next-line no-console
-    console.error("automations failed", error);
+    logger.error("automations.failed", { issueId }, error);
   }
 
   return ran;

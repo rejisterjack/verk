@@ -1,10 +1,6 @@
 import { Prisma } from "@/lib/generated/prisma/client";
 import { deploymentHealth } from "@/lib/config-health";
 import { prisma } from "@/lib/db";
-import {
-  type HandlerRun,
-  recentHandlerRuns,
-} from "@/lib/services/event-handlers";
 import { jobHealth } from "@/lib/services/jobs";
 
 const DAY_MS = 86_400_000;
@@ -74,6 +70,44 @@ async function eventStats(teamId: string, since: Date) {
   };
 }
 
+/** Handler outcomes read from the database, so diagnostics survive restarts and instances. */
+async function handlerStats(teamId: string, since: Date) {
+  const [failed24h, recent] = await Promise.all([
+    prisma.eventHandlerRun.count({
+      where: { teamId, ok: false, createdAt: { gte: since } },
+    }),
+    prisma.eventHandlerRun.findMany({
+      where: { teamId },
+      orderBy: { createdAt: "desc" },
+      take: REMEMBERED_HANDLER_RUNS,
+      select: {
+        eventId: true,
+        type: true,
+        handler: true,
+        ok: true,
+        durationMs: true,
+        error: true,
+        createdAt: true,
+      },
+    }),
+  ]);
+
+  return {
+    remembered: recent.length,
+    failed: failed24h,
+    recent: recent.map((run) => ({
+      eventId: run.eventId,
+      teamId,
+      type: run.type,
+      handler: run.handler,
+      ok: run.ok,
+      durationMs: run.durationMs,
+      ...(run.error ? { error: run.error } : {}),
+      at: run.createdAt.toISOString(),
+    })),
+  };
+}
+
 async function webhookStats(teamId: string, since: Date) {
   const [configured, enabled, pending, failed, delivered24h, attention] =
     await Promise.all([
@@ -121,19 +155,25 @@ async function webhookStats(teamId: string, since: Date) {
  */
 export async function teamDiagnostics(teamId: string, now = new Date()) {
   const since = new Date(now.getTime() - DAY_MS);
-  const [database, migration, config, jobs, workspaceJobs, events, webhooks] =
-    await Promise.all([
-      databaseCheck(),
-      lastMigration(),
-      deploymentHealth(),
-      jobHealth(teamId),
-      jobHealth(),
-      eventStats(teamId, since),
-      webhookStats(teamId, since),
-    ]);
-  const handlerRuns = recentHandlerRuns(100)
-    .filter((run: HandlerRun) => run.teamId === teamId)
-    .slice(0, REMEMBERED_HANDLER_RUNS);
+  const [
+    database,
+    migration,
+    config,
+    jobs,
+    workspaceJobs,
+    events,
+    handlers,
+    webhooks,
+  ] = await Promise.all([
+    databaseCheck(),
+    lastMigration(),
+    deploymentHealth(),
+    jobHealth(teamId),
+    jobHealth(),
+    eventStats(teamId, since),
+    handlerStats(teamId, since),
+    webhookStats(teamId, since),
+  ]);
 
   return {
     generatedAt: now.toISOString(),
@@ -141,14 +181,7 @@ export async function teamDiagnostics(teamId: string, now = new Date()) {
     migration,
     config,
     jobs: { ...jobs, workspace: workspaceJobs },
-    events: {
-      ...events,
-      handlers: {
-        remembered: handlerRuns.length,
-        failed: handlerRuns.filter((run) => !run.ok).length,
-        recent: handlerRuns,
-      },
-    },
+    events: { ...events, handlers },
     webhooks,
   };
 }

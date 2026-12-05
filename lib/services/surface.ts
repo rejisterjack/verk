@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import { logger } from "@/lib/logger";
 import { isValidEmoji, MAX_DISTINCT_EMOJI } from "@/lib/reactions";
 import { assertRole } from "@/lib/roles";
 import { postSlackMessage } from "@/lib/slack";
@@ -876,11 +877,9 @@ export async function notifySlack(
     });
 
     if (!response.ok) {
-      // eslint-disable-next-line no-console
-      console.error(`Slack webhook failed: ${response.status}`);
+      logger.error("slack.webhook_failed", { status: response.status });
     }
   } catch (error) {
-    // eslint-disable-next-line no-console
-    console.error("Slack webhook failed", error);
+    logger.error("slack.webhook_failed", {}, error);
   }
 }
