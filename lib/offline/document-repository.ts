@@ -135,6 +135,98 @@ export async function applyDocumentSaveAck(
     body: saved.body,
     updatedAt: saved.updatedAt ?? new Date().toISOString(),
     pendingSave: false,
+    conflictServerBody: undefined,
+    conflictBaseBody: undefined,
   });
   notifyDocuments();
+}
+
+/** The parked conflict for a document, if any — the resolution UI's input. */
+export async function getDocumentConflict(documentId: string) {
+  if (!isOfflineEnabled() || typeof window === "undefined") return null;
+
+  const db = getOfflineDb();
+  const doc = await db.documents.get(documentId);
+
+  if (!doc?.conflictServerBody) return null;
+  const ops = await db.outbox
+    .where("issueId")
+    .equals(documentId)
+    .filter((o) => o.op === "documentSave" && o.status === "failed")
+    .toArray();
+
+  return {
+    base: doc.conflictBaseBody ?? "",
+    local: doc.body,
+    server: doc.conflictServerBody,
+    opId: ops[0]?.id ?? null,
+  };
+}
+
+/**
+ * Resolves a parked conflict. "server" adopts the server copy and drops the queued save;
+ * "local" and "manual" replace the parked op with a fresh forced save of the chosen body
+ * (force skips the server merge — the choice is explicit) and flush immediately.
+ */
+export async function resolveDocumentConflict(
+  documentId: string,
+  choice: "local" | "server" | "manual",
+  manualBody?: string,
+): Promise<void> {
+  if (!isOfflineEnabled() || typeof window === "undefined") return;
+
+  const db = getOfflineDb();
+  const doc = await db.documents.get(documentId);
+
+  if (!doc) return;
+  const stale = await db.outbox
+    .where("issueId")
+    .equals(documentId)
+    .filter((o) => o.op === "documentSave" && o.status === "failed")
+    .toArray();
+
+  await db.outbox.bulkDelete(
+    stale.map((o) => o.id!).filter((id) => id != null),
+  );
+
+  if (choice === "server") {
+    await db.documents.update(documentId, {
+      body: doc.conflictServerBody ?? doc.body,
+      pendingSave: false,
+      conflictServerBody: undefined,
+      conflictBaseBody: undefined,
+    });
+    notifyDocuments();
+
+    return;
+  }
+  const body = choice === "manual" ? (manualBody ?? doc.body) : doc.body;
+
+  await db.documents.update(documentId, {
+    body,
+    conflictServerBody: undefined,
+    conflictBaseBody: undefined,
+  });
+  // Re-queue the chosen text as a forced save (no merge — the user decided).
+  await db.outbox.add({
+    teamId: doc.teamId,
+    op: "documentSave",
+    issueId: documentId,
+    payload: {
+      title: doc.title,
+      body,
+      baseBody: null,
+      force: true,
+      projectId: doc.projectId,
+      initiativeId: doc.initiativeId,
+    },
+    createdAt: Date.now(),
+    status: "queued",
+    attempts: 0,
+    clientMutationId: newClientMutationId(),
+  } satisfies OutboxOp);
+  notifyDocuments();
+  const { flushOutbox } = await import("@/lib/offline/sync-engine");
+
+  void flushOutbox();
 }

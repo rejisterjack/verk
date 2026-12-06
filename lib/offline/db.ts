@@ -90,6 +90,11 @@ export type LocalDocument = {
   updatedAt: string;
   /** True while a documentSave op for this doc sits in the outbox. */
   pendingSave: boolean;
+  /** Set when a save was parked on a true conflict: the server's current body, for the
+   * keep-local / keep-server / manual-merge resolution UI. Cleared on resolution. */
+  conflictServerBody?: string;
+  /** The base the conflicting save started from — the third leg of the merge UI. */
+  conflictBaseBody?: string;
 };
 
 export type MetaRow = {

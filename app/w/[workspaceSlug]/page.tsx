@@ -212,12 +212,22 @@ export default async function WorkspacePage({
             </span>
           </div>
 
-          <NextLink
-            className="inline-flex h-7 shrink-0 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
-            href={returnTeam ? `/account?team=${returnTeam.slug}` : "/account"}
-          >
-            Account
-          </NextLink>
+          <div className="flex shrink-0 items-center gap-2">
+            <NextLink
+              className="inline-flex h-7 shrink-0 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+              href={`/w/${workspaceSlug}/knowledge`}
+            >
+              Knowledge
+            </NextLink>
+            <NextLink
+              className="inline-flex h-7 shrink-0 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+              href={
+                returnTeam ? `/account?team=${returnTeam.slug}` : "/account"
+              }
+            >
+              Account
+            </NextLink>
+          </div>
         </div>
       </header>
 

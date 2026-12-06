@@ -14,6 +14,7 @@ import {
   addDocumentCommentAction,
   deleteDocumentAction,
 } from "@/lib/actions/documents";
+import { prisma } from "@/lib/db";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as projectsService from "@/lib/services/projects";
 import { listDocuments } from "@/lib/services/surface";
@@ -48,6 +49,17 @@ export default async function TeamDocsPage({
     initiatives: initiatives.map((item) => ({ id: item.id, name: item.name })),
   };
   const canEdit = teamCtx.membership.role !== "GUEST";
+  // Migrated pages live at canonical workspace URLs; the team view links out to them.
+  const workspace = teamCtx.team.workspaceId
+    ? await prisma.workspace.findUnique({
+        where: { id: teamCtx.team.workspaceId },
+        select: { slug: true },
+      })
+    : null;
+  const canonicalHref = (doc: { id: string; spaceId: string | null }) =>
+    workspace && doc.spaceId
+      ? `/w/${workspace.slug}/knowledge/pages/${doc.id}`
+      : null;
 
   return (
     <div className="flex flex-col">
@@ -99,7 +111,16 @@ export default async function TeamDocsPage({
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-separator pb-3">
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <h2 className="text-[16px] font-semibold tracking-tight text-foreground">
-                      {doc.title}
+                      {canonicalHref(doc) ? (
+                        <NextLink
+                          className="hover:text-accent hover:underline"
+                          href={canonicalHref(doc)!}
+                        >
+                          {doc.title}
+                        </NextLink>
+                      ) : (
+                        doc.title
+                      )}
                     </h2>
                     <div className="flex flex-wrap items-center gap-2 text-[11px]">
                       {doc.projectId ? (

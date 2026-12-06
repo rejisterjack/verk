@@ -315,7 +315,13 @@ async function searchTeamLive(
                 teamId,
                 AND: allTermsIn(terms, ["title", "body"]) as never,
               },
-              select: { id: true, title: true, body: true, updatedAt: true },
+              select: {
+                id: true,
+                title: true,
+                body: true,
+                spaceId: true,
+                updatedAt: true,
+              },
               take: PER_KIND,
             })
           : [],
@@ -382,6 +388,17 @@ async function searchTeamLive(
       });
     }
     for (const d of docs) {
+      // Knowledge pages obey the knowledge policy even in team search.
+      if (d.spaceId && opts.userId) {
+        const { resolveDocumentAccess } =
+          await import("@/lib/services/knowledge-policy");
+        const access = await resolveDocumentAccess(d.id, {
+          type: "user",
+          userId: opts.userId,
+        });
+
+        if (!access.capability) continue;
+      }
       hits.push({
         kind: "doc",
         id: d.id,
@@ -590,6 +607,21 @@ async function searchIndex(
   )`;
   const notDuplicatedComment = Prisma.sql`AND NOT (d."kind" = 'comment' AND ${issueMatches})`;
   const kindsArray = [...docKinds];
+  // Knowledge pages obey the knowledge policy BEFORE ranking and limiting: the
+  // accessible doc-id set is computed up front and applied inside the scoring query,
+  // so an unauthorized row can never displace an accessible result.
+  let knowledgeAcl: Prisma.Sql = Prisma.empty;
+
+  if (opts.userId && docKinds.has("doc")) {
+    const { accessibleKnowledgeDocIds } =
+      await import("@/lib/services/knowledge-policy");
+    const allowed = await accessibleKnowledgeDocIds(teamId, {
+      type: "user",
+      userId: opts.userId,
+    });
+
+    knowledgeAcl = Prisma.sql`AND (d."kind" <> 'doc' OR d."resourceId" = ANY(${allowed}::text[]))`;
+  }
   const permission = Prisma.sql`AND (
     d."isRestricted" = FALSE
     OR d."creatorId" = ${me}
@@ -623,6 +655,7 @@ async function searchIndex(
         ${notDuplicatedComment}
         ${permission}
         ${guestProjects ? guestFilter : Prisma.empty}
+        ${knowledgeAcl}
     )
     SELECT * FROM s
     ${cursorFilter}

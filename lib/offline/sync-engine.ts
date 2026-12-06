@@ -70,6 +70,75 @@ function emptyState(): SyncState {
   return { queued: 0, inflight: 0, failed: 0, sessionExpired };
 }
 
+/**
+ * A documentSave answered 409 (a true same-line conflict after the server's merge).
+ * Rebase once: fetch the server body, three-way merge it with the queued edit locally,
+ * and retry. A second conflict parks the op — with the server and base bodies cached on
+ * the document row so the editor can offer keep-local / keep-server / manual merge.
+ * Parking never blocks unrelated documents: the outbox blocks chains per resource id.
+ */
+async function handleDocumentConflict(
+  db: ReturnType<typeof getOfflineDb>,
+  op: OutboxOp,
+): Promise<FlushResult> {
+  let serverBody: string | null = null;
+
+  try {
+    const res = await fetch(`/api/teams/${op.teamId}/documents/${op.issueId}`, {
+      credentials: "same-origin",
+    });
+
+    if (res.ok) {
+      serverBody = ((await res.json()) as { body?: string }).body ?? null;
+    }
+  } catch {
+    serverBody = null;
+  }
+  const baseBody =
+    typeof op.payload.baseBody === "string" ? op.payload.baseBody : "";
+  const localBody = typeof op.payload.body === "string" ? op.payload.body : "";
+
+  if (!op.rebased && serverBody != null) {
+    const { mergeThreeWay } = await import("@/lib/three-way-merge");
+    const merged = mergeThreeWay(baseBody, localBody, serverBody);
+
+    if (merged.ok) {
+      if (op.id != null) {
+        await db.outbox.update(op.id, {
+          status: "queued",
+          rebased: true,
+          payload: { ...op.payload, body: merged.text, baseBody: serverBody },
+          lastError: undefined,
+          nextAttemptAt: undefined,
+        });
+      }
+      await db.documents.update(op.issueId, { body: merged.text });
+      syncLog("sync_document_rebased", { documentId: op.issueId });
+      scheduleRetryFlush(250);
+
+      return "retry";
+    }
+  }
+  // Park for manual resolution; keep everything the resolution UI needs.
+  if (op.id != null) {
+    await db.outbox.update(op.id, {
+      status: "failed",
+      lastError: "conflict",
+      attempts: op.attempts + 1,
+    });
+  }
+  if (serverBody != null) {
+    await db.documents.update(op.issueId, {
+      pendingSave: true,
+      conflictServerBody: serverBody,
+      conflictBaseBody: baseBody,
+    });
+  }
+  syncLog("sync_document_conflict", { documentId: op.issueId });
+
+  return "block";
+}
+
 function retryDelay(attempts: number): number {
   return BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)];
 }
@@ -348,6 +417,13 @@ async function flushOne(op: OutboxOp): Promise<FlushResult> {
         issue?: ServerIssue;
       } | null;
 
+      // Document saves rebase against the server's Markdown, not a revision number:
+      // fetch it, three-way merge locally, retry once; park a second conflict for the
+      // manual resolution UI. Chain-blocking still only affects this document.
+      if (op.op === "documentSave") {
+        return handleDocumentConflict(db, op);
+      }
+
       // A drag or quick edit is the user's latest intent, and the usual conflict
       // source is our own earlier write (rapid successive drags share a base
       // revision). Rebase onto the server revision and retry once; only a second
@@ -594,7 +670,9 @@ async function executeOp(op: OutboxOp): Promise<Response> {
 
   if (op.op === "documentSave") {
     // The op's issueId field carries the document id. PUT merges server-side against
-    // baseBody; a true same-line conflict comes back 409 and is parked for the user.
+    // baseBody; a true same-line conflict comes back 409 and is rebased/parked.
+    // `force` is client-side only (parked-conflict resolution): a forced save simply
+    // omits baseBody so the server writes the chosen text as-is.
     return fetch(`/api/teams/${op.teamId}/documents/${op.issueId}`, {
       method: "PUT",
       credentials: "same-origin",
@@ -602,7 +680,9 @@ async function executeOp(op: OutboxOp): Promise<Response> {
       body: JSON.stringify({
         title: op.payload.title,
         body: op.payload.body,
-        baseBody: op.payload.baseBody ?? null,
+        ...(typeof op.payload.baseBody === "string"
+          ? { baseBody: op.payload.baseBody }
+          : {}),
         projectId: op.payload.projectId ?? null,
         initiativeId: op.payload.initiativeId ?? null,
       }),

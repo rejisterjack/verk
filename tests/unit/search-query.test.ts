@@ -20,6 +20,11 @@ vi.mock("@/lib/services/guest-scope", () => ({
   guestIssueScope: vi.fn(async () => null),
   readableIssueScope: vi.fn(async () => null),
 }));
+// The knowledge ACL is injected into the indexed query; the policy module pulls in
+// next-auth (server-only), so stub the id resolver the search path uses.
+vi.mock("@/lib/services/knowledge-policy", () => ({
+  accessibleKnowledgeDocIds: vi.fn(async () => []),
+}));
 
 import { toTsQuery } from "@/lib/search";
 import { searchTeam } from "@/lib/services/search";
