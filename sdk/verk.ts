@@ -129,18 +129,136 @@ export class VerkClient {
     }>(`/api/teams/${encodeURIComponent(teamId)}/search?${params}`);
   }
 
-  createProposal(
-    workspaceId: string,
+  // ---- Phases, context packs, and expanded proposals (stage 3/4 operations) -------------
+
+  listPhases(teamId: string, projectId: string) {
+    return this.request<{ phases: VerkPhase[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/projects/${encodeURIComponent(projectId)}/phases`,
+    );
+  }
+
+  createPhase(
+    teamId: string,
+    projectId: string,
     input: {
-      kind: "issue.create" | "issue.update" | "issue.archive";
-      teamId: string;
-      payload: Record<string, unknown>;
-      reason?: string;
+      name: string;
+      goal?: string;
+      startDate?: string;
+      endDate?: string;
     },
   ) {
-    return this.request<Record<string, unknown>>(
-      `/api/workspaces/${encodeURIComponent(workspaceId)}/proposals`,
+    return this.request<VerkPhase>(
+      `/api/teams/${encodeURIComponent(teamId)}/projects/${encodeURIComponent(projectId)}/phases`,
       { method: "POST", body: JSON.stringify(input) },
     );
   }
+
+  transitionPhase(
+    teamId: string,
+    projectId: string,
+    phaseId: string,
+    input: { to: VerkPhaseStatus; reason?: string; override?: boolean },
+  ) {
+    return this.request(
+      `/api/teams/${encodeURIComponent(teamId)}/projects/${encodeURIComponent(projectId)}/phases/${encodeURIComponent(phaseId)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action: "transition", ...input }),
+      },
+    );
+  }
+
+  requestContext(
+    teamId: string,
+    input: {
+      kind: VerkContextTargetKind;
+      targetId: string;
+      tokenBudget?: number;
+      allowDrafts?: boolean;
+    },
+  ) {
+    return this.request<VerkContextPack>(
+      `/api/teams/${encodeURIComponent(teamId)}/agent/context`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  }
+
+  getContextSnapshot(teamId: string, snapshotId: string) {
+    return this.request<{ snapshot: Record<string, unknown> }>(
+      `/api/teams/${encodeURIComponent(teamId)}/agent/context/${encodeURIComponent(snapshotId)}`,
+    );
+  }
+
+  createProtectedProposal(
+    workspaceId: string,
+    input: {
+      kind: VerkChangeProposalKind;
+      payload: Record<string, unknown>;
+      reason?: string;
+      idempotencyKey?: string;
+      snapshotId?: string;
+    },
+  ) {
+    return this.request<{
+      id: string;
+      status: VerkProposalStatus;
+      kind: string;
+    }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/proposals`, {
+      method: "POST",
+      body: JSON.stringify({
+        kind: input.kind,
+        payload: input.payload,
+        reason: input.reason,
+        idempotencyKey: input.idempotencyKey,
+        snapshotId: input.snapshotId,
+      }),
+    });
+  }
 }
+
+export type VerkPhaseStatus = "PLANNED" | "ACTIVE" | "COMPLETED" | "CANCELLED";
+
+export type VerkPhase = {
+  id: string;
+  projectId: string;
+  name: string;
+  slug: string;
+  goal: string;
+  status: VerkPhaseStatus;
+  position: number;
+  revision: number;
+  startDate: string | null;
+  endDate: string | null;
+  requirementStats: { total: number; satisfied: number };
+  issueCount: number;
+};
+
+export type VerkContextTargetKind =
+  "issue" | "feature" | "phase" | "project" | "workspace";
+
+export type VerkContextPack = {
+  snapshotId: string;
+  uri: string;
+  hash: string;
+  tokenEstimate: number;
+  tokenBudget: number;
+  markdown: string;
+  manifest: Record<string, unknown>;
+};
+
+export type VerkChangeProposalKind =
+  | "issue.create"
+  | "issue.update"
+  | "issue.archive"
+  | "knowledge.createPage"
+  | "knowledge.updatePage"
+  | "knowledge.submitReview"
+  | "knowledge.approve"
+  | "knowledge.deprecate"
+  | "phase.updateScope"
+  | "phase.editRequirements"
+  | "phase.transition"
+  | "context.pin";
+
+export type VerkProposalStatus =
+  "PENDING" | "APPROVED" | "REJECTED" | "APPLIED" | "FAILED";

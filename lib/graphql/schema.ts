@@ -252,6 +252,51 @@ export const typeDefs = /* GraphQL */ `
     documents: [Document!]!
     customers: [Customer!]!
     projectDependencies: DependencyReport!
+    projectPhases(projectId: ID!): [Phase!]!
+    contextSnapshot(id: ID!): ContextSnapshot
+    changeProposals(status: String): [ChangeProposal!]!
+  }
+
+  type Phase {
+    id: ID!
+    name: String!
+    slug: String!
+    goal: String!
+    status: String!
+    position: Int!
+    revision: Int!
+    startDate: String
+    endDate: String
+    requirementStats: PhaseRequirementStats!
+    issueCount: Int!
+  }
+
+  type PhaseRequirementStats {
+    total: Int!
+    satisfied: Int!
+  }
+
+  type ContextSnapshot {
+    id: ID!
+    kind: String!
+    targetId: ID!
+    uri: String!
+    contentHash: String!
+    tokenBudget: Int!
+    tokenEstimate: Int!
+    markdown: String
+    createdAt: String!
+  }
+
+  type ChangeProposal {
+    id: ID!
+    kind: String!
+    status: String!
+    reason: String
+    reviewedAt: String
+    appliedAt: String
+    lastError: String
+    createdAt: String!
   }
 
   type Mutation {
@@ -270,6 +315,20 @@ export const typeDefs = /* GraphQL */ `
     createLabel(name: String!, color: String!): Label!
     archiveIssue(id: ID!): Boolean!
     restoreIssue(id: ID!): Boolean!
+    createPhase(projectId: ID!, input: CreatePhaseInput!): Phase!
+    transitionPhase(
+      phaseId: ID!
+      to: String!
+      reason: String
+      override: Boolean
+    ): Boolean!
+  }
+
+  input CreatePhaseInput {
+    name: String!
+    goal: String
+    startDate: String
+    endDate: String
   }
 `;
 
@@ -407,9 +466,15 @@ export const rootValue = {
   },
   async documents(_args: unknown, ctx: GqlContext) {
     assertRole(ctx.role, "MEMBER");
-    const { listDocuments } = await import("@/lib/services/surface");
+    const { listTeamDocumentsForPrincipal } =
+      await import("@/lib/services/knowledge-pages");
 
-    return (await listDocuments(ctx.teamId)).map((row) => ({
+    return (
+      await listTeamDocumentsForPrincipal(ctx.teamId, {
+        type: "user",
+        userId: ctx.userId,
+      })
+    ).map((row) => ({
       id: row.id,
       title: row.title,
       body: row.body,
@@ -595,6 +660,112 @@ export const rootValue = {
   },
   async restoreIssue(args: { id: string }, ctx: GqlContext) {
     await issues.restoreIssue(ctx.teamId, args.id, ctx.role, ctx.userId);
+
+    return true;
+  },
+  async projectPhases(args: { projectId: string }, ctx: GqlContext) {
+    const { listPhases } = await import("@/lib/services/phases");
+    const phases = await listPhases(args.projectId, ctx.teamId);
+
+    return phases.map((phase) => ({
+      ...phase,
+      startDate: iso(phase.startDate),
+      endDate: iso(phase.endDate),
+      requirementStats: phase.requirementStats,
+      issueCount: phase._count.issues,
+    }));
+  },
+  async contextSnapshot(args: { id: string }, ctx: GqlContext) {
+    const { getSnapshot } = await import("@/lib/services/agent-context");
+    const snapshot = await getSnapshot(args.id, {
+      type: "user",
+      userId: ctx.userId,
+    });
+
+    return {
+      id: snapshot.snapshotId,
+      kind: snapshot.kind,
+      targetId: snapshot.targetId,
+      uri: `verk://context/${snapshot.snapshotId}`,
+      contentHash: snapshot.contentHash,
+      tokenBudget: snapshot.tokenBudget,
+      tokenEstimate: snapshot.tokenEstimate,
+      markdown: snapshot.markdown,
+      createdAt: iso(snapshot.createdAt),
+    };
+  },
+  async changeProposals(args: { status?: string }, ctx: GqlContext) {
+    const { listChangeProposals } =
+      await import("@/lib/services/change-proposals");
+
+    return listChangeProposals(
+      // GraphQL is team-scoped: resolve the team's workspace for the listing.
+      (
+        await prisma.team.findUnique({
+          where: { id: ctx.teamId },
+          select: { workspaceId: true },
+        })
+      )?.workspaceId ?? "",
+      ctx.role,
+      args.status as never,
+    );
+  },
+  async createPhase(
+    args: {
+      projectId: string;
+      input: {
+        name: string;
+        goal?: string;
+        startDate?: string;
+        endDate?: string;
+      };
+    },
+    ctx: GqlContext,
+  ) {
+    const { createPhase } = await import("@/lib/services/phases");
+    const phase = await createPhase(
+      args.projectId,
+      ctx.teamId,
+      ctx.userId,
+      ctx.role,
+      {
+        name: args.input.name,
+        goal: args.input.goal,
+        startDate: args.input.startDate ? new Date(args.input.startDate) : null,
+        endDate: args.input.endDate ? new Date(args.input.endDate) : null,
+      },
+    );
+
+    return {
+      ...phase,
+      startDate: iso(phase.startDate),
+      endDate: iso(phase.endDate),
+      requirementStats: { total: 0, satisfied: 0 },
+      issueCount: 0,
+    };
+  },
+  async transitionPhase(
+    args: {
+      phaseId: string;
+      to: string;
+      reason?: string;
+      override?: boolean;
+    },
+    ctx: GqlContext,
+  ) {
+    const { transitionPhase } = await import("@/lib/services/phases");
+
+    await transitionPhase(
+      ctx.userId,
+      args.phaseId,
+      ctx.teamId,
+      args.to as never,
+      {
+        role: ctx.role,
+        reason: args.reason,
+        override: args.override,
+      },
+    );
 
     return true;
   },

@@ -179,6 +179,7 @@ export async function teamDiagnostics(teamId: string, now = new Date()) {
     handlers,
     webhooks,
     workspaceId,
+    knowledge,
   ] = await Promise.all([
     databaseCheck(),
     lastMigration(),
@@ -189,6 +190,7 @@ export async function teamDiagnostics(teamId: string, now = new Date()) {
     handlerStats(teamId, since),
     webhookStats(teamId, since),
     teamWorkspaceId(teamId),
+    knowledgeHealth(teamId, since),
   ]);
 
   return {
@@ -200,6 +202,81 @@ export async function teamDiagnostics(teamId: string, now = new Date()) {
     jobs: { ...jobs, workspace: workspaceJobs },
     events: { ...events, handlers },
     webhooks,
+    knowledge,
+  };
+}
+
+/**
+ * Knowledge/phases/agent-control-plane counters — ids and counts only; never document
+ * bodies, passcodes, credentials, or snapshot content. Covers document conflicts and
+ * review backlog, share attempts, phase gate failures/overrides, context build outcomes,
+ * claim compensation, and proposal decisions.
+ */
+async function knowledgeHealth(teamId: string, since: Date) {
+  const [
+    openReviews,
+    staleReviews,
+    shareAttempts,
+    shareLimitDenies,
+    gateBlocked,
+    gateOverrides,
+    contextSnapshots24h,
+    claimCompensations,
+    proposalsByStatus,
+  ] = await Promise.all([
+    prisma.documentReview.count({
+      where: { status: "PENDING", document: { teamId } },
+    }),
+    prisma.document.count({
+      where: { teamId, archivedAt: null, reviewDueAt: { lt: new Date() } },
+    }),
+    prisma.documentShareLink.count({
+      where: { document: { teamId }, lastAccessAt: { gte: since } },
+    }),
+    prisma.domainEvent.count({
+      where: {
+        teamId,
+        type: "knowledge.share.denied",
+        createdAt: { gte: since },
+      },
+    }),
+    prisma.domainEvent.count({
+      where: { teamId, type: "phase.gate.blocked", createdAt: { gte: since } },
+    }),
+    prisma.auditLog.count({
+      where: {
+        teamId,
+        action: "phase.gate.override",
+        createdAt: { gte: since },
+      },
+    }),
+    prisma.contextSnapshot.count({
+      where: { teamId, createdAt: { gte: since } },
+    }),
+    prisma.domainEvent.count({
+      where: {
+        teamId,
+        type: "agent.claim.compensated",
+        createdAt: { gte: since },
+      },
+    }),
+    prisma.changeProposal.groupBy({
+      by: ["status"],
+      where: { teamId },
+      _count: { _all: true },
+    }),
+  ]);
+
+  return {
+    reviewBacklog: { openReviews, staleReviews },
+    sharing: { activeLinksUsed24h: shareAttempts, denied24h: shareLimitDenies },
+    phases: { gateBlocked24h: gateBlocked, overrides24h: gateOverrides },
+    context: { snapshots24h: contextSnapshots24h },
+    claims: { compensations24h: claimCompensations },
+    proposals: proposalsByStatus.map((row) => ({
+      status: row.status,
+      count: row._count._all,
+    })),
   };
 }
 

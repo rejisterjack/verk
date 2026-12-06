@@ -7,6 +7,13 @@ const db = vi.hoisted(() => ({
   eventHandlerRun: { count: vi.fn(), findMany: vi.fn() },
   webhook: { count: vi.fn() },
   webhookDelivery: { count: vi.fn(), findMany: vi.fn() },
+  // Knowledge / phases / agent-control-plane health counters.
+  documentReview: { count: vi.fn() },
+  document: { count: vi.fn() },
+  documentShareLink: { count: vi.fn() },
+  auditLog: { count: vi.fn() },
+  contextSnapshot: { count: vi.fn() },
+  changeProposal: { groupBy: vi.fn() },
 }));
 
 vi.mock("@/lib/db", () => ({ prisma: db }));
@@ -35,6 +42,12 @@ describe("team diagnostics", () => {
     db.webhook.count.mockResolvedValue(0);
     db.webhookDelivery.count.mockResolvedValue(0);
     db.webhookDelivery.findMany.mockResolvedValue([]);
+    db.documentReview.count.mockResolvedValue(0);
+    db.document.count.mockResolvedValue(0);
+    db.documentShareLink.count.mockResolvedValue(0);
+    db.auditLog.count.mockResolvedValue(0);
+    db.contextSnapshot.count.mockResolvedValue(0);
+    db.changeProposal.groupBy.mockResolvedValue([]);
   });
 
   afterEach(() => {
