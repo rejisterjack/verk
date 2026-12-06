@@ -6,7 +6,7 @@ generator client {
 
 datasource db {
   provider   = "postgresql"
-  extensions = [pg_trgm, vector]
+  extensions = [pg_trgm, pgcrypto, vector]
 }
 
 enum Role {
@@ -108,6 +108,104 @@ enum ProposalStatus {
   FAILED
 }
 
+/// Where a page sits in its governance lifecycle. Editing an APPROVED page produces draft
+/// changes; the last approved revision stays the version agents and exports read.
+enum DocumentLifecycle {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  DEPRECATED
+  ARCHIVED
+}
+
+/// What a revision row represents. Autosaves are compactable; reviewed, published, restored
+/// and manually checkpointed revisions are retained indefinitely.
+enum DocumentRevisionKind {
+  AUTOSAVE
+  CHECKPOINT
+  REVIEW
+  PUBLISH
+  RESTORE
+  AGENT_PROPOSAL
+}
+
+/// Which surface produced a revision.
+enum DocumentChangeSource {
+  WEB
+  API
+  MCP
+  IMPORT
+  RESTORE
+  AGENT
+  COLLABORATION
+}
+
+/// WORKSPACE spaces inherit access for workspace members; RESTRICTED spaces use grants.
+enum KnowledgeVisibility {
+  WORKSPACE
+  RESTRICTED
+}
+
+/// Ordered capabilities: VIEW < COMMENT < EDIT < MANAGE.
+enum KnowledgeCapability {
+  VIEW
+  COMMENT
+  EDIT
+  MANAGE
+}
+
+/// What a grant applies to. Polymorphic on purpose — the subject row keeps its own lifecycle.
+enum KnowledgeGrantSubject {
+  USER
+  TEAM
+  SERVICE_ACCOUNT
+}
+
+/// The work a page is linked to. Exactly one target column is set per row (validated in
+/// lib/knowledge/links.ts and by a database check constraint).
+enum DocumentLinkKind {
+  PROJECT
+  INITIATIVE
+  PHASE
+  ISSUE
+  MILESTONE
+}
+
+/// Where a review of an exact revision stands. Later edits never mutate a pending review —
+/// they leave it pointed at its original revision (surfaced as superseded).
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// Phases are ordered, may overlap, and move PLANNED → ACTIVE → COMPLETED (or CANCELLED).
+enum PhaseStatus {
+  PLANNED
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+/// A feature is a parent issue with acceptance criteria and children — not a second backlog.
+enum IssueKind {
+  TASK
+  FEATURE
+}
+
+/// Typed phase requirements: exactly one target column is set per row (validated in the
+/// phases service and by a database check constraint).
+enum PhaseRequirementType {
+  ISSUE
+  FEATURE
+  MILESTONE
+  DOCUMENT
+  DEPENDENCY
+  EVIDENCE
+  APPROVAL
+}
+
 model User {
   id                String    @id @default(cuid())
   name              String?
@@ -147,8 +245,13 @@ model User {
   activities                    IssueActivity[]
   projectUpdates                ProjectUpdate[]
   documentsUpdated              Document[]
+  phasesOwned                   ProjectPhase[]          @relation("PhaseOwner")
   triageRuleAssignees           TriageRule[]            @relation("TriageAssignee")
   documentComments              DocumentComment[]
+  documentsOwned                Document[]              @relation("DocumentOwner")
+  documentCommentsResolved      DocumentComment[]       @relation("DocumentCommentResolver")
+  documentLinksCreated          DocumentLink[]          @relation("DocumentLinkCreator")
+  documentLinksPinned           DocumentLink[]          @relation("DocumentLinkPinner")
   savedViews                    SavedView[]
   statusRuleAssignees           StatusRule[]            @relation("StatusAssignee")
   issuePresence                 IssuePresence[]
@@ -216,6 +319,15 @@ model Workspace {
   approvalPolicies       ApprovalPolicy[]
   changeProposals        ChangeProposal[]
   invites                WorkspaceInvite[]
+  knowledgeSpaces        KnowledgeSpace[]
+  spaceGrants            KnowledgeSpaceGrant[]
+  documentGrants         DocumentGrant[]
+  documents              Document[]
+  phaseTemplates         PhaseTemplate[]
+  /// External share links stay disabled until a workspace admin turns them on.
+  knowledgeSharesEnabled Boolean                 @default(false)
+  /// Maximum lifetime admins allow for share links, in days. Null = unlimited.
+  knowledgeMaxShareDays Int?
 }
 
 model WorkspaceMember {
@@ -279,20 +391,22 @@ model IntegrationCredential {
 
 /// A non-human workspace principal. Tokens are shown once and stored only as a hash.
 model ServiceAccount {
-  id             String    @id @default(cuid())
-  workspaceId    String
-  name           String
-  role           Role      @default(MEMBER)
-  scopes         String[]  @default([])
-  allowedTeamIds String[]  @default([])
-  tokenHash      String    @unique
-  tokenPrefix    String
-  createdById    String
-  expiresAt      DateTime?
-  lastUsedAt     DateTime?
-  revokedAt      DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id              String    @id @default(cuid())
+  workspaceId     String
+  name            String
+  role            Role      @default(MEMBER)
+  scopes          String[]  @default([])
+  allowedTeamIds  String[]  @default([])
+  /// Knowledge spaces this account may touch. Empty = no space boundary (scopes still apply).
+  allowedSpaceIds String[]  @default([])
+  tokenHash       String    @unique
+  tokenPrefix     String
+  createdById     String
+  expiresAt       DateTime?
+  lastUsedAt      DateTime?
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   createdBy User             @relation("ServiceAccountCreator", fields: [createdById], references: [id], onDelete: Restrict)
@@ -332,6 +446,12 @@ model ChangeProposal {
   payload          Json
   status           ProposalStatus @default(PENDING)
   reason           String?
+  /// Caller-supplied idempotency key — one proposal per key per workspace.
+  idempotencyKey   String?
+  /// The context snapshot the proposal was derived from, when any.
+  snapshotId       String?
+  /// The base revision/version the diff was computed against (stale-base detection).
+  baseRevision     Int?
   reviewedById     String?
   reviewedAt       DateTime?
   appliedAt        DateTime?
@@ -348,6 +468,7 @@ model ChangeProposal {
   @@index([workspaceId, status, createdAt])
   @@index([teamId, createdAt])
   @@index([serviceAccountId])
+  @@index([workspaceId, idempotencyKey])
 }
 
 model Team {
@@ -413,6 +534,7 @@ model Team {
   triageOwner            User?                   @relation("TriageOwner", fields: [triageOwnerId], references: [id], onDelete: SetNull)
   templates              IssueTemplate[]
   documents              Document[]
+  knowledgeSpaces        KnowledgeSpace[]        @relation("SpaceHomeTeam")
   customers              Customer[]
   triageRules            TriageRule[]
   releases               Release[]
@@ -423,6 +545,8 @@ model Team {
   favorites              Favorite[]
   projectDependencies    ProjectDependency[]
   projectContributions   ProjectTeam[]
+  phases                 ProjectPhase[]
+  contextSnapshots       ContextSnapshot[]
   dashboards             Dashboard[]
   askForms               AskForm[]
   domainEvents           DomainEvent[]
@@ -527,14 +651,15 @@ model Initiative {
   health      InitiativeHealth @default(ON_TRACK)
   createdAt   DateTime         @default(now())
 
-  parentId   String?
-  team       Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  workspace  Workspace?   @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
-  parent     Initiative?  @relation("InitiativeTree", fields: [parentId], references: [id], onDelete: SetNull)
-  children   Initiative[] @relation("InitiativeTree")
-  projects   Project[]
-  documents  Document[]
-  keyResults KeyResult[]
+  parentId      String?
+  team          Team           @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  workspace     Workspace?     @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  parent        Initiative?    @relation("InitiativeTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children      Initiative[]   @relation("InitiativeTree")
+  projects      Project[]
+  documents     Document[]
+  documentLinks DocumentLink[]
+  keyResults    KeyResult[]
 
   @@index([teamId])
   @@index([parentId])
@@ -586,18 +711,20 @@ model Project {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
-  team         Team                @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  workspace    Workspace?          @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
-  initiative   Initiative?         @relation(fields: [initiativeId], references: [id], onDelete: SetNull)
-  lead         User?               @relation("ProjectLead", fields: [leadId], references: [id], onDelete: SetNull)
-  milestones   Milestone[]
-  issues       Issue[]
-  updates      ProjectUpdate[]
-  documents    Document[]
+  team          Team                @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  workspace     Workspace?          @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  initiative    Initiative?         @relation(fields: [initiativeId], references: [id], onDelete: SetNull)
+  lead          User?               @relation("ProjectLead", fields: [leadId], references: [id], onDelete: SetNull)
+  milestones    Milestone[]
+  issues        Issue[]
+  updates       ProjectUpdate[]
+  documents     Document[]
+  documentLinks DocumentLink[]
+  phases        ProjectPhase[]
   /// Projects this one waits on, and projects that wait on this one.
-  dependencies ProjectDependency[] @relation("ProjectDependsOn")
-  dependents   ProjectDependency[] @relation("ProjectBlocks")
-  contributors ProjectTeam[]
+  dependencies  ProjectDependency[] @relation("ProjectDependsOn")
+  dependents    ProjectDependency[] @relation("ProjectBlocks")
+  contributors  ProjectTeam[]
 
   @@index([teamId])
   @@index([workspaceId])
@@ -628,12 +755,17 @@ model Milestone {
   name       String
   targetDate DateTime?
   sortOrder  Int       @default(0)
+  phaseId    String?
   createdAt  DateTime  @default(now())
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  issues  Issue[]
+  project           Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  phase             ProjectPhase?      @relation(fields: [phaseId], references: [id], onDelete: SetNull)
+  issues            Issue[]
+  documentLinks     DocumentLink[]
+  phaseRequirements PhaseRequirement[]
 
   @@index([projectId])
+  @@index([phaseId])
 }
 
 model Issue {
@@ -648,6 +780,9 @@ model Issue {
   dueDate          DateTime?
   startDate        DateTime?
   visibility       IssueVisibility @default(TEAM)
+  /// A FEATURE is a parent issue with acceptance criteria and children — same backlog.
+  kind             IssueKind       @default(TASK)
+  phaseId          String?
   summaryText      String?         @db.Text
   summaryHash      String?
   triageAt         DateTime?
@@ -668,29 +803,32 @@ model Issue {
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
 
-  team           Team                @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  assignee       User?               @relation("IssueAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
-  cycle          Cycle?              @relation(fields: [cycleId], references: [id], onDelete: SetNull)
-  project        Project?            @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  milestone      Milestone?          @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
-  workflowStatus WorkflowStatus?     @relation(fields: [workflowStatusId], references: [id], onDelete: SetNull)
-  creator        User                @relation("IssueCreator", fields: [creatorId], references: [id], onDelete: Cascade)
-  labels         IssueLabel[]
-  comments       Comment[]
-  notifications  Notification[]
-  subscriptions  IssueSubscription[]
-  agentClaim     AgentClaim?
-  relationsFrom  IssueRelation[]     @relation("RelationFrom")
-  relationsTo    IssueRelation[]     @relation("RelationTo")
-  attachments    Attachment[]
-  activities     IssueActivity[]
-  links          IssueLink[]
-  requests       CustomerRequest[]
-  releases       IssueRelease[]
-  presence       IssuePresence[]
-  parent         Issue?              @relation("IssueParent", fields: [parentId], references: [id], onDelete: SetNull)
-  children       Issue[]             @relation("IssueParent")
-  readers        IssueReader[]
+  team              Team                @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  assignee          User?               @relation("IssueAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  cycle             Cycle?              @relation(fields: [cycleId], references: [id], onDelete: SetNull)
+  project           Project?            @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  milestone         Milestone?          @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  phase             ProjectPhase?       @relation(fields: [phaseId], references: [id], onDelete: SetNull)
+  workflowStatus    WorkflowStatus?     @relation(fields: [workflowStatusId], references: [id], onDelete: SetNull)
+  creator           User                @relation("IssueCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  labels            IssueLabel[]
+  comments          Comment[]
+  notifications     Notification[]
+  subscriptions     IssueSubscription[]
+  agentClaim        AgentClaim?
+  relationsFrom     IssueRelation[]     @relation("RelationFrom")
+  relationsTo       IssueRelation[]     @relation("RelationTo")
+  attachments       Attachment[]
+  activities        IssueActivity[]
+  links             IssueLink[]
+  requests          CustomerRequest[]
+  releases          IssueRelease[]
+  presence          IssuePresence[]
+  parent            Issue?              @relation("IssueParent", fields: [parentId], references: [id], onDelete: SetNull)
+  children          Issue[]             @relation("IssueParent")
+  readers           IssueReader[]
+  documentLinks     DocumentLink[]
+  phaseRequirements PhaseRequirement[]
 
   @@unique([teamId, number])
   @@index([cycleId, completedAt])
@@ -705,6 +843,7 @@ model Issue {
   @@index([assigneeId])
   @@index([projectId])
   @@index([workflowStatusId])
+  @@index([phaseId])
 }
 
 model IssueRelation {
@@ -967,6 +1106,10 @@ model IssueActivity {
   @@index([issueId, createdAt])
 }
 
+/// A workspace knowledge page. `body` is canonical normalized Markdown; editor JSON and
+/// collaboration state are derived and never authoritative. The knowledge-foundation step
+/// added the nullable workspace/space/tree/lifecycle/revision fields; every pre-existing
+/// document was backfilled in the same migration.
 model Document {
   id          String   @id @default(cuid())
   teamId      String
@@ -978,20 +1121,69 @@ model Document {
 
   projectId    String?
   initiativeId String?
-  team         Team               @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  updatedBy    User               @relation(fields: [updatedById], references: [id], onDelete: Cascade)
-  project      Project?           @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  initiative   Initiative?        @relation(fields: [initiativeId], references: [id], onDelete: SetNull)
-  comments     DocumentComment[]
-  revisions    DocumentRevision[]
+
+  /// The workspace this page belongs to. Backfilled from the owning team; nullable only so
+  /// the migration is additive — every real row has one.
+  workspaceId        String?
+  spaceId            String?
+  /// Parent page for nested page trees; null = a space root.
+  parentId           String?
+  slug               String?
+  /// Order among siblings in the page tree.
+  position           Float             @default(0)
+  ownerId            String?
+  lifecycle          DocumentLifecycle @default(DRAFT)
+  /// Scheduled review cadence for this page, in days. Null = no scheduled review.
+  reviewIntervalDays Int?
+  reviewDueAt        DateTime?
+  /// The revision the page currently shows (may include unapproved draft changes).
+  currentRevisionId  String?
+  /// The last approved revision — what agents and exports read by default.
+  approvedRevisionId String?
+  /// Optimistic concurrency counter for page saves (If-Match).
+  revision           Int               @default(0)
+  archivedAt         DateTime?
+  /// False = the page stops inheriting its space's access; only direct grants and
+  /// workspace admins apply.
+  inheritAccess      Boolean           @default(true)
+
+  team              Team                @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  updatedBy         User                @relation(fields: [updatedById], references: [id], onDelete: Cascade)
+  project           Project?            @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  initiative        Initiative?         @relation(fields: [initiativeId], references: [id], onDelete: SetNull)
+  comments          DocumentComment[]
+  revisions         DocumentRevision[]
+  links             DocumentLink[]
+  grants            DocumentGrant[]
+  reviews           DocumentReview[]
+  shareLinks        DocumentShareLink[]
+  phaseRequirements PhaseRequirement[]
+  views             DocumentView[]
+  assets            DocumentAsset[]
+  workspace         Workspace?          @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  space             KnowledgeSpace?     @relation(fields: [spaceId], references: [id], onDelete: SetNull)
+  parent            Document?           @relation("DocumentTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children          Document[]          @relation("DocumentTree")
+  owner             User?               @relation("DocumentOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  currentRevision   DocumentRevision?   @relation("CurrentDocumentRevision", fields: [currentRevisionId], references: [id], onDelete: SetNull)
+  approvedRevision  DocumentRevision?   @relation("ApprovedDocumentRevision", fields: [approvedRevisionId], references: [id], onDelete: SetNull)
 
   @@index([teamId])
   @@index([projectId])
   @@index([initiativeId])
+  @@index([workspaceId])
+  @@index([workspaceId, updatedAt])
+  @@index([spaceId, parentId])
+  @@index([spaceId, position])
+  @@index([ownerId])
+  @@index([ownerId, workspaceId])
+  @@index([lifecycle])
+  @@index([reviewDueAt])
 }
 
-/// A snapshot of a document taken just before it was overwritten, so edits can be compared with
-/// and restored. At most the newest 50 per document are kept.
+/// An immutable version of a page. Revisions are append-only: restoring one creates a new
+/// RESTORE revision instead of mutating history. Autosaves beyond the newest 50 are pruned;
+/// reviewed, published, restored and checkpointed kinds are retained indefinitely.
 model DocumentRevision {
   id         String   @id @default(cuid())
   documentId String
@@ -1000,9 +1192,68 @@ model DocumentRevision {
   authorId   String
   createdAt  DateTime @default(now())
 
+  /// 1-based, unique per document, assigned in creation order.
+  revisionNumber Int                  @default(0)
+  /// SHA-256 hex digest of `body`; identical content has an identical hash.
+  contentHash    String?
+  kind           DocumentRevisionKind @default(AUTOSAVE)
+  changeSource   DocumentChangeSource @default(WEB)
+  changeSummary  String?
+
+  document    Document         @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  currentFor  Document[]       @relation("CurrentDocumentRevision")
+  approvedFor Document[]       @relation("ApprovedDocumentRevision")
+  reviews     DocumentReview[]
+
+  @@unique([documentId, revisionNumber])
+  @@index([documentId, createdAt])
+  @@index([documentId, revisionNumber])
+}
+
+/// A review request targeting one exact revision. Approvers approve or reject that
+/// revision; later edits do not silently alter an active review — the page's current
+/// revision moves on while the review stays pinned (and surfaces as superseded).
+model DocumentReview {
+  id            String       @id @default(cuid())
+  documentId    String
+  revisionId    String
+  status        ReviewStatus @default(PENDING)
+  requestedById String
+  /// User ids asked to review; any one of them (or an admin) can decide.
+  reviewerIds   String[]     @default([])
+  note          String?
+  decidedById   String?
+  decidedAt     DateTime?
+  createdAt     DateTime     @default(now())
+
+  document Document         @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  revision DocumentRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, status])
+  @@index([documentId, createdAt])
+}
+
+/// An expiring, revocable external share link. Tokens are shown once and stored hashed;
+/// an optional passcode is stored hashed too. Disabled workspace-wide until an admin
+/// enables knowledge shares. Shared pages are always served with noindex.
+model DocumentShareLink {
+  id           String    @id @default(cuid())
+  documentId   String
+  tokenHash    String    @unique
+  tokenPrefix  String
+  /// VIEW | COMMENT — commenting through a link still requires a signed-in user.
+  scope        String    @default("VIEW")
+  passcodeHash String?
+  expiresAt    DateTime?
+  revokedAt    DateTime?
+  createdById  String
+  accessCount  Int       @default(0)
+  lastAccessAt DateTime?
+  createdAt    DateTime  @default(now())
+
   document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
 
-  @@index([documentId, createdAt])
+  @@index([documentId])
 }
 
 model Customer {
@@ -1185,6 +1436,11 @@ model TriageRule {
   @@index([teamId])
 }
 
+/// A comment on a document. Since the knowledge-foundation step every flat comment is a
+/// thread root: `parentId` nests replies, `resolvedAt`/`resolvedById` track resolve/reopen,
+/// and `anchor` holds an optional inline anchor (Tiptap positions plus the selected text
+/// and surrounding context) so the thread can be re-attached after edits. Comments whose
+/// anchor can no longer be found stay visible as orphaned threads instead of disappearing.
 model DocumentComment {
   id         String   @id @default(cuid())
   documentId String
@@ -1192,10 +1448,348 @@ model DocumentComment {
   body       String   @db.Text
   createdAt  DateTime @default(now())
 
-  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  author   User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parentId     String?
+  resolvedAt   DateTime?
+  resolvedById String?
+  anchor       Json?
+
+  document   Document          @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  author     User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent     DocumentComment?  @relation("DocumentCommentThread", fields: [parentId], references: [id], onDelete: Cascade)
+  replies    DocumentComment[] @relation("DocumentCommentThread")
+  resolvedBy User?             @relation("DocumentCommentResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
 
   @@index([documentId])
+  @@index([parentId])
+  @@index([documentId, resolvedAt])
+}
+
+/// A workspace-owned knowledge space: the top-level container for page trees, access, and
+/// review defaults. `visibility` decides whether workspace members inherit access or grants
+/// are required; `teamId` optionally marks a home team (the team's migrated default space).
+/// Migrated default spaces are RESTRICTED with an EDIT grant for their home team, so the
+/// migration never broadens who can edit documents that used to be team-scoped.
+model KnowledgeSpace {
+  id                 String              @id @default(cuid())
+  workspaceId        String
+  teamId             String?
+  name               String
+  slug               String
+  description        String              @default("") @db.Text
+  visibility         KnowledgeVisibility @default(WORKSPACE)
+  /// The capability workspace members receive by default on workspace-visible spaces.
+  defaultCapability  KnowledgeCapability @default(VIEW)
+  /// Default review cadence applied to new pages, in days. Null = no scheduled review.
+  reviewIntervalDays Int?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  workspace Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  team      Team?                 @relation("SpaceHomeTeam", fields: [teamId], references: [id], onDelete: SetNull)
+  documents Document[]
+  grants    KnowledgeSpaceGrant[]
+
+  @@unique([workspaceId, slug])
+  @@index([workspaceId, visibility])
+  @@index([teamId])
+}
+
+/// Access to a restricted space for a user, team, or service account. Expiry is honored by
+/// the knowledge-policy service; expired rows are ignored until deleted by maintenance.
+model KnowledgeSpaceGrant {
+  id          String                @id @default(cuid())
+  spaceId     String
+  subjectType KnowledgeGrantSubject
+  subjectId   String
+  capability  KnowledgeCapability   @default(VIEW)
+  grantedById String
+  expiresAt   DateTime?
+  createdAt   DateTime              @default(now())
+
+  space       KnowledgeSpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  workspace   Workspace?     @relation(fields: [workspaceId], references: [id])
+  workspaceId String?
+
+  @@unique([spaceId, subjectType, subjectId])
+  @@index([subjectType, subjectId])
+  @@index([workspaceId])
+}
+
+/// Direct access to a single page, independent of (or instead of, when the page stops
+/// inheriting) its space's access.
+model DocumentGrant {
+  id          String                @id @default(cuid())
+  documentId  String
+  subjectType KnowledgeGrantSubject
+  subjectId   String
+  capability  KnowledgeCapability   @default(VIEW)
+  grantedById String
+  expiresAt   DateTime?
+  createdAt   DateTime              @default(now())
+
+  document    Document   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id])
+  workspaceId String?
+
+  @@unique([documentId, subjectType, subjectId])
+  @@index([subjectType, subjectId])
+  @@index([workspaceId])
+}
+
+/// One "recently viewed" row per user per page; upserted on every page open.
+model DocumentView {
+  id         String   @id @default(cuid())
+  documentId String
+  userId     String
+  viewedAt   DateTime @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, userId])
+  @@index([userId, viewedAt])
+}
+
+/// A private file attached to a knowledge page. Bytes live in object storage; the raw
+/// URL is never exposed — downloads go through an authorized endpoint. Markdown in the
+/// page references the stable download path; exports rewrite it to a relative one.
+model DocumentAsset {
+  id          String   @id @default(cuid())
+  documentId  String
+  workspaceId String?
+  name        String
+  contentType String
+  size        Int
+  /// Object-storage location; treated as a secret and only ever reached via the API.
+  url         String
+  contentHash String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+  @@index([workspaceId])
+  @@index([createdAt])
+}
+
+/// A validated link from a page to work: a project, initiative, phase, issue, or milestone.
+/// Replaces the one-project/one-initiative limitation with many links per page. Exactly one
+/// target column is set per row (also enforced by a database check constraint). Canonical
+/// pins float to the top of agent context packs.
+model DocumentLink {
+  id           String           @id @default(cuid())
+  documentId   String
+  kind         DocumentLinkKind
+  projectId    String?
+  initiativeId String?
+  issueId      String?
+  milestoneId  String?
+  phaseId      String?
+  canonicalPin Boolean          @default(false)
+  pinnedById   String?
+  createdById  String
+  createdAt    DateTime         @default(now())
+
+  document   Document      @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  project    Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  initiative Initiative?   @relation(fields: [initiativeId], references: [id], onDelete: Cascade)
+  issue      Issue?        @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  milestone  Milestone?    @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  phase      ProjectPhase? @relation("PhaseDocuments", fields: [phaseId], references: [id], onDelete: Cascade)
+  pinnedBy   User?         @relation("DocumentLinkPinner", fields: [pinnedById], references: [id], onDelete: SetNull)
+  createdBy  User          @relation("DocumentLinkCreator", fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, projectId])
+  @@unique([documentId, initiativeId])
+  @@unique([documentId, issueId])
+  @@unique([documentId, milestoneId])
+  @@unique([documentId, phaseId])
+  @@index([documentId, kind])
+  @@index([projectId])
+  @@index([initiativeId])
+  @@index([issueId])
+  @@index([milestoneId])
+  @@index([phaseId])
+}
+
+/// An ordered project phase: a Markdown goal, dates, an owner, and evidence-based gates.
+/// Phases may overlap; existing projects remain valid with none.
+model ProjectPhase {
+  id             String      @id @default(cuid())
+  projectId      String
+  teamId         String
+  name           String
+  slug           String
+  goal           String      @default("") @db.Text
+  ownerId        String?
+  status         PhaseStatus @default(PLANNED)
+  startDate      DateTime?
+  endDate        DateTime?
+  position       Int         @default(0)
+  revision       Int         @default(0)
+  /// Set when created from a template; templates only create editable defaults.
+  templateOrigin String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  project               Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  team                  Team               @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  owner                 User?              @relation("PhaseOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  issues                Issue[]
+  milestones            Milestone[]
+  requirements          PhaseRequirement[]
+  /// Requirements in other phases that depend on this one.
+  dependentRequirements PhaseRequirement[] @relation("PhaseDependency")
+  approvals             PhaseApproval[]
+  baselines             PhaseBaseline[]
+  documents             DocumentLink[]     @relation("PhaseDocuments")
+
+  @@unique([projectId, slug])
+  @@index([projectId, position])
+  @@index([teamId])
+  @@index([status])
+}
+
+/// A typed gate requirement. Exactly one of issueId/milestoneId/documentId/
+/// dependsOnPhaseId/approverId is set (plus an optional pinned document revision);
+/// EVIDENCE rows are satisfied manually.
+model PhaseRequirement {
+  id                 String               @id @default(cuid())
+  phaseId            String
+  type               PhaseRequirementType
+  issueId            String?
+  milestoneId        String?
+  documentId         String?
+  /// When set, the page must be approved at exactly this revision.
+  documentRevisionId String?
+  dependsOnPhaseId   String?
+  /// For APPROVAL requirements: the user who must approve the gate.
+  approverId         String?
+  label              String               @default("")
+  satisfiedAt        DateTime?
+  createdAt          DateTime             @default(now())
+
+  phase          ProjectPhase  @relation(fields: [phaseId], references: [id], onDelete: Cascade)
+  issue          Issue?        @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  milestone      Milestone?    @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  document       Document?     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  dependsOnPhase ProjectPhase? @relation("PhaseDependency", fields: [dependsOnPhaseId], references: [id], onDelete: Cascade)
+
+  @@index([phaseId])
+  @@index([issueId])
+  @@index([milestoneId])
+  @@index([documentId])
+}
+
+/// A gate approval by a named approver ("start" or "complete" kind).
+model PhaseApproval {
+  id         String    @id @default(cuid())
+  phaseId    String
+  kind       String
+  approverId String
+  approvedAt DateTime?
+  note       String?
+  createdAt  DateTime  @default(now())
+
+  phase ProjectPhase @relation(fields: [phaseId], references: [id], onDelete: Cascade)
+
+  @@unique([phaseId, kind, approverId])
+  @@index([phaseId])
+}
+
+/// An immutable, permission-filtered context pack handed to an agent. Items carry exact
+/// source + revision ids and hashes; heartbeats compare them against live revisions to
+/// report context drift without re-sending the whole pack.
+model ContextSnapshot {
+  id                String   @id @default(cuid())
+  teamId            String
+  workspaceId       String?
+  /// issue | feature | phase | project
+  kind              String
+  targetId          String
+  createdById       String?
+  serviceAccountId  String?
+  /// Set when the snapshot was created by an issue claim.
+  agentClaimIssueId String?
+  tokenBudget       Int      @default(32000)
+  tokenEstimate     Int      @default(0)
+  /// Hash of the rendered Markdown pack — agents quote it back with results.
+  contentHash       String
+  manifest          Json
+  /// The exact rendered Markdown the agent received. Retrieval is byte-for-byte
+  /// reproducible: the stored pack is what `contentHash` was computed over.
+  markdown          String?  @db.Text
+  createdAt         DateTime @default(now())
+
+  team  Team                  @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  items ContextSnapshotItem[]
+
+  @@index([teamId, kind, targetId, createdAt])
+  @@index([createdAt])
+}
+
+/// One selected source inside a snapshot: why it was chosen, which revision, and what it
+/// cost against the token budget. Required and pinned sources are never dropped — when
+/// they exceed the budget the pack falls back to a manifest with paginated chunks.
+model ContextSnapshotItem {
+  id            String    @id @default(cuid())
+  snapshotId    String
+  rank          Int
+  /// issue | page | phase | milestone | comment
+  sourceType    String
+  sourceId      String
+  /// The exact revision the agent started from (document revision id, issue revision).
+  revisionId    String?
+  contentHash   String?
+  /// required | pinned | linked | search | recent | blocker
+  reason        String
+  freshness     DateTime?
+  tokenEstimate Int
+  elided        Boolean   @default(false)
+  /// The exact Markdown fragment this item contributed to the pack, including any
+  /// truncation stub — the ordered fragments reassemble the snapshot's Markdown.
+  content       String?   @db.Text
+  /// Human-facing URL of the source at snapshot time (issue, page, phase).
+  sourceUrl     String?
+
+  snapshot ContextSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+
+  @@index([snapshotId, rank])
+}
+
+/// An immutable snapshot captured when a phase is activated: the issues, features,
+/// milestones, and document revisions that made up its scope — the baseline that
+/// scope-added/removed reporting compares against.
+model PhaseBaseline {
+  id        String   @id @default(cuid())
+  phaseId   String
+  kind      String
+  snapshot  Json
+  createdAt DateTime @default(now())
+
+  phase ProjectPhase @relation(fields: [phaseId], references: [id], onDelete: Cascade)
+
+  @@index([phaseId, createdAt])
+}
+
+/// A reusable phase plan: ordered phase definitions with requirement templates.
+/// Instantiating a template creates independent project-owned records — the template
+/// stays untouched and can be reused across projects.
+model PhaseTemplate {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  description String   @default("") @db.Text
+  /// [{ name, goal, requirements: [{ type: "EVIDENCE", label }] }] — only EVIDENCE
+  /// requirements are templatable; every other type targets live project entities.
+  phases      Json
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, name])
 }
 
 /// A user's starred item, shown in the sidebar. `kind` is issue | project | cycle | doc | view |
@@ -1444,15 +2038,19 @@ model Passkey {
 /// heartbeats, so an agent that crashes frees the issue when the lease runs out. `result` and
 /// `note` are what the agent reported back.
 model AgentClaim {
-  issueId        String   @id
-  teamId         String
-  agentUserId    String
-  state          String   @default("active")
-  leaseExpiresAt DateTime
-  note           String   @default("")
-  resultUrl      String   @default("")
-  claimedAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  issueId           String   @id
+  teamId            String
+  agentUserId       String
+  state             String   @default("active")
+  leaseExpiresAt    DateTime
+  note              String   @default("")
+  resultUrl         String   @default("")
+  /// The context snapshot the agent started from — quoted back for drift checks.
+  contextSnapshotId String?
+  /// Structured result: outcome, summary, changed files, tests, evidence, risks.
+  result            Json?
+  claimedAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
   agent User  @relation(fields: [agentUserId], references: [id], onDelete: Cascade)
