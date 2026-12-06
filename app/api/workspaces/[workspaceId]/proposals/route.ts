@@ -54,7 +54,25 @@ export async function POST(
   try {
     const { workspaceId } = await context.params;
     const authorization = request.headers.get("authorization");
-    const proposal = await request.json();
+    const body = (await request.json()) as {
+      kind?: string;
+      payload?: unknown;
+      reason?: string;
+      idempotencyKey?: string;
+      snapshotId?: string;
+      baseRevision?: number;
+      teamId?: string;
+    };
+    // Accept either a flat `{kind, payload, ...}` or the legacy proposal body.
+    const proposal =
+      body.kind && body.payload !== undefined
+        ? {
+            kind: body.kind,
+            payload: body.payload,
+            reason: body.reason,
+            ...(body.teamId ? { teamId: body.teamId } : {}),
+          }
+        : (body as unknown);
 
     if (authorization?.startsWith("Bearer vksa_")) {
       const serviceAccount = await authenticateServiceAccount(
@@ -68,6 +86,9 @@ export async function POST(
           workspaceId,
           proposal,
           serviceAccount,
+          idempotencyKey: body.idempotencyKey ?? null,
+          snapshotId: body.snapshotId ?? null,
+          baseRevision: body.baseRevision ?? null,
         }),
         { status: 201 },
       );
@@ -79,6 +100,9 @@ export async function POST(
         workspaceId,
         proposal,
         proposedById: actor.user.id,
+        idempotencyKey: body.idempotencyKey ?? null,
+        snapshotId: body.snapshotId ?? null,
+        baseRevision: body.baseRevision ?? null,
       }),
       { status: 201 },
     );

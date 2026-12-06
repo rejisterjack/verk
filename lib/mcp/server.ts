@@ -1,6 +1,9 @@
 import type { Role } from "@/lib/generated/prisma/client";
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  McpServer,
+  ResourceTemplate,
+} from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { assertRole } from "@/lib/roles";
@@ -16,6 +19,15 @@ export type McpContext = {
   userId: string;
   /** The API key's effective role: its own role capped by its creator's team role. */
   role: Role;
+  /** Present when authenticated with a workspace service-account credential. */
+  serviceAccount?: {
+    id: string;
+    scopes: string[];
+    allowedSpaceIds: string[];
+    allowedTeamIds: string[];
+  };
+  /** The team's workspace, when known — workspace-scoped tools resolve it lazily otherwise. */
+  workspaceId?: string;
 };
 
 /** Every write tool calls this first. GUEST keys are read-only. */
@@ -126,6 +138,17 @@ export function createVerkMcpServer(ctx: McpContext) {
             "A workflow status id from list_statuses (overrides status)",
           ),
         labelIds: z.array(z.string()).optional(),
+        kind: z
+          .enum(["TASK", "FEATURE"])
+          .optional()
+          .describe(
+            "FEATURE makes the issue a parent feature for scoped tasks",
+          ),
+        phaseId: z
+          .string()
+          .nullable()
+          .optional()
+          .describe("Assign the issue to a project phase"),
         clientMutationId: z.string().optional(),
       },
     },
@@ -170,6 +193,12 @@ export function createVerkMcpServer(ctx: McpContext) {
             "A workflow status id from list_statuses (overrides status)",
           ),
         labelIds: z.array(z.string()).optional(),
+        kind: z.enum(["TASK", "FEATURE"]).optional(),
+        phaseId: z
+          .string()
+          .nullable()
+          .optional()
+          .describe("Assign to (or clear from) a project phase"),
         clientMutationId: z.string().optional(),
       },
     },
@@ -942,9 +971,15 @@ export function createVerkMcpServer(ctx: McpContext) {
     },
     async () => {
       requireWrite(ctx, "MEMBER");
-      const { listDocuments } = await import("@/lib/services/surface");
+      const { listTeamDocumentsForPrincipal } =
+        await import("@/lib/services/knowledge-pages");
 
-      return json({ documents: await listDocuments(ctx.teamId) });
+      return json({
+        documents: await listTeamDocumentsForPrincipal(ctx.teamId, {
+          type: "user",
+          userId: ctx.userId,
+        }),
+      });
     },
   );
 
@@ -966,6 +1001,28 @@ export function createVerkMcpServer(ctx: McpContext) {
     async (args) => {
       requireWrite(ctx);
       const { saveDocument } = await import("@/lib/services/surface");
+
+      if (args.id) {
+        // Knowledge pages answer to the knowledge policy, not just team membership.
+        const { prisma: db } = await import("@/lib/db");
+        const { requireDocumentCapability } =
+          await import("@/lib/services/knowledge-policy");
+        const existing = await db.document.findUnique({
+          where: { id: args.id },
+          select: { id: true, spaceId: true, teamId: true },
+        });
+
+        if (existing?.spaceId && existing.teamId === ctx.teamId) {
+          await requireDocumentCapability(
+            existing.id,
+            {
+              type: "user",
+              userId: ctx.userId,
+            },
+            "EDIT",
+          );
+        }
+      }
       const { id, ...input } = args;
 
       return json(await saveDocument(ctx.teamId, ctx.userId, input, id));
@@ -1273,6 +1330,18 @@ export function createVerkMcpServer(ctx: McpContext) {
         note: z.string().max(2000).optional(),
         resultUrl: z.string().url().optional(),
         markDone: z.boolean().optional(),
+        /** Structured result — stored on the claim for review surfaces. */
+        result: z
+          .object({
+            summary: z.string().max(2000).optional(),
+            changedFiles: z.array(z.string().max(500)).max(50).optional(),
+            tests: z.array(z.string().max(500)).max(50).optional(),
+            evidence: z.array(z.string().max(500)).max(50).optional(),
+            risks: z.array(z.string().max(500)).max(50).optional(),
+            docUpdates: z.array(z.string().max(500)).max(50).optional(),
+            reviewRequired: z.boolean().optional(),
+          })
+          .optional(),
       },
     },
     async (args) => {
@@ -1315,6 +1384,458 @@ export function createVerkMcpServer(ctx: McpContext) {
         );
       } catch (error) {
         return claimError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "request_context",
+    {
+      title: "Request a deterministic context pack",
+      description:
+        "Build an immutable, permission-filtered context snapshot for a target: issue, feature (parent issue), phase (gates + scope), project (plan + open work), or workspace (knowledge map). Returns Markdown plus a JSON manifest with per-source revision pins and a content hash. Required and pinned sources are never dropped — over-budget packs fail with CONTEXT_BUDGET_EXCEEDED naming the oversized items. Default budget 32k, max 200k.",
+      inputSchema: {
+        kind: z
+          .enum(["issue", "feature", "phase", "project", "workspace"])
+          .default("issue"),
+        targetId: z.string(),
+        tokenBudget: z.number().int().min(100).max(200_000).optional(),
+        allowDrafts: z
+          .boolean()
+          .optional()
+          .describe(
+            "Include draft page content when no approved revision exists",
+          ),
+      },
+    },
+    async (args) => {
+      requireWrite(ctx);
+      try {
+        const { buildContextSnapshot } =
+          await import("@/lib/services/agent-context");
+        const pack = await buildContextSnapshot(
+          { kind: args.kind, id: args.targetId } as never,
+          { type: "user", userId: ctx.userId },
+          {
+            createdById: ctx.userId,
+            serviceAccountId: ctx.serviceAccount?.id,
+            tokenBudget: args.tokenBudget,
+            allowDrafts: args.allowDrafts,
+            strictBudget: true,
+          },
+        );
+
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `---\nsnapshot: ${pack.snapshotId}\nhash: ${pack.contentHash}\ntokens: ${pack.tokenEstimate}/${pack.tokenBudget}\n---\n\n${pack.markdown}`,
+            },
+          ],
+          structuredContent: {
+            snapshotId: pack.snapshotId,
+            uri: `verk://context/${pack.snapshotId}`,
+            hash: pack.contentHash,
+            tokenEstimate: pack.tokenEstimate,
+            tokenBudget: pack.tokenBudget,
+            manifest: pack.manifest,
+          },
+        };
+      } catch (error) {
+        return claimError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "context_delta",
+    {
+      title: "Check whether your context changed",
+      description:
+        "Compare a context snapshot's pinned revisions against the live sources. Returns changed sources and a delta URI so you refresh only what moved — call it on heartbeats instead of re-requesting the whole pack.",
+      inputSchema: { snapshotId: z.string() },
+    },
+    async (args) => {
+      requireWrite(ctx);
+      try {
+        const { contextDelta } = await import("@/lib/services/agent-context");
+
+        return claimText(await contextDelta(args.snapshotId));
+      } catch (error) {
+        return claimError(error);
+      }
+    },
+  );
+
+  // ---- Phase + knowledge + proposal surface (stage 3) --------------------------------------
+
+  async function resolveWorkspaceId(): Promise<string | null> {
+    if (ctx.workspaceId) return ctx.workspaceId;
+
+    return (
+      (
+        await (
+          await import("@/lib/db")
+        ).prisma.team.findUnique({
+          where: { id: ctx.teamId },
+          select: { workspaceId: true },
+        })
+      )?.workspaceId ?? null
+    );
+  }
+
+  server.registerTool(
+    "list_phases",
+    {
+      title: "List project phases",
+      description:
+        "List a project's ordered phases with requirement stats. Pass ids to request_context kind=phase for gates and scope detail.",
+      inputSchema: { projectId: z.string() },
+    },
+    async (args) => {
+      try {
+        const { listPhases } = await import("@/lib/services/phases");
+
+        return json({ phases: await listPhases(args.projectId, ctx.teamId) });
+      } catch (error) {
+        return claimError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_knowledge_page",
+    {
+      title: "Read a knowledge page",
+      description:
+        "Read a knowledge page's approved revision (the canonical version for agents). Set allowDrafts to fall back to the current draft when no approved revision exists. Access is policy-checked.",
+      inputSchema: {
+        pageId: z.string(),
+        allowDrafts: z.boolean().optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const { prisma } = await import("@/lib/db");
+        const { requireDocumentCapability } =
+          await import("@/lib/services/knowledge-policy");
+
+        await requireDocumentCapability(
+          args.pageId,
+          { type: "user", userId: ctx.userId },
+          "VIEW",
+        );
+        const page = await prisma.document.findUnique({
+          where: { id: args.pageId },
+          select: {
+            id: true,
+            title: true,
+            lifecycle: true,
+            revision: true,
+            approvedRevisionId: true,
+            currentRevisionId: true,
+            approvedRevision: { select: { body: true, contentHash: true } },
+            currentRevision: { select: { body: true, contentHash: true } },
+          },
+        });
+
+        if (!page) throw new Error("Page not found");
+        const revision =
+          page.approvedRevision ??
+          (args.allowDrafts ? page.currentRevision : null);
+
+        return json({
+          pageId: page.id,
+          title: page.title,
+          lifecycle: page.lifecycle,
+          revision: page.revision,
+          readingApproved: Boolean(page.approvedRevision),
+          contentHash: revision?.contentHash ?? null,
+          body: revision?.body ?? null,
+        });
+      } catch (error) {
+        return claimError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "propose_change",
+    {
+      title: "Propose a protected change",
+      description:
+        "Create a change proposal for a protected mutation. Kinds: knowledge.createPage {spaceId,title,body}, knowledge.updatePage {pageId,body,baseRevision?}, knowledge.submitReview {pageId,reviewerIds[]}, knowledge.approve {pageId,reviewId}, knowledge.deprecate {pageId}, phase.updateScope {phaseId,addIssueIds[],removeIssueIds[]}, phase.editRequirements {phaseId,add[],removeRequirementIds[]}, phase.transition {phaseId,to,override?}, context.pin {pageId,documentId,canonicalPin}. Pass an idempotencyKey to make retries safe and the snapshotId the change was derived from.",
+      inputSchema: {
+        kind: z.string(),
+        payload: z.record(z.string(), z.unknown()),
+        reason: z.string().max(1_000).optional(),
+        idempotencyKey: z.string().max(200).optional(),
+        snapshotId: z.string().optional(),
+      },
+    },
+    async (args) => {
+      requireWrite(ctx);
+      try {
+        const workspaceId = await resolveWorkspaceId();
+
+        if (!workspaceId) throw new Error("Workspace not found");
+        const { prisma } = await import("@/lib/db");
+        const { createChangeProposal } =
+          await import("@/lib/services/change-proposals");
+        const serviceAccount = ctx.serviceAccount
+          ? await prisma.serviceAccount.findUniqueOrThrow({
+              where: { id: ctx.serviceAccount.id },
+            })
+          : undefined;
+        const proposal = await createChangeProposal({
+          workspaceId,
+          proposal: {
+            kind: args.kind,
+            payload: args.payload,
+            reason: args.reason,
+            // Team-scoped kinds (issue.*, phase.*) bind to this endpoint's team.
+            ...(args.kind.startsWith("phase.") || args.kind.startsWith("issue.")
+              ? { teamId: ctx.teamId }
+              : {}),
+          },
+          proposedById: ctx.userId,
+          ...(serviceAccount ? { serviceAccount } : {}),
+          idempotencyKey: args.idempotencyKey ?? null,
+          snapshotId: args.snapshotId ?? null,
+        });
+
+        return json({
+          proposalId: proposal.id,
+          status: proposal.status,
+          kind: proposal.kind,
+        });
+      } catch (error) {
+        return claimError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "proposal_status",
+    {
+      title: "Check a proposal's review status",
+      description:
+        "Returns PENDING (awaiting human review), APPROVED, REJECTED, APPLIED (the change landed), or FAILED (with lastError).",
+      inputSchema: { proposalId: z.string() },
+    },
+    async (args) => {
+      try {
+        const { prisma } = await import("@/lib/db");
+        const proposal = await prisma.changeProposal.findFirst({
+          where: { id: args.proposalId },
+          select: {
+            id: true,
+            status: true,
+            kind: true,
+            lastError: true,
+            appliedAt: true,
+            reviewedAt: true,
+          },
+        });
+
+        if (!proposal) throw new Error("Proposal not found");
+
+        return json(proposal);
+      } catch (error) {
+        return claimError(error);
+      }
+    },
+  );
+
+  // The advertised context URI is a real resource: reading verk://context/{snapshotId}
+  // re-serves the exact stored pack (Markdown + manifest) through the same snapshot
+  // authorization as the REST route — never a re-render from live data.
+  server.registerResource(
+    "context_snapshot",
+    new ResourceTemplate("verk://context/{snapshotId}", {
+      list: undefined,
+    }),
+    {
+      title: "Context snapshot",
+      description:
+        "An immutable context snapshot: the exact Markdown pack and manifest an agent received when it claimed or requested context.",
+      mimeType: "text/markdown",
+    },
+    async (uri, variables) => {
+      try {
+        const snapshotId = String(variables.snapshotId ?? "");
+        const { getSnapshot } = await import("@/lib/services/agent-context");
+        const snapshot = await getSnapshot(snapshotId, {
+          type: "user",
+          userId: ctx.userId,
+        });
+
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "text/markdown",
+              text: `${snapshot.markdown ?? "(snapshot predates stored content)"}\n\n---\n\n<!-- verk-context manifest\n${JSON.stringify(
+                {
+                  snapshotId: snapshot.snapshotId,
+                  contentHash: snapshot.contentHash,
+                  tokenBudget: snapshot.tokenBudget,
+                  tokenEstimate: snapshot.tokenEstimate,
+                  manifest: snapshot.manifest,
+                },
+                null,
+                2,
+              )}\n-->`,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "text/markdown",
+              text: `Error: ${error instanceof Error ? error.message : "Snapshot not available"}`,
+            },
+          ],
+        };
+      }
+    },
+  );
+
+  // Knowledge and planning resources: retrievable, access-controlled, and stable.
+  server.registerResource(
+    "knowledge_page",
+    new ResourceTemplate("verk://knowledge/{pageId}", { list: undefined }),
+    {
+      title: "Knowledge page (approved revision)",
+      description:
+        "A knowledge page's approved revision — the canonical content agents should read. Access-checked through the knowledge policy.",
+      mimeType: "text/markdown",
+    },
+    async (uri, variables) => {
+      try {
+        const { prisma } = await import("@/lib/db");
+        const { requireDocumentCapability } =
+          await import("@/lib/services/knowledge-policy");
+        const pageId = String(variables.pageId ?? "");
+
+        await requireDocumentCapability(
+          pageId,
+          { type: "user", userId: ctx.userId },
+          "VIEW",
+        );
+        const page = await prisma.document.findUnique({
+          where: { id: pageId },
+          select: {
+            title: true,
+            lifecycle: true,
+            approvedRevision: { select: { body: true } },
+          },
+        });
+
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "text/markdown",
+              text: `# ${page?.title ?? "Page"}\n\n${page?.approvedRevision?.body ?? "(no approved revision)"}`,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "text/markdown",
+              text: `Error: ${error instanceof Error ? error.message : "Not available"}`,
+            },
+          ],
+        };
+      }
+    },
+  );
+
+  server.registerResource(
+    "issue",
+    new ResourceTemplate("verk://issue/{issueId}", { list: undefined }),
+    {
+      title: "Issue",
+      description:
+        "One issue with its current state, readable within the team's permissions.",
+      mimeType: "application/json",
+    },
+    async (uri, variables) => {
+      try {
+        const issue = await issuesService.getIssueById(
+          ctx.teamId,
+          String(variables.issueId ?? ""),
+        );
+
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "application/json",
+              text: JSON.stringify(issue, null, 2),
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "application/json",
+              text: JSON.stringify({
+                error: error instanceof Error ? error.message : "Not available",
+              }),
+            },
+          ],
+        };
+      }
+    },
+  );
+
+  server.registerResource(
+    "project_phase",
+    new ResourceTemplate("verk://phase/{phaseId}", { list: undefined }),
+    {
+      title: "Project phase",
+      description:
+        "A phase with its gate evaluation, baseline drift, and approvals (same payload as the phase detail API).",
+      mimeType: "application/json",
+    },
+    async (uri, variables) => {
+      try {
+        const { phaseReport } = await import("@/lib/services/phases");
+        const report = await phaseReport(
+          String(variables.phaseId ?? ""),
+          ctx.teamId,
+        );
+
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "application/json",
+              text: JSON.stringify(report, null, 2),
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "application/json",
+              text: JSON.stringify({
+                error: error instanceof Error ? error.message : "Not available",
+              }),
+            },
+          ],
+        };
       }
     },
   );

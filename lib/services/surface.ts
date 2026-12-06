@@ -1,4 +1,9 @@
-import type { Role } from "@/lib/generated/prisma/client";
+import type {
+  DocumentChangeSource,
+  DocumentRevisionKind,
+  Prisma,
+  Role,
+} from "@/lib/generated/prisma/client";
 
 import { z } from "zod";
 
@@ -13,6 +18,7 @@ import { isValidEmoji, MAX_DISTINCT_EMOJI } from "@/lib/reactions";
 import { assertRole } from "@/lib/roles";
 import { postSlackMessage } from "@/lib/slack";
 import { mergeThreeWay } from "@/lib/three-way-merge";
+import { sha256 } from "@/lib/utils";
 
 export async function toggleReaction(
   teamId: string,
@@ -289,11 +295,141 @@ export async function listDocuments(teamId: string) {
   });
 }
 
+export type SaveDocumentOptions = {
+  /** What kind of revision this save records. Autosave unless part of a special flow. */
+  kind?: DocumentRevisionKind;
+  /** Which surface produced the save. */
+  source?: DocumentChangeSource;
+  summary?: string;
+};
+
+/** How many autosave revisions a page keeps; other kinds are retained indefinitely. */
+const MAX_AUTOSAVE_REVISIONS = 50;
+
+const isUniqueViolation = (error: unknown) =>
+  (error as { code?: string } | null)?.code === "P2002";
+
+/**
+ * Runs a document write as one transaction: the revision row, the page update, and the
+ * link dual-write commit or roll back together, so a partial failure can never leave an
+ * orphan revision or mismatched links. A concurrent save racing for the same revision
+ * number retries the whole transaction once against the new max.
+ */
+async function runSaveTransaction<T>(
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await prisma.$transaction(fn);
+    } catch (error) {
+      if (attempt === 0 && isUniqueViolation(error)) continue;
+      throw error;
+    }
+  }
+  throw new AuthError("Could not record the revision", "CONFLICT", 409);
+}
+
+/**
+ * Appends the next immutable revision for a page inside a save transaction:
+ * revisionNumber = max + 1, a SHA-256 content hash, and the kind/source of the change.
+ */
+async function appendDocumentRevision(
+  tx: Prisma.TransactionClient,
+  params: {
+    documentId: string;
+    title: string;
+    body: string;
+    authorId: string;
+    kind: DocumentRevisionKind;
+    source: DocumentChangeSource;
+    summary?: string;
+  },
+) {
+  const max = await tx.documentRevision.aggregate({
+    where: { documentId: params.documentId },
+    _max: { revisionNumber: true },
+  });
+
+  return tx.documentRevision.create({
+    data: {
+      documentId: params.documentId,
+      title: params.title,
+      body: params.body,
+      authorId: params.authorId,
+      revisionNumber: (max._max.revisionNumber ?? 0) + 1,
+      contentHash: await sha256(params.body),
+      kind: params.kind,
+      changeSource: params.source,
+      changeSummary: params.summary,
+    },
+  });
+}
+
+/** Prune autosaves beyond the newest 50; reviewed/published/restored kinds stay forever. */
+async function pruneDocumentRevisions(documentId: string) {
+  const stale = await prisma.documentRevision.findMany({
+    where: { documentId, kind: "AUTOSAVE" },
+    orderBy: { revisionNumber: "desc" },
+    skip: MAX_AUTOSAVE_REVISIONS,
+    select: { id: true },
+  });
+
+  if (stale.length) {
+    await prisma.documentRevision.deleteMany({
+      where: { id: { in: stale.map((row) => row.id) } },
+    });
+  }
+}
+
+/**
+ * Dual-write: the legacy scalar project/initiative columns stay authoritative for old
+ * clients, and every scalar write keeps the matching DocumentLink in step (created when
+ * missing, removed when the scalar is cleared). Existing links — including human canonical
+ * pins — are never modified here.
+ */
+async function syncScalarDocumentLink(
+  tx: Prisma.TransactionClient,
+  params: {
+    documentId: string;
+    kind: "PROJECT" | "INITIATIVE";
+    targetId: string | null;
+    userId: string;
+  },
+) {
+  if (params.targetId === null) {
+    await tx.documentLink.deleteMany({
+      where: { documentId: params.documentId, kind: params.kind },
+    });
+
+    return;
+  }
+  const targetField = params.kind === "PROJECT" ? "projectId" : "initiativeId";
+  const existing = await tx.documentLink.findFirst({
+    where: {
+      documentId: params.documentId,
+      [targetField]: params.targetId,
+    },
+    select: { id: true },
+  });
+
+  if (!existing) {
+    await tx.documentLink.create({
+      data: {
+        documentId: params.documentId,
+        kind: params.kind,
+        [targetField]: params.targetId,
+        createdById: params.userId,
+      },
+    });
+  }
+}
+
 export async function saveDocument(
   teamId: string,
   userId: string,
   input: unknown,
   id?: string,
+  options: SaveDocumentOptions = {},
 ) {
   const data = z
     .object({
@@ -325,42 +461,98 @@ export async function saveDocument(
       }
       data.body = merged.text;
     }
-    // Keep what is about to be overwritten, unless nothing actually changed.
-    if (existing.title !== data.title || existing.body !== data.body) {
-      await prisma.documentRevision.create({
-        data: {
-          documentId: id,
-          title: existing.title,
-          body: existing.body,
-          authorId: existing.updatedById,
+    // The write is one transaction: re-read the row inside it, re-merge when someone
+    // saved after the read above, then commit revision + page + links together.
+    const kind = options.kind ?? "AUTOSAVE";
+    const source = options.source ?? "WEB";
+    const { updated, contentChanged } = await runSaveTransaction(async (tx) => {
+      const fresh = await tx.document.findFirst({
+        where: { id, teamId },
+        select: {
+          title: true,
+          body: true,
+          currentRevisionId: true,
+          lifecycle: true,
         },
       });
-      const old = await prisma.documentRevision.findMany({
-        where: { documentId: id },
-        orderBy: { createdAt: "desc" },
-        skip: 50,
-        select: { id: true },
+
+      if (!fresh) throw new AuthError("Document not found", "NOT_FOUND", 404);
+
+      let bodyToWrite = data.body;
+
+      if (data.baseBody !== undefined && fresh.body !== existing.body) {
+        const reMerged = mergeThreeWay(data.baseBody, data.body, fresh.body);
+
+        if (!reMerged.ok) {
+          throw new AuthError(
+            `Someone else edited this document at the same time, in the same place (${reMerged.conflicts} conflict${reMerged.conflicts === 1 ? "" : "s"}). Reload to see their version, then re-apply your change.`,
+            "CONFLICT",
+            409,
+          );
+        }
+        bodyToWrite = reMerged.text;
+      }
+
+      const changed = fresh.title !== data.title || fresh.body !== bodyToWrite;
+      let currentRevisionId = fresh.currentRevisionId;
+
+      if (changed) {
+        currentRevisionId = (
+          await appendDocumentRevision(tx, {
+            documentId: id,
+            title: data.title,
+            body: bodyToWrite,
+            authorId: userId,
+            kind,
+            source,
+            summary: options.summary,
+          })
+        ).id;
+      }
+
+      const row = await tx.document.update({
+        where: { id },
+        data: {
+          title: data.title,
+          body: bodyToWrite,
+          updatedById: userId,
+          ...(changed ? { currentRevisionId, revision: { increment: 1 } } : {}),
+          // Editing an approved page returns the working copy to DRAFT while
+          // approvedRevisionId keeps pointing at the last approved revision — the
+          // approved version stays what agents and exports read until a new review.
+          ...(changed && fresh.lifecycle === "APPROVED"
+            ? { lifecycle: "DRAFT" as const }
+            : {}),
+          ...(data.projectId !== undefined
+            ? { projectId: data.projectId }
+            : {}),
+          ...(data.initiativeId !== undefined
+            ? { initiativeId: data.initiativeId }
+            : {}),
+        },
       });
 
-      if (old.length) {
-        await prisma.documentRevision.deleteMany({
-          where: { id: { in: old.map((row) => row.id) } },
+      if (data.projectId !== undefined) {
+        await syncScalarDocumentLink(tx, {
+          documentId: id,
+          kind: "PROJECT",
+          targetId: data.projectId,
+          userId,
         });
       }
-    }
+      if (data.initiativeId !== undefined) {
+        await syncScalarDocumentLink(tx, {
+          documentId: id,
+          kind: "INITIATIVE",
+          targetId: data.initiativeId,
+          userId,
+        });
+      }
 
-    const updated = await prisma.document.update({
-      where: { id },
-      data: {
-        title: data.title,
-        body: data.body,
-        updatedById: userId,
-        ...(data.projectId !== undefined ? { projectId: data.projectId } : {}),
-        ...(data.initiativeId !== undefined
-          ? { initiativeId: data.initiativeId }
-          : {}),
-      },
+      return { updated: row, contentChanged: changed };
     });
+
+    if (contentChanged) await pruneDocumentRevisions(id);
 
     await indexSearchDocument({
       teamId,
@@ -374,27 +566,65 @@ export async function saveDocument(
     return updated;
   }
 
-  const document = await prisma.document.create({
-    data: {
-      teamId,
+  const created = await runSaveTransaction(async (tx) => {
+    const document = await tx.document.create({
+      data: {
+        teamId,
+        title: data.title,
+        body: data.body,
+        updatedById: userId,
+        projectId: data.projectId ?? null,
+        initiativeId: data.initiativeId ?? null,
+        revision: 1,
+      },
+    });
+
+    // The initial save is revision 1 and the page's current revision.
+    const revision = await appendDocumentRevision(tx, {
+      documentId: document.id,
       title: data.title,
       body: data.body,
-      updatedById: userId,
-      projectId: data.projectId ?? null,
-      initiativeId: data.initiativeId ?? null,
-    },
+      authorId: userId,
+      kind: options.kind ?? "AUTOSAVE",
+      source: options.source ?? "WEB",
+      summary: options.summary,
+    });
+
+    const row = await tx.document.update({
+      where: { id: document.id },
+      data: { currentRevisionId: revision.id },
+    });
+
+    if (data.projectId !== undefined) {
+      await syncScalarDocumentLink(tx, {
+        documentId: row.id,
+        kind: "PROJECT",
+        targetId: data.projectId ?? null,
+        userId,
+      });
+    }
+    if (data.initiativeId !== undefined) {
+      await syncScalarDocumentLink(tx, {
+        documentId: row.id,
+        kind: "INITIATIVE",
+        targetId: data.initiativeId ?? null,
+        userId,
+      });
+    }
+
+    return row;
   });
 
   await indexSearchDocument({
     teamId,
     kind: "doc",
-    resourceId: document.id,
-    projectId: document.projectId,
-    title: document.title,
-    body: document.body,
+    resourceId: created.id,
+    projectId: created.projectId,
+    title: created.title,
+    body: created.body,
   });
 
-  return document;
+  return created;
 }
 
 export async function listDocumentRevisions(
@@ -415,7 +645,7 @@ export async function listDocumentRevisions(
   });
 }
 
-/** Put an old revision back. The current text is itself saved as a revision first. */
+/** Put an old revision back as a new RESTORE revision; history stays append-only. */
 export async function restoreDocumentRevision(
   teamId: string,
   userId: string,
@@ -432,6 +662,11 @@ export async function restoreDocumentRevision(
     userId,
     { title: revision.title, body: revision.body },
     revision.documentId,
+    {
+      kind: "RESTORE",
+      source: "RESTORE",
+      summary: `Restored revision #${revision.revisionNumber}`,
+    },
   );
 }
 

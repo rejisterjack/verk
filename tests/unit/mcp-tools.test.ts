@@ -75,8 +75,19 @@ const ADMIN_TOOLS = ["list_automations", "list_audit_log"];
 describe("MCP tool surface", () => {
   const registered = tools("MEMBER");
 
-  it("registers 47 tools", () => {
-    expect(Object.keys(registered)).toHaveLength(47);
+  it("registers 53 tools", () => {
+    expect(Object.keys(registered)).toHaveLength(53);
+    // Stage 3 surface: phases, knowledge retrieval, and proposal lifecycle.
+    expect(Object.keys(registered)).toEqual(
+      expect.arrayContaining([
+        "list_phases",
+        "get_knowledge_page",
+        "propose_change",
+        "proposal_status",
+        "request_context",
+        "context_delta",
+      ]),
+    );
   });
 
   it("has every tool the README documents", () => {

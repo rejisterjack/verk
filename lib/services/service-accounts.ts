@@ -11,6 +11,11 @@ const SERVICE_SCOPES = [
   "proposals:write",
   "issues:read",
   "issues:write",
+  "knowledge:read",
+  "knowledge:write",
+  "knowledge:review",
+  "plans:read",
+  "plans:write",
 ] as const;
 
 const createSchema = z.object({
@@ -21,6 +26,7 @@ const createSchema = z.object({
     .max(SERVICE_SCOPES.length)
     .default(["proposals:read", "proposals:write"]),
   allowedTeamIds: z.array(z.string().cuid()).max(100).default([]),
+  allowedSpaceIds: z.array(z.string().cuid()).max(100).default([]),
   expiresAt: z.coerce.date().nullable().optional(),
 });
 
@@ -38,6 +44,7 @@ export async function listServiceAccounts(
       role: true,
       scopes: true,
       allowedTeamIds: true,
+      allowedSpaceIds: true,
       tokenPrefix: true,
       expiresAt: true,
       lastUsedAt: true,
@@ -57,12 +64,20 @@ export async function createServiceAccount(
   assertRole(actorRole, "ADMIN");
   const data = createSchema.parse(input);
   const uniqueTeamIds = [...new Set(data.allowedTeamIds)];
+  const uniqueSpaceIds = [...new Set(data.allowedSpaceIds)];
   const teamCount = await prisma.team.count({
     where: { workspaceId, id: { in: uniqueTeamIds } },
   });
 
   if (teamCount !== uniqueTeamIds.length) {
     throw new AuthError("One or more teams were not found", "NOT_FOUND", 404);
+  }
+  const spaceCount = await prisma.knowledgeSpace.count({
+    where: { workspaceId, id: { in: uniqueSpaceIds } },
+  });
+
+  if (spaceCount !== uniqueSpaceIds.length) {
+    throw new AuthError("One or more spaces were not found", "NOT_FOUND", 404);
   }
   if (data.expiresAt && data.expiresAt <= new Date()) {
     throw new AuthError("Expiry must be in the future", "INVALID_EXPIRY", 400);
@@ -76,6 +91,7 @@ export async function createServiceAccount(
       role: data.role,
       scopes: [...new Set(data.scopes)],
       allowedTeamIds: uniqueTeamIds,
+      allowedSpaceIds: uniqueSpaceIds,
       tokenHash: await sha256(token),
       tokenPrefix: token.slice(0, 13),
       expiresAt: data.expiresAt ?? null,
@@ -86,6 +102,7 @@ export async function createServiceAccount(
       role: true,
       scopes: true,
       allowedTeamIds: true,
+      allowedSpaceIds: true,
       tokenPrefix: true,
       expiresAt: true,
       createdAt: true,

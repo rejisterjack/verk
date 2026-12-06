@@ -75,6 +75,14 @@ export default async function AgentsSettingsPage({
                   Result
                 </a>
               ) : null}
+              {claim.contextSnapshotId ? (
+                <a
+                  className="text-[12px] text-accent hover:underline"
+                  href={`/t/${teamSlug}/agent/context/${claim.contextSnapshotId}`}
+                >
+                  Context
+                </a>
+              ) : null}
               {claim.state === "active" || claim.state === "expired" ? (
                 <form
                   action={forceReleaseClaimAction.bind(
