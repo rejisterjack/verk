@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@heroui/react";
+import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
 import NextLink from "next/link";
 
@@ -12,6 +13,7 @@ export default function ErrorBoundary({
   reset: () => void;
 }) {
   useEffect(() => {
+    Sentry.captureException(error);
     // eslint-disable-next-line no-console
     console.error("Application error:", error);
   }, [error]);
@@ -20,11 +22,7 @@ export default function ErrorBoundary({
     <main className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-6 py-16">
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            "radial-gradient(ellipse 80% 60% at 20% 20%, rgba(225,29,72,0.12), transparent 55%), radial-gradient(ellipse 70% 50% at 85% 75%, rgba(180,83,9,0.08), transparent 50%), linear-gradient(165deg, #faf9f6 0%, #f0ebe3 100%)",
-        }}
+        className="pointer-events-none absolute inset-0 bg-background"
       />
       <div className="relative z-10 max-w-md text-center">
         <p className="font-display text-4xl font-bold tracking-tight text-accent">
@@ -46,7 +44,7 @@ export default function ErrorBoundary({
             Try again
           </Button>
           <NextLink
-            className="rounded-lg border border-separator bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-default"
+            className="rounded-md border border-separator bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-default"
             href="/t"
           >
             Go to teams

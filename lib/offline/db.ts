@@ -16,6 +16,7 @@ export type LocalIssue = {
   assigneeId: string | null;
   cycleId: string | null;
   projectId: string | null;
+  parentId?: string | null;
   labelIds?: string[];
   creatorId: string;
   revision: number;

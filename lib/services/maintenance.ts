@@ -1,5 +1,5 @@
 import { pruneDomainEvents } from "@/lib/services/domain-events";
-import { pruneJobs } from "@/lib/services/jobs";
+import { enqueueJob, pruneJobs } from "@/lib/services/jobs";
 import { pruneAuditLog } from "@/lib/services/audit";
 import { pruneOAuthCodes } from "@/lib/services/oauth";
 import { pruneTrackedSessions } from "@/lib/services/sessions";
@@ -17,6 +17,12 @@ export async function runDailyMaintenance() {
   const oauthCodesPruned = await pruneOAuthCodes();
   const sessionsPruned = await pruneTrackedSessions();
   const searchReindexed = await reindexEmptyTeams();
+  const snapshotDay = new Date().toISOString().slice(0, 10);
+
+  await enqueueJob({
+    kind: "analytics.snapshot_teams",
+    dedupeKey: `analytics:snapshot:${snapshotDay}`,
+  });
   const webhooksRetried = await retryDueDeliveries();
   const deliveriesPruned = await pruneDeliveries();
   const eventsPruned = await pruneDomainEvents();
@@ -30,6 +36,7 @@ export async function runDailyMaintenance() {
     oauthCodesPruned,
     sessionsPruned,
     searchReindexed,
+    analyticsQueued: true,
     webhooksRetried,
     deliveriesPruned,
     eventsPruned,

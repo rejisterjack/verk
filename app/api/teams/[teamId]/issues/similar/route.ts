@@ -11,12 +11,16 @@ export async function GET(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId, "GUEST");
+    const actor = await authenticateRequest(request, teamId, "GUEST");
     const url = new URL(request.url);
     const similar = await findSimilarIssues(
       teamId,
       (url.searchParams.get("title") ?? "").slice(0, 200),
-      { excludeId: url.searchParams.get("exclude") ?? undefined },
+      {
+        excludeId: url.searchParams.get("exclude") ?? undefined,
+        userId: actor.user.id,
+        role: actor.role,
+      },
     );
 
     return Response.json({ similar });

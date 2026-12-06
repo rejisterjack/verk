@@ -15,7 +15,7 @@ the rest is review.
 ## Workflow
 
 1. Change `prisma/schema.prisma`, then run
-   `npx prisma migrate dev --name <snake_case_verb_noun>` against a local database that has
+   `bunx prisma migrate dev --name <snake_case_verb_noun>` against a local database that has
    every existing migration applied.
 2. Read the generated SQL before committing it. Prisma rewrites a table for some type changes
    (`ALTER COLUMN` from `TEXT` to a bounded type, for instance). That is fine on small tables;
@@ -36,9 +36,10 @@ large table, add the index during low traffic and keep it targeted; partial inde
 ## Gates
 
 - `tests/unit/migrations.test.ts` checks folder structure, the Postgres lock file and additivity.
-- CI runs `npx prisma validate`, and after `prisma migrate deploy` on an ephemeral Postgres:
-  `npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code`,
-  which fails when the applied migrations do not reproduce `schema.prisma` exactly.
+- CI runs `bunx prisma validate`, and after `prisma migrate deploy` on an ephemeral Postgres,
+  `bun run db:drift` fails when the applied migrations do not reproduce `schema.prisma`.
+  The checker permits exactly one externally managed difference: the pgvector HNSW
+  embedding index, which Prisma cannot represent on an `Unsupported("vector(1536)")` field.
 - `prisma/seed.ts` must run against the newest migration; CI seeds before Playwright.
 
 ## Deploys

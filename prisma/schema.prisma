@@ -6,7 +6,7 @@ generator client {
 
 datasource db {
   provider   = "postgresql"
-  extensions = [pg_trgm]
+  extensions = [pg_trgm, vector]
 }
 
 enum Role {
@@ -100,55 +100,68 @@ enum IssueVisibility {
   RESTRICTED
 }
 
+enum ProposalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  APPLIED
+  FAILED
+}
+
 model User {
-  id            String    @id @default(cuid())
-  name          String?
-  email         String    @unique
-  emailVerified DateTime?
-  image         String?
+  id                String    @id @default(cuid())
+  name              String?
+  email             String    @unique
+  emailVerified     DateTime?
+  image             String?
   passwordHash      String?
   passwordChangedAt DateTime?
   disabled          Boolean   @default(false)
-  externalId    String?   @unique
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  externalId        String?   @unique
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
-  accounts               Account[]
-  sessions               Session[]
-  memberships            Membership[]
-  workspaceMembers       WorkspaceMember[]
-  invitesSent            Invite[]                @relation("InvitedBy")
-  workspaceInvitesSent   WorkspaceInvite[]       @relation("WorkspaceInvitedBy")
-  issuesCreated          Issue[]                 @relation("IssueCreator")
-  issuesAssigned         Issue[]                 @relation("IssueAssignee")
-  apiKeys                ApiKey[]
-  comments               Comment[]
-  notifications          Notification[]
-  issueSubscriptions     IssueSubscription[]
-  notificationPreference NotificationPreference?
-  issueDrafts            IssueDraft[]
-  automationsCreated     Automation[]
-  twoFactor              TwoFactor?
-  insightReports         InsightReport[]
-  passkeys               Passkey[]
-  agentClaims            AgentClaim[]
-  projectsLed            Project[]               @relation("ProjectLead")
-  webhooksCreated        Webhook[]
-  attachments            Attachment[]
-  triageTeams            Team[]                  @relation("TriageOwner")
-  activities             IssueActivity[]
-  projectUpdates         ProjectUpdate[]
-  documentsUpdated       Document[]
-  triageRuleAssignees    TriageRule[]            @relation("TriageAssignee")
-  documentComments       DocumentComment[]
-  savedViews             SavedView[]
-  statusRuleAssignees    StatusRule[]            @relation("StatusAssignee")
-  issuePresence          IssuePresence[]
-  favorites              Favorite[]
-  issueReads             IssueReader[]
-  cycleCapacities        CycleCapacity[]
-  dashboards             Dashboard[]
-  trackedSessions        TrackedSession[]
+  accounts                      Account[]
+  sessions                      Session[]
+  memberships                   Membership[]
+  workspaceMembers              WorkspaceMember[]
+  invitesSent                   Invite[]                @relation("InvitedBy")
+  workspaceInvitesSent          WorkspaceInvite[]       @relation("WorkspaceInvitedBy")
+  issuesCreated                 Issue[]                 @relation("IssueCreator")
+  issuesAssigned                Issue[]                 @relation("IssueAssignee")
+  apiKeys                       ApiKey[]
+  comments                      Comment[]
+  notifications                 Notification[]
+  issueSubscriptions            IssueSubscription[]
+  notificationPreference        NotificationPreference?
+  issueDrafts                   IssueDraft[]
+  automationsCreated            Automation[]
+  twoFactor                     TwoFactor?
+  insightReports                InsightReport[]
+  passkeys                      Passkey[]
+  agentClaims                   AgentClaim[]
+  projectsLed                   Project[]               @relation("ProjectLead")
+  webhooksCreated               Webhook[]
+  attachments                   Attachment[]
+  triageTeams                   Team[]                  @relation("TriageOwner")
+  activities                    IssueActivity[]
+  projectUpdates                ProjectUpdate[]
+  documentsUpdated              Document[]
+  triageRuleAssignees           TriageRule[]            @relation("TriageAssignee")
+  documentComments              DocumentComment[]
+  savedViews                    SavedView[]
+  statusRuleAssignees           StatusRule[]            @relation("StatusAssignee")
+  issuePresence                 IssuePresence[]
+  favorites                     Favorite[]
+  issueReads                    IssueReader[]
+  cycleCapacities               CycleCapacity[]
+  dashboards                    Dashboard[]
+  trackedSessions               TrackedSession[]
+  integrationCredentialsCreated IntegrationCredential[] @relation("CredentialCreator")
+  serviceAccountsCreated        ServiceAccount[]        @relation("ServiceAccountCreator")
+  approvalPoliciesCreated       ApprovalPolicy[]        @relation("ApprovalPolicyCreator")
+  changeProposalsCreated        ChangeProposal[]        @relation("ProposalCreator")
+  changeProposalsReviewed       ChangeProposal[]        @relation("ProposalReviewer")
 }
 
 model Account {
@@ -193,10 +206,16 @@ model Workspace {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  members  WorkspaceMember[]
-  teams    Team[]
-  projects Project[]
-  invites  WorkspaceInvite[]
+  members                WorkspaceMember[]
+  teams                  Team[]
+  projects               Project[]
+  initiatives            Initiative[]
+  analyticsSnapshots     AnalyticsSnapshot[]
+  integrationCredentials IntegrationCredential[]
+  serviceAccounts        ServiceAccount[]
+  approvalPolicies       ApprovalPolicy[]
+  changeProposals        ChangeProposal[]
+  invites                WorkspaceInvite[]
 }
 
 model WorkspaceMember {
@@ -229,6 +248,106 @@ model WorkspaceInvite {
 
   @@index([workspaceId])
   @@index([email])
+}
+
+/// Encrypted integration secret. The plaintext is only returned to the caller that
+/// supplied it and is never stored, logged, or exposed through list endpoints.
+model IntegrationCredential {
+  id          String    @id @default(cuid())
+  workspaceId String
+  teamId      String?
+  provider    String
+  name        String
+  ciphertext  String    @db.Text
+  iv          String
+  authTag     String
+  keyVersion  Int       @default(1)
+  createdById String
+  lastUsedAt  DateTime?
+  rotatedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  team      Team?     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  createdBy User      @relation("CredentialCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([workspaceId, provider, name])
+  @@index([workspaceId, provider])
+  @@index([teamId])
+}
+
+/// A non-human workspace principal. Tokens are shown once and stored only as a hash.
+model ServiceAccount {
+  id             String    @id @default(cuid())
+  workspaceId    String
+  name           String
+  role           Role      @default(MEMBER)
+  scopes         String[]  @default([])
+  allowedTeamIds String[]  @default([])
+  tokenHash      String    @unique
+  tokenPrefix    String
+  createdById    String
+  expiresAt      DateTime?
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User             @relation("ServiceAccountCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  proposals ChangeProposal[]
+
+  @@index([workspaceId, revokedAt])
+}
+
+/// Workspace rule deciding whether a machine-proposed action requires human review.
+model ApprovalPolicy {
+  id               String   @id @default(cuid())
+  workspaceId      String
+  name             String
+  actionPattern    String
+  minimumRole      Role     @default(ADMIN)
+  requiresApproval Boolean  @default(true)
+  enabled          Boolean  @default(true)
+  createdById      String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User      @relation("ApprovalPolicyCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId, enabled])
+}
+
+/// A durable, auditable request from a service account (or member) to change data.
+model ChangeProposal {
+  id               String         @id @default(cuid())
+  workspaceId      String
+  teamId           String?
+  serviceAccountId String?
+  proposedById     String?
+  kind             String
+  payload          Json
+  status           ProposalStatus @default(PENDING)
+  reason           String?
+  reviewedById     String?
+  reviewedAt       DateTime?
+  appliedAt        DateTime?
+  lastError        String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  team           Team?           @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  serviceAccount ServiceAccount? @relation(fields: [serviceAccountId], references: [id], onDelete: SetNull)
+  proposedBy     User?           @relation("ProposalCreator", fields: [proposedById], references: [id], onDelete: SetNull)
+  reviewedBy     User?           @relation("ProposalReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status, createdAt])
+  @@index([teamId, createdAt])
+  @@index([serviceAccountId])
 }
 
 model Team {
@@ -266,49 +385,52 @@ model Team {
   /// Map of SCIM group display name to MEMBER or ADMIN. OWNER is never assigned here.
   scimGroupRoles       Json?
 
-  parent              Team?               @relation("SubTeams", fields: [parentId], references: [id], onDelete: SetNull)
-  children            Team[]              @relation("SubTeams")
+  parent                 Team?                   @relation("SubTeams", fields: [parentId], references: [id], onDelete: SetNull)
+  children               Team[]                  @relation("SubTeams")
   /// Mandatory since the workspace-tenancy enforce step: a team always belongs to a
   /// workspace, and a workspace with teams cannot be deleted out from under them.
-  workspace           Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
-  memberships         Membership[]
-  invites             Invite[]
-  issues              Issue[]
-  cycles              Cycle[]
-  apiKeys             ApiKey[]
-  mutationReceipts    MutationReceipt[]
-  issueDeletions      IssueDeletion[]
-  labels              Label[]
-  projects            Project[]
-  initiatives         Initiative[]
-  savedViews          SavedView[]
-  workflowStatuses    WorkflowStatus[]
-  webhooks            Webhook[]
-  auditLogs           AuditLog[]
-  askLink             AskLink?
-  insightReports      InsightReport[]
-  oauthApps           OAuthApp[]
-  webhookDeliveries   WebhookDelivery[]
-  issueDrafts         IssueDraft[]
-  automations         Automation[]
-  triageOwner         User?               @relation("TriageOwner", fields: [triageOwnerId], references: [id], onDelete: SetNull)
-  templates           IssueTemplate[]
-  documents           Document[]
-  customers           Customer[]
-  triageRules         TriageRule[]
-  releases            Release[]
-  pipelineStages      PipelineStage[]
-  pipelines           Pipeline[]
-  savedInsights       SavedInsight[]
-  statusRules         StatusRule[]
-  favorites           Favorite[]
-  projectDependencies ProjectDependency[]
-  projectContributions ProjectTeam[]
-  dashboards          Dashboard[]
-  askForms            AskForm[]
-  domainEvents        DomainEvent[]
-  backgroundJobs      BackgroundJob[]
-  searchDocuments     SearchDocument[]
+  workspace              Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  memberships            Membership[]
+  invites                Invite[]
+  issues                 Issue[]
+  cycles                 Cycle[]
+  apiKeys                ApiKey[]
+  mutationReceipts       MutationReceipt[]
+  issueDeletions         IssueDeletion[]
+  labels                 Label[]
+  projects               Project[]
+  initiatives            Initiative[]
+  savedViews             SavedView[]
+  workflowStatuses       WorkflowStatus[]
+  webhooks               Webhook[]
+  auditLogs              AuditLog[]
+  askLink                AskLink?
+  insightReports         InsightReport[]
+  oauthApps              OAuthApp[]
+  webhookDeliveries      WebhookDelivery[]
+  issueDrafts            IssueDraft[]
+  automations            Automation[]
+  triageOwner            User?                   @relation("TriageOwner", fields: [triageOwnerId], references: [id], onDelete: SetNull)
+  templates              IssueTemplate[]
+  documents              Document[]
+  customers              Customer[]
+  triageRules            TriageRule[]
+  releases               Release[]
+  pipelineStages         PipelineStage[]
+  pipelines              Pipeline[]
+  savedInsights          SavedInsight[]
+  statusRules            StatusRule[]
+  favorites              Favorite[]
+  projectDependencies    ProjectDependency[]
+  projectContributions   ProjectTeam[]
+  dashboards             Dashboard[]
+  askForms               AskForm[]
+  domainEvents           DomainEvent[]
+  backgroundJobs         BackgroundJob[]
+  searchDocuments        SearchDocument[]
+  analyticsSnapshots     AnalyticsSnapshot[]
+  integrationCredentials IntegrationCredential[]
+  changeProposals        ChangeProposal[]
 
   @@unique([slackTeamId, slackChannelId])
   @@index([slackTeamId])
@@ -374,12 +496,12 @@ model Cycle {
 }
 
 model WorkflowStatus {
-  id           String             @id @default(cuid())
-  teamId       String
-  key          String
-  name         String
-  type         WorkflowStatusType
-  position     Int                @default(0)
+  id             String             @id @default(cuid())
+  teamId         String
+  key            String
+  name           String
+  type           WorkflowStatusType
+  position       Int                @default(0)
   color          String             @default("#94a3b8")
   statusRuleId   String?
   /// Field keys that must be set before an issue can enter this status.
@@ -395,16 +517,20 @@ model WorkflowStatus {
 }
 
 model Initiative {
-  id         String           @id @default(cuid())
-  teamId     String
-  name       String
-  targetDate DateTime?
-  health     InitiativeHealth @default(ON_TRACK)
-  createdAt  DateTime         @default(now())
+  id          String           @id @default(cuid())
+  teamId      String
+  /// Set when the initiative spans the whole workspace (portfolio-level goals);
+  /// null for ordinary team initiatives. Expand-phase: nullable, no behaviour change.
+  workspaceId String?
+  name        String
+  targetDate  DateTime?
+  health      InitiativeHealth @default(ON_TRACK)
+  createdAt   DateTime         @default(now())
 
-  parentId  String?
-  team      Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  parent    Initiative?  @relation("InitiativeTree", fields: [parentId], references: [id], onDelete: SetNull)
+  parentId   String?
+  team       Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  workspace  Workspace?   @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  parent     Initiative?  @relation("InitiativeTree", fields: [parentId], references: [id], onDelete: SetNull)
   children   Initiative[] @relation("InitiativeTree")
   projects   Project[]
   documents  Document[]
@@ -412,6 +538,7 @@ model Initiative {
 
   @@index([teamId])
   @@index([parentId])
+  @@index([workspaceId])
 }
 
 model Label {
@@ -510,13 +637,13 @@ model Milestone {
 }
 
 model Issue {
-  id               String      @id @default(cuid())
+  id               String          @id @default(cuid())
   teamId           String
   number           Int
   title            String
-  description      String      @default("") @db.Text
-  status           IssueStatus @default(BACKLOG)
-  priority         Priority    @default(NONE)
+  description      String          @default("") @db.Text
+  status           IssueStatus     @default(BACKLOG)
+  priority         Priority        @default(NONE)
   estimate         Estimate        @default(NONE)
   dueDate          DateTime?
   startDate        DateTime?
@@ -524,8 +651,8 @@ model Issue {
   summaryText      String?         @db.Text
   summaryHash      String?
   triageAt         DateTime?
-  order            Float       @default(0)
-  revision         Int         @default(0)
+  order            Float           @default(0)
+  revision         Int             @default(0)
   assigneeId       String?
   cycleId          String?
   projectId        String?
@@ -538,8 +665,8 @@ model Issue {
   startedAt        DateTime?
   completedAt      DateTime?
   canceledAt       DateTime?
-  createdAt        DateTime    @default(now())
-  updatedAt        DateTime    @updatedAt
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
 
   team           Team                @relation(fields: [teamId], references: [id], onDelete: Cascade)
   assignee       User?               @relation("IssueAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
@@ -689,6 +816,29 @@ model SavedView {
 
   @@index([teamId])
   @@index([ownerId])
+}
+
+/// One row per team per UTC day: the reports a dashboard needs, computed once by a
+/// durable job instead of on every read. Deterministic — a day's row derives only from
+/// issue timestamps at or before that day's end, so recomputing is safe and idempotent.
+model AnalyticsSnapshot {
+  id          String   @id @default(cuid())
+  teamId      String
+  /// The workspace the team belonged to when the row was written.
+  workspaceId String?
+  /// The UTC day this row describes (start of day).
+  day         DateTime
+  /// WIP counts, throughput, cycle-time percentiles, aging buckets, SLA — see
+  /// lib/analytics.ts for the exact shape.
+  data        Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  team      Team       @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+
+  @@unique([teamId, day])
+  @@index([workspaceId, day])
 }
 
 /// One row per cycle per day: how much scope there was and how much was finished by the end of
@@ -886,19 +1036,19 @@ model CustomerRequest {
 }
 
 model IssueLink {
-  id          String   @id @default(cuid())
-  issueId     String
-  kind        String
-  url         String
-  title              String   @default("")
-  description        String   @default("")
-  checkName          String   @default("")
-  checkStatus        String   @default("")
-  checkUrl           String   @default("")
-  deployEnvironment  String   @default("")
-  deployStatus       String   @default("")
-  deployUrl          String   @default("")
-  createdAt          DateTime @default(now())
+  id                String   @id @default(cuid())
+  issueId           String
+  kind              String
+  url               String
+  title             String   @default("")
+  description       String   @default("")
+  checkName         String   @default("")
+  checkStatus       String   @default("")
+  checkUrl          String   @default("")
+  deployEnvironment String   @default("")
+  deployStatus      String   @default("")
+  deployUrl         String   @default("")
+  createdAt         DateTime @default(now())
 
   issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
 
@@ -1325,11 +1475,11 @@ model IssueReader {
 
 /// Points and days off for one person in one cycle. The cycle's own capacity stays the team cap.
 model CycleCapacity {
-  id       String @id @default(cuid())
-  cycleId  String
-  userId   String
-  points   Int    @default(0)
-  daysOff  Int    @default(0)
+  id      String @id @default(cuid())
+  cycleId String
+  userId  String
+  points  Int    @default(0)
+  daysOff Int    @default(0)
 
   cycle Cycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1381,13 +1531,13 @@ model Dashboard {
 }
 
 model DashboardWidget {
-  id              String @id @default(cuid())
+  id              String  @id @default(cuid())
   dashboardId     String
   kind            String
-  title           String @default("")
+  title           String  @default("")
   insightReportId String?
-  body            String @default("")
-  position        Int    @default(0)
+  body            String  @default("")
+  position        Int     @default(0)
 
   dashboard Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
 
@@ -1486,7 +1636,7 @@ model TrackedSession {
 /// data (restricted flag, creator, assignee, project) lives on the row so filtering
 /// happens before ranking, in the database, on every path.
 model SearchDocument {
-  id           String                      @id @default(cuid())
+  id           String                       @id @default(cuid())
   teamId       String
   /// The workspace the team belonged to when the row was written.
   workspaceId  String?
@@ -1502,13 +1652,14 @@ model SearchDocument {
   /// Restricted issues stay out of search except for their allowed readers.
   creatorId    String?
   assigneeId   String?
-  isRestricted Boolean                     @default(false)
+  isRestricted Boolean                      @default(false)
   title        String
-  body         String                      @default("") @db.Text
+  body         String                       @default("") @db.Text
   archivedAt   DateTime?
-  createdAt    DateTime                    @default(now())
-  updatedAt    DateTime                    @updatedAt
+  createdAt    DateTime                     @default(now())
+  updatedAt    DateTime                     @updatedAt
   searchVector Unsupported("tsvector")?
+  embedding    Unsupported("vector(1536)")?
 
   team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
 

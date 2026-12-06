@@ -33,7 +33,13 @@ export async function GET(
         cursor: url.searchParams.get("cursor") ?? undefined,
         take: url.searchParams.get("take") ?? undefined,
       },
-      { userId: auth.user.id },
+      {
+        userId: auth.user.id,
+        access: {
+          role: auth.role,
+          guestProjectIds: auth.guestProjectIds,
+        },
+      },
     );
 
     return Response.json(result);

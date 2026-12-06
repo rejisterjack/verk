@@ -51,6 +51,11 @@ const INTEGRATIONS: { key: string; label: string; requires: string[] }[] = [
     requires: ["SENTRY_WEBHOOK_SECRET"],
   },
   {
+    key: "errorTracking",
+    label: "Sentry error tracking",
+    requires: ["SENTRY_DSN", "NEXT_PUBLIC_SENTRY_DSN"],
+  },
+  {
     key: "emailIntake",
     label: "Email intake",
     requires: ["EMAIL_INTAKE_TOKEN"],
@@ -66,6 +71,16 @@ const INTEGRATIONS: { key: string; label: string; requires: string[] }[] = [
     requires: ["BLOB_READ_WRITE_TOKEN"],
   },
   { key: "ai", label: "AI suggestions", requires: ["AI_API_KEY"] },
+  {
+    key: "semanticSearch",
+    label: "Semantic search",
+    requires: ["AI_API_KEY"],
+  },
+  {
+    key: "credentialVault",
+    label: "Encrypted integration credentials",
+    requires: ["CREDENTIAL_ENCRYPTION_KEY"],
+  },
   { key: "cron", label: "Cron endpoints", requires: ["CRON_SECRET"] },
 ];
 

@@ -21,6 +21,8 @@ const db = vi.hoisted(() => ({
   release: { findMany: vi.fn() },
   membership: { findMany: vi.fn() },
   $transaction: vi.fn(),
+  $executeRaw: vi.fn(),
+  $queryRaw: vi.fn(),
 }));
 
 const enqueueJob = vi.hoisted(() => vi.fn());
@@ -38,7 +40,12 @@ import {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  db.searchDocument.upsert.mockResolvedValue({});
+  db.searchDocument.upsert.mockResolvedValue({
+    id: "search-1",
+    teamId: "t1",
+    title: "Indexed title",
+    body: "Indexed body",
+  });
   db.searchDocument.deleteMany.mockResolvedValue({ count: 1 });
   enqueueJob.mockResolvedValue({});
 });

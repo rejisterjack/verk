@@ -135,6 +135,11 @@ describe("team diagnostics", () => {
       result.config.integrations.find((integration) => integration.key === "ai")
         ?.configured,
     ).toBe(false);
+    expect(
+      result.config.integrations.find(
+        (integration) => integration.key === "credentialVault",
+      )?.configured,
+    ).toBe(false);
   });
 
   it("never leaks a credential value", async () => {

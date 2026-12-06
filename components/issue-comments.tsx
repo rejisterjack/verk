@@ -50,7 +50,7 @@ export function IssueComments({
     setPending(true);
     const { isOfflineEnabled } = await import("@/lib/offline/feature");
 
-    if (isOfflineEnabled() && !navigator.onLine) {
+    if (isOfflineEnabled()) {
       const { queueCommentLocal } =
         await import("@/lib/offline/issue-repository");
 
@@ -162,15 +162,64 @@ export function IssueComments({
                   disabled={c.id.startsWith("tmp-")}
                   reactions={c.reactions ?? []}
                   onToggle={(emoji) => {
-                    void fetch(
-                      `/api/teams/${teamId}/issues/${issueId}/reactions`,
-                      {
-                        method: "POST",
-                        credentials: "same-origin",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ commentId: c.id, emoji }),
+                    const active = !(c.reactions ?? []).some(
+                      (reaction) =>
+                        reaction.userId === currentUserId &&
+                        reaction.emoji === emoji,
+                    );
+
+                    setComments((current) =>
+                      current.map((comment) =>
+                        comment.id !== c.id
+                          ? comment
+                          : {
+                              ...comment,
+                              reactions: active
+                                ? [
+                                    ...(comment.reactions ?? []),
+                                    {
+                                      userId: currentUserId ?? "current-user",
+                                      emoji,
+                                    },
+                                  ]
+                                : (comment.reactions ?? []).filter(
+                                    (reaction) =>
+                                      !(
+                                        reaction.userId === currentUserId &&
+                                        reaction.emoji === emoji
+                                      ),
+                                  ),
+                            },
+                      ),
+                    );
+                    void import("@/lib/offline/resource-repository").then(
+                      async ({ queueReactionState }) => {
+                        const queued = await queueReactionState({
+                          teamId,
+                          issueId,
+                          commentId: c.id,
+                          emoji,
+                          active,
+                        });
+
+                        if (!queued) {
+                          await fetch(
+                            `/api/teams/${teamId}/issues/${issueId}/reactions`,
+                            {
+                              method: "POST",
+                              credentials: "same-origin",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                commentId: c.id,
+                                emoji,
+                                active,
+                              }),
+                            },
+                          );
+                          await load();
+                        }
                       },
-                    ).then(() => load());
+                    );
                   }}
                 />
                 {!c.id.startsWith("tmp-") ? (

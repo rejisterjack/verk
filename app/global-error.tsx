@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@heroui/react";
+import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
 
 export default function GlobalError({
@@ -11,6 +12,7 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
+    Sentry.captureException(error);
     // eslint-disable-next-line no-console
     console.error("Root layout error:", error);
   }, [error]);

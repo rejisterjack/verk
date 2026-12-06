@@ -1,6 +1,9 @@
 import { Prisma, Role } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { readableIssueScope } from "@/lib/services/guest-scope";
+import {
+  guestIssueScope,
+  readableIssueScope,
+} from "@/lib/services/guest-scope";
 import {
   isEmptyQuery,
   parseQuery,
@@ -104,7 +107,12 @@ async function searchTeamLive(
   teamId: string,
   teamSlug: string,
   rawQuery: string,
-  opts: { userId?: string | null; limit?: number } = {},
+  opts: {
+    userId?: string | null;
+    role?: Role;
+    guestProjectIds?: string[];
+    limit?: number;
+  } = {},
 ): Promise<SearchResult> {
   const key = teamSlug.slice(0, 3).toUpperCase();
   const parsed = parseQuery(rawQuery, key);
@@ -122,7 +130,13 @@ async function searchTeamLive(
   // ---- issues ---------------------------------------------------------------------------
   const issueWhere: Prisma.IssueWhereInput = { teamId, archivedAt: null };
   const and: Prisma.IssueWhereInput[] = [];
-  const guestScope = await readableIssueScope(teamId, opts.userId);
+  const guestScope = await readableIssueScope(
+    teamId,
+    opts.userId,
+    opts.role
+      ? { role: opts.role, guestProjectIds: opts.guestProjectIds ?? [] }
+      : undefined,
+  );
 
   if (guestScope) and.push(guestScope);
 
@@ -488,6 +502,7 @@ async function searchIndex(
   opts: {
     userId?: string | null;
     role?: Role;
+    guestProjectIds?: string[];
     limit?: number;
     cursor?: string | null;
   },
@@ -511,12 +526,19 @@ async function searchIndex(
     }
   }
 
-  const guestScope = await readableIssueScope(teamId, opts.userId).catch(
-    () => null,
-  );
-  const guestProjects = guestScope
-    ? (guestScope.projectId as { in: string[] } | undefined)?.in
-    : null;
+  // Indexed search already applies restricted-issue permissions in SQL. Resolve only
+  // the guest project boundary here; deriving it from readableIssueScope would lose
+  // the project clause when that scope is an AND of project + visibility rules.
+  let guestProjects: string[] | null = null;
+
+  if (opts.role === "GUEST" && opts.guestProjectIds?.length) {
+    guestProjects = opts.guestProjectIds;
+  } else if (!opts.role && opts.userId) {
+    const scope = await guestIssueScope(teamId, opts.userId);
+
+    guestProjects =
+      (scope?.projectId as { in: string[] } | undefined)?.in ?? null;
+  }
 
   const termConds = parsed.terms.map(
     (term) => Prisma.sql`(
@@ -721,10 +743,21 @@ async function searchIndex(
   };
 }
 
+const availableIndexes = new Map<string, number>();
+
 /** False when the team's index has not been built yet (upgrade window). */
 async function hasIndex(teamId: string): Promise<boolean> {
+  const expiresAt = availableIndexes.get(teamId);
+
+  if (expiresAt && expiresAt > Date.now()) return true;
   try {
     const count = await prisma.searchDocument.count({ where: { teamId } });
+
+    if (count > 0) {
+      availableIndexes.set(teamId, Date.now() + 5 * 60 * 1000);
+    } else {
+      availableIndexes.delete(teamId);
+    }
 
     return count > 0;
   } catch {
@@ -745,6 +778,7 @@ export async function searchTeam(
   opts: {
     userId?: string | null;
     role?: Role;
+    guestProjectIds?: string[];
     limit?: number;
     cursor?: string | null;
   } = {},

@@ -2,6 +2,7 @@ import type { RelationType, Role } from "@/lib/generated/prisma/client";
 
 import { z } from "zod";
 
+import { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import {
@@ -10,6 +11,8 @@ import {
   wouldCreateCycle,
 } from "@/lib/relation-pairs";
 import { rankSimilar } from "@/lib/similar-issues";
+import { embed, embeddingsConfigured } from "@/lib/ai";
+import { readableIssueScope } from "@/lib/services/guest-scope";
 
 export const RELATION_TYPES = [
   "BLOCKS",
@@ -325,23 +328,79 @@ export async function removeRelation(teamId: string, relationId: string) {
 export async function findSimilarIssues(
   teamId: string,
   title: string,
-  opts: { excludeId?: string; limit?: number } = {},
+  opts: {
+    excludeId?: string;
+    limit?: number;
+    userId?: string | null;
+    role?: Role;
+  } = {},
 ) {
   const clean = title.trim();
 
   if (clean.length < 4) return [];
+  const limit = Math.min(20, Math.max(1, opts.limit ?? 5));
+  const scope = await readableIssueScope(teamId, opts.userId);
+
+  if (embeddingsConfigured() && opts.role !== "GUEST") {
+    const vector = await embed(clean);
+
+    if (vector) {
+      const literal = `[${vector.join(",")}]`;
+      const userId = opts.userId ?? "";
+      const isAdmin = opts.role === "ADMIN" || opts.role === "OWNER";
+
+      try {
+        const semantic = await prisma.$queryRaw<
+          Array<{
+            id: string;
+            number: number;
+            title: string;
+            status: string;
+            score: number;
+          }>
+        >(Prisma.sql`
+          SELECT i."id", i."number", i."title", i."status"::text,
+            (1 - (d."embedding" <=> ${literal}::vector))::float8 AS "score"
+          FROM "SearchDocument" d
+          JOIN "Issue" i ON i."id" = d."resourceId"
+          WHERE d."teamId" = ${teamId}
+            AND d."kind" = 'issue'
+            AND d."archivedAt" IS NULL
+            AND d."embedding" IS NOT NULL
+            AND (${opts.excludeId ?? ""} = '' OR i."id" <> ${opts.excludeId ?? ""})
+            AND (
+              i."visibility" = 'TEAM'
+              OR i."creatorId" = ${userId}
+              OR i."assigneeId" = ${userId}
+              OR ${isAdmin}::boolean
+              OR EXISTS (
+                SELECT 1 FROM "IssueReader" r
+                WHERE r."issueId" = i."id" AND r."userId" = ${userId}
+              )
+            )
+          ORDER BY d."embedding" <=> ${literal}::vector
+          LIMIT ${limit}
+        `);
+
+        if (semantic.length) return semantic;
+      } catch {
+        // Upgrade windows and providers without pgvector keep the lexical fallback.
+      }
+    }
+  }
   const candidates = await prisma.issue.findMany({
     where: {
       teamId,
       archivedAt: null,
       ...(opts.excludeId ? { id: { not: opts.excludeId } } : {}),
+      ...(scope ?? {}),
     },
     select: { id: true, number: true, title: true, status: true },
     orderBy: { updatedAt: "desc" },
     take: 500,
   });
 
-  return rankSimilar(clean, candidates, opts.limit ?? 5);
+  return rankSimilar(clean, candidates, limit);
 }
 
 /** For each issue id: is it blocked by an issue that is not finished yet? */

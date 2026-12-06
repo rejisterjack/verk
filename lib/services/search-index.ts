@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+
+import { Prisma } from "@/lib/generated/prisma/client";
+import { embed, embeddingsConfigured } from "@/lib/ai";
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
 
@@ -59,12 +63,37 @@ function docData(input: SearchDocInput) {
   };
 }
 
+function embeddingHash(title: string, body: string) {
+  return createHash("sha256")
+    .update(`${title}\n${body}`)
+    .digest("hex")
+    .slice(0, 24);
+}
+
+async function queueDocumentEmbedding(input: {
+  id: string;
+  teamId: string;
+  title: string;
+  body: string;
+}) {
+  if (!embeddingsConfigured()) return;
+  const hash = embeddingHash(input.title, input.body);
+  const { enqueueJob } = await import("@/lib/services/jobs");
+
+  await enqueueJob({
+    kind: "search.embed_document",
+    teamId: input.teamId,
+    payload: { documentId: input.id, hash },
+    dedupeKey: `search-embed:${input.id}:${hash}`,
+  });
+}
+
 /** Re-index one thing now; a failed write queues a durable repair instead of losing it. */
 export async function indexSearchDocument(
   input: SearchDocInput,
 ): Promise<void> {
   try {
-    await prisma.searchDocument.upsert({
+    const row = await prisma.searchDocument.upsert({
       where: {
         teamId_kind_resourceId: {
           teamId: input.teamId,
@@ -74,6 +103,16 @@ export async function indexSearchDocument(
       },
       create: docData(input),
       update: docData(input),
+    });
+
+    await prisma.$executeRaw(Prisma.sql`
+      UPDATE "SearchDocument" SET "embedding" = NULL WHERE "id" = ${row.id}
+    `);
+    await queueDocumentEmbedding({
+      id: row.id,
+      teamId: row.teamId,
+      title: row.title,
+      body: row.body,
     });
   } catch (error) {
     logger.warn(
@@ -134,7 +173,7 @@ export async function repairSearchDocument(payload: unknown): Promise<void> {
     return;
   }
   if (job.doc) {
-    await prisma.searchDocument.upsert({
+    const row = await prisma.searchDocument.upsert({
       where: {
         teamId_kind_resourceId: {
           teamId: job.doc.teamId,
@@ -144,6 +183,89 @@ export async function repairSearchDocument(payload: unknown): Promise<void> {
       },
       create: docData(job.doc),
       update: docData(job.doc),
+    });
+
+    await prisma.$executeRaw(Prisma.sql`
+      UPDATE "SearchDocument" SET "embedding" = NULL WHERE "id" = ${row.id}
+    `);
+    await queueDocumentEmbedding({
+      id: row.id,
+      teamId: row.teamId,
+      title: row.title,
+      body: row.body,
+    });
+  }
+}
+
+type EmbeddingRow = {
+  id: string;
+  teamId: string;
+  title: string;
+  body: string;
+};
+
+/** Durable job body. A content hash prevents an older job overwriting a newer edit. */
+export async function embedSearchDocument(payload: unknown): Promise<void> {
+  if (!embeddingsConfigured()) return;
+  const data = (payload ?? {}) as { documentId?: unknown; hash?: unknown };
+
+  if (typeof data.documentId !== "string" || typeof data.hash !== "string") {
+    throw new Error("Invalid embedding job payload");
+  }
+  const rows = await prisma.$queryRaw<EmbeddingRow[]>(Prisma.sql`
+    SELECT "id", "teamId", "title", "body"
+    FROM "SearchDocument"
+    WHERE "id" = ${data.documentId}
+    LIMIT 1
+  `);
+  const row = rows[0];
+
+  if (!row) return;
+  if (embeddingHash(row.title, row.body) !== data.hash) return;
+  const vector = await embed(`${row.title}\n\n${row.body}`);
+
+  if (!vector) throw new Error("Embedding provider unavailable");
+  const literal = `[${vector.join(",")}]`;
+
+  await prisma.$executeRaw(Prisma.sql`
+    UPDATE "SearchDocument"
+    SET "embedding" = ${literal}::vector
+    WHERE "id" = ${row.id}
+  `);
+}
+
+/** Backfill null vectors in bounded batches, continuing through the durable queue. */
+export async function embedTeamDocuments(
+  teamId: string,
+  rawCursor?: unknown,
+): Promise<void> {
+  if (!teamId || !embeddingsConfigured()) return;
+  const cursor = typeof rawCursor === "string" ? rawCursor : "";
+  const rows = await prisma.$queryRaw<EmbeddingRow[]>(Prisma.sql`
+    SELECT "id", "teamId", "title", "body"
+    FROM "SearchDocument"
+    WHERE "teamId" = ${teamId}
+      AND "embedding" IS NULL
+      AND "id" > ${cursor}
+    ORDER BY "id" ASC
+    LIMIT 50
+  `);
+
+  for (const row of rows) {
+    await embedSearchDocument({
+      documentId: row.id,
+      hash: embeddingHash(row.title, row.body),
+    });
+  }
+  if (rows.length === 50) {
+    const next = rows.at(-1)!.id;
+    const { enqueueJob } = await import("@/lib/services/jobs");
+
+    await enqueueJob({
+      kind: "search.embed_team",
+      teamId,
+      payload: { teamId, cursor: next },
+      dedupeKey: `search-embed-team:${teamId}:${next}`,
     });
   }
 }
@@ -370,6 +492,17 @@ export async function reindexTeam(
   });
 
   logger.info("search.reindexed", { teamId, total: docs.length });
+
+  if (embeddingsConfigured() && docs.length) {
+    const { enqueueJob } = await import("@/lib/services/jobs");
+
+    await enqueueJob({
+      kind: "search.embed_team",
+      teamId,
+      payload: { teamId },
+      dedupeKey: `search-embed-team:${teamId}:start:${Date.now()}`,
+    }).catch(() => undefined);
+  }
 
   return counts;
 }

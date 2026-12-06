@@ -13,8 +13,67 @@ export function aiConfigured(): boolean {
   return Boolean(process.env.AI_API_KEY);
 }
 
+export function embeddingsConfigured(): boolean {
+  return Boolean(process.env.AI_API_KEY);
+}
+
 const TIMEOUT_MS = 20_000;
 const MAX_INPUT_CHARS = 8_000;
+
+/** OpenAI-compatible embedding call. A wrong-size or malformed vector fails closed. */
+export async function embed(
+  text: string,
+  dimensions = 1536,
+): Promise<number[] | null> {
+  const key = process.env.AI_API_KEY;
+
+  if (!key) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const chatUrl =
+    process.env.AI_API_URL ?? "https://api.openai.com/v1/chat/completions";
+  const url =
+    process.env.AI_EMBEDDING_URL ??
+    chatUrl.replace(/\/chat\/completions\/?$/, "/embeddings");
+
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: process.env.AI_EMBEDDING_MODEL ?? "text-embedding-3-small",
+        input: clip(text),
+        dimensions,
+      }),
+    });
+
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      data?: Array<{ embedding?: unknown }>;
+    };
+    const vector = payload.data?.[0]?.embedding;
+
+    if (
+      !Array.isArray(vector) ||
+      vector.length !== dimensions ||
+      !vector.every(
+        (value) => typeof value === "number" && Number.isFinite(value),
+      )
+    ) {
+      return null;
+    }
+
+    return vector as number[];
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function clip(text: string, max = MAX_INPUT_CHARS): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;

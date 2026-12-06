@@ -1,6 +1,6 @@
 /**
  * Smoke-test Verk MCP tools against a running server.
- * Usage: VERK_BASE_URL=http://localhost:3000 VERK_API_KEY=verk_... npm run mcp:smoke
+ * Usage: VERK_BASE_URL=http://localhost:3000 VERK_API_KEY=verk_... bun run mcp:smoke
  */
 
 export {};

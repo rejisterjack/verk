@@ -7,14 +7,26 @@ import {
   RenameWorkspaceForm,
 } from "@/components/workspace-forms";
 import { WorkspaceMembers } from "@/components/workspace-members";
+import { WorkspaceGovernance } from "@/components/workspace-governance";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { ROLE_LABELS } from "@/lib/labels";
 import { roleAtLeast } from "@/lib/roles";
+import { PortfolioView } from "@/components/portfolio-view";
 import {
   createTeamInWorkspace,
   listWorkspaceInvites,
 } from "@/lib/services/workspaces";
+import {
+  createWorkspaceInitiative,
+  deleteWorkspaceInitiative,
+  updateWorkspaceInitiative,
+  workspacePortfolio,
+} from "@/lib/services/portfolio";
+import { listIntegrationCredentials } from "@/lib/services/integration-credentials";
+import { listServiceAccounts } from "@/lib/services/service-accounts";
+import { listApprovalPolicies } from "@/lib/services/approval-policies";
+import { listChangeProposals } from "@/lib/services/change-proposals";
 
 export default async function WorkspacePage({
   params,
@@ -82,15 +94,97 @@ export default async function WorkspacePage({
     redirect(`/w/${workspaceSlug}`);
   }
 
-  const [members, invites] = await Promise.all([
+  async function createPortfolioInitiative(formData: FormData) {
+    "use server";
+    const session = await auth();
+
+    if (!session?.user?.id) redirect("/login");
+    const actor = await prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId: session.user.id } },
+    });
+
+    if (!actor) notFound();
+    await createWorkspaceInitiative(workspaceId, session.user.id, actor.role, {
+      teamId: String(formData.get("teamId") ?? ""),
+      name: String(formData.get("name") ?? ""),
+      targetDate: String(formData.get("targetDate") ?? "") || null,
+    });
+    redirect(`/w/${workspaceSlug}`);
+  }
+
+  async function updatePortfolioInitiative(formData: FormData) {
+    "use server";
+    const session = await auth();
+
+    if (!session?.user?.id) redirect("/login");
+    const actor = await prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId: session.user.id } },
+    });
+
+    if (!actor) notFound();
+    await updateWorkspaceInitiative(
+      workspaceId,
+      String(formData.get("initiativeId") ?? ""),
+      session.user.id,
+      actor.role,
+      {
+        name: String(formData.get("name") ?? ""),
+        health: String(formData.get("health") ?? "ON_TRACK"),
+        targetDate: String(formData.get("targetDate") ?? "") || null,
+      },
+    );
+    redirect(`/w/${workspaceSlug}`);
+  }
+
+  async function deletePortfolioInitiative(formData: FormData) {
+    "use server";
+    const session = await auth();
+
+    if (!session?.user?.id) redirect("/login");
+    const actor = await prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId: session.user.id } },
+    });
+
+    if (!actor) notFound();
+    await deleteWorkspaceInitiative(
+      workspaceId,
+      String(formData.get("initiativeId") ?? ""),
+      session.user.id,
+      actor.role,
+    );
+    redirect(`/w/${workspaceSlug}`);
+  }
+
+  const canAdmin = roleAtLeast(membership.role, "ADMIN");
+  const [
+    members,
+    invites,
+    portfolio,
+    credentials,
+    serviceAccounts,
+    policies,
+    proposals,
+  ] = await Promise.all([
     prisma.workspaceMember.findMany({
       where: { workspaceId },
       include: { user: { select: { name: true, email: true } } },
       orderBy: { createdAt: "asc" },
     }),
     listWorkspaceInvites(workspaceId),
+    workspacePortfolio(workspaceId, session.user.id),
+    canAdmin
+      ? listIntegrationCredentials(workspaceId, membership.role)
+      : Promise.resolve([]),
+    canAdmin
+      ? listServiceAccounts(workspaceId, membership.role)
+      : Promise.resolve([]),
+    canAdmin
+      ? listApprovalPolicies(workspaceId, membership.role)
+      : Promise.resolve([]),
+    canAdmin
+      ? listChangeProposals(workspaceId, membership.role)
+      : Promise.resolve([]),
   ]);
-  const canAdmin = roleAtLeast(membership.role, "ADMIN");
   const teams = membership.workspace.teams;
   const returnTeam =
     (query.team ? teams.find((t) => t.slug === query.team) : undefined) ??
@@ -173,6 +267,17 @@ export default async function WorkspacePage({
             </p>
           </div>
         </section>
+
+        {/* Portfolio: aggregate health per team + cross-team initiatives */}
+        <PortfolioView
+          canAdmin={canAdmin}
+          createAction={createPortfolioInitiative}
+          deleteAction={deletePortfolioInitiative}
+          payload={portfolio}
+          teams={teams.map((team) => ({ id: team.id, label: team.name }))}
+          updateAction={updatePortfolioInitiative}
+          workspaceId={workspaceId}
+        />
 
         {/* Teams */}
         <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
@@ -283,20 +388,30 @@ export default async function WorkspacePage({
 
         {/* Workspace settings */}
         {canAdmin ? (
-          <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
-            <div>
-              <h2 className="text-[14px] font-semibold text-foreground">
-                Workspace settings
-              </h2>
-              <p className="text-[12px] text-muted">
-                Update the display name for this workspace.
-              </p>
-            </div>
-            <RenameWorkspaceForm
-              action={rename}
-              name={membership.workspace.name}
+          <>
+            <WorkspaceGovernance
+              initialCredentials={credentials}
+              initialPolicies={policies}
+              initialProposals={proposals}
+              initialServiceAccounts={serviceAccounts}
+              teams={teams.map((team) => ({ id: team.id, label: team.name }))}
+              workspaceId={workspaceId}
             />
-          </section>
+            <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+              <div>
+                <h2 className="text-[14px] font-semibold text-foreground">
+                  Workspace settings
+                </h2>
+                <p className="text-[12px] text-muted">
+                  Update the display name for this workspace.
+                </p>
+              </div>
+              <RenameWorkspaceForm
+                action={rename}
+                name={membership.workspace.name}
+              />
+            </section>
+          </>
         ) : null}
       </main>
     </div>

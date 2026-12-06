@@ -5,6 +5,11 @@
  */
 
 export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    await import("./sentry.server.config");
+  } else if (process.env.NEXT_RUNTIME === "edge") {
+    await import("./sentry.edge.config");
+  }
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   if (process.env.NODE_ENV !== "production") return;
 
@@ -33,7 +38,7 @@ export async function register() {
 }
 
 export async function onRequestError(
-  err: { digest?: string } & Error,
+  err: unknown,
   request: {
     path: string;
     method: string;
@@ -45,13 +50,27 @@ export async function onRequestError(
     routeType: string;
   },
 ) {
+  if (process.env.SENTRY_DSN) {
+    const { captureRequestError } = await import("@sentry/nextjs");
+
+    captureRequestError(
+      err,
+      { ...request, headers: request.headers ?? {} },
+      context,
+    );
+  }
+  const error = err instanceof Error ? err : new Error(String(err));
+  const digest =
+    typeof err === "object" && err !== null && "digest" in err
+      ? String(err.digest)
+      : undefined;
   const facts = {
     method: request.method,
     path: request.path,
     routePath: context.routePath,
     routeType: context.routeType,
     routerKind: context.routerKind,
-    digest: err.digest,
+    digest,
   };
 
   if (process.env.NEXT_RUNTIME !== "nodejs") {
@@ -59,7 +78,7 @@ export async function onRequestError(
     console.error(
       `[Unhandled Error] ${request.method} ${request.path}`,
       facts,
-      err,
+      error,
     );
 
     return;
@@ -78,6 +97,6 @@ export async function onRequestError(
         typeof header === "string" ? header : header?.[0],
       ),
     },
-    err,
+    error,
   );
 }

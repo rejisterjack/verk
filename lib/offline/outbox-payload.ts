@@ -13,6 +13,7 @@ export type CreateIssueLocalInput = {
   projectId?: string | null;
   labelIds?: string[];
   creatorId?: string;
+  parentId?: string | null;
 };
 
 export type UpdateIssueLocalPatch = {
@@ -58,6 +59,7 @@ export function buildCreateOutboxPayload(
     cycleId: input.cycleId ?? null,
     projectId: input.projectId ?? null,
     labelIds: input.labelIds ?? [],
+    parentId: input.parentId ?? null,
     clientMutationId,
   };
 }

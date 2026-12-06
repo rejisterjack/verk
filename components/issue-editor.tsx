@@ -756,10 +756,28 @@ function SubscribeToggle({
       id={`subscribe-${issueId}`}
       isSelected={on}
       onChange={(selected) => {
-        void fetch(`/api/teams/${teamId}/issues/${issueId}/subscription`, {
-          method: selected ? "POST" : "DELETE",
-          credentials: "same-origin",
-        }).then(() => setOn(selected));
+        setOn(selected);
+        void import("@/lib/offline/resource-repository").then(
+          async ({ queueSubscriptionState }) => {
+            const queued = await queueSubscriptionState({
+              teamId,
+              issueId,
+              subscribed: selected,
+            });
+
+            if (!queued) {
+              const response = await fetch(
+                `/api/teams/${teamId}/issues/${issueId}/subscription`,
+                {
+                  method: selected ? "POST" : "DELETE",
+                  credentials: "same-origin",
+                },
+              );
+
+              if (!response.ok) setOn(!selected);
+            }
+          },
+        );
       }}
     >
       <Switch.Control>

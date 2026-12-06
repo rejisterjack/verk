@@ -749,7 +749,10 @@ export function createVerkMcpServer(ctx: McpContext) {
     },
     async (args) => {
       const { findSimilarIssues } = await import("@/lib/services/relations");
-      const similar = await findSimilarIssues(ctx.teamId, args.title);
+      const similar = await findSimilarIssues(ctx.teamId, args.title, {
+        userId: ctx.userId,
+        role: ctx.role,
+      });
 
       return {
         content: [{ type: "text", text: JSON.stringify({ similar }, null, 2) }],

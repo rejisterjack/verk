@@ -16,6 +16,9 @@ export const JOB_KINDS = [
   "webhook.retry_due",
   "search.reindex_team",
   "search.repair_document",
+  "search.embed_document",
+  "search.embed_team",
+  "analytics.snapshot_teams",
 ] as const;
 
 export type JobKind = (typeof JOB_KINDS)[number];
@@ -50,6 +53,24 @@ registerJobHandler("search.repair_document", async ({ payload }) => {
   const { repairSearchDocument } = await import("@/lib/services/search-index");
 
   await repairSearchDocument(payload);
+});
+
+registerJobHandler("search.embed_document", async ({ payload }) => {
+  const { embedSearchDocument } = await import("@/lib/services/search-index");
+
+  await embedSearchDocument(payload);
+});
+
+registerJobHandler("search.embed_team", async ({ payload, teamId }) => {
+  const { embedTeamDocuments } = await import("@/lib/services/search-index");
+
+  await embedTeamDocuments(String(payload.teamId ?? teamId), payload.cursor);
+});
+
+registerJobHandler("analytics.snapshot_teams", async () => {
+  const { snapshotAllTeams } = await import("@/lib/services/analytics");
+
+  await snapshotAllTeams();
 });
 
 function jsonPayload(value: JobPayload): Prisma.InputJsonValue {

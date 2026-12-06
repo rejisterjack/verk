@@ -7,6 +7,7 @@ import { jsonError } from "@/lib/http-error";
 import { AuthError, assertRole } from "@/lib/rbac";
 import { effectiveApiKeyRole } from "@/lib/roles";
 import { sha256 } from "@/lib/utils";
+import { shouldTouchApiKey } from "@/lib/api-key-usage";
 
 export { jsonError };
 
@@ -32,7 +33,18 @@ export async function authenticateRequest(
         teamId,
         revokedAt: null,
       },
-      include: { team: true, createdBy: true },
+      include: {
+        team: true,
+        createdBy: {
+          include: {
+            memberships: {
+              where: { teamId },
+              select: { role: true, guestProjectIds: true },
+              take: 1,
+            },
+          },
+        },
+      },
     });
 
     if (!apiKey || apiKey.createdBy.disabled) {
@@ -40,28 +52,45 @@ export async function authenticateRequest(
     }
     // The key's role, capped by its creator's CURRENT team role. A creator who
     // was demoted or removed immediately weakens or kills their keys.
-    const membership = await prisma.membership.findUnique({
-      where: {
-        userId_teamId: { userId: apiKey.createdById, teamId: apiKey.teamId },
-      },
-      select: { role: true },
-    });
+    // Production gets the current membership in the same database round trip as the key.
+    // The fallback keeps narrow service test doubles safe; generated production rows include it.
+    const includedMemberships = apiKey.createdBy.memberships as
+      Array<{ role: Role; guestProjectIds: string[] }> | undefined;
+    const membership = includedMemberships
+      ? (includedMemberships[0] ?? null)
+      : await prisma.membership.findUnique({
+          where: {
+            userId_teamId: {
+              userId: apiKey.createdById,
+              teamId: apiKey.teamId,
+            },
+          },
+          select: { role: true, guestProjectIds: true },
+        });
     const role = effectiveApiKeyRole(apiKey.role, membership?.role);
 
     if (!role) {
       throw new AuthError("Invalid API key", "UNAUTHORIZED", 401);
     }
     assertRole(role, minRole);
-    await prisma.apiKey.update({
-      where: { id: apiKey.id },
-      data: { lastUsedAt: new Date() },
-    });
+    if (shouldTouchApiKey(apiKey.lastUsedAt)) {
+      await prisma.apiKey.update({
+        where: { id: apiKey.id },
+        data: { lastUsedAt: new Date() },
+      });
+    }
 
     return {
       type: "apiKey" as const,
-      user: apiKey.createdBy,
+      user: {
+        id: apiKey.createdBy.id,
+        name: apiKey.createdBy.name,
+        email: apiKey.createdBy.email,
+        image: apiKey.createdBy.image,
+      },
       team: apiKey.team,
       role,
+      guestProjectIds: membership?.guestProjectIds ?? [],
     };
   }
 
@@ -85,5 +114,6 @@ export async function authenticateRequest(
     user: session.user,
     team: membership.team,
     role: membership.role,
+    guestProjectIds: membership.guestProjectIds,
   };
 }

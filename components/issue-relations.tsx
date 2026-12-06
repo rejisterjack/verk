@@ -63,14 +63,37 @@ export function IssueRelations({
 
       return;
     }
-    const lookup = await fetch(
-      `/api/teams/${teamId}/issues?number=${num}&take=1`,
-      { credentials: "same-origin" },
-    );
-    const body = await lookup.json();
-    const match = (body.issues ?? []).find(
-      (i: { number: number }) => i.number === num,
-    );
+    let match: {
+      id: string;
+      number: number;
+      title: string;
+      status?: string;
+    } | null = null;
+
+    if (navigator.onLine) {
+      const lookup = await fetch(
+        `/api/teams/${teamId}/issues?number=${num}&take=1`,
+        { credentials: "same-origin" },
+      );
+      const body = await lookup.json();
+
+      match =
+        (body.issues ?? []).find(
+          (issue: { number: number }) => issue.number === num,
+        ) ?? null;
+    } else {
+      const { getLocalIssue } = await import("@/lib/offline/issue-repository");
+      const local = await getLocalIssue(teamId, num);
+
+      if (local?.number != null) {
+        match = {
+          id: local.id,
+          number: local.number,
+          title: local.title,
+          status: local.status,
+        };
+      }
+    }
 
     if (!match) {
       setError("No issue with that number");
@@ -78,33 +101,75 @@ export function IssueRelations({
       return;
     }
 
-    const res = await fetch(
-      `/api/teams/${teamId}/issues/${issueId}/relations`,
-      {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ toIssueId: match.id, type: String(type) }),
-      },
-    );
+    const relationType = String(type);
+    const { queueRelationState } =
+      await import("@/lib/offline/resource-repository");
+    const queued = await queueRelationState({
+      teamId,
+      issueId,
+      action: "add",
+      type: relationType,
+      toIssueId: match.id,
+    });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
+    if (!queued) {
+      const res = await fetch(
+        `/api/teams/${teamId}/issues/${issueId}/relations`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ toIssueId: match.id, type: relationType }),
+        },
+      );
 
-      setError(err.error ?? "Failed to add relation");
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
 
-      return;
+        setError(err.error ?? "Failed to add relation");
+
+        return;
+      }
+      await load();
+    } else {
+      setRelations((current) => [
+        ...current,
+        {
+          id: `pending-${Date.now()}`,
+          type: relationType,
+          fromIssue: { id: issueId, number: 0, title: "" },
+          toIssue: match,
+        },
+      ]);
     }
     setTargetNumber("");
-    await load();
   }
 
-  async function remove(id: string) {
-    await fetch(`/api/teams/${teamId}/issues/${issueId}/relations/${id}`, {
-      method: "DELETE",
-      credentials: "same-origin",
+  async function remove(relation: Rel) {
+    const other =
+      relation.fromIssue.id === issueId ? relation.toIssue : relation.fromIssue;
+    const { queueRelationState } =
+      await import("@/lib/offline/resource-repository");
+    const queued = await queueRelationState({
+      teamId,
+      issueId,
+      action: "remove",
+      type: relation.type,
+      toIssueId: other.id,
+      relationId: relation.id,
     });
-    await load();
+
+    if (!queued) {
+      await fetch(
+        `/api/teams/${teamId}/issues/${issueId}/relations/${relation.id}`,
+        { method: "DELETE", credentials: "same-origin" },
+      );
+      await load();
+    } else {
+      setRelations((current) =>
+        current.filter((item) => item.id !== relation.id),
+      );
+    }
   }
 
   // Parent and sub-issues have their own panel (IssueSubIssues). Only show the other kinds here.
@@ -135,7 +200,7 @@ export function IssueRelations({
                     {other.title}
                   </a>
                 </span>
-                <Button size="sm" variant="ghost" onPress={() => remove(r.id)}>
+                <Button size="sm" variant="ghost" onPress={() => remove(r)}>
                   Remove
                 </Button>
               </li>

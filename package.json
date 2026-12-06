@@ -1,6 +1,7 @@
 {
   "name": "verk",
   "version": "0.1.0",
+  "packageManager": "bun@1.4.5",
   "type": "module",
   "private": true,
   "scripts": {
@@ -14,15 +15,19 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
+    "db:drift": "bun scripts/check-migration-drift.mts",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio",
+    "db:backup": "tsx scripts/backup-database.mts",
+    "db:restore": "tsx scripts/restore-database.mts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "mcp:smoke": "tsx scripts/mcp-smoke.ts",
     "scim:smoke": "tsx scripts/scim-smoke.ts",
-    "pwa:lighthouse": "npx --yes lighthouse http://localhost:3000 --only-categories=pwa --chrome-flags='--headless' --quiet"
+    "pwa:lighthouse": "bunx lighthouse http://localhost:3000 --only-categories=pwa --chrome-flags='--headless' --quiet",
+    "perf:gate": "tsx scripts/performance-gate.mts"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.3",
@@ -41,12 +46,13 @@
     "@prisma/client": "^7.10.1",
     "@react-aria/ssr": "^3.10.1",
     "@react-aria/utils": "^3.34.1",
-    "@serwist/next": "^9.5.13",
+    "@sentry/nextjs": "^11.23.0",
+    "@serwist/next": "^9.6.0",
     "@simplewebauthn/browser": "^9.0.1",
     "@simplewebauthn/server": "^9.0.3",
     "@simplewebauthn/types": "^9.0.1",
     "@tanstack/react-query": "^5.105.0",
-    "@vercel/blob": "^2.8.2",
+    "@vercel/blob": "^2.9.0",
     "bcryptjs": "^3.0.3",
     "clsx": "2.1.1",
     "cmdk": "^1.1.1",
@@ -65,7 +71,7 @@
     "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",
     "resend": "^6.35.0",
-    "serwist": "^9.5.13",
+    "serwist": "^9.6.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -100,12 +106,20 @@
     "tsx": "^4.23.15",
     "typescript": "5.9.3",
     "vite": "^7.3.7",
-    "vitest": "^3.2.7"
+    "vitest": "4.1.12"
   },
   "allowScripts": {
     "prisma@7.10.1": true,
     "@prisma/client@7.10.1": true,
     "@prisma/engines@7.10.1": true,
     "esbuild@0.28.2": true
+  },
+  "overrides": {
+    "@hono/node-server": "2.1.11",
+    "@vercel/cli-config": "0.4.0",
+    "@vercel/oidc": "5.0.1",
+    "cross-spawn": "7.1.2",
+    "effect": "3.22.6",
+    "hono": "4.13.23"
   }
 }

@@ -23,6 +23,8 @@ import {
   listDashboards,
 } from "@/lib/services/dashboards";
 import { insightCounts } from "@/lib/services/surface";
+import { teamAnalytics } from "@/lib/services/analytics";
+import { AnalyticsReports } from "@/components/analytics-reports";
 
 const compactInput = "!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none";
 
@@ -252,10 +254,11 @@ export default async function DashboardsPage({
   }
 
   const teamId = teamCtx.team.id;
-  const [dashboards, cycles, stats] = await Promise.all([
+  const [dashboards, cycles, stats, analytics] = await Promise.all([
     listDashboards(teamId, teamCtx.user.id),
     cyclesService.listCycles(teamId),
     insightCounts(teamId, {}),
+    teamAnalytics(teamId),
   ]);
   const canEdit = teamCtx.membership.role !== "GUEST";
 
@@ -331,6 +334,8 @@ export default async function DashboardsPage({
       />
 
       <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 md:px-6">
+        <AnalyticsReports payload={analytics} />
+
         {canEdit ? (
           <section className="rounded-xl border border-separator bg-overlay p-4 shadow-sm">
             <div className="mb-3">

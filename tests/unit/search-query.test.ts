@@ -17,6 +17,7 @@ const enqueueJob = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db", () => ({ prisma: db }));
 vi.mock("@/lib/services/jobs", () => ({ enqueueJob }));
 vi.mock("@/lib/services/guest-scope", () => ({
+  guestIssueScope: vi.fn(async () => null),
   readableIssueScope: vi.fn(async () => null),
 }));
 
@@ -114,6 +115,22 @@ describe("searchTeam routing", () => {
     expect(sql.values).toContain("t1");
     expect(sql.values).toContain("login");
     expect(sql.values).toContain(false); // isAdmin
+  });
+
+  it("applies a scoped guest's project boundary inside the indexed query", async () => {
+    await searchTeam("t1", "acme", "login", {
+      userId: "guest-1",
+      role: "GUEST",
+      guestProjectIds: ["p1", "p2"],
+    });
+
+    const sql = db.$queryRaw.mock.calls[0][0] as {
+      strings: string[];
+      values: unknown[];
+    };
+
+    expect(sql.strings.join("?")).toContain('d."projectId" = ANY');
+    expect(sql.values).toContainEqual(["p1", "p2"]);
   });
 
   it("maps rows to hits, presents comments as their issue, and pages by cursor", async () => {

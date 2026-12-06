@@ -1,3 +1,4 @@
+import type { IssueAccess } from "@/lib/services/guest-scope";
 import type { DomainEvent } from "@/lib/generated/prisma/client";
 
 import {
@@ -66,14 +67,14 @@ function parseRevision(
 export async function listIssues(
   teamId: string,
   query: unknown,
-  opts: { userId?: string | null } = {},
+  opts: { userId?: string | null; access?: IssueAccess } = {},
 ) {
   const q = listIssuesQuerySchema.parse(query);
   const where: Prisma.IssueWhereInput = {
     teamId,
     archivedAt: q.archived ? { not: null } : null,
   };
-  const readScope = await readableIssueScope(teamId, opts.userId);
+  const readScope = await readableIssueScope(teamId, opts.userId, opts.access);
 
   if (readScope) where.AND = [readScope];
 

@@ -1,6 +1,11 @@
 # Ship plan
 
-This is the spec for taking Verk from built to ready for real use. Statuses below track the monthly release plan (`VISION.md` roadmap): **Months 1–5 are shipped** — Month 1 (platform kernel + responsive shell), Month 2 (correctness and gap closure), Month 3 (mandatory workspace tenancy), Month 4 (search and knowledge foundation), and Month 5 (offline, realtime, mobile and accessibility completion: state-based outbox ops for reactions/relations/subscriptions/sub-issues/document saves with per-target superseding and original-base preservation, idempotent reaction state, a documents REST surface with server-side three-way merge and 409 parking, Web-Locks leader SSE with BroadcastChannel relay and reconnect reconciliation, reduced-motion support, and Lighthouse accessibility 100 with zero horizontal overflow on the primary flows at 360/768/1440). [SHIP_REPORT.md](SHIP_REPORT.md) records earlier live checks. Those checks do not satisfy the ship gates in this document.
+This is the acceptance specification for taking Verk from implemented to release-certified.
+**Months 1–12 are code-complete**; [the roadmap completion record](docs/roadmap-completion.md)
+maps each month to its implementation. The per-feature statuses below are the original
+manual acceptance checklist and do not represent missing code. They remain intentionally
+unchanged until their release checks are executed. [SHIP_REPORT.md](SHIP_REPORT.md) records
+earlier live checks, which do not satisfy every ship gate in this document.
 
 ## Product summary
 
@@ -17,100 +22,100 @@ A forgotten password has no in-app reset. Account privacy is export and erasure,
 
 ## Feature inventory
 
-| ID | Feature | Priority | Status | Depends on |
-| --- | --- | --- | --- | --- |
-| AUTH-01 | Password login | P0 | Not started | — |
-| AUTH-02 | Logout | P0 | Not started | AUTH-01 |
-| AUTH-03 | Logged-out redirect | P0 | Not started | AUTH-01 |
-| AUTH-04 | Register | P1 | Not started | AUTH-01 |
-| AUTH-05 | Team invite | P1 | Not started | AUTH-01, AUTH-11 |
-| AUTH-06 | Workspace invite | P1 | Not started | AUTH-01 |
-| AUTH-07 | GitHub OAuth | P1 | Not started | AUTH-01 |
-| AUTH-08 | SAML | P2 | Not started | AUTH-01 |
-| AUTH-09 | Passkeys | P1 | Not started | AUTH-01 |
-| AUTH-10 | Two-factor | P1 | Not started | AUTH-01 |
-| AUTH-11 | Team membership gate | P0 | Not started | AUTH-01 |
-| AUTH-12 | Guest project scope | P0 | Not started | AUTH-11 |
-| ISSUE-01 | Create and update an issue | P0 | Not started | AUTH-11 |
-| ISSUE-02 | Visibility and extra readers | P0 | Not started | ISSUE-01 |
-| ISSUE-03 | Issue list, filter, and query | P1 | Not started | ISSUE-01 |
-| ISSUE-04 | Board | P1 | Not started | ISSUE-01 |
-| ISSUE-05 | Comments | P1 | Not started | ISSUE-01 |
-| ISSUE-06 | Sub-issues and relations | P1 | Not started | ISSUE-01 |
-| ISSUE-07 | Archive and bulk edit | P1 | Not started | ISSUE-01 |
-| ISSUE-08 | Labels, reactions, attachments | P1 | Not started | ISSUE-01, INT-08 |
-| ISSUE-09 | Drafts | P1 | Not started | AUTH-11 |
-| ISSUE-10 | Search | P1 | Not started | ISSUE-01 |
-| ISSUE-11 | Saved views | P1 | Not started | ISSUE-03 |
-| PLAN-01 | Projects and milestones | P1 | Not started | AUTH-11 |
-| PLAN-02 | Initiatives | P1 | Not started | PLAN-01 |
-| PLAN-03 | Cycles and capacity | P1 | Not started | ISSUE-01 |
-| PLAN-04 | Calendar and timeline | P1 | Not started | ISSUE-01 |
-| PLAN-05 | Roadmap | P1 | Not started | PLAN-02 |
-| PLAN-06 | Releases | P1 | Shipped (M2: delete UI + REST parity) | ISSUE-01 |
-| PLAN-07 | Documents | P1 | Not started | AUTH-11 |
-| PLAN-08 | Customers and demand | P1 | Not started | AUTH-11 |
-| PLAN-09 | Dashboards | P1 | Not started | ISSUE-01 |
-| PLAN-10 | Insights | P1 | Not started | ISSUE-01 |
-| TRIAGE-01 | Triage inbox | P1 | Not started | ISSUE-01 |
-| TRIAGE-02 | Automations | P1 | Not started | ISSUE-01 |
-| TRIAGE-03 | Public Ask form | P1 | Not started | ISSUE-01 |
-| INBOX-01 | Notifications | P1 | Not started | ISSUE-01 |
-| OFFLINE-01 | PWA and offline outbox | P1 | Not started | ISSUE-01 |
-| DATA-01 | Migrations | P0 | Not started | — |
-| DATA-02 | JSON and CSV export | P1 | Not started | AUTH-11, ISSUE-01 |
-| DATA-03 | Account export and erasure | P1 | Not started | AUTH-01 |
-| DATA-04 | CSV import | P1 | Not started | AUTH-11 |
-| API-01 | Health | P0 | Not started | DATA-01 |
-| API-02 | Issue REST | P1 | Not started | ISSUE-01, AUTH-11 |
-| API-03 | GraphQL | P1 | Not started | ISSUE-01 |
-| API-04 | MCP | P1 | Not started | API-05 |
-| API-05 | API keys | P1 | Not started | AUTH-11 |
-| JOB-01 | Cycle cron | P1 | Not started | PLAN-03 |
-| JOB-02 | Demo reset cron | P2 | Not started | DATA-01 |
-| JOB-03 | Webhook retry | P1 | Not started | SET-08 |
-| AI-01 | Summary and triage without a model key | P2 | Not started | ISSUE-01 |
-| INT-01 | GitHub webhook | P2 | Not started | ISSUE-01 |
-| INT-02 | GitLab webhook | P2 | Not started | ISSUE-01 |
-| INT-03 | Slack | P2 | Not started | AUTH-11 |
-| INT-04 | SCIM | P2 | Not started | AUTH-11 |
-| INT-05 | Sentry intake | P2 | Not started | ISSUE-01 |
-| INT-06 | Email intake | P2 | Not started | ISSUE-01 |
-| INT-07 | OAuth apps | P1 | Not started | AUTH-11 |
-| INT-08 | File attachments | P1 | Not started | ISSUE-01 |
-| SET-01 | Team settings | P1 | Not started | AUTH-11 |
-| SET-02 | Members and roles | P1 | Not started | AUTH-11 |
-| SET-03 | Workflow | P1 | Not started | AUTH-11 |
-| SET-04 | Labels | P1 | Not started | AUTH-11 |
-| SET-05 | Notification preferences | P1 | Not started | INBOX-01 |
-| SET-06 | Appearance and locale | P1 | Not started | AUTH-01 |
-| SET-07 | Audit log | P1 | Not started | AUTH-11 |
-| SET-08 | Webhook settings | P1 | Not started | AUTH-11 |
-| SET-09 | Agents | P1 | Not started | API-05 |
-| SET-10 | Templates | P1 | Not started | ISSUE-01 |
-| SEC-01 | Security headers | P0 | Not started | — |
-| SEC-02 | Rate limit | P1 | Not started | AUTH-01 |
-| I18N-01 | Locales | P1 | Not started | SET-06 |
-| OBS-01 | Error and missing pages | P0 | Not started | — |
-| ANALYTICS-01 | Clarity production gate | P1 | Not started | SEC-01 |
-| SEO-01 | Marketing, robots, sitemap | P2 | Not started | — |
-| LEGAL-01 | Public privacy policy and terms | P1 | Not started | — |
-| DEVOPS-01 | CI workflow | P1 | Not started | DATA-01 |
-| DEVOPS-02 | Production build | P1 | Not started | DEVOPS-01 |
-| ABSENT-01 | Payments, Redis, and Docker | P2 | Not started | — |
+| ID           | Feature                                | Priority | Status                                | Depends on        |
+| ------------ | -------------------------------------- | -------- | ------------------------------------- | ----------------- |
+| AUTH-01      | Password login                         | P0       | Not started                           | —                 |
+| AUTH-02      | Logout                                 | P0       | Not started                           | AUTH-01           |
+| AUTH-03      | Logged-out redirect                    | P0       | Not started                           | AUTH-01           |
+| AUTH-04      | Register                               | P1       | Not started                           | AUTH-01           |
+| AUTH-05      | Team invite                            | P1       | Not started                           | AUTH-01, AUTH-11  |
+| AUTH-06      | Workspace invite                       | P1       | Not started                           | AUTH-01           |
+| AUTH-07      | GitHub OAuth                           | P1       | Not started                           | AUTH-01           |
+| AUTH-08      | SAML                                   | P2       | Not started                           | AUTH-01           |
+| AUTH-09      | Passkeys                               | P1       | Not started                           | AUTH-01           |
+| AUTH-10      | Two-factor                             | P1       | Not started                           | AUTH-01           |
+| AUTH-11      | Team membership gate                   | P0       | Not started                           | AUTH-01           |
+| AUTH-12      | Guest project scope                    | P0       | Not started                           | AUTH-11           |
+| ISSUE-01     | Create and update an issue             | P0       | Not started                           | AUTH-11           |
+| ISSUE-02     | Visibility and extra readers           | P0       | Not started                           | ISSUE-01          |
+| ISSUE-03     | Issue list, filter, and query          | P1       | Not started                           | ISSUE-01          |
+| ISSUE-04     | Board                                  | P1       | Not started                           | ISSUE-01          |
+| ISSUE-05     | Comments                               | P1       | Not started                           | ISSUE-01          |
+| ISSUE-06     | Sub-issues and relations               | P1       | Not started                           | ISSUE-01          |
+| ISSUE-07     | Archive and bulk edit                  | P1       | Not started                           | ISSUE-01          |
+| ISSUE-08     | Labels, reactions, attachments         | P1       | Not started                           | ISSUE-01, INT-08  |
+| ISSUE-09     | Drafts                                 | P1       | Not started                           | AUTH-11           |
+| ISSUE-10     | Search                                 | P1       | Not started                           | ISSUE-01          |
+| ISSUE-11     | Saved views                            | P1       | Not started                           | ISSUE-03          |
+| PLAN-01      | Projects and milestones                | P1       | Not started                           | AUTH-11           |
+| PLAN-02      | Initiatives                            | P1       | Not started                           | PLAN-01           |
+| PLAN-03      | Cycles and capacity                    | P1       | Not started                           | ISSUE-01          |
+| PLAN-04      | Calendar and timeline                  | P1       | Not started                           | ISSUE-01          |
+| PLAN-05      | Roadmap                                | P1       | Not started                           | PLAN-02           |
+| PLAN-06      | Releases                               | P1       | Shipped (M2: delete UI + REST parity) | ISSUE-01          |
+| PLAN-07      | Documents                              | P1       | Not started                           | AUTH-11           |
+| PLAN-08      | Customers and demand                   | P1       | Not started                           | AUTH-11           |
+| PLAN-09      | Dashboards                             | P1       | Not started                           | ISSUE-01          |
+| PLAN-10      | Insights                               | P1       | Not started                           | ISSUE-01          |
+| TRIAGE-01    | Triage inbox                           | P1       | Not started                           | ISSUE-01          |
+| TRIAGE-02    | Automations                            | P1       | Not started                           | ISSUE-01          |
+| TRIAGE-03    | Public Ask form                        | P1       | Not started                           | ISSUE-01          |
+| INBOX-01     | Notifications                          | P1       | Not started                           | ISSUE-01          |
+| OFFLINE-01   | PWA and offline outbox                 | P1       | Not started                           | ISSUE-01          |
+| DATA-01      | Migrations                             | P0       | Not started                           | —                 |
+| DATA-02      | JSON and CSV export                    | P1       | Not started                           | AUTH-11, ISSUE-01 |
+| DATA-03      | Account export and erasure             | P1       | Not started                           | AUTH-01           |
+| DATA-04      | CSV import                             | P1       | Not started                           | AUTH-11           |
+| API-01       | Health                                 | P0       | Not started                           | DATA-01           |
+| API-02       | Issue REST                             | P1       | Not started                           | ISSUE-01, AUTH-11 |
+| API-03       | GraphQL                                | P1       | Not started                           | ISSUE-01          |
+| API-04       | MCP                                    | P1       | Not started                           | API-05            |
+| API-05       | API keys                               | P1       | Not started                           | AUTH-11           |
+| JOB-01       | Cycle cron                             | P1       | Not started                           | PLAN-03           |
+| JOB-02       | Demo reset cron                        | P2       | Not started                           | DATA-01           |
+| JOB-03       | Webhook retry                          | P1       | Not started                           | SET-08            |
+| AI-01        | Summary and triage without a model key | P2       | Not started                           | ISSUE-01          |
+| INT-01       | GitHub webhook                         | P2       | Not started                           | ISSUE-01          |
+| INT-02       | GitLab webhook                         | P2       | Not started                           | ISSUE-01          |
+| INT-03       | Slack                                  | P2       | Not started                           | AUTH-11           |
+| INT-04       | SCIM                                   | P2       | Not started                           | AUTH-11           |
+| INT-05       | Sentry intake                          | P2       | Not started                           | ISSUE-01          |
+| INT-06       | Email intake                           | P2       | Not started                           | ISSUE-01          |
+| INT-07       | OAuth apps                             | P1       | Not started                           | AUTH-11           |
+| INT-08       | File attachments                       | P1       | Not started                           | ISSUE-01          |
+| SET-01       | Team settings                          | P1       | Not started                           | AUTH-11           |
+| SET-02       | Members and roles                      | P1       | Not started                           | AUTH-11           |
+| SET-03       | Workflow                               | P1       | Not started                           | AUTH-11           |
+| SET-04       | Labels                                 | P1       | Not started                           | AUTH-11           |
+| SET-05       | Notification preferences               | P1       | Not started                           | INBOX-01          |
+| SET-06       | Appearance and locale                  | P1       | Not started                           | AUTH-01           |
+| SET-07       | Audit log                              | P1       | Not started                           | AUTH-11           |
+| SET-08       | Webhook settings                       | P1       | Not started                           | AUTH-11           |
+| SET-09       | Agents                                 | P1       | Not started                           | API-05            |
+| SET-10       | Templates                              | P1       | Not started                           | ISSUE-01          |
+| SEC-01       | Security headers                       | P0       | Not started                           | —                 |
+| SEC-02       | Rate limit                             | P1       | Not started                           | AUTH-01           |
+| I18N-01      | Locales                                | P1       | Not started                           | SET-06            |
+| OBS-01       | Error and missing pages                | P0       | Not started                           | —                 |
+| ANALYTICS-01 | Clarity production gate                | P1       | Not started                           | SEC-01            |
+| SEO-01       | Marketing, robots, sitemap             | P2       | Not started                           | —                 |
+| LEGAL-01     | Public privacy policy and terms        | P1       | Not started                           | —                 |
+| DEVOPS-01    | CI workflow                            | P1       | Not started                           | DATA-01           |
+| DEVOPS-02    | Production build                       | P1       | Not started                           | DEVOPS-01         |
+| ABSENT-01    | Payments, Redis, and Docker            | P2       | Not started                           | —                 |
 
 79 features. P0: 11. P1: 57. P2: 11. LEGAL-01 is P1 because the ship gate requires the pages. The earlier report listed it as P2. P2 is AUTH-08, JOB-02, AI-01, INT-01 through INT-06, SEO-01, and ABSENT-01.
 
 ## Gaps
 
-| ID | Gap | Mark | Reason |
-| --- | --- | --- | --- |
-| GAP-01 | Password reset | BUILD | Register exists in `app/(auth)/register/page.tsx`. No forgot-password route exists. A person who forgets a password has no in-app path. |
-| GAP-02 | Public privacy and terms | BUILD | Account export and erasure exist in `lib/services/privacy.ts`. There is no public `/privacy` or `/terms` page. The ship gate requires both. |
-| GAP-03 | Content-Security-Policy | BUILD | `next.config.mjs` sets frame, nosniff, referrer, HSTS, and permissions headers. It does not set CSP. Production Clarity must stay allowed. |
-| GAP-04 | Docker image | DEFER | Deploy is Vercel via `vercel.json`. The repo has no Dockerfile. A container is not how this product ships. |
-| GAP-05 | Payments | DEFER | Customer revenue is a stored number. README states there is no billing integration. |
-| GAP-06 | Redis | DEFER | Rate limits use the `RateLimitBucket` table. No Redis client exists. |
+| ID     | Gap                         | Mark  | Reason                                                                                                                                         |
+| ------ | --------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| GAP-01 | Password reset              | BUILD | Register exists in `app/(auth)/register/page.tsx`. No forgot-password route exists. A person who forgets a password has no in-app path.        |
+| GAP-02 | Public privacy and terms    | BUILD | Account export and erasure exist in `lib/services/privacy.ts`. There is no public `/privacy` or `/terms` page. The ship gate requires both.    |
+| GAP-03 | Content-Security-Policy     | BUILD | `next.config.mjs` sets frame, nosniff, referrer, HSTS, and permissions headers. It does not set CSP. Production Clarity must stay allowed.     |
+| GAP-04 | Docker image                | DEFER | Deploy is Vercel via `vercel.json`. The repo has no Dockerfile. A container is not how this product ships.                                     |
+| GAP-05 | Payments                    | DEFER | Customer revenue is a stored number. README states there is no billing integration.                                                            |
+| GAP-06 | Redis                       | DEFER | Rate limits use the `RateLimitBucket` table. No Redis client exists.                                                                           |
 | GAP-07 | Guest access to member REST | DEFER | `authenticateRequest` defaults to role MEMBER, so a guest receives 403. The issues page applies `guestIssueScope`. The UI is the guest client. |
 
 ## Standard test matrix
@@ -640,169 +645,169 @@ Acceptance: the plan and the README say these are out of product. No code is add
 
 Handlers under `app/api`. Auth is session, bearer API key, cron secret, webhook signature, SCIM token, or public.
 
-| Method | Path | Auth | Success | Error |
-| --- | --- | --- | --- | --- |
-| POST | `/api/auth/password` | Public | 303 session | 303 credentials or throttle |
-| GET, POST | `/api/auth/[...nextauth]` | Public | Auth.js | Provider error |
-| GET | `/api/auth/saml/login` | Public | Redirect | Missing config |
-| POST | `/api/auth/saml/acs` | Public | 303 | Bad assertion |
-| GET | `/api/auth/saml/metadata` | Public | XML | — |
-| GET | `/api/auth/saml/complete` | Ticket | 303 | Bad ticket |
-| GET | `/api/health` | Public | 200 | 503 |
-| GET | `/.well-known/verk-agent.json` | Public | Manifest | — |
-| POST | `/api/oauth/token` | Client | Token | Invalid grant |
-| GET, POST, DELETE | `/api/mcp` | Bearer key | Tool result | 401, 429 |
-| POST | `/api/agent` | Bearer key | Result | 401 |
-| GET | `/api/account/export` | Session | Export | 401 |
-| POST | `/api/demo/reset` | Demo secret | Reset | 404 when off |
-| GET | `/api/cron/cycles` | Cron secret | Rolled | 404 |
-| GET | `/api/cron/demo-reset` | Cron secret | Reset | 404 |
-| POST | `/api/github/webhook` | Signature | 200 | 401 |
-| POST | `/api/gitlab/webhook` | Token | 200 | 401 |
-| POST | `/api/slack/events` | Signature | 200 | 401 |
-| POST | `/api/slack/command` | Signature | 200 | 401 |
-| POST | `/api/slack/interactivity` | Signature | 200 | 401 |
-| GET, POST | `/api/scim/Users` | SCIM token | List or user | 401 |
-| GET, PATCH, PUT, DELETE | `/api/scim/Users/{id}` | SCIM token | User | 404 |
-| GET, POST, PATCH, PUT | `/api/scim/Groups` | SCIM token | Group | 401 |
-| GET, PATCH, PUT, DELETE | `/api/scim/Groups/{id}` | SCIM token | Group | 404 |
-| GET | `/api/scim/ResourceTypes` | SCIM token | Document | 401 |
-| GET | `/api/scim/ServiceProviderConfig` | SCIM token | Document | 401 |
-| GET, POST | `/api/teams/{teamId}/issues` | Member | List, 201 | 400, 401, 403 |
-| GET, PATCH, DELETE | `/api/teams/{teamId}/issues/{issueId}` | Member | Issue, 204 | 404 |
-| GET, POST, DELETE | `.../comments` | Member | Comment | 400 |
-| GET, POST | `.../relations` | Member | Relation | 400 |
-| DELETE | `.../relations/{relationId}` | Member | 204 | 404 |
-| GET, POST, PUT | `.../sub-issues` | Member | Children | 400 |
-| POST, DELETE | `.../archive` | Member | Issue | 404 |
-| POST | `/api/teams/{teamId}/issues/bulk` | Member | Result | 400 |
-| GET, POST, DELETE | `.../attachments` | Member | File | 400 |
-| GET, POST, DELETE | `.../links` | Member | Link | 400 |
-| POST | `.../reactions` | Member | Reaction | 400 |
-| PUT | `.../labels` | Member | Labels | 400 |
-| GET | `.../activity` | Member | Activity | 404 |
-| GET, POST, DELETE | `.../subscription` | Member | State | 404 |
-| GET, POST | `.../presence` | Member | Presence | 401 |
-| GET | `.../summary` | Member | Summary | 404 |
-| GET | `/api/teams/{teamId}/issues/similar` | Member | List | 401 |
-| GET | `/api/teams/{teamId}/issues/sync` | Member | Changes | 401 |
-| GET | `/api/teams/{teamId}/export` | Member | File | 401 |
-| POST | `/api/teams/{teamId}/graphql` | Member | Data | 400, 401 |
-| GET, POST | `/api/teams/{teamId}/projects` | Member | Project | 400 |
-| GET, POST | `.../projects/{projectId}/updates` | Member | Update | 400 |
-| GET, POST, PATCH, DELETE | `/api/teams/{teamId}/initiatives` | Member | Initiative | 400 |
-| GET, POST | `/api/teams/{teamId}/cycles` | Member | Cycle | 400 |
-| GET, POST, PUT | `/api/teams/{teamId}/releases` | Member | Release | 400 |
-| GET, POST | `/api/teams/{teamId}/views` | Member | View | 400 |
-| PATCH, DELETE | `.../views/{viewId}` | Member | View | 404 |
-| GET, POST, PATCH, DELETE | `/api/teams/{teamId}/labels` | Member | Label | 400 |
-| GET, POST, PUT | `/api/teams/{teamId}/statuses` | Admin | Status | 403 |
-| PATCH, DELETE | `.../statuses/{statusId}` | Admin | Status | 404 |
-| GET, POST | `/api/teams/{teamId}/automations` | Admin | Rule | 400 |
-| PATCH, DELETE | `.../automations/{id}` | Admin | Rule | 404 |
-| GET, POST | `/api/teams/{teamId}/webhooks` | Admin | Hook | 400 |
-| PATCH, DELETE | `.../webhooks/{id}` | Admin | Hook | 404 |
-| GET, POST, DELETE | `/api/teams/{teamId}/hooks` | Bearer | Delivery | 401 |
-| GET | `/api/teams/{teamId}/members` | Member | List | 401 |
-| GET, PATCH | `/api/teams/{teamId}/notifications` and `/{id}` | Member | List | 404 |
-| GET | `/api/teams/{teamId}/search` | Member | Results | 401 |
-| GET | `/api/teams/{teamId}/insights` | Member | Report | 401 |
-| GET, POST | `/api/teams/{teamId}/drafts` | Member | Draft | 400 |
-| GET | `/api/teams/{teamId}/events` | Member | Stream | 401 |
-| GET | `/api/teams/{teamId}/audit` | Admin | Log | 403 |
-| GET | `.../audit/export` | Admin | CSV | 403 |
-| GET, POST | `/api/teams/{teamId}/agent/claims` | Bearer | Claim | 401 |
-| GET | `.../agent/next` | Bearer | Issue | 401 |
-| GET | `/api/teams/{teamId}/pulls` | Member | Pulls | 401 |
-| POST | `/api/teams/{teamId}/intake` | Public token | Issue | 429 |
-| POST | `/api/teams/{teamId}/email` | Signature | Issue | 401 |
-| POST | `/api/teams/{teamId}/sentry` | Signature | Issue | 401 |
+| Method                   | Path                                            | Auth         | Success      | Error                       |
+| ------------------------ | ----------------------------------------------- | ------------ | ------------ | --------------------------- |
+| POST                     | `/api/auth/password`                            | Public       | 303 session  | 303 credentials or throttle |
+| GET, POST                | `/api/auth/[...nextauth]`                       | Public       | Auth.js      | Provider error              |
+| GET                      | `/api/auth/saml/login`                          | Public       | Redirect     | Missing config              |
+| POST                     | `/api/auth/saml/acs`                            | Public       | 303          | Bad assertion               |
+| GET                      | `/api/auth/saml/metadata`                       | Public       | XML          | —                           |
+| GET                      | `/api/auth/saml/complete`                       | Ticket       | 303          | Bad ticket                  |
+| GET                      | `/api/health`                                   | Public       | 200          | 503                         |
+| GET                      | `/.well-known/verk-agent.json`                  | Public       | Manifest     | —                           |
+| POST                     | `/api/oauth/token`                              | Client       | Token        | Invalid grant               |
+| GET, POST, DELETE        | `/api/mcp`                                      | Bearer key   | Tool result  | 401, 429                    |
+| POST                     | `/api/agent`                                    | Bearer key   | Result       | 401                         |
+| GET                      | `/api/account/export`                           | Session      | Export       | 401                         |
+| POST                     | `/api/demo/reset`                               | Demo secret  | Reset        | 404 when off                |
+| GET                      | `/api/cron/cycles`                              | Cron secret  | Rolled       | 404                         |
+| GET                      | `/api/cron/demo-reset`                          | Cron secret  | Reset        | 404                         |
+| POST                     | `/api/github/webhook`                           | Signature    | 200          | 401                         |
+| POST                     | `/api/gitlab/webhook`                           | Token        | 200          | 401                         |
+| POST                     | `/api/slack/events`                             | Signature    | 200          | 401                         |
+| POST                     | `/api/slack/command`                            | Signature    | 200          | 401                         |
+| POST                     | `/api/slack/interactivity`                      | Signature    | 200          | 401                         |
+| GET, POST                | `/api/scim/Users`                               | SCIM token   | List or user | 401                         |
+| GET, PATCH, PUT, DELETE  | `/api/scim/Users/{id}`                          | SCIM token   | User         | 404                         |
+| GET, POST, PATCH, PUT    | `/api/scim/Groups`                              | SCIM token   | Group        | 401                         |
+| GET, PATCH, PUT, DELETE  | `/api/scim/Groups/{id}`                         | SCIM token   | Group        | 404                         |
+| GET                      | `/api/scim/ResourceTypes`                       | SCIM token   | Document     | 401                         |
+| GET                      | `/api/scim/ServiceProviderConfig`               | SCIM token   | Document     | 401                         |
+| GET, POST                | `/api/teams/{teamId}/issues`                    | Member       | List, 201    | 400, 401, 403               |
+| GET, PATCH, DELETE       | `/api/teams/{teamId}/issues/{issueId}`          | Member       | Issue, 204   | 404                         |
+| GET, POST, DELETE        | `.../comments`                                  | Member       | Comment      | 400                         |
+| GET, POST                | `.../relations`                                 | Member       | Relation     | 400                         |
+| DELETE                   | `.../relations/{relationId}`                    | Member       | 204          | 404                         |
+| GET, POST, PUT           | `.../sub-issues`                                | Member       | Children     | 400                         |
+| POST, DELETE             | `.../archive`                                   | Member       | Issue        | 404                         |
+| POST                     | `/api/teams/{teamId}/issues/bulk`               | Member       | Result       | 400                         |
+| GET, POST, DELETE        | `.../attachments`                               | Member       | File         | 400                         |
+| GET, POST, DELETE        | `.../links`                                     | Member       | Link         | 400                         |
+| POST                     | `.../reactions`                                 | Member       | Reaction     | 400                         |
+| PUT                      | `.../labels`                                    | Member       | Labels       | 400                         |
+| GET                      | `.../activity`                                  | Member       | Activity     | 404                         |
+| GET, POST, DELETE        | `.../subscription`                              | Member       | State        | 404                         |
+| GET, POST                | `.../presence`                                  | Member       | Presence     | 401                         |
+| GET                      | `.../summary`                                   | Member       | Summary      | 404                         |
+| GET                      | `/api/teams/{teamId}/issues/similar`            | Member       | List         | 401                         |
+| GET                      | `/api/teams/{teamId}/issues/sync`               | Member       | Changes      | 401                         |
+| GET                      | `/api/teams/{teamId}/export`                    | Member       | File         | 401                         |
+| POST                     | `/api/teams/{teamId}/graphql`                   | Member       | Data         | 400, 401                    |
+| GET, POST                | `/api/teams/{teamId}/projects`                  | Member       | Project      | 400                         |
+| GET, POST                | `.../projects/{projectId}/updates`              | Member       | Update       | 400                         |
+| GET, POST, PATCH, DELETE | `/api/teams/{teamId}/initiatives`               | Member       | Initiative   | 400                         |
+| GET, POST                | `/api/teams/{teamId}/cycles`                    | Member       | Cycle        | 400                         |
+| GET, POST, PUT           | `/api/teams/{teamId}/releases`                  | Member       | Release      | 400                         |
+| GET, POST                | `/api/teams/{teamId}/views`                     | Member       | View         | 400                         |
+| PATCH, DELETE            | `.../views/{viewId}`                            | Member       | View         | 404                         |
+| GET, POST, PATCH, DELETE | `/api/teams/{teamId}/labels`                    | Member       | Label        | 400                         |
+| GET, POST, PUT           | `/api/teams/{teamId}/statuses`                  | Admin        | Status       | 403                         |
+| PATCH, DELETE            | `.../statuses/{statusId}`                       | Admin        | Status       | 404                         |
+| GET, POST                | `/api/teams/{teamId}/automations`               | Admin        | Rule         | 400                         |
+| PATCH, DELETE            | `.../automations/{id}`                          | Admin        | Rule         | 404                         |
+| GET, POST                | `/api/teams/{teamId}/webhooks`                  | Admin        | Hook         | 400                         |
+| PATCH, DELETE            | `.../webhooks/{id}`                             | Admin        | Hook         | 404                         |
+| GET, POST, DELETE        | `/api/teams/{teamId}/hooks`                     | Bearer       | Delivery     | 401                         |
+| GET                      | `/api/teams/{teamId}/members`                   | Member       | List         | 401                         |
+| GET, PATCH               | `/api/teams/{teamId}/notifications` and `/{id}` | Member       | List         | 404                         |
+| GET                      | `/api/teams/{teamId}/search`                    | Member       | Results      | 401                         |
+| GET                      | `/api/teams/{teamId}/insights`                  | Member       | Report       | 401                         |
+| GET, POST                | `/api/teams/{teamId}/drafts`                    | Member       | Draft        | 400                         |
+| GET                      | `/api/teams/{teamId}/events`                    | Member       | Stream       | 401                         |
+| GET                      | `/api/teams/{teamId}/audit`                     | Admin        | Log          | 403                         |
+| GET                      | `.../audit/export`                              | Admin        | CSV          | 403                         |
+| GET, POST                | `/api/teams/{teamId}/agent/claims`              | Bearer       | Claim        | 401                         |
+| GET                      | `.../agent/next`                                | Bearer       | Issue        | 401                         |
+| GET                      | `/api/teams/{teamId}/pulls`                     | Member       | Pulls        | 401                         |
+| POST                     | `/api/teams/{teamId}/intake`                    | Public token | Issue        | 429                         |
+| POST                     | `/api/teams/{teamId}/email`                     | Signature    | Issue        | 401                         |
+| POST                     | `/api/teams/{teamId}/sentry`                    | Signature    | Issue        | 401                         |
 
 Exact admin versus member minimums must be confirmed against `authenticateRequest` on each route during that feature's test. Where this table says Admin, the test asserts a MEMBER receives 403.
 
 ## Execution order
 
-| Step | ID | Why here | Effort |
-| --- | --- | --- | --- |
-| 1 | AUTH-01 | Every later session depends on login | S |
-| 2 | AUTH-02 | Proves the session can end | S |
-| 3 | AUTH-03 | Proves team pages are closed | S |
-| 4 | AUTH-11 | Proves team isolation before any write | S |
-| 5 | ISSUE-01 | The core write path | M |
-| 6 | AUTH-12 | Guest scope needs a team and an issue | M |
-| 7 | ISSUE-02 | Restricted reads sit on create | M |
-| 8 | DATA-01 | Confirm migrations before more writes | S |
-| 9 | API-01 | Health before calling the deploy ready | S |
-| 10 | SEC-01 | Headers, including the CSP gap | M |
-| 11 | OBS-01 | 404 and 500 must be safe before more UI | S |
-| 12 | LEGAL-01 | Required for GO, and it does not exist yet | S |
-| 13 | AUTH-04 | Register after login is understood | M |
-| 14 | AUTH-10 | 2FA changes the login step | M |
-| 15 | AUTH-09 | Passkeys share the login page | M |
-| 16 | AUTH-07 | OAuth needs the provider secret or is Blocked | S |
-| 17 | AUTH-05 | Invites need roles | M |
-| 18 | AUTH-06 | Workspace invite after team invite | S |
-| 19 | SET-02 | Roles before other admin screens | M |
-| 20 | ISSUE-03 | List and filters | M |
-| 21 | ISSUE-04 | Board uses the same issues | M |
-| 22 | ISSUE-05 | Comments | M |
-| 23 | ISSUE-06 | Sub-issues and relations | M |
-| 24 | ISSUE-07 | Archive and bulk | M |
-| 25 | SET-04 | Labels before applying them | S |
-| 26 | INT-08 | Attachments | M |
-| 27 | ISSUE-08 | Labels, reactions, files | M |
-| 28 | ISSUE-09 | Drafts | S |
-| 29 | ISSUE-10 | Search | M |
-| 30 | ISSUE-11 | Saved views need filters | S |
-| 31 | SET-10 | Templates | S |
-| 32 | PLAN-01 | Projects | M |
-| 33 | PLAN-02 | Initiatives | M |
-| 34 | PLAN-03 | Cycles | M |
-| 35 | PLAN-04 | Calendar and timeline | S |
-| 36 | PLAN-05 | Roadmap | S |
-| 37 | PLAN-06 | Releases | M |
-| 38 | PLAN-07 | Documents | M |
-| 39 | PLAN-08 | Customers | M |
-| 40 | PLAN-09 | Dashboards | S |
-| 41 | PLAN-10 | Insights | M |
-| 42 | TRIAGE-01 | Triage inbox | M |
-| 43 | TRIAGE-02 | Automations | M |
-| 44 | TRIAGE-03 | Public Ask | M |
-| 45 | INBOX-01 | Notifications | M |
-| 46 | SET-05 | Notification preferences | S |
-| 47 | API-05 | Keys before MCP and agents | M |
-| 48 | API-02 | Rest of the issue API | M |
-| 49 | API-03 | GraphQL | M |
-| 50 | API-04 | MCP | L |
-| 51 | SET-09 | Agent claims | M |
-| 52 | INT-07 | OAuth apps | M |
-| 53 | DATA-02 | Export | S |
-| 54 | DATA-04 | CSV import | S |
-| 55 | DATA-03 | Account export, then a throwaway erase | M |
-| 56 | SET-01 | Team settings | S |
-| 57 | SET-03 | Workflow | M |
-| 58 | SET-07 | Audit | S |
-| 59 | SET-08 | Webhooks | M |
-| 60 | JOB-03 | Retry | M |
-| 61 | JOB-01 | Cycle cron | S |
-| 62 | SEC-02 | Rate limits | S |
-| 63 | SET-06 | Appearance | S |
-| 64 | I18N-01 | Locales | S |
-| 65 | OFFLINE-01 | PWA | M |
-| 66 | ANALYTICS-01 | Clarity gate | S |
-| 67 | DEVOPS-01 | CI | S |
-| 68 | DEVOPS-02 | Production build | M |
-| 69 | SEO-01 | Marketing pages | S |
-| 70 | AI-01 | Keyword fallback | S |
-| 71 | INT-01 | GitHub, or Blocked | S |
-| 72 | INT-02 | GitLab, or Blocked | S |
-| 73 | INT-03 | Slack, or Blocked | S |
-| 74 | INT-04 | SCIM, or Blocked | M |
-| 75 | INT-05 | Sentry, or Blocked | S |
-| 76 | INT-06 | Email, or Blocked | S |
-| 77 | AUTH-08 | SAML, or Blocked | M |
-| 78 | JOB-02 | Demo reset, only on a throwaway database | S |
-| 79 | ABSENT-01 | Confirm the three absences in the README | S |
+| Step | ID           | Why here                                      | Effort |
+| ---- | ------------ | --------------------------------------------- | ------ |
+| 1    | AUTH-01      | Every later session depends on login          | S      |
+| 2    | AUTH-02      | Proves the session can end                    | S      |
+| 3    | AUTH-03      | Proves team pages are closed                  | S      |
+| 4    | AUTH-11      | Proves team isolation before any write        | S      |
+| 5    | ISSUE-01     | The core write path                           | M      |
+| 6    | AUTH-12      | Guest scope needs a team and an issue         | M      |
+| 7    | ISSUE-02     | Restricted reads sit on create                | M      |
+| 8    | DATA-01      | Confirm migrations before more writes         | S      |
+| 9    | API-01       | Health before calling the deploy ready        | S      |
+| 10   | SEC-01       | Headers, including the CSP gap                | M      |
+| 11   | OBS-01       | 404 and 500 must be safe before more UI       | S      |
+| 12   | LEGAL-01     | Required for GO, and it does not exist yet    | S      |
+| 13   | AUTH-04      | Register after login is understood            | M      |
+| 14   | AUTH-10      | 2FA changes the login step                    | M      |
+| 15   | AUTH-09      | Passkeys share the login page                 | M      |
+| 16   | AUTH-07      | OAuth needs the provider secret or is Blocked | S      |
+| 17   | AUTH-05      | Invites need roles                            | M      |
+| 18   | AUTH-06      | Workspace invite after team invite            | S      |
+| 19   | SET-02       | Roles before other admin screens              | M      |
+| 20   | ISSUE-03     | List and filters                              | M      |
+| 21   | ISSUE-04     | Board uses the same issues                    | M      |
+| 22   | ISSUE-05     | Comments                                      | M      |
+| 23   | ISSUE-06     | Sub-issues and relations                      | M      |
+| 24   | ISSUE-07     | Archive and bulk                              | M      |
+| 25   | SET-04       | Labels before applying them                   | S      |
+| 26   | INT-08       | Attachments                                   | M      |
+| 27   | ISSUE-08     | Labels, reactions, files                      | M      |
+| 28   | ISSUE-09     | Drafts                                        | S      |
+| 29   | ISSUE-10     | Search                                        | M      |
+| 30   | ISSUE-11     | Saved views need filters                      | S      |
+| 31   | SET-10       | Templates                                     | S      |
+| 32   | PLAN-01      | Projects                                      | M      |
+| 33   | PLAN-02      | Initiatives                                   | M      |
+| 34   | PLAN-03      | Cycles                                        | M      |
+| 35   | PLAN-04      | Calendar and timeline                         | S      |
+| 36   | PLAN-05      | Roadmap                                       | S      |
+| 37   | PLAN-06      | Releases                                      | M      |
+| 38   | PLAN-07      | Documents                                     | M      |
+| 39   | PLAN-08      | Customers                                     | M      |
+| 40   | PLAN-09      | Dashboards                                    | S      |
+| 41   | PLAN-10      | Insights                                      | M      |
+| 42   | TRIAGE-01    | Triage inbox                                  | M      |
+| 43   | TRIAGE-02    | Automations                                   | M      |
+| 44   | TRIAGE-03    | Public Ask                                    | M      |
+| 45   | INBOX-01     | Notifications                                 | M      |
+| 46   | SET-05       | Notification preferences                      | S      |
+| 47   | API-05       | Keys before MCP and agents                    | M      |
+| 48   | API-02       | Rest of the issue API                         | M      |
+| 49   | API-03       | GraphQL                                       | M      |
+| 50   | API-04       | MCP                                           | L      |
+| 51   | SET-09       | Agent claims                                  | M      |
+| 52   | INT-07       | OAuth apps                                    | M      |
+| 53   | DATA-02      | Export                                        | S      |
+| 54   | DATA-04      | CSV import                                    | S      |
+| 55   | DATA-03      | Account export, then a throwaway erase        | M      |
+| 56   | SET-01       | Team settings                                 | S      |
+| 57   | SET-03       | Workflow                                      | M      |
+| 58   | SET-07       | Audit                                         | S      |
+| 59   | SET-08       | Webhooks                                      | M      |
+| 60   | JOB-03       | Retry                                         | M      |
+| 61   | JOB-01       | Cycle cron                                    | S      |
+| 62   | SEC-02       | Rate limits                                   | S      |
+| 63   | SET-06       | Appearance                                    | S      |
+| 64   | I18N-01      | Locales                                       | S      |
+| 65   | OFFLINE-01   | PWA                                           | M      |
+| 66   | ANALYTICS-01 | Clarity gate                                  | S      |
+| 67   | DEVOPS-01    | CI                                            | S      |
+| 68   | DEVOPS-02    | Production build                              | M      |
+| 69   | SEO-01       | Marketing pages                               | S      |
+| 70   | AI-01        | Keyword fallback                              | S      |
+| 71   | INT-01       | GitHub, or Blocked                            | S      |
+| 72   | INT-02       | GitLab, or Blocked                            | S      |
+| 73   | INT-03       | Slack, or Blocked                             | S      |
+| 74   | INT-04       | SCIM, or Blocked                              | M      |
+| 75   | INT-05       | Sentry, or Blocked                            | S      |
+| 76   | INT-06       | Email, or Blocked                             | S      |
+| 77   | AUTH-08      | SAML, or Blocked                              | M      |
+| 78   | JOB-02       | Demo reset, only on a throwaway database      | S      |
+| 79   | ABSENT-01    | Confirm the three absences in the README      | S      |
 
 GAP-01 password reset is built after AUTH-04 and before GO. It is not a separate inventory row yet. When it is built it becomes AUTH-13.
 

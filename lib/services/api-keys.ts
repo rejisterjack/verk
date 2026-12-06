@@ -5,6 +5,7 @@ import { AuthError, assertRole } from "@/lib/rbac";
 import { effectiveApiKeyRole, roleAtLeast } from "@/lib/roles";
 import { randomToken, sha256 } from "@/lib/utils";
 import { createApiKeySchema } from "@/lib/validators";
+import { shouldTouchApiKey } from "@/lib/api-key-usage";
 
 export async function listApiKeys(teamId: string, actorRole: Role) {
   assertRole(actorRole, "ADMIN");
@@ -112,27 +113,44 @@ export async function resolveApiKey(token: string) {
   const keyHash = await sha256(token);
   const apiKey = await prisma.apiKey.findFirst({
     where: { prefix, keyHash, revokedAt: null },
-    include: { team: true, createdBy: true },
+    include: {
+      team: true,
+      createdBy: {
+        include: {
+          memberships: {
+            select: { role: true, teamId: true },
+          },
+        },
+      },
+    },
   });
 
   // A key whose creator was deprovisioned stops working immediately.
   if (!apiKey || apiKey.createdBy.disabled) return null;
 
-  const membership = await prisma.membership.findUnique({
-    where: {
-      userId_teamId: { userId: apiKey.createdById, teamId: apiKey.teamId },
-    },
-    select: { role: true },
-  });
+  const includedMemberships = apiKey.createdBy.memberships as
+    Array<{ role: Role; teamId?: string }> | undefined;
+  const membership = includedMemberships
+    ? (includedMemberships.find(
+        (candidate) => candidate.teamId === apiKey.teamId,
+      ) ?? null)
+    : await prisma.membership.findUnique({
+        where: {
+          userId_teamId: { userId: apiKey.createdById, teamId: apiKey.teamId },
+        },
+        select: { role: true },
+      });
   const effectiveRole = effectiveApiKeyRole(apiKey.role, membership?.role);
 
   // The creator left the team, so the key has no standing.
   if (!effectiveRole) return null;
 
-  await prisma.apiKey.update({
-    where: { id: apiKey.id },
-    data: { lastUsedAt: new Date() },
-  });
+  if (shouldTouchApiKey(apiKey.lastUsedAt)) {
+    await prisma.apiKey.update({
+      where: { id: apiKey.id },
+      data: { lastUsedAt: new Date() },
+    });
+  }
 
   return { ...apiKey, effectiveRole };
 }

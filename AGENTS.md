@@ -67,7 +67,7 @@ Guards that must survive refactors: self-drop no-op (`over.id === active.id`), b
 ## Gates — run before declaring anything done
 
 ```sh
-npx tsc --noEmit && npx eslint <changed files> && npx vitest run   # 690 tests
+bunx tsc --noEmit && bunx eslint <changed files> && bunx vitest run
 ```
 
 Live-verify UI changes with Chrome DevTools MCP (computed styles + a Lighthouse snapshot for a11y-relevant work). Demo login: `demo@verk.dev` / `demo1234`. If you move demo data while testing, restore it.

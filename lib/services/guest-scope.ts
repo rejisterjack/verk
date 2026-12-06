@@ -6,6 +6,11 @@ import { AuthError } from "@/lib/errors";
 import { assertRole } from "@/lib/roles";
 import { type AuditEvent, recordAudit } from "@/lib/audit";
 
+export type IssueAccess = {
+  role: Role;
+  guestProjectIds: string[];
+};
+
 /**
  * A guest limited to some projects sees only issues in those projects. This returns the extra
  * `where` that enforces it, or `null` when the caller is not a limited guest (members, admins and
@@ -17,12 +22,15 @@ import { type AuditEvent, recordAudit } from "@/lib/audit";
 export async function guestIssueScope(
   teamId: string,
   userId: string | null | undefined,
+  access?: IssueAccess,
 ): Promise<Prisma.IssueWhereInput | null> {
   if (!userId) return null;
-  const membership = await prisma.membership.findUnique({
-    where: { userId_teamId: { userId, teamId } },
-    select: { role: true, guestProjectIds: true },
-  });
+  const membership =
+    access ??
+    (await prisma.membership.findUnique({
+      where: { userId_teamId: { userId, teamId } },
+      select: { role: true, guestProjectIds: true },
+    }));
 
   if (membership?.role !== "GUEST" || !membership.guestProjectIds.length) {
     return null;
@@ -43,10 +51,15 @@ export async function canSeeIssue(
     assigneeId?: string | null;
   },
 ): Promise<boolean> {
-  const scope = await guestIssueScope(teamId, userId);
+  const membership = userId
+    ? await prisma.membership.findUnique({
+        where: { userId_teamId: { userId, teamId } },
+        select: { role: true, guestProjectIds: true },
+      })
+    : null;
 
-  if (scope) {
-    const allowed = (scope.projectId as { in: string[] }).in;
+  if (membership?.role === "GUEST" && membership.guestProjectIds.length) {
+    const allowed = membership.guestProjectIds;
 
     if (issue.projectId === null || !allowed.includes(issue.projectId)) {
       return false;
@@ -54,10 +67,6 @@ export async function canSeeIssue(
   }
   if (issue.visibility !== "RESTRICTED") return true;
   if (!userId) return false;
-  const membership = await prisma.membership.findUnique({
-    where: { userId_teamId: { userId, teamId } },
-    select: { role: true },
-  });
 
   if (membership?.role === "ADMIN" || membership?.role === "OWNER") return true;
   if (issue.creatorId === userId || issue.assigneeId === userId) return true;
@@ -76,17 +85,21 @@ export async function canSeeIssue(
 export async function readableIssueScope(
   teamId: string,
   userId: string | null | undefined,
+  access?: IssueAccess,
 ): Promise<Prisma.IssueWhereInput | null> {
   const parts: Prisma.IssueWhereInput[] = [];
-  const guest = await guestIssueScope(teamId, userId);
+  const membership = userId
+    ? (access ??
+      (await prisma.membership.findUnique({
+        where: { userId_teamId: { userId, teamId } },
+        select: { role: true, guestProjectIds: true },
+      })))
+    : null;
 
-  if (guest) parts.push(guest);
+  if (membership?.role === "GUEST" && membership.guestProjectIds.length) {
+    parts.push({ projectId: { in: membership.guestProjectIds } });
+  }
   if (userId) {
-    const membership = await prisma.membership.findUnique({
-      where: { userId_teamId: { userId, teamId } },
-      select: { role: true },
-    });
-
     if (
       membership &&
       membership.role !== "ADMIN" &&

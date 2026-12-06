@@ -1,6 +1,6 @@
 # Verk
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Frejisterjack%2Fverk&env=DATABASE_URL,DIRECT_URL,AUTH_SECRET,AUTH_URL&envDescription=Required%3A%20DATABASE_URL%20(Neon%20pooled)%2C%20DIRECT_URL%20(Neon%20direct)%2C%20AUTH_SECRET%2C%20AUTH_URL&project-name=verk&repository-name=verk)
+[![Deploy with Vercel](https://vercel.com/button)](<https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Frejisterjack%2Fverk&env=DATABASE_URL,DIRECT_URL,AUTH_SECRET,AUTH_URL&envDescription=Required%3A%20DATABASE_URL%20(Neon%20pooled)%2C%20DIRECT_URL%20(Neon%20direct)%2C%20AUTH_SECRET%2C%20AUTH_URL&project-name=verk&repository-name=verk>)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0d9488.svg)](LICENSE)
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000.svg)](https://nextjs.org)
 [![HeroUI](https://img.shields.io/badge/HeroUI-v3-0d9488.svg)](https://heroui.com)
@@ -14,28 +14,28 @@ Minimal project management for solo developers and small teams — issues, cycle
 
 ## Screenshots
 
-| Issues — keyboard-driven list | Board — drag and drop |
-|---|---|
+| Issues — keyboard-driven list                    | Board — drag and drop                     |
+| ------------------------------------------------ | ----------------------------------------- |
 | ![Issues list](docs/screenshots/issues-list.png) | ![Board view](docs/screenshots/board.png) |
 
-| Issue detail | Bulk actions (select rows, shift-click a range) |
-|---|---|
+| Issue detail                                       | Bulk actions (select rows, shift-click a range)    |
+| -------------------------------------------------- | -------------------------------------------------- |
 | ![Issue detail](docs/screenshots/issue-detail.png) | ![Bulk actions](docs/screenshots/bulk-actions.png) |
 
-| ⌘K command menu | Advanced filter builder |
-|---|---|
+| ⌘K command menu                                          | Advanced filter builder                                |
+| -------------------------------------------------------- | ------------------------------------------------------ |
 | ![Command palette](docs/screenshots/command-palette.png) | ![Filter builder](docs/screenshots/filter-builder.png) |
 
-| Insights | Sprint cycles |
-|---|---|
+| Insights                                   | Sprint cycles                          |
+| ------------------------------------------ | -------------------------------------- |
 | ![Insights](docs/screenshots/insights.png) | ![Cycles](docs/screenshots/cycles.png) |
 
-| Dark mode | Appearance settings |
-|---|---|
+| Dark mode                                              | Appearance settings                                              |
+| ------------------------------------------------------ | ---------------------------------------------------------------- |
 | ![Board in dark mode](docs/screenshots/board-dark.png) | ![Appearance settings](docs/screenshots/settings-appearance.png) |
 
-| Landing page | Mobile |
-|---|---|
+| Landing page                                  | Mobile                                                                     |
+| --------------------------------------------- | -------------------------------------------------------------------------- |
 | ![Landing page](docs/screenshots/landing.png) | <img src="docs/screenshots/mobile-menu.png" alt="Mobile menu" width="300"> |
 
 ## Features
@@ -74,17 +74,17 @@ Minimal project management for solo developers and small teams — issues, cycle
 - Concurrent document edits: if someone saves a document while you edit it, the two changes are merged by line when they touch different places, and refused with a clear message when they touch the same lines, never silently overwritten. Issues use revision checks with a keep-mine/keep-theirs dialog
 - Installed-app shortcuts (New issue, My issues, Inbox) and "Share to Verk": share a link or text from another app to start a pre-filled issue. Verk is PWA-only — install it from the browser instead of maintaining separate desktop or mobile shells
 - Issue list display options: group by
- status, priority, assignee, project or cycle, and sort by priority, newest, oldest or title. The choice lives in the URL (`?listGroup=assignee&listSort=priority`) and is saved with a view. Keyboard focus and range-select follow what is on screen
+  status, priority, assignee, project or cycle, and sort by priority, newest, oldest or title. The choice lives in the URL (`?listGroup=assignee&listSort=priority`) and is saved with a view. Keyboard focus and range-select follow what is on screen
 - Roadmap rescheduling: move a project a week earlier or later, or edit its dates, right on the Roadmap page. Saved insight reports: name a builder query, keep it private or share it with the team
 - GraphQL API (`POST /api/teams/{id}/graphql`) with the same API-key auth and role checks as REST. Queries: `issue`, `issues`, `projects`, `cycles`, `labels`, `members`, `workflowStatuses`, plus `initiatives`, `releases`, `views`, `documents`, `customers` and `projectDependencies` (these need a `MEMBER` key). Mutations: `createIssue`, `updateIssue`, `addComment`, `createInitiative`, `updateInitiative`, `createRelease`, `setIssueRelease`, `setCustomerValue`, `addProjectDependency`, `removeProjectDependency`. Automations and the audit log are REST and MCP only;
- query depth and size are limited
+  query depth and size are limited
 - OAuth apps (Settings → OAuth apps): authorization-code flow with PKCE (`/oauth/authorize`, `POST /api/oauth/token`). Issued tokens are ordinary scoped API keys tied to the app, so revoking the app revokes them
 - Guest access: a guest can be limited to specific projects (Settings → Members). Every issue read path (lists, search, live updates, export, demand) is filtered by that scope
 - Generic CSV import (Settings → Import → CSV): upload any CSV, map columns to fields, preview, then import
 - AI assist: summaries on issues and triage suggestions (status, priority, labels, assignee). Set `AI_API_KEY` (and optionally `AI_API_URL`, `AI_MODEL`) for an OpenAI-compatible model; without it a keyword/extractive fallback is used. Also in MCP (`summarize_issue`, `suggest_triage`)
 - Webhook delivery log (Settings → Webhooks): every delivery with status and response, automatic retries with backoff through the durable background-job queue (a team's overdue retries also run whenever it fires another event, and the daily cron drains anything still waiting), manual retry,
 - System health (Settings → System health, admins only; `GET /api/teams/{id}/diagnostics`): the background-job queue, recent domain events with per-handler outcomes, webhook deliveries waiting or failed, database latency with the last applied migration, and which integrations have credentials — names and counts only, never a value. Logs are structured JSON (`LOG_LEVEL=debug` traces every event handler); page and health responses carry an `x-request-id` you can quote in a bug report
- and an SSRF guard that refuses private addresses (set `WEBHOOK_ALLOW_PRIVATE=1` only for local development). Zapier-style REST hooks: `/api/teams/{id}/hooks` (subscribe/unsubscribe, sample payloads)
+  and an SSRF guard that refuses private addresses (set `WEBHOOK_ALLOW_PRIVATE=1` only for local development). Zapier-style REST hooks: `/api/teams/{id}/hooks` (subscribe/unsubscribe, sample payloads)
 - Slack link unfurls (needs scopes `links:read`, `links:write`; see `docs/slack-app-manifest.json`) and GitHub PR automation: a PR that says "fixes ENG-12" links, starts and (on merge) closes the issue
 - Agent platform: `GET /api/teams/{id}/agent/next` hands a coding agent the next unblocked issue, and `/.well-known/verk-agent.json` describes the endpoints
 - Live updates over server-sent events with heartbeat, resume (`Last-Event-ID`), guest scoping and pausing when the tab is hidden
@@ -98,6 +98,12 @@ Minimal project management for solo developers and small teams — issues, cycle
 - Installable PWA with offline issue CRUD plus queued comments and label updates
 - Import from Linear (CSV or API, up to 2,000 issues) under Settings → Import
 - Built-in MCP server at `/api/mcp`
+- Historical flow analytics with daily snapshots, business-hour SLA reporting and NDJSON/CSV export
+- Workspace portfolio rollups with cross-team initiatives, project risk, capacity and forecasts
+- Encrypted integration credentials, scoped service accounts, approval policies and agent change proposals
+- Permission-aware semantic search and similar-issue discovery with pgvector, with lexical fallback when embeddings are off
+- Public OpenAPI at `/api/openapi`, a typed zero-dependency TypeScript SDK in `sdk/verk.ts`, and endpoint performance gates
+- Sentry application telemetry, admin deployment diagnostics, logical backup/restore commands and a recovery runbook
 - One-click Vercel + Neon deploy — **no Docker**
 
 ## Demo
@@ -113,10 +119,10 @@ Demo clip: [docs/demo.gif](docs/demo.gif).
 ```bash
 cp .env.example .env
 # Required: DATABASE_URL, DIRECT_URL, AUTH_SECRET, AUTH_URL
-npm install
-npm run db:migrate
-npm run db:seed
-npm run dev
+bun install
+bun run db:migrate
+bun run db:seed
+bun run dev
 ```
 
 Seeded demo login: `demo@verk.dev` / `demo1234` · team slug `acme-engineering`
@@ -137,28 +143,30 @@ Seeded demo login: `demo@verk.dev` / `demo1234` · team slug `acme-engineering`
 
 Copy [`.env.example`](.env.example). Core + integrations for full product surface:
 
-| Variable | Notes |
-|---|---|
-| `DATABASE_URL` | Required. Neon pooled connection (app runtime) |
-| `DIRECT_URL` | Required. Neon direct connection (Prisma migrate) |
-| `AUTH_SECRET` | Required. `openssl rand -base64 32` |
-| `AUTH_URL` | Required. App origin; OAuth callback base and invite links |
-| `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET` | GitHub OAuth sign-in (callback: `{AUTH_URL}/api/auth/callback/github`) |
-| `RESEND_API_KEY` / `EMAIL_FROM` | Send team invite emails |
-| `BLOB_READ_WRITE_TOKEN` | Issue attachments via Vercel Blob |
-| `NEXT_PUBLIC_PWA_OFFLINE` | Offline outbox (`true` default; set `false` to disable) |
-| `GITHUB_WEBHOOK_SECRET` | HMAC secret for `POST /api/github/webhook` |
-| `GITHUB_TOKEN` | Comments on linked pull requests when issue status changes, and lists open pull requests for an issue's branch |
-| `DEMO_RESET_SECRET` | Header `x-demo-reset-secret` for `POST /api/demo/reset` when `DEMO_MODE=true` |
-| `CRON_SECRET` | Bearer for the Vercel crons `/api/cron/cycles`, `/api/cron/jobs`, and `/api/cron/demo-reset`. Without it they return 404 |
-| `LOG_LEVEL` | Optional. Structured log verbosity: `debug` (also traces every domain-event handler), `info` (default), `warn`, `error` |
-| `INTAKE_TOKEN` | Bearer for `POST /api/teams/{teamId}/intake` (create an issue from an outside form) |
-| `EMAIL_INTAKE_TOKEN` | Bearer for `POST /api/teams/{teamId}/email`. Turns inbound email into a triage issue. See [Email intake](#email-intake) |
-| `SENTRY_WEBHOOK_SECRET` | Client secret of a Sentry internal integration. Turns on `POST /api/teams/{teamId}/sentry`. See [Sentry](#sentry) |
-| `SCIM_TOKEN` | Bearer for `/api/scim/*`. Without it SCIM is off |
-| `SAML_IDP_SSO_URL` / `SAML_IDP_CERT` | Turn on SAML single sign-on. See [SAML](#saml-single-sign-on) |
-| `SLACK_SIGNING_SECRET` / `SLACK_BOT_TOKEN` | Turn on the Slack app. See [Slack](#slack) |
-| `AI_API_KEY` | Turns on `POST /api/agent` and the Triage suggestions button |
+| Variable                                   | Notes                                                                                                                    |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`                             | Required. Neon pooled connection (app runtime)                                                                           |
+| `DIRECT_URL`                               | Required. Neon direct connection (Prisma migrate)                                                                        |
+| `AUTH_SECRET`                              | Required. `openssl rand -base64 32`                                                                                      |
+| `AUTH_URL`                                 | Required. App origin; OAuth callback base and invite links                                                               |
+| `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET`    | GitHub OAuth sign-in (callback: `{AUTH_URL}/api/auth/callback/github`)                                                   |
+| `RESEND_API_KEY` / `EMAIL_FROM`            | Send team invite emails                                                                                                  |
+| `BLOB_READ_WRITE_TOKEN`                    | Issue attachments via Vercel Blob                                                                                        |
+| `NEXT_PUBLIC_PWA_OFFLINE`                  | Offline outbox (`true` default; set `false` to disable)                                                                  |
+| `GITHUB_WEBHOOK_SECRET`                    | HMAC secret for `POST /api/github/webhook`                                                                               |
+| `GITHUB_TOKEN`                             | Comments on linked pull requests when issue status changes, and lists open pull requests for an issue's branch           |
+| `DEMO_RESET_SECRET`                        | Header `x-demo-reset-secret` for `POST /api/demo/reset` when `DEMO_MODE=true`                                            |
+| `CRON_SECRET`                              | Bearer for the Vercel crons `/api/cron/cycles`, `/api/cron/jobs`, and `/api/cron/demo-reset`. Without it they return 404 |
+| `LOG_LEVEL`                                | Optional. Structured log verbosity: `debug` (also traces every domain-event handler), `info` (default), `warn`, `error`  |
+| `INTAKE_TOKEN`                             | Bearer for `POST /api/teams/{teamId}/intake` (create an issue from an outside form)                                      |
+| `EMAIL_INTAKE_TOKEN`                       | Bearer for `POST /api/teams/{teamId}/email`. Turns inbound email into a triage issue. See [Email intake](#email-intake)  |
+| `SENTRY_WEBHOOK_SECRET`                    | Client secret of a Sentry internal integration. Turns on `POST /api/teams/{teamId}/sentry`. See [Sentry](#sentry)        |
+| `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN`    | Optional server/browser application error tracking                                                                       |
+| `SCIM_TOKEN`                               | Bearer for `/api/scim/*`. Without it SCIM is off                                                                         |
+| `SAML_IDP_SSO_URL` / `SAML_IDP_CERT`       | Turn on SAML single sign-on. See [SAML](#saml-single-sign-on)                                                            |
+| `SLACK_SIGNING_SECRET` / `SLACK_BOT_TOKEN` | Turn on the Slack app. See [Slack](#slack)                                                                               |
+| `AI_API_KEY`                               | Turns on the agent, AI suggestions and semantic embeddings; embedding endpoint/model are optional                        |
+| `CREDENTIAL_ENCRYPTION_KEY`                | Optional 32-byte base64 key for the workspace integration credential vault                                               |
 
 Every variable the code reads is listed in [`.env.example`](.env.example).
 
@@ -168,7 +176,7 @@ GitHub sign-in uses `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`. Create a GitHub O
 
 ### Offline / PWA
 
-See [Docs → Offline](/docs#offline). Production builds register a Serwist service worker (`public/sw.js`). Core issue workflows sync via REST with revision-based conflict handling. Comments and label assignments also queue in the outbox when offline.
+See [Docs → Offline](/docs#offline). Production builds register a Serwist service worker (`public/sw.js`). Core issue workflows sync via REST with revision-based conflict handling. Comments, labels, reactions, relations, subscriptions, sub-issues and document saves also queue in the outbox when offline.
 
 ## MCP
 
@@ -226,9 +234,9 @@ Tools (47):
 
 Resources: `verk://backlog`, `verk://cycles`.
 
-**Key roles.** Each API key has a role: `GUEST` (read-only), `MEMBER` (the default) or `ADMIN`. A key can never be more powerful than the person who created it, and its power is capped by that person's *current* team role. Demote the creator and their keys weaken at once; remove them from the team, or have SCIM deactivate them, and their keys stop working. Write tools need `MEMBER` or higher. Keys created before roles existed were backfilled to `ADMIN`, so nothing broke. Rotate them to a lower role when you can.
+**Key roles.** Each API key has a role: `GUEST` (read-only), `MEMBER` (the default) or `ADMIN`. A key can never be more powerful than the person who created it, and its power is capped by that person's _current_ team role. Demote the creator and their keys weaken at once; remove them from the team, or have SCIM deactivate them, and their keys stop working. Write tools need `MEMBER` or higher. Keys created before roles existed were backfilled to `ADMIN`, so nothing broke. Rotate them to a lower role when you can.
 
-Smoke test: `npm run mcp:smoke` (requires `VERK_API_KEY` and `VERK_BASE_URL`).
+Smoke test: `bun run mcp:smoke` (requires `VERK_API_KEY` and `VERK_BASE_URL`).
 
 `POST /api/agent` is a smaller issue-only agent. It needs `AI_API_KEY` (optional `AI_API_URL`, `AI_MODEL`) and `Authorization: Bearer verk_…` with JSON `{ "teamId", "prompt" }`. It creates or updates issues with the key's own role; `GUEST` keys are refused. Prompts that ask to open or merge a pull request are refused. Bad input returns 400, an unusable model reply 502, and a model that takes longer than 15 seconds 504. MCP remains the fuller tool surface.
 
@@ -236,14 +244,14 @@ Smoke test: `npm run mcp:smoke` (requires `VERK_API_KEY` and `VERK_BASE_URL`).
 
 On seeded `acme-engineering` after migrate + seed:
 
-1. ⌘K search `1` → set status via palette  
-2. Create issue with project, labels, estimate, due date  
-3. Relations: link `#1` as BLOCKS from another issue; remove  
-4. Inbox: snooze 1h  
-5. Board columns match Settings → Workflow; DnD across columns  
-6. Offline: create with estimate → reconnect → verify  
-7. Settings → Import page loads  
-8. Attachments: without Blob token shows config error; with token uploads  
+1. ⌘K search `1` → set status via palette
+2. Create issue with project, labels, estimate, due date
+3. Relations: link `#1` as BLOCKS from another issue; remove
+4. Inbox: snooze 1h
+5. Board columns match Settings → Workflow; DnD across columns
+6. Offline: create with estimate → reconnect → verify
+7. Settings → Import page loads
+8. Attachments: without Blob token shows config error; with token uploads
 
 ## CI/CD
 
@@ -254,10 +262,10 @@ Workflows run only on a push to `main`. A pull request, any other branch, a tag 
 All `/api/scim/*` routes need `Authorization: Bearer $SCIM_TOKEN` and answer with RFC 7644 `application/scim+json` bodies, including errors.
 
 - **Users.** `GET/POST /Users`, `GET/PUT/PATCH/DELETE /Users/{id}`. `POST` needs only `userName`; add `teamId` to also add a membership. `GET /Users?filter=userName eq "a@b.co"` finds a user. `active:false` (PATCH) or `DELETE` deactivates the user: their sessions, password and OAuth logins, SAML logins and API keys all stop working.
-- **Groups.** A group is a Verk team and its `id` is the team id. `GET /Groups` (with `filter=displayName eq "Acme"` and pagination), `GET /Groups/{id}` (lists `members` by user id), `PATCH /Groups/{id}` (RFC 7644 `add`, `remove` and `replace` on `members`, including `members[value eq "<id>"]`), `PUT /Groups/{id}` (replace the member list), and `DELETE /Groups/{id}` (empties the group). `POST /Groups` *links* to an existing team by `displayName` or `externalId`; it never creates a team, because a team needs an owner.
+- **Groups.** A group is a Verk team and its `id` is the team id. `GET /Groups` (with `filter=displayName eq "Acme"` and pagination), `GET /Groups/{id}` (lists `members` by user id), `PATCH /Groups/{id}` (RFC 7644 `add`, `remove` and `replace` on `members`, including `members[value eq "<id>"]`), `PUT /Groups/{id}` (replace the member list), and `DELETE /Groups/{id}` (empties the group). `POST /Groups` _links_ to an existing team by `displayName` or `externalId`; it never creates a team, because a team needs an owner.
 - **Rules.** New members get `MEMBER`; existing members keep their role. **Owners are never removed or demoted**, whatever the IdP sends. Unknown users are skipped, not created. Members match by user id, and by email for older clients. The old `PATCH /Groups?id=<teamId>` form still works.
 - Discovery: `GET /ServiceProviderConfig` and `GET /ResourceTypes`.
-- Check a live server with `SCIM_TOKEN=... SCIM_TEAM_NAME="Acme" npm run scim:smoke`.
+- Check a live server with `SCIM_TOKEN=... SCIM_TEAM_NAME="Acme" bun run scim:smoke`.
 
 ## SAML single sign-on
 
@@ -318,7 +326,9 @@ Verk has no Electron, iOS, or Android shell to build, sign, and publish separate
 - Vercel Hobby does not allow commercial use; upgrade if you charge customers.
 - Workflow settings can add statuses beyond the five defaults. Extra keys map onto the nearest built-in status type.
 - Linear API import pages results and stops at 2,000 issues.
-- Offline outbox covers issue CRUD plus comments, labels, estimate, due date, and project.
+- Offline outbox covers issue CRUD, comments, labels, reactions, relations, subscriptions,
+  sub-issues and document saves. State-changing operations supersede older queued state for
+  the same target, while additive activity remains ordered.
 - Initiatives, SLA hour targets, and GitHub pull-request links are included. Status changes comment on linked pull requests when `GITHUB_TOKEN` is set. Verk does not merge pull requests.
 - MCP, SCIM, SAML, Linear import, the GitHub webhook, Slack, the issue agent, sign-in and demo reset are limited to 20 requests per minute per client IP (30 for sign-in routes). The counter lives in Postgres, so it is shared by every serverless instance, and the 21st request returns 429. If the database is briefly unreachable the limiter falls back to a per-instance counter instead of failing requests.
 - `GET /api/teams/{teamId}/export` downloads the team's issues as CSV or JSON (number, title, description, status, priority, estimate, people, project, cycle, labels, parent, due date and timestamps). It does not include comments, attachments or activity history.

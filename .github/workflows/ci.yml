@@ -3,13 +3,15 @@ name: CI
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main, dev]
 
 jobs:
   quality:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: verk
           POSTGRES_PASSWORD: verk
@@ -31,30 +33,32 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-      - run: npm ci
-      - run: npx prisma generate
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - run: bun install --frozen-lockfile
+      - run: bunx prisma generate
       - name: Validate schema.prisma
-        run: npx prisma validate
-      - run: npm run lint
-      - run: npx tsc --noEmit
-      - run: npm test
+        run: bunx prisma validate
+      - run: bun run lint
+      - run: bunx tsc --noEmit
+      - run: bun run test
       - name: Production build (Serwist SW)
-        run: npx next build --webpack
+        run: bunx next build --webpack
       - name: PWA manifest + SW artifacts
         run: |
           test -f public/manifest.webmanifest
           test -f public/sw.js
           test -f public/icons/icon-192.png
       - name: Apply migrations to the service database
-        run: npx prisma migrate deploy
+        run: bunx prisma migrate deploy
       - name: Migrations reproduce schema.prisma (no drift)
-        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+        run: bun run db:drift
       - name: Seed + Playwright
         run: |
-          npm run db:seed
-          npx playwright install --with-deps chromium
-          npm run test:e2e
+          bun run db:seed
+          bunx playwright install --with-deps chromium
+          bun run test:e2e
       - name: Upload Playwright report on failure
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4

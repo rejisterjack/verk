@@ -8,7 +8,7 @@ import { issueKey } from "@/lib/utils";
 
 type SubIssue = {
   id: string;
-  number: number;
+  number: number | null;
   title: string;
   status: string;
   assignee?: { name: string | null; email: string } | null;
@@ -53,42 +53,93 @@ export function IssueSubIssues({
     if (!clean || pending) return;
     setPending(true);
     setError(null);
-    const res = await fetch(base, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: clean, status: "TODO" }),
-    });
+    const { isOfflineEnabled } = await import("@/lib/offline/feature");
 
-    setPending(false);
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
+    if (isOfflineEnabled()) {
+      const { createIssueLocal } =
+        await import("@/lib/offline/issue-repository");
+      const local = await createIssueLocal(teamId, {
+        title: clean,
+        status: "TODO",
+        parentId: issueId,
+      });
 
-      setError(body.error ?? "Could not create sub-issue");
+      setData((current) =>
+        current
+          ? {
+              ...current,
+              children: [
+                ...current.children,
+                {
+                  id: local.id,
+                  number: null,
+                  title: local.title,
+                  status: local.status,
+                },
+              ],
+              progress: {
+                ...current.progress,
+                total: current.progress.total + 1,
+                percent: Math.round(
+                  (current.progress.done /
+                    Math.max(1, current.progress.total + 1)) *
+                    100,
+                ),
+              },
+            }
+          : current,
+      );
+    } else {
+      const res = await fetch(base, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: clean, status: "TODO" }),
+      });
 
-      return;
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+
+        setPending(false);
+        setError(body.error ?? "Could not create sub-issue");
+
+        return;
+      }
+      await load();
     }
+    setPending(false);
     setTitle("");
-    await load();
   }
 
   async function detach() {
     setError(null);
-    const res = await fetch(base, {
-      method: "PUT",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ parentId: null }),
+    const { queueParentState } =
+      await import("@/lib/offline/resource-repository");
+    const queued = await queueParentState({
+      teamId,
+      issueId,
+      parentId: null,
     });
 
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
+    if (!queued) {
+      const res = await fetch(base, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parentId: null }),
+      });
 
-      setError(body.error ?? "Could not remove the parent");
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
 
-      return;
+        setError(body.error ?? "Could not remove the parent");
+
+        return;
+      }
+      await load();
+    } else {
+      setData((current) => (current ? { ...current, parent: null } : current));
     }
-    await load();
   }
 
   if (!data) return null;
@@ -146,11 +197,17 @@ export function IssueSubIssues({
         {children.map((child) => (
           <li key={child.id} className="flex items-center gap-3 px-3 py-2">
             <span className="w-14 shrink-0 font-mono text-[11px] text-muted">
-              {issueKey(teamSlug, child.number)}
+              {child.number == null
+                ? "Pending"
+                : issueKey(teamSlug, child.number)}
             </span>
             <a
               className="min-w-0 flex-1 truncate hover:text-accent"
-              href={`/t/${teamSlug}/issues/${child.number}`}
+              href={
+                child.number == null
+                  ? undefined
+                  : `/t/${teamSlug}/issues/${child.number}`
+              }
             >
               {child.title}
             </a>

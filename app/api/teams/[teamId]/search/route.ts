@@ -30,6 +30,7 @@ export async function GET(
       await searchTeam(teamId, auth.team.slug, q, {
         userId: auth.user.id,
         role: auth.role,
+        guestProjectIds: auth.guestProjectIds,
         limit,
         cursor,
       }),

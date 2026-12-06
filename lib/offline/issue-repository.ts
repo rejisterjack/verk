@@ -34,6 +34,7 @@ export type ServerIssue = {
   assigneeId?: string | null;
   cycleId?: string | null;
   projectId?: string | null;
+  parentId?: string | null;
   labels?: Array<{ labelId?: string; label?: { id: string } }>;
   creatorId?: string;
   revision?: number;
@@ -88,6 +89,7 @@ function toLocal(
     assigneeId: issue.assigneeId ?? null,
     cycleId: issue.cycleId ?? null,
     projectId: issue.projectId ?? null,
+    parentId: issue.parentId ?? null,
     labelIds,
     creatorId: issue.creatorId ?? "",
     revision: issue.revision ?? 0,
@@ -355,6 +357,7 @@ export async function createIssueLocal(
     assigneeId: (payload.assigneeId as string | null) ?? null,
     cycleId: (payload.cycleId as string | null) ?? null,
     projectId: (payload.projectId as string | null) ?? null,
+    parentId: (payload.parentId as string | null) ?? null,
     labelIds: (payload.labelIds as string[]) ?? [],
     creatorId: input.creatorId ?? "",
     revision: 0,
