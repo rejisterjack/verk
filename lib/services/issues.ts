@@ -292,10 +292,17 @@ export async function createIssue(
           projectId: true,
           cycleId: true,
           milestoneId: true,
+          phaseId: true,
           labels: { select: { labelId: true } },
         },
       }),
     ]);
+
+    // A child inherits its parent feature's phase by default (explicit wins; moving a
+    // child elsewhere is allowed later and surfaces as cross-phase scope).
+    if (issueData.phaseId === undefined && parentRow?.phaseId) {
+      issueData.phaseId = parentRow.phaseId;
+    }
 
     if (teamRow?.subIssueInherit && parentRow) {
       if (issueData.projectId === undefined) {
@@ -381,6 +388,8 @@ export async function createIssue(
           cycleId: issueData.cycleId ?? null,
           projectId: issueData.projectId ?? null,
           milestoneId: issueData.milestoneId ?? null,
+          phaseId: issueData.phaseId ?? null,
+          kind: issueData.kind ?? "TASK",
           workflowStatusId: issueData.workflowStatusId ?? null,
           parentId: issueData.parentId ?? null,
           creatorId: userId,

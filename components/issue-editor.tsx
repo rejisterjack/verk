@@ -80,6 +80,7 @@ export function IssueEditor({
   milestones = [],
   labels = [],
   workflows = [],
+  phases = [],
   initialLabelIds = [],
   readerIds = [],
   canDelete,
@@ -112,6 +113,8 @@ export function IssueEditor({
     projectId?: string | null;
     milestoneId?: string | null;
     workflowStatusId?: string | null;
+    phaseId?: string | null;
+    kind?: string;
     visibility?: "TEAM" | "RESTRICTED";
     revision: number;
   };
@@ -121,6 +124,8 @@ export function IssueEditor({
   milestones?: Opt[];
   labels?: LabelOpt[];
   workflows?: WorkflowOpt[];
+  /** The issue's project phases, for the phase selector. */
+  phases?: Opt[];
   initialLabelIds?: string[];
   /** Extra people who can see a restricted issue, besides the creator, assignee, and admins. */
   readerIds?: string[];
@@ -217,6 +222,13 @@ export function IssueEditor({
       projectId: formData.get("projectId")
         ? String(formData.get("projectId"))
         : null,
+      // Phase and kind ride along with every save so offline edits preserve them.
+      kind: formData.has("kind") ? String(formData.get("kind")) : undefined,
+      phaseId: formData.has("phaseId")
+        ? formData.get("phaseId")
+          ? String(formData.get("phaseId"))
+          : null
+        : undefined,
     };
 
     const goOffline =
@@ -508,6 +520,28 @@ export function IssueEditor({
               label,
             }))}
           />
+          <SelectField
+            key={"k" + (issue.kind ?? "TASK")}
+            defaultValue={issue.kind ?? "TASK"}
+            label="Kind"
+            name="kind"
+            options={[
+              { id: "TASK", label: "Task" },
+              { id: "FEATURE", label: "Feature" },
+            ]}
+          />
+          {phases && phases.length > 0 ? (
+            <SelectField
+              key={"ph" + (issue.phaseId ?? "")}
+              defaultValue={issue.phaseId ?? ""}
+              label="Phase"
+              name="phaseId"
+              options={[
+                { id: "", label: "No phase" },
+                ...phases.map((phase) => ({ id: phase.id, label: phase.name })),
+              ]}
+            />
+          ) : null}
           <SelectField
             defaultValue={issue.estimate ?? "NONE"}
             label="Estimate"

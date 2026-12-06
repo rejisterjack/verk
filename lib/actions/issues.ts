@@ -91,6 +91,12 @@ export async function updateIssueAction(
   for (const key of ["assigneeId", "cycleId", "projectId"] as const) {
     if (formData.has(key)) payload[key] = formNullId(formData, key);
   }
+  if (formData.has("kind")) {
+    payload.kind = String(formData.get("kind"));
+  }
+  if (formData.has("phaseId")) {
+    payload.phaseId = formNullId(formData, "phaseId");
+  }
   if (formData.has("startDate")) {
     const startRaw = String(formData.get("startDate") || "");
 

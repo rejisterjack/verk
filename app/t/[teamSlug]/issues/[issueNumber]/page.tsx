@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 
+import { prisma } from "@/lib/db";
 import { canSeeIssue } from "@/lib/services/guest-scope";
 import { IssueEditor } from "@/components/issue-editor";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -44,6 +45,14 @@ export default async function IssueDetailPage({
     labelsService.listLabels(team.id),
     getWorkflow(team.id),
   ]);
+  // The issue's project phases feed the phase selector (empty when unplanned).
+  const phases = issue.projectId
+    ? await prisma.projectPhase.findMany({
+        where: { projectId: issue.projectId, teamId: team.id },
+        orderBy: { position: "asc" },
+        select: { id: true, name: true },
+      })
+    : [];
 
   const isGuest = membership.role === "GUEST";
   const canDelete =
@@ -92,6 +101,7 @@ export default async function IssueDetailPage({
       milestones={projects.flatMap((p) =>
         p.milestones.map((m) => ({ id: m.id, name: `${p.name}: ${m.name}` })),
       )}
+      phases={phases}
       projects={projects.map((p) => ({ id: p.id, name: p.name }))}
       readOnly={isGuest}
       readerIds={readerIds}
