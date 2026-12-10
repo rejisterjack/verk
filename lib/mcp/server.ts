@@ -1,4 +1,5 @@
 import type { Role } from "@/lib/generated/prisma/client";
+import type { PolicyPrincipal } from "@/lib/services/knowledge-policy";
 
 import {
   McpServer,
@@ -29,6 +30,25 @@ export type McpContext = {
   /** The team's workspace, when known — workspace-scoped tools resolve it lazily otherwise. */
   workspaceId?: string;
 };
+
+/**
+ * The policy principal for every knowledge/context surface. A service-account
+ * credential acts as ITS OWN principal — scope ceiling plus space allowlist —
+ * never as its creator: otherwise `knowledge:read` accounts could read anything
+ * their creator can, and space allowlists would be advisory.
+ */
+export function knowledgePrincipal(ctx: McpContext): PolicyPrincipal {
+  if (ctx.serviceAccount) {
+    return {
+      type: "serviceAccount",
+      serviceAccountId: ctx.serviceAccount.id,
+      scopes: ctx.serviceAccount.scopes,
+      allowedSpaceIds: ctx.serviceAccount.allowedSpaceIds,
+    };
+  }
+
+  return { type: "user", userId: ctx.userId };
+}
 
 /** Every write tool calls this first. GUEST keys are read-only. */
 export function requireWrite(ctx: McpContext, min: Role = "MEMBER") {
@@ -975,10 +995,10 @@ export function createVerkMcpServer(ctx: McpContext) {
         await import("@/lib/services/knowledge-pages");
 
       return json({
-        documents: await listTeamDocumentsForPrincipal(ctx.teamId, {
-          type: "user",
-          userId: ctx.userId,
-        }),
+        documents: await listTeamDocumentsForPrincipal(
+          ctx.teamId,
+          knowledgePrincipal(ctx),
+        ),
       });
     },
   );
@@ -1015,10 +1035,7 @@ export function createVerkMcpServer(ctx: McpContext) {
         if (existing?.spaceId && existing.teamId === ctx.teamId) {
           await requireDocumentCapability(
             existing.id,
-            {
-              type: "user",
-              userId: ctx.userId,
-            },
+            knowledgePrincipal(ctx),
             "EDIT",
           );
         }
@@ -1415,7 +1432,7 @@ export function createVerkMcpServer(ctx: McpContext) {
           await import("@/lib/services/agent-context");
         const pack = await buildContextSnapshot(
           { kind: args.kind, id: args.targetId } as never,
-          { type: "user", userId: ctx.userId },
+          knowledgePrincipal(ctx),
           {
             createdById: ctx.userId,
             serviceAccountId: ctx.serviceAccount?.id,
@@ -1460,7 +1477,9 @@ export function createVerkMcpServer(ctx: McpContext) {
       try {
         const { contextDelta } = await import("@/lib/services/agent-context");
 
-        return claimText(await contextDelta(args.snapshotId));
+        return claimText(
+          await contextDelta(args.snapshotId, knowledgePrincipal(ctx)),
+        );
       } catch (error) {
         return claimError(error);
       }
@@ -1522,7 +1541,7 @@ export function createVerkMcpServer(ctx: McpContext) {
 
         await requireDocumentCapability(
           args.pageId,
-          { type: "user", userId: ctx.userId },
+          knowledgePrincipal(ctx),
           "VIEW",
         );
         const page = await prisma.document.findUnique({
@@ -1665,10 +1684,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       try {
         const snapshotId = String(variables.snapshotId ?? "");
         const { getSnapshot } = await import("@/lib/services/agent-context");
-        const snapshot = await getSnapshot(snapshotId, {
-          type: "user",
-          userId: ctx.userId,
-        });
+        const snapshot = await getSnapshot(snapshotId, knowledgePrincipal(ctx));
 
         return {
           contents: [
@@ -1722,7 +1738,7 @@ export function createVerkMcpServer(ctx: McpContext) {
 
         await requireDocumentCapability(
           pageId,
-          { type: "user", userId: ctx.userId },
+          knowledgePrincipal(ctx),
           "VIEW",
         );
         const page = await prisma.document.findUnique({
@@ -1821,6 +1837,310 @@ export function createVerkMcpServer(ctx: McpContext) {
               uri: uri.href,
               mimeType: "application/json",
               text: JSON.stringify(report, null, 2),
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "application/json",
+              text: JSON.stringify({
+                error: error instanceof Error ? error.message : "Not available",
+              }),
+            },
+          ],
+        };
+      }
+    },
+  );
+
+  // ---- Stage-5 parity: knowledge search, phase evaluation, context pinning,
+  // review management, and the spec'd context/knowledge resource templates.
+
+  server.registerTool(
+    "search_knowledge",
+    {
+      title: "Search workspace knowledge",
+      description:
+        "Full-text search over knowledge pages the caller can view. The ACL is applied before ranking, so inaccessible pages never appear or leak. Returns page ids, titles, lifecycle, space, and freshness — read bodies via get_knowledge_page or verk://knowledge/{pageId}.",
+      inputSchema: {
+        query: z.string().min(1),
+        spaceId: z.string().optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const workspaceId = await resolveWorkspaceId();
+
+        if (!workspaceId) throw new Error("Workspace not found");
+        const { searchKnowledgePages } =
+          await import("@/lib/services/knowledge-pages");
+        const results = await searchKnowledgePages(
+          workspaceId,
+          knowledgePrincipal(ctx),
+          { query: args.query, spaceId: args.spaceId, limit: args.limit },
+        );
+
+        return json({ results });
+      } catch (error) {
+        return claimError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "evaluate_phase",
+    {
+      title: "Evaluate a phase gate",
+      description:
+        "Evaluate every requirement of a phase's completion gate and return structured blockers — the same evaluation transitionPhase enforces. Read-only; use propose_change kind=phase.transition to act on it.",
+      inputSchema: { phaseId: z.string() },
+    },
+    async (args) => {
+      try {
+        const { evaluatePhase } = await import("@/lib/services/phases");
+
+        return json({
+          evaluation: await evaluatePhase(args.phaseId, ctx.teamId),
+        });
+      } catch (error) {
+        return claimError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "pin_context",
+    {
+      title: "Pin a document into agent context",
+      description:
+        "Pin a knowledge page as canonical context for a target. Protected targets follow the approval policy: this creates a context.pin proposal that auto-applies when no approval is required and otherwise waits for human review.",
+      inputSchema: {
+        pageId: z.string().cuid(),
+        documentId: z.string().cuid(),
+        canonicalPin: z.boolean(),
+        reason: z.string().max(1_000).optional(),
+        idempotencyKey: z.string().max(200).optional(),
+      },
+    },
+    async (args) => {
+      requireWrite(ctx);
+      try {
+        const workspaceId = await resolveWorkspaceId();
+
+        if (!workspaceId) throw new Error("Workspace not found");
+        const { prisma } = await import("@/lib/db");
+        const { createChangeProposal } =
+          await import("@/lib/services/change-proposals");
+        const serviceAccount = ctx.serviceAccount
+          ? await prisma.serviceAccount.findUniqueOrThrow({
+              where: { id: ctx.serviceAccount.id },
+            })
+          : undefined;
+        const proposal = await createChangeProposal({
+          workspaceId,
+          proposal: {
+            kind: "context.pin",
+            payload: {
+              pageId: args.pageId,
+              documentId: args.documentId,
+              canonicalPin: args.canonicalPin,
+            },
+            reason: args.reason,
+          },
+          proposedById: ctx.userId,
+          ...(serviceAccount ? { serviceAccount } : {}),
+          idempotencyKey: args.idempotencyKey ?? null,
+          snapshotId: null,
+        });
+
+        return json({
+          proposalId: proposal.id,
+          status: proposal.status,
+          kind: proposal.kind,
+        });
+      } catch (error) {
+        return claimError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "manage_review",
+    {
+      title: "Manage a page review",
+      description:
+        "Request, approve, or reject a knowledge page review. Reviews target the page's exact current revision; approvals are policy-checked (knowledge:review scope for service accounts).",
+      inputSchema: {
+        pageId: z.string(),
+        action: z.enum(["request", "approve", "reject"]),
+        reviewerIds: z.array(z.string()).optional(),
+        reviewId: z.string().optional(),
+        note: z.string().max(2_000).optional(),
+      },
+    },
+    async (args) => {
+      requireWrite(ctx);
+      try {
+        const governance = await import("@/lib/services/knowledge-governance");
+        const principal = knowledgePrincipal(ctx);
+
+        if (args.action === "request") {
+          if (!args.reviewerIds?.length) {
+            throw new Error("reviewerIds is required for action=request");
+          }
+          const review = await governance.requestPageReview(
+            ctx.userId,
+            principal,
+            args.pageId,
+            args.reviewerIds,
+          );
+
+          return json({ reviewId: review.id, status: review.status });
+        }
+        if (!args.reviewId) {
+          throw new Error("reviewId is required for approve/reject");
+        }
+        const review =
+          args.action === "approve"
+            ? await governance.approvePageReview(
+                ctx.userId,
+                principal,
+                args.pageId,
+                args.reviewId,
+                args.note,
+              )
+            : await governance.rejectPageReview(
+                ctx.userId,
+                principal,
+                args.pageId,
+                args.reviewId,
+                args.note,
+              );
+
+        return json({ reviewId: review.id, status: review.status });
+      } catch (error) {
+        return claimError(error);
+      }
+    },
+  );
+
+  // The spec'd context templates are read-only: they serve the freshest existing
+  // snapshot for a target through the same authorization as verk://context/{id}.
+  // Building a pack is a mutation — that stays with the request_context tool.
+  async function latestSnapshotText(kind: string, targetId: string) {
+    const { prisma } = await import("@/lib/db");
+    const row = await prisma.contextSnapshot.findFirst({
+      where: { kind, targetId, teamId: ctx.teamId },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+
+    if (!row) {
+      return `No context snapshot exists for this ${kind} yet. Call the request_context tool (kind=${kind}, targetId=${targetId}) to build one.`;
+    }
+    const { getSnapshot } = await import("@/lib/services/agent-context");
+    const snapshot = await getSnapshot(row.id, knowledgePrincipal(ctx));
+
+    return `${snapshot.markdown ?? "(snapshot predates stored content)"}\n\n---\n\n<!-- verk-context manifest\n${JSON.stringify(
+      {
+        snapshotId: snapshot.snapshotId,
+        contentHash: snapshot.contentHash,
+        tokenBudget: snapshot.tokenBudget,
+        tokenEstimate: snapshot.tokenEstimate,
+        manifest: snapshot.manifest,
+      },
+      null,
+      2,
+    )}\n-->`;
+  }
+
+  for (const [name, kind] of [
+    ["project_context", "project"],
+    ["phase_context", "phase"],
+    ["issue_context", "issue"],
+  ] as const) {
+    server.registerResource(
+      name,
+      new ResourceTemplate(`verk://${kind}/{targetId}/context`, {
+        list: undefined,
+      }),
+      {
+        title: `Latest ${kind} context snapshot`,
+        description: `The freshest context snapshot for a ${kind}: the exact Markdown pack and manifest an agent received, access-checked. Read-only — request_context builds new packs.`,
+        mimeType: "text/markdown",
+      },
+      async (uri, variables) => {
+        try {
+          return {
+            contents: [
+              {
+                uri: uri.href,
+                mimeType: "text/markdown",
+                text: await latestSnapshotText(
+                  kind,
+                  String(variables.targetId ?? ""),
+                ),
+              },
+            ],
+          };
+        } catch (error) {
+          return {
+            contents: [
+              {
+                uri: uri.href,
+                mimeType: "text/markdown",
+                text: `Error: ${error instanceof Error ? error.message : "Not available"}`,
+              },
+            ],
+          };
+        }
+      },
+    );
+  }
+
+  server.registerResource(
+    "workspace_knowledge",
+    new ResourceTemplate("verk://workspace/{workspaceId}/knowledge", {
+      list: undefined,
+    }),
+    {
+      title: "Workspace knowledge map",
+      description:
+        "The access-filtered map of a workspace's knowledge: every space the caller can see plus the recent pages feed. Page bodies come from verk://knowledge/{pageId}.",
+      mimeType: "application/json",
+    },
+    async (uri, variables) => {
+      try {
+        const workspaceId = String(variables.workspaceId ?? "");
+        const current = await resolveWorkspaceId();
+
+        if (!current || workspaceId !== current) {
+          throw new Error("Workspace not accessible from this team");
+        }
+        const { listKnowledgeSpaces } =
+          await import("@/lib/services/knowledge-spaces");
+        const { recentKnowledgePages } =
+          await import("@/lib/services/knowledge-pages");
+        const principal = knowledgePrincipal(ctx);
+        const [spaces, recentPages] = await Promise.all([
+          listKnowledgeSpaces(workspaceId, principal),
+          recentKnowledgePages(workspaceId, principal),
+        ]);
+
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: "application/json",
+              text: JSON.stringify(
+                { spaces, recentPages: recentPages.slice(0, 20) },
+                null,
+                2,
+              ),
             },
           ],
         };

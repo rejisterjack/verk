@@ -24,6 +24,52 @@ export const WEBHOOK_EVENTS = [
   "attachment.deleted",
   "project.updated",
   "cycle.advanced",
+  // Knowledge workspace. Payloads carry ids and metadata only — never page
+  // bodies, passcodes, or storage URLs.
+  "knowledge.page.created",
+  "knowledge.page.archived",
+  "knowledge.page.deprecated",
+  "knowledge.page.restored",
+  "knowledge.review.requested",
+  "knowledge.review.approved",
+  "knowledge.review.rejected",
+  "knowledge.review.overdue",
+  "knowledge.save.conflict",
+  "knowledge.share.created",
+  "knowledge.share.revoked",
+  "knowledge.share.denied",
+  "knowledge.asset.created",
+  "knowledge.asset.deleted",
+  "knowledge.export.ready",
+  // Project phases.
+  "phase.created",
+  "phase.updated",
+  "phase.deleted",
+  "phase.transitioned",
+  "phase.requirement.added",
+  "phase.requirement.removed",
+  "phase.approval.recorded",
+  "phase.gate.blocked",
+  // Agent control plane.
+  "agent.claim.compensated",
+] as const;
+
+/**
+ * Default subscription for a new hook: the original issue-centric set. Knowledge
+ * and phase events are opt-in so existing automation expectations never change
+ * shape underneath a team.
+ */
+export const DEFAULT_WEBHOOK_EVENTS = [
+  "issue.created",
+  "issue.updated",
+  "issue.deleted",
+  "issue.archived",
+  "issue.restored",
+  "comment.created",
+  "attachment.created",
+  "attachment.deleted",
+  "project.updated",
+  "cycle.advanced",
 ] as const;
 
 const webhookSchema = z.object({
@@ -31,7 +77,7 @@ const webhookSchema = z.object({
   events: z
     .array(z.string())
     .min(1)
-    .default([...WEBHOOK_EVENTS]),
+    .default([...DEFAULT_WEBHOOK_EVENTS]),
 });
 
 export async function listWebhooks(teamId: string) {

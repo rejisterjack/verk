@@ -72,6 +72,49 @@ function buildPaths(pages: ExportPage[]): Map<string, string> {
   return paths;
 }
 
+/**
+ * One page as a standalone Markdown document, carrying the same frontmatter as
+ * bundle exports (id, title, space, lifecycle, revision, hash) so a single-page
+ * download re-imports exactly like a bundle page.
+ */
+export async function exportPageMarkdown(pageId: string): Promise<{
+  filename: string;
+  markdown: string;
+}> {
+  const page = await prisma.document.findUnique({
+    where: { id: pageId },
+    select: {
+      id: true,
+      title: true,
+      slug: true,
+      body: true,
+      updatedAt: true,
+      lifecycle: true,
+      revision: true,
+      approvedRevisionId: true,
+      space: { select: { slug: true } },
+    },
+  });
+
+  if (!page) throw new AuthError("Page not found", "NOT_FOUND", 404);
+  const hash = await sha256(page.body);
+
+  return {
+    filename: `${safeSegment(page.slug ?? page.title)}.md`,
+    markdown:
+      frontmatter({
+        id: page.id,
+        title: page.title,
+        space: page.space?.slug ?? "",
+        lifecycle: page.lifecycle,
+        revision: page.revision,
+        approvedRevisionId: page.approvedRevisionId ?? "",
+        updated: page.updatedAt.toISOString(),
+        hash,
+      }) + page.body,
+  };
+}
+
 /** Exports one space (or selected pages in it) as a deterministic ZIP. */
 export async function exportSpaceMarkdown(
   spaceId: string,

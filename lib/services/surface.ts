@@ -310,6 +310,33 @@ const isUniqueViolation = (error: unknown) =>
   (error as { code?: string } | null)?.code === "P2002";
 
 /**
+ * Conflict telemetry: a true same-line merge conflict is the one save outcome the
+ * user experiences as friction. Recorded best-effort (ids only) for diagnostics
+ * and webhooks; never allowed to mask the conflict error itself.
+ */
+async function noteSaveConflict(
+  teamId: string,
+  userId: string,
+  documentId: string,
+  conflicts: number,
+) {
+  try {
+    const { noteKnowledgeEvent } =
+      await import("@/lib/services/knowledge-events");
+
+    await noteKnowledgeEvent({
+      teamId,
+      userId,
+      type: "knowledge.save.conflict",
+      pageId: documentId,
+      payload: { conflicts },
+    });
+  } catch {
+    // Telemetry is best-effort.
+  }
+}
+
+/**
  * Runs a document write as one transaction: the revision row, the page update, and the
  * link dual-write commit or roll back together, so a partial failure can never leave an
  * orphan revision or mismatched links. A concurrent save racing for the same revision
@@ -453,6 +480,7 @@ export async function saveDocument(
       const merged = mergeThreeWay(data.baseBody, data.body, existing.body);
 
       if (!merged.ok) {
+        await noteSaveConflict(teamId, userId, id, merged.conflicts);
         throw new AuthError(
           `Someone else edited this document at the same time, in the same place (${merged.conflicts} conflict${merged.conflicts === 1 ? "" : "s"}). Reload to see their version, then re-apply your change.`,
           "CONFLICT",
@@ -484,6 +512,7 @@ export async function saveDocument(
         const reMerged = mergeThreeWay(data.baseBody, data.body, fresh.body);
 
         if (!reMerged.ok) {
+          await noteSaveConflict(teamId, userId, id, reMerged.conflicts);
           throw new AuthError(
             `Someone else edited this document at the same time, in the same place (${reMerged.conflicts} conflict${reMerged.conflicts === 1 ? "" : "s"}). Reload to see their version, then re-apply your change.`,
             "CONFLICT",
@@ -553,6 +582,23 @@ export async function saveDocument(
     });
 
     if (contentChanged) await pruneDocumentRevisions(id);
+
+    // Collaboration bridge: live Yjs rooms listen for this event and apply the
+    // change as a single transaction, so every peer converges on the one
+    // canonical writer — the save. Browser edits (WEB) and the room's own
+    // autosaves (COLLABORATION) never loop back through here.
+    if (contentChanged && source !== "WEB" && source !== "COLLABORATION") {
+      const { noteKnowledgeEvent } =
+        await import("@/lib/services/knowledge-events");
+
+      await noteKnowledgeEvent({
+        teamId,
+        userId,
+        type: "knowledge.page.canonical_changed",
+        pageId: id,
+        payload: { revision: updated.revision },
+      });
+    }
 
     await indexSearchDocument({
       teamId,

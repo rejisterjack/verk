@@ -19,6 +19,10 @@ export const JOB_KINDS = [
   "search.embed_document",
   "search.embed_team",
   "analytics.snapshot_teams",
+  "knowledge.review_reminders",
+  "knowledge.stale_detect",
+  "knowledge.compact_revisions",
+  "knowledge.export_space",
 ] as const;
 
 export type JobKind = (typeof JOB_KINDS)[number];
@@ -71,6 +75,42 @@ registerJobHandler("analytics.snapshot_teams", async () => {
   const { snapshotAllTeams } = await import("@/lib/services/analytics");
 
   await snapshotAllTeams();
+});
+
+registerJobHandler("knowledge.review_reminders", async () => {
+  const { sendReviewReminders } =
+    await import("@/lib/services/knowledge-maintenance");
+
+  await sendReviewReminders();
+});
+
+registerJobHandler("knowledge.stale_detect", async () => {
+  const { detectStalePages } =
+    await import("@/lib/services/knowledge-maintenance");
+
+  await detectStalePages();
+});
+
+registerJobHandler("knowledge.compact_revisions", async () => {
+  const { compactRevisions } =
+    await import("@/lib/services/knowledge-maintenance");
+
+  await compactRevisions();
+});
+
+registerJobHandler("knowledge.export_space", async ({ id, payload }) => {
+  const { exportSpaceJob } =
+    await import("@/lib/services/knowledge-maintenance");
+
+  await exportSpaceJob({
+    jobId: id,
+    spaceId: String(payload.spaceId),
+    workspaceId: String(payload.workspaceId),
+    pageIds: Array.isArray(payload.pageIds)
+      ? (payload.pageIds as string[])
+      : [],
+    requestedById: String(payload.requestedById),
+  });
 });
 
 function jsonPayload(value: JobPayload): Prisma.InputJsonValue {

@@ -125,8 +125,11 @@ export function buildDocumentSavePayload(input: {
   baseBody: string | null;
   projectId?: string | null;
   initiativeId?: string | null;
+  /** Set for workspace knowledge pages: the op targets the workspace route. */
+  workspaceId?: string | null;
 }): Record<string, unknown> {
   return {
+    workspaceId: input.workspaceId ?? null,
     title: input.title,
     body: input.body,
     baseBody: input.baseBody,

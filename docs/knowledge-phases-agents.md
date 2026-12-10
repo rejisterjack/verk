@@ -66,10 +66,21 @@ others).
 ```
 
 Resources: `verk://context/{snapshotId}`, `verk://knowledge/{pageId}` (approved
-revision), `verk://issue/{id}`, `verk://phase/{id}`. Tools: `request_context` (all
-target kinds; over-budget packs fail with `CONTEXT_BUDGET_EXCEEDED` naming the oversized
-items), `context_delta`, `list_phases`, `get_knowledge_page`, `propose_change`
-(idempotency keys + originating snapshot supported), `proposal_status`.
+revision), `verk://issue/{id}`, `verk://phase/{id}`, plus the stage-5 templates:
+`verk://workspace/{workspaceId}/knowledge` (access-filtered space map) and the
+read-only latest-snapshot resources `verk://project/{projectId}/context`,
+`verk://phase/{phaseId}/context`, `verk://issue/{issueId}/context` (serving the
+freshest existing pack — `request_context` builds new ones). Tools:
+`request_context` (all target kinds; over-budget packs fail with
+`CONTEXT_BUDGET_EXCEEDED` naming the oversized items), `context_delta`,
+`list_phases`, `evaluate_phase`, `search_knowledge`, `get_knowledge_page`,
+`pin_context`, `manage_review`, `propose_change` (idempotency keys + originating
+snapshot supported), `proposal_status`.
+
+Webhook delivery covers the same families: `knowledge.*`, `phase.*`, and
+`agent.claim.compensated` events dispatch from `knowledge-event-handlers` with
+ids-only payloads; subscriptions are opt-in (new hooks default to the
+issue-centric set).
 
 ## Share links
 
@@ -88,5 +99,94 @@ short-lived HttpOnly · Secure · SameSite=Lax cookie. Workspace admins cap link
   sweeps storage blobs whose page no longer exists.
 - **Diagnostics**: `/t/{team}/settings/system` and `GET /api/teams/{id}/diagnostics`
   include review backlog, share attempts/denies, phase gate failures and overrides,
-  context snapshot volume, claim compensations, and proposal counts — ids and counts
-  only, never content or credentials.
+  context snapshot volume, claim compensations, proposal counts, failed async
+  exports, and save conflicts — ids and counts only, never content or credentials.
+
+## Completion pass
+
+Everything in the knowledge/phases/agent plan is implemented; this section maps
+the final hardening items to their homes:
+
+- **Knowledge jobs** (`lib/services/knowledge-maintenance.ts`, queued by the daily
+  sweep with per-day dedupe keys): review-due reminders to page owners (once per
+  day), `knowledge.review.overdue` stale detection events, background revision
+  compaction (autosaves older than 7 days that byte-duplicate a newer surviving
+  revision; pinned/current/approved revisions excluded), and asynchronous large
+  exports — spaces at/above 150 visible pages zip in the job queue, the completed
+  job row doubles as the authorized download record
+  (`GET …/knowledge/exports/{jobId}`), and the blob URL never appears in any API
+  response.
+- **Single-page export**: `GET …/knowledge/pages/{pageId}/export` downloads one
+  page as Markdown with the same frontmatter as space bundles ("Download this
+  page (.md)" in the page sidebar).
+- **Agent brief**: `/t/{team}/agent/brief?kind=issue|feature|phase|project&id=…`
+  renders exactly the pack an agent would receive — same collection, ranking and
+  budgeting via `previewContext()` — without persisting anything. Copy as
+  Markdown, Download .md, and "Create snapshot" (the only write path) included;
+  linked from issue pages and phase cards.
+- **Rate limits** (independent, Postgres-backed): page saves 60/min per user,
+  comments 20/min, share page views 30/min per IP+token, exports/imports 10/hour,
+  context generation 10/min, collab tokens 30/min.
+- **Legacy URLs**: `/t/{team}/docs/{id}` permanently redirects to the canonical
+  workspace URL; search and favorites link doc hits through that route.
+- **Tiptap round-trip suite**: `tests/unit/knowledge-tiptap-roundtrip.test.ts`
+  builds a headless editor from the shared `buildKnowledgeExtensions()` and pins
+  markdown → editor → markdown stability for the full lossless subset (known gap:
+  images degrade to alt text — no image node in the schema).
+- **Webhooks**: `knowledge.*`, `phase.*`, and `agent.claim.compensated` events
+  dispatch from `lib/services/knowledge-event-handlers.ts`; new hooks default to
+  the issue-centric set (opt-in).
+- **GraphQL parity**: spaces, pages, page trees, revisions, reviews, phase-gate
+  evaluation, and page/review mutations — all through the same services and
+  authorization as REST.
+- **MCP parity**: `search_knowledge`, `evaluate_phase`, `pin_context`,
+  `manage_review` tools plus the spec'd read-only resource templates
+  (`verk://workspace/{id}/knowledge`, `verk://project|phase|issue/{id}/context`).
+- **Offline/SW hardening**: cached pages are partitioned per session epoch
+  (cookie-hash cache keys), a session change purges `verk-pages` and tells open
+  tabs to drop the IndexedDB cache (`purgeOfflineDb`), and share/asset routes are
+  explicitly network-only.
+- **Collaboration bridge**: non-web canonical saves emit
+  `knowledge.page.canonical_changed`; live rooms apply it as one Yjs transaction
+  (local unsaved edits win), keeping the canonical revision the single writer.
+- **Perf gates**: `scripts/performance-gate.mts` gained knowledge read/search
+  (<500ms), phase detail (<500ms), and context generation (<2s) cases;
+  `scripts/knowledge-load.mts` is the concurrent-load rehearsal.
+
+## Closure pass (security + parity + UX)
+
+- **MCP scope enforcement**: `knowledgePrincipal(ctx)` makes a service-account
+  credential act as ITS OWN policy principal (scope ceiling + space allowlist)
+  on every knowledge/context tool and resource — never as its creator. Covers
+  search, page reads, snapshots, deltas, reviews, and context builds.
+- **`context_delta` authorizes** exactly like snapshot reads (drift reveals
+  source ids and revision pins); unauthorized callers get the same 404.
+- **Legacy team-document APIs** (`GET/PUT/DELETE /api/teams/{id}/documents/{id}`)
+  now enforce the knowledge policy (VIEW/EDIT/MANAGE) — restricted-space pages
+  can no longer be read or edited around their grants via the legacy surface.
+- **Offline editing**: workspace page saves queue in the IndexedDB outbox when
+  offline (`documentSave` ops carry `workspaceId`); the sync engine flushes to
+  the workspace PATCH route with `baseMarkdown`, preserving three-way merge and
+  conflict parking end to end.
+- **Phase management UI** (`/t/{team}/projects/{id}/phases/{phaseId}`): goal and
+  dates editing, ordering, add/satisfy/remove gate requirements (all seven
+  types), named approvals, scope in/out with baseline drift, and transitions
+  with the gate evaluation up front — admins override blockers with a mandatory
+  reason. Phase names in the list link here.
+- **Context retrieval**: issue/feature packs now include permission-filtered
+  full-text results (ACL applied in SQL before ranking; approved revisions only;
+  labeled `search`; optional — a search outage never fails a build).
+- **OpenAPI + SDK parity**: the public document and `sdk/verk.ts` cover knowledge
+  search/read/save/export (sync + 202-queued large exports), phase reports and
+  actions, and context packs, with machine codes documented (412 STALE_REVISION,
+  409 CONFLICT/GATE_BLOCKED, 422 CONTEXT_BUDGET_EXCEEDED, 429 rate limits).
+- **Share commenting**: COMMENT-scope links render a comment form for signed-in
+  visitors (`POST /share/{token}/comment`, throttled; the link grants nothing
+  beyond commenting).
+- **Inline anchored comments**: the editor's 💬 button quotes the selection with
+  surrounding context into the comment form (`verk-comment-anchor` bridge);
+  anchors are validated, stored on the thread, and rendered as quote blocks.
+- **Knowledge favorites**: star toggle on every page header (team favorites,
+  kind `doc`); favorites link through the legacy redirect to canonical URLs.
+- **E2E cleanup**: `bun scripts/cleanup-e2e-artifacts.mts` removes spec-created
+  rows from the demo workspace after local Playwright runs.

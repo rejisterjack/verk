@@ -110,7 +110,20 @@ describe("outbox payloads", () => {
         baseBody: "v1",
         projectId: "p1",
         initiativeId: null,
+        workspaceId: null,
       });
+    });
+
+    it("workspace knowledge pages ride the same op with a workspaceId", () => {
+      const payload = buildDocumentSavePayload({
+        title: "Spec",
+        body: "v2",
+        baseBody: "v1",
+        workspaceId: "ws-1",
+      });
+
+      expect(payload.workspaceId).toBe("ws-1");
+      expect(payload.baseBody).toBe("v1");
     });
   });
 });

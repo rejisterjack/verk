@@ -223,6 +223,8 @@ async function knowledgeHealth(teamId: string, since: Date) {
     contextSnapshots24h,
     claimCompensations,
     proposalsByStatus,
+    exportFailures,
+    saveConflicts,
   ] = await Promise.all([
     prisma.documentReview.count({
       where: { status: "PENDING", document: { teamId } },
@@ -265,6 +267,21 @@ async function knowledgeHealth(teamId: string, since: Date) {
       where: { teamId },
       _count: { _all: true },
     }),
+    prisma.backgroundJob.count({
+      where: {
+        teamId,
+        kind: "knowledge.export_space",
+        status: "failed",
+        updatedAt: { gte: since },
+      },
+    }),
+    prisma.domainEvent.count({
+      where: {
+        teamId,
+        type: "knowledge.save.conflict",
+        createdAt: { gte: since },
+      },
+    }),
   ]);
 
   return {
@@ -273,6 +290,8 @@ async function knowledgeHealth(teamId: string, since: Date) {
     phases: { gateBlocked24h: gateBlocked, overrides24h: gateOverrides },
     context: { snapshots24h: contextSnapshots24h },
     claims: { compensations24h: claimCompensations },
+    exports: { failed24h: exportFailures },
+    saves: { conflicts24h: saveConflicts },
     proposals: proposalsByStatus.map((row) => ({
       status: row.status,
       count: row._count._all,

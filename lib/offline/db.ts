@@ -141,6 +141,27 @@ export function getOfflineDb(): VerkOfflineDB {
   return dbInstance;
 }
 
+/**
+ * Deletes the offline cache entirely. Called when the service worker detects a
+ * session change (sign-out, or a different user signing in on the same browser):
+ * the cache is origin-scoped, so without this purge user B could read user A's
+ * cached issues and documents while offline. The next `getOfflineDb()` call
+ * recreates an empty database; the sync engine rehydrates it.
+ */
+export async function purgeOfflineDb(): Promise<void> {
+  if (typeof window === "undefined") return;
+
+  if (dbInstance) {
+    const instance = dbInstance;
+
+    dbInstance = null;
+    await instance.delete();
+
+    return;
+  }
+  await Dexie.delete("verk-offline");
+}
+
 export const ISSUES_CACHE_CAP = 500;
 
 export function lastSyncKey(teamId: string) {

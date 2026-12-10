@@ -72,9 +72,11 @@ Do not try another surface to bypass a role failure; REST, GraphQL, UI, and MCP 
 
 ## Tool routing
 
-Use `tools/list` before relying on this grouping. The current server has 47 tools and two resources.
+Use `tools/list` before relying on this grouping. The current server has 57 tools and ten resources.
 
 - **Find and read work:** `search`, `list_issues`, `get_issue`, `list_comments`, `list_sub_issues`, `find_similar_issues`, plus resources `verk://backlog` and `verk://cycles`.
+- **Knowledge and phases:** `search_knowledge`, `get_knowledge_page`, `list_phases`, `evaluate_phase`, plus resources `verk://workspace/{workspaceId}/knowledge`, `verk://knowledge/{pageId}`, `verk://phase/{phaseId}`, `verk://issue/{issueId}`.
+- **Agent context plane:** `request_context`, `context_delta`, `pin_context`, `manage_review`, `propose_change`, `proposal_status`, plus read-only resources `verk://context/{snapshotId}`, `verk://project/{projectId}/context`, `verk://phase/{phaseId}/context`, `verk://issue/{issueId}/context` (latest existing snapshot — request_context builds new packs).
 - **Create and change issues:** `create_issue`, `update_issue`, `archive_issue`, `restore_issue`, `bulk_update_issues`, `add_comment`, `delete_comment`, `add_relation`, `create_sub_issue`, `set_parent_issue`.
 - **Resolve planning IDs:** `list_cycles`, `list_members`, `list_projects`, `list_labels`, `list_statuses`, `list_initiatives`, `list_releases`, `list_documents`, `list_customers`, `list_views`.
 - **Change planning data:** `create_project`, `update_project`, `create_status`, `create_initiative`, `update_initiative`, `create_release`, `set_issue_release`, `save_document`, `add_customer_request`, `set_customer_value`.

@@ -255,6 +255,12 @@ export const typeDefs = /* GraphQL */ `
     projectPhases(projectId: ID!): [Phase!]!
     contextSnapshot(id: ID!): ContextSnapshot
     changeProposals(status: String): [ChangeProposal!]!
+    knowledgeSpaces: [KnowledgeSpace!]!
+    knowledgePage(id: ID!): KnowledgePage
+    pageTree(spaceId: ID!): [PageTreeNode!]!
+    documentRevisions(pageId: ID!): [DocumentRevision!]!
+    documentReviews(pageId: ID!): [DocumentReview!]!
+    evaluatePhase(phaseId: ID!): String!
   }
 
   type Phase {
@@ -322,6 +328,18 @@ export const typeDefs = /* GraphQL */ `
       reason: String
       override: Boolean
     ): Boolean!
+    createKnowledgePage(input: CreateKnowledgePageInput!): KnowledgePage!
+    updateKnowledgePage(
+      id: ID!
+      input: UpdateKnowledgePageInput!
+    ): KnowledgePage!
+    requestPageReview(pageId: ID!, reviewerIds: [String!]!): DocumentReview!
+    decidePageReview(
+      pageId: ID!
+      reviewId: ID!
+      decision: String!
+      note: String
+    ): DocumentReview!
   }
 
   input CreatePhaseInput {
@@ -329,6 +347,78 @@ export const typeDefs = /* GraphQL */ `
     goal: String
     startDate: String
     endDate: String
+  }
+
+  type KnowledgeSpace {
+    id: ID!
+    name: String!
+    slug: String!
+    description: String!
+    visibility: String!
+    defaultCapability: String!
+    reviewIntervalDays: Int
+  }
+
+  type KnowledgePage {
+    id: ID!
+    title: String!
+    slug: String
+    body: String
+    spaceId: ID
+    parentId: ID
+    lifecycle: String!
+    revision: Int!
+    inheritAccess: Boolean
+    ownerId: ID
+    currentRevisionId: ID
+    approvedRevisionId: ID
+    reviewDueAt: String
+    updatedAt: String
+  }
+
+  type PageTreeNode {
+    id: ID!
+    title: String!
+    slug: String
+    position: Int
+    lifecycle: String
+    children: [PageTreeNode!]!
+  }
+
+  type DocumentRevision {
+    id: ID!
+    revisionNumber: Int!
+    kind: String!
+    changeSource: String!
+    changeSummary: String
+    contentHash: String
+    authorId: ID!
+    createdAt: String!
+  }
+
+  type DocumentReview {
+    id: ID!
+    status: String!
+    revisionId: ID!
+    requestedById: ID!
+    reviewerIds: [String!]!
+    note: String
+    decidedAt: String
+    createdAt: String!
+  }
+
+  input CreateKnowledgePageInput {
+    spaceId: ID!
+    title: String!
+    body: String
+    parentId: ID
+  }
+
+  input UpdateKnowledgePageInput {
+    title: String
+    body: String
+    baseMarkdown: String
+    revision: Int
   }
 `;
 
@@ -342,6 +432,19 @@ type Json = Record<string, unknown>;
 
 const iso = (value: unknown) =>
   value instanceof Date ? value.toISOString() : (value ?? null);
+
+/** The workspace behind this endpoint's team — every knowledge resolver is workspace-scoped. */
+async function gqlWorkspaceId(ctx: GqlContext) {
+  const { prisma } = await import("@/lib/db");
+  const team = await prisma.team.findUnique({
+    where: { id: ctx.teamId },
+    select: { workspaceId: true },
+  });
+
+  if (!team?.workspaceId) throw new Error("Workspace not found");
+
+  return team.workspaceId;
+}
 
 function shapeIssue(row: Json) {
   return {
@@ -482,6 +585,128 @@ export const rootValue = {
       initiativeId: row.initiativeId,
       updatedAt: iso(row.updatedAt),
     }));
+  },
+  async knowledgeSpaces(_args: unknown, ctx: GqlContext) {
+    assertRole(ctx.role, "MEMBER");
+    const workspaceId = await gqlWorkspaceId(ctx);
+    const { listKnowledgeSpaces } =
+      await import("@/lib/services/knowledge-spaces");
+
+    return listKnowledgeSpaces(workspaceId, {
+      type: "user",
+      userId: ctx.userId,
+    });
+  },
+  async knowledgePage(args: { id: string }, ctx: GqlContext) {
+    assertRole(ctx.role, "MEMBER");
+    const { getKnowledgePage } = await import("@/lib/services/knowledge-pages");
+    const detail = await getKnowledgePage(args.id, {
+      type: "user",
+      userId: ctx.userId,
+    });
+
+    return {
+      id: detail.page.id,
+      title: detail.page.title,
+      slug: detail.page.slug,
+      body: detail.page.body,
+      spaceId: detail.page.spaceId,
+      parentId: detail.page.parentId,
+      lifecycle: detail.page.lifecycle,
+      revision: detail.page.revision,
+      inheritAccess: detail.page.inheritAccess,
+      ownerId: detail.page.ownerId,
+      currentRevisionId: detail.page.currentRevisionId,
+      approvedRevisionId: detail.page.approvedRevisionId,
+      reviewDueAt: iso(detail.page.reviewDueAt),
+      updatedAt: iso(detail.page.updatedAt),
+    };
+  },
+  async pageTree(args: { spaceId: string }, ctx: GqlContext) {
+    assertRole(ctx.role, "MEMBER");
+    const { listSpacePages } = await import("@/lib/services/knowledge-pages");
+    const pages = await listSpacePages(args.spaceId, {
+      type: "user",
+      userId: ctx.userId,
+    });
+
+    type PageRow = Record<string, unknown> & {
+      id: string;
+      parentId: string | null;
+      position: number;
+    };
+    type TreeNode = PageRow & { children: TreeNode[] };
+    const nodes = new Map<string, TreeNode>(
+      (pages as PageRow[]).map((page) => [
+        page.id,
+        { ...page, children: [] } as TreeNode,
+      ]),
+    );
+    const roots: TreeNode[] = [];
+
+    for (const node of nodes.values()) {
+      const parent = node.parentId ? nodes.get(node.parentId) : undefined;
+
+      (parent ? parent.children : roots).push(node);
+    }
+    const sortAll = (list: TreeNode[]) => {
+      list.sort((a, b) => a.position - b.position);
+      for (const node of list) sortAll(node.children);
+    };
+
+    sortAll(roots);
+
+    return roots;
+  },
+  async documentRevisions(args: { pageId: string }, ctx: GqlContext) {
+    assertRole(ctx.role, "MEMBER");
+    const { prisma } = await import("@/lib/db");
+    const { requireDocumentCapability } =
+      await import("@/lib/services/knowledge-policy");
+
+    await requireDocumentCapability(
+      args.pageId,
+      { type: "user", userId: ctx.userId },
+      "VIEW",
+    );
+    const rows = await prisma.documentRevision.findMany({
+      where: { documentId: args.pageId },
+      orderBy: { revisionNumber: "desc" },
+      take: 100,
+    });
+
+    return rows.map((row) => ({ ...row, createdAt: iso(row.createdAt) }));
+  },
+  async documentReviews(args: { pageId: string }, ctx: GqlContext) {
+    assertRole(ctx.role, "MEMBER");
+    const { prisma } = await import("@/lib/db");
+    const { requireDocumentCapability } =
+      await import("@/lib/services/knowledge-policy");
+
+    await requireDocumentCapability(
+      args.pageId,
+      { type: "user", userId: ctx.userId },
+      "VIEW",
+    );
+    const rows = await prisma.documentReview.findMany({
+      where: { documentId: args.pageId },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    });
+
+    return rows.map((row) => ({
+      ...row,
+      decidedAt: iso(row.decidedAt),
+      createdAt: iso(row.createdAt),
+    }));
+  },
+  async evaluatePhase(args: { phaseId: string }, ctx: GqlContext) {
+    assertRole(ctx.role, "MEMBER");
+    const { evaluatePhase } = await import("@/lib/services/phases");
+
+    // Same JSON-string convention as views.filter: nested evaluation payloads
+    // ride through the flat schema without a bespoke type per requirement kind.
+    return JSON.stringify(await evaluatePhase(args.phaseId, ctx.teamId));
   },
 
   async customers(_args: unknown, ctx: GqlContext) {
@@ -768,6 +993,130 @@ export const rootValue = {
     );
 
     return true;
+  },
+  async createKnowledgePage(
+    args: {
+      input: {
+        spaceId: string;
+        title: string;
+        body?: string | null;
+        parentId?: string | null;
+      };
+    },
+    ctx: GqlContext,
+  ) {
+    assertRole(ctx.role, "MEMBER");
+    const { createKnowledgePage: create } =
+      await import("@/lib/services/knowledge-pages");
+    const page = await create(
+      ctx.userId,
+      { type: "user", userId: ctx.userId },
+      {
+        spaceId: args.input.spaceId,
+        title: args.input.title,
+        body: args.input.body ?? "",
+        parentId: args.input.parentId ?? null,
+      },
+    );
+
+    if (!page) throw new Error("Page not created");
+
+    return {
+      ...page,
+      reviewDueAt: iso(page.reviewDueAt),
+      updatedAt: iso(page.updatedAt),
+    };
+  },
+  async updateKnowledgePage(
+    args: {
+      id: string;
+      input: {
+        title?: string | null;
+        body?: string | null;
+        baseMarkdown?: string | null;
+        revision?: number | null;
+      };
+    },
+    ctx: GqlContext,
+  ) {
+    assertRole(ctx.role, "MEMBER");
+    const { updateKnowledgePage: update } =
+      await import("@/lib/services/knowledge-pages");
+    const page = await update(
+      ctx.userId,
+      { type: "user", userId: ctx.userId },
+      args.id,
+      {
+        ...(args.input.title != null ? { title: args.input.title } : {}),
+        ...(args.input.body != null ? { body: args.input.body } : {}),
+        ...(args.input.baseMarkdown != null
+          ? { baseMarkdown: args.input.baseMarkdown }
+          : {}),
+        ...(args.input.revision != null
+          ? { revision: args.input.revision }
+          : {}),
+      },
+    );
+
+    return {
+      ...page,
+      reviewDueAt: iso(page.reviewDueAt),
+      updatedAt: iso(page.updatedAt),
+    };
+  },
+  async requestPageReview(
+    args: { pageId: string; reviewerIds: string[] },
+    ctx: GqlContext,
+  ) {
+    assertRole(ctx.role, "MEMBER");
+    const { requestPageReview: request } =
+      await import("@/lib/services/knowledge-governance");
+    const review = await request(
+      ctx.userId,
+      { type: "user", userId: ctx.userId },
+      args.pageId,
+      args.reviewerIds,
+    );
+
+    return {
+      ...review,
+      decidedAt: iso(review.decidedAt),
+      createdAt: iso(review.createdAt),
+    };
+  },
+  async decidePageReview(
+    args: {
+      pageId: string;
+      reviewId: string;
+      decision: string;
+      note?: string | null;
+    },
+    ctx: GqlContext,
+  ) {
+    assertRole(ctx.role, "MEMBER");
+    const governance = await import("@/lib/services/knowledge-governance");
+    const review =
+      args.decision === "APPROVED"
+        ? await governance.approvePageReview(
+            ctx.userId,
+            { type: "user", userId: ctx.userId },
+            args.pageId,
+            args.reviewId,
+            args.note ?? undefined,
+          )
+        : await governance.rejectPageReview(
+            ctx.userId,
+            { type: "user", userId: ctx.userId },
+            args.pageId,
+            args.reviewId,
+            args.note ?? undefined,
+          );
+
+    return {
+      ...review,
+      decidedAt: iso(review.decidedAt),
+      createdAt: iso(review.createdAt),
+    };
   },
 };
 

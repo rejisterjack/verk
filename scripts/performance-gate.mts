@@ -41,5 +41,69 @@ for (const [name, path] of cases) {
   );
 }
 
+// ---- Knowledge + agent-control-plane gates (optional; run when ids are set) ------
+// Targets from the spec: page read < 500ms, knowledge search < 500ms, phase detail
+// < 500ms, context generation < 2s. Workspace knowledge routes authenticate service
+// accounts, so those gates need PERF_SERVICE_ACCOUNT_TOKEN (Bearer vksa_…); the
+// context gate accepts the team API key but is throttled 10/min per caller, so its
+// sample count is capped at 10. Session-only surfaces (page saves) are covered by
+// the load rehearsal (scripts/knowledge-load.mts) with a real browser session.
+
+const serviceToken = process.env.PERF_SERVICE_ACCOUNT_TOKEN;
+const saHeaders = serviceToken
+  ? { Authorization: `Bearer ${serviceToken}` }
+  : null;
+const workspaceId = process.env.PERF_WORKSPACE_ID;
+const pageId = process.env.PERF_PAGE_ID;
+const phaseId = process.env.PERF_PHASE_ID;
+const issueId = process.env.PERF_ISSUE_ID;
+
+if (saHeaders && workspaceId && pageId) {
+  results.push(
+    await measureEndpoint({
+      name: "knowledge page read",
+      url: `${baseUrl}/api/workspaces/${workspaceId}/knowledge/pages/${pageId}`,
+      headers: saHeaders,
+      samples,
+      concurrency,
+      thresholdMs: 500,
+    }),
+    await measureEndpoint({
+      name: "knowledge search",
+      url: `${baseUrl}/api/workspaces/${workspaceId}/knowledge/search?q=perf`,
+      headers: saHeaders,
+      samples,
+      concurrency,
+      thresholdMs: 500,
+    }),
+  );
+}
+if (phaseId) {
+  results.push(
+    await measureEndpoint({
+      name: "phase detail",
+      url: `${baseUrl}/api/teams/${teamId}/projects/x/phases/${phaseId}`,
+      headers,
+      samples,
+      concurrency,
+      thresholdMs: 500,
+    }),
+  );
+}
+if (issueId) {
+  results.push(
+    await measureEndpoint({
+      name: "context generation",
+      url: `${baseUrl}/api/teams/${teamId}/agent/context`,
+      headers: { ...headers, "content-type": "application/json" },
+      method: "POST",
+      body: JSON.stringify({ kind: "issue", targetId: issueId }),
+      samples: Math.min(samples, 10),
+      concurrency: 1,
+      thresholdMs: 2_000,
+    }),
+  );
+}
+
 process.stdout.write(`${JSON.stringify({ baseUrl, results }, null, 2)}\n`);
 if (results.some((result) => !result.passed)) process.exitCode = 1;

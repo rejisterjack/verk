@@ -2,17 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
-import { Markdown } from "@tiptap/markdown";
-import { Placeholder } from "@tiptap/extension-placeholder";
 import { Collaboration } from "@tiptap/extension-collaboration";
-import StarterKit from "@tiptap/starter-kit";
-import { Table } from "@tiptap/extension-table";
-import { TableCell } from "@tiptap/extension-table-cell";
-import { TableHeader } from "@tiptap/extension-table-header";
-import { TableRow } from "@tiptap/extension-table-row";
-import { TaskItem } from "@tiptap/extension-task-item";
-import { TaskList } from "@tiptap/extension-task-list";
 import * as Y from "yjs";
+
+import { buildKnowledgeExtensions } from "@/lib/knowledge/editor-extensions";
 
 type SlashItem = { id: string; label: string; hint?: string };
 
@@ -41,12 +34,14 @@ export function TiptapMarkdownEditor({
   workspaceId,
   workspaceSlug,
   pageId,
+  teamId,
 }: {
   initialMarkdown: string;
   onChange: (markdown: string) => void;
   workspaceId: string;
   workspaceSlug: string;
   pageId: string;
+  teamId: string;
 }) {
   const lastEmitted = useRef<string | null>(null);
   // Slash menu: `/` at the start of a line opens block actions and insert searches.
@@ -236,13 +231,7 @@ export function TiptapMarkdownEditor({
   const editor = useEditor(
     {
       extensions: [
-        StarterKit.configure({
-          link: { openOnClick: false },
-          heading: { levels: [1, 2, 3, 4] },
-          // Collaboration brings its own (shared) history; local undo would diverge.
-          undoRedo: collab ? false : undefined,
-        }),
-        Markdown,
+        ...buildKnowledgeExtensions({ undoRedo: collab ? false : undefined }),
         // When realtime collaboration is live, the Yjs doc is the transient editing
         // state; markdown output still flows through the normal autosave path.
         ...(collab
@@ -252,15 +241,6 @@ export function TiptapMarkdownEditor({
               }),
             ]
           : []),
-        Table.configure({ resizable: false }),
-        TableRow,
-        TableHeader,
-        TableCell,
-        TaskList,
-        TaskItem.configure({ nested: true }),
-        Placeholder.configure({
-          placeholder: "Write in Markdown — or switch to Source for commands.",
-        }),
       ],
       // Markdown in, Markdown out: without the explicit content type the string would be
       // parsed with the wrong (HTML/JSON) assumption and corrupt the canonical format.
@@ -277,6 +257,8 @@ export function TiptapMarkdownEditor({
         attributes: {
           class:
             "tiptap-content min-h-[380px] px-4 py-3 text-[13.5px] leading-6 text-foreground outline-none",
+          "aria-label": "Page content (rich text)",
+          role: "textbox",
         },
       },
     },
@@ -301,6 +283,51 @@ export function TiptapMarkdownEditor({
     }
   }, [editor, initialMarkdown]);
 
+  // Collaboration bridge: while a live room exists, canonical saves from
+  // agents/API/MCP arrive as `knowledge` SSE events and are applied as ONE Yjs
+  // transaction — every peer converges through the room, and the canonical
+  // revision stays the single write authority.
+  useEffect(() => {
+    if (!collab || !teamId) return;
+    const stream = new EventSource(`/api/teams/${teamId}/events`);
+
+    stream.addEventListener("knowledge", (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          canonical?: Array<{ pageId?: string; revision?: number }>;
+        };
+        const hit = (data.canonical ?? []).find(
+          (entry) => entry.pageId === pageId,
+        );
+
+        if (!hit) return;
+        // Local unsaved edits win: the autosave/conflict flow reconciles them
+        // instead of the room being replaced mid-keystroke.
+        if (!editor || lastEmitted.current !== initialMarkdown) return;
+        void (async () => {
+          const res = await fetch(
+            `/api/workspaces/${workspaceId}/knowledge/pages/${pageId}`,
+          );
+
+          if (!res.ok) return;
+          const { body } = (await res.json()) as { body?: string };
+
+          if (typeof body !== "string" || body === lastEmitted.current) return;
+          collab.ydoc.transact(() => {
+            editor.commands.setContent(body, {
+              contentType: "markdown",
+              emitUpdate: true,
+            });
+          });
+        })();
+      } catch {
+        // Malformed event — the next poll re-offers it.
+      }
+    });
+
+    return () => stream.close();
+  }, [collab, editor, teamId, pageId, workspaceId, initialMarkdown]);
+
   if (!editor) return null;
 
   const button = (
@@ -310,7 +337,7 @@ export function TiptapMarkdownEditor({
     title?: string,
   ) => (
     <button
-      className={`rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
+      className={`min-w-7 rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors ${
         active
           ? "bg-default text-foreground"
           : "text-muted hover:bg-default/60 hover:text-foreground"
@@ -388,6 +415,38 @@ export function TiptapMarkdownEditor({
               .run();
           else editor.chain().focus().unsetLink().run();
         })}
+        {button(
+          "💬",
+          false,
+          () => {
+            // Quote-selection commenting: capture the selected text plus its
+            // surrounding context (the anchor the thread re-attaches with) and
+            // hand it to the comment form via the bridge event.
+            const { from, to } = editor.state.selection;
+            const quote = editor.state.doc.textBetween(from, to, " ").trim();
+
+            if (!quote) return;
+            const $pos = editor.state.doc.resolve(from);
+            const context = $pos.parent.textContent;
+            const start = Math.max(0, $pos.parentOffset - 40);
+
+            window.dispatchEvent(
+              new CustomEvent("verk-comment-anchor", {
+                detail: {
+                  quote: quote.slice(0, 500),
+                  prefix: context.slice(start, $pos.parentOffset).slice(-200),
+                  suffix: context
+                    .slice(
+                      $pos.parentOffset + (to - from),
+                      $pos.parentOffset + (to - from) + 40,
+                    )
+                    .slice(0, 200),
+                },
+              }),
+            );
+          },
+          "Comment on selection",
+        )}
       </div>
       {slash ? (
         <div

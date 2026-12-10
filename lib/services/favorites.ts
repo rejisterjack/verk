@@ -81,7 +81,7 @@ async function resolveTarget(
       });
 
       return row
-        ? { label: row.title, href: `${base}/docs#${targetId}` }
+        ? { label: row.title, href: `${base}/docs/${targetId}` }
         : null;
     }
     case "view": {
@@ -170,7 +170,7 @@ export async function listFavorites(
     });
   }
   for (const d of docs) {
-    lookup.set(`doc:${d.id}`, { label: d.title, href: `${base}/docs#${d.id}` });
+    lookup.set(`doc:${d.id}`, { label: d.title, href: `${base}/docs/${d.id}` });
   }
   for (const v of views) {
     if (v.shared || v.ownerId === userId) {

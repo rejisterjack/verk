@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
 import { prisma } from "@/lib/db";
+import { requireDocumentCapability } from "@/lib/services/knowledge-policy";
 import * as surface from "@/lib/services/surface";
 
 /**
@@ -9,7 +10,8 @@ import * as surface from "@/lib/services/surface";
  * the server three-way merges it with any save made in between, and answers 409 with
  * the current row only when the same lines truly conflict. This is the endpoint the
  * offline outbox's documentSave op targets, so a queued save lands exactly like an
- * online one.
+ * online one. Legacy route, but every page is a knowledge page now: the knowledge
+ * policy (space grants, restrictions, allowlists) applies before the team check does.
  */
 export async function PUT(
   request: NextRequest,
@@ -18,6 +20,12 @@ export async function PUT(
   try {
     const { teamId, documentId } = await context.params;
     const auth = await authenticateRequest(request, teamId);
+
+    await requireDocumentCapability(
+      documentId,
+      { type: "user", userId: auth.user.id! },
+      "EDIT",
+    );
     const body = (await request.json()) as Record<string, unknown>;
     const doc = await surface.saveDocument(
       teamId,
@@ -44,7 +52,14 @@ export async function DELETE(
   try {
     const { teamId, documentId } = await context.params;
 
-    await authenticateRequest(request, teamId);
+    const auth = await authenticateRequest(request, teamId);
+
+    // Hard delete is above edit power: require MANAGE through the knowledge policy.
+    await requireDocumentCapability(
+      documentId,
+      { type: "user", userId: auth.user.id! },
+      "MANAGE",
+    );
     await surface.deleteDocument(teamId, documentId);
 
     return new Response(null, { status: 204 });
@@ -60,7 +75,13 @@ export async function GET(
   try {
     const { teamId, documentId } = await context.params;
 
-    await authenticateRequest(request, teamId, "GUEST");
+    const auth = await authenticateRequest(request, teamId, "GUEST");
+
+    await requireDocumentCapability(
+      documentId,
+      { type: "user", userId: auth.user.id! },
+      "VIEW",
+    );
     const doc = await prisma.document.findFirst({
       where: { id: documentId, teamId },
       select: {

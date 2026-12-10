@@ -405,7 +405,7 @@ async function searchTeamLive(
         title: d.title,
         subtitle: "Doc",
         snippet: snippet(d.body, terms),
-        href: `${base}/docs#${d.id}`,
+        href: `${base}/docs/${d.id}`,
         score: scoreMatch(
           { title: d.title, body: d.body },
           terms,
@@ -717,7 +717,7 @@ async function searchIndex(
         title: row.title,
         subtitle: "Doc",
         snippet: snippet(row.body, parsed.terms),
-        href: `${base}/docs#${row.resourceId}`,
+        href: `${base}/docs/${row.resourceId}`,
         score: rounded,
       });
     } else if (row.kind === "customer") {

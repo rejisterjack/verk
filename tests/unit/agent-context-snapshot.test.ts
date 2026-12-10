@@ -120,6 +120,9 @@ const db = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/db", () => ({ prisma: db }));
+vi.mock("@/lib/services/knowledge-pages", () => ({
+  searchKnowledgePages: vi.fn(async () => []),
+}));
 vi.mock("@/lib/services/knowledge-policy", () => ({
   resolveDocumentAccess: vi.fn(async () => ({ capability: "VIEW" })),
 }));
@@ -130,6 +133,7 @@ vi.mock("@/lib/services/guest-scope", () => ({
 import {
   buildIssueContextSnapshot,
   getSnapshot,
+  previewContext,
 } from "@/lib/services/agent-context";
 import { sha256 } from "@/lib/utils";
 
@@ -287,6 +291,32 @@ function storedSnapshot(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+describe("previewContext", () => {
+  it("renders the same pack as a build without persisting anything", async () => {
+    const pack = await previewContext({ kind: "issue", id: "issue-1" }, AGENT);
+
+    expect(pack.tokenEstimate).toBeGreaterThan(0);
+    expect(pack.manifest.items.length).toBeGreaterThan(0);
+    // Read-only: the preview never opens a transaction or writes a snapshot.
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.contextSnapshot.create).not.toHaveBeenCalled();
+  });
+
+  it("matches the persisted build's markdown and hash for identical sources", async () => {
+    const preview = await previewContext(
+      { kind: "issue", id: "issue-1" },
+      AGENT,
+    );
+    const built = await buildIssueContextSnapshot("issue-1", AGENT, {
+      createdById: "agent-1",
+    });
+
+    expect(preview.markdown).toBe(built.markdown);
+    expect(preview.contentHash).toBe(built.contentHash);
+    expect(preview.tokenEstimate).toBe(built.tokenEstimate);
+  });
+});
 
 describe("getSnapshot authorization", () => {
   it("serves the stored bytes to the creator", async () => {

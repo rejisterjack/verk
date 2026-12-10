@@ -8,6 +8,8 @@ import { KnowledgeHeader } from "@/components/knowledge-header";
 import { KnowledgePageTools } from "@/components/knowledge-page-tools";
 import { MarkdownBody } from "@/components/markdown-body";
 import { ReviewerPicker } from "@/components/reviewer-picker";
+import { CommentAnchorBridge } from "@/components/comment-anchor-bridge";
+import { toggleFavoriteAction } from "@/lib/actions/favorites";
 import {
   addPageCommentAction,
   archivePageAction,
@@ -19,6 +21,8 @@ import {
 } from "@/lib/actions/knowledge";
 import { auth } from "@/lib/auth";
 import { knowledgeWorkspaceEnabled } from "@/lib/feature-flags";
+import { prisma } from "@/lib/db";
+import { favoriteIds } from "@/lib/services/favorites";
 import {
   getKnowledgePage,
   listSpacePages,
@@ -54,6 +58,21 @@ export default async function KnowledgePageView({
     detail.access.capability === "MANAGE";
   const canManage = detail.access.capability === "MANAGE";
   const canComment = canEdit || detail.access.capability === "COMMENT";
+  // Favorites are team-scoped rows (kind "doc"); the team's slug is needed for the
+  // toggle action's refresh, and the star state drives the header button.
+  const [starred, starTeam] = await Promise.all([
+    favoriteIds(session.user.id, page.teamId, "doc"),
+    prisma.team.findUnique({
+      where: { id: page.teamId },
+      select: { slug: true },
+    }),
+  ]);
+
+  async function toggleStarAction() {
+    "use server";
+    if (!starTeam) return;
+    await toggleFavoriteAction(starTeam.slug, "doc", page.id);
+  }
   // The approved pointer survives draft edits: whenever the working copy moved past it,
   // readers must know the page they see is not the approved version.
   const approvedWithDrafts = Boolean(
@@ -147,17 +166,29 @@ export default async function KnowledgePageView({
                 ? ` · ${page.lifecycle.toLowerCase()}`
                 : ""}
               {approvedWithDrafts ? (
-                <span className="ml-2 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-warning">
+                <span className="ml-2 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-foreground">
                   Approved version with draft changes
                 </span>
               ) : null}
             </p>
+            {starTeam ? (
+              <form action={toggleStarAction}>
+                <button
+                  className="text-[12px] text-muted transition-colors hover:text-foreground"
+                  title="Favorites"
+                  type="submit"
+                >
+                  {starred.has(page.id) ? "★ Favorited" : "☆ Favorite"}
+                </button>
+              </form>
+            ) : null}
             {canEdit ? (
               <KnowledgeEditor
                 initialBody={page.body}
                 initialRevision={page.revision}
                 initialTitle={page.title}
                 pageId={page.id}
+                teamId={page.teamId}
                 workspaceId={page.workspaceId!}
                 workspaceSlug={workspaceSlug}
               />
@@ -265,7 +296,7 @@ export default async function KnowledgePageView({
                   ? ` · review due ${page.reviewDueAt.toISOString().slice(0, 10)}`
                   : ""}
                 {page.reviewDueAt && page.reviewDueAt < new Date() ? (
-                  <span className="ml-1 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-warning">
+                  <span className="ml-1 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-foreground">
                     Stale
                   </span>
                 ) : null}
@@ -285,7 +316,7 @@ export default async function KnowledgePageView({
                         ?.revisionNumber ?? "?"}
                     </span>
                     {review.superseded ? (
-                      <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-warning">
+                      <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-foreground">
                         Superseded by later edits
                       </span>
                     ) : null}
@@ -379,6 +410,11 @@ export default async function KnowledgePageView({
                       <p className="text-[11px] font-medium text-muted">
                         {comment.author.name ?? "Unknown"}
                       </p>
+                      {(comment.anchor as { quote?: string } | null)?.quote ? (
+                        <blockquote className="mt-1 border-l-2 border-separator pl-2 text-[12px] italic text-muted">
+                          {(comment.anchor as { quote: string }).quote}
+                        </blockquote>
+                      ) : null}
                       <p className="mt-0.5 whitespace-pre-wrap text-foreground">
                         {comment.body}
                       </p>
@@ -470,21 +506,30 @@ export default async function KnowledgePageView({
                     workspaceSlug,
                     page.id,
                   )}
-                  className="flex items-center gap-2"
+                  className="space-y-1"
                 >
-                  <input
-                    required
-                    aria-label="Add a comment"
-                    className="h-8 min-w-0 flex-1 rounded-md border border-separator bg-background px-2.5 text-[13px] text-foreground"
-                    name="body"
-                    placeholder="Add a comment…"
+                  <CommentAnchorBridge />
+                  <input id="comment-anchor" name="anchor" type="hidden" />
+                  <p
+                    className="hidden text-[11px] text-muted"
+                    id="comment-anchor-preview"
                   />
-                  <button
-                    className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-white transition-colors hover:bg-accent/90"
-                    type="submit"
-                  >
-                    Comment
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <input
+                      required
+                      aria-label="Add a comment"
+                      className="h-8 min-w-0 flex-1 rounded-md border border-separator bg-background px-2.5 text-[13px] text-foreground"
+                      id="comment-body"
+                      name="body"
+                      placeholder="Add a comment…"
+                    />
+                    <button
+                      className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-white transition-colors hover:bg-accent/90"
+                      type="submit"
+                    >
+                      Comment
+                    </button>
+                  </div>
                 </form>
               ) : null}
             </section>
@@ -531,6 +576,19 @@ export default async function KnowledgePageView({
                 </ul>
               </section>
             ) : null}
+
+            <section className="rounded-xl border border-separator bg-overlay p-4 shadow-sm">
+              <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted">
+                Export
+              </h2>
+              <a
+                download
+                className="mt-2 inline-block text-[12px] font-medium text-accent hover:underline"
+                href={`/api/workspaces/${page.workspaceId}/knowledge/pages/${page.id}/export`}
+              >
+                Download this page (.md)
+              </a>
+            </section>
 
             <section className="rounded-xl border border-separator bg-overlay p-4 shadow-sm">
               <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted">

@@ -33,6 +33,7 @@ export function KnowledgeEditor({
   workspaceId,
   workspaceSlug,
   pageId,
+  teamId,
   initialTitle,
   initialBody,
   initialRevision,
@@ -40,6 +41,7 @@ export function KnowledgeEditor({
   workspaceId: string;
   workspaceSlug: string;
   pageId: string;
+  teamId: string;
   initialTitle: string;
   initialBody: string;
   initialRevision: number;
@@ -66,6 +68,35 @@ export function KnowledgeEditor({
 
   async function save(nextTitle: string, nextBody: string) {
     setStatus("saving");
+
+    // Offline: queue the save in the IndexedDB outbox instead of failing. The
+    // sync engine flushes it to this same workspace route with baseMarkdown, so
+    // the server three-way merges exactly like an online save.
+    const queueOffline = async () => {
+      const { isOfflineEnabled } = await import("@/lib/offline/feature");
+
+      if (!isOfflineEnabled()) return false;
+      const { queueDocumentSave } =
+        await import("@/lib/offline/document-repository");
+
+      await queueDocumentSave({
+        teamId,
+        documentId: pageId,
+        workspaceId,
+        title: nextTitle,
+        body: nextBody,
+        baseBody: savedBody,
+      });
+      setSavedTitle(nextTitle);
+      setSavedBody(nextBody);
+      setStatus("saved");
+      setMessage("Offline — saved locally and queued to sync.");
+      setTimeout(() => setStatus((s) => (s === "saved" ? "idle" : s)), 2000);
+
+      return true;
+    };
+
+    if (!navigator.onLine && (await queueOffline())) return;
     try {
       const response = await fetch(
         `/api/workspaces/${workspaceId}/knowledge/pages/${pageId}`,
@@ -128,6 +159,9 @@ export function KnowledgeEditor({
       setMessage("");
       setTimeout(() => setStatus((s) => (s === "saved" ? "idle" : s)), 2000);
     } catch {
+      // The network can drop mid-request: land the edit in the outbox rather
+      // than showing an error the user cannot act on.
+      if (await queueOffline()) return;
       setStatus("error");
       setMessage("Could not save. Retrying with your next change…");
     }
@@ -323,6 +357,7 @@ export function KnowledgeEditor({
           <TiptapMarkdownEditor
             initialMarkdown={body}
             pageId={pageId}
+            teamId={teamId}
             workspaceId={workspaceId}
             workspaceSlug={workspaceSlug}
             onChange={setBody}

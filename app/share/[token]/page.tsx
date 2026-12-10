@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { notFound } from "next/navigation";
 
 import { MarkdownBody } from "@/components/markdown-body";
+import { auth } from "@/lib/auth";
+import { rateLimitShared } from "@/lib/rate-limit";
 import {
   getLiveShareLink,
   recordShareAccess,
@@ -31,6 +33,30 @@ export default async function SharedPage({
 }) {
   const { token } = await params;
   const { error } = await searchParams;
+
+  // Token-enumeration throttle: page views are limited per IP + token prefix.
+  // Passcode guesses have their own stricter bucket on the session route.
+  const ip =
+    (await headers()).get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    "unknown";
+  const viewLimit = await rateLimitShared(
+    `share:view:${token.slice(0, 12)}:${ip}`,
+    30,
+    60_000,
+  );
+
+  if (!viewLimit.ok) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-16">
+        <h1 className="text-[16px] font-semibold text-foreground">
+          Too many requests
+        </h1>
+        <p className="mt-2 text-[13px] text-muted">
+          This link is being opened too often. Try again in a minute.
+        </p>
+      </div>
+    );
+  }
   const link = await getLiveShareLink(token);
 
   if (!link) notFound();
@@ -81,6 +107,7 @@ export default async function SharedPage({
 
   // Count an access only when content is actually served.
   void recordShareAccess(link.id);
+  const session = await auth();
 
   return (
     <div className="mx-auto max-w-3xl space-y-4 px-4 py-10">
@@ -97,6 +124,36 @@ export default async function SharedPage({
       ) : (
         <p className="italic text-[13px] text-muted">No content yet.</p>
       )}
+      {link.scope === "COMMENT" ? (
+        session?.user?.id ? (
+          <form
+            action={`/share/${encodeURIComponent(token)}/comment`}
+            className="flex items-center gap-2"
+            method="POST"
+          >
+            <input
+              required
+              aria-label="Add a comment"
+              className="h-9 min-w-0 flex-1 rounded-md border border-separator bg-background px-3 text-[13px] text-foreground"
+              name="body"
+              placeholder="Add a comment…"
+            />
+            <button
+              className="h-9 rounded-md bg-accent px-3 text-[12px] font-medium text-white"
+              type="submit"
+            >
+              Comment
+            </button>
+          </form>
+        ) : (
+          <p className="text-[12px] text-muted">
+            <a className="text-accent hover:underline" href="/login">
+              Sign in
+            </a>{" "}
+            to comment on this page.
+          </p>
+        )
+      ) : null}
     </div>
   );
 }

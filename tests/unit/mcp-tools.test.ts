@@ -58,6 +58,8 @@ const WRITE_TOOLS = [
   "add_project_dependency",
   "remove_project_dependency",
   "set_customer_value",
+  "pin_context",
+  "manage_review",
 ];
 
 /** Reads that can show customer, release or document detail: MEMBER and above only. */
@@ -75,8 +77,8 @@ const ADMIN_TOOLS = ["list_automations", "list_audit_log"];
 describe("MCP tool surface", () => {
   const registered = tools("MEMBER");
 
-  it("registers 53 tools", () => {
-    expect(Object.keys(registered)).toHaveLength(53);
+  it("registers 57 tools", () => {
+    expect(Object.keys(registered)).toHaveLength(57);
     // Stage 3 surface: phases, knowledge retrieval, and proposal lifecycle.
     expect(Object.keys(registered)).toEqual(
       expect.arrayContaining([
@@ -86,6 +88,12 @@ describe("MCP tool surface", () => {
         "proposal_status",
         "request_context",
         "context_delta",
+        // Stage-5 parity: knowledge search, phase gates, context pinning,
+        // review management.
+        "search_knowledge",
+        "evaluate_phase",
+        "pin_context",
+        "manage_review",
       ]),
     );
   });

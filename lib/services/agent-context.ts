@@ -285,6 +285,66 @@ async function collectIssueContext(
     }
   }
 
+  // Step 5: permission-filtered full-text retrieval. The search service applies
+  // the ACL in SQL before ranking, so an inaccessible page can never leak into a
+  // pack — not even as a stub. Search sources are always optional and carry the
+  // APPROVED revision only (agents never read drafts via search); embeddings may
+  // rerank later but are never required.
+  if (issue.team.workspaceId) {
+    try {
+      const { searchKnowledgePages } =
+        await import("@/lib/services/knowledge-pages");
+      const results = (await searchKnowledgePages(
+        issue.team.workspaceId,
+        principal,
+        { query: issue.title, limit: 5 },
+      )) as Array<{
+        id: string;
+        title: string;
+        lifecycle: string;
+        updatedAt: Date;
+      }>;
+
+      for (const result of results) {
+        if (seen.has(result.id)) continue;
+
+        const page = await prisma.document.findUnique({
+          where: { id: result.id },
+          select: {
+            approvedRevisionId: true,
+            workspace: { select: { slug: true } },
+          },
+        });
+
+        // No approved revision → the page is draft-only; search never includes it.
+        if (!page?.approvedRevisionId) continue;
+        const revision = await prisma.documentRevision.findUnique({
+          where: { id: page.approvedRevisionId },
+          select: { body: true, contentHash: true },
+        });
+
+        if (!revision) continue;
+        seen.add(result.id);
+        sources.push({
+          sourceType: "page",
+          sourceId: result.id,
+          revisionId: page.approvedRevisionId,
+          contentHash: revision.contentHash,
+          reason: "search",
+          freshness: result.updatedAt,
+          required: false,
+          markdown: `# Search result: ${result.title}\n- Lifecycle: ${result.lifecycle.toLowerCase()} · approved revision\n\n${revision.body}`,
+          url: page.workspace
+            ? `/w/${page.workspace.slug}/knowledge/pages/${result.id}`
+            : null,
+        });
+      }
+    } catch {
+      // Retrieval is an optional ranking signal — a search outage must never
+      // fail a snapshot build; required and pinned sources still ship in full.
+    }
+  }
+
   return {
     teamId: issue.team.id,
     workspaceId: issue.team.workspaceId,
@@ -743,14 +803,15 @@ export type ContextBuildOptions = {
 };
 
 /**
- * Ranks, budgets, and persists a collected context. Deterministic for the same source
- * revisions. Required and pinned sources always ship in full; optional sources that do
- * not fit the budget degrade to one-line stubs recorded as truncated in the manifest.
+ * Ranks and budgets a collected context without writing anything: deterministic
+ * for the same source revisions. Required and pinned sources always ship in
+ * full; optional sources that do not fit degrade to one-line stubs recorded as
+ * truncated in the manifest. Shared by snapshot builds and UI previews.
  */
-async function persistContextSnapshot(
+async function rankAndBudgetContext(
   collected: CollectedContext,
   options: ContextBuildOptions,
-): Promise<ContextPack> {
+) {
   const tokenBudget = options.tokenBudget ?? DEFAULT_TOKEN_BUDGET;
   let remaining = tokenBudget;
   const ranked = collected.sources.map((source, index) => ({
@@ -823,9 +884,35 @@ async function persistContextSnapshot(
       tokenEstimate: source.tokens,
     })),
   };
-  // One transaction: the snapshot row (with its exact Markdown), the ordered item
-  // fragments, and the manifest stamped with the real snapshot id all land together —
-  // the persisted manifest self-identifies exactly like the returned one.
+
+  return {
+    markdown,
+    contentHash,
+    tokenBudget,
+    tokenEstimate,
+    ranked,
+    manifest,
+  };
+}
+
+/**
+ * Persists a ranked context as an immutable snapshot: the row, its ordered item
+ * fragments, and the manifest stamped with the real snapshot id land in one
+ * transaction — the persisted manifest self-identifies exactly like the
+ * returned one.
+ */
+async function persistContextSnapshot(
+  collected: CollectedContext,
+  options: ContextBuildOptions,
+): Promise<ContextPack> {
+  const {
+    markdown,
+    contentHash,
+    tokenBudget,
+    tokenEstimate,
+    ranked,
+    manifest,
+  } = await rankAndBudgetContext(collected, options);
   const snapshot = await prisma.$transaction(async (tx) => {
     const created = await tx.contextSnapshot.create({
       data: {
@@ -878,6 +965,41 @@ async function persistContextSnapshot(
   };
 }
 
+/** Resolves a target to its collected sources — shared by snapshot builds and previews. */
+async function collectContextTarget(
+  target:
+    | { kind: "issue" | "feature"; id: string }
+    | { kind: "phase"; id: string }
+    | { kind: "project"; id: string }
+    | { kind: "workspace"; id: string },
+  principal: PolicyPrincipal,
+  options: ContextBuildOptions = {},
+): Promise<CollectedContext> {
+  if (target.kind === "issue" || target.kind === "feature") {
+    const { teamId, workspaceId, sources } = await collectIssueContext(
+      target.id,
+      principal,
+      { allowDrafts: options.allowDrafts },
+    );
+
+    return {
+      kind: target.kind,
+      targetId: target.id,
+      teamId,
+      workspaceId,
+      sources,
+    };
+  }
+  if (target.kind === "phase") {
+    return collectPhaseContext(target.id, principal, options);
+  }
+  if (target.kind === "project") {
+    return collectProjectContext(target.id, principal, options);
+  }
+
+  return collectWorkspaceContext(target.id, principal, options);
+}
+
 /**
  * Builds and persists a context snapshot for any supported target. Issue and feature
  * targets share the issue collector (a feature IS a parent issue); phase, project, and
@@ -892,31 +1014,41 @@ export async function buildContextSnapshot(
   principal: PolicyPrincipal,
   options: ContextBuildOptions = {},
 ): Promise<ContextPack> {
-  let collected: CollectedContext;
-
-  if (target.kind === "issue" || target.kind === "feature") {
-    const { teamId, workspaceId, sources } = await collectIssueContext(
-      target.id,
-      principal,
-      { allowDrafts: options.allowDrafts },
-    );
-
-    collected = {
-      kind: target.kind,
-      targetId: target.id,
-      teamId,
-      workspaceId,
-      sources,
-    };
-  } else if (target.kind === "phase") {
-    collected = await collectPhaseContext(target.id, principal, options);
-  } else if (target.kind === "project") {
-    collected = await collectProjectContext(target.id, principal, options);
-  } else {
-    collected = await collectWorkspaceContext(target.id, principal, options);
-  }
+  const collected = await collectContextTarget(target, principal, options);
 
   return persistContextSnapshot(collected, options);
+}
+
+/**
+ * A human-readable preview of exactly what a context pack would contain: the same
+ * collection, ranking, and budgeting as buildContextSnapshot, but nothing is
+ * persisted. Powers the "Agent brief" pages; agents still receive persisted
+ * snapshots only. Always lenient — over-budget optional sources degrade to
+ * stubs (visible in the manifest) instead of failing the preview.
+ */
+export async function previewContext(
+  target:
+    | { kind: "issue" | "feature"; id: string }
+    | { kind: "phase"; id: string }
+    | { kind: "project"; id: string },
+  principal: PolicyPrincipal,
+  options: ContextBuildOptions = {},
+) {
+  const collected = await collectContextTarget(target, principal, options);
+  const ranked = await rankAndBudgetContext(collected, {
+    ...options,
+    strictBudget: false,
+  });
+
+  return {
+    kind: collected.kind,
+    targetId: collected.targetId,
+    markdown: ranked.markdown,
+    manifest: ranked.manifest,
+    contentHash: ranked.contentHash,
+    tokenEstimate: ranked.tokenEstimate,
+    tokenBudget: ranked.tokenBudget,
+  };
 }
 
 /** Back-compat entry point for issue-targeted packs (claims, legacy callers). */
@@ -934,15 +1066,15 @@ export async function buildIssueContextSnapshot(
 
 /**
  * Context drift for heartbeats: compares each snapshot item's pinned revision against
- * the live source. Agents refresh only what moved.
+ * the live source. Agents refresh only what moved. Authorized exactly like a
+ * snapshot read — drift data reveals source ids and revision pins, so an
+ * unauthorized caller gets the same 404 as for the snapshot itself.
  */
-export async function contextDelta(snapshotId: string) {
-  const snapshot = await prisma.contextSnapshot.findUnique({
-    where: { id: snapshotId },
-    include: { items: { orderBy: { rank: "asc" } } },
-  });
-
-  if (!snapshot) throw new AuthError("Snapshot not found", "NOT_FOUND", 404);
+export async function contextDelta(
+  snapshotId: string,
+  principal: PolicyPrincipal,
+) {
+  const snapshot = await getSnapshot(snapshotId, principal);
   const changed: Array<{
     sourceType: string;
     sourceId: string;

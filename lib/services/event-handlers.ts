@@ -87,6 +87,7 @@ let domainHandlersLoaded: Promise<void> | null = null;
 async function ensureDomainHandlers() {
   domainHandlersLoaded ??= Promise.all([
     import("./issue-event-handlers"),
+    import("./knowledge-event-handlers"),
     import("./search-event-handlers"),
   ]).then(
     () => undefined,

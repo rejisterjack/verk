@@ -23,6 +23,21 @@ export async function runDailyMaintenance() {
     kind: "analytics.snapshot_teams",
     dedupeKey: `analytics:snapshot:${snapshotDay}`,
   });
+
+  // Knowledge upkeep rides the daily sweep. Dedupe keys keep one run per day
+  // even when the maintenance job itself retries.
+  await enqueueJob({
+    kind: "knowledge.review_reminders",
+    dedupeKey: `knowledge:reminders:${snapshotDay}`,
+  });
+  await enqueueJob({
+    kind: "knowledge.stale_detect",
+    dedupeKey: `knowledge:stale:${snapshotDay}`,
+  });
+  await enqueueJob({
+    kind: "knowledge.compact_revisions",
+    dedupeKey: `knowledge:compact:${snapshotDay}`,
+  });
   const webhooksRetried = await retryDueDeliveries();
   const deliveriesPruned = await pruneDeliveries();
   const eventsPruned = await pruneDomainEvents();
@@ -37,6 +52,7 @@ export async function runDailyMaintenance() {
     sessionsPruned,
     searchReindexed,
     analyticsQueued: true,
+    knowledgeQueued: true,
     webhooksRetried,
     deliveriesPruned,
     eventsPruned,

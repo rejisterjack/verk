@@ -74,6 +74,31 @@ export class VerkClient {
     return (await response.json()) as T;
   }
 
+  /** Raw response for downloads and 202-queued exports (caller inspects status). */
+  private async requestRaw(path: string, init: RequestInit = {}) {
+    return this.fetcher(`${this.baseUrl}${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        ...init.headers,
+      },
+    });
+  }
+
+  /** Text body (Markdown downloads); non-2xx surfaces as VerkApiError. */
+  private async requestText(path: string) {
+    const response = await this.requestRaw(path);
+
+    if (!response.ok) {
+      throw new VerkApiError(
+        `Verk API returned ${response.status}`,
+        response.status,
+      );
+    }
+
+    return response.text();
+  }
+
   listIssues(
     teamId: string,
     query: { take?: number; cursor?: string; search?: string } = {},
@@ -186,6 +211,119 @@ export class VerkClient {
   getContextSnapshot(teamId: string, snapshotId: string) {
     return this.request<{ snapshot: Record<string, unknown> }>(
       `/api/teams/${encodeURIComponent(teamId)}/agent/context/${encodeURIComponent(snapshotId)}`,
+    );
+  }
+
+  // ---- Knowledge workspace -----------------------------------------------------------------
+
+  searchKnowledge(
+    workspaceId: string,
+    query: string,
+    filters?: { spaceId?: string; lifecycle?: string },
+  ) {
+    const params = new URLSearchParams({ q: query });
+
+    if (filters?.spaceId) params.set("spaceId", filters.spaceId);
+    if (filters?.lifecycle) params.set("lifecycle", filters.lifecycle);
+
+    return this.request<{
+      results: Array<{
+        id: string;
+        title: string;
+        lifecycle: string;
+        updatedAt: string;
+      }>;
+    }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/search?${params}`,
+    );
+  }
+
+  getKnowledgePage(workspaceId: string, pageId: string) {
+    return this.request<{
+      id: string;
+      title: string;
+      body: string;
+      lifecycle: string;
+      revision: number;
+      currentRevisionId: string | null;
+      approvedRevisionId: string | null;
+    }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/pages/${encodeURIComponent(pageId)}`,
+    );
+  }
+
+  /**
+   * Save a page. Pass baseMarkdown (the Markdown this edit started from) so the
+   * server three-way merges instead of overwriting; 412/409 surface as
+   * VerkApiError with codes STALE_REVISION / CONFLICT.
+   */
+  saveKnowledgePage(
+    workspaceId: string,
+    pageId: string,
+    input: {
+      title?: string;
+      body?: string;
+      baseMarkdown?: string;
+      revision?: number;
+      force?: boolean;
+    },
+  ) {
+    return this.request<{
+      id: string;
+      title: string;
+      body: string;
+      revision: number;
+      updatedAt: string;
+    }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/pages/${encodeURIComponent(pageId)}`,
+      { method: "PATCH", body: JSON.stringify(input) },
+    );
+  }
+
+  /** Single-page Markdown download (bundle-compatible frontmatter). */
+  exportKnowledgePageMarkdown(workspaceId: string, pageId: string) {
+    return this.requestText(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/pages/${encodeURIComponent(pageId)}/export`,
+    );
+  }
+
+  /**
+   * Export a space as a deterministic Markdown ZIP. Large spaces answer 202 with
+   * a jobId — poll `getKnowledgeExport` until it redirects to the archive.
+   */
+  exportKnowledgeSpace(workspaceId: string, spaceId: string) {
+    return this.requestRaw(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/spaces/${encodeURIComponent(spaceId)}/export`,
+    ).then(async (response) => {
+      if (response.status === 202) {
+        return {
+          queued: true as const,
+          ...(await response.json()),
+        };
+      }
+      if (!response.ok) {
+        throw new VerkApiError(
+          `Export failed (${response.status})`,
+          response.status,
+        );
+      }
+
+      return { queued: false as const, blob: await response.arrayBuffer() };
+    });
+  }
+
+  getKnowledgeExport(workspaceId: string, jobId: string) {
+    return this.requestRaw(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/exports/${encodeURIComponent(jobId)}`,
+    );
+  }
+
+  getPhaseReport(teamId: string, projectId: string, phaseId: string) {
+    return this.request<{
+      phase: Record<string, unknown>;
+      evaluation: Record<string, unknown>;
+    }>(
+      `/api/teams/${encodeURIComponent(teamId)}/projects/${encodeURIComponent(projectId)}/phases/${encodeURIComponent(phaseId)}`,
     );
   }
 

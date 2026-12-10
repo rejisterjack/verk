@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 
 import { AuthError } from "@/lib/errors";
 import { jsonError } from "@/lib/http-error";
+import { rateLimitShared } from "@/lib/rate-limit";
 import {
   importMarkdownBundle,
   previewMarkdownImport,
@@ -41,6 +42,16 @@ export async function POST(request: NextRequest, context: Context) {
 
     await requireSpaceCapability(spaceId, principal, "EDIT");
 
+    // Imports unzip, hash and page-create per file; throttle per user.
+    const importLimit = await rateLimitShared(
+      `knowledge:import:${principal.userId}`,
+      10,
+      60 * 60_000,
+    );
+
+    if (!importLimit.ok) {
+      return Response.json({ error: "Too many requests" }, { status: 429 });
+    }
     const zipBytes = new Uint8Array(await request.arrayBuffer());
     const dryRun = new URL(request.url).searchParams.get("dryRun") === "1";
 

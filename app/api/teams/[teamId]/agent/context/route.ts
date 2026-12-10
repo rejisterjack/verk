@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
 import { agentContextEnabled } from "@/lib/feature-flags";
+import { rateLimitShared } from "@/lib/rate-limit";
 import { buildContextSnapshot } from "@/lib/services/agent-context";
 
 type Context = { params: Promise<{ teamId: string }> };
@@ -21,6 +22,18 @@ export async function POST(request: NextRequest, context: Context) {
     }
     const { teamId } = await context.params;
     const auth = await authenticateRequest(request, teamId, "MEMBER");
+
+    // Context packs assemble several queries per build; throttle per caller so a
+    // misbehaving agent cannot turn this into a database amplifier.
+    const contextLimit = await rateLimitShared(
+      `agent:context:${auth.user.id}`,
+      10,
+      60_000,
+    );
+
+    if (!contextLimit.ok) {
+      return Response.json({ error: "Too many requests" }, { status: 429 });
+    }
     const body = (await request.json()) as {
       kind?: string;
       targetId?: string;

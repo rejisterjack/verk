@@ -24,6 +24,9 @@ export async function measureEndpoint(input: {
   name: string;
   url: string;
   headers?: Record<string, string>;
+  /** Defaults to GET; PATCH/POST gates (saves, context builds) pass a body. */
+  method?: string;
+  body?: string;
   samples: number;
   concurrency: number;
   thresholdMs: number;
@@ -40,7 +43,11 @@ export async function measureEndpoint(input: {
       const started = performance.now();
 
       try {
-        const response = await fetcher(input.url, { headers: input.headers });
+        const response = await fetcher(input.url, {
+          headers: input.headers,
+          method: input.method,
+          body: input.body,
+        });
 
         await response.arrayBuffer();
         if (!response.ok) failures += 1;

@@ -84,9 +84,14 @@ async function handleDocumentConflict(
   let serverBody: string | null = null;
 
   try {
-    const res = await fetch(`/api/teams/${op.teamId}/documents/${op.issueId}`, {
-      credentials: "same-origin",
-    });
+    const res = await fetch(
+      typeof op.payload.workspaceId === "string"
+        ? `/api/workspaces/${op.payload.workspaceId}/knowledge/pages/${op.issueId}`
+        : `/api/teams/${op.teamId}/documents/${op.issueId}`,
+      {
+        credentials: "same-origin",
+      },
+    );
 
     if (res.ok) {
       serverBody = ((await res.json()) as { body?: string }).body ?? null;
@@ -669,10 +674,32 @@ async function executeOp(op: OutboxOp): Promise<Response> {
   }
 
   if (op.op === "documentSave") {
-    // The op's issueId field carries the document id. PUT merges server-side against
-    // baseBody; a true same-line conflict comes back 409 and is rebased/parked.
-    // `force` is client-side only (parked-conflict resolution): a forced save simply
-    // omits baseBody so the server writes the chosen text as-is.
+    // The op's issueId field carries the document id. Workspace knowledge pages
+    // save through the workspace PATCH route (baseMarkdown merge + revision
+    // precondition); legacy team docs keep the PUT below. In both a true
+    // same-line conflict comes back 409 and is rebased/parked. `force` is
+    // client-side only (parked-conflict resolution): it writes the chosen text
+    // as-is with no merge base.
+    if (typeof op.payload.workspaceId === "string") {
+      return fetch(
+        `/api/workspaces/${op.payload.workspaceId}/knowledge/pages/${op.issueId}`,
+        {
+          method: "PATCH",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(op.payload.title ? { title: op.payload.title } : {}),
+            body: op.payload.body,
+            ...(op.payload.force
+              ? { force: true }
+              : typeof op.payload.baseBody === "string"
+                ? { baseMarkdown: op.payload.baseBody }
+                : {}),
+          }),
+        },
+      );
+    }
+
     return fetch(`/api/teams/${op.teamId}/documents/${op.issueId}`, {
       method: "PUT",
       credentials: "same-origin",

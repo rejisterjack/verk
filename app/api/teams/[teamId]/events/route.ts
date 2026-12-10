@@ -77,8 +77,20 @@ export async function GET(
                 createdAt: { gt: new Date(since) },
               },
             }),
+            // Canonical knowledge saves from agents/API/MCP: live collaboration
+            // rooms subscribe to these and apply them as Yjs transactions.
+            prisma.domainEvent.findMany({
+              where: {
+                teamId,
+                type: "knowledge.page.canonical_changed",
+                createdAt: { gt: new Date(since) },
+              },
+              orderBy: { createdAt: "asc" },
+              take: 20,
+              select: { payload: true },
+            }),
           ])
-            .then(([result, comments, updates]) => {
+            .then(([result, comments, updates, canonicalPages]) => {
               since = result.serverTime;
               const issues = allowed
                 ? result.issues.filter(
@@ -89,6 +101,15 @@ export async function GET(
               // A guest is not told which deleted ids ever existed in their scope: send none.
               const deletedIds = allowed ? [] : result.deletedIds;
 
+              if (canonicalPages.length) {
+                controller.enqueue(
+                  encoder.encode(
+                    `event: knowledge\ndata: ${JSON.stringify({
+                      canonical: canonicalPages.map((row) => row.payload),
+                    })}\n\n`,
+                  ),
+                );
+              }
               if (
                 !issues.length &&
                 !deletedIds.length &&

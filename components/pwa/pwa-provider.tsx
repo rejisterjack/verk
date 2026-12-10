@@ -47,6 +47,14 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       if (event.data?.type === "verk-sync-outbox") {
         void flushOutbox();
       }
+      // The worker detected a session change (sign-out, or another user signing
+      // in on this browser): drop the offline cache so no previous user's issues
+      // or documents stay readable while offline.
+      if (event.data?.type === "verk-purge-offline") {
+        void import("@/lib/offline/db")
+          .then(({ purgeOfflineDb }) => purgeOfflineDb())
+          .catch(() => {});
+      }
     };
 
     navigator.serviceWorker?.addEventListener("message", onMessage);

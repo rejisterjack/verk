@@ -634,6 +634,7 @@ export async function addKnowledgePageComment(
   pageId: string,
   body: string,
   parentId?: string | null,
+  anchor?: { quote: string; prefix?: string; suffix?: string } | null,
 ) {
   await requireDocumentCapability(pageId, principal, "COMMENT");
   const text = body.trim();
@@ -642,6 +643,22 @@ export async function addKnowledgePageComment(
   if (text.length > 10_000) {
     throw new AuthError("Comment is too long", "BAD_REQUEST", 400);
   }
+  // Inline anchors store Tiptap positions plus the selected text and surrounding
+  // context so threads can re-attach after edits; malformed input is dropped
+  // rather than rejected — an anchor is decoration, the comment is the payload.
+  const safeAnchor =
+    anchor && typeof anchor.quote === "string" && anchor.quote.trim()
+      ? {
+          quote: anchor.quote.slice(0, 500),
+          ...(typeof anchor.prefix === "string"
+            ? { prefix: anchor.prefix.slice(0, 200) }
+            : {}),
+          ...(typeof anchor.suffix === "string"
+            ? { suffix: anchor.suffix.slice(0, 200) }
+            : {}),
+        }
+      : null;
+
   if (parentId) {
     const parent = await prisma.documentComment.findFirst({
       where: { id: parentId, documentId: pageId },
@@ -654,7 +671,13 @@ export async function addKnowledgePageComment(
   }
 
   const comment = await prisma.documentComment.create({
-    data: { documentId: pageId, authorId: userId, body: text, parentId },
+    data: {
+      documentId: pageId,
+      authorId: userId,
+      body: text,
+      parentId,
+      ...(safeAnchor ? { anchor: safeAnchor } : {}),
+    },
     include: {
       author: { select: { name: true } },
       document: { select: { teamId: true } },

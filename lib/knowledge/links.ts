@@ -87,3 +87,19 @@ export function documentLinkTargetId(link: {
 export function isRemovableLinkKind(kind: DocumentLinkKind): boolean {
   return kind in LINK_KIND_TARGET;
 }
+
+/**
+ * A page's canonical workspace URL, or null when the page has not been migrated
+ * into a knowledge space (every pre-existing document was backfilled, so null is
+ * a defensive fallback, not an expected state). Shared by the legacy team-docs
+ * compat view and the legacy-URL redirect route so the two never drift.
+ */
+export function canonicalKnowledgePagePath(input: {
+  workspaceSlug: string | null | undefined;
+  spaceId: string | null | undefined;
+  pageId: string;
+}): string | null {
+  return input.workspaceSlug && input.spaceId
+    ? `/w/${input.workspaceSlug}/knowledge/pages/${input.pageId}`
+    : null;
+}

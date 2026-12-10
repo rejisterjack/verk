@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 
 import { prisma } from "@/lib/db";
+import { agentContextEnabled } from "@/lib/feature-flags";
 import { canSeeIssue } from "@/lib/services/guest-scope";
 import { IssueEditor } from "@/components/issue-editor";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -62,63 +63,75 @@ export default async function IssueDetailPage({
       issue.creatorId === user.id);
 
   return (
-    <IssueEditor
-      archived={Boolean(issue.archivedAt)}
-      canDelete={canDelete}
-      createdAt={issue.createdAt.toISOString()}
-      currentUserId={user.id}
-      cycles={cycles.map((c) => ({ id: c.id, name: c.name }))}
-      estimateScale={team.estimateScale}
-      favorite={starred.has(issue.id)}
-      githubRepo={team.githubRepo}
-      initialIssue={{
-        id: issue.id,
-        number: issue.number,
-        title: issue.title,
-        description: issue.description,
-        status: issue.status,
-        priority: issue.priority,
-        estimate: issue.estimate,
-        dueDate: issue.dueDate?.toISOString() ?? null,
-        startDate: issue.startDate?.toISOString() ?? null,
-        visibility: issue.visibility,
-        assigneeId: issue.assigneeId,
-        cycleId: issue.cycleId,
-        projectId: issue.projectId,
-        milestoneId: issue.milestoneId,
-        workflowStatusId: issue.workflowStatusId,
-        revision: issue.revision,
-      }}
-      initialLabelIds={issue.labels.map((l) => l.labelId)}
-      issueNumber={issue.number}
-      labels={labels.map((l) => ({
-        id: l.id,
-        name: l.name,
-        color: l.color,
-        group: l.group,
-      }))}
-      members={members.map((m) => m.user)}
-      milestones={projects.flatMap((p) =>
-        p.milestones.map((m) => ({ id: m.id, name: `${p.name}: ${m.name}` })),
-      )}
-      phases={phases}
-      projects={projects.map((p) => ({ id: p.id, name: p.name }))}
-      readOnly={isGuest}
-      readerIds={readerIds}
-      slaHours={team.slaHours}
-      slaWindow={{
-        timezone: team.timezone,
-        startHour: team.slaStartHour,
-        endHour: team.slaEndHour,
-        weekdays: team.slaWeekdays,
-      }}
-      teamId={team.id}
-      teamSlug={teamSlug}
-      workflows={workflows.map((workflow) => ({
-        id: workflow.id,
-        name: workflow.name,
-        key: workflow.key,
-      }))}
-    />
+    <>
+      {agentContextEnabled() ? (
+        <div className="mx-auto w-full max-w-4xl px-4 pt-3 md:px-6">
+          <a
+            className="text-[12px] text-accent hover:underline"
+            href={`/t/${teamSlug}/agent/brief?kind=issue&id=${issue.id}`}
+          >
+            Agent brief →
+          </a>
+        </div>
+      ) : null}
+      <IssueEditor
+        archived={Boolean(issue.archivedAt)}
+        canDelete={canDelete}
+        createdAt={issue.createdAt.toISOString()}
+        currentUserId={user.id}
+        cycles={cycles.map((c) => ({ id: c.id, name: c.name }))}
+        estimateScale={team.estimateScale}
+        favorite={starred.has(issue.id)}
+        githubRepo={team.githubRepo}
+        initialIssue={{
+          id: issue.id,
+          number: issue.number,
+          title: issue.title,
+          description: issue.description,
+          status: issue.status,
+          priority: issue.priority,
+          estimate: issue.estimate,
+          dueDate: issue.dueDate?.toISOString() ?? null,
+          startDate: issue.startDate?.toISOString() ?? null,
+          visibility: issue.visibility,
+          assigneeId: issue.assigneeId,
+          cycleId: issue.cycleId,
+          projectId: issue.projectId,
+          milestoneId: issue.milestoneId,
+          workflowStatusId: issue.workflowStatusId,
+          revision: issue.revision,
+        }}
+        initialLabelIds={issue.labels.map((l) => l.labelId)}
+        issueNumber={issue.number}
+        labels={labels.map((l) => ({
+          id: l.id,
+          name: l.name,
+          color: l.color,
+          group: l.group,
+        }))}
+        members={members.map((m) => m.user)}
+        milestones={projects.flatMap((p) =>
+          p.milestones.map((m) => ({ id: m.id, name: `${p.name}: ${m.name}` })),
+        )}
+        phases={phases}
+        projects={projects.map((p) => ({ id: p.id, name: p.name }))}
+        readOnly={isGuest}
+        readerIds={readerIds}
+        slaHours={team.slaHours}
+        slaWindow={{
+          timezone: team.timezone,
+          startHour: team.slaStartHour,
+          endHour: team.slaEndHour,
+          weekdays: team.slaWeekdays,
+        }}
+        teamId={team.id}
+        teamSlug={teamSlug}
+        workflows={workflows.map((workflow) => ({
+          id: workflow.id,
+          name: workflow.name,
+          key: workflow.key,
+        }))}
+      />
+    </>
   );
 }

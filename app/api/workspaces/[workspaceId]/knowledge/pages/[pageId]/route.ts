@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 
 import { AuthError } from "@/lib/errors";
 import { jsonError } from "@/lib/http-error";
+import { rateLimitShared } from "@/lib/rate-limit";
 import {
   archiveKnowledgePage,
   getKnowledgePage,
@@ -73,6 +74,18 @@ export async function PATCH(request: NextRequest, context: Context) {
     assertSessionWrite(request);
     await requirePageInWorkspace(pageId, workspaceId);
     const principal = await sessionKnowledgePrincipal();
+
+    // Saves are throttled per user independently of the global API limits so a
+    // runaway client (or replaying outbox) cannot hammer revision writes.
+    const saveLimit = await rateLimitShared(
+      `knowledge:save:${principal.userId}`,
+      60,
+      60_000,
+    );
+
+    if (!saveLimit.ok) {
+      return Response.json({ error: "Too many requests" }, { status: 429 });
+    }
     const body = (await request.json()) as Record<string, unknown>;
     const ifMatch = request.headers.get("if-match");
     const headerRevision = ifMatch

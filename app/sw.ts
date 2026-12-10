@@ -17,6 +17,23 @@ declare global {
 
 declare const self: ServiceWorkerGlobalScope;
 
+/**
+ * A per-session epoch derived from the request's cookies. Only the hash is used
+ * (as a cache-key suffix) — the value itself never leaves the service worker —
+ * so cached authenticated pages are partitioned per signed-in session and can
+ * never be served to a different user on the same browser.
+ */
+function cookieEpoch(cookieHeader: string | null): string {
+  if (!cookieHeader) return "anon";
+  let hash = 0;
+
+  for (let i = 0; i < cookieHeader.length; i += 1) {
+    hash = (hash * 31 + cookieHeader.charCodeAt(i)) | 0;
+  }
+
+  return (hash >>> 0).toString(36);
+}
+
 const serwist = new Serwist({
   precacheEntries: self.__SW_MANIFEST,
   skipWaiting: true,
@@ -78,8 +95,33 @@ const serwist = new Serwist({
             maxEntries: 32,
             maxAgeSeconds: 60 * 60 * 24,
           }),
+          {
+            // Partition every entry by the session epoch: the cache key carries
+            // the cookie hash, so a page cached under one session is invisible
+            // to the next (logout, user switch).
+            cacheKeyWillBeUsed: ({ request }: { request: Request }) => {
+              const url = new URL(request.url);
+
+              url.searchParams.set(
+                "__verk_epoch",
+                cookieEpoch(request.headers.get("cookie")),
+              );
+
+              return new Request(url, request);
+            },
+          },
         ],
       }),
+    },
+    // External share views and authorized asset/share-link endpoints are
+    // deliberately network-only: their responses must never sit in a cache.
+    {
+      matcher: ({ url, sameOrigin }) =>
+        sameOrigin &&
+        (url.pathname.startsWith("/share") ||
+          url.pathname.includes("/share-links") ||
+          url.pathname.includes("/assets/")),
+      handler: new NetworkOnly(),
     },
     // Issue reads and sync responses deliberately stay network-only. Offline
     // issue state lives in IndexedDB; caching API responses here can replay an
@@ -128,6 +170,37 @@ self.addEventListener("sync", (event) => {
         }),
     );
   }
+});
+
+// Session-change detection: navigations carry cookies, so the worker is the one
+// place that can see a sign-out or user switch happen. When the epoch changes
+// between two real sessions, drop cached pages and tell open tabs to drop the
+// offline cache (IndexedDB is origin-scoped, not user-scoped).
+let lastEpoch: string | null = null;
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+
+  if (request.mode !== "navigate") return;
+  const epoch = cookieEpoch(request.headers.get("cookie"));
+  const changed = lastEpoch !== null && epoch !== lastEpoch;
+
+  lastEpoch = epoch;
+  if (!changed) return;
+
+  event.waitUntil(
+    (async () => {
+      await caches.delete("verk-pages");
+      const clients = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+
+      for (const client of clients) {
+        client.postMessage({ type: "verk-purge-offline" });
+      }
+    })(),
+  );
 });
 
 serwist.addEventListeners();

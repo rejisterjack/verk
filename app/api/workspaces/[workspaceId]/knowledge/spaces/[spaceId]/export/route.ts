@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";
+import { rateLimitShared } from "@/lib/rate-limit";
 import { exportSpaceMarkdown } from "@/lib/services/knowledge-export";
 import { listSpacePages } from "@/lib/services/knowledge-pages";
 import {
@@ -25,8 +26,60 @@ export async function GET(request: NextRequest, context: Context) {
     }
     const principal = await knowledgePrincipalFromRequest(request, workspaceId);
 
+    // Exports zip every visible page; throttle per subject (user or service
+    // account) so repeated downloads cannot become a database amplifier.
+    const exportSubject =
+      principal.type === "user"
+        ? principal.userId
+        : principal.type === "serviceAccount"
+          ? principal.serviceAccountId
+          : "anonymous";
+    const exportLimit = await rateLimitShared(
+      `knowledge:export:${exportSubject}`,
+      10,
+      60 * 60_000,
+    );
+
+    if (!exportLimit.ok) {
+      return Response.json({ error: "Too many requests" }, { status: 429 });
+    }
+
     await requireSpaceCapability(spaceId, principal, "VIEW");
     const visible = await listSpacePages(spaceId, principal);
+
+    // Large exports move to the durable queue: a serverless request should not
+    // zip hundreds of pages inline. The completed job row becomes the authorized
+    // download record (see …/knowledge/exports/{jobId}).
+    if (process.env.BLOB_READ_WRITE_TOKEN && principal.type === "user") {
+      const { ASYNC_EXPORT_MIN_PAGES } = await import(
+        "@/lib/services/knowledge-maintenance"
+      );
+
+      if (visible.length >= ASYNC_EXPORT_MIN_PAGES) {
+        const { enqueueJob } = await import("@/lib/services/jobs");
+        const anchorTeam = await prisma.team.findFirst({
+          where: { workspaceId },
+          orderBy: { createdAt: "asc" },
+          select: { id: true },
+        });
+        const job = await enqueueJob({
+          kind: "knowledge.export_space",
+          teamId: anchorTeam?.id ?? null,
+          workspaceId,
+          payload: {
+            spaceId,
+            workspaceId,
+            pageIds: visible.map((page) => page.id),
+            requestedById: principal.userId,
+          },
+        });
+
+        return Response.json(
+          { jobId: job.id, status: "queued", pages: visible.length },
+          { status: 202 },
+        );
+      }
+    }
     const zip = await exportSpaceMarkdown(
       spaceId,
       visible.map((page) => page.id),

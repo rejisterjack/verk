@@ -71,6 +71,27 @@ describe("GraphQL schema", () => {
     expect(parseAndCheck(deep).errors).toBeUndefined();
     expect(MAX_DEPTH).toBe(8);
   });
+
+  it("accepts the knowledge and phase-gate surface", () => {
+    const checked = parseAndCheck(`{
+      knowledgeSpaces { id name slug visibility reviewIntervalDays }
+      knowledgePage(id: "p1") { id title lifecycle revision approvedRevisionId }
+      pageTree(spaceId: "s1") { id title position children { id title } }
+      documentRevisions(pageId: "p1") { id revisionNumber kind contentHash }
+      documentReviews(pageId: "p1") { id status revisionId reviewerIds }
+      evaluatePhase(phaseId: "ph1")
+    }`);
+
+    expect(checked.errors).toBeUndefined();
+    expect(
+      parseAndCheck(`mutation {
+        createKnowledgePage(input: { spaceId: "s1", title: "Runbook" }) { id }
+        updateKnowledgePage(id: "p1", input: { body: "# New", revision: 2 }) { id revision }
+        requestPageReview(pageId: "p1", reviewerIds: ["u2"]) { id status }
+        decidePageReview(pageId: "p1", reviewId: "r1", decision: "APPROVED") { id status }
+      }`).errors,
+    ).toBeUndefined();
+  });
 });
 
 describe("GraphQL planning surface needs MEMBER", () => {
@@ -81,6 +102,12 @@ describe("GraphQL planning surface needs MEMBER", () => {
     "documents",
     "customers",
     "projectDependencies",
+    "knowledgeSpaces",
+    "knowledgePage",
+    "pageTree",
+    "documentRevisions",
+    "documentReviews",
+    "evaluatePhase",
   ] as const;
 
   it.each(reads)("%s refuses a GUEST key", async (name) => {

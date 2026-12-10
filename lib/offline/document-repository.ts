@@ -58,6 +58,8 @@ export type QueueDocumentSaveInput = {
   baseBody: string | null;
   projectId?: string | null;
   initiativeId?: string | null;
+  /** Workspace knowledge page: flush targets the workspace PATCH route. */
+  workspaceId?: string | null;
 };
 
 /**

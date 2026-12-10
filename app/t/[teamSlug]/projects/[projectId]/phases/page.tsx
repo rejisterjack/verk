@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { EmptyState } from "@/components/empty-state";
 import { ViewToolbar } from "@/components/page-header";
-import { phasesEnabled } from "@/lib/feature-flags";
+import { agentContextEnabled, phasesEnabled } from "@/lib/feature-flags";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { instantiatePhaseTemplate } from "@/lib/services/phase-templates";
 import {
@@ -205,13 +205,26 @@ export default async function ProjectPhasesPage({
                           {index + 1}.
                         </span>
                         <h2 className="text-[15px] font-semibold text-foreground">
-                          {phase.name}
+                          <NextLink
+                            className="hover:text-accent hover:underline"
+                            href={`/t/${teamSlug}/projects/${projectId}/phases/${phase.id}`}
+                          >
+                            {phase.name}
+                          </NextLink>
                         </h2>
                         <span
                           className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusPill[phase.status] ?? ""}`}
                         >
                           {phase.status.toLowerCase()}
                         </span>
+                        {agentContextEnabled() ? (
+                          <a
+                            className="ml-auto text-[12px] text-accent hover:underline"
+                            href={`/t/${teamSlug}/agent/brief?kind=phase&id=${phase.id}`}
+                          >
+                            Agent brief
+                          </a>
+                        ) : null}
                       </div>
                       {phase.goal ? (
                         <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-[12px] text-muted">

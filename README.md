@@ -231,8 +231,11 @@ Tools (47):
 - Releases, documents, customers, views: `list_releases`, `create_release`, `set_issue_release`, `list_documents`, `save_document` (pass `baseBody` so a save made in between is merged, not overwritten), `list_customers`, `add_customer_request`, `list_views`. The read tools here need a `MEMBER` key or above, because they can show detail a project-scoped guest must not see
 - AI: `summarize_issue`, `suggest_triage`
 - Coding-agent delegation: `claim_issue`, `agent_heartbeat`, `report_result`, `release_issue`
+- Knowledge and phase planning: `search_knowledge`, `get_knowledge_page`, `list_phases`, `evaluate_phase`, `request_context`, `context_delta`, `pin_context`, `manage_review`, `propose_change`, `proposal_status`
 
-Resources: `verk://backlog`, `verk://cycles`.
+Resources: `verk://backlog`, `verk://cycles`, `verk://context/{snapshotId}`, `verk://workspace/{workspaceId}/knowledge`, `verk://knowledge/{pageId}`, `verk://issue/{issueId}`, `verk://phase/{phaseId}`, and the read-only latest-snapshot templates `verk://project/{projectId}/context`, `verk://phase/{phaseId}/context`, `verk://issue/{issueId}/context`.
+
+**Webhooks.** Hooks subscribe per event: the issue-centric set (`issue.*`, `comment.created`, `attachment.*`, `project.updated`, `cycle.advanced`) plus opt-in knowledge (`knowledge.page.*`, `knowledge.review.*`, `knowledge.share.*`), phase (`phase.*`), and agent (`agent.claim.compensated`) events. New hooks default to the issue-centric set; knowledge/phase payloads carry ids and metadata only — never page bodies or tokens.
 
 **Key roles.** Each API key has a role: `GUEST` (read-only), `MEMBER` (the default) or `ADMIN`. A key can never be more powerful than the person who created it, and its power is capped by that person's _current_ team role. Demote the creator and their keys weaken at once; remove them from the team, or have SCIM deactivate them, and their keys stop working. Write tools need `MEMBER` or higher. Keys created before roles existed were backfilled to `ADMIN`, so nothing broke. Rotate them to a lower role when you can.
 
@@ -330,7 +333,7 @@ Verk has no Electron, iOS, or Android shell to build, sign, and publish separate
   sub-issues and document saves. State-changing operations supersede older queued state for
   the same target, while additive activity remains ordered.
 - Initiatives, SLA hour targets, and GitHub pull-request links are included. Status changes comment on linked pull requests when `GITHUB_TOKEN` is set. Verk does not merge pull requests.
-- MCP, SCIM, SAML, Linear import, the GitHub webhook, Slack, the issue agent, sign-in and demo reset are limited to 20 requests per minute per client IP (30 for sign-in routes). The counter lives in Postgres, so it is shared by every serverless instance, and the 21st request returns 429. If the database is briefly unreachable the limiter falls back to a per-instance counter instead of failing requests.
+- MCP, SCIM, SAML, Linear import, the GitHub webhook, Slack, the issue agent, sign-in and demo reset are limited to 20 requests per minute per client IP (30 for sign-in routes). The counter lives in Postgres, so it is shared by every serverless instance, and the 21st request returns 429. If the database is briefly unreachable the limiter falls back to a per-instance counter instead of failing requests. Knowledge surfaces throttle independently: page saves 60/min per user, comments 20/min, share-link views 30/min per IP, exports/imports 10/hour, agent context generation 10/min.
 - `GET /api/teams/{teamId}/export` downloads the team's issues as CSV or JSON (number, title, description, status, priority, estimate, people, project, cycle, labels, parent, due date and timestamps). It does not include comments, attachments or activity history.
 - Releases belong to a pipeline, and each pipeline has its own ordered stages (rename, reorder and delete them on the Releases page). Deleting a stage moves its issues to the first remaining stage.
 

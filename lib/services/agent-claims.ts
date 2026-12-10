@@ -318,7 +318,12 @@ export async function heartbeat(
   if (claim.contextSnapshotId) {
     const { contextDelta } = await import("@/lib/services/agent-context");
 
-    context = await contextDelta(claim.contextSnapshotId).catch(() => null);
+    // The heartbeat already proved the caller holds this claim, so the delta is
+    // authorized as the claim holder (the snapshot's creator).
+    context = await contextDelta(claim.contextSnapshotId, {
+      type: "user",
+      userId: agentUserId,
+    }).catch(() => null);
   }
 
   return { leaseExpiresAt, context };

@@ -15,6 +15,7 @@ import {
   deleteDocumentAction,
 } from "@/lib/actions/documents";
 import { prisma } from "@/lib/db";
+import { canonicalKnowledgePagePath } from "@/lib/knowledge/links";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as projectsService from "@/lib/services/projects";
 import { listDocuments } from "@/lib/services/surface";
@@ -57,9 +58,11 @@ export default async function TeamDocsPage({
       })
     : null;
   const canonicalHref = (doc: { id: string; spaceId: string | null }) =>
-    workspace && doc.spaceId
-      ? `/w/${workspace.slug}/knowledge/pages/${doc.id}`
-      : null;
+    canonicalKnowledgePagePath({
+      workspaceSlug: workspace?.slug,
+      spaceId: doc.spaceId,
+      pageId: doc.id,
+    });
 
   return (
     <div className="flex flex-col">

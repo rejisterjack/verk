@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { AuthError } from "@/lib/errors";
+import { rateLimitShared } from "@/lib/rate-limit";
 import { requireUser } from "@/lib/rbac";
 import {
   approvePageReview,
@@ -21,6 +23,24 @@ import { prisma } from "@/lib/db";
 
 function principalFor(userId: string) {
   return { type: "user" as const, userId };
+}
+
+/** The editor's hidden anchor input carries JSON; anything unparsable is ignored. */
+function parseAnchor(raw: FormDataEntryValue | null) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as {
+      quote?: unknown;
+      prefix?: unknown;
+      suffix?: unknown;
+    };
+
+    return typeof parsed.quote === "string"
+      ? (parsed as { quote: string; prefix?: string; suffix?: string })
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function createSpaceAction(
@@ -91,6 +111,19 @@ export async function addPageCommentAction(
   formData: FormData,
 ) {
   const user = await requireUser();
+  const commentLimit = await rateLimitShared(
+    `knowledge:comment:${user.id}`,
+    20,
+    60_000,
+  );
+
+  if (!commentLimit.ok) {
+    throw new AuthError(
+      "Too many comments. Try again shortly.",
+      "RATE_LIMITED",
+      429,
+    );
+  }
 
   await addKnowledgePageComment(
     user.id!,
@@ -98,6 +131,7 @@ export async function addPageCommentAction(
     pageId,
     String(formData.get("body") ?? ""),
     (formData.get("parentId") as string | null) || null,
+    parseAnchor(formData.get("anchor")),
   );
   revalidatePath(`/w/${workspaceSlug}/knowledge/pages/${pageId}`);
 }
