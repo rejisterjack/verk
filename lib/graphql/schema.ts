@@ -322,6 +322,9 @@ export const typeDefs = /* GraphQL */ `
     archiveIssue(id: ID!): Boolean!
     restoreIssue(id: ID!): Boolean!
     createPhase(projectId: ID!, input: CreatePhaseInput!): Phase!
+    deletePhase(projectId: ID!, phaseId: ID!): Boolean!
+    addPhaseRequirement(phaseId: ID!, input: PhaseRequirementInput!): Boolean!
+    recordPhaseApproval(phaseId: ID!, kind: String!, note: String): Boolean!
     transitionPhase(
       phaseId: ID!
       to: String!
@@ -347,6 +350,16 @@ export const typeDefs = /* GraphQL */ `
     goal: String
     startDate: String
     endDate: String
+  }
+
+  input PhaseRequirementInput {
+    type: String!
+    issueId: ID
+    milestoneId: ID
+    documentId: ID
+    dependsOnPhaseId: ID
+    approverId: ID
+    label: String
   }
 
   type KnowledgeSpace {
@@ -968,6 +981,65 @@ export const rootValue = {
       requirementStats: { total: 0, satisfied: 0 },
       issueCount: 0,
     };
+  },
+  async deletePhase(
+    args: { projectId: string; phaseId: string },
+    ctx: GqlContext,
+  ) {
+    assertRole(ctx.role, "MEMBER");
+    const { deletePhase } = await import("@/lib/services/phases");
+
+    await deletePhase(args.phaseId, ctx.teamId, ctx.role);
+
+    return true;
+  },
+  async addPhaseRequirement(
+    args: {
+      phaseId: string;
+      input: {
+        type: string;
+        issueId?: string;
+        milestoneId?: string;
+        documentId?: string;
+        dependsOnPhaseId?: string;
+        approverId?: string;
+        label?: string;
+      };
+    },
+    ctx: GqlContext,
+  ) {
+    assertRole(ctx.role, "MEMBER");
+    const { addPhaseRequirement } = await import("@/lib/services/phases");
+
+    await addPhaseRequirement(args.phaseId, ctx.teamId, {
+      type: args.input.type,
+      issueId: args.input.issueId,
+      milestoneId: args.input.milestoneId,
+      documentId: args.input.documentId,
+      dependsOnPhaseId: args.input.dependsOnPhaseId,
+      approverId: args.input.approverId,
+      label: args.input.label,
+    } as never);
+
+    return true;
+  },
+  async recordPhaseApproval(
+    args: { phaseId: string; kind: string; note?: string },
+    ctx: GqlContext,
+  ) {
+    assertRole(ctx.role, "MEMBER");
+    const { recordGateApproval } = await import("@/lib/services/phases");
+
+    await recordGateApproval(
+      args.phaseId,
+      ctx.teamId,
+      args.kind as "start" | "complete",
+      ctx.userId,
+      { userId: ctx.userId, role: ctx.role },
+      args.note,
+    );
+
+    return true;
   },
   async transitionPhase(
     args: {

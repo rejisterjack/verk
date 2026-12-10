@@ -56,15 +56,9 @@ async function collectIssueContext(
   workspaceId: string | null;
   sources: SelectedSource[];
 }> {
-  // Readability first: the target issue must be visible to this principal (membership,
-  // restricted-issue readers, guest project scope) before anything is assembled.
-  if (principal.type !== "user") {
-    throw new AuthError(
-      "Context snapshots require a user or team-scoped principal",
-      "FORBIDDEN",
-      403,
-    );
-  }
+  // Readability first: the target issue must be visible to this principal — users
+  // need membership plus issue scope (restricted readers, guest project scope);
+  // service accounts must be live, team-allowlisted holders of issues:read.
   const readable = await prisma.issue.findFirst({
     where: { id: issueId, archivedAt: null },
     select: {
@@ -77,22 +71,17 @@ async function collectIssueContext(
     },
   });
 
-  if (
-    !readable ||
-    !(await canSeeIssue(readable.teamId, principal.userId, readable))
-  ) {
+  if (!readable) {
     throw new AuthError("Issue not found", "NOT_FOUND", 404);
   }
-  // canSeeIssue is a post-filter for already-authenticated routes; snapshots are called
-  // from MCP/claims directly, so require the team membership explicitly.
-  const membership = await prisma.membership.findUnique({
-    where: {
-      userId_teamId: { userId: principal.userId, teamId: readable.teamId },
-    },
-    select: { id: true },
-  });
+  await requireCollectorAccess(principal, readable.teamId);
 
-  if (!membership) {
+  // canSeeIssue is a post-filter for already-authenticated routes; snapshots are
+  // called from MCP/claims directly, so users are checked explicitly here.
+  if (
+    principal.type === "user" &&
+    !(await canSeeIssue(readable.teamId, principal.userId, readable))
+  ) {
     throw new AuthError("Issue not found", "NOT_FOUND", 404);
   }
   const issue = await prisma.issue.findUnique({
@@ -352,7 +341,38 @@ async function collectIssueContext(
   };
 }
 
-/** Every collector anchors on the caller's team membership before reading anything. */
+/** Every collector anchors on the caller's access before reading anything. */
+async function requireCollectorAccess(
+  principal: PolicyPrincipal,
+  teamId: string,
+) {
+  if (principal.type === "serviceAccount") {
+    const account = await prisma.serviceAccount.findUnique({
+      where: { id: principal.serviceAccountId },
+      select: {
+        id: true,
+        scopes: true,
+        allowedTeamIds: true,
+        expiresAt: true,
+        revokedAt: true,
+      },
+    });
+
+    if (
+      !account ||
+      account.revokedAt ||
+      (account.expiresAt && account.expiresAt <= new Date()) ||
+      !account.allowedTeamIds.includes(teamId) ||
+      !account.scopes.includes("issues:read")
+    ) {
+      throw new AuthError("Not found", "NOT_FOUND", 404);
+    }
+
+    return;
+  }
+  await requireTeamMembership(teamId, principal.userId);
+}
+
 async function requireTeamMembership(teamId: string, userId: string) {
   const membership = await prisma.membership.findUnique({
     where: { userId_teamId: { userId, teamId } },
@@ -486,7 +506,7 @@ async function collectPhaseContext(
   });
 
   if (!phase) throw new AuthError("Phase not found", "NOT_FOUND", 404);
-  await requireTeamMembership(phase.teamId, principal.userId);
+  await requireCollectorAccess(principal, phase.teamId);
 
   const sources: SelectedSource[] = [];
 
@@ -579,7 +599,7 @@ async function collectProjectContext(
   });
 
   if (!project) throw new AuthError("Project not found", "NOT_FOUND", 404);
-  await requireTeamMembership(project.teamId, principal.userId);
+  await requireCollectorAccess(principal, project.teamId);
   const [phases, openIssues] = await Promise.all([
     prisma.projectPhase.findMany({
       where: { projectId },
@@ -661,20 +681,38 @@ async function collectWorkspaceContext(
   principal: PolicyPrincipal,
   _options: ContextBuildOptions,
 ): Promise<CollectedContext> {
-  if (principal.type !== "user") {
-    throw new AuthError(
-      "Context snapshots require a user or team-scoped principal",
-      "FORBIDDEN",
-      403,
-    );
-  }
-  const membership = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId: principal.userId } },
-    select: { id: true },
-  });
+  if (principal.type === "serviceAccount") {
+    const account = await prisma.serviceAccount.findUnique({
+      where: { id: principal.serviceAccountId },
+      select: {
+        workspaceId: true,
+        scopes: true,
+        expiresAt: true,
+        revokedAt: true,
+      },
+    });
 
-  if (!membership) {
-    throw new AuthError("Workspace not found", "NOT_FOUND", 404);
+    if (
+      !account ||
+      account.revokedAt ||
+      (account.expiresAt && account.expiresAt <= new Date()) ||
+      account.workspaceId !== workspaceId ||
+      !(
+        account.scopes.includes("issues:read") ||
+        account.scopes.includes("knowledge:read")
+      )
+    ) {
+      throw new AuthError("Workspace not found", "NOT_FOUND", 404);
+    }
+  } else {
+    const membership = await prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId: principal.userId } },
+      select: { id: true },
+    });
+
+    if (!membership) {
+      throw new AuthError("Workspace not found", "NOT_FOUND", 404);
+    }
   }
   const anchorTeam = await prisma.team.findFirst({
     where: { workspaceId },
@@ -1080,33 +1118,104 @@ export async function contextDelta(
     sourceId: string;
     was: string | null;
     now: string | null;
+    /** revision = same source moved; removed = gone/archived; inaccessible =
+     * access revoked since the snapshot; added = newly pinned or linked. */
+    change: "revision" | "removed" | "inaccessible" | "added";
   }> = [];
 
   for (const item of snapshot.items) {
     if (item.sourceType === "issue" && item.revisionId) {
       const issue = await prisma.issue.findUnique({
         where: { id: item.sourceId },
-        select: { revision: true },
+        select: {
+          revision: true,
+          teamId: true,
+          archivedAt: true,
+          projectId: true,
+          visibility: true,
+          creatorId: true,
+          assigneeId: true,
+        },
       });
 
-      if (issue && `r${issue.revision}` !== item.revisionId) {
+      if (!issue || issue.archivedAt) {
+        changed.push({
+          sourceType: "issue",
+          sourceId: item.sourceId,
+          was: item.revisionId,
+          now: null,
+          change: "removed",
+        });
+        continue;
+      }
+      // Guest project scope can shrink after a snapshot: report it rather than
+      // serving drift about an issue the caller can no longer open.
+      if (
+        principal.type === "user" &&
+        !(await canSeeIssue(issue.teamId, principal.userId, {
+          id: item.sourceId,
+          projectId: issue.projectId,
+          visibility: issue.visibility,
+          creatorId: issue.creatorId,
+          assigneeId: issue.assigneeId,
+        }))
+      ) {
+        changed.push({
+          sourceType: "issue",
+          sourceId: item.sourceId,
+          was: item.revisionId,
+          now: null,
+          change: "inaccessible",
+        });
+        continue;
+      }
+      if (`r${issue.revision}` !== item.revisionId) {
         changed.push({
           sourceType: "issue",
           sourceId: item.sourceId,
           was: item.revisionId,
           now: `r${issue.revision}`,
+          change: "revision",
         });
       }
     } else if (item.sourceType === "page") {
       const page = await prisma.document.findUnique({
         where: { id: item.sourceId },
-        select: { approvedRevisionId: true, currentRevisionId: true },
+        select: {
+          approvedRevisionId: true,
+          currentRevisionId: true,
+          archivedAt: true,
+        },
       });
 
-      // Unchanged while either pointer still matches the pinned revision: approved-pinned
-      // items survive draft edits, draft-pinned items track the moving draft.
+      if (!page || page.archivedAt) {
+        changed.push({
+          sourceType: "page",
+          sourceId: item.sourceId,
+          was: item.revisionId,
+          now: null,
+          change: "removed",
+        });
+        continue;
+      }
+      // Grants can be revoked after a snapshot: an inaccessible page is reported
+      // as such — never with content or revision detail.
+      const access = await resolveDocumentAccess(item.sourceId, principal);
+
+      if (!access.capability) {
+        changed.push({
+          sourceType: "page",
+          sourceId: item.sourceId,
+          was: item.revisionId,
+          now: null,
+          change: "inaccessible",
+        });
+        continue;
+      }
+      // Unchanged while either pointer still matches the pinned revision:
+      // approved-pinned items survive draft edits, draft-pinned items track the
+      // moving draft.
       if (
-        page &&
         item.revisionId !== page.approvedRevisionId &&
         item.revisionId !== page.currentRevisionId
       ) {
@@ -1115,6 +1224,7 @@ export async function contextDelta(
           sourceId: item.sourceId,
           was: item.revisionId,
           now: page.approvedRevisionId ?? page.currentRevisionId,
+          change: "revision",
         });
       }
     } else if (item.sourceType === "phase" && item.revisionId) {
@@ -1123,14 +1233,64 @@ export async function contextDelta(
         select: { revision: true },
       });
 
-      if (phase && `r${phase.revision}` !== item.revisionId) {
+      if (!phase) {
+        changed.push({
+          sourceType: "phase",
+          sourceId: item.sourceId,
+          was: item.revisionId,
+          now: null,
+          change: "removed",
+        });
+        continue;
+      }
+      if (`r${phase.revision}` !== item.revisionId) {
         changed.push({
           sourceType: "phase",
           sourceId: item.sourceId,
           was: item.revisionId,
           now: `r${phase.revision}`,
+          change: "revision",
         });
       }
+    }
+  }
+
+  // Newly relevant: pages pinned or linked to the target since the snapshot.
+  const linkAnchor =
+    snapshot.kind === "issue" || snapshot.kind === "feature"
+      ? { issueId: snapshot.targetId }
+      : snapshot.kind === "phase"
+        ? { phaseId: snapshot.targetId }
+        : snapshot.kind === "project"
+          ? { projectId: snapshot.targetId }
+          : null;
+
+  if (linkAnchor) {
+    const links = await prisma.documentLink.findMany({
+      where: { ...linkAnchor, document: { archivedAt: null } },
+      select: { documentId: true },
+      take: 20,
+    });
+    const known = new Set(
+      snapshot.items
+        .filter((item) => item.sourceType === "page")
+        .map((item) => item.sourceId),
+    );
+
+    for (const link of links) {
+      if (known.has(link.documentId)) continue;
+
+      const access = await resolveDocumentAccess(link.documentId, principal);
+
+      if (!access.capability) continue;
+      known.add(link.documentId);
+      changed.push({
+        sourceType: "page",
+        sourceId: link.documentId,
+        was: null,
+        now: null,
+        change: "added",
+      });
     }
   }
 

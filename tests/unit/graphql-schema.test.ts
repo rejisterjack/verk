@@ -89,6 +89,9 @@ describe("GraphQL schema", () => {
         updateKnowledgePage(id: "p1", input: { body: "# New", revision: 2 }) { id revision }
         requestPageReview(pageId: "p1", reviewerIds: ["u2"]) { id status }
         decidePageReview(pageId: "p1", reviewId: "r1", decision: "APPROVED") { id status }
+        deletePhase(projectId: "proj1", phaseId: "ph1")
+        addPhaseRequirement(phaseId: "ph1", input: { type: "EVIDENCE", label: "load report" })
+        recordPhaseApproval(phaseId: "ph1", kind: "start")
       }`).errors,
     ).toBeUndefined();
   });

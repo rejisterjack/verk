@@ -1,7 +1,6 @@
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
-import { prisma } from "@/lib/db";
 import * as surface from "@/lib/services/surface";
 
 function docShape(doc: {
@@ -30,18 +29,15 @@ export async function GET(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId, "GUEST");
-    const docs = await prisma.document.findMany({
-      where: { teamId },
-      select: {
-        id: true,
-        title: true,
-        body: true,
-        projectId: true,
-        initiativeId: true,
-        updatedAt: true,
-      },
-      orderBy: { updatedAt: "desc" },
+    const auth = await authenticateRequest(request, teamId, "GUEST");
+    // Every legacy doc is a knowledge page now: filter through the policy so a
+    // member without access to a restricted space never sees (or caches offline)
+    // pages they cannot open. The knowledge policy answers 404-shaped silence.
+    const { listTeamDocumentsForPrincipal } =
+      await import("@/lib/services/knowledge-pages");
+    const docs = await listTeamDocumentsForPrincipal(teamId, {
+      type: "user",
+      userId: auth.user.id!,
     });
 
     return Response.json({ documents: docs.map(docShape) });

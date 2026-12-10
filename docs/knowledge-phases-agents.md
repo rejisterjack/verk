@@ -5,15 +5,17 @@ permission matrices, MCP usage examples, and recovery procedures.
 
 ## Feature flags
 
-Flags default to **enabled**; set the env var to `"0"` to disable a surface. Flags are
-read at request time — no migration is ever required to back out.
+Flags default to **enabled in development/test** (opt-out with `=0`) and **disabled in
+production until explicitly enabled** (opt-in with `=1`) — a deploy never turns on a new
+surface silently. Flags are read at request time — no migration is ever required to back
+out.
 
 | Flag | Env var | Controls |
 | --- | --- | --- |
-| Knowledge workspace | `VERK_KNOWLEDGE_WORKSPACE=0` | Spaces, pages, grants, share links, search |
-| Phases | `VERK_PHASES=0` | Phase planning, gates, templates, roadmap, analytics |
-| Agent context | `VERK_AGENT_CONTEXT=0` | Context snapshots, deltas, retrieval routes |
-| Public sharing | `VERK_PUBLIC_SHARING=0` | Share-link creation/resolution (deployment-wide; the per-workspace admin toggle still applies) |
+| Knowledge workspace | `VERK_KNOWLEDGE_WORKSPACE` (prod: `=1` to enable; dev: `=0` to disable) | Spaces, pages, grants, share links, search |
+| Phases | `VERK_PHASES` (same) | Phase planning, gates, templates, roadmap, analytics |
+| Agent context | `VERK_AGENT_CONTEXT` (same) | Context snapshots, deltas, retrieval routes |
+| Public sharing | `VERK_PUBLIC_SHARING` (same) | Share-link creation/resolution (deployment-wide; the per-workspace admin toggle still applies) |
 | Realtime collaboration | `VERK_COLLABORATION_URL` (unset = off) | Hocuspocus/Yjs editing; clients fall back to autosave when unset |
 
 ## Deployment variables
@@ -190,3 +192,36 @@ the final hardening items to their homes:
   kind `doc`); favorites link through the legacy redirect to canonical URLs.
 - **E2E cleanup**: `bun scripts/cleanup-e2e-artifacts.mts` removes spec-created
   rows from the demo workspace after local Playwright runs.
+
+## Closure pass 2 (service-account correctness, rollout safety, parity)
+
+- **Tool-level MCP scopes**: `requireWrite(ctx, min, scopes)` — service
+  accounts must hold at least one of each tool's required scopes on top of the
+  role check (issue writes `issues:write`, planning writes `plans:write`,
+  knowledge writes `knowledge:write`, reviews `knowledge:write|review`,
+  context reads `issues:read|knowledge:read`, proposals any write scope).
+- **Service accounts build context packs**: every collector authorizes service
+  accounts directly (live + team-allowlisted + `issues:read`; workspace targets
+  require the account's own workspace + a read scope) instead of rejecting
+  non-user principals.
+- **Document ACL everywhere**: the legacy team documents list API and the phase
+  detail's document-target picker both filter through the knowledge policy —
+  restricted titles no longer leak.
+- **Delta classification**: `context_delta` now reports `revision`, `removed`
+  (archived/deleted), `inaccessible` (revoked grant / shrunk guest scope), and
+  `added` (newly pinned/linked pages) — never with content for inaccessible
+  sources.
+- **Knowledge favorites**: a Favorites card on the knowledge home
+  (policy-filtered) joins the page-header star; anchored comments were already
+  end-to-end (editor 💬 → bridge → storage → quote render).
+- **Phase template management + deletion**: "Manage templates" on the phases
+  page (save current phases as a template, list, delete — workspace admins) and
+  an admin-only danger-zone delete on the phase detail page; `deletePhase`
+  gained an optional role gate.
+- **API parity**: OpenAPI + SDK now cover spaces, space grants, share links
+  (create/revoke), page reviews, assets, and phase templates (CRUD +
+  instantiate); GraphQL gained `deletePhase`, `addPhaseRequirement`, and
+  `recordPhaseApproval` mutations.
+- **Production rollout safety**: all staged-rollout flags are opt-IN in
+  production (`VERK_<FLAG>=1`) and opt-out in dev/test — a deploy never turns
+  on a new surface silently. Documented in `.env.example`.

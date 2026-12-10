@@ -11,6 +11,7 @@ import { knowledgeWorkspaceEnabled } from "@/lib/feature-flags";
 import {
   ownedKnowledgePages,
   recentlyViewedPages,
+  favoriteKnowledgePages,
   recentKnowledgePages,
   reviewInboxPages,
   staleKnowledgePages,
@@ -92,14 +93,16 @@ export default async function KnowledgeHomePage({
 
   const workspace = membership.workspace;
   const principal = { type: "user" as const, userId: session.user.id };
-  const [spaces, recent, owned, inbox, stale, viewed] = await Promise.all([
-    listKnowledgeSpaces(workspace.id, principal),
-    recentKnowledgePages(workspace.id, principal),
-    ownedKnowledgePages(workspace.id, principal),
-    reviewInboxPages(workspace.id, principal),
-    staleKnowledgePages(workspace.id, principal),
-    recentlyViewedPages(workspace.id, principal),
-  ]);
+  const [spaces, recent, owned, inbox, stale, viewed, favorites] =
+    await Promise.all([
+      listKnowledgeSpaces(workspace.id, principal),
+      recentKnowledgePages(workspace.id, principal),
+      ownedKnowledgePages(workspace.id, principal),
+      reviewInboxPages(workspace.id, principal),
+      staleKnowledgePages(workspace.id, principal),
+      recentlyViewedPages(workspace.id, principal),
+      favoriteKnowledgePages(workspace.id, principal.userId, principal),
+    ]);
   const canAdmin = membership.role === "ADMIN" || membership.role === "OWNER";
 
   return (
@@ -308,6 +311,17 @@ export default async function KnowledgeHomePage({
             <PageList
               emptyText="Nothing is overdue."
               pages={stale}
+              workspaceSlug={workspaceSlug}
+            />
+          </section>
+
+          <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+            <h2 className="text-[14px] font-semibold text-foreground">
+              Favorites
+            </h2>
+            <PageList
+              emptyText="Star pages you revisit — they collect here."
+              pages={favorites}
               workspaceSlug={workspaceSlug}
             />
           </section>

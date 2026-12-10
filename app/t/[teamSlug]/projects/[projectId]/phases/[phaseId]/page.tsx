@@ -4,8 +4,10 @@ import { notFound, redirect } from "next/navigation";
 import { agentContextEnabled, phasesEnabled } from "@/lib/feature-flags";
 import { prisma } from "@/lib/db";
 import { requireTeamBySlug } from "@/lib/rbac";
+import { listTeamDocumentsForPrincipal } from "@/lib/services/knowledge-pages";
 import {
   addPhaseRequirement,
+  deletePhase,
   evaluatePhase,
   phaseReport,
   recordGateApproval,
@@ -92,12 +94,12 @@ export default async function PhaseDetailPage({
       select: { id: true, name: true, position: true },
       orderBy: { position: "asc" },
     }),
-    prisma.document.findMany({
-      where: { teamId, archivedAt: null },
-      select: { id: true, title: true },
-      orderBy: { updatedAt: "desc" },
-      take: 50,
-    }),
+    // Document targets for gate requirements go through the knowledge policy —
+    // a restricted page's title is itself information.
+    listTeamDocumentsForPrincipal(teamId, {
+      type: "user",
+      userId: ctx.user.id!,
+    }).then((rows) => rows.map((row) => ({ id: row.id, title: row.title }))),
     prisma.membership.findMany({
       where: { teamId },
       include: { user: { select: { id: true, name: true } } },
@@ -225,6 +227,21 @@ export default async function PhaseDetailPage({
     await requireTeamBySlug(teamSlug, "MEMBER");
     await setIssuePhase(String(formData.get("issueId") ?? ""), null);
     redirect(back);
+  }
+
+  /** Admins only: deleting removes the phase and its gate requirements. */
+  async function deletePhaseAction() {
+    "use server";
+    const actor = await requireTeamBySlug(teamSlug, "MEMBER");
+
+    if (
+      actor.membership.role !== "ADMIN" &&
+      actor.membership.role !== "OWNER"
+    ) {
+      throw new Error("Only admins can delete phases");
+    }
+    await deletePhase(phaseId, actor.team.id, actor.membership.role);
+    redirect(`/t/${teamSlug}/projects/${projectId}/phases`);
   }
 
   const statusPill: Record<string, string> = {
@@ -695,6 +712,25 @@ export default async function PhaseDetailPage({
           </form>
         ) : null}
       </section>
+
+      {isAdmin &&
+      (phase.status === "PLANNED" || phase.status === "CANCELLED") ? (
+        <section className={`${card} border-danger/40`}>
+          <h2 className={cardTitle}>Danger zone</h2>
+          <p className="mt-2 text-[12px] text-muted">
+            Deleting removes this phase and its gate requirements. Only planned
+            or cancelled phases with no issues can be deleted.
+          </p>
+          <form action={deletePhaseAction} className="mt-2">
+            <button
+              className="h-8 rounded-md border border-danger/40 bg-danger/10 px-3 text-[12px] font-medium text-danger"
+              type="submit"
+            >
+              Delete phase
+            </button>
+          </form>
+        </section>
+      ) : null}
     </div>
   );
 }

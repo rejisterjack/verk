@@ -189,7 +189,20 @@ export async function updatePhase(
   return updatedPhase;
 }
 
-export async function deletePhase(phaseId: string, teamId: string) {
+export async function deletePhase(
+  phaseId: string,
+  teamId: string,
+  actorRole?: Role,
+) {
+  // Optional role gate: callers that know the actor's role get defense in depth
+  // (deleting a phase removes its gate history), older callers are unchanged.
+  if (actorRole === "GUEST") {
+    throw new AuthError(
+      "Only team members can delete phases",
+      "FORBIDDEN",
+      403,
+    );
+  }
   const phase = await requirePhase(phaseId, teamId);
 
   if (phase.status !== "PLANNED" && phase.status !== "CANCELLED") {

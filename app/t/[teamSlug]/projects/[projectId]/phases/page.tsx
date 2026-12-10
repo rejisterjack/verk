@@ -70,6 +70,73 @@ export default async function ProjectPhasesPage({
     redirect(`/t/${teamSlug}/projects/${projectId}/phases`);
   }
 
+  /** Workspace admins: capture the project's current phases as a reusable template. */
+  async function saveTemplateAction(formData: FormData) {
+    "use server";
+    const ctx = await requireTeamBySlug(teamSlug, "MEMBER");
+    const team = await prisma.team.findUnique({
+      where: { id: ctx.team.id },
+      select: { workspaceId: true },
+    });
+    const membership = team?.workspaceId
+      ? await prisma.workspaceMember.findUnique({
+          where: {
+            workspaceId_userId: {
+              workspaceId: team.workspaceId,
+              userId: ctx.user.id!,
+            },
+          },
+          select: { role: true },
+        })
+      : null;
+    const { createPhaseTemplate } =
+      await import("@/lib/services/phase-templates");
+
+    await createPhaseTemplate(
+      ctx.user.id!,
+      team!.workspaceId!,
+      membership?.role ?? null,
+      {
+        name: String(formData.get("name") ?? ""),
+        description: String(formData.get("description") ?? ""),
+        phases: phases.map((phase) => ({
+          name: phase.name,
+          goal: phase.goal,
+        })),
+      },
+    );
+    redirect(`/t/${teamSlug}/projects/${projectId}/phases`);
+  }
+
+  async function deleteTemplateAction(formData: FormData) {
+    "use server";
+    const ctx = await requireTeamBySlug(teamSlug, "MEMBER");
+    const team = await prisma.team.findUnique({
+      where: { id: ctx.team.id },
+      select: { workspaceId: true },
+    });
+    const membership = team?.workspaceId
+      ? await prisma.workspaceMember.findUnique({
+          where: {
+            workspaceId_userId: {
+              workspaceId: team.workspaceId,
+              userId: ctx.user.id!,
+            },
+          },
+          select: { role: true },
+        })
+      : null;
+    const { deletePhaseTemplate } =
+      await import("@/lib/services/phase-templates");
+
+    await deletePhaseTemplate(
+      team!.workspaceId!,
+      membership?.role ?? null,
+      String(formData.get("templateId") ?? ""),
+    );
+    redirect(`/t/${teamSlug}/projects/${projectId}/phases`);
+  }
+
   async function createPhaseAction(formData: FormData) {
     "use server";
     const ctx = await requireTeamBySlug(teamSlug, "MEMBER");
@@ -181,6 +248,76 @@ export default async function ProjectPhasesPage({
               Create phases from template
             </button>
           </form>
+        ) : null}
+
+        {canEdit ? (
+          <details className="rounded-lg border border-separator bg-surface/50 p-3">
+            <summary className="cursor-pointer text-[12px] font-medium text-muted">
+              Manage templates
+            </summary>
+            <div className="mt-3 space-y-3">
+              <form
+                action={saveTemplateAction}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <input
+                  required
+                  aria-label="Template name"
+                  className="h-8 min-w-[180px] flex-1 rounded-md border border-separator bg-background px-2.5 text-[13px] text-foreground"
+                  name="name"
+                  placeholder="Template name (captures current phases)"
+                />
+                <input
+                  aria-label="Template description"
+                  className="h-8 min-w-[160px] flex-1 rounded-md border border-separator bg-background px-2.5 text-[13px] text-foreground"
+                  name="description"
+                  placeholder="Description (optional)"
+                />
+                <button
+                  className="h-8 rounded-md border border-separator bg-surface px-3 text-[12px] font-medium text-foreground hover:bg-default"
+                  type="submit"
+                >
+                  Save current phases as template
+                </button>
+              </form>
+              {templates.length > 0 ? (
+                <ul className="space-y-1.5 text-[12px]">
+                  {templates.map((template) => (
+                    <li
+                      key={template.id}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <span className="text-foreground">
+                        {template.name}
+                        {template.description ? (
+                          <span className="ml-2 text-muted">
+                            {template.description}
+                          </span>
+                        ) : null}
+                      </span>
+                      <form action={deleteTemplateAction}>
+                        <input
+                          name="templateId"
+                          type="hidden"
+                          value={template.id}
+                        />
+                        <button
+                          className="text-[11px] font-medium text-danger hover:underline"
+                          type="submit"
+                        >
+                          Delete
+                        </button>
+                      </form>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[12px] text-muted">
+                  No templates yet — save the current phases as one.
+                </p>
+              )}
+            </div>
+          </details>
         ) : null}
 
         {phases.length === 0 ? (

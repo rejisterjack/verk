@@ -8,6 +8,7 @@ import {
 import { z } from "zod";
 
 import { assertRole } from "@/lib/roles";
+import { AuthError } from "@/lib/errors";
 import * as commentsService from "@/lib/services/comments";
 import * as cyclesService from "@/lib/services/cycles";
 import * as issuesService from "@/lib/services/issues";
@@ -50,9 +51,29 @@ export function knowledgePrincipal(ctx: McpContext): PolicyPrincipal {
   return { type: "user", userId: ctx.userId };
 }
 
-/** Every write tool calls this first. GUEST keys are read-only. */
-export function requireWrite(ctx: McpContext, min: Role = "MEMBER") {
+/**
+ * Every write tool calls this first. GUEST keys are read-only. Service accounts
+ * must ALSO hold at least one of the tool's required scopes — the role alone is
+ * never enough, so a `knowledge:read`-only account can never touch issue writes.
+ */
+export function requireWrite(
+  ctx: McpContext,
+  min: Role = "MEMBER",
+  scopes?: readonly string[],
+) {
   assertRole(ctx.role, min);
+
+  if (
+    ctx.serviceAccount &&
+    scopes &&
+    !scopes.some((scope) => ctx.serviceAccount!.scopes.includes(scope))
+  ) {
+    throw new AuthError(
+      `This tool needs one of the scopes: ${scopes.join(", ")}`,
+      "FORBIDDEN",
+      403,
+    );
+  }
 }
 
 export function createVerkMcpServer(ctx: McpContext) {
@@ -173,7 +194,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       const { labelIds, ...rest } = args;
       const issue = await issuesService.createIssue(ctx.teamId, ctx.userId, {
         ...rest,
@@ -223,7 +244,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       const { id, labelIds, ...patch } = args;
 
       if (labelIds) {
@@ -257,7 +278,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       inputSchema: { id: z.string() },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       const issue = await issuesService.archiveIssue(
         ctx.teamId,
         args.id,
@@ -279,7 +300,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       inputSchema: { id: z.string() },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       const issue = await issuesService.restoreIssue(
         ctx.teamId,
         args.id,
@@ -321,7 +342,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       const result = await issuesService.bulkUpdateIssues(
         ctx.teamId,
         args,
@@ -399,7 +420,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const project = await projectsService.createProject(ctx.teamId, args);
 
       return {
@@ -423,7 +444,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const { id, ...patch } = args;
       const project = await projectsService.updateProject(
         ctx.teamId,
@@ -464,7 +485,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       const comment = await commentsService.addComment(
         ctx.teamId,
         args.issueId,
@@ -507,7 +528,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       inputSchema: { commentId: z.string() },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       await commentsService.deleteComment(
         ctx.teamId,
         args.commentId,
@@ -540,7 +561,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       const { addRelation } = await import("@/lib/services/relations");
       const relation = await addRelation(
         ctx.teamId,
@@ -747,7 +768,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       const { createSubIssue } = await import("@/lib/services/sub-issues");
       const { parentId, ...rest } = args;
       const issue = await createSubIssue(
@@ -772,7 +793,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       inputSchema: { id: z.string(), parentId: z.string().nullable() },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       const { setParent } = await import("@/lib/services/sub-issues");
       const issue = await setParent(
         ctx.teamId,
@@ -888,7 +909,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
 
       return json(await projectsService.createInitiative(ctx.teamId, args));
     },
@@ -908,7 +929,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const { id, ...patch } = args;
 
       return json(
@@ -926,7 +947,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       inputSchema: {},
     },
     async () => {
-      requireWrite(ctx, "MEMBER");
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const { listReleases } = await import("@/lib/services/releases");
 
       return json({ releases: await listReleases(ctx.teamId) });
@@ -947,7 +968,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const { createRelease } = await import("@/lib/services/releases");
 
       return json(await createRelease(ctx.teamId, args));
@@ -990,7 +1011,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       inputSchema: {},
     },
     async () => {
-      requireWrite(ctx, "MEMBER");
+      requireWrite(ctx, "MEMBER", ["knowledge:write"]);
       const { listTeamDocumentsForPrincipal } =
         await import("@/lib/services/knowledge-pages");
 
@@ -1019,7 +1040,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const { saveDocument } = await import("@/lib/services/surface");
 
       if (args.id) {
@@ -1054,7 +1075,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       inputSchema: {},
     },
     async () => {
-      requireWrite(ctx, "MEMBER");
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const { listCustomers } = await import("@/lib/services/surface");
 
       return json({ customers: await listCustomers(ctx.teamId) });
@@ -1075,7 +1096,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const { addCustomerRequest, createCustomer, listCustomers } =
         await import("@/lib/services/surface");
       let customerId = args.customerId;
@@ -1157,7 +1178,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       inputSchema: { projectId: z.string(), dependsOnId: z.string() },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const service = await import("@/lib/services/project-dependencies");
 
       try {
@@ -1191,7 +1212,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       inputSchema: { projectId: z.string(), dependsOnId: z.string() },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const service = await import("@/lib/services/project-dependencies");
 
       await service.removeDependency(
@@ -1218,7 +1239,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const { updateCustomerValue } = await import("@/lib/services/surface");
       const { customerId, ...value } = args;
 
@@ -1293,7 +1314,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       try {
         const claims = await import("@/lib/services/agent-claims");
 
@@ -1322,7 +1343,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       try {
         const claims = await import("@/lib/services/agent-claims");
 
@@ -1362,7 +1383,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       try {
         const claims = await import("@/lib/services/agent-claims");
 
@@ -1387,7 +1408,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       inputSchema: { issueId: z.string() },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:write"]);
       try {
         const claims = await import("@/lib/services/agent-claims");
 
@@ -1426,7 +1447,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:read", "knowledge:read"]);
       try {
         const { buildContextSnapshot } =
           await import("@/lib/services/agent-context");
@@ -1473,7 +1494,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       inputSchema: { snapshotId: z.string() },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["issues:read", "knowledge:read"]);
       try {
         const { contextDelta } = await import("@/lib/services/agent-context");
 
@@ -1593,7 +1614,11 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", [
+        "issues:write",
+        "plans:write",
+        "knowledge:write",
+      ]);
       try {
         const workspaceId = await resolveWorkspaceId();
 
@@ -1927,7 +1952,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["knowledge:write"]);
       try {
         const workspaceId = await resolveWorkspaceId();
 
@@ -1983,7 +2008,7 @@ export function createVerkMcpServer(ctx: McpContext) {
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["knowledge:write", "knowledge:review"]);
       try {
         const governance = await import("@/lib/services/knowledge-governance");
         const principal = knowledgePrincipal(ctx);

@@ -9,10 +9,13 @@ const db = vi.hoisted(() => ({
       teamId: "team-1",
       workspaceId: "ws-1",
       serviceAccountId: "sa-1",
+      kind: "issue",
+      targetId: "issue-1",
       team: { workspaceId: "ws-1" },
       items: [],
     })),
   },
+  documentLink: { findMany: vi.fn(async () => []) },
   serviceAccount: {
     findUnique: vi.fn(
       async () =>
@@ -30,7 +33,7 @@ const db = vi.hoisted(() => ({
 
 vi.mock("@/lib/db", () => ({ prisma: db }));
 
-import { knowledgePrincipal, type McpContext } from "@/lib/mcp/server";
+import { knowledgePrincipal, requireWrite, type McpContext } from "@/lib/mcp/server";
 import { contextDelta } from "@/lib/services/agent-context";
 
 describe("knowledgePrincipal (MCP scope ceiling)", () => {
@@ -112,5 +115,50 @@ describe("contextDelta authorization", () => {
     });
 
     expect(result.contextChanged).toBe(false);
+  });
+});
+
+describe("requireWrite scope enforcement (MCP)", () => {
+  const sa = (scopes: string[]): McpContext => ({
+    teamId: "team-1",
+    userId: "creator-user",
+    role: "MEMBER",
+    serviceAccount: {
+      id: "sa-1",
+      scopes,
+      allowedSpaceIds: [],
+      allowedTeamIds: ["team-1"],
+    },
+  });
+
+  it("a knowledge:read-only account cannot touch issue writes", () => {
+    expect(() =>
+      requireWrite(sa(["knowledge:read"]), "MEMBER", ["issues:write"]),
+    ).toThrow(/issues:write/);
+  });
+
+  it("an issues:write account passes the issue-write gate", () => {
+    expect(() =>
+      requireWrite(sa(["issues:write"]), "MEMBER", ["issues:write"]),
+    ).not.toThrow();
+  });
+
+  it("read tools with any-of scopes accept issues:read OR knowledge:read", () => {
+    expect(() =>
+      requireWrite(sa(["knowledge:read"]), "MEMBER", [
+        "issues:read",
+        "knowledge:read",
+      ]),
+    ).not.toThrow();
+  });
+
+  it("plain API keys are unaffected by scope requirements", () => {
+    expect(() =>
+      requireWrite(
+        { teamId: "t", userId: "u", role: "MEMBER" },
+        "MEMBER",
+        ["issues:write"],
+      ),
+    ).not.toThrow();
   });
 });

@@ -832,6 +832,50 @@ export async function staleKnowledgePages(
   return visible;
 }
 
+/**
+ * The user's favorited pages in this workspace (kind "doc" favorites across its
+ * teams), policy-filtered — a revoked grant removes the page from the list even
+ * though the favorite row remains.
+ */
+export async function favoriteKnowledgePages(
+  workspaceId: string,
+  userId: string,
+  principal: PolicyPrincipal,
+) {
+  const favorites = await prisma.favorite.findMany({
+    where: { userId, kind: "doc", team: { workspaceId } },
+    select: { targetId: true },
+  });
+
+  if (!favorites.length) return [];
+  const pages = await prisma.document.findMany({
+    where: {
+      id: { in: favorites.map((row) => row.targetId) },
+      workspaceId,
+      archivedAt: null,
+    },
+    select: {
+      id: true,
+      title: true,
+      slug: true,
+      lifecycle: true,
+      updatedAt: true,
+      space: { select: { id: true, name: true } },
+    },
+    orderBy: { updatedAt: "desc" },
+    take: 20,
+  });
+  const visible = [];
+
+  for (const page of pages) {
+    const access = await resolveDocumentAccess(page.id, principal);
+
+    if (access.capability) visible.push(page);
+  }
+
+  return visible;
+}
+
 /** Pages the principal opened recently, newest view first. */
 export async function recentlyViewedPages(
   workspaceId: string,

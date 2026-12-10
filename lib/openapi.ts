@@ -611,5 +611,377 @@ export const openApiDocument = {
         },
       },
     },
+    // ---- Knowledge governance: spaces, grants, shares, reviews ------------------
+    "/api/workspaces/{workspaceId}/knowledge/spaces": {
+      get: {
+        operationId: "listKnowledgeSpaces",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: { "200": { description: "Spaces the caller can see" } },
+      },
+      post: {
+        operationId: "createKnowledgeSpace",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["name"],
+                properties: {
+                  name: { type: "string" },
+                  description: { type: "string" },
+                  visibility: {
+                    type: "string",
+                    enum: ["WORKSPACE", "RESTRICTED"],
+                  },
+                  defaultCapability: {
+                    type: "string",
+                    enum: ["VIEW", "COMMENT", "EDIT", "MANAGE"],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: { "201": { description: "Created space" } },
+      },
+    },
+    "/api/workspaces/{workspaceId}/knowledge/spaces/{spaceId}/grants": {
+      get: {
+        operationId: "listSpaceGrants",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+          {
+            name: "spaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: { "200": { description: "Space grants (MANAGE)" } },
+      },
+      post: {
+        operationId: "addSpaceGrant",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+          {
+            name: "spaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  subjectType: {
+                    type: "string",
+                    enum: ["USER", "TEAM", "PROJECT_GUEST", "SERVICE_ACCOUNT"],
+                  },
+                  subjectId: { type: "string" },
+                  capability: {
+                    type: "string",
+                    enum: ["VIEW", "COMMENT", "EDIT", "MANAGE"],
+                  },
+                  expiresAt: { type: "string", format: "date-time" },
+                },
+              },
+            },
+          },
+        },
+        responses: { "201": { description: "Grant added" } },
+      },
+    },
+    "/api/workspaces/{workspaceId}/knowledge/pages/{pageId}/share-links": {
+      post: {
+        operationId: "createShareLink",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+          {
+            name: "pageId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  scope: { type: "string", enum: ["VIEW", "COMMENT"] },
+                  passcode: { type: "string" },
+                  expiresAt: { type: "string", format: "date-time" },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "201": {
+            description:
+              "Created link; the token is shown once and stored hashed",
+          },
+          "403": {
+            description:
+              "FORBIDDEN — workspace sharing disabled (admin toggle + deployment flag)",
+          },
+        },
+      },
+      delete: {
+        operationId: "revokeShareLink",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+          {
+            name: "pageId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: { id: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: { "204": { description: "Revoked" } },
+      },
+    },
+    "/api/workspaces/{workspaceId}/knowledge/pages/{pageId}/reviews": {
+      get: {
+        operationId: "listPageReviews",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+          {
+            name: "pageId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          "200": { description: "Reviews (pinned to exact revisions)" },
+        },
+      },
+      post: {
+        operationId: "requestPageReview",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+          {
+            name: "pageId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["reviewerIds"],
+                properties: {
+                  reviewerIds: { type: "array", items: { type: "string" } },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "201": { description: "Review opened against the current revision" },
+          "409": { description: "REVIEW_OPEN — a review is already pending" },
+        },
+      },
+    },
+    "/api/workspaces/{workspaceId}/knowledge/pages/{pageId}/assets": {
+      get: {
+        operationId: "listPageAssets",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+          {
+            name: "pageId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: { "200": { description: "Asset metadata (VIEW)" } },
+      },
+      post: {
+        operationId: "uploadPageAsset",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+          {
+            name: "pageId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "multipart/form-data": {
+              schema: {
+                type: "object",
+                properties: { file: { type: "string", format: "binary" } },
+              },
+            },
+          },
+        },
+        responses: {
+          "201": {
+            description:
+              "Asset (bytes in private storage; authorized download URL)",
+          },
+          "413": { description: "Over the 10 MB per-file limit" },
+        },
+      },
+    },
+    "/api/workspaces/{workspaceId}/phase-templates": {
+      get: {
+        operationId: "listPhaseTemplates",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: { "200": { description: "Workspace phase templates" } },
+      },
+      post: {
+        operationId: "createPhaseTemplate",
+        parameters: [
+          {
+            name: "workspaceId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["name", "phases"],
+                properties: {
+                  name: { type: "string" },
+                  description: { type: "string" },
+                  phases: { type: "array", items: { type: "object" } },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "201": { description: "Template created (workspace admins only)" },
+        },
+      },
+    },
+    "/api/teams/{teamId}/projects/{projectId}/phases/from-template": {
+      post: {
+        operationId: "instantiatePhaseTemplate",
+        parameters: [
+          {
+            name: "teamId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+          {
+            name: "projectId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: { templateId: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: {
+          "201": { description: "Phases created from the template" },
+        },
+      },
+    },
   },
 } as const;

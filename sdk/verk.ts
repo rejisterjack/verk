@@ -327,6 +327,89 @@ export class VerkClient {
     );
   }
 
+  // ---- Knowledge governance ----------------------------------------------------------------
+
+  /** The token is shown once in the response; it is stored hashed server-side. */
+  createShareLink(
+    workspaceId: string,
+    pageId: string,
+    input: {
+      scope?: "VIEW" | "COMMENT";
+      passcode?: string;
+      expiresAt?: string;
+    },
+  ) {
+    return this.request<{ id: string; url: string }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/pages/${encodeURIComponent(pageId)}/share-links`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  }
+
+  revokeShareLink(workspaceId: string, pageId: string, linkId: string) {
+    return this.request<void>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/pages/${encodeURIComponent(pageId)}/share-links`,
+      { method: "DELETE", body: JSON.stringify({ id: linkId }) },
+    );
+  }
+
+  addSpaceGrant(
+    workspaceId: string,
+    spaceId: string,
+    input: {
+      subjectType: "USER" | "TEAM" | "PROJECT_GUEST" | "SERVICE_ACCOUNT";
+      subjectId: string;
+      capability: "VIEW" | "COMMENT" | "EDIT" | "MANAGE";
+      expiresAt?: string;
+    },
+  ) {
+    return this.request<{ id: string }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/spaces/${encodeURIComponent(spaceId)}/grants`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  }
+
+  requestPageReview(
+    workspaceId: string,
+    pageId: string,
+    reviewerIds: string[],
+  ) {
+    return this.request<{ id: string; status: string }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/pages/${encodeURIComponent(pageId)}/reviews`,
+      { method: "POST", body: JSON.stringify({ reviewerIds }) },
+    );
+  }
+
+  listPhaseTemplates(workspaceId: string) {
+    return this.request<{ templates: Array<{ id: string; name: string }> }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/phase-templates`,
+    );
+  }
+
+  createPhaseTemplate(
+    workspaceId: string,
+    input: {
+      name: string;
+      description?: string;
+      phases: Array<{ name: string; goal?: string }>;
+    },
+  ) {
+    return this.request<{ id: string }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/phase-templates`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  }
+
+  instantiatePhaseTemplate(
+    teamId: string,
+    projectId: string,
+    templateId: string,
+  ) {
+    return this.request<{ phaseIds: string[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/projects/${encodeURIComponent(projectId)}/phases/from-template`,
+      { method: "POST", body: JSON.stringify({ templateId }) },
+    );
+  }
+
   createProtectedProposal(
     workspaceId: string,
     input: {
