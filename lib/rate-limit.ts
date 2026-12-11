@@ -45,6 +45,43 @@ export function resetRateLimits(): void {
   buckets.clear();
 }
 
+/** MCP budgets, per minute. Agents call in loops, so the real budget is the key's. */
+export const MCP_PER_IP_PER_MINUTE = 600;
+export const MCP_PER_KEY_PER_MINUTE = 240;
+
+function envLimit(name: string, fallback: number) {
+  const value = Number(process.env[name]);
+
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+/**
+ * The two MCP budgets. The address bucket only stops a flood from one place;
+ * the key's is the budget an agent works within, so a team of agents behind one
+ * address does not share it. Either can be changed by environment.
+ */
+export function mcpLimits() {
+  return {
+    perIp: envLimit("MCP_RATE_LIMIT_PER_IP", MCP_PER_IP_PER_MINUTE),
+    perKey: envLimit("MCP_RATE_LIMIT_PER_KEY", MCP_PER_KEY_PER_MINUTE),
+  };
+}
+
+/** What a throttled MCP call gets. When to come back is the useful part. */
+export function mcpTooManyRequests(bucket: "address" | "key") {
+  return Response.json(
+    {
+      error:
+        bucket === "key"
+          ? "Rate limit reached for this API key"
+          : "Too many requests from this address",
+      code: "RATE_LIMITED",
+      retryAfterSeconds: 60,
+    },
+    { status: 429, headers: { "Retry-After": "60" } },
+  );
+}
+
 /** The one statement `rateLimitShared` runs. Exported so tests can assert its shape. */
 export const SHARED_BUCKET_SQL = `
 INSERT INTO "RateLimitBucket" ("key", "count", "resetAt")

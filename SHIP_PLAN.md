@@ -439,7 +439,7 @@ A session query for one issue returns `startDate`. A logged-out POST is 401. A q
 
 P1. Not started. File: `app/api/mcp/route.ts`, `lib/mcp/server.ts`.
 
-Bearer `verk_...` calls the tool list. No key is 401. Rate limit is per IP. The plaintext key is not written into the plan or the report. Depends on API-05.
+Bearer `verk_...` calls the tool list. No key is 401. Rate limits are per IP and per key (600 and 240 a minute). The plaintext key is not written into the plan or the report. Depends on API-05.
 
 ### API-05 API keys
 
@@ -591,7 +591,7 @@ Acceptance: CSP exists and still allows `https://www.clarity.ms` on production o
 
 P1. Not started. Files: `lib/rate-limit.ts`, `RateLimitBucket`.
 
-Login is 30 per minute per address. MCP defaults to 20 per minute. Over the limit returns a throttle response, not a 500. If the database errors, the limiter fails open to memory and logs that fact. Depends on AUTH-01.
+Login is 30 per minute per address. MCP has two budgets: 600 a minute per address and 240 a minute per key, so agents behind one address do not share one. Either can be changed (`MCP_RATE_LIMIT_PER_IP`, `MCP_RATE_LIMIT_PER_KEY`). Over the limit returns 429 with a `Retry-After` header, not a 500. If the database errors, the limiter fails open to memory and logs that fact. Depends on AUTH-01.
 
 ### I18N-01 Locales
 

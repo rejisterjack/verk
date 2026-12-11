@@ -2,7 +2,11 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { NextRequest } from "next/server";
 
 import { createVerkMcpServer, type McpContext } from "@/lib/mcp/server";
-import { rateLimitShared } from "@/lib/rate-limit";
+import {
+  mcpLimits,
+  mcpTooManyRequests,
+  rateLimitShared,
+} from "@/lib/rate-limit";
 import { resolveApiKey } from "@/lib/services/api-keys";
 import { prisma } from "@/lib/db";
 
@@ -18,8 +22,12 @@ async function handle(request: NextRequest, teamId: string) {
   const ip =
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 
-  if (!(await rateLimitShared(`mcp:${ip}`)).ok) {
-    return Response.json({ error: "Too many requests" }, { status: 429 });
+  // Two budgets. The address bucket only stops a flood from one place; the real
+  // budget is the caller's, so agents behind one address do not share it.
+  const limits = mcpLimits();
+
+  if (!(await rateLimitShared(`mcp:ip:${ip}`, limits.perIp)).ok) {
+    return mcpTooManyRequests("address");
   }
   const header = request.headers.get("authorization");
 
@@ -89,6 +97,9 @@ async function handle(request: NextRequest, teamId: string) {
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
     });
+    if (!(await rateLimitShared(`mcp:key:${account.id}`, limits.perKey)).ok) {
+      return mcpTooManyRequests("key");
+    }
     const server = createVerkMcpServer(ctx);
 
     await server.connect(transport);
@@ -97,6 +108,13 @@ async function handle(request: NextRequest, teamId: string) {
   }
 
   const apiKey = await resolveApiKey(token);
+
+  if (
+    apiKey &&
+    !(await rateLimitShared(`mcp:key:${apiKey.id}`, limits.perKey)).ok
+  ) {
+    return mcpTooManyRequests("key");
+  }
 
   if (!apiKey || apiKey.teamId !== teamId) {
     return Response.json(

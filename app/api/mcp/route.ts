@@ -2,7 +2,11 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { NextRequest } from "next/server";
 
 import { createVerkMcpServer } from "@/lib/mcp/server";
-import { rateLimitShared } from "@/lib/rate-limit";
+import {
+  mcpLimits,
+  mcpTooManyRequests,
+  rateLimitShared,
+} from "@/lib/rate-limit";
 import { resolveApiKey } from "@/lib/services/api-keys";
 
 export const runtime = "nodejs";
@@ -11,8 +15,12 @@ async function handle(request: NextRequest) {
   const ip =
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 
-  if (!(await rateLimitShared(`mcp:${ip}`)).ok) {
-    return Response.json({ error: "Too many requests" }, { status: 429 });
+  // Two budgets. The address bucket only stops a flood from one place; the real
+  // budget is the key's, so agents behind one address do not share it.
+  const limits = mcpLimits();
+
+  if (!(await rateLimitShared(`mcp:ip:${ip}`, limits.perIp)).ok) {
+    return mcpTooManyRequests("address");
   }
   const header = request.headers.get("authorization");
 
@@ -30,6 +38,9 @@ async function handle(request: NextRequest) {
       { error: "Invalid API key", code: "UNAUTHORIZED" },
       { status: 401 },
     );
+  }
+  if (!(await rateLimitShared(`mcp:key:${apiKey.id}`, limits.perKey)).ok) {
+    return mcpTooManyRequests("key");
   }
 
   const transport = new WebStandardStreamableHTTPServerTransport({

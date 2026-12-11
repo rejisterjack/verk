@@ -118,13 +118,13 @@ whether any of it changed since.
 
 ## 6. Limits
 
-| Limit                  | Value                               |
-| ---------------------- | ----------------------------------- |
-| Requests               | 20 a minute per address by default  |
-| Issues per page        | 100 (`take`)                        |
-| Issues per bulk update | 200                                 |
-| Claim lease            | 1 to 240 minutes, 30 by default     |
-| Context pack           | 32k tokens by default, 200k at most |
+| Limit                  | Value                                               |
+| ---------------------- | --------------------------------------------------- |
+| Requests               | 240 a minute per key and 600 per address by default |
+| Issues per page        | 100 (`take`)                                        |
+| Issues per bulk update | 200                                                 |
+| Claim lease            | 1 to 240 minutes, 30 by default                     |
+| Context pack           | 32k tokens by default, 200k at most                 |
 
 Going over the request limit is answered with HTTP 429. A context pack over its
 budget fails with the code `CONTEXT_BUDGET_EXCEEDED`, naming what did not fit,
