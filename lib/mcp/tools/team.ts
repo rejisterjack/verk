@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { requireWrite, type McpContext } from "@/lib/mcp/context";
+import { json } from "@/lib/mcp/tools/shared";
 import * as cyclesService from "@/lib/services/cycles";
 import * as labelsService from "@/lib/services/labels";
 import * as membersService from "@/lib/services/members";
@@ -147,23 +148,15 @@ export function registerTeamTools(server: McpServer, ctx: McpContext): void {
       const { getWorkflow } = await import("@/lib/services/workflow");
       const statuses = await getWorkflow(ctx.teamId);
 
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              statuses.map((s) => ({
-                id: s.id,
-                name: s.name,
-                type: s.type,
-                color: s.color,
-              })),
-              null,
-              2,
-            ),
-          },
-        ],
-      };
+      // An object, like every other tool's answer: { statuses: [...] }.
+      return json({
+        statuses: statuses.map((s) => ({
+          id: s.id,
+          name: s.name,
+          type: s.type,
+          color: s.color,
+        })),
+      });
     },
   );
 

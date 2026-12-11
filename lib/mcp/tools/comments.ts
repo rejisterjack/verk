@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { requireWrite, type McpContext } from "@/lib/mcp/context";
 import { journal } from "@/lib/mcp/runs";
+import { json } from "@/lib/mcp/tools/shared";
 import * as commentsService from "@/lib/services/comments";
 
 /**
@@ -82,7 +83,7 @@ export function registerCommentTools(server: McpServer, ctx: McpContext): void {
         ctx.role,
       );
 
-      return { content: [{ type: "text", text: "deleted" }] };
+      return json({ deleted: true });
     },
   );
 }
