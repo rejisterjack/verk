@@ -222,6 +222,8 @@ codex mcp add verk \
 
 The skill and MCP connection are complementary: installing the skill does not grant access, and connecting MCP does not install the workflow guidance. Create a separate team-scoped key for each agent or trust boundary.
 
+A host with a small tool budget can take one part of the surface with `?tools=` on the MCP URL: `issues` (28 tools: issues, comments, search, bulk edits and the team's ids), `agent`, `planning`, `knowledge` or `admin`. Each part includes the issue tools, because the rest refer to them. Without it every tool is offered.
+
 Tools (70):
 
 - Issues, read: `list_issues` (typed filters, `cursor` from `nextCursor`, `updatedSince` to catch up, `withTotal` for a count, `archived: true` for the archive), `get_issue` (`include: ["comments", "subIssues", "relations"]`), `list_comments`, `list_sub_issues`, `search`, `find_similar_issues`

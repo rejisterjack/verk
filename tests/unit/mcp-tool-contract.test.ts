@@ -8,7 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { AuthError } from "@/lib/errors";
-import { createVerkMcpServer } from "@/lib/mcp/server";
+import { createVerkMcpServer, toolsetFromQuery } from "@/lib/mcp/server";
 import {
   AGENT_INSTRUCTIONS,
   annotationsFor,
@@ -305,6 +305,38 @@ describe("MCP tool standards", () => {
       ?.inputSchema as { properties?: Record<string, unknown> };
 
     expect(schema?.properties?.cursor).toBeDefined();
+  });
+
+  it("offers one part of the surface to a host with a small tool budget", async () => {
+    const client = await connectTo(
+      createVerkMcpServer(
+        { teamId: "t1", userId: "u1", role: "ADMIN" },
+        { toolset: "issues" },
+      ),
+    );
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+
+    expect(names).toHaveLength(28);
+    for (const name of [
+      "list_issues",
+      "update_issue",
+      "bulk_create_issues",
+      "search",
+      "get_team",
+    ]) {
+      expect(names).toContain(name);
+    }
+    for (const name of ["claim_issue", "create_initiative", "list_webhooks"]) {
+      expect(names).not.toContain(name);
+    }
+  });
+
+  it("refuses a part it does not know, and names the ones it does", () => {
+    expect(toolsetFromQuery(null)).toEqual({ toolset: "all" });
+    expect(toolsetFromQuery("agent")).toEqual({ toolset: "agent" });
+    expect(toolsetFromQuery("nope")).toMatchObject({
+      error: expect.stringContaining("issues"),
+    });
   });
 
   it("offers an idempotency key on every write, and only on writes", async () => {

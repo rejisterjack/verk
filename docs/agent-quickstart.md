@@ -30,6 +30,11 @@ is limited to named scopes, teams and an expiry.
 | Transport | Streamable HTTP                                                                               |
 | Auth      | `Authorization: Bearer verk_...`                                                              |
 
+Some hosts have a small tool budget. `?tools=` on the URL offers one part of
+the surface instead of all of it: `issues` (28 tools, everything needed to work
+issues), `agent`, `planning`, `knowledge` or `admin`. Each part includes the
+issue tools. Without it, all 70 are offered.
+
 Hosts name these three values differently. In a `mcpServers` block it looks
 like this:
 

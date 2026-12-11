@@ -1,7 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { NextRequest } from "next/server";
 
-import { createVerkMcpServer } from "@/lib/mcp/server";
+import { createVerkMcpServer, toolsetFromQuery } from "@/lib/mcp/server";
 import {
   mcpLimits,
   mcpTooManyRequests,
@@ -15,6 +15,16 @@ async function handle(request: NextRequest) {
   const ip =
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 
+  const toolset = toolsetFromQuery(
+    new URL(request.url).searchParams.get("tools"),
+  );
+
+  if ("error" in toolset) {
+    return Response.json(
+      { error: toolset.error, code: "BAD_REQUEST" },
+      { status: 400 },
+    );
+  }
   // Two budgets. The address bucket only stops a flood from one place; the real
   // budget is the key's, so agents behind one address do not share it.
   const limits = mcpLimits();
@@ -47,11 +57,14 @@ async function handle(request: NextRequest) {
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
   });
-  const server = createVerkMcpServer({
-    teamId: apiKey.teamId,
-    userId: apiKey.createdById,
-    role: apiKey.effectiveRole,
-  });
+  const server = createVerkMcpServer(
+    {
+      teamId: apiKey.teamId,
+      userId: apiKey.createdById,
+      role: apiKey.effectiveRole,
+    },
+    { toolset: toolset.toolset },
+  );
 
   await server.connect(transport);
 
