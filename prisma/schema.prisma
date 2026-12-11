@@ -552,6 +552,7 @@ model Team {
   askForms               AskForm[]
   domainEvents           DomainEvent[]
   backgroundJobs         BackgroundJob[]
+  agentRuns              AgentRun[]
   searchDocuments        SearchDocument[]
   analyticsSnapshots     AnalyticsSnapshot[]
   integrationCredentials IntegrationCredential[]
@@ -1028,6 +1029,25 @@ model ToolIdempotencyKey {
 
   @@unique([teamId, tool, key])
   @@index([expiresAt])
+}
+
+/// A span of agent work, so that what it changed can be put back.
+model AgentRun {
+  id        String    @id @default(cuid())
+  teamId    String
+  userId    String
+  status    String    @default("open")
+  /// What the run changed, oldest first, each with how to put it back.
+  ops       Json
+  /// What undoing did, change by change, once it has run.
+  report    Json?
+  createdAt DateTime  @default(now())
+  closedAt  DateTime?
+  undoneAt  DateTime?
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId, userId, status])
 }
 
 model IssueDeletion {
