@@ -3,7 +3,7 @@
 How to connect an AI agent to one team in Verk over MCP, and what it can do on
 the first day. For the wire-level facts, read `/llms.txt` on your Verk host.
 
-An agent gets 59 tools and a short guide that arrives when it connects. Reads
+An agent gets 70 tools and a short guide that arrives when it connects. Reads
 are safe to batch; writes are marked with annotations so a host can ask first.
 
 ## 1. Create a key
@@ -11,12 +11,12 @@ are safe to batch; writes are marked with annotations so a host can ask first.
 Team settings → **API keys** → create a key. It is shown once and starts with
 `verk_`. Pick the smallest role that fits the work:
 
-| Role   | Can                                                                                |
-| ------ | ---------------------------------------------------------------------------------- |
-| GUEST  | Read the issues a guest may see. Every write is refused.                           |
-| MEMBER | Read and write issues, comments, labels, projects, cycles, releases and documents. |
-| ADMIN  | Member, plus workflow statuses, automations and the audit log.                     |
-| OWNER  | Admin. Nothing in the tool list needs it.                                          |
+| Role   | Can                                                                                                  |
+| ------ | ---------------------------------------------------------------------------------------------------- |
+| GUEST  | Read the issues a guest may see. Every write is refused.                                             |
+| MEMBER | Read and write issues, comments, labels, projects, cycles, releases and documents.                   |
+| ADMIN  | Member, plus workflow statuses, automations, webhooks, the job queue, diagnostics and the audit log. |
+| OWNER  | Admin. Nothing in the tool list needs it.                                                            |
 
 A key can never do more than the person who created it. For a machine that
 should hold less, create a service account instead: its credential (`vksa_...`)

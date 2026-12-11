@@ -72,7 +72,7 @@ export const DEFAULT_WEBHOOK_EVENTS = [
   "cycle.advanced",
 ] as const;
 
-const webhookSchema = z.object({
+export const webhookSchema = z.object({
   url: z.string().url(),
   events: z
     .array(z.string())

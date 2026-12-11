@@ -367,6 +367,26 @@ export async function jobHealth(teamId?: string) {
   };
 }
 
+/** The team's most recent jobs: what is queued, what failed, and why. */
+export async function listJobs(teamId: string, take = 20) {
+  return prisma.backgroundJob.findMany({
+    where: { teamId },
+    orderBy: { createdAt: "desc" },
+    take: Math.min(100, take),
+    select: {
+      id: true,
+      kind: true,
+      status: true,
+      attempts: true,
+      maxAttempts: true,
+      runAt: true,
+      lastError: true,
+      completedAt: true,
+      createdAt: true,
+    },
+  });
+}
+
 export async function pruneJobs(now = new Date()): Promise<number> {
   const completedCutoff = new Date(now.getTime() - 14 * 86_400_000);
   const failedCutoff = new Date(now.getTime() - 30 * 86_400_000);

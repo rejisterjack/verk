@@ -10,6 +10,7 @@ import { registerCommentTools } from "@/lib/mcp/tools/comments";
 import { registerDiscoveryTools } from "@/lib/mcp/tools/discovery";
 import { registerIssueTools } from "@/lib/mcp/tools/issues";
 import { registerKnowledgeTools } from "@/lib/mcp/tools/knowledge";
+import { registerOperationsTools } from "@/lib/mcp/tools/operations";
 import { registerPlanningTools } from "@/lib/mcp/tools/planning";
 import { registerResources } from "@/lib/mcp/tools/resources";
 import { registerTeamTools } from "@/lib/mcp/tools/team";
@@ -43,6 +44,7 @@ export function createVerkMcpServer(ctx: McpContext) {
   registerTeamTools(server, ctx);
   registerPlanningTools(server, ctx);
   registerAdminTools(server, ctx);
+  registerOperationsTools(server, ctx);
   registerAgentTools(server, ctx);
   registerKnowledgeTools(server, ctx);
   registerResources(server, ctx);

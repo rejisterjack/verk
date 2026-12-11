@@ -222,6 +222,16 @@ describe("MCP tool standards", () => {
     expect(byName.get("create_issue")).toMatchObject({
       idempotentHint: false,
     });
+
+    // Removing a rule or a webhook removes a person's configuration.
+    for (const name of ["delete_automation", "delete_webhook"]) {
+      expect(byName.get(name), name).toMatchObject({ destructiveHint: true });
+    }
+
+    // Flipping a switch to the position it is already in changes nothing.
+    for (const name of ["set_automation_enabled", "set_webhook_enabled"]) {
+      expect(byName.get(name), name).toMatchObject({ idempotentHint: true });
+    }
   });
 
   it("gives the host a short guide when it connects", async () => {
@@ -266,9 +276,10 @@ describe("MCP tool standards", () => {
     );
     const listed = JSON.stringify(tools).length;
 
-    // Measured when the descriptions were rewritten: 17,029 and 43,741.
-    expect(described).toBeLessThan(22_000);
-    expect(listed).toBeLessThan(55_000);
+    // Measured when the descriptions were rewritten: 17,029 and 43,741, and
+    // about 53,000 listed once every write took an idempotency key.
+    expect(described).toBeLessThan(26_000);
+    expect(listed).toBeLessThan(72_000);
   });
 
   it("lets an agent page through issues", async () => {

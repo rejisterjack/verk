@@ -46,7 +46,9 @@ const READ_ONLY = new Set([
 const DESTRUCTIVE = new Set([
   "archive_issue",
   "bulk_update_issues",
+  "delete_automation",
   "delete_comment",
+  "delete_webhook",
   "remove_project_dependency",
 ]);
 
@@ -54,7 +56,9 @@ const DESTRUCTIVE = new Set([
 const IDEMPOTENT = new Set([
   "set_parent_issue",
   "set_issue_release",
+  "set_automation_enabled",
   "set_customer_value",
+  "set_webhook_enabled",
   "update_initiative",
   "update_issue",
   "update_project",
@@ -231,7 +235,7 @@ export const AGENT_INSTRUCTIONS = `Verk is a team issue tracker. You work in one
 
 Start by reading: get_team once, for the team's workflow status ids, labels, members, projects and cycles. Then list_issues for a page of issues (take up to 100; pass nextCursor back as cursor), get_issue for one issue (include: comments, subIssues or relations), search to find by words.
 
-To write: create_issue, update_issue, add_comment; bulk_create_issues for a list of issues, bulk_update_issues when one change fits many. Any write takes idempotencyKey: a call repeated with the same key cannot act twice. A workflowStatusId from list_statuses overrides status. Pass expectedRevision (the revision you read) to update_issue to refuse overwriting someone's change. For a risky change, dryRun: true first and send back the previewToken it returns.
+To write: create_issue, update_issue, add_comment; bulk_create_issues for a list of issues, bulk_update_issues when one change fits many. Any write takes idempotencyKey: a call repeated with the same key cannot act twice. A workflowStatusId from list_statuses overrides status. Pass expectedRevision (the revision you read) to update_issue to refuse overwriting someone's change. For a risky change, dryRun: true first and send back the previewToken it returns. An ADMIN key also reaches automations, webhooks, the job queue and get_diagnostics.
 
 To work an issue as an agent: claim_issue, agent_heartbeat while you work, then report_result or release_issue. request_context builds a context pack once; context_delta says whether it changed since.
 

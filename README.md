@@ -220,14 +220,14 @@ codex mcp add verk \
 
 The skill and MCP connection are complementary: installing the skill does not grant access, and connecting MCP does not install the workflow guidance. Create a separate team-scoped key for each agent or trust boundary.
 
-Tools (59):
+Tools (70):
 
 - Issues, read: `list_issues` (typed filters, `cursor` from `nextCursor`, `updatedSince` to catch up, `withTotal` for a count, `archived: true` for the archive), `get_issue` (`include: ["comments", "subIssues", "relations"]`), `list_comments`, `list_sub_issues`, `search`, `find_similar_issues`
 - Issues, write: `create_issue`, `bulk_create_issues` (up to 50 in one call), `update_issue` (`expectedRevision` to refuse overwriting a change, `dryRun` with a `previewToken`, and a `changes` list on every update), `archive_issue`, `restore_issue`, `bulk_update_issues` (`dryRun` with a `previewToken`), `add_comment`, `delete_comment`, `add_relation`, `create_sub_issue`, `set_parent_issue`
 - Teams and planning, read: `get_team` (the workflow statuses, labels, members, projects and cycles in one call), `list_cycles`, `list_members`, `list_projects`, `list_labels`, `list_statuses`, `list_initiatives`
 - Teams and planning, write: `create_project`, `update_project`, `create_status`, `create_initiative`, `update_initiative`, `add_project_dependency`, `remove_project_dependency`, `set_customer_value`
 - Project dependencies, read: `list_project_dependencies` (also lists scheduling conflicts and the projects ready to start; needs a `MEMBER` key)
-- Admin only (an `ADMIN` key, like the settings pages): `list_automations`, `list_audit_log`
+- Admin only (an `ADMIN` key, like the settings pages): `list_automations`, `create_automation`, `set_automation_enabled`, `delete_automation`, `list_webhooks`, `create_webhook` (returns the signing secret once), `set_webhook_enabled`, `delete_webhook`, `list_webhook_deliveries`, `retry_webhook_delivery`, `list_jobs`, `get_diagnostics`, `list_audit_log`
 - Releases, documents, customers, views: `list_releases`, `create_release`, `set_issue_release`, `list_documents`, `save_document` (pass `baseBody` so a save made in between is merged, not overwritten), `list_customers`, `add_customer_request`, `list_views`. The read tools here need a `MEMBER` key or above, because they can show detail a project-scoped guest must not see
 - AI: `summarize_issue`, `suggest_triage`
 - Coding-agent delegation: `claim_issue`, `agent_heartbeat`, `report_result`, `release_issue`

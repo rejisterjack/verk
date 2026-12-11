@@ -97,6 +97,7 @@ async function handle(request: NextRequest, teamId: string) {
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
     });
+
     if (!(await rateLimitShared(`mcp:key:${account.id}`, limits.perKey)).ok) {
       return mcpTooManyRequests("key");
     }

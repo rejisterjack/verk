@@ -74,13 +74,28 @@ const MEMBER_READ_TOOLS = [
 ];
 
 /** Settings-page data: ADMIN only, the same as the pages that show it. */
-const ADMIN_TOOLS = ["list_automations", "list_audit_log"];
+const ADMIN_TOOLS = [
+  "list_automations",
+  "list_audit_log",
+  // Operations: the same data as the admin settings pages.
+  "list_webhooks",
+  "create_webhook",
+  "set_webhook_enabled",
+  "delete_webhook",
+  "list_webhook_deliveries",
+  "retry_webhook_delivery",
+  "create_automation",
+  "set_automation_enabled",
+  "delete_automation",
+  "list_jobs",
+  "get_diagnostics",
+];
 
 describe("MCP tool surface", () => {
   const registered = tools("MEMBER");
 
-  it("registers 59 tools", () => {
-    expect(Object.keys(registered)).toHaveLength(59);
+  it("registers 70 tools", () => {
+    expect(Object.keys(registered)).toHaveLength(70);
     // Stage 3 surface: phases, knowledge retrieval, and proposal lifecycle.
     expect(Object.keys(registered)).toEqual(
       expect.arrayContaining([
