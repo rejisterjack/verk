@@ -94,8 +94,8 @@ const ADMIN_TOOLS = [
 describe("MCP tool surface", () => {
   const registered = tools("MEMBER");
 
-  it("registers 70 tools", () => {
-    expect(Object.keys(registered)).toHaveLength(70);
+  it("registers 73 tools", () => {
+    expect(Object.keys(registered)).toHaveLength(73);
     // Stage 3 surface: phases, knowledge retrieval, and proposal lifecycle.
     expect(Object.keys(registered)).toEqual(
       expect.arrayContaining([

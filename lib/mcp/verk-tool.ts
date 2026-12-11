@@ -50,10 +50,13 @@ const DESTRUCTIVE = new Set([
   "delete_comment",
   "delete_webhook",
   "remove_project_dependency",
+  "undo_run",
 ]);
 
 /** Writes that end in the same state when repeated, so a host may retry them. */
 const IDEMPOTENT = new Set([
+  "begin_run",
+  "end_run",
   "set_parent_issue",
   "set_issue_release",
   "set_automation_enabled",
@@ -240,7 +243,7 @@ export const AGENT_INSTRUCTIONS = `Verk is a team issue tracker. You work in one
 
 Start by reading: get_team once, for the team's workflow status ids, labels, members, projects and cycles. Then list_issues for a page of issues (take up to 100; pass nextCursor back as cursor), get_issue for one issue (include: comments, subIssues or relations), search to find by words.
 
-To write: create_issue, update_issue, add_comment; bulk_create_issues for a list of issues, bulk_update_issues when one change fits many. Any write takes idempotencyKey: a call repeated with the same key cannot act twice. A workflowStatusId from list_statuses overrides status. Pass expectedRevision (the revision you read) to update_issue to refuse overwriting someone's change. For a risky change, dryRun: true first and send back the previewToken it returns. An ADMIN key also reaches automations, webhooks, the job queue and get_diagnostics.
+To write: create_issue, update_issue, add_comment; bulk_create_issues for a list of issues, bulk_update_issues when one change fits many. Any write takes idempotencyKey: a call repeated with the same key cannot act twice. A workflowStatusId from list_statuses overrides status. Pass expectedRevision (the revision you read) to update_issue to refuse overwriting someone's change. For a risky change, dryRun: true first and send back the previewToken it returns. For a batch of changes, begin_run first and end_run after: undo_run puts them back. An ADMIN key also reaches automations, webhooks, the job queue and get_diagnostics.
 
 To work an issue as an agent: claim_issue, agent_heartbeat while you work, then report_result or release_issue. request_context builds a context pack once; context_delta says whether it changed since.
 

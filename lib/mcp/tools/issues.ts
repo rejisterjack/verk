@@ -5,6 +5,7 @@ import { z } from "zod";
 import { ConflictError } from "@/lib/errors";
 import { requireWrite, type McpContext } from "@/lib/mcp/context";
 import { fingerprint } from "@/lib/mcp/canonical";
+import { diffIssue, journal, openRun, type RunOp } from "@/lib/mcp/runs";
 import {
   PREVIEW_TTL_SECONDS,
   openPreview,
@@ -219,6 +220,13 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         labelIds,
       });
 
+      if (issue) {
+        await journal(ctx.teamId, ctx.userId, {
+          kind: "issue.create",
+          id: issue.id,
+        });
+      }
+
       return {
         content: [{ type: "text", text: JSON.stringify(issue, null, 2) }],
       };
@@ -394,6 +402,18 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         );
       }
 
+      // A run that is open remembers how to put this back.
+      const back = diffIssue(before, issue);
+
+      if (back) {
+        await journal(ctx.teamId, ctx.userId, {
+          kind: "issue.update",
+          id: issue.id,
+          revision: issue.revision,
+          ...back,
+        });
+      }
+
       return json({
         ...issue,
         changes: changesBetween(beforeView, view(issue), [
@@ -421,6 +441,14 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         ctx.userId,
       );
 
+      if (issue) {
+        await journal(ctx.teamId, ctx.userId, {
+          kind: "issue.archive",
+          id: issue.id,
+          revision: issue.revision,
+        });
+      }
+
       return {
         content: [{ type: "text", text: JSON.stringify(issue, null, 2) }],
       };
@@ -443,6 +471,14 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         ctx.role,
         ctx.userId,
       );
+
+      if (issue) {
+        await journal(ctx.teamId, ctx.userId, {
+          kind: "issue.restore",
+          id: issue.id,
+          revision: issue.revision,
+        });
+      }
 
       return {
         content: [{ type: "text", text: JSON.stringify(issue, null, 2) }],
@@ -592,12 +628,72 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         }
       }
 
+      // A run that is open remembers each issue, so undo_run can take the
+      // whole change back. The two extra reads happen only while one is open.
+      const run = await openRun(ctx.teamId, ctx.userId);
+      const before = run
+        ? await issuesService.listIssuesByIds(ctx.teamId, args.ids)
+        : [];
+
       const result = await issuesService.bulkUpdateIssues(
         ctx.teamId,
         input,
         ctx.role,
         ctx.userId,
       );
+
+      if (run) {
+        if (action === "delete") {
+          await journal(
+            ctx.teamId,
+            ctx.userId,
+            before.map((issue) => ({
+              kind: "irreversible" as const,
+              tool: "bulk_update_issues",
+              id: issue.id,
+              note: "deleted",
+            })),
+          );
+        } else {
+          const after = await issuesService.listIssuesByIds(
+            ctx.teamId,
+            before.map((issue) => issue.id),
+          );
+          const entries: RunOp[] = [];
+
+          for (const issue of before) {
+            const now = after.find((row) => row.id === issue.id);
+
+            if (!now) continue;
+
+            if (action === "archive") {
+              entries.push({
+                kind: "issue.archive",
+                id: issue.id,
+                revision: now.revision,
+              });
+            } else if (action === "restore") {
+              entries.push({
+                kind: "issue.restore",
+                id: issue.id,
+                revision: now.revision,
+              });
+            } else {
+              const back = diffIssue(issue, now);
+
+              if (back) {
+                entries.push({
+                  kind: "issue.update",
+                  id: issue.id,
+                  revision: now.revision,
+                  ...back,
+                });
+              }
+            }
+          }
+          await journal(ctx.teamId, ctx.userId, entries);
+        }
+      }
 
       return {
         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -634,6 +730,13 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         { toIssueId: args.toIssueId, type: args.type },
         ctx.userId,
       );
+
+      if (relation?.id) {
+        await journal(ctx.teamId, ctx.userId, {
+          kind: "relation.create",
+          id: relation.id,
+        });
+      }
 
       return {
         content: [{ type: "text", text: JSON.stringify(relation, null, 2) }],
@@ -686,6 +789,13 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         rest,
       );
 
+      if (issue) {
+        await journal(ctx.teamId, ctx.userId, {
+          kind: "issue.create",
+          id: issue.id,
+        });
+      }
+
       return {
         content: [{ type: "text", text: JSON.stringify(issue, null, 2) }],
       };
@@ -703,6 +813,11 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
     async (args) => {
       requireWrite(ctx, "MEMBER", ["issues:write"]);
       const { setParent } = await import("@/lib/services/sub-issues");
+      // Only read the old parent when a run is open and will want it back.
+      const run = await openRun(ctx.teamId, ctx.userId);
+      const previous = run
+        ? await issuesService.getIssueById(ctx.teamId, args.id)
+        : null;
       const issue = await setParent(
         ctx.teamId,
         args.id,
@@ -710,6 +825,15 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         ctx.role,
         ctx.userId,
       );
+
+      if (issue && run) {
+        await journal(ctx.teamId, ctx.userId, {
+          kind: "issue.parent",
+          id: issue.id,
+          revision: issue.revision,
+          previousParentId: previous?.parentId ?? null,
+        });
+      }
 
       return {
         content: [{ type: "text", text: JSON.stringify(issue, null, 2) }],

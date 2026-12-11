@@ -13,6 +13,7 @@ import { registerKnowledgeTools } from "@/lib/mcp/tools/knowledge";
 import { registerOperationsTools } from "@/lib/mcp/tools/operations";
 import { registerPlanningTools } from "@/lib/mcp/tools/planning";
 import { registerResources } from "@/lib/mcp/tools/resources";
+import { registerRunTools } from "@/lib/mcp/tools/runs";
 import { registerTeamTools } from "@/lib/mcp/tools/team";
 
 export { knowledgePrincipal, requireWrite } from "@/lib/mcp/context";
@@ -44,11 +45,12 @@ const TOOLSETS: Record<Toolset, readonly RegisterTools[]> = {
     registerAdminTools,
     registerOperationsTools,
     registerAgentTools,
+    registerRunTools,
     registerKnowledgeTools,
     registerResources,
   ],
   issues: ISSUE_TOOLS,
-  agent: [...ISSUE_TOOLS, registerAgentTools],
+  agent: [...ISSUE_TOOLS, registerAgentTools, registerRunTools],
   planning: [...ISSUE_TOOLS, registerPlanningTools],
   knowledge: [...ISSUE_TOOLS, registerKnowledgeTools, registerResources],
   admin: [...ISSUE_TOOLS, registerAdminTools, registerOperationsTools],

@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { requireWrite, type McpContext } from "@/lib/mcp/context";
+import { journal } from "@/lib/mcp/runs";
 import * as commentsService from "@/lib/services/comments";
 
 /**
@@ -28,6 +29,13 @@ export function registerCommentTools(server: McpServer, ctx: McpContext): void {
         ctx.userId,
         { body: args.body },
       );
+
+      if (comment?.id) {
+        await journal(ctx.teamId, ctx.userId, {
+          kind: "comment.create",
+          id: comment.id,
+        });
+      }
 
       return {
         content: [{ type: "text", text: JSON.stringify(comment, null, 2) }],

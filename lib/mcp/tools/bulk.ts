@@ -5,6 +5,7 @@ import { z } from "zod";
 import { AuthError } from "@/lib/errors";
 import { requireWrite, type McpContext } from "@/lib/mcp/context";
 import { codeFromMessage } from "@/lib/mcp/verk-tool";
+import { journal } from "@/lib/mcp/runs";
 import { json } from "@/lib/mcp/tools/shared";
 import * as issuesService from "@/lib/services/issues";
 
@@ -93,6 +94,13 @@ export function registerBulkTools(server: McpServer, ctx: McpContext): void {
           });
         }
       }
+
+      // One entry per issue the run made, so undo_run can take the batch back.
+      await journal(
+        ctx.teamId,
+        ctx.userId,
+        created.map((row) => ({ kind: "issue.create" as const, id: row.id })),
+      );
 
       return json({ created, failed });
     },
