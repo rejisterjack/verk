@@ -1,7 +1,8 @@
 "use client";
 
-import { Form, Input, Label, TextField } from "@heroui/react";
+import { Input, Label, TextField } from "@heroui/react";
 
+import { ActionForm } from "@/components/ui/action-form";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { SelectField } from "@/components/ui/select-field";
 
@@ -17,7 +18,11 @@ export function TriageRulesForm({
   labels: Option[];
 }) {
   return (
-    <Form action={action} className="grid gap-2.5 sm:grid-cols-2">
+    <ActionForm
+      action={action}
+      className="grid gap-2.5 sm:grid-cols-2"
+      successMessage="Triage rules saved"
+    >
       <TextField className="sm:col-span-2" name="titleContains">
         <Label className="text-[11.5px] text-muted">Title contains</Label>
         <Input placeholder="bug, outage, billing…" />
@@ -79,6 +84,6 @@ export function TriageRulesForm({
           Add rule
         </Button>
       </div>
-    </Form>
+    </ActionForm>
   );
 }

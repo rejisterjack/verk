@@ -3,7 +3,31 @@
  * project, cycle) render server-side; without a boundary a click on a row gives
  * no feedback until that render finishes, which on a cold database is seconds.
  */
-export function RouteLoading({ label = "Loading" }: { label?: string }) {
+export function RouteLoading({
+  label = "Loading",
+  compact = false,
+}: {
+  label?: string;
+  /** A single centred spinner, for pages without a page-shaped skeleton. */
+  compact?: boolean;
+}) {
+  if (compact) {
+    return (
+      <div
+        aria-busy="true"
+        aria-live="polite"
+        className="flex flex-1 flex-col items-center justify-center gap-3 p-8"
+        role="status"
+      >
+        <span className="sr-only">{label}…</span>
+        <div
+          aria-hidden
+          className="size-4 animate-spin rounded-full border-2 border-separator border-t-accent"
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       aria-busy="true"

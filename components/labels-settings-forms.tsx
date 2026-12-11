@@ -1,8 +1,9 @@
 "use client";
 
-import { Form, Input, Label, TextField } from "@heroui/react";
+import { Input, Label, TextField } from "@heroui/react";
 import { useRef } from "react";
 
+import { ActionForm } from "@/components/ui/action-form";
 import { SubmitButton as Button } from "@/components/submit-button";
 
 const compactInput = "!h-7 !min-h-7 !px-2.5 !py-0 text-[12px] leading-none";
@@ -10,22 +11,23 @@ const compactInput = "!h-7 !min-h-7 !px-2.5 !py-0 text-[12px] leading-none";
 export function CreateLabelForm({
   action,
 }: {
-  action: (formData: FormData) => Promise<void>;
+  action: (formData: FormData) => Promise<unknown>;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
 
   return (
-    <Form
+    <ActionForm
       ref={formRef}
       data-compact-form
-      action={async (formData) => {
-        await action(formData);
+      action={action}
+      className="flex flex-wrap items-end gap-2"
+      successMessage="Label added"
+      onSuccess={() => {
         // A successful add publishes a new row. Clear the composer so the next
-        // label never starts from the previous one's name and colour (a failed
-        // add throws above and leaves the input intact).
+        // label never starts from the previous one's name and colour. A failed
+        // add never gets here, so the input keeps what was typed.
         formRef.current?.reset();
       }}
-      className="flex flex-wrap items-end gap-2"
     >
       <TextField isRequired className="min-w-32 flex-1" name="name">
         <Label className="text-[12px] text-muted">Name</Label>
@@ -42,7 +44,7 @@ export function CreateLabelForm({
       <Button className="h-7 px-2.5 text-[12px]" size="sm" type="submit">
         Add
       </Button>
-    </Form>
+    </ActionForm>
   );
 }
 
@@ -53,17 +55,18 @@ export function RenameLabelForm({
   group,
   color,
 }: {
-  action: (formData: FormData) => Promise<void>;
+  action: (formData: FormData) => Promise<unknown>;
   id: string;
   name: string;
   group: string | null;
   color: string;
 }) {
   return (
-    <Form
+    <ActionForm
       data-compact-form
       action={action}
       className="flex flex-1 flex-wrap items-end gap-2"
+      successMessage="Label saved"
     >
       <input name="id" type="hidden" value={id} />
       <TextField className="min-w-32 flex-1" defaultValue={name} name="name">
@@ -92,6 +95,6 @@ export function RenameLabelForm({
       >
         Save
       </Button>
-    </Form>
+    </ActionForm>
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { Form, Input, Label, TextArea, TextField } from "@heroui/react";
+import { Input, Label, TextArea, TextField } from "@heroui/react";
 
+import { ActionForm } from "@/components/ui/action-form";
 import {
   INITIATIVE_HEALTH_OPTIONS,
   PROJECT_STATUS_OPTIONS,
@@ -40,9 +41,10 @@ export function ProjectSettingsForm({
   const start = isoDateOnly(project.startDate ?? null);
 
   return (
-    <Form
+    <ActionForm
       action={action}
       className="mb-8 space-y-2 rounded-xl border border-separator p-4"
+      successMessage="Project saved"
     >
       <TextField isRequired defaultValue={project.name} name="name">
         <Label>Name</Label>
@@ -88,7 +90,7 @@ export function ProjectSettingsForm({
         name="targetDate"
       />
       <Button type="submit">Save project</Button>
-    </Form>
+    </ActionForm>
   );
 }
 
@@ -98,10 +100,11 @@ export function AddMilestoneForm({
   action: (formData: FormData) => void | Promise<void>;
 }) {
   return (
-    <Form
+    <ActionForm
       data-compact-form
       action={action}
       className="mt-3 flex flex-wrap items-center gap-2"
+      successMessage="Milestone added"
     >
       <TextField className="min-w-40 flex-1" name="name">
         <Label className="sr-only">Name</Label>
@@ -125,7 +128,7 @@ export function AddMilestoneForm({
       >
         Add
       </Button>
-    </Form>
+    </ActionForm>
   );
 }
 
@@ -135,7 +138,11 @@ export function PostProjectUpdateForm({
   action: (formData: FormData) => void | Promise<void>;
 }) {
   return (
-    <Form action={action} className="mt-2 space-y-2">
+    <ActionForm
+      action={action}
+      className="mt-2 space-y-2"
+      successMessage="Update posted"
+    >
       <TextField isRequired name="body">
         <Label>Update</Label>
         <TextArea />
@@ -147,7 +154,7 @@ export function PostProjectUpdateForm({
         options={INITIATIVE_HEALTH_OPTIONS}
       />
       <Button type="submit">Post update</Button>
-    </Form>
+    </ActionForm>
   );
 }
 
@@ -167,10 +174,11 @@ export function AddDependencyForm({
   }
 
   return (
-    <Form
+    <ActionForm
       data-compact-form
       action={action}
       className="mt-3 flex flex-wrap items-center gap-2"
+      successMessage="Dependency added"
     >
       <SelectField
         hideLabel
@@ -190,6 +198,6 @@ export function AddDependencyForm({
       >
         Add dependency
       </Button>
-    </Form>
+    </ActionForm>
   );
 }

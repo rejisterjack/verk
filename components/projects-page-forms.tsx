@@ -1,7 +1,8 @@
 "use client";
 
-import { Form, Input, Label, TextField } from "@heroui/react";
+import { Input, Label, TextField } from "@heroui/react";
 
+import { ActionForm } from "@/components/ui/action-form";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { DateFieldControl } from "@/components/ui/form-controls";
 import { SelectField } from "@/components/ui/select-field";
@@ -31,9 +32,10 @@ export function CreateProjectForm({
   onCancel?: () => void;
 }) {
   return (
-    <Form
+    <ActionForm
       action={action}
       className="space-y-3 rounded-xl border border-separator bg-overlay p-4 shadow-sm"
+      successMessage="Project created"
     >
       <div className="flex items-center justify-between gap-2">
         <div>
@@ -119,6 +121,6 @@ export function CreateProjectForm({
           Create project
         </Button>
       </div>
-    </Form>
+    </ActionForm>
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { Form, Input, Label, TextField } from "@heroui/react";
+import { Input, Label, TextField } from "@heroui/react";
 
+import { ActionForm } from "@/components/ui/action-form";
 import { WORKFLOW_STATUS_TYPE_OPTIONS } from "@/components/form-options";
 import { SelectField } from "@/components/ui/select-field";
 import { SubmitButton as Button } from "@/components/submit-button";
@@ -12,7 +13,11 @@ export function AddWorkflowStatusForm({
   action: (formData: FormData) => void | Promise<void>;
 }) {
   return (
-    <Form action={action} className="mb-6 flex flex-wrap items-end gap-2">
+    <ActionForm
+      action={action}
+      className="mb-6 flex flex-wrap items-end gap-2"
+      successMessage="Status added"
+    >
       <TextField isRequired name="name">
         <Label className="sr-only">Name</Label>
         <Input placeholder="Name" />
@@ -30,7 +35,7 @@ export function AddWorkflowStatusForm({
       <Button size="sm" type="submit">
         Add status
       </Button>
-    </Form>
+    </ActionForm>
   );
 }
 
@@ -58,7 +63,11 @@ export function WorkflowStatusRow({
 }) {
   return (
     <li className="rounded-xl border border-separator p-3 text-sm">
-      <Form action={renameAction} className="flex flex-wrap items-end gap-2">
+      <ActionForm
+        action={renameAction}
+        className="flex flex-wrap items-end gap-2"
+        successMessage="Status renamed"
+      >
         <input name="id" type="hidden" value={status.id} />
         <TextField className="flex-1" defaultValue={status.name} name="name">
           <Label>
@@ -69,9 +78,9 @@ export function WorkflowStatusRow({
         <Button size="sm" type="submit">
           Rename
         </Button>
-      </Form>
+      </ActionForm>
       <div className="mt-2 flex gap-2">
-        <Form action={moveUpAction}>
+        <ActionForm action={moveUpAction}>
           <input name="id" type="hidden" value={status.id} />
           <input name="direction" type="hidden" value="up" />
           <Button
@@ -82,8 +91,8 @@ export function WorkflowStatusRow({
           >
             Up
           </Button>
-        </Form>
-        <Form action={moveDownAction}>
+        </ActionForm>
+        <ActionForm action={moveDownAction}>
           <input name="id" type="hidden" value={status.id} />
           <input name="direction" type="hidden" value="down" />
           <Button
@@ -94,7 +103,7 @@ export function WorkflowStatusRow({
           >
             Down
           </Button>
-        </Form>
+        </ActionForm>
       </div>
     </li>
   );

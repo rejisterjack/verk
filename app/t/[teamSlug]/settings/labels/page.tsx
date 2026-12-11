@@ -7,6 +7,7 @@ import {
 } from "@/components/labels-settings-forms";
 import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { formFailure } from "@/lib/form-failure";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as labelsService from "@/lib/services/labels";
 
@@ -37,17 +38,23 @@ export default async function LabelsSettingsPage({
 
   async function rename(formData: FormData) {
     "use server";
-    const group = String(formData.get("group") ?? "").trim();
-    const color = String(formData.get("color") ?? "").trim();
+    try {
+      const group = String(formData.get("group") ?? "").trim();
+      const color = String(formData.get("color") ?? "").trim();
 
-    await labelsService.updateLabel(teamId, String(formData.get("id")), {
-      name: String(formData.get("name") ?? ""),
-      group: group || null,
-      // A colour picked in the form is always `#rrggbb`; anything else is ignored.
-      ...(/^#[0-9a-fA-F]{6}$/.test(color) ? { color } : {}),
-    });
-    revalidatePath(labelsPath);
-    redirect(labelsPath);
+      await labelsService.updateLabel(teamId, String(formData.get("id")), {
+        name: String(formData.get("name") ?? ""),
+        group: group || null,
+        // A colour picked in the form is always `#rrggbb`; anything else is ignored.
+        ...(/^#[0-9a-fA-F]{6}$/.test(color) ? { color } : {}),
+      });
+      revalidatePath(labelsPath);
+      redirect(labelsPath);
+    } catch (error) {
+      // Returned, not thrown: a thrown action error is masked in production,
+      // and "Name can't be empty" should reach the form that caused it.
+      return formFailure(error);
+    }
   }
 
   async function remove(formData: FormData) {
@@ -59,13 +66,17 @@ export default async function LabelsSettingsPage({
 
   async function create(formData: FormData) {
     "use server";
-    await labelsService.createLabel(teamId, {
-      name: String(formData.get("name") ?? ""),
-      color: String(formData.get("color") ?? "#0f766e"),
-      group: String(formData.get("group") ?? "") || undefined,
-    });
-    revalidatePath(labelsPath);
-    redirect(labelsPath);
+    try {
+      await labelsService.createLabel(teamId, {
+        name: String(formData.get("name") ?? ""),
+        color: String(formData.get("color") ?? "#0f766e"),
+        group: String(formData.get("group") ?? "") || undefined,
+      });
+      revalidatePath(labelsPath);
+      redirect(labelsPath);
+    } catch (error) {
+      return formFailure(error);
+    }
   }
 
   return (

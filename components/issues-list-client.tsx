@@ -8,7 +8,7 @@ import {
   FolderIcon,
   PlusIcon,
 } from "@heroicons/react/24/outline";
-import { Button, Checkbox } from "@heroui/react";
+import { Button, Checkbox, toast } from "@heroui/react";
 import clsx from "clsx";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
@@ -27,6 +27,7 @@ import { bulkIssuesAction } from "@/lib/actions/issues";
 import { ESTIMATE_LABELS } from "@/lib/labels";
 import { type GroupBy, orderForDisplay, type SortBy } from "@/lib/list-display";
 import { isOfflineEnabled } from "@/lib/offline/feature";
+import { LoadingBlock } from "@/components/ui/states";
 import {
   forgetIssues,
   hydrateIssuesFromServer,
@@ -252,6 +253,11 @@ export function IssuesListClient({
     rows: (typeof issues)[number][];
   } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Rows removed optimistically and still awaiting the server. The offline
+  // cache broadcasts on every change and still holds such a row, so without
+  // this it would put the row straight back while the request is in flight.
+  const pendingRemovalRef = useRef<Set<string>>(new Set());
+  const bulkInFlightRef = useRef(false);
 
   useEffect(
     () => () => {
@@ -264,6 +270,12 @@ export function IssuesListClient({
   >(null);
 
   useEffect(() => {
+    // A refreshed page brings the server's list. Adopt it unless an optimistic
+    // change is still in flight; that change refreshes the page when it lands.
+    if (bulkInFlightRef.current) return;
+
+    // The server's list is now the truth, so nothing is waiting to disappear.
+    pendingRemovalRef.current.clear();
     setIssues(uniqueIssues(initialIssues));
     setFocusIndex(-1);
     setSelected(new Set());
@@ -314,11 +326,14 @@ export function IssuesListClient({
     // they reach here; no native confirm dialog.
     setBulkPending(true);
     setBulkMessage(null);
+    bulkInFlightRef.current = true;
 
     // Archive, restore and delete take their rows out of the list right away;
     // the server confirms below, and anything it refused comes straight back.
     const leaving =
       action === "update" ? [] : issues.filter((row) => ids.includes(row.id));
+
+    for (const row of leaving) pendingRemovalRef.current.add(row.id);
 
     if (leaving.length) {
       setIssues((curr) => curr.filter((row) => !ids.includes(row.id)));
@@ -327,7 +342,9 @@ export function IssuesListClient({
     const result = await bulkIssuesAction(teamSlug, { ids, action, patch });
 
     setBulkPending(false);
+    bulkInFlightRef.current = false;
     if ("error" in result && result.error) {
+      for (const row of leaving) pendingRemovalRef.current.delete(row.id);
       if (leaving.length) setIssues((curr) => [...curr, ...leaving]);
       setBulkMessage(result.error);
 
@@ -339,7 +356,20 @@ export function IssuesListClient({
 
     const refused = leaving.filter((row) => !ok.has(row.id));
 
+    for (const row of refused) pendingRemovalRef.current.delete(row.id);
     if (refused.length) setIssues((curr) => [...curr, ...refused]);
+
+    const verb =
+      action === "archive"
+        ? "archived"
+        : action === "restore"
+          ? "restored"
+          : action === "delete"
+            ? "deleted"
+            : "updated";
+    const summary = `${ok.size} issue${ok.size === 1 ? "" : "s"} ${verb}`;
+    // True when the rows that just left were the whole view.
+    const emptiedView = leaving.length > 0 && issues.length === leaving.length;
 
     // The server has deleted these; drop them from the offline cache too, or
     // they keep rendering as ghost rows on this device.
@@ -371,8 +401,42 @@ export function IssuesListClient({
       // catches up on the refresh below.
       setIssues((curr) => curr.filter((row) => !ok.has(row.id)));
 
-      // Archiving is reversible for a few seconds, so offer the way back.
-      if (ok.size && (action === "archive" || action === "restore")) {
+      // When this emptied the view, the page is about to swap in its own empty
+      // state and take the result bar with it. Confirm by toast instead: it
+      // outlives the list, and it can carry the way back.
+      if (emptiedView && ok.size && !failed.length) {
+        if (undoTimer.current) clearTimeout(undoTimer.current);
+        setUndoable(null);
+
+        const undone = leaving.filter((row) => ok.has(row.id));
+        const reversible = action === "archive" || action === "restore";
+
+        toast.success(summary, {
+          timeout: reversible ? 10000 : 4000,
+          ...(reversible
+            ? {
+                actionProps: {
+                  children: "Undo",
+                  size: "sm",
+                  variant: "ghost",
+                  onPress: () => {
+                    // The rows go back at once; the reverse request confirms it.
+                    setIssues((curr) => [
+                      ...undone,
+                      ...curr.filter((row) => !ids.includes(row.id)),
+                    ]);
+                    void runBulk(
+                      action === "archive" ? "restore" : "archive",
+                      undefined,
+                      ids,
+                    );
+                  },
+                },
+              }
+            : {}),
+        });
+      } else if (ok.size && (action === "archive" || action === "restore")) {
+        // Archiving is reversible for a few seconds, so offer the way back.
         setUndoable({
           action,
           ids: [...ok],
@@ -385,19 +449,11 @@ export function IssuesListClient({
       }
     }
     setSelected(new Set(failed.map((f) => f.id)));
-    const verb =
-      action === "archive"
-        ? "archived"
-        : action === "restore"
-          ? "restored"
-          : action === "delete"
-            ? "deleted"
-            : "updated";
 
     setBulkMessage(
       failed.length
         ? `${ok.size} done, ${failed.length} failed: ${failed[0]!.error}`
-        : `${ok.size} issue${ok.size === 1 ? "" : "s"} ${verb}`,
+        : summary,
     );
     router.refresh();
   }
@@ -411,32 +467,34 @@ export function IssuesListClient({
       void listLocalIssues(teamId, filters).then((rows) => {
         setIssues(
           uniqueIssues(
-            rows.map((r) => {
-              const meta = serverMetaRef.current.get(r.id);
+            rows
+              .filter((row) => !pendingRemovalRef.current.has(row.id))
+              .map((r) => {
+                const meta = serverMetaRef.current.get(r.id);
 
-              return {
-                id: r.id,
-                number: r.number,
-                title: r.title,
-                description: r.description,
-                status: r.status as IssueStatus,
-                priority: r.priority as Priority,
-                workflowStatusId: meta?.workflowStatusId,
-                projectId: r.projectId ?? meta?.projectId,
-                projectName:
-                  (r.projectId ? projectNames[r.projectId] : null) ??
-                  meta?.projectName ??
-                  null,
-                dueDate: r.dueDate ?? meta?.dueDate ?? null,
-                estimate: r.estimate ?? meta?.estimate ?? null,
-                assignee: r.assignee ?? meta?.assignee ?? null,
-                cycle: meta?.cycle ?? (r.cycleId ? { name: "" } : null),
-                labels: meta?.labels,
-                labelIds: r.labelIds ?? meta?.labelIds,
-                createdAt: r.createdAt ?? meta?.createdAt,
-                syncStatus: r.syncStatus,
-              };
-            }),
+                return {
+                  id: r.id,
+                  number: r.number,
+                  title: r.title,
+                  description: r.description,
+                  status: r.status as IssueStatus,
+                  priority: r.priority as Priority,
+                  workflowStatusId: meta?.workflowStatusId,
+                  projectId: r.projectId ?? meta?.projectId,
+                  projectName:
+                    (r.projectId ? projectNames[r.projectId] : null) ??
+                    meta?.projectName ??
+                    null,
+                  dueDate: r.dueDate ?? meta?.dueDate ?? null,
+                  estimate: r.estimate ?? meta?.estimate ?? null,
+                  assignee: r.assignee ?? meta?.assignee ?? null,
+                  cycle: meta?.cycle ?? (r.cycleId ? { name: "" } : null),
+                  labels: meta?.labels,
+                  labelIds: r.labelIds ?? meta?.labelIds,
+                  createdAt: r.createdAt ?? meta?.createdAt,
+                  syncStatus: r.syncStatus,
+                };
+              }),
           ),
         );
       });
@@ -553,7 +611,13 @@ export function IssuesListClient({
     return () => window.removeEventListener("keydown", onKey);
   }, [issues, focusIndex, teamSlug, router, readOnly, lastClicked, archived]);
 
-  if (issues.length === 0) return null;
+  // No rows left. While a bulk change is still in flight, say so; once the
+  // page's refresh lands, the page's own empty state takes over.
+  if (issues.length === 0) {
+    return bulkPending ? (
+      <LoadingBlock className="p-4" label="Updating" />
+    ) : null;
+  }
 
   function targetIds(): string[] {
     if (selected.size) return [...selected];

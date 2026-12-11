@@ -15,6 +15,7 @@ import {
   Switch,
   TextField,
 } from "@heroui/react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -35,6 +36,7 @@ import { ViewToolbar } from "@/components/page-header";
 import { ConflictModal } from "@/components/pwa/conflict-modal";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { SelectField } from "@/components/ui/select-field";
+import { SectionBoundary } from "@/components/ui/section-boundary";
 import {
   archiveIssueAction,
   deleteIssueAction,
@@ -56,6 +58,7 @@ import {
   updateIssueLocal,
   type ServerIssue,
 } from "@/lib/offline/issue-repository";
+import { issueKeys } from "@/lib/query-keys";
 import { slaBreached, type SlaWindow } from "@/lib/sla";
 import { issueKey } from "@/lib/utils";
 
@@ -145,6 +148,7 @@ export function IssueEditor({
   githubRepo?: string | null;
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [issue, setIssue] = useState(initialIssue);
   const [selectedLabels, setSelectedLabels] = useState<Set<string>>(
     () => new Set(initialLabelIds),
@@ -370,8 +374,13 @@ export function IssueEditor({
       }
       setSaveState("saved");
       // The action no longer waits to re-render this page; refresh in the
-      // background so its server-rendered parts (activity, relations) catch up.
+      // background so its server-rendered parts catch up.
       router.refresh();
+      // Activity, comments and links read from the query cache: refresh those
+      // now, rather than when the page re-render lands.
+      void queryClient.invalidateQueries({
+        queryKey: issueKeys.all(issue.id),
+      });
     }
     settleSave();
   }
@@ -550,31 +559,45 @@ export function IssueEditor({
           {error ? <p className="text-sm text-danger">{error}</p> : null}
           {!readOnly ? (
             <>
-              <IssueSubIssues
-                issueId={issue.id}
-                teamId={teamId}
-                teamSlug={teamSlug}
-              />
-              <IssueRelations
-                issueId={issue.id}
-                teamId={teamId}
-                teamSlug={teamSlug}
-              />
-              <IssueLinks issueId={issue.id} teamId={teamId} />
-              <IssueSummary issueId={issue.id} teamId={teamId} />
-              <IssueAttachments
-                issueId={issue.id}
-                readOnly={readOnly}
-                teamId={teamId}
-              />
+              <SectionBoundary title="Sub-issues">
+                <IssueSubIssues
+                  issueId={issue.id}
+                  teamId={teamId}
+                  teamSlug={teamSlug}
+                />
+              </SectionBoundary>
+              <SectionBoundary title="Relations">
+                <IssueRelations
+                  issueId={issue.id}
+                  teamId={teamId}
+                  teamSlug={teamSlug}
+                />
+              </SectionBoundary>
+              <SectionBoundary title="Links">
+                <IssueLinks issueId={issue.id} teamId={teamId} />
+              </SectionBoundary>
+              <SectionBoundary title="Summary">
+                <IssueSummary issueId={issue.id} teamId={teamId} />
+              </SectionBoundary>
+              <SectionBoundary title="Attachments">
+                <IssueAttachments
+                  issueId={issue.id}
+                  readOnly={readOnly}
+                  teamId={teamId}
+                />
+              </SectionBoundary>
             </>
           ) : null}
-          <IssueActivityList issueId={issue.id} teamId={teamId} />
-          <IssueComments
-            currentUserId={currentUserId}
-            issueId={issue.id}
-            teamId={teamId}
-          />
+          <SectionBoundary title="Activity">
+            <IssueActivityList issueId={issue.id} teamId={teamId} />
+          </SectionBoundary>
+          <SectionBoundary title="Comments">
+            <IssueComments
+              currentUserId={currentUserId}
+              issueId={issue.id}
+              teamId={teamId}
+            />
+          </SectionBoundary>
         </div>
 
         <aside

@@ -1,7 +1,8 @@
 "use client";
 
-import { Form, Input, Label, TextArea, TextField } from "@heroui/react";
+import { Input, Label, TextArea, TextField } from "@heroui/react";
 
+import { ActionForm } from "@/components/ui/action-form";
 import { TEMPLATE_PRIORITY_OPTIONS } from "@/components/form-options";
 import { estimateOptions, normalizeScale } from "@/lib/estimate-points";
 import { SelectField } from "@/components/ui/select-field";
@@ -24,7 +25,11 @@ export function CreateTemplateForm({
   estimateScale?: string;
 }) {
   return (
-    <Form action={action} className="space-y-2">
+    <ActionForm
+      action={action}
+      className="space-y-2"
+      successMessage="Template added"
+    >
       <TextField isRequired name="name">
         <Label>Template name</Label>
         <Input placeholder="Template name" />
@@ -50,7 +55,7 @@ export function CreateTemplateForm({
         options={estimateOptions(normalizeScale(estimateScale))}
       />
       <Button type="submit">Save template</Button>
-    </Form>
+    </ActionForm>
   );
 }
 
@@ -64,7 +69,11 @@ export function UpdateTemplateForm({
   estimateScale?: string;
 }) {
   return (
-    <Form action={action} className="space-y-2">
+    <ActionForm
+      action={action}
+      className="space-y-2"
+      successMessage="Template saved"
+    >
       <TextField isRequired defaultValue={template.name} name="name">
         <Label>Template name</Label>
         <Input />
@@ -95,6 +104,6 @@ export function UpdateTemplateForm({
       <Button size="sm" type="submit">
         Update
       </Button>
-    </Form>
+    </ActionForm>
   );
 }

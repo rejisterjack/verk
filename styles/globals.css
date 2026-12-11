@@ -488,6 +488,12 @@ html:root {
   box-shadow: var(--shadow-dialog);
 }
 
+/* Toasts are floating panels too: 12px, like dialogs. */
+:root .toast {
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-dialog);
+}
+
 /* Dense dropdowns app-wide. HeroUI ships 14px / 36px listbox items that dwarf the
    app's 12px / 24px control language — restyle the default popover, listbox and
    items everywhere so every select matches without per-instance overrides. */

@@ -2,6 +2,7 @@
 
 import { Form, Input, Label, Switch, TextField } from "@heroui/react";
 
+import { ActionForm } from "@/components/ui/action-form";
 import { SelectField } from "@/components/ui/select-field";
 import {
   ESTIMATE_SCALES,
@@ -61,7 +62,11 @@ export function TeamSettingsForm({
       : {};
 
   return (
-    <Form action={action} className="space-y-6">
+    <ActionForm
+      action={action}
+      className="space-y-6"
+      successMessage="Settings saved"
+    >
       <section className="space-y-4 rounded-xl border border-separator bg-surface p-5">
         <div>
           <h2 className="font-semibold text-foreground">General</h2>
@@ -318,7 +323,7 @@ export function TeamSettingsForm({
       </section>
 
       <Button type="submit">Save settings</Button>
-    </Form>
+    </ActionForm>
   );
 }
 

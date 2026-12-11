@@ -2,10 +2,14 @@
 
 import type { Key } from "@heroui/react";
 
-import { Button, Input, Label, TextField } from "@heroui/react";
-import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button, Input, Label, TextField, toast } from "@heroui/react";
+import { useState } from "react";
 
 import { SelectField } from "@/components/ui/select-field";
+import { QueryView } from "@/components/ui/states";
+import { apiFetch, describeError } from "@/lib/api-fetch";
+import { issueKeys } from "@/lib/query-keys";
 
 function hostOf(url: string) {
   try {
@@ -29,6 +33,8 @@ type Link = {
   deployUrl?: string;
 };
 
+type LinksResponse = { links: Link[] };
+
 export function IssueLinks({
   teamId,
   issueId,
@@ -36,79 +42,111 @@ export function IssueLinks({
   teamId: string;
   issueId: string;
 }) {
-  const [links, setLinks] = useState<Link[]>([]);
+  const queryClient = useQueryClient();
   const [kind, setKind] = useState<Key>("figma");
   const [url, setUrl] = useState("");
+  const path = `/api/teams/${teamId}/issues/${issueId}/links`;
+  const key = issueKeys.links(teamId, issueId);
 
-  async function load() {
-    const res = await fetch(`/api/teams/${teamId}/issues/${issueId}/links`, {
-      credentials: "same-origin",
-    });
+  const query = useQuery({
+    queryKey: key,
+    queryFn: () => apiFetch<LinksResponse>(path),
+  });
 
-    if (!res.ok) return;
-    const data = await res.json();
-
-    setLinks(data.links ?? []);
+  async function refresh() {
+    await queryClient.invalidateQueries({ queryKey: key });
   }
 
-  useEffect(() => {
-    void load();
-  }, [teamId, issueId]);
+  // Adding and removing each report how they went; a failure used to look
+  // exactly like success, and a failed add still cleared the URL.
+  const add = useMutation({
+    mutationFn: () =>
+      apiFetch(path, { method: "POST", json: { kind: String(kind), url } }),
+    onSuccess: async () => {
+      setUrl("");
+      toast.success("Link added");
+      await refresh();
+    },
+    onError: (error) =>
+      toast.danger("Link wasn't added", { description: describeError(error) }),
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch(path, { method: "DELETE", json: { id } }),
+    onSuccess: async () => {
+      toast.success("Link removed");
+      await refresh();
+    },
+    onError: (error) =>
+      toast.danger("Link wasn't removed", {
+        description: describeError(error),
+      }),
+  });
 
   return (
     <section className="mt-8">
       <h2 className="text-sm font-semibold">Links</h2>
-      <ul className="mt-2 space-y-1 text-sm">
-        {links.map((link) => (
-          <li
-            key={link.id}
-            className="rounded-lg border border-separator px-3 py-2"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <a
-                className="min-w-0"
-                href={link.url}
-                rel="noreferrer"
-                target="_blank"
-              >
-                <p className="text-[11px] uppercase tracking-wide text-muted">
-                  {link.kind} · {hostOf(link.url)}
-                </p>
-                <p className="font-medium text-accent">
-                  {link.title || link.url}
-                </p>
-                {link.description ? (
-                  <p className="text-[12px] text-muted">{link.description}</p>
-                ) : null}
-                {link.checkStatus ? (
-                  <p className="text-[12px] text-muted">
-                    Check {link.checkName}: {link.checkStatus}
-                  </p>
-                ) : null}
-                {link.deployStatus ? (
-                  <p className="text-[12px] text-muted">
-                    Deploy {link.deployEnvironment}: {link.deployStatus}
-                  </p>
-                ) : null}
-              </a>
-              <Button
-                size="sm"
-                variant="danger"
-                onPress={() => {
-                  void fetch(`/api/teams/${teamId}/issues/${issueId}/links`, {
-                    method: "DELETE",
-                    credentials: "same-origin",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ id: link.id }),
-                  }).then(() => load());
-                }}
-              >
-                Remove
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
+      <div className="mt-2">
+        <QueryView
+          empty={<p className="text-sm text-muted">No links yet.</p>}
+          isEmpty={(data) => data.links.length === 0}
+          loading={{ label: "Loading links", rows: 2 }}
+          query={query}
+        >
+          {(data) => (
+            <ul className="space-y-1 text-sm">
+              {data.links.map((link) => (
+                <li
+                  key={link.id}
+                  className="rounded-lg border border-separator px-3 py-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <a
+                      className="min-w-0"
+                      href={link.url}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      <p className="text-[11px] uppercase tracking-wide text-muted">
+                        {link.kind} · {hostOf(link.url)}
+                      </p>
+                      <p className="font-medium text-accent">
+                        {link.title || link.url}
+                      </p>
+                      {link.description ? (
+                        <p className="text-[12px] text-muted">
+                          {link.description}
+                        </p>
+                      ) : null}
+                      {link.checkStatus ? (
+                        <p className="text-[12px] text-muted">
+                          Check {link.checkName}: {link.checkStatus}
+                        </p>
+                      ) : null}
+                      {link.deployStatus ? (
+                        <p className="text-[12px] text-muted">
+                          Deploy {link.deployEnvironment}: {link.deployStatus}
+                        </p>
+                      ) : null}
+                    </a>
+                    <Button
+                      isDisabled={remove.isPending}
+                      size="sm"
+                      variant="danger"
+                      onPress={() => remove.mutate(link.id)}
+                    >
+                      {remove.isPending && remove.variables === link.id
+                        ? "Removing…"
+                        : "Remove"}
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </QueryView>
+      </div>
       <div className="mt-2 grid grid-cols-[minmax(7rem,9rem)_minmax(0,1fr)_auto] items-end gap-2">
         <SelectField
           fullWidth
@@ -120,28 +158,19 @@ export function IssueLinks({
             { id: "link", label: "Link" },
           ]}
           value={kind}
-          onChange={(key) => setKind(key ?? "figma")}
+          onChange={(selected) => setKind(selected ?? "figma")}
         />
         <TextField fullWidth name="url" value={url} onChange={setUrl}>
           <Label>URL</Label>
           <Input placeholder="https://" />
         </TextField>
         <Button
+          isDisabled={add.isPending || !url.trim()}
           size="sm"
           type="button"
-          onPress={() => {
-            void fetch(`/api/teams/${teamId}/issues/${issueId}/links`, {
-              method: "POST",
-              credentials: "same-origin",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ kind: String(kind), url }),
-            }).then(() => {
-              setUrl("");
-              void load();
-            });
-          }}
+          onPress={() => add.mutate()}
         >
-          Add
+          {add.isPending ? "Adding…" : "Add"}
         </Button>
       </div>
     </section>
