@@ -125,6 +125,8 @@ bun run db:seed
 bun run dev
 ```
 
+If something is off, `bun run doctor` checks the environment, the database, its migrations, the generated Prisma client, the dev server and the MCP endpoint, and says what to do. To work against a local database instead of a remote one, see [docs/local-database.md](docs/local-database.md).
+
 Seeded demo login: `demo@verk.dev` / `demo1234` · team slug `acme-engineering`
 
 ## Deploy checklist
@@ -239,7 +241,7 @@ Resources: `verk://backlog`, `verk://cycles`, `verk://context/{snapshotId}`, `ve
 
 **Key roles.** Each API key has a role: `GUEST` (read-only), `MEMBER` (the default) or `ADMIN`. A key can never be more powerful than the person who created it, and its power is capped by that person's _current_ team role. Demote the creator and their keys weaken at once; remove them from the team, or have SCIM deactivate them, and their keys stop working. Write tools need `MEMBER` or higher. Keys created before roles existed were backfilled to `ADMIN`, so nothing broke. Rotate them to a lower role when you can.
 
-Smoke test: `bun run mcp:smoke` (requires `VERK_API_KEY` and `VERK_BASE_URL`).
+Smoke test: `bun run mcp:smoke` (requires `VERK_API_KEY` and `VERK_BASE_URL`). Acceptance run: `bun run mcp:acceptance` (a first agent session, end to end, against a running server; it cleans up after itself).
 
 `POST /api/agent` is a smaller issue-only agent. It needs `AI_API_KEY` (optional `AI_API_URL`, `AI_MODEL`) and `Authorization: Bearer verk_…` with JSON `{ "teamId", "prompt" }`. It creates or updates issues with the key's own role; `GUEST` keys are refused. Prompts that ask to open or merge a pull request are refused. Bad input returns 400, an unusable model reply 502, and a model that takes longer than 15 seconds 504. MCP remains the fuller tool surface.
 
