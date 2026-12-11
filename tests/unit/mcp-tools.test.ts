@@ -120,25 +120,18 @@ describe("MCP guest keys", () => {
   const guest = tools("GUEST");
 
   it.each(WRITE_TOOLS)("%s refuses a GUEST key before touching data", async (name) => {
-    await expect(guest[name]!.handler({}, {})).rejects.toMatchObject({
-      code: "FORBIDDEN",
-      status: 403,
-    });
+    await expect(guest[name]!.handler({}, {})).resolves.toMatchObject({ isError: true, structuredContent: { error: { code: "FORBIDDEN" } } });
   });
 
   it.each(MEMBER_READ_TOOLS)(
     "%s needs MEMBER because it can show detail a scoped guest must not see",
     async (name) => {
-      await expect(guest[name]!.handler({}, {})).rejects.toMatchObject({
-        code: "FORBIDDEN",
-      });
+      await expect(guest[name]!.handler({}, {})).resolves.toMatchObject({ isError: true, structuredContent: { error: { code: "FORBIDDEN" } } });
     },
   );
 
   it.each(ADMIN_TOOLS)("%s refuses a GUEST key", async (name) => {
-    await expect(guest[name]!.handler({}, {})).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
+    await expect(guest[name]!.handler({}, {})).resolves.toMatchObject({ isError: true, structuredContent: { error: { code: "FORBIDDEN" } } });
   });
 });
 
@@ -148,10 +141,7 @@ describe("MCP admin tools need ADMIN, not just MEMBER", () => {
   it.each(ADMIN_TOOLS)(
     "%s refuses a MEMBER key, the same role the settings page needs",
     async (name) => {
-      await expect(member[name]!.handler({}, {})).rejects.toMatchObject({
-        code: "FORBIDDEN",
-        status: 403,
-      });
+      await expect(member[name]!.handler({}, {})).resolves.toMatchObject({ isError: true, structuredContent: { error: { code: "FORBIDDEN" } } });
     },
   );
 });

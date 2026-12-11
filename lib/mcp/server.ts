@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { assertRole } from "@/lib/roles";
 import { AuthError } from "@/lib/errors";
+import { withToolStandards } from "@/lib/mcp/verk-tool";
 import * as commentsService from "@/lib/services/comments";
 import * as cyclesService from "@/lib/services/cycles";
 import * as issuesService from "@/lib/services/issues";
@@ -77,10 +78,14 @@ export function requireWrite(
 }
 
 export function createVerkMcpServer(ctx: McpContext) {
-  const server = new McpServer({
-    name: "verk",
-    version: "0.1.0",
-  });
+  // Every tool registered below goes through the standards layer: annotations,
+  // compact structured results, one error shape, and a request id.
+  const server = withToolStandards(
+    new McpServer({
+      name: "verk",
+      version: "0.1.0",
+    }),
+  );
 
   server.registerTool(
     "list_issues",
