@@ -198,6 +198,16 @@ async function main() {
       Object.keys(teamView),
     );
 
+    const statuses = data(await call("list_statuses")) as {
+      statuses?: unknown[];
+    };
+
+    check(
+      "list_statuses answers with an object, like every tool",
+      Array.isArray(statuses.statuses),
+      Object.keys(statuses),
+    );
+
     const batch = {
       issues: [1, 2, 3].map((n) => ({
         title: `${TAG} issue ${n}`,
