@@ -129,3 +129,15 @@ whether any of it changed since.
 Going over the request limit is answered with HTTP 429. A context pack over its
 budget fails with the code `CONTEXT_BUDGET_EXCEEDED`, naming what did not fit,
 instead of being quietly trimmed.
+
+## 7. Checking a deployment
+
+From the repository, against a running server and the database it uses:
+
+```sh
+VERK_BASE_URL=http://localhost:3000 bun run mcp:acceptance
+```
+
+It makes a temporary admin key, runs a first agent session end to end (connect,
+orient, file, change safely, read back, remove), deletes everything it created,
+and exits non-zero if any of its checks fails.

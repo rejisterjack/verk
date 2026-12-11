@@ -134,10 +134,15 @@ export function codeFromMessage(message: string): string {
 export function failure(error: unknown): CallToolResult {
   const message = error instanceof Error ? error.message : String(error);
   const thrown = isObject(error) ? error : undefined;
+  // A TypeError is a crash in this server's own code, whatever its message
+  // says: it is never the caller's mistake, and saying so would send the
+  // agent off to fix arguments that were fine.
   const code =
     typeof thrown?.code === "string" && thrown.code
       ? thrown.code
-      : codeFromMessage(message);
+      : error instanceof TypeError
+        ? "INTERNAL"
+        : codeFromMessage(message);
   const envelope: Envelope = {
     error: { code, message, retryable: RETRYABLE_CODES.has(code) },
   };

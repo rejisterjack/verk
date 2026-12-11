@@ -68,6 +68,9 @@ function standardsServer() {
       throw new Error("connection refused by the database");
     },
   );
+  server.registerTool("buggy", { description: "bug", ...schema }, async () => {
+    throw new TypeError("Cannot read properties of undefined (reading 'x')");
+  });
   server.registerTool(
     "reported",
     { description: "report", ...schema },
@@ -129,6 +132,17 @@ describe("MCP tool standards", () => {
       error: {
         code: "UNAVAILABLE",
         message: "connection refused by the database",
+        retryable: true,
+      },
+    });
+    // A crash in the server's own code is never the caller's mistake, however
+    // much its message reads like a complaint about the arguments.
+    const buggy = await client.callTool({ name: "buggy", arguments: {} });
+
+    expect(buggy.structuredContent).toEqual({
+      error: {
+        code: "INTERNAL",
+        message: "Cannot read properties of undefined (reading 'x')",
         retryable: true,
       },
     });

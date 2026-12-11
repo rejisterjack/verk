@@ -25,6 +25,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "mcp:smoke": "tsx scripts/mcp-smoke.ts",
+    "mcp:acceptance": "tsx scripts/mcp-acceptance.ts",
     "scim:smoke": "tsx scripts/scim-smoke.ts",
     "pwa:lighthouse": "bunx lighthouse http://localhost:3000 --only-categories=pwa --chrome-flags='--headless' --quiet",
     "perf:gate": "tsx scripts/performance-gate.mts"
