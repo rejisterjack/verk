@@ -29,6 +29,8 @@ Agents: read this first. It describes what the product is and how to talk to its
 - The issue list accepts \`take\` (1 to 100) and returns \`nextCursor\`; pass it back as \`cursor\` for the next page. Ask for only what you need; large results cost context.
 - On connect the server sends \`instructions\`: a short guide to the tools. Put it in front of the model.
 - \`get_team\` returns the workflow statuses, labels, members, projects and cycles in one call. \`get_issue\` takes \`include\` for comments, sub-issues and relations.
+- Every write tool takes \`idempotencyKey\`: a call repeated with the same key returns the first result instead of running again.
+- \`update_issue\` takes \`expectedRevision\` (a conflict comes back as data, with the current issue) and, like \`bulk_update_issues\`, \`dryRun\` with a \`previewToken\`. Updates return a \`changes\` list.
 - \`create_issue\` accepts \`clientMutationId\`. A retried create with the same id returns the original issue instead of adding a duplicate.
 `;
 

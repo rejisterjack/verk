@@ -42,6 +42,7 @@ const WRITE_TOOLS = [
   "archive_issue",
   "restore_issue",
   "bulk_update_issues",
+  "bulk_create_issues",
   "create_project",
   "update_project",
   "add_comment",
@@ -78,8 +79,8 @@ const ADMIN_TOOLS = ["list_automations", "list_audit_log"];
 describe("MCP tool surface", () => {
   const registered = tools("MEMBER");
 
-  it("registers 58 tools", () => {
-    expect(Object.keys(registered)).toHaveLength(58);
+  it("registers 59 tools", () => {
+    expect(Object.keys(registered)).toHaveLength(59);
     // Stage 3 surface: phases, knowledge retrieval, and proposal lifecycle.
     expect(Object.keys(registered)).toEqual(
       expect.arrayContaining([

@@ -2,6 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   issue: { findMany: vi.fn(), count: vi.fn() },
+  toolIdempotencyKey: {
+    findUnique: vi.fn(async () => null),
+    create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: "reserved",
+      ...data,
+    })),
+    update: vi.fn(async () => ({})),
+    deleteMany: vi.fn(async () => ({ count: 0 })),
+  },
 }));
 
 vi.mock("@/lib/db", () => ({ prisma: db }));
@@ -12,6 +21,10 @@ vi.mock("@/lib/auth", () => ({ auth: vi.fn(async () => null) }));
 const issues = vi.hoisted(() => ({
   listIssues: vi.fn(),
   getIssueById: vi.fn(),
+  updateIssue: vi.fn(),
+  createIssue: vi.fn(),
+  listIssuesByIds: vi.fn(),
+  bulkUpdateIssues: vi.fn(),
 }));
 
 vi.mock("@/lib/services/issues", () => issues);
@@ -53,6 +66,7 @@ vi.mock("@/lib/services/relations", () => ({
   listRelations: vi.fn(async () => [{ id: "r1" }]),
 }));
 
+import { AuthError } from "@/lib/errors";
 import { createVerkMcpServer } from "@/lib/mcp/server";
 
 const { listIssues } = await vi.importActual<
@@ -62,7 +76,7 @@ const { listIssues } = await vi.importActual<
 type Result = { structuredContent?: unknown };
 type Registered = Record<
   string,
-  { handler: (args: unknown) => Promise<Result> }
+  { handler: (args: unknown, extra?: unknown) => Promise<Result> }
 >;
 
 const registered = createVerkMcpServer({
@@ -188,6 +202,209 @@ describe("MCP round trips", () => {
       comments: [{ id: "cm1" }],
       subIssues: { parent: null, subIssues: [] },
       relations: [{ id: "r1" }],
+    });
+  });
+});
+
+vi.stubEnv("AUTH_SECRET", "test-secret");
+
+describe("safe writes", () => {
+  beforeEach(() => {
+    // Mocked calls pile up across tests; each of these starts from none.
+    vi.clearAllMocks();
+  });
+
+  const row = (extra: Record<string, unknown> = {}) => ({
+    id: "i1",
+    number: 7,
+    title: "Old",
+    status: "TODO",
+    revision: 1,
+    labels: [],
+    archivedAt: null,
+    ...extra,
+  });
+
+  it("returns a revision conflict as data, with the current issue", async () => {
+    issues.getIssueById.mockResolvedValue(row({ revision: 3 }));
+
+    const result = await registered._registeredTools.update_issue!.handler({
+      id: "i1",
+      title: "New",
+      expectedRevision: 2,
+    });
+
+    expect(issues.updateIssue).not.toHaveBeenCalled();
+    expect(result.structuredContent).toMatchObject({
+      error: { code: "REVISION_CONFLICT", retryable: false },
+      conflict: {
+        expectedRevision: 2,
+        currentRevision: 3,
+        issue: { revision: 3 },
+      },
+    });
+  });
+
+  it("reports what an update changed, and passes the agreed revision down", async () => {
+    issues.getIssueById.mockResolvedValue(row());
+    issues.updateIssue.mockResolvedValue(row({ title: "New", revision: 2 }));
+
+    const result = await registered._registeredTools.update_issue!.handler({
+      id: "i1",
+      title: "New",
+      expectedRevision: 1,
+    });
+
+    expect(issues.updateIssue).toHaveBeenCalledWith(
+      "t1",
+      "i1",
+      { title: "New" },
+      "MEMBER",
+      "u1",
+      "1",
+    );
+    expect(result.structuredContent).toMatchObject({
+      title: "New",
+      revision: 2,
+      changes: [{ field: "title", from: "Old", to: "New" }],
+    });
+  });
+
+  it("shows a change without making it, and seals what it showed", async () => {
+    issues.getIssueById.mockResolvedValue(row());
+
+    const preview = await registered._registeredTools.update_issue!.handler({
+      id: "i1",
+      title: "New",
+      dryRun: true,
+    });
+    const token = (preview.structuredContent as { previewToken: string })
+      .previewToken;
+
+    expect(issues.updateIssue).not.toHaveBeenCalled();
+    expect(preview.structuredContent).toMatchObject({
+      dryRun: true,
+      changes: [{ field: "title", from: "Old", to: "New" }],
+    });
+    // Short enough to send back, however many rows a change touches.
+    expect(token.length).toBeLessThan(400);
+
+    // The same call with the token lands while the issue is as it was shown…
+    issues.updateIssue.mockResolvedValue(row({ title: "New", revision: 2 }));
+    const applied = await registered._registeredTools.update_issue!.handler({
+      id: "i1",
+      title: "New",
+      previewToken: token,
+    });
+
+    expect(issues.updateIssue).toHaveBeenCalledTimes(1);
+    expect(applied.structuredContent).toMatchObject({ title: "New" });
+
+    // …and is refused once the issue has moved on.
+    issues.getIssueById.mockResolvedValue(row({ revision: 9 }));
+    issues.updateIssue.mockClear();
+    const stale = await registered._registeredTools.update_issue!.handler({
+      id: "i1",
+      title: "New",
+      previewToken: token,
+    });
+
+    expect(issues.updateIssue).not.toHaveBeenCalled();
+    expect(stale.structuredContent).toMatchObject({
+      error: { code: "PREVIEW_STALE" },
+    });
+  });
+
+  it("previews a bulk change against the issues as they are", async () => {
+    issues.listIssuesByIds.mockResolvedValue([row()]);
+
+    const preview =
+      await registered._registeredTools.bulk_update_issues!.handler({
+        ids: ["i1"],
+        patch: { status: "DONE" },
+        dryRun: true,
+      });
+
+    expect(issues.bulkUpdateIssues).not.toHaveBeenCalled();
+    expect(preview.structuredContent).toMatchObject({
+      dryRun: true,
+      action: "update",
+      count: 1,
+      issues: [{ id: "i1", number: 7, revision: 1, archived: false }],
+    });
+
+    const token = (preview.structuredContent as { previewToken: string })
+      .previewToken;
+
+    issues.listIssuesByIds.mockResolvedValue([row({ revision: 2 })]);
+    const stale = await registered._registeredTools.bulk_update_issues!.handler(
+      {
+        ids: ["i1"],
+        patch: { status: "DONE" },
+        previewToken: token,
+      },
+    );
+
+    expect(issues.bulkUpdateIssues).not.toHaveBeenCalled();
+    expect(stale.structuredContent).toMatchObject({
+      error: { code: "PREVIEW_STALE" },
+      conflict: { issues: [{ id: "i1", revision: 2 }] },
+    });
+  });
+
+  it("refuses a bulk change that names an issue outside the team", async () => {
+    issues.listIssuesByIds.mockResolvedValue([]);
+
+    const result =
+      await registered._registeredTools.bulk_update_issues!.handler({
+        ids: ["elsewhere"],
+        action: "delete",
+        dryRun: true,
+      });
+
+    expect(result.structuredContent).toMatchObject({
+      error: { code: "NOT_FOUND" },
+    });
+  });
+
+  it("creates a batch and reports each issue, with per-issue retry receipts", async () => {
+    issues.createIssue
+      .mockResolvedValueOnce({ id: "a", number: 8, title: "A" })
+      .mockRejectedValueOnce(
+        new AuthError("Title is required", "BAD_REQUEST", 400),
+      )
+      .mockResolvedValueOnce({ id: "c", number: 9, title: "C" });
+
+    const result =
+      await registered._registeredTools.bulk_create_issues!.handler({
+        issues: [{ title: "A" }, { title: "B" }, { title: "C" }],
+        idempotencyKey: "k9",
+      });
+
+    expect(issues.createIssue).toHaveBeenNthCalledWith(
+      1,
+      "t1",
+      "u1",
+      expect.objectContaining({ title: "A", clientMutationId: "k9#0" }),
+    );
+    expect(issues.createIssue).toHaveBeenNthCalledWith(
+      3,
+      "t1",
+      "u1",
+      expect.objectContaining({ clientMutationId: "k9#2" }),
+    );
+    expect(result.structuredContent).toEqual({
+      created: [
+        { index: 0, id: "a", number: 8, title: "A" },
+        { index: 2, id: "c", number: 9, title: "C" },
+      ],
+      failed: [
+        {
+          index: 1,
+          title: "B",
+          error: { code: "BAD_REQUEST", message: "Title is required" },
+        },
+      ],
     });
   });
 });

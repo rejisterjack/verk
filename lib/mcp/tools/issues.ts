@@ -2,7 +2,22 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { z } from "zod";
 
+import { ConflictError } from "@/lib/errors";
 import { requireWrite, type McpContext } from "@/lib/mcp/context";
+import { fingerprint } from "@/lib/mcp/canonical";
+import {
+  PREVIEW_TTL_SECONDS,
+  openPreview,
+  pinsOf,
+  sealPreview,
+} from "@/lib/mcp/preview";
+import {
+  changesBetween,
+  failureResult,
+  json,
+  refusal,
+  revisionConflict,
+} from "@/lib/mcp/tools/shared";
 import * as issuesService from "@/lib/services/issues";
 import * as labelsService from "@/lib/services/labels";
 
@@ -215,7 +230,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
     {
       title: "Update issue",
       description:
-        "Change one issue, by id, and return the updated row. Send only the fields to change; null clears a field; workflowStatusId (from list_statuses) overrides status; labelIds replaces the labels. Use when one issue has to be edited, moved or assigned. Don't use when the same change fits many issues (bulk_update_issues), when the issue should be hidden (archive_issue), or when you only have its number: this needs the id.",
+        "Change one issue, by id, and return the updated row with a changes list (field, from, to). Send only the fields to change; null clears a field; workflowStatusId (from list_statuses) overrides status; labelIds replaces the labels. Pass expectedRevision, the revision you read, to refuse overwriting someone else's change; dryRun shows what would change and returns a previewToken to send back. Use when one issue has to be edited, moved or assigned. Don't use when the same change fits many issues (bulk_update_issues), when the issue should be hidden (archive_issue), or when you only have its number: this needs the id.",
       inputSchema: {
         id: z.string(),
         title: z.string().optional(),
@@ -245,31 +260,147 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
           .optional()
           .describe("Assign to (or clear from) a project phase"),
         clientMutationId: z.string().optional(),
+        expectedRevision: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            "The revision you read the issue at. If it changed since, nothing is written and the conflict comes back with the current issue",
+          ),
+        dryRun: z
+          .boolean()
+          .optional()
+          .describe(
+            "Show what would change and return a previewToken, without writing",
+          ),
+        previewToken: z
+          .string()
+          .optional()
+          .describe(
+            "From an earlier dryRun. The change is applied only if the issue is still as it was shown",
+          ),
       },
     },
     async (args) => {
       requireWrite(ctx, "MEMBER", ["issues:write"]);
-      const { id, labelIds, ...patch } = args;
+      const { id, labelIds, expectedRevision, dryRun, previewToken, ...patch } =
+        args;
+      const intent = { id, patch, labelIds: labelIds ?? null };
+      const before = await issuesService.getIssueById(ctx.teamId, id);
 
-      if (labelIds) {
-        await labelsService.setIssueLabels(
+      if (!before) return failureResult(new Error("Issue not found"));
+
+      // One view of a row to compare by: labels by name, in order.
+      const view = (row: typeof before) => ({
+        ...row,
+        labels: row.labels.map(({ label }) => label.name).sort(),
+      });
+      const beforeView = view(before);
+
+      if (
+        expectedRevision !== undefined &&
+        before.revision !== expectedRevision
+      ) {
+        return revisionConflict(expectedRevision, before);
+      }
+      if (previewToken) {
+        const opened = openPreview(previewToken, {
+          teamId: ctx.teamId,
+          tool: "update_issue",
+          args: intent,
+        });
+
+        if (!opened.ok) return refusal(opened.code, opened.message);
+        if (opened.rows !== fingerprint(pinsOf([before]))) {
+          return refusal(
+            "PREVIEW_STALE",
+            "The issue changed since the dry run. Run the dry run again to see the change against its current state",
+            { conflict: { issue: before } },
+          );
+        }
+      }
+      if (dryRun) {
+        const changes = changesBetween(
+          beforeView,
+          { ...beforeView, ...patch },
+          Object.keys(patch),
+        );
+
+        if (labelIds) {
+          changes.push({
+            field: "labels",
+            from: beforeView.labels,
+            to: labelIds,
+          });
+        }
+
+        return json({
+          dryRun: true,
+          issue: {
+            id: before.id,
+            number: before.number,
+            title: before.title,
+            status: before.status,
+            revision: before.revision,
+          },
+          changes,
+          previewToken: sealPreview({
+            teamId: ctx.teamId,
+            tool: "update_issue",
+            args: intent,
+            pins: pinsOf([before]),
+          }),
+          previewExpiresInSeconds: PREVIEW_TTL_SECONDS,
+        });
+      }
+
+      let issue: NonNullable<typeof before>;
+
+      try {
+        if (labelIds) {
+          await labelsService.setIssueLabels(
+            ctx.teamId,
+            id,
+            labelIds,
+            ctx.userId,
+          );
+        }
+        const saved = await issuesService.updateIssue(
           ctx.teamId,
           id,
-          labelIds,
+          patch,
+          ctx.role,
           ctx.userId,
+          // The revision the agent agreed to: the service will not overwrite a newer one.
+          expectedRevision !== undefined
+            ? String(expectedRevision)
+            : previewToken
+              ? String(before.revision)
+              : null,
+        );
+
+        if (!saved) return failureResult(new Error("Issue not found"));
+        issue = saved;
+      } catch (error) {
+        if (!(error instanceof ConflictError)) throw error;
+
+        const current = (error.details as { issue?: typeof before } | undefined)
+          ?.issue;
+
+        return revisionConflict(
+          expectedRevision ?? before.revision,
+          current ?? before,
         );
       }
-      const issue = await issuesService.updateIssue(
-        ctx.teamId,
-        id,
-        patch,
-        ctx.role,
-        ctx.userId,
-      );
 
-      return {
-        content: [{ type: "text", text: JSON.stringify(issue, null, 2) }],
-      };
+      return json({
+        ...issue,
+        changes: changesBetween(beforeView, view(issue), [
+          ...Object.keys(patch),
+          ...(labelIds ? ["labels"] : []),
+        ]),
+      });
     },
   );
 
@@ -324,7 +455,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
     {
       title: "Bulk update issues",
       description:
-        "Apply one change to 1 to 200 issues by id and report, per id, which succeeded and which failed. action is update, archive, restore or delete; patch holds the fields and labels to change. Use when the same change fits many issues. Don't use when it is one issue (update_issue) or when each issue needs a different change. delete is permanent, so prefer archive unless told otherwise.",
+        "Apply one change to 1 to 200 issues by id and report, per id, which succeeded and which failed. action is update (the default), archive, restore or delete; patch holds the fields and labels to change. dryRun lists the issues as they are now and returns a previewToken; send it back to apply the change only if they are all still as shown. Use when the same change fits many issues. Don't use when it is one issue (update_issue) or when each issue needs a different change. delete is permanent, so prefer archive unless told otherwise.",
       inputSchema: {
         ids: z.array(z.string()).min(1).max(200),
         action: z.enum(["update", "archive", "restore", "delete"]).optional(),
@@ -344,13 +475,126 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
             removeLabelIds: z.array(z.string()).optional(),
           })
           .optional(),
+        dryRun: z
+          .boolean()
+          .optional()
+          .describe(
+            "List the issues as they are now and return a previewToken, without changing anything",
+          ),
+        previewToken: z
+          .string()
+          .optional()
+          .describe(
+            "From an earlier dryRun. The change is applied only if every issue is still at the revision it was shown at",
+          ),
       },
     },
     async (args) => {
       requireWrite(ctx, "MEMBER", ["issues:write"]);
+      const { dryRun, previewToken, ...input } = args;
+      const action = args.action ?? "update";
+
+      if (action === "update" && !args.patch) {
+        return failureResult(new Error("action update requires a patch"));
+      }
+
+      if (dryRun || previewToken) {
+        const targets = await issuesService.listIssuesByIds(
+          ctx.teamId,
+          args.ids,
+        );
+        const missing = args.ids.filter(
+          (id) => !targets.some((issue) => issue.id === id),
+        );
+
+        if (missing.length > 0) {
+          return failureResult(
+            new Error(
+              `${missing.length} of the ids were not found in this team: ${missing.slice(0, 5).join(", ")}`,
+            ),
+          );
+        }
+
+        const intent = {
+          ids: args.ids,
+          action: args.action ?? null,
+          patch: args.patch ?? null,
+        };
+
+        if (previewToken) {
+          const opened = openPreview(previewToken, {
+            teamId: ctx.teamId,
+            tool: "bulk_update_issues",
+            args: intent,
+          });
+
+          if (!opened.ok) return refusal(opened.code, opened.message);
+          if (opened.rows !== fingerprint(pinsOf(targets))) {
+            return refusal(
+              "PREVIEW_STALE",
+              "At least one of the issues changed since the dry run. Run the dry run again to see them as they are now",
+              {
+                conflict: {
+                  issues: targets.map(({ id, number, revision }) => ({
+                    id,
+                    number,
+                    revision,
+                  })),
+                },
+              },
+            );
+          }
+        }
+        if (dryRun) {
+          const warnings: string[] = [];
+
+          if (action === "delete") {
+            warnings.push(
+              "delete is permanent: nothing brings these issues back. archive can be undone for 30 days",
+            );
+          }
+          if (action === "archive") {
+            warnings.push(
+              "archived issues are deleted after 30 days unless restored",
+            );
+          }
+          const archived = targets.filter(
+            (issue) => issue.archivedAt !== null,
+          ).length;
+
+          if (archived > 0)
+            warnings.push(`${archived} of the issues are archived`);
+
+          return json({
+            dryRun: true,
+            action,
+            patch: args.patch ?? null,
+            count: targets.length,
+            issues: targets.map(
+              ({ id, number, title, status, revision, archivedAt }) => ({
+                id,
+                number,
+                title,
+                status,
+                revision,
+                archived: archivedAt !== null,
+              }),
+            ),
+            warnings,
+            previewToken: sealPreview({
+              teamId: ctx.teamId,
+              tool: "bulk_update_issues",
+              args: intent,
+              pins: pinsOf(targets),
+            }),
+            previewExpiresInSeconds: PREVIEW_TTL_SECONDS,
+          });
+        }
+      }
+
       const result = await issuesService.bulkUpdateIssues(
         ctx.teamId,
-        args,
+        input,
         ctx.role,
         ctx.userId,
       );

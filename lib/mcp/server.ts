@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { AGENT_INSTRUCTIONS, withToolStandards } from "@/lib/mcp/verk-tool";
 import { registerAdminTools } from "@/lib/mcp/tools/admin";
 import { registerAgentTools } from "@/lib/mcp/tools/agent";
+import { registerBulkTools } from "@/lib/mcp/tools/bulk";
 import { registerCommentTools } from "@/lib/mcp/tools/comments";
 import { registerDiscoveryTools } from "@/lib/mcp/tools/discovery";
 import { registerIssueTools } from "@/lib/mcp/tools/issues";
@@ -36,6 +37,7 @@ export function createVerkMcpServer(ctx: McpContext) {
   );
 
   registerIssueTools(server, ctx);
+  registerBulkTools(server, ctx);
   registerCommentTools(server, ctx);
   registerDiscoveryTools(server, ctx);
   registerTeamTools(server, ctx);

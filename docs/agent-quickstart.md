@@ -3,7 +3,7 @@
 How to connect an AI agent to one team in Verk over MCP, and what it can do on
 the first day. For the wire-level facts, read `/llms.txt` on your Verk host.
 
-An agent gets 58 tools and a short guide that arrives when it connects. Reads
+An agent gets 59 tools and a short guide that arrives when it connects. Reads
 are safe to batch; writes are marked with annotations so a host can ask first.
 
 ## 1. Create a key
@@ -92,6 +92,14 @@ const page = await client.callTool({
 - **Annotations** come with every tool. `readOnlyHint` marks a safe batch, and
   `destructiveHint` marks a tool that removes or hides a person's work.
 - **`_meta.requestId`** is on every response. Quote it when reporting a problem.
+- **Retry safety**: every write takes `idempotencyKey`. A call repeated with the
+  same key returns the first result instead of running again.
+- **Don't overwrite people**: pass `expectedRevision` to `update_issue`. If the
+  issue moved on, nothing is written and the conflict comes back with the
+  current issue.
+- **Look before a risky change**: `dryRun: true` on `update_issue` or
+  `bulk_update_issues` shows what would change and returns a `previewToken`.
+  Send it back to apply the change only if nothing moved since.
 
 ## 5. Working an issue as an agent
 

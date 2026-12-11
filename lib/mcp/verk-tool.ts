@@ -231,7 +231,7 @@ export const AGENT_INSTRUCTIONS = `Verk is a team issue tracker. You work in one
 
 Start by reading: get_team once, for the team's workflow status ids, labels, members, projects and cycles. Then list_issues for a page of issues (take up to 100; pass nextCursor back as cursor), get_issue for one issue (include: comments, subIssues or relations), search to find by words.
 
-To write: create_issue (send clientMutationId so a retried call cannot add a duplicate), update_issue, add_comment. Use bulk_update_issues when one change fits many issues. A workflowStatusId from list_statuses overrides status.
+To write: create_issue, update_issue, add_comment; bulk_create_issues for a list of issues, bulk_update_issues when one change fits many. Any write takes idempotencyKey: a call repeated with the same key cannot act twice. A workflowStatusId from list_statuses overrides status. Pass expectedRevision (the revision you read) to update_issue to refuse overwriting someone's change. For a risky change, dryRun: true first and send back the previewToken it returns.
 
 To work an issue as an agent: claim_issue, agent_heartbeat while you work, then report_result or release_issue. request_context builds a context pack once; context_delta says whether it changed since.
 
@@ -311,7 +311,7 @@ export function withToolStandards(
               standardizeResult(
                 (await handler(
                   keyed ? call : args,
-                  keyed
+                  keyed && typeof idempotencyKey === "string"
                     ? { ...extra, verkIdempotencyKey: idempotencyKey }
                     : extra,
                 )) as CallToolResult,

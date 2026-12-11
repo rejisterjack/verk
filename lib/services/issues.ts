@@ -242,6 +242,16 @@ export async function getIssueById(teamId: string, issueId: string) {
   });
 }
 
+/** A batch of the team's issues by id, for callers that already hold the ids. */
+export async function listIssuesByIds(teamId: string, ids: string[]) {
+  if (ids.length === 0) return [];
+
+  return prisma.issue.findMany({
+    where: { teamId, id: { in: ids } },
+    include: issueInclude,
+  });
+}
+
 export async function createIssue(
   teamId: string,
   userId: string,
