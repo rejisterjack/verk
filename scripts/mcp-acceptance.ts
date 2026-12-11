@@ -116,6 +116,9 @@ async function main() {
 
   if (!team || !user) throw new Error("The demo team or demo user is missing");
 
+  // Anything of this user's made from here on belongs to the run.
+  const startedAt = new Date(Date.now() - 5_000);
+
   const secret = `verk_${randomBytes(24).toString("hex")}`;
   const keyPrefix = secret.slice(0, 12);
 
@@ -376,13 +379,82 @@ async function main() {
       removed.isError !== true && left.issues?.length === 0,
       data(removed),
     );
+    // A run: open it, make a few changes (one issue twice), close it, and
+    // put them all back.
+    const opened = data(await call("begin_run")) as {
+      runId?: string;
+      resumed?: boolean;
+    };
+
+    check(
+      "begin_run opens a run",
+      typeof opened.runId === "string" && opened.resumed === false,
+      opened,
+    );
+
+    const filed = data(
+      await call("bulk_create_issues", {
+        issues: [1, 2].map((n) => ({ title: `${TAG} run issue ${n}` })),
+        idempotencyKey: `${KEY_PREFIX}-run`,
+      }),
+    ) as { created?: Array<{ id: string }> };
+    const runIds = (filed.created ?? []).map((issue) => issue.id);
+
+    await call("update_issue", { id: runIds[0], priority: "URGENT" });
+    await call("update_issue", { id: runIds[0], priority: "LOW" });
+    await call("add_comment", {
+      issueId: runIds[0],
+      body: `${TAG} a note the run made`,
+    });
+
+    const ended = data(await call("end_run")) as {
+      ops?: number;
+      canUndo?: boolean;
+    };
+
+    check(
+      "end_run counts what the run did",
+      ended.ops === 5 && ended.canUndo === true,
+      ended,
+    );
+
+    const report = data(await call("undo_run")) as {
+      undone?: string[];
+      skipped?: unknown[];
+      notUndone?: unknown[];
+      neverUndone?: string[];
+    };
+
+    check(
+      "undo_run puts every change back, the earlier edits too",
+      report.undone?.length === 5 &&
+        report.skipped?.length === 0 &&
+        report.notUndone?.length === 0 &&
+        report.neverUndone?.length === 3,
+      { undone: report.undone?.length, skipped: report.skipped },
+    );
+
+    const afterUndo = data(
+      await call("list_issues", { search: TAG, take: 10 }),
+    ) as { issues?: unknown[] };
+
+    check(
+      "nothing the run made is left",
+      afterUndo.issues?.length === 0,
+      afterUndo.issues?.length,
+    );
   } finally {
-    await cleanUp(team.id, keyPrefix);
+    await cleanUp(team.id, user.id, keyPrefix, startedAt);
   }
 }
 
 /** Whatever the run left behind goes, by the database it used. */
-async function cleanUp(teamId: string, keyPrefix: string) {
+async function cleanUp(
+  teamId: string,
+  userId: string,
+  keyPrefix: string,
+  startedAt: Date,
+) {
   const left = await prisma.issue.findMany({
     where: { teamId, title: { startsWith: TAG } },
     select: { id: true },
@@ -404,6 +476,10 @@ async function cleanUp(teamId: string, keyPrefix: string) {
     .catch(() => undefined);
   await prisma.apiKey
     .deleteMany({ where: { teamId, prefix: keyPrefix } })
+    .catch(() => undefined);
+  // The run the script opened and put back is a record of its own work.
+  await prisma.agentRun
+    .deleteMany({ where: { teamId, userId, createdAt: { gte: startedAt } } })
     .catch(() => undefined);
 }
 
