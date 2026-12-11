@@ -30,6 +30,9 @@ export function createVerkMcpServer(ctx: McpContext) {
       { name: "verk", version: "0.1.0" },
       { instructions: AGENT_INSTRUCTIONS },
     ),
+    // Idempotency keys belong to the team: the same key in another team is
+    // another call.
+    { scope: ctx.teamId },
   );
 
   registerIssueTools(server, ctx);

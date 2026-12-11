@@ -280,6 +280,22 @@ describe("MCP tool standards", () => {
     expect(schema?.properties?.cursor).toBeDefined();
   });
 
+  it("offers an idempotency key on every write, and only on writes", async () => {
+    const client = await connectTo(
+      createVerkMcpServer({ teamId: "t1", userId: "u1", role: "ADMIN" }),
+    );
+    const { tools } = await client.listTools();
+
+    for (const tool of tools) {
+      const schema = tool.inputSchema as {
+        properties?: Record<string, unknown>;
+      };
+      const keyed = "idempotencyKey" in (schema?.properties ?? {});
+
+      expect(keyed, tool.name).toBe(tool.annotations?.readOnlyHint !== true);
+    }
+  });
+
   it("reports a refused write as a coded failure, not a protocol error", async () => {
     const client = await connectTo(
       createVerkMcpServer({ teamId: "t1", userId: "u1", role: "GUEST" }),

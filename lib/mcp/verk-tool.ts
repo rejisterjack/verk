@@ -4,8 +4,11 @@ import type {
   ToolAnnotations,
 } from "@modelcontextprotocol/sdk/types.js";
 
+import { z } from "zod";
+
 import { logger } from "@/lib/logger";
 import { AuthError } from "@/lib/errors";
+import { runIdempotent } from "@/lib/mcp/idempotency";
 import { getLogContext, newRequestId } from "@/lib/request-context";
 
 /**
@@ -63,6 +66,7 @@ const RETRYABLE_CODES = new Set([
   "UNAVAILABLE",
   "TIMEOUT",
   "INTERNAL",
+  "IDEMPOTENCY_IN_PROGRESS",
 ]);
 
 type TextPart = { type: "text"; text: string };
@@ -70,6 +74,7 @@ type TextPart = { type: "text"; text: string };
 type ToolRegistration = {
   title?: string;
   description?: string;
+  inputSchema?: Record<string, unknown>;
   annotations?: ToolAnnotations;
 };
 
@@ -77,6 +82,8 @@ type ToolRunner = (args: unknown, extra: unknown) => unknown | Promise<unknown>;
 
 type Envelope = {
   error: { code: string; message: string; retryable: boolean };
+  /** Whatever a tool put beside its error, such as the current row of a conflict. */
+  [key: string]: unknown;
 };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -153,22 +160,25 @@ export function standardizeResult(result: CallToolResult): CallToolResult {
   const parsed = raw === undefined ? undefined : parseJson(raw);
 
   if (result.isError) {
-    // A tool that already reported a structured failure keeps its code.
-    const reported =
-      isObject(parsed) && isObject(parsed.error) ? parsed.error : {};
+    // A tool that already reported a structured failure keeps its code, and
+    // anything it put beside the error (the current row of a conflict, say).
+    const body: Record<string, unknown> = isObject(parsed) ? parsed : {};
+    const { error: reported, ...details } = body;
+    const given = isObject(reported) ? reported : {};
     const message =
-      typeof reported.message === "string"
-        ? reported.message
+      typeof given.message === "string"
+        ? given.message
         : (raw ?? "The tool failed.");
     const code =
-      typeof reported.code === "string" && reported.code
-        ? reported.code
+      typeof given.code === "string" && given.code
+        ? given.code
         : codeFromMessage(message);
     const envelope: Envelope = {
+      ...details,
       error: {
         code,
         message,
-        retryable: reported.retryable === true || RETRYABLE_CODES.has(code),
+        retryable: given.retryable === true || RETRYABLE_CODES.has(code),
       },
     };
 
@@ -227,12 +237,30 @@ To work an issue as an agent: claim_issue, agent_heartbeat while you work, then 
 
 Reading a result: the JSON is in content[0].text (minified) and, when it is an object, in structuredContent. A failure is isError: true with { error: { code, message, retryable } }. Call again only when retryable is true. NOT_FOUND: list again for a current id. FORBIDDEN: the key's role or scopes do not allow it. Check a tool's annotations before a bulk run: destructiveHint marks tools that remove or hide a person's work. Every response carries _meta.requestId; quote it when reporting a problem.`;
 
+/** Offered on every write that has no key of its own. */
+const idempotencyKeyInput = z
+  .string()
+  .min(1)
+  .max(200)
+  .optional()
+  .describe(
+    "Retry safety: a call repeated with the same key returns the first result instead of running again",
+  );
+
+type Standards = {
+  /** The team every tool acts in. It scopes idempotency keys. */
+  scope?: string;
+};
+
 /**
  * Wraps a server so every tool it registers is held to the standards above.
  * It is a pass-through for everything else, and the server keeps its type, so
  * no tool had to change.
  */
-export function withToolStandards(server: McpServer): McpServer {
+export function withToolStandards(
+  server: McpServer,
+  standards: Standards = {},
+): McpServer {
   return new Proxy(server, {
     get(target, property) {
       // Bound to the real server, never the proxy: SDK internals may use it.
@@ -245,23 +273,80 @@ export function withToolStandards(server: McpServer): McpServer {
       // stays bound to the real server, where the registry lives.
       const register = value.bind(target) as (...args: unknown[]) => void;
 
-      return (name: string, config: ToolRegistration, handler: ToolRunner) =>
-        register(
+      return (name: string, config: ToolRegistration, handler: ToolRunner) => {
+        const annotations = annotationsFor(name, config.annotations);
+        // A write takes a key, unless it already has one of its own.
+        const keyed =
+          !annotations.readOnlyHint &&
+          config.inputSchema !== undefined &&
+          !("idempotencyKey" in config.inputSchema);
+
+        return register(
           name,
-          { ...config, annotations: annotationsFor(name, config.annotations) },
-          async (args: unknown, extra: { requestId?: string | number }) => {
+          {
+            ...config,
+            annotations,
+            ...(keyed
+              ? {
+                  inputSchema: {
+                    ...config.inputSchema,
+                    idempotencyKey: idempotencyKeyInput,
+                  },
+                }
+              : {}),
+          },
+          async (
+            args: unknown,
+            extra: { requestId?: string | number } = {},
+          ) => {
             const verkRequestId = getLogContext().requestId ?? newRequestId();
             const meta = {
               requestId: String(extra?.requestId ?? verkRequestId),
               verkRequestId,
             };
-
-            try {
-              const result = standardizeResult(
-                (await handler(args, extra)) as CallToolResult,
+            const { idempotencyKey, ...call } = (args ?? {}) as {
+              idempotencyKey?: unknown;
+            };
+            const run = async () =>
+              standardizeResult(
+                (await handler(
+                  keyed ? call : args,
+                  keyed
+                    ? { ...extra, verkIdempotencyKey: idempotencyKey }
+                    : extra,
+                )) as CallToolResult,
               );
 
-              return { ...result, _meta: { ...result._meta, ...meta } };
+            try {
+              if (
+                !keyed ||
+                typeof idempotencyKey !== "string" ||
+                idempotencyKey === "" ||
+                standards.scope === undefined
+              ) {
+                const result = await run();
+
+                return { ...result, _meta: { ...result._meta, ...meta } };
+              }
+
+              const outcome = await runIdempotent({
+                scope: standards.scope,
+                tool: name,
+                key: idempotencyKey,
+                args: call,
+                run,
+                // A failure is not remembered, so the same key may try again.
+                keep: (result) => result.isError !== true,
+              });
+
+              return {
+                ...outcome.value,
+                _meta: {
+                  ...outcome.value._meta,
+                  ...meta,
+                  ...(outcome.replayed ? { idempotentReplay: true } : {}),
+                },
+              };
             } catch (error) {
               // A refused call is an expected outcome; anything else is a bug.
               if (!(error instanceof AuthError)) {
@@ -276,6 +361,7 @@ export function withToolStandards(server: McpServer): McpServer {
             }
           },
         );
+      };
     },
   });
 }

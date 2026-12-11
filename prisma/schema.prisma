@@ -327,7 +327,7 @@ model Workspace {
   /// External share links stay disabled until a workspace admin turns them on.
   knowledgeSharesEnabled Boolean                 @default(false)
   /// Maximum lifetime admins allow for share links, in days. Null = unlimited.
-  knowledgeMaxShareDays Int?
+  knowledgeMaxShareDays  Int?
 }
 
 model WorkspaceMember {
@@ -517,6 +517,7 @@ model Team {
   cycles                 Cycle[]
   apiKeys                ApiKey[]
   mutationReceipts       MutationReceipt[]
+  toolIdempotencyKeys    ToolIdempotencyKey[]
   issueDeletions         IssueDeletion[]
   labels                 Label[]
   projects               Project[]
@@ -1008,6 +1009,25 @@ model MutationReceipt {
 
   @@unique([teamId, clientMutationId])
   @@index([teamId])
+}
+
+/// One call of a mutating MCP tool, by the key its caller chose, so a retry
+/// returns the first result instead of running again.
+model ToolIdempotencyKey {
+  id        String   @id @default(cuid())
+  teamId    String
+  tool      String
+  key       String
+  argsHash  String
+  status    String   @default("pending")
+  result    Json?
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, tool, key])
+  @@index([expiresAt])
 }
 
 model IssueDeletion {
