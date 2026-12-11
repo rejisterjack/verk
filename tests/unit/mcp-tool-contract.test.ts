@@ -10,6 +10,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { AuthError } from "@/lib/errors";
 import { createVerkMcpServer } from "@/lib/mcp/server";
 import {
+  AGENT_INSTRUCTIONS,
   annotationsFor,
   codeFromMessage,
   withToolStandards,
@@ -20,10 +21,7 @@ async function connectTo(server: McpServer) {
   const client = new Client({ name: "contract-test", version: "0" });
   const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
 
-  await Promise.all([
-    server.connect(serverSide),
-    client.connect(clientSide),
-  ]);
+  await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
 
   return client;
 }
@@ -49,19 +47,35 @@ function standardsServer() {
       },
     ],
   }));
-  server.registerTool("list_things", { description: "list", ...schema }, async () => ({
-    content: [{ type: "text" as const, text: '[{"id":"x"}]' }],
-  }));
-  server.registerTool("refused", { description: "refuse", ...schema }, async () => {
-    throw new AuthError("Issue not found", "NOT_FOUND", 404);
-  });
-  server.registerTool("crashed", { description: "crash", ...schema }, async () => {
-    throw new Error("connection refused by the database");
-  });
-  server.registerTool("reported", { description: "report", ...schema }, async () => ({
-    content: [{ type: "text" as const, text: "Issue not found" }],
-    isError: true,
-  }));
+  server.registerTool(
+    "list_things",
+    { description: "list", ...schema },
+    async () => ({
+      content: [{ type: "text" as const, text: '[{"id":"x"}]' }],
+    }),
+  );
+  server.registerTool(
+    "refused",
+    { description: "refuse", ...schema },
+    async () => {
+      throw new AuthError("Issue not found", "NOT_FOUND", 404);
+    },
+  );
+  server.registerTool(
+    "crashed",
+    { description: "crash", ...schema },
+    async () => {
+      throw new Error("connection refused by the database");
+    },
+  );
+  server.registerTool(
+    "reported",
+    { description: "report", ...schema },
+    async () => ({
+      content: [{ type: "text" as const, text: "Issue not found" }],
+      isError: true,
+    }),
+  );
 
   return server;
 }
@@ -103,7 +117,11 @@ describe("MCP tool standards", () => {
 
     expect(refused.isError).toBe(true);
     expect(refused.structuredContent).toEqual({
-      error: { code: "NOT_FOUND", message: "Issue not found", retryable: false },
+      error: {
+        code: "NOT_FOUND",
+        message: "Issue not found",
+        retryable: false,
+      },
     });
     expect(JSON.parse(textOf(refused))).toEqual(refused.structuredContent);
     // No code came with this one: the message decides, and it reads as transient.
@@ -116,7 +134,11 @@ describe("MCP tool standards", () => {
     });
     // A tool that reported plain text keeps its words and gains a code.
     expect(reported.structuredContent).toEqual({
-      error: { code: "NOT_FOUND", message: "Issue not found", retryable: false },
+      error: {
+        code: "NOT_FOUND",
+        message: "Issue not found",
+        retryable: false,
+      },
     });
   });
 
@@ -164,6 +186,98 @@ describe("MCP tool standards", () => {
     expect(byName.get("archive_issue")).toMatchObject({
       destructiveHint: true,
     });
+
+    // Read-only by what they do, with no list_ or get_ prefix to say so.
+    for (const name of [
+      "search_knowledge",
+      "summarize_issue",
+      "suggest_triage",
+      "evaluate_phase",
+      "context_delta",
+    ]) {
+      expect(byName.get(name), name).toMatchObject({
+        readOnlyHint: true,
+        destructiveHint: false,
+      });
+    }
+
+    // It can delete 200 issues in one call.
+    expect(byName.get("bulk_update_issues")).toMatchObject({
+      destructiveHint: true,
+    });
+
+    // Setting the same values again ends in the same state.
+    for (const name of [
+      "update_issue",
+      "update_project",
+      "set_parent_issue",
+      "set_issue_release",
+    ]) {
+      expect(byName.get(name), name).toMatchObject({
+        idempotentHint: true,
+        readOnlyHint: false,
+      });
+    }
+
+    expect(byName.get("create_issue")).toMatchObject({
+      idempotentHint: false,
+    });
+  });
+
+  it("gives the host a short guide when it connects", async () => {
+    const client = await connectTo(
+      createVerkMcpServer({ teamId: "t1", userId: "u1", role: "ADMIN" }),
+    );
+    const guide = client.getInstructions() ?? "";
+
+    expect(guide).toBe(AGENT_INSTRUCTIONS);
+    expect(guide.length).toBeGreaterThan(500);
+    expect(guide.length).toBeLessThan(2_500);
+    for (const name of [
+      "list_issues",
+      "create_issue",
+      "claim_issue",
+      "report_result",
+    ]) {
+      expect(guide, name).toContain(name);
+    }
+  });
+
+  it("says when to use each tool, and when not to", async () => {
+    const client = await connectTo(
+      createVerkMcpServer({ teamId: "t1", userId: "u1", role: "ADMIN" }),
+    );
+    const { tools } = await client.listTools();
+
+    for (const tool of tools) {
+      const description = tool.description ?? "";
+
+      expect(description, tool.name).toMatch(/Use when /);
+      expect(description, tool.name).toMatch(/Don't use when /);
+      expect(description.length, tool.name).toBeLessThan(1_000);
+    }
+
+    // A host holds the whole list in the model's context: keep it affordable.
+    const described = tools.reduce(
+      (sum, tool) => sum + (tool.description?.length ?? 0),
+      0,
+    );
+    const listed = JSON.stringify(tools).length;
+
+    // Measured when the descriptions were rewritten: 17,029 and 43,741.
+    expect(described).toBeLessThan(22_000);
+    expect(listed).toBeLessThan(55_000);
+  });
+
+  it("lets an agent page through issues", async () => {
+    const client = await connectTo(
+      createVerkMcpServer({ teamId: "t1", userId: "u1", role: "ADMIN" }),
+    );
+    const { tools } = await client.listTools();
+    const schema = tools.find((tool) => tool.name === "list_issues")
+      ?.inputSchema as { properties?: Record<string, unknown> };
+
+    expect(schema?.properties?.cursor).toBeDefined();
   });
 
   it("reports a refused write as a coded failure, not a protocol error", async () => {
@@ -176,7 +290,9 @@ describe("MCP tool standards", () => {
       arguments: { title: "not allowed" },
     });
     const error = (
-      result.structuredContent as { error: { code: string; retryable: boolean } }
+      result.structuredContent as {
+        error: { code: string; retryable: boolean };
+      }
     ).error;
 
     expect(result.isError).toBe(true);

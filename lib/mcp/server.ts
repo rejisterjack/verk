@@ -9,7 +9,7 @@ import { z } from "zod";
 
 import { assertRole } from "@/lib/roles";
 import { AuthError } from "@/lib/errors";
-import { withToolStandards } from "@/lib/mcp/verk-tool";
+import { AGENT_INSTRUCTIONS, withToolStandards } from "@/lib/mcp/verk-tool";
 import * as commentsService from "@/lib/services/comments";
 import * as cyclesService from "@/lib/services/cycles";
 import * as issuesService from "@/lib/services/issues";
@@ -79,19 +79,21 @@ export function requireWrite(
 
 export function createVerkMcpServer(ctx: McpContext) {
   // Every tool registered below goes through the standards layer: annotations,
-  // compact structured results, one error shape, and a request id.
+  // compact structured results, one error shape, and a request id. The guide
+  // reaches the host once, when it connects.
   const server = withToolStandards(
-    new McpServer({
-      name: "verk",
-      version: "0.1.0",
-    }),
+    new McpServer(
+      { name: "verk", version: "0.1.0" },
+      { instructions: AGENT_INSTRUCTIONS },
+    ),
   );
 
   server.registerTool(
     "list_issues",
     {
       title: "List issues",
-      description: "List issues in the team backlog with optional filters",
+      description:
+        "One page of the team's issues, as { issues, nextCursor }. Narrow it with status, priority, cycleId, a text search, archived: true for archived issues, or filter for the rest (assignee, label, due date, parent and more). take sets the page size (1 to 100); when nextCursor is set, pass it back as cursor. Use when you need several issues or don't yet know which one. Don't use when you already have an issue number or id (get_issue), or when checking for a duplicate before creating (find_similar_issues).",
       inputSchema: {
         status: z
           .enum(["BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"])
@@ -112,6 +114,10 @@ export function createVerkMcpServer(ctx: McpContext) {
             'Advanced filter. A group is {"op":"and"|"or","rules":[...]}; a condition is {"field","op","value"}. Fields: status, priority, estimate, assignee, creator, subscriber, project, cycle, milestone, parent, workflow_status, label, label_group, title, description, number, created, updated, due, blocked, has_sub_issues. Use "me" for yourself. Example: {"op":"and","rules":[{"field":"status","op":"in","value":["TODO","IN_PROGRESS"]},{"field":"due","op":"within_next","value":7}]}',
           ),
         take: z.number().int().min(1).max(100).optional(),
+        cursor: z
+          .string()
+          .optional()
+          .describe("The nextCursor returned with the previous page"),
       },
     },
     async (args) => {
@@ -129,7 +135,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "get_issue",
     {
       title: "Get issue",
-      description: "Get a single issue by number or id",
+      description:
+        "One issue with all its current fields, found by number (the team's issue number) or id. Use when you know exactly which issue you want. Don't use when you only have a title or a few words (search, or list_issues with search). An unknown id, or one you may not see, comes back as NOT_FOUND.",
       inputSchema: {
         number: z.number().int().optional(),
         id: z.string().optional(),
@@ -162,7 +169,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "create_issue",
     {
       title: "Create issue",
-      description: "Create a new issue in the team",
+      description:
+        "Create one issue and return the new row with its id and number. Only title is required. workflowStatusId (from list_statuses) overrides status, labelIds sets the labels, kind FEATURE makes it a parent for scoped tasks. Send clientMutationId so a retried call returns the same issue instead of a second one. Use when new work has to be filed. Don't use when the task belongs under a known parent (create_sub_issue applies the parent's project, cycle and labels).",
       inputSchema: {
         title: z.string(),
         description: z.string().optional(),
@@ -216,7 +224,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "update_issue",
     {
       title: "Update issue",
-      description: "Update an issue including status changes",
+      description:
+        "Change one issue, by id, and return the updated row. Send only the fields to change; null clears a field; workflowStatusId (from list_statuses) overrides status; labelIds replaces the labels. Use when one issue has to be edited, moved or assigned. Don't use when the same change fits many issues (bulk_update_issues), when the issue should be hidden (archive_issue), or when you only have its number: this needs the id.",
       inputSchema: {
         id: z.string(),
         title: z.string().optional(),
@@ -279,7 +288,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Archive issue",
       description:
-        "Archive an issue. It is hidden from lists and boards and permanently removed after 30 days unless restored",
+        "Archive an issue, by id, and return it. It leaves lists and boards and is deleted for good after 30 days unless restored. Use when work should be kept but hidden. Don't use when the work is simply finished (update_issue with status DONE). restore_issue undoes this within 30 days.",
       inputSchema: { id: z.string() },
     },
     async (args) => {
@@ -301,7 +310,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "restore_issue",
     {
       title: "Restore issue",
-      description: "Restore an archived issue",
+      description:
+        "Bring an archived issue back, by id, and return it. It returns to lists and boards with its number and history. Use when an archive has to be undone or archived work reopened. Don't use when the work was closed without archiving: set status back to TODO with update_issue.",
       inputSchema: { id: z.string() },
     },
     async (args) => {
@@ -324,7 +334,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Bulk update issues",
       description:
-        "Apply one change to up to 200 issues at once: update fields (status, priority, assignee, cycle, project, add or remove labels), archive, restore or delete. Returns which ids succeeded and which failed",
+        "Apply one change to 1 to 200 issues by id and report, per id, which succeeded and which failed. action is update, archive, restore or delete; patch holds the fields and labels to change. Use when the same change fits many issues. Don't use when it is one issue (update_issue) or when each issue needs a different change. delete is permanent, so prefer archive unless told otherwise.",
       inputSchema: {
         ids: z.array(z.string()).min(1).max(200),
         action: z.enum(["update", "archive", "restore", "delete"]).optional(),
@@ -365,7 +375,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "list_cycles",
     {
       title: "List cycles",
-      description: "List sprint cycles for the team",
+      description:
+        "The team's cycles with their dates. Use when you need a cycleId for create_issue, update_issue or list_issues. Don't use when you want the issues in a cycle: call list_issues with that cycleId.",
       inputSchema: {},
     },
     async () => {
@@ -381,7 +392,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "list_members",
     {
       title: "List members",
-      description: "List team members (read-only)",
+      description:
+        "The team's members with their ids and roles. Read-only. Use when you need to turn a person's name into an assigneeId, or to see who holds a role. Don't use when a role has to change: that is done on the team's Members settings page.",
       inputSchema: {},
     },
     async () => {
@@ -397,7 +409,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "list_projects",
     {
       title: "List projects",
-      description: "List projects for the team",
+      description:
+        "The team's projects with their ids, status and dates. Use when you need a projectId for an issue, or to see what is planned. Don't use when you want a project's phases (list_phases) or its issues (list_issues filtered by project).",
       inputSchema: {},
     },
     async () => {
@@ -416,7 +429,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Create project",
       description:
-        "Create a project. Dates are ISO strings (2026-03-01); the start must not be after the target.",
+        "Create a project and return it. name is required; startDate and targetDate are ISO dates (2026-03-01) and the start can't be after the target. Use when a new stream of work has to be opened. Don't use when it is a single task (create_issue) or a goal that spans projects (create_initiative).",
       inputSchema: {
         name: z.string(),
         summary: z.string().optional(),
@@ -438,7 +451,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "update_project",
     {
       title: "Update project",
-      description: "Update a project by id",
+      description:
+        "Change a project, by id, and return it: name, summary or status (BACKLOG, PLANNED, IN_PROGRESS, COMPLETED, CANCELLED). Send only the fields to change. Use when a project has to be renamed, described or moved along. Don't use when you are changing its issues (update_issue) or its dates: this tool has no date fields.",
       inputSchema: {
         id: z.string(),
         name: z.string().optional(),
@@ -467,7 +481,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "list_labels",
     {
       title: "List labels",
-      description: "List issue labels",
+      description:
+        "The team's labels with their ids, names and colors. Use when you need labelIds for create_issue or update_issue. Don't use when a label has to be created or renamed: that is done on the team's Labels settings page.",
       inputSchema: {},
     },
     async () => {
@@ -483,7 +498,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "add_comment",
     {
       title: "Add comment",
-      description: "Add a comment to an issue",
+      description:
+        "Add a comment to an issue, by issueId, and return it. Use when a finding, question or progress note belongs in the discussion. Don't use when a status has to change (update_issue), or when reporting a claimed issue's result (report_result posts the note for you).",
       inputSchema: {
         issueId: z.string(),
         body: z.string(),
@@ -508,7 +524,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "list_comments",
     {
       title: "List comments",
-      description: "List comments on an issue",
+      description:
+        "Every comment on one issue, by issueId. Use when you are about to change an issue and need the discussion first. Don't use when you want the issue itself (get_issue), or comments across many issues (search covers them).",
       inputSchema: { issueId: z.string() },
     },
     async (args) => {
@@ -529,7 +546,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "delete_comment",
     {
       title: "Delete comment",
-      description: "Delete a comment",
+      description:
+        "Delete a comment, by commentId. Use when a comment should never have been posted. Don't use when it only needs a correction: post a new comment instead.",
       inputSchema: { commentId: z.string() },
     },
     async (args) => {
@@ -550,7 +568,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Add relation",
       description:
-        "Relate two issues. DUPLICATE means issueId is a duplicate of toIssueId: it is cancelled and its watchers move to toIssueId. Blocking and parent loops are rejected",
+        "Relate two issues by id and return the relation. type: BLOCKS, BLOCKED_BY, RELATED, PARENT, CHILD, DUPLICATE, DUPLICATED_BY. DUPLICATE cancels issueId and moves its watchers to toIssueId; blocking and parent loops are refused. Use when work blocks, duplicates or relates to other work. Don't use when you want sub-issues with progress counts (create_sub_issue, set_parent_issue).",
       inputSchema: {
         issueId: z.string(),
         toIssueId: z.string(),
@@ -586,7 +604,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Search",
       description:
-        'Search the team across issues (title, description and comments), projects, initiatives, docs, customers, cycles and people. Words must all match; use "quotes" for a phrase, -word to exclude, ENG-12 or #12 to jump to an issue, and operators assignee:me, creator:, status:todo, priority:high, label:bug, project:, cycle:current, type:doc',
+        'Search the whole team in one call: issues (title, description, comments), projects, initiatives, documents, customers, cycles and people. Words must all match. Use "quotes" for a phrase, -word to exclude, #12 to jump to an issue, and operators such as assignee:me, status:todo, label:bug, project:, cycle:current. Use when you have words rather than an id. Don\'t use when a filter is enough (list_issues) or when you need knowledge pages (search_knowledge).',
       inputSchema: {
         query: z.string(),
         limit: z.number().int().min(1).max(50).optional(),
@@ -621,7 +639,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Summarize an issue",
       description:
-        "A short summary of an issue and its discussion (uses the configured model, or a plain extract when there is none). Read-only.",
+        "A short summary of one issue and its discussion, from the configured model or a plain extract when there is none. Changes nothing. Use when you need to catch up on a long issue. Don't use when you need the exact words (list_comments) or a priority (suggest_triage).",
       inputSchema: { issueId: z.string() },
     },
     async (args) => {
@@ -656,7 +674,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Suggest priority and labels",
       description:
-        "Suggest a priority and existing labels for a title and description. Only a suggestion: nothing is changed. Uses the configured model, or keyword rules when there is none.",
+        "Suggest a priority and existing labels for a title and description. Changes nothing: apply the result yourself with create_issue or update_issue. Uses the configured model, or keyword rules when there is none. Use when new work is being filed or triaged. Don't use when a discussion needs summarizing (summarize_issue).",
       inputSchema: {
         title: z.string().min(1),
         description: z.string().optional(),
@@ -682,7 +700,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "List workflow statuses",
       description:
-        "The team's workflow statuses in board order, each with its id, name, type (backlog, unstarted, started, completed, canceled) and color. Use an id as workflowStatusId in create_issue or update_issue to put an issue in a custom status",
+        "The team's workflow statuses in board order: id, name, type (backlog, unstarted, started, completed, canceled) and color. Use when you need a workflowStatusId for create_issue or update_issue, or the board's columns. Don't use when you are guessing an id: they differ per team.",
       inputSchema: {},
     },
     async () => {
@@ -714,7 +732,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Create workflow status",
       description:
-        "Add a custom workflow status (for example 'In review' of type started). Admin keys only",
+        "Add a custom workflow status and return it: a name, a type (backlog, unstarted, started, completed, canceled) and an optional hex color. Admin keys only. Use when the board needs a column the team lacks. Don't use when an issue has to move (update_issue).",
       inputSchema: {
         name: z.string(),
         type: z.enum([
@@ -743,7 +761,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "List sub-issues",
       description:
-        "Get an issue's parent, its sub-issues and how many sub-issues are finished",
+        "An issue's parent, its sub-issues and how many of them are finished, by id. Use when you need to see how a piece of work breaks down and how far it has got. Don't use when you want blocks or duplicate links, or when the parent has to change (set_parent_issue).",
       inputSchema: { id: z.string() },
     },
     async (args) => {
@@ -761,7 +779,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Create sub-issue",
       description:
-        "Create an issue under a parent issue. It inherits the parent's project, cycle and labels when the team has that turned on",
+        "Create an issue under a parent and return it. It inherits the parent's project, cycle and labels when the team has that turned on. Use when work has to be broken into tasks. Don't use when the work is independent (create_issue), or when the issue already exists (set_parent_issue).",
       inputSchema: {
         parentId: z.string(),
         title: z.string(),
@@ -794,7 +812,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Set parent issue",
       description:
-        "Move an issue under a new parent, or pass parentId null to make it top-level. Loops are rejected",
+        "Move an issue under a new parent, by id, or pass parentId null to make it top-level. Returns the issue; parent loops are refused. Use when an existing issue has to be attached to a parent, or detached. Don't use when the sub-issue is new (create_sub_issue).",
       inputSchema: { id: z.string(), parentId: z.string().nullable() },
     },
     async (args) => {
@@ -819,7 +837,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Find similar issues",
       description:
-        "Find existing issues whose title resembles a new one. Call before create_issue to avoid filing a duplicate",
+        "Existing issues whose title resembles a new one. Changes nothing. Use when you are about to call create_issue and want to avoid a duplicate. Don't use when you are searching in general (search), or when linking two issues you already know (add_relation with DUPLICATE).",
       inputSchema: { title: z.string() },
     },
     async (args) => {
@@ -894,7 +912,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "List initiatives",
       description:
-        "List initiatives with their parent, child count, target date, health and projects",
+        "The team's initiatives with their parent, child count, target date, health and projects. Use when you need the goals above the projects. Don't use when you want the work inside one (list_projects, list_issues).",
       inputSchema: {},
     },
     async () =>
@@ -906,7 +924,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Create initiative",
       description:
-        "Create an initiative. Pass parentId to nest it under another initiative; targetDate is an ISO date",
+        "Create an initiative and return it. name is required; parentId nests it under another initiative and targetDate is an ISO date. Use when a goal spans projects. Don't use when it is a single project (create_project).",
       inputSchema: {
         name: z.string(),
         targetDate: z.string().nullable().optional(),
@@ -925,7 +943,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Update initiative",
       description:
-        "Rename an initiative, move its target date or set its health",
+        "Change an initiative, by id, and return it: rename it, move its target date or set health (ON_TRACK, AT_RISK, OFF_TRACK). Send only the fields to change. Use when a goal's status has to be kept current. Don't use when you are changing its projects (update_project).",
       inputSchema: {
         id: z.string(),
         name: z.string().optional(),
@@ -948,7 +966,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "List releases",
       description:
-        "List releases with their pipeline, current stage and the issues in each",
+        "The team's releases with their pipeline, current stage and the issues in each. Use when you need to see what is shipping and what is in it. Don't use when an issue has to move into a release (set_issue_release), or when none exists yet (create_release).",
       inputSchema: {},
     },
     async () => {
@@ -964,7 +982,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Create release",
       description:
-        "Create a release in a pipeline (the first pipeline and its first stage by default)",
+        "Create a release and return it, in a pipeline and stage (the first pipeline and its first stage when you pass none). Use when a new version has to be opened. Don't use when issues have to be added to it: call set_issue_release for each.",
       inputSchema: {
         name: z.string(),
         targetDate: z.string().nullable().optional(),
@@ -985,7 +1003,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Put an issue in a release",
       description:
-        "Move an issue into a release (and optionally a stage of its pipeline). Pass releaseId null to remove it from its release",
+        "Put an issue in a release, by id, optionally at a stage of its pipeline; pass releaseId null to take it out. Returns the release. Repeating the same call is safe. Use when work has to be scheduled into a version. Don't use when the release itself is new (create_release).",
       inputSchema: {
         issueId: z.string(),
         releaseId: z.string().nullable(),
@@ -1012,7 +1030,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "List documents",
       description:
-        "List team documents with their project or initiative and comments",
+        "The team's documents with the project or initiative each belongs to. Use when you need a document's id, or where it lives. Don't use when a document has to be written: save_document creates and updates it.",
       inputSchema: {},
     },
     async () => {
@@ -1034,7 +1052,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Create or update a document",
       description:
-        "Create a document, or update one when id is given. Pass baseBody (the body you started from) when updating so a save made in between is merged by line instead of overwritten. Attach to a project or initiative with projectId / initiativeId",
+        "Create a document, or update one when id is given, and return it. When updating, pass baseBody (the body you started from) so a save made in between is merged line by line instead of overwritten. projectId or initiativeId attaches it. Use when a document has to be written or edited. Don't use when the page is protected knowledge (propose_change).",
       inputSchema: {
         id: z.string().optional(),
         title: z.string(),
@@ -1076,7 +1094,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "list_customers",
     {
       title: "List customers",
-      description: "List customers and the requests each has made",
+      description:
+        "The team's customers and the requests each has made. Use when you need a customerId, or to review demand. Don't use when a request has to be recorded (add_customer_request) or a plan set (set_customer_value).",
       inputSchema: {},
     },
     async () => {
@@ -1092,7 +1111,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Record a customer request",
       description:
-        "Record that a customer asked for something, optionally linked to an issue by number. Pass customerName to create the customer on the fly",
+        "Record that a customer asked for something and return the request. Pass customerId, or customerName to use or create the customer by name; issueNumber links an existing issue. Use when demand has to be logged. Don't use when the issue itself is new (create_issue).",
       inputSchema: {
         customerId: z.string().optional(),
         customerName: z.string().optional(),
@@ -1142,7 +1161,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "List saved views",
       description:
-        "List saved issue views (name, layout and the filter each stores). Pass a view's filter to list_issues to run it",
+        "The team's saved issue views: name, layout and the filter each stores. Pass a view's filter to list_issues to run it. Use when the team's own view of the work is what you need. Don't use when a simple list_issues filter is enough.",
       inputSchema: {},
     },
     async () => {
@@ -1159,7 +1178,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "List project dependencies",
       description:
-        "List which projects depend on which, plus scheduling conflicts (a project that starts or is due before the project it waits on) and the projects that are ready to start",
+        "Which projects depend on which, plus scheduling conflicts (a project that starts or is due before the one it waits on) and the projects ready to start. Use when dates are being set or work is about to start. Don't use when a dependency has to change (add_project_dependency, remove_project_dependency).",
       inputSchema: {},
     },
     async () => {
@@ -1179,7 +1198,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Make a project depend on another",
       description:
-        "projectId depends on dependsOnId (the second should finish first). Loops, duplicates and self-dependencies are refused",
+        "Make projectId depend on dependsOnId (the second should finish first) and return the dependency. Loops, duplicates and self-dependencies are refused. Use when one project can't start before another ends. Don't use when the link is between issues (add_relation).",
       inputSchema: { projectId: z.string(), dependsOnId: z.string() },
     },
     async (args) => {
@@ -1213,7 +1232,8 @@ export function createVerkMcpServer(ctx: McpContext) {
     "remove_project_dependency",
     {
       title: "Remove a project dependency",
-      description: "Stop projectId depending on dependsOnId",
+      description:
+        "Stop projectId depending on dependsOnId. Use when the waiting project no longer has to wait. Don't use when the link is between issues: this tool only handles projects.",
       inputSchema: { projectId: z.string(), dependsOnId: z.string() },
     },
     async (args) => {
@@ -1236,7 +1256,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Set a customer's tier and revenue",
       description:
-        "Record a customer's plan (tier, free text) and annual revenue (whole currency units). Customer demand can then be ranked by revenue",
+        "Set a customer's plan tier (free text) and annual revenue (whole currency units) and return the customer. Send only what changes; demand can then be ranked by revenue. Use when what a customer pays has to be recorded. Don't use when a request has to be logged (add_customer_request).",
       inputSchema: {
         customerId: z.string(),
         tier: z.string().optional(),
@@ -1260,7 +1280,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "List automations",
       description:
-        "List the team's automation rules (trigger, conditions, actions, run count). Admin only",
+        "The team's automation rules: trigger, conditions, actions and run count. Admin keys only. Use when you need to know what fires when issues change. Don't use when a rule has to be changed: rules are edited on the team's Automations settings page.",
       inputSchema: {},
     },
     async () => {
@@ -1276,7 +1296,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "List the audit log",
       description:
-        "Who changed members, keys, hooks and settings, newest first. Filter by action and ISO day (YYYY-MM-DD); pass the returned nextCursor to page back. Admin only",
+        "Who changed members, keys, hooks and settings, newest first. Filter by action and ISO day (YYYY-MM-DD); pass the returned nextCursor to page back. Admin keys only. Use when you need to know who made a change and when. Don't use when you need an issue's own history (list_comments).",
       inputSchema: {
         action: z.string().optional(),
         from: z.string().optional(),
@@ -1312,7 +1332,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Claim an issue to work on",
       description:
-        "Take a lease on an issue so no other agent works on it. You become the assignee and the issue moves to In progress. Keep the lease alive with agent_heartbeat; it runs out on its own (default 30 minutes) if you stop.",
+        "Take a lease on an issue so no other agent works on it: you become the assignee and it moves to In progress. Keep the lease alive with agent_heartbeat; it expires on its own (30 minutes by default) if you stop. Use when you start working an issue. Don't use when you only need to read it (get_issue).",
       inputSchema: {
         issueId: z.string(),
         leaseMinutes: z.number().int().min(1).max(240).optional(),
@@ -1340,7 +1360,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Keep an issue claim alive",
       description:
-        "Extend your lease on a claimed issue, optionally leaving a short progress note.",
+        "Extend your lease on a claimed issue, optionally with a short progress note. leaseMinutes is 1 to 240. Use when you are working a claimed issue and the lease is running out. Don't use when the issue isn't claimed yet (claim_issue first), or when the work is over (report_result, release_issue).",
       inputSchema: {
         issueId: z.string(),
         leaseMinutes: z.number().int().min(1).max(240).optional(),
@@ -1366,7 +1386,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Report the outcome of a claimed issue",
       description:
-        'Finish a claim. outcome "completed" posts your note as a comment (and marks the issue Done when markDone is true); "failed" posts the reason and returns the issue to Todo, unassigned.',
+        "Finish your claim. outcome completed posts your note as a comment and marks the issue Done when markDone is true; failed posts the reason and returns the issue to Todo, unassigned. result stores a structured summary (changed files, tests, risks). Use when the work is over, whether it succeeded or failed. Don't use when there is no result to report (release_issue).",
       inputSchema: {
         issueId: z.string(),
         outcome: z.enum(["completed", "failed"]),
@@ -1409,7 +1429,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Give up a claimed issue",
       description:
-        "Let go of an issue without a result. It goes back to Todo, unassigned, for someone else.",
+        "Let go of a claimed issue without a result: it goes back to Todo, unassigned, for someone else. Use when you can't finish or are taken off the work. Don't use when the work is done or has failed with a reason (report_result).",
       inputSchema: { issueId: z.string() },
     },
     async (args) => {
@@ -1436,7 +1456,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Request a deterministic context pack",
       description:
-        "Build an immutable, permission-filtered context snapshot for a target: issue, feature (parent issue), phase (gates + scope), project (plan + open work), or workspace (knowledge map). Returns Markdown plus a JSON manifest with per-source revision pins and a content hash. Required and pinned sources are never dropped — over-budget packs fail with CONTEXT_BUDGET_EXCEEDED naming the oversized items. Default budget 32k, max 200k.",
+        "Build an immutable context pack for a target: issue, feature (parent issue), phase (gates and scope), project (plan and open work) or workspace (knowledge map). Returns Markdown plus a manifest with per-source revisions and a content hash, all permission-filtered. A pack over budget fails with CONTEXT_BUDGET_EXCEEDED (default 32k tokens, max 200k). Use when you are about to do work that needs more than the issue itself. Don't use when you only need to know whether things changed since: context_delta is cheaper.",
       inputSchema: {
         kind: z
           .enum(["issue", "feature", "phase", "project", "workspace"])
@@ -1495,7 +1515,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Check whether your context changed",
       description:
-        "Compare a context snapshot's pinned revisions against the live sources. Returns changed sources and a delta URI so you refresh only what moved — call it on heartbeats instead of re-requesting the whole pack.",
+        "Compare a context snapshot's pinned revisions with the live sources. Returns which sources changed and a delta URI, so you refresh only what moved. Use when a heartbeat is due and you already hold a snapshot. Don't use when you have no snapshotId: request_context builds one.",
       inputSchema: { snapshotId: z.string() },
     },
     async (args) => {
@@ -1534,7 +1554,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "List project phases",
       description:
-        "List a project's ordered phases with requirement stats. Pass ids to request_context kind=phase for gates and scope detail.",
+        "A project's phases in order, with requirement stats. Pass a phase id to request_context kind=phase for its gates and scope, or to evaluate_phase to check them. Use when you need to see how a project is staged. Don't use when a phase has to move: that is propose_change kind=phase.transition.",
       inputSchema: { projectId: z.string() },
     },
     async (args) => {
@@ -1553,7 +1573,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Read a knowledge page",
       description:
-        "Read a knowledge page's approved revision (the canonical version for agents). Set allowDrafts to fall back to the current draft when no approved revision exists. Access is policy-checked.",
+        "Read a knowledge page's approved revision, the canonical version for agents, with its revision number and content hash. allowDrafts falls back to the current draft when nothing is approved. Access is policy-checked. Use when you need to read documentation or a spec. Don't use when you are looking for pages by topic (search_knowledge), or when the page has to change (propose_change).",
       inputSchema: {
         pageId: z.string(),
         allowDrafts: z.boolean().optional(),
@@ -1609,7 +1629,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Propose a protected change",
       description:
-        "Create a change proposal for a protected mutation. Kinds: knowledge.createPage {spaceId,title,body}, knowledge.updatePage {pageId,body,baseRevision?}, knowledge.submitReview {pageId,reviewerIds[]}, knowledge.approve {pageId,reviewId}, knowledge.deprecate {pageId}, phase.updateScope {phaseId,addIssueIds[],removeIssueIds[]}, phase.editRequirements {phaseId,add[],removeRequirementIds[]}, phase.transition {phaseId,to,override?}, context.pin {pageId,documentId,canonicalPin}. Pass an idempotencyKey to make retries safe and the snapshotId the change was derived from.",
+        "Propose a protected change; it applies when a person approves. kind and payload: knowledge.createPage {spaceId,title,body}, knowledge.updatePage {pageId,body,baseRevision?}, knowledge.submitReview {pageId,reviewerIds[]}, knowledge.approve {pageId,reviewId}, knowledge.deprecate {pageId}, phase.updateScope {phaseId,addIssueIds[],removeIssueIds[]}, phase.editRequirements {phaseId,add[],removeRequirementIds[]}, phase.transition {phaseId,to,override?}, context.pin {pageId,documentId,canonicalPin}. idempotencyKey makes retries safe; snapshotId records the context it came from. Returns proposalId and status: poll with proposal_status. Use when a knowledge page or a phase gate has to change. Don't use when the change is an ordinary issue edit (update_issue) or a review (manage_review).",
       inputSchema: {
         kind: z.string(),
         payload: z.record(z.string(), z.unknown()),
@@ -1669,7 +1689,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Check a proposal's review status",
       description:
-        "Returns PENDING (awaiting human review), APPROVED, REJECTED, APPLIED (the change landed), or FAILED (with lastError).",
+        "A proposal's review status: PENDING (waiting for a person), APPROVED, REJECTED, APPLIED (the change landed) or FAILED (with lastError). Use when you are waiting on a proposal. Don't use when the change can be applied directly, or to propose again while it is PENDING.",
       inputSchema: { proposalId: z.string() },
     },
     async (args) => {
@@ -1894,7 +1914,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Search workspace knowledge",
       description:
-        "Full-text search over knowledge pages the caller can view. The ACL is applied before ranking, so inaccessible pages never appear or leak. Returns page ids, titles, lifecycle, space, and freshness — read bodies via get_knowledge_page or verk://knowledge/{pageId}.",
+        "Full-text search over the knowledge pages you may view. Access is checked before ranking, so pages you can't see never appear. Returns page ids, titles, lifecycle, space and freshness; read a body with get_knowledge_page. Use when you need documentation by topic. Don't use when you are looking for issues, projects or comments (search).",
       inputSchema: {
         query: z.string().min(1),
         spaceId: z.string().optional(),
@@ -1926,7 +1946,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Evaluate a phase gate",
       description:
-        "Evaluate every requirement of a phase's completion gate and return structured blockers — the same evaluation transitionPhase enforces. Read-only; use propose_change kind=phase.transition to act on it.",
+        "Evaluate every requirement of a phase's completion gate and return structured blockers, the same check a transition enforces. Changes nothing. Use when a phase transition is about to be proposed. Don't use when the phase has to move: that is propose_change kind=phase.transition.",
       inputSchema: { phaseId: z.string() },
     },
     async (args) => {
@@ -1947,7 +1967,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Pin a document into agent context",
       description:
-        "Pin a knowledge page as canonical context for a target. Protected targets follow the approval policy: this creates a context.pin proposal that auto-applies when no approval is required and otherwise waits for human review.",
+        "Pin a knowledge page as canonical context for a target. On protected targets this opens a context.pin proposal that applies by itself when no approval is needed and otherwise waits for a person. idempotencyKey makes retries safe. Returns proposalId and status. Use when a page is the source of truth for a target. Don't use when the change is one of the other protected kinds (propose_change).",
       inputSchema: {
         pageId: z.string().cuid(),
         documentId: z.string().cuid(),
@@ -2003,7 +2023,7 @@ export function createVerkMcpServer(ctx: McpContext) {
     {
       title: "Manage a page review",
       description:
-        "Request, approve, or reject a knowledge page review. Reviews target the page's exact current revision; approvals are policy-checked (knowledge:review scope for service accounts).",
+        "Request, approve or reject a knowledge page review. request needs reviewerIds; approve and reject need reviewId. A review targets the page's exact current revision. Returns reviewId and status. Use when a review has to be requested or decided. Don't use when the page itself has to change (propose_change kind=knowledge.updatePage).",
       inputSchema: {
         pageId: z.string(),
         action: z.enum(["request", "approve", "reject"]),

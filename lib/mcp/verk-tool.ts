@@ -19,16 +19,42 @@ import { getLogContext, newRequestId } from "@/lib/request-context";
  * - Failures: one shape, `{ error: { code, message, retryable } }`, with an
  *   `isError` flag. Agents branch on the code; free text gave them nothing.
  * - Correlation: a request id in `_meta` on every response.
+ * - Guidance: AGENT_INSTRUCTIONS, a short guide for the model that the server
+ *   sends the host when it connects.
  */
 
-/** Tools that only read. Anything not listed here may write, and says so. */
-const READ_ONLY = new Set(["search", "find_similar_issues", "proposal_status"]);
+/**
+ * Tools that only read. Anything not listed here may write, and says so.
+ * Named one by one: `search_knowledge` and `evaluate_phase` read but have no
+ * `list_` or `get_` prefix to tell them apart.
+ */
+const READ_ONLY = new Set([
+  "search",
+  "search_knowledge",
+  "find_similar_issues",
+  "proposal_status",
+  "summarize_issue",
+  "suggest_triage",
+  "evaluate_phase",
+  "context_delta",
+]);
 
 /** Tools that remove or hide something a person made. */
 const DESTRUCTIVE = new Set([
   "archive_issue",
+  "bulk_update_issues",
   "delete_comment",
   "remove_project_dependency",
+]);
+
+/** Writes that end in the same state when repeated, so a host may retry them. */
+const IDEMPOTENT = new Set([
+  "set_parent_issue",
+  "set_issue_release",
+  "set_customer_value",
+  "update_initiative",
+  "update_issue",
+  "update_project",
 ]);
 
 /** Calling again later may work. Anything else needs the agent to change something. */
@@ -176,7 +202,8 @@ export function annotationsFor(
     ...(provided ?? {}),
     readOnlyHint: provided?.readOnlyHint ?? readOnly,
     destructiveHint: provided?.destructiveHint ?? destructive,
-    idempotentHint: provided?.idempotentHint ?? readOnly,
+    idempotentHint:
+      provided?.idempotentHint ?? (readOnly || IDEMPOTENT.has(name)),
     // Reads never leave the workspace. Writes may call other systems, so they
     // are left unstated rather than guessed.
     ...(readOnly && provided?.openWorldHint === undefined
@@ -184,6 +211,21 @@ export function annotationsFor(
       : {}),
   };
 }
+
+/**
+ * The guide a host receives once, at connect, and puts in front of the model:
+ * the shortest path through the tools. Facts, and an order to try them in.
+ * It is a starting point; each tool's description carries the detail.
+ */
+export const AGENT_INSTRUCTIONS = `Verk is a team issue tracker. You work in one team. An issue has an id, which most tools take, and a team number such as ACM-12, which get_issue also takes.
+
+Start by reading: list_statuses for the workflow status ids, list_issues for a page of issues (take up to 100; pass nextCursor back as cursor), get_issue for one issue, list_comments for its discussion. search finds anything from words.
+
+To write: create_issue (send clientMutationId so a retried call cannot add a duplicate), update_issue, add_comment. Use bulk_update_issues when one change fits many issues. A workflowStatusId from list_statuses overrides status.
+
+To work an issue as an agent: claim_issue, agent_heartbeat while you work, then report_result or release_issue. request_context builds a context pack once; context_delta says whether it changed since.
+
+Reading a result: the JSON is in content[0].text (minified) and, when it is an object, in structuredContent. A failure is isError: true with { error: { code, message, retryable } }. Call again only when retryable is true. NOT_FOUND: list again for a current id. FORBIDDEN: the key's role or scopes do not allow it. Check a tool's annotations before a bulk run: destructiveHint marks tools that remove or hide a person's work. Every response carries _meta.requestId; quote it when reporting a problem.`;
 
 /**
  * Wraps a server so every tool it registers is held to the standards above.

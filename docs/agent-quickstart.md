@@ -1,0 +1,120 @@
+# Agent quickstart
+
+How to connect an AI agent to one team in Verk over MCP, and what it can do on
+the first day. For the wire-level facts, read `/llms.txt` on your Verk host.
+
+An agent gets 57 tools and a short guide that arrives when it connects. Reads
+are safe to batch; writes are marked with annotations so a host can ask first.
+
+## 1. Create a key
+
+Team settings → **API keys** → create a key. It is shown once and starts with
+`verk_`. Pick the smallest role that fits the work:
+
+| Role   | Can                                                                                |
+| ------ | ---------------------------------------------------------------------------------- |
+| GUEST  | Read the issues a guest may see. Every write is refused.                           |
+| MEMBER | Read and write issues, comments, labels, projects, cycles, releases and documents. |
+| ADMIN  | Member, plus workflow statuses, automations and the audit log.                     |
+| OWNER  | Admin. Nothing in the tool list needs it.                                          |
+
+A key can never do more than the person who created it. For a machine that
+should hold less, create a service account instead: its credential (`vksa_...`)
+is limited to named scopes, teams and an expiry.
+
+## 2. Connect
+
+| Setting   | Value                                                                                         |
+| --------- | --------------------------------------------------------------------------------------------- |
+| URL       | `https://<host>/api/mcp` with a team key, or `/api/mcp/teams/{teamId}` with a service account |
+| Transport | Streamable HTTP                                                                               |
+| Auth      | `Authorization: Bearer verk_...`                                                              |
+
+Hosts name these three values differently. In a `mcpServers` block it looks
+like this:
+
+```json
+{
+  "mcpServers": {
+    "verk": {
+      "type": "http",
+      "url": "https://verk.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer verk_..." }
+    }
+  }
+}
+```
+
+From code, with the official SDK:
+
+```ts
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+const transport = new StreamableHTTPClientTransport(
+  new URL("https://verk.example.com/api/mcp"),
+  { requestInit: { headers: { Authorization: "Bearer verk_..." } } },
+);
+const client = new Client({ name: "my-agent", version: "0.1.0" });
+
+await client.connect(transport);
+
+const { tools } = await client.listTools();
+const page = await client.callTool({
+  name: "list_issues",
+  arguments: { take: 10 },
+});
+```
+
+## 3. The first five minutes
+
+1. `list_statuses` gives the team's workflow status ids. Every team has its own.
+2. `list_issues` with `take: 10` returns `{ issues, nextCursor }`. Pass
+   `nextCursor` back as `cursor` for the next page.
+3. `get_issue` takes an issue number or an id and returns the whole issue.
+4. `find_similar_issues` before `create_issue` keeps duplicates out. Send a
+   `clientMutationId` with the create so a retried call returns the same issue.
+5. `update_issue` takes the issue **id**, not the number. A `workflowStatusId`
+   from step 1 overrides `status`.
+6. `bulk_update_issues` applies one change to up to 200 issues and reports, per
+   id, what succeeded.
+
+## 4. Rules of the road
+
+- **Results** are JSON in `content[0].text`, minified, and the same object in
+  `structuredContent`.
+- **Failures** are `isError: true` with `{ error: { code, message, retryable } }`.
+  Call again only when `retryable` is true. `NOT_FOUND` means listing again for
+  a current id; `FORBIDDEN` means the key's role or scopes are not enough.
+- **Annotations** come with every tool. `readOnlyHint` marks a safe batch, and
+  `destructiveHint` marks a tool that removes or hides a person's work.
+- **`_meta.requestId`** is on every response. Quote it when reporting a problem.
+
+## 5. Working an issue as an agent
+
+1. `claim_issue` takes a lease: the agent becomes the assignee and the issue
+   moves to In progress. Nobody else can claim it.
+2. `agent_heartbeat` extends the lease (1 to 240 minutes). Left alone it runs
+   out after 30.
+3. `report_result` finishes the claim, either way: `completed` posts the note
+   and can mark the issue Done, `failed` posts the reason and returns the issue
+   to Todo.
+4. `release_issue` gives the issue back when there is no result to report.
+
+For work that needs more than the issue, `request_context` builds a
+permission-filtered pack of everything relevant, and `context_delta` says
+whether any of it changed since.
+
+## 6. Limits
+
+| Limit                  | Value                               |
+| ---------------------- | ----------------------------------- |
+| Requests               | 20 a minute per address by default  |
+| Issues per page        | 100 (`take`)                        |
+| Issues per bulk update | 200                                 |
+| Claim lease            | 1 to 240 minutes, 30 by default     |
+| Context pack           | 32k tokens by default, 200k at most |
+
+Going over the request limit is answered with HTTP 429. A context pack over its
+budget fails with the code `CONTEXT_BUDGET_EXCEEDED`, naming what did not fit,
+instead of being quietly trimmed.

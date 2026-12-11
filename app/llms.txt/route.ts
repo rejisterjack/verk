@@ -26,7 +26,8 @@ Agents: read this first. It describes what the product is and how to talk to its
 - A failure is \`isError: true\` with \`{ "error": { "code", "message", "retryable" } }\`. Branch on \`code\`. \`retryable: true\` means calling again later can work.
 - Tool annotations mark read-only tools (\`readOnlyHint\`) and tools that remove or hide a person's work (\`destructiveHint\`). Check them before a bulk run.
 - Every response carries \`_meta.requestId\`. Quote it when reporting a problem.
-- The issue list accepts \`take\` (1 to 100). Ask for only what you need; large results cost context.
+- The issue list accepts \`take\` (1 to 100) and returns \`nextCursor\`; pass it back as \`cursor\` for the next page. Ask for only what you need; large results cost context.
+- On connect the server sends \`instructions\`: a short guide to the tools. Put it in front of the model.
 - \`create_issue\` accepts \`clientMutationId\`. A retried create with the same id returns the original issue instead of adding a duplicate.
 `;
 
