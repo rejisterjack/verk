@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { cache } from "react";
 
 import { Role } from "@/lib/generated/prisma/client";
 import { auth } from "@/lib/auth";
@@ -16,7 +17,10 @@ export function assertRole(role: Role, min: Role): void {
   }
 }
 
-export async function requireUser() {
+// Memoized per request with React `cache`: a page, its layout and the actions it
+// calls all resolve the same session, team and membership, so each lookup runs
+// once instead of three or more times. Outside a render, `cache` calls through.
+export const requireUser = cache(async () => {
   const session = await auth();
 
   if (!session?.user?.id) {
@@ -24,9 +28,9 @@ export async function requireUser() {
   }
 
   return session.user;
-}
+});
 
-export async function requireUserOrRedirect(callbackUrl = "/login") {
+export const requireUserOrRedirect = cache(async (callbackUrl = "/login") => {
   const session = await auth();
 
   if (!session?.user?.id) {
@@ -34,49 +38,47 @@ export async function requireUserOrRedirect(callbackUrl = "/login") {
   }
 
   return session.user;
-}
+});
 
-export async function getMembership(userId: string, teamId: string) {
-  return prisma.membership.findUnique({
+export const getMembership = cache(async (userId: string, teamId: string) =>
+  prisma.membership.findUnique({
     where: { userId_teamId: { userId, teamId } },
     include: { team: true },
-  });
-}
+  }),
+);
 
-export async function requireMembership(
-  teamId: string,
-  minRole: Role = "MEMBER",
-) {
-  const user = await requireUser();
-  const membership = await getMembership(user.id, teamId);
+export const requireMembership = cache(
+  async (teamId: string, minRole: Role = "MEMBER") => {
+    const user = await requireUser();
+    const membership = await getMembership(user.id, teamId);
 
-  if (!membership) {
-    throw new AuthError("Not a team member", "FORBIDDEN", 403);
-  }
-  assertRole(membership.role, minRole);
+    if (!membership) {
+      throw new AuthError("Not a team member", "FORBIDDEN", 403);
+    }
+    assertRole(membership.role, minRole);
 
-  return { user, membership, team: membership.team };
-}
+    return { user, membership, team: membership.team };
+  },
+);
 
-export async function requireTeamBySlug(
-  slug: string,
-  minRole: Role = "MEMBER",
-) {
-  const user = await requireUser();
-  const team = await prisma.team.findUnique({ where: { slug } });
+export const requireTeamBySlug = cache(
+  async (slug: string, minRole: Role = "MEMBER") => {
+    const user = await requireUser();
+    const team = await prisma.team.findUnique({ where: { slug } });
 
-  if (!team) {
-    throw new AuthError("Team not found", "NOT_FOUND", 404);
-  }
-  const membership = await getMembership(user.id, team.id);
+    if (!team) {
+      throw new AuthError("Team not found", "NOT_FOUND", 404);
+    }
+    const membership = await getMembership(user.id, team.id);
 
-  if (!membership) {
-    throw new AuthError("Not a team member", "FORBIDDEN", 403);
-  }
-  assertRole(membership.role, minRole);
+    if (!membership) {
+      throw new AuthError("Not a team member", "FORBIDDEN", 403);
+    }
+    assertRole(membership.role, minRole);
 
-  return { user, membership, team };
-}
+    return { user, membership, team };
+  },
+);
 
 export async function listUserTeams(userId: string) {
   return prisma.membership.findMany({

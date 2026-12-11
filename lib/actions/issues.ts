@@ -133,7 +133,9 @@ export async function updateIssueAction(
   }
 
   try {
-    await issuesService.updateIssue(
+    // Return the saved row so the editor tracks its revision without waiting for
+    // a route refresh; back-to-back saves would otherwise conflict.
+    const saved = await issuesService.updateIssue(
       team.id,
       existing.id,
       payload,
@@ -152,9 +154,11 @@ export async function updateIssueAction(
 
     revalidatePath(`/t/${teamSlug}/issues`);
     revalidatePath(`/t/${teamSlug}/board`);
-    revalidatePath(`/t/${teamSlug}/issues/${issueNumber}`);
+    // The issue page itself is not revalidated here: the action's response would
+    // wait for that page to render again before "Saved" can show. The editor
+    // tracks the saved revision itself and refreshes the page in the background.
 
-    return { ok: true as const };
+    return { ok: true as const, revision: saved?.revision };
   } catch (error) {
     if (error instanceof ConflictError) {
       const details = error.details as { issue?: unknown } | undefined;

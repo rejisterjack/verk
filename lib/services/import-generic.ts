@@ -3,6 +3,7 @@ import type { Role } from "@/lib/generated/prisma/client";
 import { type AuditEvent, recordAudit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import { normalizeScale, scaleValues } from "@/lib/estimate-points";
 import {
   applyMapping,
   type FieldId,
@@ -84,6 +85,38 @@ export async function runImport(
   );
   const labelIds = new Map<string, string>();
   const projectIds = new Map<string, string>();
+  const cycleIds = new Map<string, string>();
+  // Estimates must fit the team's scale; anything else is dropped with a note
+  // rather than failing the whole row.
+  let scale: readonly string[] | null = null;
+
+  async function allowedEstimates() {
+    if (!scale) {
+      const team = await prisma.team.findUnique({
+        where: { id: teamId },
+        select: { estimateScale: true },
+      });
+
+      scale = scaleValues(normalizeScale(team?.estimateScale));
+    }
+
+    return scale;
+  }
+
+  /** Cycles are matched by name (case-insensitive); unknown names are noted. */
+  async function cycleId(name: string) {
+    const key = name.toLowerCase();
+    const known = cycleIds.get(key);
+
+    if (known) return known;
+    const cycle = await prisma.cycle.findFirst({
+      where: { teamId, name: { equals: name, mode: "insensitive" } },
+    });
+
+    if (cycle) cycleIds.set(key, cycle.id);
+
+    return cycle?.id ?? null;
+  }
   const errors: string[] = problems.map((p) => `Line ${p.line}: ${p.message}`);
   let created = 0;
 
@@ -120,6 +153,29 @@ export async function runImport(
   }
 
   for (const row of parsed) {
+    let estimate = "NONE";
+
+    if (row.estimate !== "NONE") {
+      if ((await allowedEstimates()).includes(row.estimate)) {
+        estimate = row.estimate;
+      } else {
+        errors.push(
+          `Line ${row.line} (${row.title.slice(0, 40)}): estimate "${row.estimate}" is not on this team's scale, left empty`,
+        );
+      }
+    }
+    let cycle: string | null = null;
+
+    if (row.cycle) {
+      cycle = await cycleId(row.cycle);
+
+      if (!cycle) {
+        errors.push(
+          `Line ${row.line} (${row.title.slice(0, 40)}): cycle "${row.cycle}" not found, left unscheduled`,
+        );
+      }
+    }
+
     try {
       await issuesService.createIssue(teamId, userId, {
         title: row.title,
@@ -132,6 +188,9 @@ export async function runImport(
           : null,
         labelIds: await Promise.all(row.labels.map(labelId)),
         projectId: row.project ? await projectId(row.project) : null,
+        cycleId: cycle,
+        startDate: row.startDate ? new Date(row.startDate) : null,
+        estimate,
       });
       created += 1;
     } catch (error) {

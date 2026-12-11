@@ -1,6 +1,7 @@
 "use client";
 
 import { Form, Input, Label, TextField } from "@heroui/react";
+import { useRef } from "react";
 
 import { SubmitButton as Button } from "@/components/submit-button";
 
@@ -11,10 +12,19 @@ export function CreateLabelForm({
 }: {
   action: (formData: FormData) => Promise<void>;
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
+
   return (
     <Form
+      ref={formRef}
       data-compact-form
-      action={action}
+      action={async (formData) => {
+        await action(formData);
+        // A successful add publishes a new row. Clear the composer so the next
+        // label never starts from the previous one's name and colour (a failed
+        // add throws above and leaves the input intact).
+        formRef.current?.reset();
+      }}
       className="flex flex-wrap items-end gap-2"
     >
       <TextField isRequired className="min-w-32 flex-1" name="name">
@@ -41,11 +51,13 @@ export function RenameLabelForm({
   id,
   name,
   group,
+  color,
 }: {
   action: (formData: FormData) => Promise<void>;
   id: string;
   name: string;
   group: string | null;
+  color: string;
 }) {
   return (
     <Form
@@ -62,13 +74,23 @@ export function RenameLabelForm({
         <Label className="sr-only">Group</Label>
         <Input className={compactInput} placeholder="group" />
       </TextField>
+      {/* Colour is editable in place; it used to be fixed at creation. */}
+      <TextField
+        className="w-16"
+        defaultValue={color}
+        name="color"
+        type="color"
+      >
+        <Label className="sr-only">Color</Label>
+        <Input className="!h-7 !min-h-7 !w-12 !p-0.5" />
+      </TextField>
       <Button
         className="h-7 px-2 text-[12px]"
         size="sm"
         type="submit"
         variant="ghost"
       >
-        Rename
+        Save
       </Button>
     </Form>
   );

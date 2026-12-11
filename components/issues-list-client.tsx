@@ -19,6 +19,7 @@ import {
   QuickPicker,
   type QuickPickerOption,
 } from "@/components/app/quick-picker";
+import { ConfirmDelete } from "@/components/confirm-delete";
 import { useT } from "@/components/locale-provider";
 import { PriorityIcon, StatusChip } from "@/components/status-chip";
 import { SelectField } from "@/components/ui/select-field";
@@ -27,6 +28,7 @@ import { ESTIMATE_LABELS } from "@/lib/labels";
 import { type GroupBy, orderForDisplay, type SortBy } from "@/lib/list-display";
 import { isOfflineEnabled } from "@/lib/offline/feature";
 import {
+  forgetIssues,
   hydrateIssuesFromServer,
   listLocalIssues,
   pullDelta,
@@ -160,6 +162,9 @@ export function IssuesListClient({
   readOnly = false,
   members = [],
   canBulkDelete = false,
+  cycles = [],
+  projects = [],
+  estimates = [],
   groupBy = "none",
   sortBy = "manual",
   projectNames = {},
@@ -173,6 +178,10 @@ export function IssuesListClient({
   readOnly?: boolean;
   members?: { id: string; name: string | null; email: string }[];
   canBulkDelete?: boolean;
+  /** Bulk-edit targets. Each control only renders when the list is given it. */
+  cycles?: { id: string; name: string }[];
+  projects?: { id: string; name: string }[];
+  estimates?: { id: string; label: string }[];
   teamId: string;
   teamSlug: string;
   teamName: string;
@@ -236,6 +245,20 @@ export function IssuesListClient({
   const shiftRef = useRef(false);
   const [bulkPending, setBulkPending] = useState(false);
   const [bulkMessage, setBulkMessage] = useState<string | null>(null);
+  // The last archive or restore, kept briefly so it can be undone.
+  const [undoable, setUndoable] = useState<{
+    action: "archive" | "restore";
+    ids: string[];
+    rows: (typeof issues)[number][];
+  } | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (undoTimer.current) clearTimeout(undoTimer.current);
+    },
+    [],
+  );
   const [picker, setPicker] = useState<
     "status" | "priority" | "assignee" | null
   >(null);
@@ -287,20 +310,25 @@ export function IssuesListClient({
     const ids = idsOverride ?? [...selected];
 
     if (!ids.length || bulkPending) return;
-    if (
-      action === "delete" &&
-      !window.confirm(
-        `Permanently delete ${ids.length} issue${ids.length === 1 ? "" : "s"}? This cannot be undone.`,
-      )
-    ) {
-      return;
-    }
+    // Destructive actions are confirmed by the ConfirmDelete control before
+    // they reach here; no native confirm dialog.
     setBulkPending(true);
     setBulkMessage(null);
+
+    // Archive, restore and delete take their rows out of the list right away;
+    // the server confirms below, and anything it refused comes straight back.
+    const leaving =
+      action === "update" ? [] : issues.filter((row) => ids.includes(row.id));
+
+    if (leaving.length) {
+      setIssues((curr) => curr.filter((row) => !ids.includes(row.id)));
+    }
+
     const result = await bulkIssuesAction(teamSlug, { ids, action, patch });
 
     setBulkPending(false);
     if ("error" in result && result.error) {
+      if (leaving.length) setIssues((curr) => [...curr, ...leaving]);
       setBulkMessage(result.error);
 
       return;
@@ -308,6 +336,16 @@ export function IssuesListClient({
     const ok = new Set<string>("ok" in result ? (result.ok ?? []) : []);
     const failed: { id: string; error: string }[] =
       "failed" in result ? (result.failed ?? []) : [];
+
+    const refused = leaving.filter((row) => !ok.has(row.id));
+
+    if (refused.length) setIssues((curr) => [...curr, ...refused]);
+
+    // The server has deleted these; drop them from the offline cache too, or
+    // they keep rendering as ghost rows on this device.
+    if (action === "delete" && ok.size) {
+      void forgetIssues(teamId, [...ok]);
+    }
 
     if (action === "update") {
       setIssues((curr) =>
@@ -329,13 +367,37 @@ export function IssuesListClient({
         ),
       );
     } else {
+      // Archive, restore and delete leave the current list at once; the server
+      // catches up on the refresh below.
       setIssues((curr) => curr.filter((row) => !ok.has(row.id)));
+
+      // Archiving is reversible for a few seconds, so offer the way back.
+      if (ok.size && (action === "archive" || action === "restore")) {
+        setUndoable({
+          action,
+          ids: [...ok],
+          rows: leaving.filter((row) => ok.has(row.id)),
+        });
+        if (undoTimer.current) clearTimeout(undoTimer.current);
+        undoTimer.current = setTimeout(() => setUndoable(null), 10000);
+      } else {
+        setUndoable(null);
+      }
     }
     setSelected(new Set(failed.map((f) => f.id)));
+    const verb =
+      action === "archive"
+        ? "archived"
+        : action === "restore"
+          ? "restored"
+          : action === "delete"
+            ? "deleted"
+            : "updated";
+
     setBulkMessage(
       failed.length
         ? `${ok.size} done, ${failed.length} failed: ${failed[0]!.error}`
-        : `${ok.size} issue${ok.size === 1 ? "" : "s"} updated`,
+        : `${ok.size} issue${ok.size === 1 ? "" : "s"} ${verb}`,
     );
     router.refresh();
   }
@@ -650,6 +712,79 @@ export function IssuesListClient({
                   }}
                 />
               ) : null}
+              {cycles.length ? (
+                <SelectField
+                  hideLabel
+                  aria-label="Set cycle"
+                  className="w-36"
+                  fullWidth={false}
+                  isDisabled={bulkPending}
+                  label="Cycle"
+                  name="bulk-cycle"
+                  options={[
+                    { id: "__none", label: "No cycle" },
+                    ...cycles.map((cycle) => ({
+                      id: cycle.id,
+                      label: cycle.name,
+                    })),
+                  ]}
+                  placeholder="Cycle…"
+                  size="sm"
+                  value={null}
+                  onChange={(key) => {
+                    if (key == null || key === "") return;
+                    void runBulk("update", {
+                      cycleId: key === "__none" ? null : String(key),
+                    });
+                  }}
+                />
+              ) : null}
+              {projects.length ? (
+                <SelectField
+                  hideLabel
+                  aria-label="Set project"
+                  className="w-36"
+                  fullWidth={false}
+                  isDisabled={bulkPending}
+                  label="Project"
+                  name="bulk-project"
+                  options={[
+                    { id: "__none", label: "No project" },
+                    ...projects.map((project) => ({
+                      id: project.id,
+                      label: project.name,
+                    })),
+                  ]}
+                  placeholder="Project…"
+                  size="sm"
+                  value={null}
+                  onChange={(key) => {
+                    if (key == null || key === "") return;
+                    void runBulk("update", {
+                      projectId: key === "__none" ? null : String(key),
+                    });
+                  }}
+                />
+              ) : null}
+              {estimates.length ? (
+                <SelectField
+                  hideLabel
+                  aria-label="Set estimate"
+                  className="w-24"
+                  fullWidth={false}
+                  isDisabled={bulkPending}
+                  label="Estimate"
+                  name="bulk-estimate"
+                  options={estimates}
+                  placeholder="Estimate…"
+                  size="sm"
+                  value={null}
+                  onChange={(key) => {
+                    if (key == null || key === "") return;
+                    void runBulk("update", { estimate: String(key) });
+                  }}
+                />
+              ) : null}
               <Button
                 className="h-7 px-2 text-[12px]"
                 isDisabled={bulkPending}
@@ -672,27 +807,52 @@ export function IssuesListClient({
             </Button>
           )}
           {canBulkDelete ? (
-            <Button
-              className="h-7 px-2 text-[12px]"
+            <ConfirmDelete
               isDisabled={bulkPending}
-              size="sm"
+              prompt={`Permanently delete ${selected.size} issue${selected.size === 1 ? "" : "s"}? This cannot be undone.`}
+              triggerClassName="h-7 px-2 text-[12px]"
               variant="danger-soft"
-              onPress={() => void runBulk("delete")}
-            >
-              Delete
-            </Button>
+              onConfirm={() => void runBulk("delete")}
+            />
           ) : null}
           {bulkPending ? <span className="text-muted">Working…</span> : null}
         </div>
       ) : null}
 
       {bulkMessage ? (
-        <p
-          className="shrink-0 border-b border-separator px-4 py-1.5 text-[12px] text-muted"
-          role="status"
-        >
-          {bulkMessage}
-        </p>
+        <div className="flex shrink-0 items-center gap-3 border-b border-separator px-4 py-1.5 text-[12px] text-muted">
+          <span role="status">
+            {bulkMessage}
+            {undoable ? " · " : ""}
+          </span>
+          {undoable && !bulkPending ? (
+            <Button
+              className="h-6 px-2 text-[12px]"
+              size="sm"
+              variant="ghost"
+              onPress={() => {
+                const previous = undoable;
+
+                setUndoable(null);
+                if (undoTimer.current) clearTimeout(undoTimer.current);
+                // Put the rows back at once; the restore request confirms it.
+                if (previous.action === "archive") {
+                  setIssues((curr) => [
+                    ...previous.rows,
+                    ...curr.filter((row) => !previous.ids.includes(row.id)),
+                  ]);
+                }
+                void runBulk(
+                  previous.action === "archive" ? "restore" : "archive",
+                  undefined,
+                  previous.ids,
+                );
+              }}
+            >
+              Undo
+            </Button>
+          ) : null}
+        </div>
       ) : null}
 
       {/* Minimal column header bar with Select-all & matching column slots */}

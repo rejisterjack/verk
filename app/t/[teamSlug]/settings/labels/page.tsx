@@ -38,10 +38,13 @@ export default async function LabelsSettingsPage({
   async function rename(formData: FormData) {
     "use server";
     const group = String(formData.get("group") ?? "").trim();
+    const color = String(formData.get("color") ?? "").trim();
 
     await labelsService.updateLabel(teamId, String(formData.get("id")), {
       name: String(formData.get("name") ?? ""),
       group: group || null,
+      // A colour picked in the form is always `#rrggbb`; anything else is ignored.
+      ...(/^#[0-9a-fA-F]{6}$/.test(color) ? { color } : {}),
     });
     revalidatePath(labelsPath);
     redirect(labelsPath);
@@ -83,6 +86,7 @@ export default async function LabelsSettingsPage({
             />
             <RenameLabelForm
               action={rename}
+              color={l.color}
               group={l.group}
               id={l.id}
               name={l.name}

@@ -22,7 +22,8 @@ import {
   normalizeScale,
   SCALE_LABELS,
 } from "@/lib/estimate-points";
-import { resolveStatus } from "@/lib/services/workflow";
+import { TYPE_TO_STATUS } from "@/lib/workflow";
+import { getWorkflow, resolveStatus } from "@/lib/services/workflow";
 import { nextTriageAt, snoozeTriage } from "@/lib/triage";
 import { AuthError, ConflictError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
@@ -592,18 +593,24 @@ export async function updateIssue(
 
   let workflowRuleId: string | null = null;
 
+  // The team's statuses are read once and reused for every check below. A
+  // status change used to read the same row up to three times, and each read
+  // is a database round trip.
+  const statuses =
+    data.workflowStatusId !== undefined || data.status
+      ? await getWorkflow(teamId)
+      : [];
+
   // Keep `status` and `workflowStatusId` a matching pair on every change.
   if (data.workflowStatusId) {
-    const resolved = await resolveStatus(teamId, {
-      workflowStatusId: data.workflowStatusId,
-    });
-    const workflow = await prisma.workflowStatus.findFirst({
-      where: { id: data.workflowStatusId, teamId },
-      select: { statusRuleId: true },
-    });
+    const hit = statuses.find((row) => row.id === data.workflowStatusId);
 
-    if (resolved) data.status = resolved.status;
-    workflowRuleId = workflow?.statusRuleId ?? null;
+    if (!hit) {
+      throw new AuthError("Unknown status for this team", "BAD_REQUEST", 400);
+    }
+
+    data.status = TYPE_TO_STATUS[hit.type];
+    workflowRuleId = hit.statusRuleId ?? null;
   }
 
   const nextWorkflowId =
@@ -613,10 +620,7 @@ export async function updateIssue(
 
   if (data.status || data.workflowStatusId !== undefined) {
     const workflow = nextWorkflowId
-      ? await prisma.workflowStatus.findFirst({
-          where: { id: nextWorkflowId, teamId },
-          select: { requiredFields: true },
-        })
+      ? (statuses.find((row) => row.id === nextWorkflowId) ?? null)
       : null;
     const missing = missingRequiredFields(workflow?.requiredFields ?? [], {
       assigneeId:

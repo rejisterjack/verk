@@ -2,6 +2,7 @@ import NextLink from "next/link";
 import { notFound } from "next/navigation";
 
 import { Input, Label, TextField } from "@/components/ui/form-controls";
+import { ConfirmDelete } from "@/components/confirm-delete";
 import { BurndownChart, ScopeSummary } from "@/components/cycle-charts";
 import { UpdateCycleForm } from "@/components/cycle-forms";
 import { FavoriteButton } from "@/components/favorite-button";
@@ -200,9 +201,12 @@ export default async function CycleDetailPage({
               }}
               className="mt-4"
             >
-              <Button type="submit" variant="danger">
-                Delete cycle
-              </Button>
+              <ConfirmDelete
+                submit
+                label="Delete cycle"
+                prompt="Delete cycle? Issues in it are kept."
+                size="md"
+              />
             </form>
           ) : null}
         </aside>

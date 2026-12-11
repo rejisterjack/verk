@@ -565,6 +565,30 @@ export async function deleteIssueLocal(
   });
 }
 
+/**
+ * The server has already deleted these issues (a confirmed bulk delete). Drop
+ * the local rows and anything queued for them so they stop rendering as ghosts;
+ * there is nothing left to sync, so no tombstone or outbox op is written.
+ */
+export async function forgetIssues(
+  teamId: string,
+  issueIds: string[],
+): Promise<void> {
+  const db = getOfflineDb();
+  let changed = false;
+
+  for (const issueId of issueIds) {
+    const existing = await db.issues.get(issueId);
+
+    if (!existing || existing.teamId !== teamId) continue;
+    await db.outbox.where("issueId").equals(issueId).delete();
+    await db.issues.delete(issueId);
+    changed = true;
+  }
+
+  if (changed) notify();
+}
+
 export async function applyServerAck(
   tmpId: string,
   serverIssue: ServerIssue,

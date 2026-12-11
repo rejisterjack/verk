@@ -1,20 +1,13 @@
 "use client";
 
-import {
-  DateField,
-  Form,
-  Input,
-  Label,
-  TextArea,
-  TextField,
-} from "@heroui/react";
-import { parseDate } from "@internationalized/date";
+import { Form, Input, Label, TextArea, TextField } from "@heroui/react";
 
 import {
   INITIATIVE_HEALTH_OPTIONS,
   PROJECT_STATUS_OPTIONS,
   isoDateOnly,
 } from "@/components/form-options";
+import { DateFieldControl } from "@/components/ui/form-controls";
 import { SelectField } from "@/components/ui/select-field";
 import { SubmitButton as Button } from "@/components/submit-button";
 
@@ -84,28 +77,16 @@ export function ProjectSettingsForm({
         options={initiatives.map((item) => ({ id: item.id, label: item.name }))}
         placeholder="No initiative"
       />
-      <DateField
-        defaultValue={start ? parseDate(start) : null}
+      <DateFieldControl
+        defaultValue={start}
+        label="Start date"
         name="startDate"
-      >
-        <Label>Start date</Label>
-        <DateField.Group>
-          <DateField.Input>
-            {(segment) => <DateField.Segment segment={segment} />}
-          </DateField.Input>
-        </DateField.Group>
-      </DateField>
-      <DateField
-        defaultValue={target ? parseDate(target) : null}
+      />
+      <DateFieldControl
+        defaultValue={target}
+        label="Target date"
         name="targetDate"
-      >
-        <Label>Target date</Label>
-        <DateField.Group>
-          <DateField.Input>
-            {(segment) => <DateField.Segment segment={segment} />}
-          </DateField.Input>
-        </DateField.Group>
-      </DateField>
+      />
       <Button type="submit">Save project</Button>
     </Form>
   );
@@ -129,14 +110,13 @@ export function AddMilestoneForm({
           placeholder="New milestone"
         />
       </TextField>
-      <DateField defaultValue={null} name="targetDate">
-        <Label className="sr-only">Target date</Label>
-        <DateField.Group className="!h-7 !min-h-7 !max-h-7 !overflow-hidden !px-2.5 !py-0 text-[12px]">
-          <DateField.Input className="!h-7 !min-h-0 !py-0">
-            {(segment) => <DateField.Segment segment={segment} />}
-          </DateField.Input>
-        </DateField.Group>
-      </DateField>
+      <DateFieldControl
+        groupClassName="!h-7 !min-h-7 !max-h-7 !overflow-hidden !px-2.5 !py-0 text-[12px]"
+        inputClassName="!h-7 !min-h-0 !py-0"
+        label="Target date"
+        labelClassName="sr-only"
+        name="targetDate"
+      />
       <Button
         className="h-7 px-2.5 text-[12px]"
         size="sm"

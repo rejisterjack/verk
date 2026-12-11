@@ -16,7 +16,7 @@ import {
   TextField,
 } from "@heroui/react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { IssueActivityList } from "@/components/issue-activity";
 import { LabelChecklist } from "@/components/label-checklist";
@@ -33,6 +33,7 @@ import { IssueSubIssues } from "@/components/issue-sub-issues";
 import { IssueReleaseField } from "@/components/issue-release-field";
 import { ViewToolbar } from "@/components/page-header";
 import { ConflictModal } from "@/components/pwa/conflict-modal";
+import { ConfirmDelete } from "@/components/confirm-delete";
 import { SelectField } from "@/components/ui/select-field";
 import {
   archiveIssueAction,
@@ -150,6 +151,32 @@ export function IssueEditor({
   );
   const [conflict, setConflict] = useState<LocalIssue | null>(null);
   const [pending, setPending] = useState(false);
+  // Autosave bookkeeping: the form is read when a save actually starts (not in
+  // the event that queued it), saves never overlap, and a change that arrives
+  // mid-flight always gets exactly one trailing save.
+  const formRef = useRef<HTMLFormElement>(null);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queued = useRef(false);
+  const running = useRef(false);
+  const revisionRef = useRef(issue.revision);
+  const [saveState, setSaveState] = useState<
+    "saved" | "dirty" | "saving" | "error"
+  >("saved");
+
+  useEffect(() => {
+    // Adopt a newer server revision (route refresh); never fall back to an
+    // older one, or the next save would be rejected as a conflict.
+    if (issue.revision > revisionRef.current) {
+      revisionRef.current = issue.revision;
+    }
+  }, [issue.revision]);
+
+  useEffect(
+    () => () => {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+    },
+    [],
+  );
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -197,10 +224,48 @@ export function IssueEditor({
     return unsub;
   }, [teamId, tmpId, issueNumber, initialIssue]);
 
+  // Start a save just after React commits the field change: the hidden inputs
+  // behind selects and checkboxes update after the change event fires.
+  function requestSave() {
+    if (readOnly) return;
+
+    if (running.current || pending) {
+      queued.current = true;
+      setSaveState("dirty");
+
+      return;
+    }
+    setSaveState("dirty");
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
+      if (formRef.current) void onSave(new FormData(formRef.current));
+    }, 120);
+  }
+
+  // Clear the in-flight flag, then run the one trailing save a mid-flight
+  // change asked for.
+  function settleSave() {
+    setPending(false);
+    running.current = false;
+    if (!queued.current) return;
+    queued.current = false;
+    if (formRef.current) void onSave(new FormData(formRef.current));
+  }
+
   async function onSave(formData: FormData) {
-    if (readOnly || pending) return;
+    if (readOnly) return;
+    if (running.current) {
+      queued.current = true;
+      setSaveState("dirty");
+
+      return;
+    }
+    running.current = true;
     setPending(true);
+    setSaveState("saving");
     setError(null);
+    formData.set("revision", String(revisionRef.current));
     formData.set("labelsTouched", "1");
     formData.delete("labelIds");
     for (const id of selectedLabels) formData.append("labelIds", id);
@@ -246,7 +311,7 @@ export function IssueEditor({
         ...patch,
         dueDate: patch.dueDate,
       }));
-      setPending(false);
+      settleSave();
       router.refresh();
 
       return;
@@ -254,7 +319,8 @@ export function IssueEditor({
 
     if (issue.number == null) {
       setError("Issue not synced yet");
-      setPending(false);
+      setSaveState("error");
+      settleSave();
 
       return;
     }
@@ -291,11 +357,23 @@ export function IssueEditor({
         },
       });
       if (typeof server.revision === "number") {
+        revisionRef.current = server.revision as number;
         setIssue((prev) => ({ ...prev, revision: server.revision as number }));
       }
-    } else if (result?.error) setError(result.error);
-    setPending(false);
-    router.refresh();
+      setSaveState("error");
+    } else if (result?.error) {
+      setError(result.error);
+      setSaveState("error");
+    } else if (result?.ok) {
+      if (typeof result.revision === "number") {
+        revisionRef.current = result.revision;
+      }
+      setSaveState("saved");
+      // The action no longer waits to re-render this page; refresh in the
+      // background so its server-rendered parts (activity, relations) catch up.
+      router.refresh();
+    }
+    settleSave();
   }
 
   async function onDelete() {
@@ -355,8 +433,18 @@ export function IssueEditor({
             {readOnly ? (
               <span className="text-[12px] text-muted">View only</span>
             ) : (
-              <span className="text-[12px] text-muted">
-                {pending ? "Saving…" : error ? "Error" : "Saved"}
+              <span
+                aria-live="polite"
+                className="text-[12px] text-muted"
+                data-save-state={pending ? "saving" : saveState}
+              >
+                {pending
+                  ? "Saving…"
+                  : saveState === "dirty"
+                    ? "Unsaved changes"
+                    : error
+                      ? "Error"
+                      : "Saved"}
               </span>
             )}
             {issue.number != null ? (
@@ -379,14 +467,10 @@ export function IssueEditor({
               </Button>
             ) : null}
             {canDelete && !readOnly ? (
-              <Button
-                size="sm"
-                type="button"
-                variant="danger"
-                onPress={onDelete}
-              >
-                Delete
-              </Button>
+              <ConfirmDelete
+                prompt="Delete this issue? This cannot be undone."
+                onConfirm={() => void onDelete()}
+              />
             ) : null}
           </div>
         }
@@ -407,34 +491,32 @@ export function IssueEditor({
       />
 
       <form
+        ref={formRef}
         className="grid flex-1 gap-0 lg:grid-cols-[minmax(0,1fr)_16rem]"
         onBlur={(e) => {
           if (readOnly) return;
           const related = e.relatedTarget as Node | null;
 
           if (related && e.currentTarget.contains(related)) return;
-          void onSave(new FormData(e.currentTarget));
+          requestSave();
         }}
         onChange={(e) => {
           if (readOnly) return;
           const target = e.target as HTMLElement;
-          const form = e.currentTarget;
 
+          // Text fields save on blur; selects and checkboxes save at once.
           if (
             target.tagName === "SELECT" ||
             target.getAttribute("role") === "combobox" ||
             target.getAttribute("type") === "checkbox"
           ) {
-            // HeroUI Select updates companion hidden inputs after its onChange.
-            queueMicrotask(() => {
-              void onSave(new FormData(form));
-            });
+            requestSave();
           }
         }}
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
+          // Enter inside a text field saves; it must never submit natively.
           e.preventDefault();
-          if (readOnly) return;
-          await onSave(new FormData(e.currentTarget));
+          requestSave();
         }}
       >
         <input name="labelsTouched" type="hidden" value="1" />
@@ -449,7 +531,16 @@ export function IssueEditor({
             name="title"
           >
             <Label className="sr-only">Title</Label>
-            <Input className="border-0 bg-transparent px-0 text-[17px] font-semibold shadow-none" />
+            <Input
+              className="border-0 bg-transparent px-0 text-[17px] font-semibold shadow-none"
+              onKeyDown={(e) => {
+                // The title is a single line: Enter saves instead of doing nothing.
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  requestSave();
+                }
+              }}
+            />
           </TextField>
           <MarkdownField
             defaultValue={issue.description}

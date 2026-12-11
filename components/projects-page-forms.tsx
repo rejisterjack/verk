@@ -3,6 +3,7 @@
 import { Form, Input, Label, TextField } from "@heroui/react";
 
 import { SubmitButton as Button } from "@/components/submit-button";
+import { DateFieldControl } from "@/components/ui/form-controls";
 import { SelectField } from "@/components/ui/select-field";
 
 export type ProjectFormOption = {
@@ -101,15 +102,16 @@ export function CreateProjectForm({
           />
         ) : null}
 
-        <TextField fullWidth name="startDate" type="date">
-          <Label className="text-[11.5px] text-muted">Start date</Label>
-          <Input />
-        </TextField>
-
-        <TextField fullWidth name="targetDate" type="date">
-          <Label className="text-[11.5px] text-muted">Target date</Label>
-          <Input />
-        </TextField>
+        <DateFieldControl
+          className="w-full"
+          label="Start date"
+          name="startDate"
+        />
+        <DateFieldControl
+          className="w-full"
+          label="Target date"
+          name="targetDate"
+        />
       </div>
 
       <div className="flex items-center justify-end gap-2 pt-1">

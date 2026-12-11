@@ -59,6 +59,9 @@ export const FIELDS = [
   { id: "assignee", label: "Assignee (email)" },
   { id: "labels", label: "Labels (comma or semicolon separated)" },
   { id: "project", label: "Project" },
+  { id: "cycle", label: "Cycle" },
+  { id: "estimate", label: "Estimate" },
+  { id: "startDate", label: "Start date" },
   { id: "dueDate", label: "Due date" },
 ] as const;
 
@@ -74,6 +77,9 @@ const GUESSES: Record<FieldId, string[]> = {
   assignee: ["assignee", "assignee email", "assigned to", "owner"],
   labels: ["labels", "label", "tags", "components"],
   project: ["project", "project name", "projects", "epic link", "epic name"],
+  cycle: ["cycle", "sprint", "iteration", "cycle name"],
+  estimate: ["estimate", "story points", "points", "size"],
+  startDate: ["start date", "started", "start"],
   dueDate: ["due date", "due", "duedate", "due on"],
 };
 
@@ -151,6 +157,46 @@ export function mapPriority(raw: string): Priority {
   return "NONE";
 }
 
+const ESTIMATE_NUMBERS: Record<string, string> = {
+  "1": "ONE",
+  "2": "TWO",
+  "3": "THREE",
+  "4": "FOUR",
+  "5": "FIVE",
+  "8": "EIGHT",
+  "13": "THIRTEEN",
+  "16": "SIXTEEN",
+};
+const ESTIMATE_NAMES = [
+  "XS",
+  "S",
+  "M",
+  "L",
+  "XL",
+  "XXL",
+  "ONE",
+  "TWO",
+  "THREE",
+  "FOUR",
+  "FIVE",
+  "EIGHT",
+  "SIXTEEN",
+  "THIRTEEN",
+];
+
+/** `M`, `3`, `13`, `xs`… to an Estimate value; `NONE` when empty or unreadable. */
+export function mapEstimate(raw: string): string {
+  const value = raw.trim().toUpperCase();
+
+  if (!value || value === "NONE" || value === "0" || value === "-") {
+    return "NONE";
+  }
+
+  return (
+    ESTIMATE_NUMBERS[value] ?? (ESTIMATE_NAMES.includes(value) ? value : "NONE")
+  );
+}
+
 /** `2026-03-04`, `03/04/2026` (read as US month/day) or an ISO timestamp; otherwise null. */
 export function parseDueDate(raw: string): string | null {
   const value = raw.trim();
@@ -188,6 +234,10 @@ export type ImportRow = {
   assigneeEmail: string | null;
   labels: string[];
   project: string | null;
+  cycle: string | null;
+  /** An Estimate value ("NONE" when empty or unreadable); the import checks it against the team's scale. */
+  estimate: string;
+  startDate: string | null;
   dueDate: string | null;
 };
 
@@ -224,6 +274,24 @@ export function applyMapping(
         message: `Unreadable due date "${dueRaw}", left empty`,
       });
     }
+    const startRaw = cell(row, "startDate");
+    const startDate = parseDueDate(startRaw);
+
+    if (startRaw && !startDate) {
+      problems.push({
+        line,
+        message: `Unreadable start date "${startRaw}", left empty`,
+      });
+    }
+    const estimateRaw = cell(row, "estimate");
+    const estimate = mapEstimate(estimateRaw);
+
+    if (estimateRaw && estimate === "NONE") {
+      problems.push({
+        line,
+        message: `Unreadable estimate "${estimateRaw}", left empty`,
+      });
+    }
     const assignee = cell(row, "assignee").toLowerCase();
 
     out.push({
@@ -239,6 +307,9 @@ export function applyMapping(
         .filter(Boolean)
         .slice(0, 10),
       project: cell(row, "project") || null,
+      cycle: cell(row, "cycle") || null,
+      estimate,
+      startDate,
       dueDate,
     });
   });

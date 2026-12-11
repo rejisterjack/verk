@@ -248,6 +248,7 @@ export function LoginForm({
             <span aria-hidden>→</span>
           </a>
         ) : null}
+        <LegalLinks />
       </div>
     </div>
   );
@@ -355,7 +356,26 @@ export function RegisterForm({ githubEnabled }: { githubEnabled: boolean }) {
             </form>
           </>
         ) : null}
+        <LegalLinks />
       </div>
     </div>
+  );
+}
+
+// The ship gate (LEGAL-01) requires the privacy policy and terms to be one
+// click away from sign-in and registration.
+function LegalLinks() {
+  return (
+    <p className="mt-6 text-center text-[12px] leading-relaxed text-muted">
+      By continuing you agree to the{" "}
+      <NextLink className="text-accent underline" href="/terms">
+        Terms
+      </NextLink>{" "}
+      and acknowledge the{" "}
+      <NextLink className="text-accent underline" href="/privacy">
+        Privacy Policy
+      </NextLink>
+      .
+    </p>
   );
 }

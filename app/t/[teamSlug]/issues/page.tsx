@@ -27,6 +27,7 @@ import { IssuesListClient } from "@/components/issues-list-client";
 import { ViewToolbar } from "@/components/page-header";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { estimateOptions, normalizeScale } from "@/lib/estimate-points";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as issuesService from "@/lib/services/issues";
 import * as cyclesService from "@/lib/services/cycles";
@@ -583,6 +584,8 @@ export default async function IssuesPage({
           canBulkDelete={
             membership.role === "ADMIN" || membership.role === "OWNER"
           }
+          cycles={cycles.map((cycle) => ({ id: cycle.id, name: cycle.name }))}
+          estimates={estimateOptions(normalizeScale(team.estimateScale))}
           filters={{
             status: filters.status,
             priority: filters.priority,
@@ -621,6 +624,7 @@ export default async function IssuesPage({
           projectNames={Object.fromEntries(
             projectOpts.map((project) => [project.id, project.name]),
           )}
+          projects={projectOpts}
           readOnly={isGuest}
           slaHours={team.slaHours}
           slaWindow={{

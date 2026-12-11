@@ -1,6 +1,7 @@
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { ConfirmDelete } from "@/components/confirm-delete";
 import { FavoriteButton } from "@/components/favorite-button";
 import { ViewToolbar } from "@/components/page-header";
 import {
@@ -448,9 +449,12 @@ export default async function ProjectDetailPage({
           ) : null}
           {canAdmin ? (
             <form action={removeProject} className="mt-4">
-              <Button type="submit" variant="danger">
-                Delete project
-              </Button>
+              <ConfirmDelete
+                submit
+                label="Delete project"
+                prompt="Delete project? Its issues are kept."
+                size="md"
+              />
             </form>
           ) : null}
         </aside>

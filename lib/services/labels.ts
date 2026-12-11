@@ -76,6 +76,18 @@ export async function setIssueLabels(
     .map((row) => row.label.name)
     .sort()
     .join(", ");
+  // Most saves leave labels alone (status, cycle, title...). Compare ids before
+  // writing, so those saves cost one read here instead of a transaction, a
+  // re-read and an empty "labeled" event that runs every handler.
+  const currentIds = issue.labels.map((row) => row.labelId).sort();
+  const nextIds = [...new Set(labelIds)].sort();
+
+  if (
+    currentIds.length === nextIds.length &&
+    currentIds.every((id, index) => id === nextIds[index])
+  ) {
+    return issue;
+  }
 
   await prisma.$transaction([
     prisma.issueLabel.deleteMany({ where: { issueId } }),

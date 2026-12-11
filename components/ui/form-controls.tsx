@@ -2,7 +2,8 @@
 
 import type { ComponentProps, ReactNode } from "react";
 
-import { Checkbox, Label } from "@heroui/react";
+import { Checkbox, DateField, Label } from "@heroui/react";
+import { parseDate } from "@internationalized/date";
 
 /**
  * HeroUI form controls behind a client boundary.
@@ -41,5 +42,48 @@ export function CheckboxField({
         <Label className={labelClassName}>{label}</Label>
       </Checkbox.Content>
     </Checkbox>
+  );
+}
+
+/**
+ * The one date control for forms: a labelled, segmented date field. Its form
+ * value is `YYYY-MM-DD`, the same wire shape as a native date input, so server
+ * actions keep reading it with `formData.get(name)`.
+ */
+export function DateFieldControl({
+  name,
+  label,
+  defaultValue,
+  isRequired,
+  className,
+  labelClassName = "text-[11.5px] text-muted",
+  groupClassName,
+  inputClassName,
+}: {
+  name: string;
+  label: string;
+  /** `YYYY-MM-DD`; omit or pass null for an empty field. */
+  defaultValue?: string | null;
+  /** For compact inline uses: a date beside a text field in one row. */
+  groupClassName?: string;
+  inputClassName?: string;
+  isRequired?: boolean;
+  className?: string;
+  labelClassName?: string;
+}) {
+  return (
+    <DateField
+      className={className}
+      defaultValue={defaultValue ? parseDate(defaultValue) : null}
+      isRequired={isRequired}
+      name={name}
+    >
+      <Label className={labelClassName}>{label}</Label>
+      <DateField.Group className={groupClassName}>
+        <DateField.Input className={inputClassName}>
+          {(segment) => <DateField.Segment segment={segment} />}
+        </DateField.Input>
+      </DateField.Group>
+    </DateField>
   );
 }

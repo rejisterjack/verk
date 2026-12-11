@@ -155,6 +155,8 @@ export function CsvImport({ teamSlug }: { teamSlug: string }) {
                     {row.priority.toLowerCase()}
                     {row.assigneeEmail ? ` · ${row.assigneeEmail}` : ""}
                     {row.labels.length ? ` · ${row.labels.join(", ")}` : ""}
+                    {row.estimate !== "NONE" ? ` · ${row.estimate}` : ""}
+                    {row.cycle ? ` · ${row.cycle}` : ""}
                   </span>
                 </li>
               ))}

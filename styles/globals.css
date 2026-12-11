@@ -79,6 +79,17 @@
   --danger: oklch(0.55 0.18 25);
   --warning: oklch(0.55 0.16 65);
   --success: oklch(0.5 0.12 155);
+  /* Labels for solid semantic buttons. These fills are dark on light paper, so
+     the label is near-white (5.0:1 to 5.6:1). Pinned here rather than inherited
+     from HeroUI, whose stock ink label falls to 3.6:1 on these fills. */
+  --danger-foreground: oklch(0.99 0.01 25);
+  --warning-foreground: oklch(0.99 0.01 75);
+  --success-foreground: oklch(0.99 0.01 155);
+  /* Hover and pressed fills step darker, so the near-white label keeps ≥ 4.5:1.
+     HeroUI mixes 10% of the label into the fill instead, which lands at 4.1:1. */
+  --danger-hover: oklch(0.5 0.18 25);
+  --warning-hover: oklch(0.5 0.16 65);
+  --success-hover: oklch(0.46 0.12 155);
   --canvas-card: oklch(1 0 0 / 0.85);
   --canvas-border: oklch(0.88 0.015 95);
   --canvas-glow: oklch(0.46 0.12 175 / 0.12);
@@ -118,6 +129,15 @@
   --danger: oklch(0.65 0.17 25);
   --warning: oklch(0.7 0.14 75);
   --success: oklch(0.65 0.13 155);
+  /* ...and their button labels flip to dark ink. HeroUI keeps a near-white
+     label in both themes, which sits at 3.5:1 on the lifted danger fill. */
+  --danger-foreground: oklch(0.2 0.04 25);
+  --warning-foreground: oklch(0.2 0.04 75);
+  --success-foreground: oklch(0.2 0.04 155);
+  /* ...and hover and pressed fills step lighter here, for the same reason. */
+  --danger-hover: oklch(0.7 0.16 25);
+  --warning-hover: oklch(0.75 0.13 75);
+  --success-hover: oklch(0.7 0.12 155);
   --canvas-card: oklch(0.17 0.018 250 / 0.7);
   --canvas-border: oklch(0.28 0.02 250 / 0.8);
   --canvas-glow: oklch(0.74 0.14 175 / 0.18);
@@ -133,9 +153,14 @@
  * Personal appearance (Settings → Appearance). `data-*` attributes on <html> are set before first
  * paint from localStorage. Selectors carry two parts so they beat the plain :root / .dark blocks
  * above regardless of order.
+ *
+ * Light accents are held to a lightness where the near-white label clears 4.5:1
+ * on the fill at rest and on hover, and accent-coloured text clears 4.5:1 on
+ * paper. Orange was 4.41:1 at rest and blue and rose 4.3:1 on hover before
+ * this floor; measure with the oklch-to-luminance script before changing any.
  */
 :root[data-accent="blue"] {
-  --accent: oklch(0.52 0.16 255);
+  --accent: oklch(0.5 0.16 255);
   --accent-foreground: oklch(0.99 0.01 255);
   --canvas-glow: oklch(0.52 0.16 255 / 0.12);
 }
@@ -145,17 +170,17 @@
   --canvas-glow: oklch(0.5 0.18 295 / 0.12);
 }
 :root[data-accent="rose"] {
-  --accent: oklch(0.55 0.19 10);
+  --accent: oklch(0.52 0.19 10);
   --accent-foreground: oklch(0.99 0.01 10);
   --canvas-glow: oklch(0.55 0.19 10 / 0.12);
 }
 :root[data-accent="orange"] {
-  --accent: oklch(0.58 0.16 50);
+  --accent: oklch(0.51 0.16 50);
   --accent-foreground: oklch(0.99 0.01 50);
   --canvas-glow: oklch(0.58 0.16 50 / 0.12);
 }
 :root[data-accent="green"] {
-  --accent: oklch(0.5 0.14 150);
+  --accent: oklch(0.48 0.14 150);
   --accent-foreground: oklch(0.99 0.01 150);
   --canvas-glow: oklch(0.5 0.14 150 / 0.12);
 }

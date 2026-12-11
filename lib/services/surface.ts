@@ -282,7 +282,8 @@ export async function listActivity(teamId: string, issueId: string) {
 
 export async function listDocuments(teamId: string) {
   return prisma.document.findMany({
-    where: { teamId },
+    // Archived knowledge pages keep their history but leave the team list.
+    where: { teamId, archivedAt: null },
     include: {
       comments: {
         include: {

@@ -5,6 +5,7 @@ import {
   CreateDocumentForm,
   UpdateDocumentForm,
 } from "@/components/docs-forms";
+import { ConfirmDelete } from "@/components/confirm-delete";
 import { EmptyState } from "@/components/empty-state";
 import { MarkdownBody } from "@/components/markdown-body";
 import { ViewToolbar } from "@/components/page-header";
@@ -161,14 +162,12 @@ export default async function TeamDocsPage({
                       <form action={deleteDocumentAction}>
                         <input name="documentId" type="hidden" value={doc.id} />
                         <input name="teamSlug" type="hidden" value={teamSlug} />
-                        <Button
-                          className="h-7 px-2.5 text-[12px] text-danger hover:bg-danger/10"
-                          size="sm"
-                          type="submit"
+                        <ConfirmDelete
+                          submit
+                          prompt="Delete document?"
+                          triggerClassName="h-7 px-2.5 text-[12px] text-danger hover:bg-danger/10"
                           variant="ghost"
-                        >
-                          Delete
-                        </Button>
+                        />
                       </form>
                     ) : null}
                   </div>
