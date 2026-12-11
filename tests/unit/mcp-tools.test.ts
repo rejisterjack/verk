@@ -30,6 +30,7 @@ const READ_TOOLS = [
   "list_comments",
   "search",
   "list_statuses",
+  "get_team",
   "list_sub_issues",
   "find_similar_issues",
   "list_initiatives",
@@ -77,8 +78,8 @@ const ADMIN_TOOLS = ["list_automations", "list_audit_log"];
 describe("MCP tool surface", () => {
   const registered = tools("MEMBER");
 
-  it("registers 57 tools", () => {
-    expect(Object.keys(registered)).toHaveLength(57);
+  it("registers 58 tools", () => {
+    expect(Object.keys(registered)).toHaveLength(58);
     // Stage 3 surface: phases, knowledge retrieval, and proposal lifecycle.
     expect(Object.keys(registered)).toEqual(
       expect.arrayContaining([
@@ -119,19 +120,31 @@ describe("MCP tool surface", () => {
 describe("MCP guest keys", () => {
   const guest = tools("GUEST");
 
-  it.each(WRITE_TOOLS)("%s refuses a GUEST key before touching data", async (name) => {
-    await expect(guest[name]!.handler({}, {})).resolves.toMatchObject({ isError: true, structuredContent: { error: { code: "FORBIDDEN" } } });
-  });
+  it.each(WRITE_TOOLS)(
+    "%s refuses a GUEST key before touching data",
+    async (name) => {
+      await expect(guest[name]!.handler({}, {})).resolves.toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "FORBIDDEN" } },
+      });
+    },
+  );
 
   it.each(MEMBER_READ_TOOLS)(
     "%s needs MEMBER because it can show detail a scoped guest must not see",
     async (name) => {
-      await expect(guest[name]!.handler({}, {})).resolves.toMatchObject({ isError: true, structuredContent: { error: { code: "FORBIDDEN" } } });
+      await expect(guest[name]!.handler({}, {})).resolves.toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "FORBIDDEN" } },
+      });
     },
   );
 
   it.each(ADMIN_TOOLS)("%s refuses a GUEST key", async (name) => {
-    await expect(guest[name]!.handler({}, {})).resolves.toMatchObject({ isError: true, structuredContent: { error: { code: "FORBIDDEN" } } });
+    await expect(guest[name]!.handler({}, {})).resolves.toMatchObject({
+      isError: true,
+      structuredContent: { error: { code: "FORBIDDEN" } },
+    });
   });
 });
 
@@ -141,7 +154,10 @@ describe("MCP admin tools need ADMIN, not just MEMBER", () => {
   it.each(ADMIN_TOOLS)(
     "%s refuses a MEMBER key, the same role the settings page needs",
     async (name) => {
-      await expect(member[name]!.handler({}, {})).resolves.toMatchObject({ isError: true, structuredContent: { error: { code: "FORBIDDEN" } } });
+      await expect(member[name]!.handler({}, {})).resolves.toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "FORBIDDEN" } },
+      });
     },
   );
 });

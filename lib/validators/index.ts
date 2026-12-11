@@ -244,6 +244,13 @@ export const listIssuesQuerySchema = z.object({
   ),
   search: emptyToUndef(z.string().max(200).optional()),
   cursor: emptyToUndef(z.string().cuid().optional()),
+  /** Only issues changed after this moment: what an agent needs to catch up. */
+  updatedSince: emptyToUndef(z.coerce.date().optional()),
+  /** Also count every matching issue. One more query, so it is opt-in. */
+  withTotal: z.preprocess(
+    (v) => (v === "" || v == null ? undefined : v === true || v === "true"),
+    z.boolean().optional(),
+  ),
   take: z.coerce.number().int().min(1).max(200).optional().default(50),
 });
 

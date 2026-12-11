@@ -195,4 +195,48 @@ export function registerTeamTools(server: McpServer, ctx: McpContext): void {
       };
     },
   );
+
+  server.registerTool(
+    "get_team",
+    {
+      title: "The team in one call",
+      description:
+        "The ids an agent needs before its first write, all in one call: workflow statuses (in board order), labels, members, projects and cycles. Each list is what its own list_ tool returns. Use when you have just connected, or when an id was refused as unknown. Don't use when you want the team's issues (list_issues), one issue with its discussion (get_issue), or anything outside these five lists.",
+      inputSchema: {},
+    },
+    async () => {
+      const { getWorkflow } = await import("@/lib/services/workflow");
+      const [statuses, labels, members, projects, cycles] = await Promise.all([
+        getWorkflow(ctx.teamId),
+        labelsService.listLabels(ctx.teamId),
+        membersService.listMembers(ctx.teamId),
+        projectsService.listProjects(ctx.teamId),
+        cyclesService.listCycles(ctx.teamId),
+      ]);
+
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(
+              {
+                statuses: statuses.map((status) => ({
+                  id: status.id,
+                  name: status.name,
+                  type: status.type,
+                  color: status.color,
+                })),
+                labels,
+                members,
+                projects,
+                cycles,
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
+    },
+  );
 }

@@ -3,7 +3,7 @@
 How to connect an AI agent to one team in Verk over MCP, and what it can do on
 the first day. For the wire-level facts, read `/llms.txt` on your Verk host.
 
-An agent gets 57 tools and a short guide that arrives when it connects. Reads
+An agent gets 58 tools and a short guide that arrives when it connects. Reads
 are safe to batch; writes are marked with annotations so a host can ask first.
 
 ## 1. Create a key
@@ -68,10 +68,13 @@ const page = await client.callTool({
 
 ## 3. The first five minutes
 
-1. `list_statuses` gives the team's workflow status ids. Every team has its own.
-2. `list_issues` with `take: 10` returns `{ issues, nextCursor }`. Pass
-   `nextCursor` back as `cursor` for the next page.
-3. `get_issue` takes an issue number or an id and returns the whole issue.
+1. `get_team` returns the team's workflow status ids, labels, members, projects
+   and cycles in one call. Every team has its own ids.
+2. `list_issues` with `take: 10` returns `{ issues, nextCursor, hasMore }`. Pass
+   `nextCursor` back as `cursor` for the next page; `updatedSince` returns only
+   what changed after a time.
+3. `get_issue` takes an issue number or an id and returns the whole issue. Pass
+   `include: ["comments"]` to get its discussion in the same call.
 4. `find_similar_issues` before `create_issue` keeps duplicates out. Send a
    `clientMutationId` with the create so a retried call returns the same issue.
 5. `update_issue` takes the issue **id**, not the number. A `workflowStatusId`

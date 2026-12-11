@@ -219,7 +219,7 @@ export function annotationsFor(
  */
 export const AGENT_INSTRUCTIONS = `Verk is a team issue tracker. You work in one team. An issue has an id, which most tools take, and a team number such as ACM-12, which get_issue also takes.
 
-Start by reading: list_statuses for the workflow status ids, list_issues for a page of issues (take up to 100; pass nextCursor back as cursor), get_issue for one issue, list_comments for its discussion. search finds anything from words.
+Start by reading: get_team once, for the team's workflow status ids, labels, members, projects and cycles. Then list_issues for a page of issues (take up to 100; pass nextCursor back as cursor), get_issue for one issue (include: comments, subIssues or relations), search to find by words.
 
 To write: create_issue (send clientMutationId so a retried call cannot add a duplicate), update_issue, add_comment. Use bulk_update_issues when one change fits many issues. A workflowStatusId from list_statuses overrides status.
 

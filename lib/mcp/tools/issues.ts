@@ -15,7 +15,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
     {
       title: "List issues",
       description:
-        "One page of the team's issues, as { issues, nextCursor }. Narrow it with status, priority, cycleId, a text search, archived: true for archived issues, or filter for the rest (assignee, label, due date, parent and more). take sets the page size (1 to 100); when nextCursor is set, pass it back as cursor. Use when you need several issues or don't yet know which one. Don't use when you already have an issue number or id (get_issue), or when checking for a duplicate before creating (find_similar_issues).",
+        "One page of the team's issues, as { issues, nextCursor, hasMore }. Narrow it with status, priority, cycleId, projectId, assigneeId, workflowStatusId, parentId, a text search, archived: true for archived issues, updatedSince for what changed after a time, or filter for anything else (label, due date and more). take sets the page size (1 to 100); when nextCursor is set, pass it back as cursor. withTotal adds the count of every matching issue. Use when you need several issues or don't yet know which one. Don't use when you already have an issue number or id (get_issue), or when checking for a duplicate before creating (find_similar_issues).",
       inputSchema: {
         status: z
           .enum(["BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"])
@@ -40,6 +40,34 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
           .string()
           .optional()
           .describe("The nextCursor returned with the previous page"),
+        updatedSince: z
+          .string()
+          .datetime({ offset: true })
+          .optional()
+          .describe(
+            "Only issues changed after this ISO time. Use it to catch up instead of reading everything again",
+          ),
+        withTotal: z
+          .boolean()
+          .optional()
+          .describe(
+            "Also return total, the number of issues that match the filters",
+          ),
+        projectId: z.string().optional(),
+        assigneeId: z
+          .string()
+          .optional()
+          .describe("Only issues assigned to this member id"),
+        workflowStatusId: z
+          .string()
+          .optional()
+          .describe("Only issues in this workflow status (from list_statuses)"),
+        parentId: z
+          .string()
+          .optional()
+          .describe("Only the sub-issues of this issue"),
+        topLevel: z.boolean().optional().describe("true hides every sub-issue"),
+        labelGroup: z.string().max(40).optional(),
       },
     },
     async (args) => {
@@ -48,7 +76,16 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
       });
 
       return {
-        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(
+              { ...result, hasMore: result.nextCursor !== undefined },
+              null,
+              2,
+            ),
+          },
+        ],
       };
     },
   );
@@ -58,10 +95,16 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
     {
       title: "Get issue",
       description:
-        "One issue with all its current fields, found by number (the team's issue number) or id. Use when you know exactly which issue you want. Don't use when you only have a title or a few words (search, or list_issues with search). An unknown id, or one you may not see, comes back as NOT_FOUND.",
+        "One issue with all its current fields, found by number (the team's issue number) or id. Pass include to get its comments, subIssues or relations back in the same call. Use when you know exactly which issue you want. Don't use when you only have a title or a few words (search, or list_issues with search). An unknown id, or one you may not see, comes back as NOT_FOUND.",
       inputSchema: {
         number: z.number().int().optional(),
         id: z.string().optional(),
+        include: z
+          .array(z.enum(["comments", "subIssues", "relations"]))
+          .optional()
+          .describe(
+            "Sections to return beside the issue, so one call replaces three: comments (the discussion), subIssues (parent, sub-issues and how many are finished), relations (links to other issues)",
+          ),
       },
     },
     async (args) => {
@@ -81,8 +124,33 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         };
       }
 
+      // Each section is its own query, so each is asked for by name.
+      const wanted = args.include ?? [];
+      const sections: Record<string, unknown> = {};
+
+      if (wanted.includes("comments")) {
+        const { listComments } = await import("@/lib/services/comments");
+
+        sections.comments = await listComments(ctx.teamId, issue.id);
+      }
+      if (wanted.includes("subIssues")) {
+        const { listSubIssues } = await import("@/lib/services/sub-issues");
+
+        sections.subIssues = await listSubIssues(ctx.teamId, issue.id);
+      }
+      if (wanted.includes("relations")) {
+        const { listRelations } = await import("@/lib/services/relations");
+
+        sections.relations = await listRelations(ctx.teamId, issue.id);
+      }
+
       return {
-        content: [{ type: "text", text: JSON.stringify(issue, null, 2) }],
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({ ...issue, ...sections }, null, 2),
+          },
+        ],
       };
     },
   );

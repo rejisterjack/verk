@@ -220,11 +220,11 @@ codex mcp add verk \
 
 The skill and MCP connection are complementary: installing the skill does not grant access, and connecting MCP does not install the workflow guidance. Create a separate team-scoped key for each agent or trust boundary.
 
-Tools (47):
+Tools (58):
 
-- Issues, read: `list_issues` (pass `archived: true` for the archive), `get_issue`, `list_comments`, `list_sub_issues`, `search`, `find_similar_issues`
+- Issues, read: `list_issues` (typed filters, `cursor` from `nextCursor`, `updatedSince` to catch up, `withTotal` for a count, `archived: true` for the archive), `get_issue` (`include: ["comments", "subIssues", "relations"]`), `list_comments`, `list_sub_issues`, `search`, `find_similar_issues`
 - Issues, write: `create_issue`, `update_issue`, `archive_issue`, `restore_issue`, `bulk_update_issues`, `add_comment`, `delete_comment`, `add_relation`, `create_sub_issue`, `set_parent_issue`
-- Teams and planning, read: `list_cycles`, `list_members`, `list_projects`, `list_labels`, `list_statuses`, `list_initiatives`
+- Teams and planning, read: `get_team` (the workflow statuses, labels, members, projects and cycles in one call), `list_cycles`, `list_members`, `list_projects`, `list_labels`, `list_statuses`, `list_initiatives`
 - Teams and planning, write: `create_project`, `update_project`, `create_status`, `create_initiative`, `update_initiative`, `add_project_dependency`, `remove_project_dependency`, `set_customer_value`
 - Project dependencies, read: `list_project_dependencies` (also lists scheduling conflicts and the projects ready to start; needs a `MEMBER` key)
 - Admin only (an `ADMIN` key, like the settings pages): `list_automations`, `list_audit_log`

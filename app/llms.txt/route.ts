@@ -28,6 +28,7 @@ Agents: read this first. It describes what the product is and how to talk to its
 - Every response carries \`_meta.requestId\`. Quote it when reporting a problem.
 - The issue list accepts \`take\` (1 to 100) and returns \`nextCursor\`; pass it back as \`cursor\` for the next page. Ask for only what you need; large results cost context.
 - On connect the server sends \`instructions\`: a short guide to the tools. Put it in front of the model.
+- \`get_team\` returns the workflow statuses, labels, members, projects and cycles in one call. \`get_issue\` takes \`include\` for comments, sub-issues and relations.
 - \`create_issue\` accepts \`clientMutationId\`. A retried create with the same id returns the original issue instead of adding a duplicate.
 `;
 

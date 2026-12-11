@@ -147,6 +147,8 @@ export async function listIssues(
     ];
   }
 
+  if (q.updatedSince) where.updatedAt = { gt: q.updatedSince };
+
   const issues = await prisma.issue.findMany({
     where,
     include: issueInclude,
@@ -163,7 +165,10 @@ export async function listIssues(
     nextCursor = next?.id;
   }
 
-  return { issues, nextCursor };
+  // Opt-in: a count is one more round trip, and most callers only page.
+  const total = q.withTotal ? await prisma.issue.count({ where }) : undefined;
+
+  return { issues, nextCursor, ...(total === undefined ? {} : { total }) };
 }
 
 export async function syncIssues(
