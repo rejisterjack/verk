@@ -253,6 +253,50 @@ describe("agent runs", () => {
     expect(await undoRun("t1", "u1", "MEMBER")).toBeNull();
   });
 
+  it("puts back both edits when the run changed one issue twice", async () => {
+    await beginRun("t1", "u1");
+    await journal("t1", "u1", [
+      {
+        kind: "issue.update",
+        id: "i1",
+        revision: 2,
+        fields: { title: "Old" },
+      },
+      {
+        kind: "issue.update",
+        id: "i1",
+        revision: 3,
+        fields: { priority: "LOW" },
+      },
+    ]);
+    services.getIssueById.mockResolvedValue({ id: "i1", revision: 3 });
+
+    const report = await undoRun("t1", "u1", "MEMBER");
+
+    // The newest change is checked against the issue; the older one follows.
+    expect(services.updateIssue).toHaveBeenCalledTimes(2);
+    expect(services.updateIssue).toHaveBeenNthCalledWith(
+      1,
+      "t1",
+      "i1",
+      { priority: "LOW" },
+      "MEMBER",
+      "u1",
+      "3",
+    );
+    expect(services.updateIssue).toHaveBeenNthCalledWith(
+      2,
+      "t1",
+      "i1",
+      { title: "Old" },
+      "MEMBER",
+      "u1",
+      "3",
+    );
+    expect(report?.undone).toEqual(["issue.update i1", "issue.update i1"]);
+    expect(report?.skipped).toEqual([]);
+  });
+
   it("reports a change it could not put back, instead of giving up", async () => {
     await beginRun("t1", "u1");
     await journal("t1", "u1", [

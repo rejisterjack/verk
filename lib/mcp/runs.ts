@@ -211,6 +211,7 @@ async function undoOne(
   userId: string,
   role: Role,
   op: RunOp,
+  checked: Set<string>,
 ): Promise<Outcome> {
   if (op.kind === "irreversible") return "irreversible";
 
@@ -242,8 +243,14 @@ async function undoOne(
 
   // A person may have worked on the issue since. Their change stands.
   if (!current) return { skipped: "the issue no longer exists" };
-  if (current.revision !== op.revision) {
-    return { skipped: "someone changed the issue since the run left it" };
+  // The run's own later changes to an issue are undone first, so its revision
+  // matches only at its newest change. The guard is needed once per issue,
+  // there: after that, nothing but this undo has touched it.
+  if (!checked.has(op.id)) {
+    if (current.revision !== op.revision) {
+      return { skipped: "someone changed the issue since the run left it" };
+    }
+    checked.add(op.id);
   }
 
   if (op.kind === "issue.archive") {
@@ -271,7 +278,9 @@ async function undoOne(
       op.fields,
       role,
       userId,
-      String(op.revision),
+      // The revision just read: the service then refuses to write over
+      // anything newer, whatever this entry's own revision was.
+      String(current.revision),
     );
   }
   if (op.labelIds) {
@@ -298,13 +307,14 @@ export async function undoRun(
   if (!run) return null;
 
   const ops = (run.ops as RunOp[]) ?? [];
+  const checked = new Set<string>();
   const undone: string[] = [];
   const skipped: UndoReport["skipped"] = [];
   const notUndone: UndoReport["notUndone"] = [];
 
   for (const op of [...ops].reverse()) {
     try {
-      const outcome = await undoOne(teamId, userId, role, op);
+      const outcome = await undoOne(teamId, userId, role, op, checked);
 
       if (outcome === "undone") undone.push(describe(op));
       else if (outcome === "irreversible" && op.kind === "irreversible") {
