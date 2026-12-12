@@ -187,7 +187,7 @@ export default async function CyclesPage({
         title={toolbarTitle}
         titleAdornment={
           isCurrentView && activeCycle ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-accent">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-foreground">
               <span className="size-1.5 rounded-full bg-accent" />
               {(() => {
                 const left = daysDiffFromNow(activeCycle.endDate, now);
@@ -262,7 +262,7 @@ export default async function CyclesPage({
                             >
                               {cycle.name}
                             </NextLink>
-                            <p className="text-[11.5px] tabular-nums text-muted">
+                            <p className="text-[12px] tabular-nums text-muted">
                               {formatRange(cycle.startDate, cycle.endDate)} ·{" "}
                               {cycle._count.issues} issues
                             </p>
@@ -316,16 +316,16 @@ export default async function CyclesPage({
                             >
                               {cycle.name}
                             </NextLink>
-                            <span className="rounded-full border border-accent/30 bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-accent">
+                            <span className="rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-foreground">
                               Active
                             </span>
                             <span
                               className={clsx(
                                 "rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums",
                                 daysLeft < 0
-                                  ? "border-danger/30 bg-danger/10 text-danger"
+                                  ? "border-danger/30 bg-danger-soft text-danger-soft-foreground"
                                   : daysLeft <= 2
-                                    ? "border-warning/30 bg-warning/10 text-warning"
+                                    ? "border-warning/30 bg-warning-soft text-warning-soft-foreground"
                                     : "border-separator bg-surface text-muted",
                               )}
                             >
@@ -449,7 +449,7 @@ export default async function CyclesPage({
                             </>
                           ) : null}
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-muted">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted">
                           <span className="inline-flex items-center gap-1.5">
                             <span className="size-2 rounded-full bg-success" />
                             Done {stats.done}
@@ -523,7 +523,10 @@ export default async function CyclesPage({
                                     className="space-y-1 text-[12px]"
                                   >
                                     <div className="flex items-center justify-between gap-2">
-                                      <span className="truncate font-medium text-foreground">
+                                      <span
+                                        className="truncate font-medium text-foreground"
+                                        title={person.name}
+                                      >
                                         {person.name}
                                       </span>
                                       <span className="shrink-0 tabular-nums text-muted">
@@ -586,7 +589,7 @@ export default async function CyclesPage({
                         <h2 className="text-[13px] font-semibold text-foreground">
                           Team velocity
                         </h2>
-                        <p className="text-[11.5px] text-muted">
+                        <p className="text-[12px] text-muted">
                           Planned vs. completed points across recent sprints.
                         </p>
                       </div>
@@ -643,7 +646,7 @@ export default async function CyclesPage({
                     >
                       {!isScopedView ? (
                         <div className="flex items-center justify-between border-b border-separator bg-surface/60 px-4 py-2">
-                          <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-muted">
+                          <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted">
                             {section.label}
                           </h2>
                           <span className="text-[11px] tabular-nums text-muted">
@@ -680,7 +683,7 @@ export default async function CyclesPage({
                               className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-[13px] transition-colors hover:bg-default/40 md:flex-nowrap"
                             >
                               {/* Name + Timing Pill */}
-                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                              <div className="flex min-w-0 flex-1 basis-full items-center gap-2.5 md:basis-0">
                                 <span
                                   aria-hidden
                                   className={clsx(
@@ -699,34 +702,34 @@ export default async function CyclesPage({
                                   {cycle.name}
                                 </NextLink>
                                 {cycle.isActive ? (
-                                  <span className="shrink-0 rounded-full border border-accent/30 bg-accent/12 px-2 py-0.5 text-[10.5px] font-medium text-accent">
+                                  <span className="shrink-0 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-foreground">
                                     Active ·{" "}
                                     {endsIn <= 0
                                       ? "ends today"
                                       : `${endsIn}d left`}
                                   </span>
                                 ) : startsIn > 0 ? (
-                                  <span className="shrink-0 rounded-full border border-separator bg-surface px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-muted">
+                                  <span className="shrink-0 rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
                                     Starts in {startsIn}d
                                   </span>
                                 ) : null}
                                 {cycle.capacityPoints != null ? (
-                                  <span className="hidden shrink-0 rounded-md border border-separator bg-surface px-1.5 py-px font-mono text-[10px] text-muted sm:inline">
+                                  <span className="hidden shrink-0 rounded-md border border-separator bg-surface px-1.5 py-px font-mono text-[11px] text-muted sm:inline">
                                     {cycle.capacityPoints} pts cap
                                   </span>
                                 ) : null}
                               </div>
 
                               {/* Date Range */}
-                              <div className="w-48 shrink-0 text-[12px] tabular-nums text-muted">
+                              <div className="w-auto shrink-0 text-[12px] tabular-nums text-muted md:w-48">
                                 {formatRange(cycle.startDate, cycle.endDate)}
-                                <span className="ml-1 text-muted/60">
+                                <span className="ml-1 text-muted">
                                   ({sprintDays}d)
                                 </span>
                               </div>
 
                               {/* Segmented Progress Bar + Count */}
-                              <div className="flex w-40 shrink-0 items-center gap-2">
+                              <div className="flex w-auto shrink-0 items-center gap-2 md:w-40">
                                 <div
                                   aria-hidden
                                   className="flex h-1.5 w-16 overflow-hidden rounded-full bg-default"
@@ -752,7 +755,7 @@ export default async function CyclesPage({
                                     </>
                                   ) : null}
                                 </div>
-                                <span className="text-[11.5px] tabular-nums text-muted">
+                                <span className="text-[12px] tabular-nums text-muted">
                                   {stats.total > 0
                                     ? `${stats.settled}/${stats.total} done`
                                     : "0 issues"}
@@ -760,9 +763,9 @@ export default async function CyclesPage({
                               </div>
 
                               {/* Quick Actions */}
-                              <div className="flex w-36 shrink-0 items-center justify-end gap-1.5">
+                              <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5 md:ml-0 md:w-36">
                                 <NextLink
-                                  className="rounded-md px-2 py-1 text-[11.5px] font-medium text-muted transition-colors hover:bg-default hover:text-foreground"
+                                  className="rounded-md px-2 py-1 text-[12px] font-medium text-muted transition-colors hover:bg-default hover:text-foreground"
                                   href={`/t/${teamSlug}/issues?cycle=${cycle.id}`}
                                 >
                                   Issues
@@ -787,7 +790,7 @@ export default async function CyclesPage({
                                   </form>
                                 ) : (
                                   <NextLink
-                                    className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2 text-[11.5px] font-medium text-foreground transition-colors hover:bg-default"
+                                    className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
                                     href={`/t/${teamSlug}/issues?layout=board&cycle=${cycle.id}`}
                                   >
                                     Board

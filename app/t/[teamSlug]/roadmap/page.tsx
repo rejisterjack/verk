@@ -16,17 +16,19 @@ const HEALTH: Record<
 > = {
   ON_TRACK: {
     label: "On track",
-    badgeClass: "border-success/30 bg-success/15 text-success",
+    badgeClass:
+      "border-success/30 bg-success-soft text-success-soft-foreground",
     dotClass: "bg-success",
   },
   AT_RISK: {
     label: "At risk",
-    badgeClass: "border-warning/30 bg-warning/15 text-warning",
+    badgeClass:
+      "border-warning/30 bg-warning-soft text-warning-soft-foreground",
     dotClass: "bg-warning",
   },
   OFF_TRACK: {
     label: "Off track",
-    badgeClass: "border-danger/30 bg-danger/15 text-danger",
+    badgeClass: "border-danger/30 bg-danger-soft text-danger-soft-foreground",
     dotClass: "bg-danger",
   },
 };
@@ -300,9 +302,9 @@ export default async function RoadmapPage({
         {report.conflicts.length ? (
           <section
             aria-label="Dependency conflicts"
-            className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-[12px]"
+            className="rounded-xl border border-warning/40 bg-warning-soft p-4 text-[12px]"
           >
-            <p className="font-semibold text-warning">
+            <p className="font-semibold text-warning-soft-foreground">
               {report.conflicts.length} dependency conflict
               {report.conflicts.length === 1 ? "" : "s"}
             </p>
@@ -343,7 +345,7 @@ export default async function RoadmapPage({
               >
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-separator bg-surface/60 px-4 py-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                    <h2 className="text-[15px] font-semibold text-foreground">
+                    <h2 className="text-[16px] font-semibold text-foreground">
                       {root.name}
                     </h2>
                     <HealthBadge
@@ -376,7 +378,7 @@ export default async function RoadmapPage({
               <section className="overflow-hidden rounded-xl border border-separator bg-overlay shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-separator bg-surface/60 px-4 py-3">
                   <div className="flex items-center gap-2.5">
-                    <h2 className="text-[15px] font-semibold text-foreground">
+                    <h2 className="text-[16px] font-semibold text-foreground">
                       {loose.name}
                     </h2>
                     <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] tabular-nums text-muted">

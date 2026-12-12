@@ -13,16 +13,20 @@ import {
 } from "@/lib/timeline";
 
 const TONE_CLASS = {
-  done: "bg-success/75",
-  active: "bg-accent",
-  planned: "bg-foreground/30",
-  off: "bg-danger/75",
+  done: "bg-success/75 text-success-foreground",
+  active: "bg-accent text-accent-foreground",
+  planned: "border border-separator bg-surface text-foreground",
+  off: "bg-danger/75 text-danger-foreground",
 } as const;
 
 const LEGEND = [
   { key: "active", label: "Active", dotClass: "bg-accent" },
   { key: "done", label: "Completed", dotClass: "bg-success/75" },
-  { key: "planned", label: "Planned", dotClass: "bg-foreground/30" },
+  {
+    key: "planned",
+    label: "Planned",
+    dotClass: "border border-separator bg-surface",
+  },
   { key: "off", label: "At risk / Off track", dotClass: "bg-danger/75" },
 ] as const;
 
@@ -104,7 +108,7 @@ export function TimelineChart({
       <div className="overflow-x-auto rounded-xl border border-separator bg-overlay shadow-sm">
         <div className="min-w-[740px]">
           <div className="sticky top-0 z-10 flex border-b border-separator bg-surface text-[11px] font-medium text-muted">
-            <div className="sticky left-0 z-20 w-60 shrink-0 border-r border-separator bg-surface px-4 py-2">
+            <div className="sticky left-0 z-20 w-36 shrink-0 border-r border-separator bg-surface px-3 py-2 sm:w-60 sm:px-4">
               Item
             </div>
             <div className="relative h-8 flex-1">
@@ -121,7 +125,7 @@ export function TimelineChart({
                 ))}
               {today !== null ? (
                 <span
-                  className="absolute top-1.5 -translate-x-1/2 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold leading-none text-accent-foreground"
+                  className="absolute top-1.5 -translate-x-1/2 rounded-full bg-accent px-1.5 py-0.5 text-[11px] font-semibold leading-none text-accent-foreground"
                   style={{ left: `${today}%` }}
                 >
                   Today
@@ -149,7 +153,7 @@ export function TimelineChart({
                     className="flex h-10 items-center border-b border-separator/60 text-[13px] transition-colors last:border-b-0 hover:bg-surface/50"
                   >
                     <NextLink
-                      className="sticky left-0 z-10 flex h-full w-60 shrink-0 items-center justify-between gap-2 border-r border-separator bg-overlay/95 px-4 backdrop-blur-sm hover:text-accent"
+                      className="sticky left-0 z-10 flex h-full w-36 shrink-0 items-center justify-between gap-2 border-r border-separator bg-overlay/95 px-3 backdrop-blur-sm hover:text-accent sm:w-60 sm:px-4"
                       href={row.href}
                       title={
                         row.sublabel
@@ -157,7 +161,10 @@ export function TimelineChart({
                           : row.label
                       }
                     >
-                      <span className="truncate font-medium text-foreground">
+                      <span
+                        className="truncate font-medium text-foreground"
+                        title={row.label}
+                      >
                         {row.label}
                       </span>
                       {row.sublabel ? (
@@ -188,7 +195,7 @@ export function TimelineChart({
                       ) : null}
                       {bar ? (
                         <NextLink
-                          className={`absolute top-1/2 flex h-5 -translate-y-1/2 items-center overflow-hidden px-2 text-[11px] font-medium text-accent-foreground transition-opacity hover:opacity-90 ${
+                          className={`absolute top-1/2 flex h-5 -translate-y-1/2 items-center overflow-hidden px-2 text-[11px] font-medium transition-opacity hover:opacity-90 ${
                             TONE_CLASS[row.tone]
                           } ${
                             bar.clippedStart ? "rounded-l-none" : "rounded-l-md"

@@ -26,7 +26,7 @@ const optionClass = (active: boolean) =>
   clsx(
     "rounded-md border px-3 py-1.5 text-[13px] transition-colors",
     active
-      ? "border-accent bg-accent/10 font-medium text-accent"
+      ? "border-accent bg-accent-soft font-medium text-accent-soft-foreground"
       : "border-separator text-muted hover:text-foreground",
   );
 

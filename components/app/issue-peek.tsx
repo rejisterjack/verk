@@ -145,7 +145,7 @@ export function IssuePeek({
                 <ArrowTopRightOnSquareIcon className="size-3.5" />
               </NextLink>
               {positionLabel ? (
-                <span className="text-[11px] tabular-nums text-muted/75">
+                <span className="text-[11px] tabular-nums text-muted">
                   {positionLabel}
                 </span>
               ) : null}
@@ -189,20 +189,155 @@ export function IssuePeek({
               </Button>
             </div>
           </div>
-          <div className="flex-1 overflow-y-auto px-5 py-4 verk-scroll-thin">
+          <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-5 verk-scroll-thin">
             <h2 className="text-[18px] font-semibold leading-snug tracking-tight text-foreground">
               {issue.title}
             </h2>
-            <div className="mt-4 text-[13.5px] leading-relaxed text-foreground/90">
+            <div className="mt-4 text-[14px] leading-relaxed text-foreground/90">
               {issue.description?.trim() ? (
                 <MarkdownBody text={issue.description} />
               ) : (
-                <p className="italic text-muted/70">No description provided.</p>
+                <p className="italic text-muted">No description provided.</p>
               )}
             </div>
+
+            {teamId ? (
+              <div className="mt-6 space-y-3 border-t border-separator pt-4 sm:hidden">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                  Properties
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <SelectField
+                    label="Status"
+                    options={
+                      workflows.length
+                        ? workflows.map((workflow) => ({
+                            id: workflow.id,
+                            label: workflow.name,
+                          }))
+                        : Object.entries(STATUS_LABELS).map(([id, label]) => ({
+                            id,
+                            label,
+                          }))
+                    }
+                    size="sm"
+                    value={statusDefault}
+                    onChange={(key) => {
+                      if (key == null) return;
+                      const value = String(key);
+
+                      void patchIssue(
+                        workflows.length
+                          ? { workflowStatusId: value }
+                          : { status: value },
+                      );
+                    }}
+                  />
+                  <SelectField
+                    label="Priority"
+                    options={Object.entries(PRIORITY_LABELS).map(
+                      ([id, label]) => ({
+                        id,
+                        label,
+                      }),
+                    )}
+                    size="sm"
+                    value={issue.priority}
+                    onChange={(key) => {
+                      if (key == null) return;
+                      void patchIssue({ priority: String(key) });
+                    }}
+                  />
+                  {members.length ? (
+                    <div className="col-span-2">
+                      <SelectField
+                        clearable
+                        label="Assignee"
+                        options={members.map((m) => ({
+                          id: m.id,
+                          label: m.name ?? m.email,
+                        }))}
+                        placeholder="Unassigned"
+                        size="sm"
+                        value={issue.assigneeId ?? issue.assignee?.id ?? null}
+                        onChange={(key) => {
+                          void patchIssue({
+                            assigneeId: key == null ? null : String(key),
+                          });
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+                {(issue.labels?.length ||
+                  issue.projectName ||
+                  estimateLabel ||
+                  formattedDue) && (
+                  <div className="grid grid-cols-2 gap-2.5 pt-1 text-[12px]">
+                    {issue.projectName ? (
+                      <div>
+                        <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+                          Project
+                        </p>
+                        <p
+                          className="mt-0.5 truncate font-medium text-foreground"
+                          title={issue.projectName}
+                        >
+                          {issue.projectName}
+                        </p>
+                      </div>
+                    ) : null}
+                    {estimateLabel ? (
+                      <div>
+                        <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+                          Estimate
+                        </p>
+                        <p className="mt-0.5 font-medium text-foreground">
+                          {estimateLabel}
+                        </p>
+                      </div>
+                    ) : null}
+                    {formattedDue ? (
+                      <div>
+                        <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+                          Due date
+                        </p>
+                        <p className="mt-0.5 font-medium text-foreground">
+                          {formattedDue}
+                        </p>
+                      </div>
+                    ) : null}
+                    {issue.labels?.length ? (
+                      <div className="col-span-2">
+                        <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+                          Labels
+                        </p>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {issue.labels.map((label) => (
+                            <span
+                              key={label.id}
+                              className="inline-flex items-center gap-1 rounded-full border border-separator px-2 py-0.5 text-[11px] text-foreground"
+                            >
+                              <span
+                                aria-hidden
+                                className="size-1.5 rounded-full"
+                                style={{
+                                  background: label.color ?? "var(--muted)",
+                                }}
+                              />
+                              <span>{label.name}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            ) : null}
           </div>
-          <div className="flex items-center justify-between border-t border-separator bg-surface/40 px-5 py-2.5">
-            <span className="text-[11px] text-muted">
+          <div className="flex items-center justify-end gap-2 border-t border-separator bg-surface/40 px-4 py-2.5 sm:justify-between sm:px-5">
+            <span className="hidden text-[11px] text-muted sm:inline">
               Press{" "}
               <kbd className="rounded border border-separator px-1">Enter</kbd>{" "}
               to open full issue
@@ -287,17 +422,20 @@ export function IssuePeek({
               <div className="space-y-2.5 border-t border-separator/70 pt-3 text-[12px]">
                 {issue.projectName ? (
                   <div>
-                    <p className="text-[10.5px] font-medium uppercase tracking-wide text-muted">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
                       Project
                     </p>
-                    <p className="mt-0.5 truncate font-medium text-foreground">
+                    <p
+                      className="mt-0.5 truncate font-medium text-foreground"
+                      title={issue.projectName}
+                    >
                       {issue.projectName}
                     </p>
                   </div>
                 ) : null}
                 {estimateLabel ? (
                   <div>
-                    <p className="text-[10.5px] font-medium uppercase tracking-wide text-muted">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
                       Estimate
                     </p>
                     <p className="mt-0.5 font-medium text-foreground">
@@ -307,7 +445,7 @@ export function IssuePeek({
                 ) : null}
                 {formattedDue ? (
                   <div>
-                    <p className="text-[10.5px] font-medium uppercase tracking-wide text-muted">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
                       Due date
                     </p>
                     <p className="mt-0.5 font-medium text-foreground">
@@ -317,7 +455,7 @@ export function IssuePeek({
                 ) : null}
                 {issue.labels?.length ? (
                   <div>
-                    <p className="text-[10.5px] font-medium uppercase tracking-wide text-muted">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
                       Labels
                     </p>
                     <div className="mt-1 flex flex-wrap gap-1">
@@ -329,7 +467,9 @@ export function IssuePeek({
                           <span
                             aria-hidden
                             className="size-1.5 rounded-full"
-                            style={{ background: label.color ?? "#94a3b8" }}
+                            style={{
+                              background: label.color ?? "var(--muted)",
+                            }}
                           />
                           <span>{label.name}</span>
                         </span>

@@ -75,7 +75,7 @@ export function KnowledgeAssetsPanel({
               key={asset.id}
               className="flex items-center justify-between gap-2 rounded-md border border-separator bg-surface/50 px-2.5 py-1.5"
             >
-              <span className="truncate text-foreground">
+              <span className="truncate text-foreground" title={asset.name}>
                 {asset.name}
                 <span className="ml-2 text-muted">
                   {(asset.size / 1024).toFixed(0)} KB

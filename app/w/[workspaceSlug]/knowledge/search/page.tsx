@@ -110,7 +110,7 @@ export default async function KnowledgeSearchPage({
             <option value="90">Last 90 days</option>
           </select>
           <button
-            className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-white"
+            className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-accent-foreground"
             type="submit"
           >
             Search

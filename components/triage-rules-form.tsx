@@ -24,7 +24,7 @@ export function TriageRulesForm({
       successMessage="Triage rules saved"
     >
       <TextField className="sm:col-span-2" name="titleContains">
-        <Label className="text-[11.5px] text-muted">Title contains</Label>
+        <Label className="text-[12px] text-muted">Title contains</Label>
         <Input placeholder="bug, outage, billing…" />
       </TextField>
       <SelectField

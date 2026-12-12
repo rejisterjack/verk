@@ -99,7 +99,7 @@ export default async function TimelinePage({
                     key={option.id}
                     className={`${segmentClass} ${
                       active
-                        ? "bg-accent/15 text-accent"
+                        ? "bg-accent-soft text-accent-soft-foreground"
                         : "text-muted hover:bg-default hover:text-foreground"
                     }`}
                     href={href({ zoom: option.id, from: fromParam })}

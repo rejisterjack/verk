@@ -44,7 +44,7 @@ export default function AboutPage() {
           {points.map((point) => (
             <section
               key={point.title}
-              className="rounded-2xl border border-separator/80 bg-surface/80 p-6 backdrop-blur-sm"
+              className="rounded-xl border border-separator/80 bg-surface/80 p-6 backdrop-blur-sm"
             >
               <p className="font-mono text-[11px] font-semibold uppercase tracking-widest text-accent">
                 {point.eyebrow}

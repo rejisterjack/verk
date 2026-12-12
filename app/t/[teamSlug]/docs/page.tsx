@@ -165,7 +165,7 @@ export default async function TeamDocsPage({
                         <ConfirmDelete
                           submit
                           prompt="Delete document?"
-                          triggerClassName="h-7 px-2.5 text-[12px] text-danger hover:bg-danger/10"
+                          triggerClassName="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
                           variant="ghost"
                         />
                       </form>

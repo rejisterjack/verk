@@ -98,9 +98,9 @@ export default async function DocHistoryPage({
                         key={i}
                         className={
                           line.kind === "add"
-                            ? "bg-success/10"
+                            ? "bg-success-soft text-success-soft-foreground"
                             : line.kind === "del"
-                              ? "bg-danger/10 text-danger line-through"
+                              ? "bg-danger-soft text-danger-soft-foreground line-through"
                               : "text-muted"
                         }
                       >

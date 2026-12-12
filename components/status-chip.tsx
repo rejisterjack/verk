@@ -120,7 +120,7 @@ export function PriorityIcon({
       <span
         aria-label={label}
         className={clsx(
-          "inline-block text-[11px] leading-none text-muted/40",
+          "inline-block text-[11px] leading-none text-muted",
           className,
         )}
         role="img"
@@ -146,7 +146,7 @@ export function PriorityIcon({
           {[3, 5, 7].map((h) => (
             <span
               key={h}
-              className="w-[2px] rounded-[1px] bg-white"
+              className="w-[2px] rounded-[1px] bg-danger-foreground"
               style={{ height: h }}
             />
           ))}

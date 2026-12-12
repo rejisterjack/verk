@@ -32,7 +32,10 @@ export function ViewToolbar({
       <div className="flex min-h-[var(--toolbar-h)] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-1.5">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2.5">
-            <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+            <h1
+              className="truncate text-[16px] font-semibold tracking-tight text-foreground"
+              title={title}
+            >
               {title}
             </h1>
             {titleAdornment}

@@ -992,7 +992,7 @@ export function IssuesListClient({
                     role="presentation"
                   >
                     <span>{groupTitle(header.key)}</span>
-                    <span className="rounded-full border border-separator bg-background px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-muted">
+                    <span className="rounded-full border border-separator bg-background px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
                       {header.count}
                     </span>
                   </div>
@@ -1096,11 +1096,12 @@ export function IssuesListClient({
                           settled ? "text-muted" : "text-foreground",
                         )}
                         href={href}
+                        title={issue.title}
                       >
                         {issue.title}
                       </NextLink>
                       {issue.syncStatus === "pending" ? (
-                        <span className="shrink-0 rounded-full border border-separator bg-surface px-1.5 py-px text-[10px] text-muted">
+                        <span className="shrink-0 rounded-full border border-separator bg-surface px-1.5 py-px text-[11px] text-muted">
                           syncing
                         </span>
                       ) : null}
@@ -1112,12 +1113,12 @@ export function IssuesListClient({
                     estimateLabel ? (
                       <div className="hidden shrink-0 items-center gap-1.5 lg:flex">
                         {labels.slice(0, 2).map((label) => {
-                          const color = label.color ?? "#94a3b8";
+                          const color = label.color ?? "var(--muted)";
 
                           return (
                             <span
                               key={label.id}
-                              className="inline-flex max-w-[7rem] items-center gap-1 rounded-full border px-1.5 py-px text-[10.5px] font-medium leading-4 text-foreground/85"
+                              className="inline-flex max-w-[7rem] items-center gap-1 rounded-full border px-1.5 py-px text-[11px] font-medium leading-4 text-foreground/85"
                               style={{
                                 backgroundColor: `color-mix(in oklch, ${color} 12%, transparent)`,
                                 borderColor: `color-mix(in oklch, ${color} 30%, var(--separator))`,
@@ -1133,26 +1134,29 @@ export function IssuesListClient({
                           );
                         })}
                         {labels.length > 2 ? (
-                          <span className="rounded-full bg-default px-1.5 py-px text-[10px] font-medium text-muted">
+                          <span className="rounded-full bg-default px-1.5 py-px text-[11px] font-medium text-muted">
                             +{labels.length - 2}
                           </span>
                         ) : null}
                         {issue.projectName && groupBy !== "project" ? (
-                          <span className="inline-flex max-w-[8.5rem] items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[10.5px] text-muted">
+                          <span className="inline-flex max-w-[8.5rem] items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[11px] text-muted">
                             <FolderIcon className="size-3 shrink-0" />
-                            <span className="truncate">
+                            <span
+                              className="truncate"
+                              title={issue.projectName}
+                            >
                               {issue.projectName}
                             </span>
                           </span>
                         ) : null}
                         {breached ? (
-                          <span className="shrink-0 rounded border border-danger/30 bg-danger/12 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-danger">
+                          <span className="shrink-0 rounded border border-danger/30 bg-danger-soft px-1.5 py-px text-[11px] font-semibold uppercase tracking-wide text-danger-soft-foreground">
                             SLA
                           </span>
                         ) : null}
                         {estimateLabel ? (
                           <span
-                            className="hidden shrink-0 rounded border border-separator bg-surface px-1.5 py-px font-mono text-[10px] font-medium text-muted xl:inline-flex"
+                            className="hidden shrink-0 rounded border border-separator bg-surface px-1.5 py-px font-mono text-[11px] font-medium text-muted xl:inline-flex"
                             title="Estimate"
                           >
                             {estimateLabel}
@@ -1169,9 +1173,9 @@ export function IssuesListClient({
                         className={clsx(
                           "inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-medium tabular-nums",
                           due.tone === "danger"
-                            ? "bg-danger/12 text-danger"
+                            ? "bg-danger-soft text-danger-soft-foreground"
                             : due.tone === "warning"
-                              ? "bg-warning/15 text-warning"
+                              ? "bg-warning-soft text-warning-soft-foreground"
                               : "text-muted",
                         )}
                       >
@@ -1179,7 +1183,7 @@ export function IssuesListClient({
                         {due.label}
                       </span>
                     ) : (
-                      <span className="text-[11px] text-muted/35">—</span>
+                      <span className="text-[11px] text-muted">—</span>
                     )}
                   </span>
 
@@ -1190,7 +1194,7 @@ export function IssuesListClient({
                         {issue.cycle.name}
                       </span>
                     ) : (
-                      <span className="text-[11px] text-muted/35">—</span>
+                      <span className="text-[11px] text-muted">—</span>
                     )}
                   </span>
 
@@ -1200,19 +1204,22 @@ export function IssuesListClient({
                       <>
                         <span
                           aria-hidden
-                          className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[9.5px] font-semibold text-accent ring-1 ring-accent/25"
+                          className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[9.5px] font-semibold text-accent-soft-foreground ring-1 ring-accent/25"
                         >
                           {initialsFor(
                             issue.assignee.name,
                             issue.assignee.email,
                           )}
                         </span>
-                        <span className="truncate text-[12px] text-foreground/85">
+                        <span
+                          className="truncate text-[12px] text-foreground/85"
+                          title={issue.assignee.name ?? issue.assignee.email}
+                        >
                           {issue.assignee.name ?? issue.assignee.email}
                         </span>
                       </>
                     ) : (
-                      <span className="text-[11px] text-muted/35">—</span>
+                      <span className="text-[11px] text-muted">—</span>
                     )}
                   </div>
                 </div>

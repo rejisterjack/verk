@@ -6,7 +6,7 @@ export function DemoBanner() {
   if (!isDemoMode()) return null;
 
   return (
-    <div className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-sm text-foreground">
+    <div className="shrink-0 border-b border-warning/30 bg-warning-soft px-4 py-2 text-center text-sm text-warning-soft-foreground">
       Public demo — shared playground with fake data. Don&apos;t put secrets
       here.{" "}
       <Link className="underline underline-offset-2" href="/login">

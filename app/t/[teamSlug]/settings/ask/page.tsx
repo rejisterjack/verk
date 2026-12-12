@@ -85,7 +85,7 @@ export default async function AskSettingsPage({
         className="mt-6 space-y-3 rounded-xl border border-separator bg-overlay p-5 text-sm shadow-sm"
       >
         <h2 className="font-semibold text-foreground">Additional ask forms</h2>
-        <TextField isRequired className="w-64" name="name">
+        <TextField isRequired className="w-full sm:w-64" name="name">
           <Label className="sr-only">Name</Label>
           <Input className={compactInput} placeholder="Name" />
         </TextField>
@@ -102,12 +102,12 @@ export default async function AskSettingsPage({
             ),
           )}
         </div>
-        <div className="flex gap-2">
-          <TextField className="w-48" name="showField">
+        <div className="flex flex-wrap gap-2">
+          <TextField className="w-full sm:w-48" name="showField">
             <Label className="sr-only">Show if field</Label>
             <Input className={compactInput} placeholder="Show if field" />
           </TextField>
-          <TextField className="w-48" name="showEquals">
+          <TextField className="w-full sm:w-48" name="showEquals">
             <Label className="sr-only">equals</Label>
             <Input className={compactInput} placeholder="equals" />
           </TextField>

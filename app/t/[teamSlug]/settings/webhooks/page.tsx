@@ -68,13 +68,13 @@ export default async function WebhooksPage({
         title="Webhooks"
       />
       {query.error ? (
-        <p className="mb-4 rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger">
+        <p className="mb-4 rounded-xl border border-danger/40 bg-danger-soft p-3 text-sm text-danger-soft-foreground">
           {query.error}
         </p>
       ) : null}
       {query.secret ? (
-        <div className="mb-4 rounded-xl border border-warning/40 bg-warning/10 p-3.5 text-sm">
-          <p className="font-medium text-warning">
+        <div className="mb-4 rounded-xl border border-warning/40 bg-warning-soft p-3.5 text-sm">
+          <p className="font-medium text-warning-soft-foreground">
             Copy your signing secret now
           </p>
           <p className="mt-1 break-all font-mono text-xs text-foreground">

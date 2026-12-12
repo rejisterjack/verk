@@ -66,7 +66,7 @@ export default async function AuthorizePage({
   }
 
   return (
-    <div className="mx-auto w-full max-w-md space-y-4 rounded-2xl border border-separator bg-surface/90 p-6 text-sm shadow-xl">
+    <div className="mx-auto w-full max-w-md space-y-4 rounded-xl border border-separator bg-surface/90 p-6 text-sm shadow-xl">
       <h1 className="text-xl font-semibold">Authorize {app.name}</h1>
       <p className="text-muted">
         <strong className="text-foreground">{app.name}</strong> wants to access

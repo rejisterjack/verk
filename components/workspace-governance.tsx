@@ -148,13 +148,13 @@ export function WorkspaceGovernance({
       </div>
 
       {message ? (
-        <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+        <p className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger-soft-foreground">
           {message}
         </p>
       ) : null}
       {issuedToken ? (
-        <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs">
-          <p className="font-semibold text-warning">
+        <div className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-xs">
+          <p className="font-semibold text-warning-soft-foreground">
             Copy this service-account token now. It will not be shown again.
           </p>
           <code className="mt-2 block break-all text-foreground">

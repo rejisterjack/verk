@@ -16,7 +16,7 @@ export function PrintControls({
   return (
     <div className="verk-print-bar sticky top-0 z-10 flex items-center justify-end gap-2 border-b border-separator bg-surface px-4 py-2">
       <button
-        className="rounded-md bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90"
+        className="rounded-md bg-accent px-3 py-1.5 text-[12px] font-medium text-accent-foreground hover:opacity-90"
         type="button"
         onClick={() => window.print()}
       >

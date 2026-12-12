@@ -147,7 +147,7 @@ export function IssueLinks({
           )}
         </QueryView>
       </div>
-      <div className="mt-2 grid grid-cols-[minmax(7rem,9rem)_minmax(0,1fr)_auto] items-end gap-2">
+      <div className="mt-2 grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(7rem,9rem)_minmax(0,1fr)_auto]">
         <SelectField
           fullWidth
           label="Kind"

@@ -56,7 +56,7 @@ export function KnowledgeConflictDialog({
     >
       <div className="w-full max-w-2xl space-y-4 rounded-xl border border-separator bg-background p-5 shadow-lg">
         <div>
-          <h2 className="text-[15px] font-semibold text-foreground">
+          <h2 className="text-[16px] font-semibold text-foreground">
             Someone else saved this page
           </h2>
           <p className="mt-0.5 text-[12px] text-muted">
@@ -128,7 +128,7 @@ export function KnowledgeConflictDialog({
             Keep mine
           </button>
           <button
-            className="rounded-md bg-accent px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-50"
+            className="rounded-md bg-accent px-3 py-1.5 text-[12px] font-medium text-accent-foreground disabled:opacity-50"
             disabled={busy}
             type="button"
             onClick={() => void resolve("merged", manualBody)}

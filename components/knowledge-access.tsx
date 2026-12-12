@@ -290,7 +290,10 @@ export function KnowledgeAccessPanel({
                       type="button"
                       onClick={() => setPicked(subject)}
                     >
-                      <span className="truncate font-medium text-foreground">
+                      <span
+                        className="truncate font-medium text-foreground"
+                        title={subject.label}
+                      >
                         {subject.label}
                       </span>
                       <span className="shrink-0 text-muted">
@@ -324,7 +327,7 @@ export function KnowledgeAccessPanel({
                 onChange={(event) => setExpiryDays(event.target.value)}
               />
               <button
-                className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50"
+                className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-accent-foreground disabled:opacity-50"
                 disabled={!picked || busy}
                 type="button"
                 onClick={() => void addGrant()}

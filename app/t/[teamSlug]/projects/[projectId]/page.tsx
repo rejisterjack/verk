@@ -295,7 +295,10 @@ export default async function ProjectDetailPage({
                       <span className="w-16 shrink-0 font-mono text-[11px] text-muted">
                         {issueKey(teamSlug, issue.number)}
                       </span>
-                      <span className="min-w-0 flex-1 truncate font-medium">
+                      <span
+                        className="min-w-0 flex-1 truncate font-medium"
+                        title={issue.title}
+                      >
                         {issue.title}
                       </span>
                       <StatusChip status={issue.status} />

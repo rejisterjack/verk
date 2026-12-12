@@ -438,7 +438,7 @@ export function IssueEditor({
     <div className="flex min-h-full flex-col">
       <ViewToolbar
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {readOnly ? (
               <span className="text-[12px] text-muted">View only</span>
             ) : (
@@ -458,6 +458,8 @@ export function IssueEditor({
             )}
             {issue.number != null ? (
               <FavoriteButton
+                // Matches the 32px desktop / 36px mobile buttons beside it.
+                className="size-9 min-w-0 rounded-md text-muted sm:size-8"
                 initial={favorite}
                 kind="issue"
                 targetId={issue.id}
@@ -541,7 +543,7 @@ export function IssueEditor({
           >
             <Label className="sr-only">Title</Label>
             <Input
-              className="border-0 bg-transparent px-0 text-[17px] font-semibold shadow-none"
+              className="border-0 bg-transparent px-0 text-[18px] font-semibold shadow-none"
               onKeyDown={(e) => {
                 // The title is a single line: Enter saves instead of doing nothing.
                 if (e.key === "Enter") {
@@ -601,7 +603,7 @@ export function IssueEditor({
         </div>
 
         <aside
-          className={`flex flex-col gap-3 bg-surface/40 px-3 py-4 text-[13px] ${
+          className={`flex flex-col gap-3 border-t border-separator bg-surface/40 px-4 py-4 text-[13px] lg:border-t-0 lg:px-3 ${
             readOnly ? "pointer-events-none opacity-80" : ""
           }`}
         >

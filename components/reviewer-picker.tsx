@@ -77,7 +77,10 @@ export function ReviewerPicker({ workspaceId }: { workspaceId: string }) {
                     setResults([]);
                   }}
                 >
-                  <span className="truncate font-medium text-foreground">
+                  <span
+                    className="truncate font-medium text-foreground"
+                    title={subject.label}
+                  >
                     {subject.label}
                   </span>
                   <span className="shrink-0 text-muted">{subject.detail}</span>

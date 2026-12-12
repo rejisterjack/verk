@@ -94,7 +94,7 @@ export default async function ContextSnapshotPage({
                   · {item.sourceType} {item.sourceId.slice(0, 10)}
                   {item.revisionId ? ` · pinned ${item.revisionId}` : ""}
                   {item.truncated ? (
-                    <span className="ml-1 rounded-full border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning">
+                    <span className="ml-1 rounded-full border border-warning/40 bg-warning-soft px-1.5 py-0.5 text-[11px] text-warning-soft-foreground">
                       truncated
                     </span>
                   ) : null}

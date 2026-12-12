@@ -76,10 +76,13 @@ export function ConfirmDelete({
   return (
     <div
       aria-label={prompt}
-      className="flex items-center gap-1.5 rounded-md border border-danger/40 bg-danger/10 px-2 py-1"
+      className="flex flex-wrap items-center gap-1.5 rounded-md border border-danger/40 bg-danger-soft px-2 py-1"
       role="group"
     >
-      <span aria-live="polite" className="text-[12px] font-medium text-danger">
+      <span
+        aria-live="polite"
+        className="text-[12px] font-medium text-danger-soft-foreground"
+      >
         {prompt}
       </span>
       <Button

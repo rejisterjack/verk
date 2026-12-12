@@ -162,7 +162,7 @@ export function PortfolioView({
               >
                 {team.team.name}
               </a>
-              <span className="shrink-0 text-[10.5px] tabular-nums text-muted">
+              <span className="shrink-0 text-[11px] tabular-nums text-muted">
                 {team.snapshotDay ? `as of ${team.snapshotDay}` : "no snapshot"}
               </span>
             </p>
@@ -215,7 +215,10 @@ export function PortfolioView({
                     key={initiative.id}
                     className="flex items-center justify-between text-[11px]"
                   >
-                    <span className="truncate text-foreground">
+                    <span
+                      className="truncate text-foreground"
+                      title={initiative.name}
+                    >
                       {initiative.name}
                     </span>
                     <span

@@ -10,7 +10,8 @@ function path(series: Series) {
 
 const W = 320;
 const H = 120;
-const PAD = { l: 28, r: 8, t: 8, b: 18 };
+// 32px on the left gives the 11px axis labels (text-anchor: end) room to breathe.
+const PAD = { l: 32, r: 8, t: 8, b: 18 };
 
 /**
  * Burndown: remaining work per day against the ideal straight line. Future days are not drawn
@@ -63,8 +64,8 @@ export function BurndownChart({
             />
             <text
               fill="currentColor"
-              fillOpacity={0.55}
-              fontSize={8}
+              fillOpacity={0.65}
+              fontSize={11}
               textAnchor="end"
               x={PAD.l - 4}
               y={y(max * t) + 3}
@@ -90,13 +91,13 @@ export function BurndownChart({
         <path
           d={path(remaining)}
           fill="none"
-          stroke="var(--color-accent, #6366f1)"
+          stroke="var(--color-accent)"
           strokeWidth={2}
         />
         <text
           fill="currentColor"
-          fillOpacity={0.55}
-          fontSize={8}
+          fillOpacity={0.65}
+          fontSize={11}
           x={PAD.l}
           y={H - 4}
         >
@@ -104,8 +105,8 @@ export function BurndownChart({
         </text>
         <text
           fill="currentColor"
-          fillOpacity={0.55}
-          fontSize={8}
+          fillOpacity={0.65}
+          fontSize={11}
           textAnchor="end"
           x={W - PAD.r}
           y={H - 4}
@@ -174,7 +175,7 @@ export function VelocityChart({
                 y={y(p.planned)}
               />
               <rect
-                fill="var(--color-accent, #6366f1)"
+                fill="var(--color-accent)"
                 height={H - PAD.b - y(p.completed)}
                 width={bar}
                 x={cx + 1}
@@ -182,8 +183,8 @@ export function VelocityChart({
               />
               <text
                 fill="currentColor"
-                fillOpacity={0.55}
-                fontSize={7}
+                fillOpacity={0.65}
+                fontSize={11}
                 textAnchor="middle"
                 x={cx}
                 y={H - 6}
@@ -227,16 +228,16 @@ export function ScopeSummary({ scope }: { scope: ScopeChange }) {
     <dl className="grid grid-cols-3 gap-2 text-[12px]">
       <div>
         <dt className="text-muted">Added after start</dt>
-        <dd className="text-[15px] font-semibold">{scope.added}</dd>
+        <dd className="text-[16px] font-semibold">{scope.added}</dd>
       </div>
       <div>
         <dt className="text-muted">Cancelled</dt>
-        <dd className="text-[15px] font-semibold">{scope.removed}</dd>
+        <dd className="text-[16px] font-semibold">{scope.removed}</dd>
       </div>
       <div>
         <dt className="text-muted">Scope creep</dt>
         <dd
-          className={`text-[15px] font-semibold ${scope.creepPercent > 25 ? "text-danger" : ""}`}
+          className={`text-[16px] font-semibold ${scope.creepPercent > 25 ? "text-danger" : ""}`}
         >
           {scope.creepPercent}%
         </dd>

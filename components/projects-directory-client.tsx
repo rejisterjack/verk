@@ -42,12 +42,12 @@ const STATUS_META: Record<
   IN_PROGRESS: {
     label: "In progress",
     dot: "bg-accent",
-    badge: "border-accent/30 bg-accent/12 text-accent",
+    badge: "border-accent/30 bg-accent-soft text-accent-soft-foreground",
   },
   PLANNED: {
     label: "Planned",
     dot: "bg-warning",
-    badge: "border-warning/30 bg-warning/12 text-warning",
+    badge: "border-warning/30 bg-warning-soft text-warning-soft-foreground",
   },
   BACKLOG: {
     label: "Backlog",
@@ -57,12 +57,12 @@ const STATUS_META: Record<
   COMPLETED: {
     label: "Completed",
     dot: "bg-success",
-    badge: "border-success/30 bg-success/12 text-success",
+    badge: "border-success/30 bg-success-soft text-success-soft-foreground",
   },
   CANCELLED: {
     label: "Cancelled",
     dot: "bg-danger/70",
-    badge: "border-danger/25 bg-danger/10 text-danger",
+    badge: "border-danger/25 bg-danger-soft text-danger-soft-foreground",
   },
 };
 
@@ -252,7 +252,7 @@ export function ProjectsDirectoryClient({
                 className={clsx(
                   "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
                   active
-                    ? "bg-accent/15 text-accent"
+                    ? "bg-accent-soft text-accent-soft-foreground"
                     : "text-muted hover:bg-default hover:text-foreground",
                 )}
                 type="button"
@@ -261,9 +261,9 @@ export function ProjectsDirectoryClient({
                 <span>{tab.label}</span>
                 <span
                   className={clsx(
-                    "rounded-full px-1.5 py-px text-[10.5px] tabular-nums",
+                    "rounded-full px-1.5 py-px text-[11px] tabular-nums",
                     active
-                      ? "bg-accent/20 text-accent"
+                      ? "bg-accent-soft text-accent-soft-foreground"
                       : "bg-surface text-muted",
                   )}
                 >
@@ -470,11 +470,14 @@ export function ProjectsDirectoryClient({
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="truncate font-medium text-foreground transition-colors group-hover:text-accent">
+                              <span
+                                className="truncate font-medium text-foreground transition-colors group-hover:text-accent"
+                                title={project.name}
+                              >
                                 {project.name}
                               </span>
                               {project.milestoneCount > 0 ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-separator bg-surface px-1.5 py-px text-[10.5px] font-medium text-muted">
+                                <span className="inline-flex items-center gap-1 rounded-full border border-separator bg-surface px-1.5 py-px text-[11px] font-medium text-muted">
                                   <FlagIcon className="size-2.5" />
                                   <span>{project.milestoneCount}</span>
                                 </span>
@@ -519,7 +522,7 @@ export function ProjectsDirectoryClient({
                               style={{ width: `${pct}%` }}
                             />
                           </div>
-                          <span className="text-[11.5px] tabular-nums text-muted">
+                          <span className="text-[12px] tabular-nums text-muted">
                             {project.issueCount > 0
                               ? `${project.doneCount}/${project.issueCount}`
                               : "0 issues"}
@@ -548,18 +551,21 @@ export function ProjectsDirectoryClient({
                               </span>
                             </span>
                           ) : (
-                            <span className="text-[11px] text-muted/40">—</span>
+                            <span className="text-[11px] text-muted">—</span>
                           )}
                         </div>
 
                         {/* Initiative */}
                         <div className="hidden w-36 shrink-0 xl:block">
                           {project.initiative ? (
-                            <span className="inline-flex max-w-full items-center truncate rounded-md border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground/85">
+                            <span
+                              className="inline-flex max-w-full items-center truncate rounded-md border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground/85"
+                              title={project.initiative.name}
+                            >
                               {project.initiative.name}
                             </span>
                           ) : (
-                            <span className="text-[11px] text-muted/40">—</span>
+                            <span className="text-[11px] text-muted">—</span>
                           )}
                         </div>
 
@@ -569,19 +575,22 @@ export function ProjectsDirectoryClient({
                             <>
                               <span
                                 aria-hidden
-                                className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[9.5px] font-semibold text-accent ring-1 ring-accent/25"
+                                className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[11px] font-semibold text-accent-soft-foreground ring-1 ring-accent/25"
                               >
                                 {initialsFor(
                                   project.lead.name,
                                   project.lead.email,
                                 )}
                               </span>
-                              <span className="truncate text-[12px] text-foreground/85">
+                              <span
+                                className="truncate text-[12px] text-foreground/85"
+                                title={project.lead.name ?? project.lead.email}
+                              >
                                 {project.lead.name ?? project.lead.email}
                               </span>
                             </>
                           ) : (
-                            <span className="text-[11px] text-muted/40">—</span>
+                            <span className="text-[11px] text-muted">—</span>
                           )}
                         </div>
                       </NextLink>

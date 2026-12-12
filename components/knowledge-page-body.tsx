@@ -98,7 +98,7 @@ export function KnowledgePageBody({
         attributes: {
           "aria-label": label,
           class:
-            "tiptap-content tiptap-readonly min-h-[1px] p-0 text-[13.5px] leading-6 text-foreground outline-none",
+            "tiptap-content tiptap-readonly min-h-[1px] p-0 text-[14px] leading-6 text-foreground outline-none",
           role: "document",
         },
       },

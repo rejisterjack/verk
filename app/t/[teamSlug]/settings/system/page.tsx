@@ -29,9 +29,11 @@ function Stat({
   tone?: string;
 }) {
   return (
-    <div className="rounded-lg border border-separator bg-surface px-3 py-2.5">
+    <div className="min-w-0 rounded-lg border border-separator bg-surface px-3 py-2.5">
       <dt className="text-xs text-muted">{label}</dt>
-      <dd className={`mt-0.5 text-xl font-semibold ${tone}`}>{value}</dd>
+      <dd className={`mt-0.5 break-all text-xl font-semibold ${tone}`}>
+        {value}
+      </dd>
     </div>
   );
 }
@@ -155,7 +157,7 @@ export default async function SystemHealthPage({
             </ul>
           </div>
         ) : (
-          <p className="mt-3 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+          <p className="mt-3 rounded-lg border border-success/30 bg-success-soft px-3 py-2 text-xs text-success-soft-foreground">
             No failed jobs.
           </p>
         )}
@@ -261,7 +263,7 @@ export default async function SystemHealthPage({
         ) : webhooks.configured === 0 ? (
           <p className="mt-3 text-sm text-muted">No webhooks configured.</p>
         ) : (
-          <p className="mt-4 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+          <p className="mt-4 rounded-lg border border-success/30 bg-success-soft px-3 py-2 text-xs text-success-soft-foreground">
             Nothing waiting and nothing failed.
           </p>
         )}
@@ -359,18 +361,18 @@ export default async function SystemHealthPage({
         </SectionTitle>
 
         {config.missingRequired.length > 0 ? (
-          <p className="mt-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+          <p className="mt-3 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger-soft-foreground">
             Missing required environment: {config.missingRequired.join(", ")}
           </p>
         ) : (
-          <p className="mt-3 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+          <p className="mt-3 rounded-lg border border-success/30 bg-success-soft px-3 py-2 text-xs text-success-soft-foreground">
             All required environment variables are set.
           </p>
         )}
 
         <ul className="mt-3 flex flex-wrap gap-1.5">
           {config.demoMode ? (
-            <li className="rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-xs text-warning">
+            <li className="rounded-full border border-warning/40 bg-warning-soft px-2.5 py-0.5 text-xs text-warning-soft-foreground">
               Demo mode
             </li>
           ) : null}
@@ -379,7 +381,7 @@ export default async function SystemHealthPage({
               key={integration.key}
               className={
                 integration.configured
-                  ? "rounded-full border border-success/30 bg-success/10 px-2.5 py-0.5 text-xs text-success"
+                  ? "rounded-full border border-success/30 bg-success-soft px-2.5 py-0.5 text-xs text-success-soft-foreground"
                   : "rounded-full border border-separator bg-surface px-2.5 py-0.5 text-xs text-muted"
               }
             >

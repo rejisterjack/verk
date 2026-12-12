@@ -68,7 +68,7 @@ export function PasskeySettings({ passkeys }: { passkeys: Passkey[] }) {
           {passkeys.map((passkey) => (
             <li
               key={passkey.id}
-              className="flex items-center justify-between gap-3 rounded-lg border border-separator px-3 py-2"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-separator px-3 py-2"
             >
               <span>
                 {passkey.name}
@@ -101,7 +101,7 @@ export function PasskeySettings({ passkeys }: { passkeys: Passkey[] }) {
       ) : null}
       {supported ? (
         <div className="flex flex-wrap gap-2">
-          <TextField className="w-64" value={name} onChange={setName}>
+          <TextField className="w-full sm:w-64" value={name} onChange={setName}>
             <Label className="sr-only">Passkey name</Label>
             <Input
               className={compactInput}

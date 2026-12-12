@@ -110,7 +110,7 @@ export function LinkCustomerRequestForm({
       <SelectField
         clearable
         hideLabel
-        className="w-52"
+        className="w-full sm:w-52"
         fullWidth={false}
         label="Issue"
         name="issueNumber"

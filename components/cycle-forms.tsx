@@ -52,7 +52,7 @@ function CycleDatePicker({
           {(segment) => <DateField.Segment segment={segment} />}
         </DateField.Input>
         <DateField.Suffix>
-          <DatePicker.Trigger className="!size-5 shrink-0">
+          <DatePicker.Trigger className="!size-6 shrink-0">
             <DatePicker.TriggerIndicator />
           </DatePicker.Trigger>
         </DateField.Suffix>

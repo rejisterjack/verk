@@ -248,7 +248,10 @@ export default async function AccountPage({
                   className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-[13px]"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="truncate font-medium text-foreground">
+                    <span
+                      className="truncate font-medium text-foreground"
+                      title={m.team.name}
+                    >
                       {m.team.name}
                     </span>
                     <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium text-muted">

@@ -352,7 +352,7 @@ export function KnowledgeEditor({
             {labels.preview}
           </button>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             ref={docxInput}
             hidden
@@ -410,7 +410,7 @@ export function KnowledgeEditor({
 
       {status === "conflict" && !conflict ? (
         <div
-          className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-foreground"
+          className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-[12px] text-warning-soft-foreground"
           role="alert"
         >
           {message}{" "}
@@ -424,7 +424,7 @@ export function KnowledgeEditor({
         </div>
       ) : status === "conflict" ? (
         <div
-          className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-foreground"
+          className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-[12px] text-warning-soft-foreground"
           role="alert"
         >
           {message}
@@ -448,7 +448,7 @@ export function KnowledgeEditor({
       ) : mode === "source" ? (
         <textarea
           aria-label={labels.contentSource}
-          className="min-h-[420px] w-full resize-y rounded-lg border border-separator bg-background p-4 font-mono text-[12.5px] leading-6 text-foreground outline-none focus:border-accent"
+          className="min-h-[420px] w-full resize-y rounded-lg border border-separator bg-background p-4 font-mono text-[13px] leading-6 text-foreground outline-none focus:border-accent"
           spellCheck={false}
           value={body}
           onChange={(event) => setBody(event.target.value)}

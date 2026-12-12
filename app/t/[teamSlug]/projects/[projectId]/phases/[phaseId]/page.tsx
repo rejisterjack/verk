@@ -246,9 +246,9 @@ export default async function PhaseDetailPage({
 
   const statusPill: Record<string, string> = {
     PLANNED: "border-separator bg-surface text-muted",
-    ACTIVE: "border-accent/40 bg-accent/10 text-accent",
-    COMPLETED: "border-success/40 bg-success/10 text-success",
-    CANCELLED: "border-danger/40 bg-danger/10 text-danger",
+    ACTIVE: "border-accent/40 bg-accent-soft text-accent-soft-foreground",
+    COMPLETED: "border-success/40 bg-success-soft text-success-soft-foreground",
+    CANCELLED: "border-danger/40 bg-danger-soft text-danger-soft-foreground",
   };
   const input =
     "h-8 min-w-0 rounded-md border border-separator bg-background px-2.5 text-[13px] text-foreground";
@@ -357,7 +357,10 @@ export default async function PhaseDetailPage({
               type="date"
             />
           </label>
-          <button className={`${button} bg-accent text-white`} type="submit">
+          <button
+            className={`${button} bg-accent text-accent-foreground`}
+            type="submit"
+          >
             Save
           </button>
         </form>
@@ -372,7 +375,7 @@ export default async function PhaseDetailPage({
             <form action={transitionAction} className="mt-2">
               <input name="to" type="hidden" value="ACTIVE" />
               <button
-                className="h-8 rounded-md bg-accent px-2.5 text-[12px] font-medium text-white"
+                className="h-8 rounded-md bg-accent px-2.5 text-[12px] font-medium text-accent-foreground"
                 type="submit"
               >
                 Activate (captures baseline)
@@ -723,7 +726,7 @@ export default async function PhaseDetailPage({
           </p>
           <form action={deletePhaseAction} className="mt-2">
             <button
-              className="h-8 rounded-md border border-danger/40 bg-danger/10 px-3 text-[12px] font-medium text-danger"
+              className="h-8 rounded-md border border-danger/40 bg-danger-soft px-3 text-[12px] font-medium text-danger-soft-foreground"
               type="submit"
             >
               Delete phase

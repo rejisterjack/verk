@@ -160,7 +160,7 @@ export default async function TriagePage({
                 <h2 className="text-[13px] font-semibold text-foreground">
                   Incoming queue
                 </h2>
-                <p className="text-[11.5px] text-muted">
+                <p className="text-[12px] text-muted">
                   Unassigned backlog items and intake requests awaiting a
                   decision.
                 </p>
@@ -205,7 +205,7 @@ export default async function TriagePage({
                             {issueKey(teamSlug, issue.number)}
                           </NextLink>
                           <NextLink
-                            className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-foreground transition-colors hover:text-accent"
+                            className="min-w-0 flex-1 truncate text-[14px] font-medium text-foreground transition-colors hover:text-accent"
                             href={`/t/${teamSlug}/issues/${issue.number}`}
                           >
                             {issue.title}
@@ -229,7 +229,7 @@ export default async function TriagePage({
                           ) : null}
                           <span>· {SHORT_DATE.format(issue.createdAt)}</span>
                           {issue.project ? (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[10.5px] text-muted">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[11px] text-muted">
                               <FolderIcon className="size-3 shrink-0" />
                               {issue.project.name}
                             </span>
@@ -240,7 +240,7 @@ export default async function TriagePage({
                             return (
                               <span
                                 key={label.id}
-                                className="inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[10.5px] font-medium leading-4 text-foreground/85"
+                                className="inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[11px] font-medium leading-4 text-foreground/85"
                                 style={{
                                   backgroundColor: `color-mix(in oklch, ${color} 12%, transparent)`,
                                   borderColor: `color-mix(in oklch, ${color} 30%, var(--separator))`,
@@ -351,7 +351,7 @@ export default async function TriagePage({
                           )}
                         >
                           <Button
-                            className="text-danger hover:bg-danger/10 hover:text-danger"
+                            className="text-danger-soft-foreground hover:bg-danger-soft hover:text-danger-soft-foreground"
                             size="sm"
                             type="submit"
                             variant="ghost"
@@ -378,12 +378,12 @@ export default async function TriagePage({
                     <h2 className="text-[13px] font-semibold text-foreground">
                       Auto-triage rules
                     </h2>
-                    <p className="text-[11.5px] text-muted">
+                    <p className="text-[12px] text-muted">
                       First matching rule sets assignee, status, and label on
                       intake.
                     </p>
                   </div>
-                  <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-muted">
+                  <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
                     {rules.length}
                   </span>
                 </div>
@@ -424,7 +424,10 @@ export default async function TriagePage({
                           className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]"
                         >
                           <div className="min-w-0 flex-1 space-y-0.5">
-                            <p className="truncate font-medium text-foreground">
+                            <p
+                              className="truncate font-medium text-foreground"
+                              title={matchText}
+                            >
                               {matchText}
                             </p>
                             <p className="truncate text-[11px] text-muted">
@@ -468,11 +471,11 @@ export default async function TriagePage({
                     <h2 className="text-[13px] font-semibold text-foreground">
                       When status changes
                     </h2>
-                    <p className="text-[11.5px] text-muted">
+                    <p className="text-[12px] text-muted">
                       Auto-assign or label an issue when it moves to a status.
                     </p>
                   </div>
-                  <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-muted">
+                  <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
                     {statusRuleList.length}
                   </span>
                 </div>

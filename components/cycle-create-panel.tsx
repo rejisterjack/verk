@@ -70,7 +70,7 @@ export function CycleScopeHeader({
                 className={clsx(
                   "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
                   active
-                    ? "bg-accent/15 text-accent"
+                    ? "bg-accent-soft text-accent-soft-foreground"
                     : "text-muted hover:bg-default hover:text-foreground",
                 )}
                 href={tab.href}
@@ -78,9 +78,9 @@ export function CycleScopeHeader({
                 <span>{tab.label}</span>
                 <span
                   className={clsx(
-                    "rounded-full px-1.5 py-px text-[10.5px] tabular-nums",
+                    "rounded-full px-1.5 py-px text-[11px] tabular-nums",
                     active
-                      ? "bg-accent/20 text-accent"
+                      ? "bg-accent-soft text-accent-soft-foreground"
                       : "bg-surface text-muted",
                   )}
                 >

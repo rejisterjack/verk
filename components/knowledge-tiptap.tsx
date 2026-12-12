@@ -353,7 +353,7 @@ export function TiptapMarkdownEditor({
       editorProps: {
         attributes: {
           class:
-            "tiptap-content min-h-[380px] px-4 py-3 text-[13.5px] leading-6 text-foreground outline-none",
+            "tiptap-content min-h-[380px] px-4 py-3 text-[14px] leading-6 text-foreground outline-none",
           "aria-label": labels.contentRich,
           role: "textbox",
         },
@@ -671,9 +671,12 @@ export function TiptapMarkdownEditor({
       />
       {slash ? (
         <div
-          className="fixed z-40 max-h-64 w-64 overflow-y-auto rounded-lg border border-separator bg-overlay p-1 shadow-lg"
+          className="fixed z-40 max-h-64 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-separator bg-overlay p-1 shadow-lg"
           role="menu"
-          style={{ top: slash.top, left: slash.left }}
+          style={{
+            top: slash.top,
+            left: `min(${slash.left}px, calc(100vw - 17rem))`,
+          }}
         >
           {slash.mode === "items" ? (
             slashItems(labels.slash)

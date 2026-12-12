@@ -48,7 +48,10 @@ function PageList({
             href={`/w/${workspaceSlug}/knowledge/pages/${page.id}`}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-medium text-foreground">
+              <span
+                className="truncate font-medium text-foreground"
+                title={page.title}
+              >
                 {page.title}
               </span>
               <span className="shrink-0 rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] text-muted">
@@ -179,7 +182,7 @@ export default async function KnowledgeHomePage({
                 ))}
               </select>
               <button
-                className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-white transition-colors hover:bg-accent/90"
+                className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-accent-foreground transition-colors hover:bg-accent/90"
                 type="submit"
               >
                 Create space
@@ -201,7 +204,10 @@ export default async function KnowledgeHomePage({
                     href={`/w/${workspaceSlug}/knowledge/spaces/${space.id}`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="truncate font-medium text-foreground">
+                      <span
+                        className="truncate font-medium text-foreground"
+                        title={space.name}
+                      >
                         {space.name}
                       </span>
                       {space.visibility === "RESTRICTED" ? (
@@ -242,14 +248,17 @@ export default async function KnowledgeHomePage({
                     href={`/w/${workspaceSlug}/knowledge/pages/${page.id}`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="truncate font-medium text-foreground">
+                      <span
+                        className="truncate font-medium text-foreground"
+                        title={page.title}
+                      >
                         {page.title}
                       </span>
                       <span className="shrink-0 rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] text-muted">
                         {page.space?.name ?? "Space"}
                       </span>
                       {page.lifecycle === "DEPRECATED" ? (
-                        <span className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-warning">
+                        <span className="shrink-0 rounded-full border border-warning/40 bg-warning-soft px-2 py-0.5 text-[11px] text-warning-soft-foreground">
                           Deprecated
                         </span>
                       ) : null}
@@ -282,11 +291,14 @@ export default async function KnowledgeHomePage({
                       href={`/w/${workspaceSlug}/knowledge/pages/${item.page.id}`}
                     >
                       <span className="flex min-w-0 items-center gap-2">
-                        <span className="truncate font-medium text-foreground">
+                        <span
+                          className="truncate font-medium text-foreground"
+                          title={item.page.title}
+                        >
                           {item.page.title}
                         </span>
                         {item.superseded ? (
-                          <span className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-warning">
+                          <span className="shrink-0 rounded-full border border-warning/40 bg-warning-soft px-2 py-0.5 text-[11px] text-warning-soft-foreground">
                             Superseded
                           </span>
                         ) : null}

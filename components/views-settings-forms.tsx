@@ -190,8 +190,8 @@ function ViewFormPanel({
         <div className="flex flex-wrap items-center gap-2">
           {mode === "edit" && onDelete ? (
             confirmDelete ? (
-              <div className="flex items-center gap-1.5 rounded-md border border-danger/40 bg-danger/10 px-2 py-1">
-                <span className="text-[12px] font-medium text-danger">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-danger/40 bg-danger-soft px-2 py-1">
+                <span className="text-[12px] font-medium text-danger-soft-foreground">
                   Delete view?
                 </span>
                 <Button
@@ -217,7 +217,7 @@ function ViewFormPanel({
               </div>
             ) : (
               <Button
-                className="text-danger hover:bg-danger/10"
+                className="text-danger-soft-foreground hover:bg-danger-soft"
                 size="sm"
                 variant="ghost"
                 onPress={() => setConfirmDelete(true)}
@@ -450,14 +450,17 @@ export function ViewsManager({
 
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate text-[14px] font-medium text-foreground">
+                        <span
+                          className="truncate text-[14px] font-medium text-foreground"
+                          title={view.name}
+                        >
                           {view.name}
                         </span>
                         <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium text-muted">
                           {isBoard ? "Board" : "List"}
                         </span>
                         {view.pinned ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-foreground">
                             <BookmarkSolidIcon className="size-3" />
                             Pinned
                           </span>
@@ -471,7 +474,7 @@ export function ViewsManager({
 
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                         {advanced ? (
-                          <span className="rounded-md border border-accent/25 bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
+                          <span className="rounded-md border border-accent/25 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-foreground">
                             Advanced filter
                           </span>
                         ) : chips.length > 0 ? (

@@ -66,7 +66,7 @@ export function LoginForm({
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
-      <div className="rounded-xl border border-separator/80 bg-surface/90 p-8 shadow-xl backdrop-blur-md">
+      <div className="rounded-xl border border-separator/80 bg-surface/90 p-6 shadow-xl backdrop-blur-md sm:p-8">
         <VerkIcon glow={false} size={44} />
         <div className="mt-5">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
@@ -94,12 +94,12 @@ export function LoginForm({
         </div>
 
         {accessDenied ? (
-          <p className="mt-4 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
+          <p className="mt-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-foreground">
             That GitHub account cannot use this host.
           </p>
         ) : null}
         {samlError ? (
-          <p className="mt-4 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
+          <p className="mt-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-foreground">
             {SAML_ERROR_TEXT[samlError] ?? SAML_ERROR_TEXT.SamlInvalid}
           </p>
         ) : null}
@@ -285,7 +285,7 @@ export function RegisterForm({ githubEnabled }: { githubEnabled: boolean }) {
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
-      <div className="rounded-xl border border-separator/80 bg-surface/90 p-8 shadow-xl backdrop-blur-md">
+      <div className="rounded-xl border border-separator/80 bg-surface/90 p-6 shadow-xl backdrop-blur-md sm:p-8">
         <VerkIcon glow={false} size={44} />
         <div className="mt-5">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">

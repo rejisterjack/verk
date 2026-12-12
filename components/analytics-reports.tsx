@@ -84,7 +84,7 @@ export function AnalyticsReports({ payload }: { payload: Payload }) {
               <p className="border-b border-separator px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
                 Aging (open issues)
               </p>
-              <dl className="grid grid-cols-4 divide-x divide-separator text-center">
+              <dl className="grid grid-cols-2 divide-x divide-y divide-separator text-center sm:grid-cols-4 sm:divide-y-0">
                 {(
                   [
                     ["0–7d", latest.wip.aging.d0_7],
@@ -94,8 +94,8 @@ export function AnalyticsReports({ payload }: { payload: Payload }) {
                   ] as const
                 ).map(([label, value]) => (
                   <div key={label} className="px-2 py-2">
-                    <dt className="text-[10.5px] text-muted">{label}</dt>
-                    <dd className="text-[15px] font-semibold tabular-nums text-foreground">
+                    <dt className="text-[11px] text-muted">{label}</dt>
+                    <dd className="text-[16px] font-semibold tabular-nums text-foreground">
                       {value}
                     </dd>
                   </div>
@@ -130,8 +130,8 @@ export function AnalyticsReports({ payload }: { payload: Payload }) {
           </div>
 
           {projects.blockedProjects.length ? (
-            <div className="rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-[12px]">
-              <p className="font-medium text-warning">
+            <div className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-[12px]">
+              <p className="font-medium text-warning-soft-foreground">
                 {projects.dependencyConflicts} blocked by overdue dependencies
               </p>
               <ul className="mt-1 space-y-0.5 text-muted">

@@ -290,7 +290,7 @@ export function AutomationsSettings({
           <SelectField
             hideLabel
             aria-label="Trigger"
-            className="w-56"
+            className="w-full sm:w-56"
             fullWidth={false}
             label="Trigger"
             options={TRIGGERS.map((t) => ({ id: t.id, label: t.label }))}
@@ -328,7 +328,7 @@ export function AutomationsSettings({
               {cond.field === "title" ? (
                 <TextField
                   aria-label="Title text"
-                  className="w-56"
+                  className="w-full sm:w-56"
                   value={cond.value}
                   onChange={(value) =>
                     setConds((list) =>
@@ -343,7 +343,7 @@ export function AutomationsSettings({
                 <SelectField
                   hideLabel
                   aria-label="Condition value"
-                  className="w-48"
+                  className="w-full sm:w-48"
                   fullWidth={false}
                   label="Condition value"
                   options={[
@@ -431,7 +431,7 @@ export function AutomationsSettings({
                 <SelectField
                   hideLabel
                   aria-label="Action value"
-                  className="w-48"
+                  className="w-full sm:w-48"
                   fullWidth={false}
                   label="Action value"
                   options={[

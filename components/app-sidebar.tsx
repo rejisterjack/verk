@@ -128,7 +128,7 @@ function TeamSwitcher({
                   className={clsx(
                     "h-auto w-full min-w-0 justify-start gap-2 rounded-none px-2.5 py-1.5 text-left text-[13px] font-normal",
                     selected
-                      ? "bg-accent/10 text-accent"
+                      ? "bg-accent-soft text-accent-soft-foreground"
                       : "text-foreground hover:bg-default",
                   )}
                   variant="ghost"
@@ -145,7 +145,10 @@ function TeamSwitcher({
                   >
                     {letter}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-left font-medium">
+                  <span
+                    className="min-w-0 flex-1 truncate text-left font-medium"
+                    title={team.name}
+                  >
                     {team.name}
                   </span>
                   {selected ? (
@@ -234,7 +237,7 @@ function NavLink({
             ? "px-2 pl-4 text-[13px]"
             : "px-2 text-[13px]",
         active
-          ? "bg-accent/15 font-medium text-accent"
+          ? "bg-accent-soft font-medium text-accent-soft-foreground"
           : "text-muted hover:bg-default hover:text-foreground",
       )}
       href={item.href}
@@ -242,7 +245,7 @@ function NavLink({
       {!nested ? <Icon className="size-3.5 shrink-0" /> : null}
       <span className="flex-1 truncate">{label}</span>
       {item.badge ? (
-        <span className="rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums text-accent">
+        <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-accent-soft-foreground">
           {item.badge}
         </span>
       ) : null}
@@ -472,7 +475,7 @@ function FavoritesSection({
                 className={clsx("size-3 shrink-0", isClosed && "-rotate-90")}
               />
               <span className="truncate">{folder}</span>
-              <span className="ml-auto text-[10px] tabular-nums">
+              <span className="ml-auto text-[11px] tabular-nums">
                 {items.length}
               </span>
             </Button>
@@ -523,23 +526,15 @@ export function AppSidebar({
   const isGuest = role === "GUEST";
 
   // Move focus into the drawer when it opens. Desktop never opens it — the
-  // sidebar is a static column there and the toggle button is hidden. The
-  // double rAF waits for the visibility transition's first frame: focusing a
-  // visibility:hidden element is silently rejected by the browser.
+  // sidebar is a static column there and the toggle button is hidden.
   useEffect(() => {
     if (!drawer.open) return;
 
-    let second = 0;
-    const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => {
-        document.getElementById("verk-sidebar-close")?.focus();
-      });
+    const frame = requestAnimationFrame(() => {
+      document.getElementById("verk-sidebar-close")?.focus();
     });
 
-    return () => {
-      cancelAnimationFrame(first);
-      cancelAnimationFrame(second);
-    };
+    return () => cancelAnimationFrame(frame);
   }, [drawer.open]);
 
   const planningActive =
@@ -710,8 +705,10 @@ export function AppSidebar({
     <aside
       aria-label="Sidebar"
       className={clsx(
-        "fixed inset-y-0 left-0 z-50 flex h-full min-h-0 w-[17.5rem] max-w-[85vw] flex-col gap-2 overflow-hidden border-r border-separator bg-surface px-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pt-2.5 transition-[transform,visibility] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-        drawer.open ? "visible translate-x-0" : "invisible -translate-x-full",
+        "fixed inset-y-0 left-0 z-50 flex h-full min-h-0 w-[17.5rem] max-w-[85vw] flex-col gap-2 overflow-hidden border-r border-separator bg-surface px-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pt-2.5 duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+        drawer.open
+          ? "visible translate-x-0 transition-transform"
+          : "invisible -translate-x-full transition-[transform,visibility] [transition-delay:0ms,200ms]",
         "lg:visible lg:static lg:z-auto lg:w-[var(--sidebar-w)] lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:pb-2.5 lg:transition-none",
       )}
       id="verk-sidebar"
@@ -744,7 +741,7 @@ export function AppSidebar({
         >
           <MagnifyingGlassIcon className="mr-1.5 size-3.5 shrink-0" />
           <span className="truncate">Search</span>
-          <kbd className="ml-auto hidden rounded border border-separator bg-surface px-1 font-sans text-[10px] text-muted sm:inline">
+          <kbd className="ml-auto hidden rounded border border-separator bg-surface px-1 font-sans text-[11px] text-muted sm:inline">
             ⌘K
           </kbd>
         </Button>
@@ -841,7 +838,7 @@ export function AppSidebar({
               className={clsx(
                 "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] transition-colors",
                 pathname.startsWith(`/w/${workspaceSlug}`)
-                  ? "bg-accent/15 font-medium text-accent"
+                  ? "bg-accent-soft font-medium text-accent-soft-foreground"
                   : "text-muted hover:bg-default hover:text-foreground",
               )}
               href={`/w/${workspaceSlug}?team=${teamSlug}`}

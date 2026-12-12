@@ -111,7 +111,7 @@ export function IssueFiltersForm({
         <input name="boardSort" type="hidden" value={hidden.boardSort} />
       ) : null}
       <div className="relative w-44">
-        <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-muted/70" />
+        <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-muted" />
         <TextField
           id="issue-filter-search"
           name="search"
@@ -196,7 +196,7 @@ export function IssueFiltersForm({
       ) : null}
       {hasActiveFilters && clearHref ? (
         <NextLink
-          className="inline-flex h-7 items-center gap-1 rounded-md border border-separator/80 bg-surface/80 px-2 text-[11.5px] font-medium text-muted transition-colors hover:border-separator hover:bg-default hover:text-foreground"
+          className="inline-flex h-7 items-center gap-1 rounded-md border border-separator/80 bg-surface/80 px-2 text-[12px] font-medium text-muted transition-colors hover:border-separator hover:bg-default hover:text-foreground"
           href={clearHref}
         >
           <XMarkIcon className="size-3" />
@@ -225,7 +225,10 @@ export function SaveViewForm({
         <BookmarkIcon className="size-3.5" />
         Save view
       </Button>
-      <PopoverContent className="w-64" placement="bottom end">
+      <PopoverContent
+        className="w-64 max-w-[calc(100vw-2rem)]"
+        placement="bottom end"
+      >
         <PopoverDialog>
           <Form
             action={action}

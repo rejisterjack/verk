@@ -233,7 +233,7 @@ export function CreateIssueForm({
               <>
                 <Modal.CloseTrigger />
                 <Modal.Header>
-                  <Modal.Heading className="text-[15px] font-semibold">
+                  <Modal.Heading className="text-[16px] font-semibold">
                     New issue
                   </Modal.Heading>
                 </Modal.Header>
@@ -358,7 +358,7 @@ export function CreateIssueForm({
                       <Input
                         // eslint-disable-next-line jsx-a11y/no-autofocus -- focus title when create modal opens
                         autoFocus
-                        className="border-0 bg-transparent px-0 text-[17px] font-semibold shadow-none"
+                        className="border-0 bg-transparent px-0 text-[18px] font-semibold shadow-none"
                         placeholder="Issue title"
                       />
                       <FieldError />

@@ -12,9 +12,30 @@ release, versions are anchored to `package.json`.
 - Documentation: the CI description, the MCP request budgets and the MCP tool
   counts now match the code across the README, the in-app docs page and the
   portable agent skill.
+- **The interface at its documented scale**: text came in 18 pixel sizes, about
+  90 of them under the 11px floor (9px on the board, 7px chart labels) with
+  half-pixel steps in between. Lists, cards and charts now use the scale the
+  design system documents, so they read without zooming.
+- **Tinted labels meet AA contrast**: status chips, count badges and alert
+  banners placed a raw hue on its own tint (3.7–4.4:1). The theme now derives a
+  soft pair per semantic colour — the label pulled a quarter toward ink — at
+  5.4:1 or better in both themes and for every accent. Faint secondary text
+  (muted ink at 35–80%) and 55%-opacity chart labels are at full strength too.
+- **Truncated text can be read**: clipped titles in lists, cards and calendars
+  carry the full value as a native title.
+- Plain buttons that showed the arrow cursor ("+ Add issue", Archive, Delete)
+  get the pointer from a base rule, and the issue header's favorite control now
+  matches the 32px buttons beside it.
 
 ### Added
 
+- `tests/unit/design-scale.test.ts` enforces the measurable design rules where
+  they are written: type sizes come from the scale, secondary ink keeps its
+  strength, tinted badges use the soft pair, SVG chart labels stay on the
+  scale, and the soft token pair exists for both themes.
+- `scripts/ui-audit.js`: a read-only page measurement for Chrome DevTools
+  (overflow, control sizes, names, type scale, contrast, truncation, heading
+  order, focus rings) that backs the per-page UI review.
 - **Images in pages**: paste or drop an image and it uploads as a page asset and
   renders inline, written as `![alt](…/assets/{id}/content)` in the canonical
   Markdown — the long-standing "images degrade to alt text" gap is closed, and the

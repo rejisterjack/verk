@@ -211,7 +211,7 @@ export function WorkspaceMembers({
                     }}
                   >
                     <Button
-                      className="h-7 px-2 text-[12px] text-danger hover:bg-danger/10"
+                      className="h-7 px-2 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
                       size="sm"
                       type="submit"
                       variant="ghost"
@@ -239,10 +239,13 @@ export function WorkspaceMembers({
             {invites.map((invite) => (
               <li
                 key={invite.id}
-                className="flex items-center justify-between gap-2 px-3.5 py-2"
+                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate font-medium text-foreground">
+                  <span
+                    className="truncate font-medium text-foreground"
+                    title={invite.email}
+                  >
                     {invite.email}
                   </span>
                   <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] text-muted">
@@ -265,7 +268,7 @@ export function WorkspaceMembers({
                   }}
                 >
                   <Button
-                    className="h-6 px-2 text-[11px] text-danger hover:bg-danger/10"
+                    className="h-6 px-2 text-[11px] text-danger-soft-foreground hover:bg-danger-soft"
                     size="sm"
                     type="submit"
                     variant="ghost"

@@ -21,17 +21,17 @@ const keyResultInput = "!h-7 !min-h-7 !px-2 !py-0 !text-[12px] leading-none";
 const HEALTH_CONFIG = {
   ON_TRACK: {
     label: "On track",
-    className: "border-success/30 bg-success/15 text-success",
+    className: "border-success/30 bg-success-soft text-success-soft-foreground",
     dotClass: "bg-success",
   },
   AT_RISK: {
     label: "At risk",
-    className: "border-warning/30 bg-warning/15 text-warning",
+    className: "border-warning/30 bg-warning-soft text-warning-soft-foreground",
     dotClass: "bg-warning",
   },
   OFF_TRACK: {
     label: "Off track",
-    className: "border-danger/30 bg-danger/15 text-danger",
+    className: "border-danger/30 bg-danger-soft text-danger-soft-foreground",
     dotClass: "bg-danger",
   },
 } as const;
@@ -241,7 +241,7 @@ export default async function InitiativesPage({
                     {/* 2-Column Body: Key Results + Linked Projects/Docs */}
                     <div className="grid gap-4 lg:grid-cols-2">
                       {/* Key Results */}
-                      <div className="space-y-3 rounded-lg border border-separator bg-surface/50 p-3.5">
+                      <div className="min-w-0 space-y-3 rounded-lg border border-separator bg-surface/50 p-3.5">
                         <div className="flex items-center justify-between">
                           <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                             Key results
@@ -274,7 +274,10 @@ export default async function InitiativesPage({
                               return (
                                 <li key={kr.id} className="space-y-1">
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="truncate font-medium text-foreground">
+                                    <span
+                                      className="truncate font-medium text-foreground"
+                                      title={kr.name}
+                                    >
                                       {kr.name}
                                     </span>
                                     <span className="shrink-0 tabular-nums text-muted">
@@ -306,7 +309,7 @@ export default async function InitiativesPage({
                           >
                             <TextField
                               isRequired
-                              className="min-w-36 flex-1"
+                              className="min-w-0 flex-1 basis-full sm:basis-0 sm:min-w-36"
                               name="name"
                             >
                               <Label className="sr-only">Key result</Label>
@@ -351,7 +354,7 @@ export default async function InitiativesPage({
                       </div>
 
                       {/* Projects & Documents */}
-                      <div className="space-y-3 rounded-lg border border-separator bg-surface/50 p-3.5">
+                      <div className="min-w-0 space-y-3 rounded-lg border border-separator bg-surface/50 p-3.5">
                         <div className="space-y-2">
                           <div className="flex items-center justify-between">
                             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
@@ -438,7 +441,7 @@ export default async function InitiativesPage({
                             value={initiative.id}
                           />
                           <Button
-                            className="h-7 px-2.5 text-[12px] text-danger hover:bg-danger/10"
+                            className="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
                             size="sm"
                             type="submit"
                             variant="ghost"

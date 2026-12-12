@@ -19,7 +19,7 @@ function DocCard({
 }) {
   return (
     <section
-      className={`rounded-2xl border border-separator/80 bg-surface/80 p-6 backdrop-blur-sm sm:p-8 ${className}`}
+      className={`min-w-0 rounded-xl border border-separator/80 bg-surface/80 p-6 backdrop-blur-sm sm:p-8 ${className}`}
       id={id}
     >
       <p className="font-mono text-[11px] font-semibold uppercase tracking-widest text-accent">

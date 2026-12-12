@@ -409,12 +409,15 @@ export default async function IssuesPage({
         titleAdornment={
           activeCycle ? (
             <NextLink
-              className="group inline-flex shrink-0 items-center gap-2 rounded-full border border-separator bg-surface/70 py-0.5 pl-2.5 pr-2.5 text-[12px] leading-5 text-muted transition-colors hover:border-accent/40 hover:text-foreground"
+              className="group inline-flex min-w-0 max-w-full items-center gap-2 rounded-full border border-separator bg-surface/70 py-0.5 pl-2.5 pr-2.5 text-[12px] leading-5 text-muted transition-colors hover:border-accent/40 hover:text-foreground"
               href={`/t/${teamSlug}/cycles/${activeCycle.id}`}
               title={`Open ${activeCycle.name}`}
             >
-              <span aria-hidden className="size-1.5 rounded-full bg-accent" />
-              <span className="font-medium text-foreground">
+              <span
+                aria-hidden
+                className="size-1.5 shrink-0 rounded-full bg-accent"
+              />
+              <span className="max-w-[9rem] truncate font-medium text-foreground sm:max-w-none">
                 {activeCycle.name}
               </span>
               <span

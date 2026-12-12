@@ -210,7 +210,7 @@ export function DraftsList({
         <div className="mx-auto w-full max-w-4xl space-y-3">
           {error ? (
             <div
-              className="flex items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3.5 py-2 text-[12.5px] text-danger"
+              className="flex items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger-soft px-3.5 py-2 text-[13px] text-danger-soft-foreground"
               role="alert"
             >
               <span>{error}</span>
@@ -301,7 +301,7 @@ export function DraftsList({
                           ) : null}
                           <button
                             className={clsx(
-                              "min-w-0 truncate text-left text-[13.5px] font-medium transition-colors hover:text-accent",
+                              "min-w-0 truncate text-left text-[14px] font-medium transition-colors hover:text-accent",
                               hasExplicitTitle
                                 ? "text-foreground"
                                 : "italic text-muted",
@@ -313,7 +313,7 @@ export function DraftsList({
                           </button>
                           {status ? <StatusChip quiet status={status} /> : null}
                           {!hasExplicitTitle ? (
-                            <span className="rounded-full border border-warning/30 bg-warning/10 px-2 py-px text-[10.5px] font-medium text-warning">
+                            <span className="rounded-full border border-warning/30 bg-warning-soft px-2 py-px text-[11px] font-medium text-warning-soft-foreground">
                               Needs title to publish
                             </span>
                           ) : null}
@@ -329,34 +329,34 @@ export function DraftsList({
                           <span>Saved {formatSaved(draft.updatedAt)}</span>
 
                           {projectName ? (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[10.5px]">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[11px]">
                               <FolderIcon className="size-3 shrink-0" />
                               {projectName}
                             </span>
                           ) : null}
 
                           {cycleName ? (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[10.5px]">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[11px]">
                               <ArrowPathIcon className="size-3 shrink-0" />
                               {cycleName}
                             </span>
                           ) : null}
 
                           {estimate ? (
-                            <span className="rounded-md border border-separator bg-surface px-1.5 py-px font-mono text-[10px]">
+                            <span className="rounded-md border border-separator bg-surface px-1.5 py-px font-mono text-[11px]">
                               {estimate}
                             </span>
                           ) : null}
 
                           {draft.fields.dueDate ? (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[10.5px] tabular-nums">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[11px] tabular-nums">
                               <CalendarIcon className="size-3 shrink-0" />
                               {draft.fields.dueDate.slice(0, 10)}
                             </span>
                           ) : null}
 
                           {assigneeName ? (
-                            <span className="rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[10.5px] text-foreground/80">
+                            <span className="rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[11px] text-foreground/80">
                               {assigneeName}
                             </span>
                           ) : null}
@@ -367,7 +367,7 @@ export function DraftsList({
                             return (
                               <span
                                 key={id}
-                                className="inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[10.5px] font-medium leading-4 text-foreground/85"
+                                className="inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[11px] font-medium leading-4 text-foreground/85"
                                 style={{
                                   backgroundColor: `color-mix(in oklch, ${color} 12%, transparent)`,
                                   borderColor: `color-mix(in oklch, ${color} 30%, var(--separator))`,
@@ -410,7 +410,7 @@ export function DraftsList({
                         {isConfirming ? (
                           <div className="flex items-center gap-1">
                             <Button
-                              className="h-7 px-2 text-[11.5px]"
+                              className="h-7 px-2 text-[12px]"
                               isDisabled={pending}
                               size="sm"
                               variant="danger"
@@ -419,7 +419,7 @@ export function DraftsList({
                               Confirm
                             </Button>
                             <Button
-                              className="h-7 px-2 text-[11.5px]"
+                              className="h-7 px-2 text-[12px]"
                               isDisabled={pending}
                               size="sm"
                               variant="ghost"
@@ -432,7 +432,7 @@ export function DraftsList({
                           <Button
                             isIconOnly
                             aria-label={`Delete ${draft.title}`}
-                            className="h-7 w-7 min-w-0 text-muted hover:bg-danger/10 hover:text-danger"
+                            className="h-7 w-7 min-w-0 text-muted hover:bg-danger-soft hover:text-danger-soft-foreground"
                             isDisabled={pending}
                             size="sm"
                             variant="ghost"

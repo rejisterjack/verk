@@ -261,7 +261,7 @@ export default async function ReleasesPage({
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-separator pb-3">
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-[15px] font-semibold text-foreground">
+                          <p className="text-[16px] font-semibold text-foreground">
                             {release.name}
                           </p>
                           <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium text-muted">
@@ -326,7 +326,7 @@ export default async function ReleasesPage({
                           />
                           <HeroUIButton
                             aria-label={`Delete release ${release.name}`}
-                            className="h-7 px-2 text-[12px] text-danger hover:bg-danger/10"
+                            className="h-7 px-2 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
                             size="sm"
                             type="submit"
                             variant="ghost"
@@ -350,7 +350,7 @@ export default async function ReleasesPage({
                               key={stage.id}
                               className={
                                 isCurrent
-                                  ? "inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[11px] font-medium text-accent"
+                                  ? "inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-accent-soft-foreground"
                                   : isPassed
                                     ? "inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-accent/5 px-2.5 py-0.5 text-[11px] text-foreground"
                                     : "inline-flex items-center gap-1.5 rounded-full border border-separator bg-surface px-2.5 py-0.5 text-[11px] text-muted"
@@ -406,7 +406,10 @@ export default async function ReleasesPage({
                                       <span className="shrink-0 font-mono text-[11px] text-muted">
                                         {issueKey(teamSlug, row.issue.number)}
                                       </span>
-                                      <span className="truncate">
+                                      <span
+                                        className="truncate"
+                                        title={row.issue.title}
+                                      >
                                         {row.issue.title}
                                       </span>
                                     </NextLink>
@@ -501,7 +504,10 @@ export default async function ReleasesPage({
                             </HeroUIButton>
                           </form>
                         ) : (
-                          <span className="min-w-0 flex-1 truncate font-medium">
+                          <span
+                            className="min-w-0 flex-1 truncate font-medium"
+                            title={stage.name}
+                          >
                             {stage.name}
                           </span>
                         )}
@@ -546,7 +552,7 @@ export default async function ReleasesPage({
                                   value={stage.id}
                                 />
                                 <HeroUIButton
-                                  className="h-7 px-1.5 text-[11px] text-danger hover:bg-danger/10"
+                                  className="h-7 px-1.5 text-[11px] text-danger-soft-foreground hover:bg-danger-soft"
                                   size="sm"
                                   type="submit"
                                   variant="ghost"

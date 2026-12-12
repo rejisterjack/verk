@@ -56,7 +56,7 @@ export function DateFieldControl({
   defaultValue,
   isRequired,
   className,
-  labelClassName = "text-[11.5px] text-muted",
+  labelClassName = "text-[12px] text-muted",
   groupClassName,
   inputClassName,
 }: {

@@ -144,7 +144,7 @@ export default async function CustomersPage({
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-separator pb-3">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-[15px] font-semibold text-foreground">
+                      <h2 className="text-[16px] font-semibold text-foreground">
                         {customer.name}
                       </h2>
                       {customer.domain ? (
@@ -153,7 +153,7 @@ export default async function CustomersPage({
                         </span>
                       ) : null}
                       {customer.tier ? (
-                        <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
+                        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-foreground">
                           {customer.tier}
                         </span>
                       ) : null}
@@ -179,7 +179,7 @@ export default async function CustomersPage({
                     }}
                   >
                     <Button
-                      className="h-7 px-2.5 text-[12px] text-danger hover:bg-danger/10"
+                      className="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
                       size="sm"
                       type="submit"
                       variant="ghost"
@@ -220,13 +220,16 @@ export default async function CustomersPage({
                               <div className="flex min-w-0 flex-1 items-center gap-2">
                                 {linked ? (
                                   <NextLink
-                                    className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent hover:underline"
+                                    className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent-soft-foreground hover:underline"
                                     href={`/t/${teamSlug}/issues/${linked.number}`}
                                   >
                                     {issueKey(teamSlug, linked.number)}
                                   </NextLink>
                                 ) : null}
-                                <span className="truncate text-foreground">
+                                <span
+                                  className="truncate text-foreground"
+                                  title={request.body}
+                                >
                                   {request.body}
                                 </span>
                               </div>
@@ -241,7 +244,7 @@ export default async function CustomersPage({
                                 }}
                               >
                                 <Button
-                                  className="h-6 px-2 text-[11px] text-danger hover:bg-danger/10"
+                                  className="h-6 px-2 text-[11px] text-danger-soft-foreground hover:bg-danger-soft"
                                   size="sm"
                                   type="submit"
                                   variant="ghost"

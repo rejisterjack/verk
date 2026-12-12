@@ -149,19 +149,19 @@ export default async function KnowledgePageView({
                   workspaceSlug,
                   page.spaceId!,
                 )}
-                className="flex items-center gap-2 rounded-lg border border-separator bg-surface/50 p-3"
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-separator bg-surface/50 p-3"
               >
                 <input name="parentId" type="hidden" value={page.id} />
                 <input
                   required
                   aria-label={t("knowledge.newSubpageTitle")}
-                  className="h-8 min-w-0 flex-1 rounded-md border border-separator bg-background px-2.5 text-[13px] text-foreground"
+                  className="h-8 min-w-40 flex-1 rounded-md border border-separator bg-background px-2.5 text-[13px] text-foreground"
                   name="title"
                   placeholder={t("knowledge.newSubpageTitle")}
                 />
                 <select
                   aria-label={t("knowledge.startFromTemplate")}
-                  className="h-8 max-w-48 rounded-md border border-separator bg-background px-2 text-[13px] text-foreground"
+                  className="h-8 w-full rounded-md border border-separator bg-background px-2 text-[13px] text-foreground sm:w-auto sm:max-w-48"
                   defaultValue=""
                   name="templateId"
                 >
@@ -188,7 +188,7 @@ export default async function KnowledgePageView({
                 ? ` · ${page.lifecycle.toLowerCase()}`
                 : ""}
               {approvedWithDrafts ? (
-                <span className="ml-2 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-foreground">
+                <span className="ml-2 rounded-full border border-warning/40 bg-warning-soft px-2 py-0.5 text-[11px] text-warning-soft-foreground">
                   Approved version with draft changes
                 </span>
               ) : null}
@@ -322,7 +322,7 @@ export default async function KnowledgePageView({
                   ? ` · review due ${page.reviewDueAt.toISOString().slice(0, 10)}`
                   : ""}
                 {page.reviewDueAt && page.reviewDueAt < new Date() ? (
-                  <span className="ml-1 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-foreground">
+                  <span className="ml-1 rounded-full border border-warning/40 bg-warning-soft px-2 py-0.5 text-[11px] text-warning-soft-foreground">
                     Stale
                   </span>
                 ) : null}
@@ -342,7 +342,7 @@ export default async function KnowledgePageView({
                         ?.revisionNumber ?? "?"}
                     </span>
                     {review.superseded ? (
-                      <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-foreground">
+                      <span className="rounded-full border border-warning/40 bg-warning-soft px-2 py-0.5 text-[11px] text-warning-soft-foreground">
                         Superseded by later edits
                       </span>
                     ) : null}
@@ -366,7 +366,7 @@ export default async function KnowledgePageView({
                             value="APPROVED"
                           />
                           <button
-                            className="rounded-md px-2 py-1 font-medium text-success hover:bg-success/10"
+                            className="rounded-md px-2 py-1 font-medium text-success-soft-foreground hover:bg-success-soft"
                             type="submit"
                           >
                             Approve
@@ -390,7 +390,7 @@ export default async function KnowledgePageView({
                             value="REJECTED"
                           />
                           <button
-                            className="rounded-md px-2 py-1 font-medium text-danger hover:bg-danger/10"
+                            className="rounded-md px-2 py-1 font-medium text-danger-soft-foreground hover:bg-danger-soft"
                             type="submit"
                           >
                             Reject
@@ -550,7 +550,7 @@ export default async function KnowledgePageView({
                       placeholder="Add a comment…"
                     />
                     <button
-                      className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-white transition-colors hover:bg-accent/90"
+                      className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-accent-foreground transition-colors hover:bg-accent/90"
                       type="submit"
                     >
                       Comment
@@ -716,7 +716,7 @@ export default async function KnowledgePageView({
                   >
                     <input name="pageId" type="hidden" value={page.id} />
                     <button
-                      className="mt-2 text-[12px] font-medium text-danger hover:bg-danger/10 rounded-md px-2 py-1"
+                      className="mt-2 text-[12px] font-medium text-danger-soft-foreground hover:bg-danger-soft rounded-md px-2 py-1"
                       type="submit"
                     >
                       {t("knowledge.archivePage")}

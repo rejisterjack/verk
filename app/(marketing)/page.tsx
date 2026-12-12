@@ -17,10 +17,10 @@ export default function HomePage() {
       <section className="relative overflow-hidden pt-14 pb-20 verk-grain verk-grid">
         <div className="relative z-20 mx-auto max-w-6xl px-6 text-center">
           {/* Eyebrow Badge */}
-          <div className="animate-verk-rise inline-flex max-w-full flex-wrap items-center justify-center gap-x-2.5 gap-y-1 rounded-2xl border border-separator/80 bg-surface/90 px-3.5 py-1.5 text-xs font-medium text-foreground backdrop-blur-md shadow-xs">
+          <div className="animate-verk-rise inline-flex max-w-full flex-wrap items-center justify-center gap-x-2.5 gap-y-1 rounded-full border border-separator/80 bg-surface/90 px-3.5 py-1.5 text-xs font-medium text-foreground backdrop-blur-md shadow-xs">
             <VerkIcon glow={false} size={15} />
             <span>Next.js 16 + Neon Serverless Postgres</span>
-            <span className="hidden text-muted/60 sm:inline">|</span>
+            <span className="hidden text-muted sm:inline">|</span>
             <a
               className="hidden items-center gap-1 font-mono text-[11px] text-accent hover:underline sm:flex"
               href={siteConfig.links.github}

@@ -187,7 +187,7 @@ export default async function CalendarPage({
                           {day.getUTCDate()}
                         </span>
                         {dayItems.length > 0 ? (
-                          <span className="text-[10px] tabular-nums text-muted">
+                          <span className="text-[11px] tabular-nums text-muted">
                             {dayItems.length}
                           </span>
                         ) : null}
@@ -221,10 +221,13 @@ export default async function CalendarPage({
                                 <span
                                   className={`size-1.5 shrink-0 rounded-full ${dotClass}`}
                                 />
-                                <span className="shrink-0 font-mono text-[10px] text-muted">
+                                <span className="shrink-0 font-mono text-[11px] text-muted">
                                   {issueKey(issue.team.slug, issue.number)}
                                 </span>
-                                <span className="min-w-0 truncate">
+                                <span
+                                  className="min-w-0 truncate"
+                                  title={issue.title}
+                                >
                                   {issue.title}
                                 </span>
                               </NextLink>

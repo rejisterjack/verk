@@ -83,7 +83,7 @@ export function ApiKeysSettings({
           />
         </TextField>
         <SelectField
-          className="w-72"
+          className="w-full sm:w-72"
           defaultValue="MEMBER"
           fullWidth={false}
           label="Role"
@@ -103,7 +103,7 @@ export function ApiKeysSettings({
             <p className="text-sm text-warning">
               Copy this key now — it will not be shown again.
             </p>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <code
                 className="flex-1 break-all rounded-lg border border-separator bg-surface px-3 py-2 text-xs"
                 data-clarity-mask="true"
@@ -142,14 +142,16 @@ export function ApiKeysSettings({
                 className="border-b border-separator last:border-0"
               >
                 <td className="px-4 py-3">{key.name}</td>
-                <td className="px-4 py-3 font-mono text-xs">{key.prefix}…</td>
-                <td className="px-4 py-3 text-xs">
+                <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">
+                  {key.prefix}…
+                </td>
+                <td className="px-4 py-3 text-xs whitespace-nowrap">
                   {key.role.charAt(0) + key.role.slice(1).toLowerCase()}
                 </td>
-                <td className="px-4 py-3 text-muted">
+                <td className="px-4 py-3 text-muted whitespace-nowrap">
                   {key.lastUsedAt ? formatUtcStamp(key.lastUsedAt) : "Never"}
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td className="px-4 py-3 text-right whitespace-nowrap">
                   <Button
                     size="sm"
                     variant="danger"

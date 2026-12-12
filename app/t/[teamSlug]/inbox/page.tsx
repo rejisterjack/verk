@@ -122,7 +122,7 @@ export default async function InboxPage({
         title={t("inbox.title")}
         titleAdornment={
           unreadCount > 0 ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-accent">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-foreground">
               <span className="size-1.5 rounded-full bg-accent" />
               {unreadCount} unread
             </span>
@@ -142,7 +142,7 @@ export default async function InboxPage({
             className={clsx(
               "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
               !showPulse
-                ? "bg-accent/15 text-accent"
+                ? "bg-accent-soft text-accent-soft-foreground"
                 : "text-muted hover:bg-default hover:text-foreground",
             )}
             href={`/t/${teamSlug}/inbox`}
@@ -150,9 +150,9 @@ export default async function InboxPage({
             <span>Notifications</span>
             <span
               className={clsx(
-                "rounded-full px-1.5 py-px text-[10.5px] tabular-nums",
+                "rounded-full px-1.5 py-px text-[11px] tabular-nums",
                 !showPulse
-                  ? "bg-accent/20 text-accent"
+                  ? "bg-accent-soft text-accent-soft-foreground"
                   : "bg-surface text-muted",
               )}
             >
@@ -164,7 +164,7 @@ export default async function InboxPage({
             className={clsx(
               "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
               showPulse
-                ? "bg-accent/15 text-accent"
+                ? "bg-accent-soft text-accent-soft-foreground"
                 : "text-muted hover:bg-default hover:text-foreground",
             )}
             href={`/t/${teamSlug}/inbox?view=pulse`}
@@ -172,9 +172,9 @@ export default async function InboxPage({
             <span>Pulse</span>
             <span
               className={clsx(
-                "rounded-full px-1.5 py-px text-[10.5px] tabular-nums",
+                "rounded-full px-1.5 py-px text-[11px] tabular-nums",
                 showPulse
-                  ? "bg-accent/20 text-accent"
+                  ? "bg-accent-soft text-accent-soft-foreground"
                   : "bg-surface text-muted",
               )}
             >
@@ -184,7 +184,7 @@ export default async function InboxPage({
         </nav>
 
         {!showPulse ? (
-          <div className="flex items-center gap-1 rounded-md border border-separator bg-surface p-0.5 text-[11.5px]">
+          <div className="flex items-center gap-1 rounded-md border border-separator bg-surface p-0.5 text-[12px]">
             <NextLink
               className={clsx(
                 "rounded-md px-2 py-0.5 font-medium transition-colors",
@@ -225,7 +225,7 @@ export default async function InboxPage({
             ) : (
               <section className="overflow-hidden rounded-xl border border-separator bg-overlay shadow-sm">
                 <div className="flex items-center justify-between border-b border-separator bg-surface/60 px-4 py-2">
-                  <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-muted">
+                  <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted">
                     Team Pulse
                   </h2>
                   <span className="text-[11px] tabular-nums text-muted">
@@ -253,10 +253,16 @@ export default async function InboxPage({
                             )}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <p className="truncate font-medium text-foreground transition-colors group-hover:text-accent">
+                            <p
+                              className="truncate font-medium text-foreground transition-colors group-hover:text-accent"
+                              title={item.title}
+                            >
                               {item.title}
                             </p>
-                            <p className="truncate text-[12px] text-muted">
+                            <p
+                              className="truncate text-[12px] text-muted"
+                              title={item.detail}
+                            >
                               {item.detail}
                             </p>
                           </div>
@@ -330,7 +336,7 @@ export default async function InboxPage({
                       className={clsx(
                         "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border",
                         isUnread
-                          ? "border-accent/30 bg-accent/12 text-accent"
+                          ? "border-accent/30 bg-accent-soft text-accent-soft-foreground"
                           : "border-separator bg-surface text-muted",
                       )}
                     >
@@ -354,7 +360,10 @@ export default async function InboxPage({
                             {n.title}
                           </NextLink>
                         ) : (
-                          <p className="min-w-0 truncate font-medium text-foreground">
+                          <p
+                            className="min-w-0 truncate font-medium text-foreground"
+                            title={n.title}
+                          >
                             {n.title}
                           </p>
                         )}
@@ -367,7 +376,7 @@ export default async function InboxPage({
                       ) : null}
 
                       <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] text-muted">
-                        <span className="rounded-md border border-separator bg-surface px-1.5 py-px text-[10.5px] font-medium">
+                        <span className="rounded-md border border-separator bg-surface px-1.5 py-px text-[11px] font-medium">
                           {typeMeta.label}
                         </span>
                         {n.issue ? (
@@ -477,7 +486,7 @@ export default async function InboxPage({
                         <Button
                           isIconOnly
                           aria-label={`Dismiss notification: ${n.title}`}
-                          className="h-7 w-7 min-w-0 text-muted hover:bg-danger/10 hover:text-danger"
+                          className="h-7 w-7 min-w-0 text-muted hover:bg-danger-soft hover:text-danger-soft-foreground"
                           size="sm"
                           type="submit"
                           variant="ghost"

@@ -57,7 +57,10 @@ export default async function AgentsSettingsPage({
                 >
                   {teamSlug.toUpperCase()}-{claim.number} {claim.title}
                 </NextLink>
-                <p className="truncate text-[12px] text-muted">
+                <p
+                  className="truncate text-[12px] text-muted"
+                  title={claim.agent}
+                >
                   {claim.agent}
                   {claim.state === "active"
                     ? ` · lease until ${claim.leaseExpiresAt.toISOString().slice(0, 16).replace("T", " ")} UTC`

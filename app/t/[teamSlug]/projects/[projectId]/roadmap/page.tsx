@@ -8,9 +8,9 @@ import { prisma } from "@/lib/db";
 
 const STATUS_COLORS: Record<string, string> = {
   PLANNED: "bg-surface text-muted border-separator",
-  ACTIVE: "bg-accent/10 text-accent border-accent/40",
-  COMPLETED: "bg-success/10 text-success border-success/40",
-  CANCELLED: "bg-danger/10 text-danger border-danger/40",
+  ACTIVE: "bg-accent-soft text-accent-soft-foreground border-accent/40",
+  COMPLETED: "bg-success-soft text-success-soft-foreground border-success/40",
+  CANCELLED: "bg-danger-soft text-danger-soft-foreground border-danger/40",
 };
 
 function fmt(date: Date | null): string {
@@ -97,7 +97,10 @@ export default async function ProjectRoadmapPage({
 
               return (
                 <div key={phase.phaseId} className="flex items-center gap-2">
-                  <span className="w-36 shrink-0 truncate text-[12px] text-foreground">
+                  <span
+                    className="w-36 shrink-0 truncate text-[12px] text-foreground"
+                    title={phase.name}
+                  >
                     {phase.name}
                   </span>
                   <div className="relative h-6 flex-1 rounded-md bg-surface/50">

@@ -197,7 +197,7 @@ export function TwoFactorSettings({
             {hasPassword ? (
               <TextField
                 autoComplete="current-password"
-                className="w-56"
+                className="w-full sm:w-56"
                 value={password}
                 onChange={setPassword}
               >

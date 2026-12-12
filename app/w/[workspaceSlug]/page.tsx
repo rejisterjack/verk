@@ -342,7 +342,10 @@ export default async function WorkspacePage({
                     href={`/t/${team.slug}/issues`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="truncate font-medium text-foreground">
+                      <span
+                        className="truncate font-medium text-foreground"
+                        title={team.name}
+                      >
                         {team.name}
                       </span>
                       {team.parentId ? (

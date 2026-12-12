@@ -170,9 +170,9 @@ export default async function ProjectPhasesPage({
 
   const statusPill: Record<string, string> = {
     PLANNED: "border-separator bg-surface text-muted",
-    ACTIVE: "border-accent/40 bg-accent/10 text-accent",
-    COMPLETED: "border-success/40 bg-success/10 text-success",
-    CANCELLED: "border-danger/40 bg-danger/10 text-danger",
+    ACTIVE: "border-accent/40 bg-accent-soft text-accent-soft-foreground",
+    COMPLETED: "border-success/40 bg-success-soft text-success-soft-foreground",
+    CANCELLED: "border-danger/40 bg-danger-soft text-danger-soft-foreground",
   };
 
   return (
@@ -217,7 +217,7 @@ export default async function ProjectPhasesPage({
               placeholder="Goal (Markdown, optional)"
             />
             <button
-              className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-white transition-colors hover:bg-accent/90"
+              className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-accent-foreground transition-colors hover:bg-accent/90"
               type="submit"
             >
               Create phase
@@ -341,7 +341,7 @@ export default async function ProjectPhasesPage({
                         <span className="text-[12px] tabular-nums text-muted">
                           {index + 1}.
                         </span>
-                        <h2 className="text-[15px] font-semibold text-foreground">
+                        <h2 className="text-[16px] font-semibold text-foreground">
                           <NextLink
                             className="hover:text-accent hover:underline"
                             href={`/t/${teamSlug}/projects/${projectId}/phases/${phase.id}`}
@@ -388,20 +388,20 @@ export default async function ProjectPhasesPage({
                             return (
                               <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                                 {stats.scope.overdue > 0 ? (
-                                  <span className="rounded-full border border-danger/40 bg-danger/10 px-2 py-0.5 text-danger">
+                                  <span className="rounded-full border border-danger/40 bg-danger-soft px-2 py-0.5 text-danger-soft-foreground">
                                     {stats.scope.overdue} overdue
                                   </span>
                                 ) : null}
                                 {stats.drift &&
                                 stats.drift.added + stats.drift.removed > 0 ? (
-                                  <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-warning">
+                                  <span className="rounded-full border border-warning/40 bg-warning-soft px-2 py-0.5 text-warning-soft-foreground">
                                     drift +{stats.drift.added}/-
                                     {stats.drift.removed}
                                   </span>
                                 ) : null}
                                 {stats.requirements.total > 0 &&
                                 stats.requirements.ready ? (
-                                  <span className="rounded-full border border-success/40 bg-success/10 px-2 py-0.5 text-success">
+                                  <span className="rounded-full border border-success/40 bg-success-soft px-2 py-0.5 text-success-soft-foreground">
                                     gate ready
                                   </span>
                                 ) : null}
@@ -427,7 +427,7 @@ export default async function ProjectPhasesPage({
                             />
                             <input name="to" type="hidden" value="ACTIVE" />
                             <button
-                              className="h-7 rounded-md bg-accent px-2.5 text-[12px] font-medium text-white"
+                              className="h-7 rounded-md bg-accent px-2.5 text-[12px] font-medium text-accent-foreground"
                               type="submit"
                             >
                               Activate

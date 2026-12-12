@@ -39,7 +39,10 @@ export function MobileTopBar({
       >
         <Bars3Icon className="size-5" />
       </Button>
-      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-tight text-foreground">
+      <span
+        className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-tight text-foreground"
+        title={teamName}
+      >
         {teamName}
       </span>
       <Button

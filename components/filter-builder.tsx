@@ -556,7 +556,7 @@ export function FilterBuilder({
       {open ? (
         <div
           aria-label="Filter builder"
-          className="absolute left-0 top-full z-30 mt-1 w-[min(44rem,92vw)] space-y-3 rounded-lg border border-separator bg-surface p-3 shadow-lg"
+          className="absolute left-0 top-full z-30 mt-1 w-[min(44rem,calc(100vw-2rem))] space-y-3 rounded-lg border border-separator bg-surface p-3 shadow-lg"
           role="dialog"
         >
           <Node
@@ -597,7 +597,7 @@ export function FilterBuilder({
               Clear
             </Button>
             {canSave ? (
-              <span className="ml-auto flex items-center gap-1">
+              <span className="flex w-full items-center gap-1 sm:ml-auto sm:w-auto">
                 <Input
                   aria-label="View name"
                   className={`${compactInput} w-36`}

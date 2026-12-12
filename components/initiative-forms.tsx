@@ -66,7 +66,7 @@ export function CreateInitiativeForm({
             {(segment) => <DateField.Segment segment={segment} />}
           </DateField.Input>
           <DateField.Suffix>
-            <DatePicker.Trigger className="!size-5">
+            <DatePicker.Trigger className="!size-6">
               <DatePicker.TriggerIndicator />
             </DatePicker.Trigger>
           </DateField.Suffix>

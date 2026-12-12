@@ -294,7 +294,7 @@ export function SettingsNav({
                         className={clsx(
                           "flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors",
                           active
-                            ? "bg-accent/15 font-medium text-accent"
+                            ? "bg-accent-soft font-medium text-accent-soft-foreground"
                             : "text-muted hover:bg-default hover:text-foreground",
                         )}
                         href={href}

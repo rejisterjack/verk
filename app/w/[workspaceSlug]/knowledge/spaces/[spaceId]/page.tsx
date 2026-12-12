@@ -45,11 +45,14 @@ function PageTree({
             href={`/w/${workspaceSlug}/knowledge/pages/${node.id}`}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-medium text-foreground">
+              <span
+                className="truncate font-medium text-foreground"
+                title={node.title}
+              >
                 {node.title}
               </span>
               {node.lifecycle === "DEPRECATED" ? (
-                <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-warning">
+                <span className="rounded-full border border-warning/40 bg-warning-soft px-2 py-0.5 text-[11px] text-warning-soft-foreground">
                   Deprecated
                 </span>
               ) : null}
@@ -163,7 +166,7 @@ export default async function KnowledgeSpacePage({
               ))}
             </select>
             <button
-              className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-white transition-colors hover:bg-accent/90"
+              className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-accent-foreground transition-colors hover:bg-accent/90"
               type="submit"
             >
               {t("knowledge.createPage")}

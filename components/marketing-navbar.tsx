@@ -113,20 +113,64 @@ export function MarketingNavbar({
         </div>
       </header>
       {open && (
-        <div className="border-t border-separator px-6 py-4 sm:hidden flex flex-col gap-3">
+        <div className="border-t border-separator bg-background/95 px-6 py-4 sm:hidden flex flex-col gap-3">
           {siteConfig.navMenuItems.map((item) => (
-            <NextLink key={item.href} href={item.href}>
+            <NextLink
+              key={item.href}
+              className="py-1 text-sm text-muted transition-colors hover:text-foreground"
+              href={item.href}
+              onClick={() => setOpen(false)}
+            >
               {item.label}
             </NextLink>
           ))}
           <a
+            className="py-1 text-sm text-muted transition-colors hover:text-foreground"
             href={siteConfig.links.github}
             rel="noopener noreferrer"
             target="_blank"
+            onClick={() => setOpen(false)}
           >
             GitHub
           </a>
-          <Button onPress={openCta}>{ctaLabel}</Button>
+          <div className="flex flex-col gap-2 border-t border-separator pt-3">
+            {signedIn ? (
+              <Button
+                className="w-full"
+                size="sm"
+                onPress={() => {
+                  setOpen(false);
+                  router.push("/t");
+                }}
+              >
+                Your teams
+              </Button>
+            ) : (
+              <>
+                <Button
+                  className="w-full"
+                  size="sm"
+                  variant="tertiary"
+                  onPress={() => {
+                    setOpen(false);
+                    router.push("/login");
+                  }}
+                >
+                  Log in
+                </Button>
+                <Button
+                  className="w-full"
+                  size="sm"
+                  onPress={() => {
+                    setOpen(false);
+                    openCta();
+                  }}
+                >
+                  {ctaLabel}
+                </Button>
+              </>
+            )}
+          </div>
         </div>
       )}
     </nav>

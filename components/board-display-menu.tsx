@@ -89,7 +89,7 @@ export function BoardDisplayMenu({
         className={clsx(
           "h-7 gap-1.5 rounded-md px-2.5 text-[12px] font-medium",
           groupBy !== "status" || sortBy !== "manual"
-            ? "border-accent/40 bg-accent/10 text-accent"
+            ? "border-accent/40 bg-accent-soft text-accent-soft-foreground"
             : "text-muted hover:text-foreground",
         )}
         size="sm"
@@ -98,7 +98,10 @@ export function BoardDisplayMenu({
         <AdjustmentsHorizontalIcon className="size-3.5" />
         <span>Display</span>
       </Button>
-      <PopoverContent className="w-72" placement="bottom end">
+      <PopoverContent
+        className="w-72 max-w-[calc(100vw-2rem)]"
+        placement="bottom end"
+      >
         <PopoverDialog className="p-0">
           <div className="flex flex-col gap-3 p-3 text-[12px]">
             <div>
@@ -115,7 +118,7 @@ export function BoardDisplayMenu({
                       className={clsx(
                         "flex items-center justify-between rounded-md border px-2 py-1 text-left transition-colors",
                         active
-                          ? "border-accent/50 bg-accent/10 font-medium text-accent"
+                          ? "border-accent/50 bg-accent-soft font-medium text-accent-soft-foreground"
                           : "border-separator/70 text-foreground hover:bg-default",
                       )}
                       type="button"
@@ -143,7 +146,7 @@ export function BoardDisplayMenu({
                       className={clsx(
                         "rounded-md border px-2 py-1 transition-colors",
                         active
-                          ? "border-accent/50 bg-accent/10 font-medium text-accent"
+                          ? "border-accent/50 bg-accent-soft font-medium text-accent-soft-foreground"
                           : "border-separator/70 text-muted hover:bg-default hover:text-foreground",
                       )}
                       type="button"
@@ -205,7 +208,7 @@ export function BoardDisplayMenu({
                       className={clsx(
                         "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
                         enabled
-                          ? "border-accent/40 bg-accent/10 font-medium text-accent"
+                          ? "border-accent/40 bg-accent-soft font-medium text-accent-soft-foreground"
                           : "border-separator/70 text-muted hover:bg-default hover:text-foreground",
                       )}
                       type="button"

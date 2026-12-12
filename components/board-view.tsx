@@ -352,7 +352,7 @@ function AssigneeAvatar({
     <span
       className={clsx(
         dim,
-        "inline-flex shrink-0 items-center justify-center rounded-full bg-accent/15 font-semibold leading-none text-accent ring-1 ring-accent/25",
+        "inline-flex shrink-0 items-center justify-center rounded-full bg-accent-soft font-semibold leading-none text-accent-soft-foreground ring-1 ring-accent/25",
       )}
       title={label}
     >
@@ -466,7 +466,7 @@ function BoardCardContent({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {breached ? (
-            <span className="rounded border border-danger/25 bg-danger/12 px-1 py-px text-[9.5px] font-semibold uppercase tracking-wide text-danger">
+            <span className="rounded border border-danger/25 bg-danger-soft px-1 py-px text-[11px] font-semibold uppercase tracking-wide text-danger-soft-foreground">
               SLA
             </span>
           ) : null}
@@ -506,6 +506,7 @@ function BoardCardContent({
             "line-clamp-2 text-[13px] font-medium leading-[1.35]",
             settled ? "text-muted" : "text-foreground",
           )}
+          title={issue.title}
         >
           {issue.title}
         </p>
@@ -513,14 +514,14 @@ function BoardCardContent({
 
       {hasFooter ? (
         <div className="mt-2.5 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10.5px] text-muted">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-muted">
             {labels.slice(0, 2).map((label) => {
-              const color = label.color ?? "#94a3b8";
+              const color = label.color ?? "var(--muted)";
 
               return (
                 <span
                   key={label.id}
-                  className="inline-flex max-w-[7.5rem] items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-medium leading-4 text-foreground/85"
+                  className="inline-flex max-w-[7.5rem] items-center gap-1 rounded-full border px-1.5 py-px text-[11px] font-medium leading-4 text-foreground/85"
                   style={{
                     backgroundColor: `color-mix(in oklch, ${color} 12%, transparent)`,
                     borderColor: `color-mix(in oklch, ${color} 30%, var(--separator))`,
@@ -537,7 +538,7 @@ function BoardCardContent({
             })}
             {labels.length > 2 ? (
               <span
-                className="shrink-0 rounded-full bg-default px-1.5 py-px text-[10px] font-medium text-muted"
+                className="shrink-0 rounded-full bg-default px-1.5 py-px text-[11px] font-medium text-muted"
                 title={labels
                   .slice(2)
                   .map((l) => l.name)
@@ -553,7 +554,7 @@ function BoardCardContent({
               </span>
             ) : null}
             {estimateLabel ? (
-              <span className="rounded-md border border-separator/70 bg-surface px-1.5 py-px font-mono text-[10px] font-medium text-foreground/80">
+              <span className="rounded-md border border-separator/70 bg-surface px-1.5 py-px font-mono text-[11px] font-medium text-foreground/80">
                 {estimateLabel}
               </span>
             ) : null}
@@ -562,9 +563,9 @@ function BoardCardContent({
                 className={clsx(
                   "inline-flex items-center gap-1 rounded-md px-1.5 py-px font-medium tabular-nums",
                   due.tone === "danger"
-                    ? "bg-danger/12 text-danger"
+                    ? "bg-danger-soft text-danger-soft-foreground"
                     : due.tone === "warning"
-                      ? "bg-warning/15 text-warning"
+                      ? "bg-warning-soft text-warning-soft-foreground"
                       : "bg-surface text-muted",
                 )}
               >
@@ -768,7 +769,7 @@ function InlineQuickCreate({
       <input
         ref={inputRef}
         aria-label={`New issue title in ${columnLabel}`}
-        className="w-full bg-transparent text-[13px] font-medium text-foreground outline-none placeholder:text-muted/70"
+        className="w-full bg-transparent text-[13px] font-medium text-foreground outline-none placeholder:text-muted"
         disabled={submitting}
         placeholder={`Add to ${columnLabel}…`}
         value={title}
@@ -903,10 +904,10 @@ function Column({
           <span
             aria-hidden
             className="size-2.5 shrink-0 rounded-full"
-            style={{ background: color ?? "#94a3b8" }}
+            style={{ background: color ?? "var(--muted)" }}
           />
         )}
-        <span className="rounded-full bg-default px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground/80">
+        <span className="rounded-full bg-default px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-foreground/80">
           {issues.length}
         </span>
         <span
@@ -940,13 +941,16 @@ function Column({
           <span
             aria-hidden
             className="size-2.5 shrink-0 rounded-full ring-2 ring-background/80"
-            style={{ background: color ?? "#94a3b8" }}
+            style={{ background: color ?? "var(--muted)" }}
           />
         )}
-        <h2 className="min-w-0 truncate text-[13px] font-semibold leading-none text-foreground">
+        <h2
+          className="min-w-0 truncate text-[13px] font-semibold leading-none text-foreground"
+          title={label}
+        >
           {label}
         </h2>
-        <span className="rounded-full border border-separator/70 bg-background/90 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums text-foreground/80">
+        <span className="rounded-full border border-separator/70 bg-background/90 px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-foreground/80">
           {issues.length}
         </span>
         <div className="ml-auto flex items-center gap-0.5">
@@ -1000,7 +1004,7 @@ function Column({
           ) : null}
 
           {issues.length === 0 && !quickCreateOpen ? (
-            <div className="flex min-h-[120px] flex-1 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-separator/70 p-4 text-center text-[11.5px] text-muted/80">
+            <div className="flex min-h-[120px] flex-1 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-separator/70 p-4 text-center text-[12px] text-muted">
               <span>No issues · Drop here</span>
               {canCreate && workflowId ? (
                 <button
@@ -1035,7 +1039,7 @@ function Column({
 
           {issues.length > 0 && canCreate && workflowId && !quickCreateOpen ? (
             <button
-              className="mt-0.5 flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-[11.5px] font-medium text-muted/80 opacity-0 transition-[opacity,background-color,color] group-hover/col:opacity-100 focus:opacity-100 hover:bg-default/70 hover:text-foreground"
+              className="mt-0.5 flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-[12px] font-medium text-muted opacity-0 transition-[opacity,background-color,color] group-hover/col:opacity-100 focus:opacity-100 hover:bg-default/70 hover:text-foreground"
               type="button"
               onClick={onOpenQuickCreate}
             >
@@ -1722,7 +1726,7 @@ export function BoardView({
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       {issues.length === 0 && clearFiltersHref ? (
-        <div className="mx-4 mt-3 flex shrink-0 items-center justify-between gap-3 rounded-lg border border-separator bg-surface px-3.5 py-2 text-[12.5px]">
+        <div className="mx-4 mt-3 flex shrink-0 items-center justify-between gap-3 rounded-lg border border-separator bg-surface px-3.5 py-2 text-[13px]">
           <span className="text-muted">
             No issues match the current search or filters.
           </span>
@@ -1822,7 +1826,7 @@ export function BoardView({
             </span>
             <span className="h-3.5 w-px bg-separator" />
             <Button
-              className="h-6 px-2 text-[11.5px]"
+              className="h-6 px-2 text-[12px]"
               size="sm"
               variant="ghost"
               onPress={() => setPicker("status")}
@@ -1830,7 +1834,7 @@ export function BoardView({
               Status
             </Button>
             <Button
-              className="h-6 px-2 text-[11.5px]"
+              className="h-6 px-2 text-[12px]"
               size="sm"
               variant="ghost"
               onPress={() => setPicker("priority")}
@@ -1838,7 +1842,7 @@ export function BoardView({
               Priority
             </Button>
             <Button
-              className="h-6 px-2 text-[11.5px]"
+              className="h-6 px-2 text-[12px]"
               size="sm"
               variant="ghost"
               onPress={() => setPicker("assignee")}

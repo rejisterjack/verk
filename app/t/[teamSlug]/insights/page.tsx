@@ -141,7 +141,7 @@ function CumulativeFlowChart({ flow }: { flow: FlowDay[] }) {
                 y2={y}
               />
               <text
-                className="fill-muted text-[10px]"
+                className="fill-muted text-[11px]"
                 dominantBaseline="middle"
                 textAnchor="end"
                 x={padLeft - 6}
@@ -188,7 +188,7 @@ function CumulativeFlowChart({ flow }: { flow: FlowDay[] }) {
               })}
               {showLabel ? (
                 <text
-                  className="fill-muted text-[10px]"
+                  className="fill-muted text-[11px]"
                   textAnchor="middle"
                   x={x + barW / 2}
                   y={padTop + chartH + 15}
@@ -272,7 +272,7 @@ function WeeklyThroughputChart({
                 y2={y}
               />
               <text
-                className="fill-muted text-[10px]"
+                className="fill-muted text-[11px]"
                 dominantBaseline="middle"
                 textAnchor="end"
                 x={padLeft - 6}
@@ -315,7 +315,7 @@ function WeeklyThroughputChart({
                 y={padTop + chartH - doneH}
               />
               <text
-                className="fill-muted text-[10px]"
+                className="fill-muted text-[11px]"
                 textAnchor="middle"
                 x={x + pairW / 2}
                 y={padTop + chartH + 15}
@@ -666,8 +666,8 @@ export default async function InsightsPage({
               <span className="text-[12px] text-muted">
                 Save this filtered view as a reusable insight card:
               </span>
-              <div className="flex items-center gap-2">
-                <TextField isRequired className="w-56" name="name">
+              <div className="flex flex-wrap items-center gap-2">
+                <TextField isRequired className="w-full sm:w-56" name="name">
                   <Label className="sr-only">Save this filter</Label>
                   <Input
                     className={compactDateInput}
@@ -751,7 +751,10 @@ export default async function InsightsPage({
                           key={row.key}
                           className="flex items-center justify-between gap-2"
                         >
-                          <span className="truncate text-muted">
+                          <span
+                            className="truncate text-muted"
+                            title={row.label}
+                          >
                             {row.label}
                           </span>
                           <span className="font-medium tabular-nums text-foreground">
@@ -785,7 +788,10 @@ export default async function InsightsPage({
                 {groupedRows.map((row) => (
                   <li key={row.key} className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-foreground">
+                      <span
+                        className="truncate text-foreground"
+                        title={row.label}
+                      >
                         {row.label}
                       </span>
                       <span className="shrink-0 text-[12px] font-medium tabular-nums text-muted">
@@ -819,7 +825,10 @@ export default async function InsightsPage({
               {statusRows.map((row) => (
                 <li key={row.key} className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-foreground">
+                    <span
+                      className="truncate text-foreground"
+                      title={row.label}
+                    >
                       {row.label}
                     </span>
                     <span className="shrink-0 text-[12px] font-medium tabular-nums text-muted">
@@ -858,7 +867,10 @@ export default async function InsightsPage({
                 {stats.cycles.map((cycle) => (
                   <li key={cycle.id} className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-foreground">
+                      <span
+                        className="truncate text-foreground"
+                        title={cycle.name}
+                      >
                         {cycle.name}
                       </span>
                       <span className="shrink-0 text-[12px] font-medium tabular-nums text-muted">

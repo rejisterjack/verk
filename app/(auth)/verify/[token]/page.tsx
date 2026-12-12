@@ -11,7 +11,7 @@ export default async function VerifyEmailPage({
   const confirmed = token ? await completeEmailVerification(token) : false;
 
   return (
-    <div className="mx-auto w-full max-w-[420px] rounded-2xl border border-separator/80 bg-surface/90 p-8">
+    <div className="mx-auto w-full max-w-[420px] rounded-xl border border-separator/80 bg-surface/90 p-6 sm:p-8">
       <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
         {confirmed
           ? "Email confirmed"

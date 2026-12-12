@@ -136,7 +136,7 @@ export default async function InsightsBuilderPage({
               {result.buckets.slice(0, 40).map((bucket) => (
                 <li key={bucket.key} className="flex items-center gap-3">
                   <span
-                    className="w-40 shrink-0 truncate text-[13px]"
+                    className="w-28 shrink-0 truncate text-[13px] sm:w-40"
                     title={bucket.label}
                   >
                     {bucket.label}
@@ -149,7 +149,7 @@ export default async function InsightsBuilderPage({
                       }}
                     />
                   </div>
-                  <span className="w-24 shrink-0 text-right text-[12px] text-muted">
+                  <span className="w-20 shrink-0 text-right text-[12px] text-muted sm:w-24">
                     {bucket.value} {unit}
                   </span>
                 </li>

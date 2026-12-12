@@ -40,6 +40,10 @@
      bg-accent / text-accent (+ /15 … /40 opacity steps)       brand teal, links, focus
      text-danger / text-warning / text-success                 semantic states
      Accent is user-switchable (Settings → Appearance, data-accent variants below).
+     TINTED LABELS — a chip, badge or banner on a tint uses the soft pair,
+     never the raw hue on its own tint (3.7–4.4:1): bg-warning-soft with
+     text-warning-soft-foreground, likewise accent/success/danger. The pairs
+     are derived in the theme blocks below and clear 4.5:1 in both themes.
 
    RADIUS — Tailwind's default steps ARE the scale; use the utilities:
      rounded-md    6px   controls: buttons, inputs, selects, dropdowns + their items
@@ -58,6 +62,10 @@
      only for marketing headings (.font-display). Densities: 11px labels/meta,
      12px controls & dense lists, 13px body rows, 14px forms, 16px+ headings.
      --ui-text adapts to the density setting; prefer it in custom CSS.
+     Those steps are the whole scale: no size under 11px, no half-pixels, no
+     ad-hoc steps. The only exceptions are monogram initials inside fixed
+     avatar circles and the landing page's illustrative product mockups.
+     Enforced at the source by tests/unit/design-scale.test.ts.
 
    MOTION — entrance .animate-verk-rise (240ms–800ms cubic-bezier(0.22,1,0.36,1)),
      hover transitions 150ms opacity/color. Nothing bounces.
@@ -90,6 +98,18 @@
   --danger-hover: oklch(0.5 0.18 25);
   --warning-hover: oklch(0.5 0.16 65);
   --success-hover: oklch(0.46 0.12 155);
+  /* Soft variants (tinted chips, quiet alerts): the hue at 15% over paper, with its
+     label pulled a quarter toward the ink. The raw hue sits at 3.9–4.4:1 on its own
+     tint; the mixed label clears 5.6:1 here and 6.3:1 on dark paper (both themes
+     are recomputed whenever a semantic token changes — see docs/accessibility.md). */
+  --accent-soft: color-mix(in oklab, var(--accent) 15%, var(--background));
+  --accent-soft-foreground: color-mix(in oklab, var(--accent) 75%, var(--foreground));
+  --success-soft: color-mix(in oklab, var(--success) 15%, var(--background));
+  --success-soft-foreground: color-mix(in oklab, var(--success) 75%, var(--foreground));
+  --warning-soft: color-mix(in oklab, var(--warning) 15%, var(--background));
+  --warning-soft-foreground: color-mix(in oklab, var(--warning) 75%, var(--foreground));
+  --danger-soft: color-mix(in oklab, var(--danger) 15%, var(--background));
+  --danger-soft-foreground: color-mix(in oklab, var(--danger) 75%, var(--foreground));
   --canvas-card: oklch(1 0 0 / 0.85);
   --canvas-border: oklch(0.88 0.015 95);
   --canvas-glow: oklch(0.46 0.12 175 / 0.12);
@@ -138,6 +158,16 @@
   --danger-hover: oklch(0.7 0.16 25);
   --warning-hover: oklch(0.75 0.13 75);
   --success-hover: oklch(0.7 0.12 155);
+  /* Soft variants on dark paper: the hue lifts, so a slightly stronger tint keeps
+     the chip visible and the mixed label stays ≥ 6.3:1. */
+  --accent-soft: color-mix(in oklab, var(--accent) 18%, var(--background));
+  --accent-soft-foreground: color-mix(in oklab, var(--accent) 75%, var(--foreground));
+  --success-soft: color-mix(in oklab, var(--success) 18%, var(--background));
+  --success-soft-foreground: color-mix(in oklab, var(--success) 75%, var(--foreground));
+  --warning-soft: color-mix(in oklab, var(--warning) 18%, var(--background));
+  --warning-soft-foreground: color-mix(in oklab, var(--warning) 75%, var(--foreground));
+  --danger-soft: color-mix(in oklab, var(--danger) 18%, var(--background));
+  --danger-soft-foreground: color-mix(in oklab, var(--danger) 75%, var(--foreground));
   --canvas-card: oklch(0.17 0.018 250 / 0.7);
   --canvas-border: oklch(0.28 0.02 250 / 0.8);
   --canvas-glow: oklch(0.74 0.14 175 / 0.18);
@@ -235,6 +265,16 @@
 .dark[data-contrast="high"] {
   --muted: oklch(0.82 0.02 250);
   --separator: oklch(0.45 0.02 250);
+}
+
+@layer base {
+  /* Tailwind's preflight gives buttons the arrow cursor. A button is a pointer
+     target unless it is disabled or a utility says otherwise — board cards keep
+     their cursor-grab because utilities sit above this layer. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
 }
 
 @layer utilities {

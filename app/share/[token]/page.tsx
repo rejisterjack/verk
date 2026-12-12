@@ -76,7 +76,7 @@ export default async function SharedPage({
         </h1>
         {error === "passcode" ? (
           <p
-            className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-foreground"
+            className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-[12px] text-warning-soft-foreground"
             role="alert"
           >
             That passcode didn&apos;t work. Try again.
@@ -95,7 +95,7 @@ export default async function SharedPage({
             type="password"
           />
           <button
-            className="h-9 rounded-md bg-accent px-3 text-[13px] font-medium text-white"
+            className="h-9 rounded-md bg-accent px-3 text-[13px] font-medium text-accent-foreground"
             type="submit"
           >
             Open
@@ -139,7 +139,7 @@ export default async function SharedPage({
               placeholder="Add a comment…"
             />
             <button
-              className="h-9 rounded-md bg-accent px-3 text-[12px] font-medium text-white"
+              className="h-9 rounded-md bg-accent px-3 text-[12px] font-medium text-accent-foreground"
               type="submit"
             >
               Comment

@@ -110,7 +110,7 @@ function VelocityMiniChart({ cycles }: { cycles: CycleRow[] }) {
                 y={padTop + chartH - doneH}
               />
               <text
-                className="fill-muted text-[10px]"
+                className="fill-muted text-[11px]"
                 textAnchor="middle"
                 x={x + barW / 2}
                 y={padTop + chartH + 14}
@@ -396,7 +396,7 @@ export default async function DashboardsPage({
                     <span
                       className={
                         dashboard.shared
-                          ? "rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent"
+                          ? "rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-foreground"
                           : "rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium text-muted"
                       }
                     >
@@ -415,7 +415,7 @@ export default async function DashboardsPage({
                         value={dashboard.id}
                       />
                       <Button
-                        className="h-7 px-2.5 text-[12px] text-danger hover:bg-danger/10"
+                        className="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
                         size="sm"
                         type="submit"
                         variant="ghost"
@@ -446,10 +446,13 @@ export default async function DashboardsPage({
                           <div className="space-y-3">
                             <div className="flex items-start justify-between gap-2 border-b border-separator/70 pb-2">
                               <div className="flex min-w-0 items-center gap-2">
-                                <h3 className="truncate text-[13px] font-semibold text-foreground">
+                                <h3
+                                  className="truncate text-[13px] font-semibold text-foreground"
+                                  title={heading}
+                                >
                                   {heading}
                                 </h3>
-                                <span className="shrink-0 rounded-full border border-separator bg-surface px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-muted">
+                                <span className="shrink-0 rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium uppercase tracking-wider text-muted">
                                   {kindLabel}
                                 </span>
                               </div>

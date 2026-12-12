@@ -55,7 +55,7 @@ export function FavoriteButton({
       }}
     >
       {on ? (
-        <StarSolid className="size-4 text-amber-500" />
+        <StarSolid className="size-4 text-warning" />
       ) : (
         <StarOutline className="size-4" />
       )}

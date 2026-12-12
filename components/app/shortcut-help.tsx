@@ -16,7 +16,7 @@ function KeyCaps({ keys }: { keys: string }) {
     return (
       <span className="inline-flex shrink-0 items-center gap-1">
         <kbd className={kbdClass}>{first}</kbd>
-        <span className="text-[10px] text-muted">then</span>
+        <span className="text-[11px] text-muted">then</span>
         <kbd className={kbdClass}>{second}</kbd>
       </span>
     );
@@ -29,7 +29,7 @@ function KeyCaps({ keys }: { keys: string }) {
       <span className="inline-flex shrink-0 items-center gap-1">
         {parts.map((part, idx) => (
           <span key={part} className="inline-flex items-center gap-1">
-            {idx > 0 ? <span className="text-[10px] text-muted">/</span> : null}
+            {idx > 0 ? <span className="text-[11px] text-muted">/</span> : null}
             <kbd className={kbdClass}>{part}</kbd>
           </span>
         ))}
@@ -137,8 +137,8 @@ export function ShortcutHelp({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="relative w-48">
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <div className="relative min-w-0 flex-1 sm:w-48 sm:flex-none">
               <MagnifyingGlassIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
               <Input
                 aria-label="Filter keyboard shortcuts"

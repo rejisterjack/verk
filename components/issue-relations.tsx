@@ -186,7 +186,7 @@ export function IssueRelations({
             return (
               <li
                 key={r.id}
-                className="flex items-center justify-between rounded-lg border border-separator px-3 py-2"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator px-3 py-2"
               >
                 <span>
                   <span className="text-xs text-muted">
@@ -210,7 +210,7 @@ export function IssueRelations({
             <li className="text-muted">No relations yet.</li>
           ) : null}
         </ul>
-        <div className="mt-3 grid grid-cols-[minmax(9rem,12rem)_6rem_auto] items-end gap-2">
+        <div className="mt-3 grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(9rem,12rem)_6rem_auto]">
           <SelectField
             fullWidth
             label="Relation"
