@@ -1,25 +1,36 @@
 "use client";
 
+import type { Editor } from "@tiptap/core";
+
 import { useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { Collaboration } from "@tiptap/extension-collaboration";
+import { TextSelection } from "@tiptap/pm/state";
 import * as Y from "yjs";
 
 import { buildKnowledgeExtensions } from "@/lib/knowledge/editor-extensions";
+import { embedUrlFor } from "@/lib/knowledge/embeds";
+import {
+  ENGLISH_EDITOR_LABELS,
+  type EditorLabels,
+} from "@/lib/knowledge/labels";
 
 type SlashItem = { id: string; label: string; hint?: string };
 
-const SLASH_ITEMS: SlashItem[] = [
-  { id: "h2", label: "Heading 2" },
-  { id: "h3", label: "Heading 3" },
-  { id: "bullet", label: "Bulleted list" },
-  { id: "task", label: "Task list" },
-  { id: "code", label: "Code block" },
-  { id: "table", label: "Table" },
-  { id: "divider", label: "Divider" },
-  { id: "page", label: "Link to page…", hint: "search pages" },
-  { id: "mention", label: "Mention someone…", hint: "search people" },
-];
+/** Block actions for the `/` menu, in the reader's language. */
+function slashItems(slash: EditorLabels["slash"]): SlashItem[] {
+  return [
+    { id: "h2", label: slash.h2 },
+    { id: "h3", label: slash.h3 },
+    { id: "bullet", label: slash.bulletList },
+    { id: "task", label: slash.taskList },
+    { id: "code", label: slash.codeBlock },
+    { id: "table", label: slash.table },
+    { id: "divider", label: slash.divider },
+    { id: "page", label: slash.linkPage, hint: slash.hintPage },
+    { id: "mention", label: slash.mention, hint: slash.hintMention },
+  ];
+}
 
 /**
  * The Tiptap rich editor. All packages are pinned to one exact v3 release. Markdown is
@@ -35,6 +46,7 @@ export function TiptapMarkdownEditor({
   workspaceSlug,
   pageId,
   teamId,
+  labels = ENGLISH_EDITOR_LABELS,
 }: {
   initialMarkdown: string;
   onChange: (markdown: string) => void;
@@ -42,8 +54,90 @@ export function TiptapMarkdownEditor({
   workspaceSlug: string;
   pageId: string;
   teamId: string;
+  labels?: EditorLabels;
 }) {
   const lastEmitted = useRef<string | null>(null);
+  // The editor instance for the paste/drop handlers, which are created before
+  // `useEditor` returns and run after mount.
+  const editorRef = useRef<Editor | null>(null);
+  const fileInput = useRef<HTMLInputElement | null>(null);
+  const [feedback, setFeedback] = useState("");
+  const notify = (message: string) => {
+    setFeedback(message);
+    setTimeout(
+      () => setFeedback((current) => (current === message ? "" : current)),
+      4000,
+    );
+  };
+  const assetRoute = `/api/workspaces/${workspaceId}/knowledge/pages/${pageId}/assets`;
+
+  /** Upload image files as page assets and insert each at the cursor. */
+  async function insertImages(files: File[]) {
+    notify(labels.uploadingImage);
+    let failed = false;
+
+    for (const file of files) {
+      try {
+        const form = new FormData();
+
+        form.append("file", file);
+        const res = await fetch(assetRoute, { method: "POST", body: form });
+        const asset = (await res.json().catch(() => ({}))) as { id?: string };
+
+        if (!res.ok || !asset.id) {
+          failed = true;
+          continue;
+        }
+        // The authorized content route: renders for anyone who may view the
+        // page, and never exposes the raw storage URL.
+        const src = `${assetRoute}/${asset.id}/content?name=${encodeURIComponent(file.name)}`;
+        const alt = file.name.replace(/\.[^.]+$/, "");
+
+        editorRef.current
+          ?.chain()
+          .focus()
+          .insertContent([
+            { type: "image", attrs: { src, alt } },
+            { type: "paragraph" },
+          ])
+          .run();
+      } catch {
+        failed = true;
+      }
+    }
+    notify(failed ? labels.imageUploadFailed : "");
+  }
+
+  /** Insert an embed for a URL, or explain why it cannot be one. */
+  function insertEmbed(raw: string): boolean {
+    const embed = embedUrlFor(raw.trim());
+
+    if (!embed) {
+      notify(labels.notEmbeddable);
+
+      return false;
+    }
+    editorRef.current
+      ?.chain()
+      .focus()
+      .insertContent([
+        {
+          type: "embed",
+          attrs: {
+            src: embed.src,
+            provider: embed.provider,
+            title: embed.provider,
+          },
+        },
+        { type: "paragraph" },
+      ])
+      .run();
+
+    return true;
+  }
+
+  const imageFiles = (list: FileList | null | undefined) =>
+    Array.from(list ?? []).filter((file) => file.type.startsWith("image/"));
   // Slash menu: `/` at the start of a line opens block actions and insert searches.
   const [slash, setSlash] = useState<{
     query: string;
@@ -231,7 +325,10 @@ export function TiptapMarkdownEditor({
   const editor = useEditor(
     {
       extensions: [
-        ...buildKnowledgeExtensions({ undoRedo: collab ? false : undefined }),
+        ...buildKnowledgeExtensions({
+          undoRedo: collab ? false : undefined,
+          placeholder: labels.placeholder ?? "",
+        }),
         // When realtime collaboration is live, the Yjs doc is the transient editing
         // state; markdown output still flows through the normal autosave path.
         ...(collab
@@ -257,14 +354,52 @@ export function TiptapMarkdownEditor({
         attributes: {
           class:
             "tiptap-content min-h-[380px] px-4 py-3 text-[13.5px] leading-6 text-foreground outline-none",
-          "aria-label": "Page content (rich text)",
+          "aria-label": labels.contentRich,
           role: "textbox",
+        },
+        // Pasted images upload as page assets; a pasted video/Figma link on
+        // its own becomes an embed.
+        handlePaste: (_view, event) => {
+          const files = imageFiles(event.clipboardData?.files);
+
+          if (files.length > 0) {
+            void insertImages(files);
+
+            return true;
+          }
+          const text = event.clipboardData?.getData("text/plain")?.trim() ?? "";
+
+          return /^https:\/\/\S+$/.test(text) ? insertEmbed(text) : false;
+        },
+        handleDrop: (view, event, _slice, moved) => {
+          if (moved) return false;
+          const files = imageFiles(event.dataTransfer?.files);
+
+          if (files.length === 0) return false;
+          const spot = view.posAtCoords({
+            left: event.clientX,
+            top: event.clientY,
+          });
+
+          if (spot)
+            view.dispatch(
+              view.state.tr.setSelection(
+                TextSelection.near(view.state.doc.resolve(spot.pos)),
+              ),
+            );
+          void insertImages(files);
+
+          return true;
         },
       },
     },
     // Re-create once the collaboration doc attaches (feature-gated, at most one swap).
-    [collab],
+    [collab, labels],
   );
+
+  useEffect(() => {
+    editorRef.current = editor;
+  }, [editor]);
 
   // Adopt externally changed content (a server merge) without clobbering local typing:
   // only reset when the prop differs from both the last thing we emitted and the doc.
@@ -353,68 +488,132 @@ export function TiptapMarkdownEditor({
   return (
     <div className="rounded-lg border border-separator bg-background">
       <div
-        aria-label="Formatting"
+        aria-label={labels.formatting}
         className="flex flex-wrap items-center gap-0.5 border-b border-separator px-2 py-1.5"
         role="toolbar"
       >
-        {button("H2", editor.isActive("heading", { level: 2 }), () =>
-          editor.chain().focus().toggleHeading({ level: 2 }).run(),
+        {button(
+          "H2",
+          editor.isActive("heading", { level: 2 }),
+          () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
+          labels.toolbar.h2,
         )}
-        {button("H3", editor.isActive("heading", { level: 3 }), () =>
-          editor.chain().focus().toggleHeading({ level: 3 }).run(),
+        {button(
+          "H3",
+          editor.isActive("heading", { level: 3 }),
+          () => editor.chain().focus().toggleHeading({ level: 3 }).run(),
+          labels.toolbar.h3,
         )}
-        {button("B", editor.isActive("bold"), () =>
-          editor.chain().focus().toggleBold().run(),
+        {button(
+          "B",
+          editor.isActive("bold"),
+          () => editor.chain().focus().toggleBold().run(),
+          labels.toolbar.bold,
         )}
-        {button("I", editor.isActive("italic"), () =>
-          editor.chain().focus().toggleItalic().run(),
+        {button(
+          "I",
+          editor.isActive("italic"),
+          () => editor.chain().focus().toggleItalic().run(),
+          labels.toolbar.italic,
         )}
-        {button("S", editor.isActive("strike"), () =>
-          editor.chain().focus().toggleStrike().run(),
+        {button(
+          "S",
+          editor.isActive("strike"),
+          () => editor.chain().focus().toggleStrike().run(),
+          labels.toolbar.strike,
         )}
-        {button("U", editor.isActive("underline"), () =>
-          editor.chain().focus().toggleUnderline().run(),
+        {button(
+          "U",
+          editor.isActive("underline"),
+          () => editor.chain().focus().toggleUnderline().run(),
+          labels.toolbar.underline,
         )}
-        {button("`", editor.isActive("code"), () =>
-          editor.chain().focus().toggleCode().run(),
+        {button(
+          "`",
+          editor.isActive("code"),
+          () => editor.chain().focus().toggleCode().run(),
+          labels.toolbar.code,
         )}
-        {button("•", editor.isActive("bulletList"), () =>
-          editor.chain().focus().toggleBulletList().run(),
+        {button(
+          "•",
+          editor.isActive("bulletList"),
+          () => editor.chain().focus().toggleBulletList().run(),
+          labels.toolbar.bulletList,
         )}
-        {button("1.", editor.isActive("orderedList"), () =>
-          editor.chain().focus().toggleOrderedList().run(),
+        {button(
+          "1.",
+          editor.isActive("orderedList"),
+          () => editor.chain().focus().toggleOrderedList().run(),
+          labels.toolbar.orderedList,
         )}
-        {button("☑", editor.isActive("taskList"), () =>
-          editor.chain().focus().toggleTaskList().run(),
+        {button(
+          "☑",
+          editor.isActive("taskList"),
+          () => editor.chain().focus().toggleTaskList().run(),
+          labels.toolbar.taskList,
         )}
-        {button("❝", editor.isActive("blockquote"), () =>
-          editor.chain().focus().toggleBlockquote().run(),
+        {button(
+          "❝",
+          editor.isActive("blockquote"),
+          () => editor.chain().focus().toggleBlockquote().run(),
+          labels.toolbar.quote,
         )}
-        {button("{}", editor.isActive("codeBlock"), () =>
-          editor.chain().focus().toggleCodeBlock().run(),
+        {button(
+          "{}",
+          editor.isActive("codeBlock"),
+          () => editor.chain().focus().toggleCodeBlock().run(),
+          labels.toolbar.codeBlock,
         )}
-        {button("—", false, () =>
-          editor.chain().focus().setHorizontalRule().run(),
+        {button(
+          "—",
+          false,
+          () => editor.chain().focus().setHorizontalRule().run(),
+          labels.toolbar.divider,
         )}
-        {button("▦", false, () =>
-          editor
-            .chain()
-            .focus()
-            .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
-            .run(),
-        )}
-        {button("🔗", editor.isActive("link"), () => {
-          const url = window.prompt("Link URL");
-
-          if (url)
+        {button(
+          "▦",
+          false,
+          () =>
             editor
               .chain()
               .focus()
-              .extendMarkRange("link")
-              .setLink({ href: url })
-              .run();
-          else editor.chain().focus().unsetLink().run();
-        })}
+              .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+              .run(),
+          labels.toolbar.table,
+        )}
+        {button(
+          "🔗",
+          editor.isActive("link"),
+          () => {
+            const url = window.prompt(labels.linkUrl);
+
+            if (url)
+              editor
+                .chain()
+                .focus()
+                .extendMarkRange("link")
+                .setLink({ href: url })
+                .run();
+            else editor.chain().focus().unsetLink().run();
+          },
+          labels.toolbar.link,
+        )}
+        {button(
+          "🖼",
+          false,
+          () => fileInput.current?.click(),
+          labels.toolbar.image,
+        )}
+        {button(
+          "▶",
+          false,
+          () => {
+            const url = window.prompt(labels.embedUrl);
+
+            if (url) insertEmbed(url);
+          },
+          labels.toolbar.embed,
+        )}
         {button(
           "💬",
           false,
@@ -445,9 +644,31 @@ export function TiptapMarkdownEditor({
               }),
             );
           },
-          "Comment on selection",
+          labels.toolbar.comment,
         )}
       </div>
+      {feedback ? (
+        <p
+          aria-live="polite"
+          className="border-b border-separator px-3 py-1.5 text-[12px] text-muted"
+          role="status"
+        >
+          {feedback}
+        </p>
+      ) : null}
+      <input
+        ref={fileInput}
+        hidden
+        multiple
+        accept="image/*"
+        type="file"
+        onChange={(event) => {
+          const files = imageFiles(event.target.files);
+
+          event.target.value = "";
+          if (files.length > 0) void insertImages(files);
+        }}
+      />
       {slash ? (
         <div
           className="fixed z-40 max-h-64 w-64 overflow-y-auto rounded-lg border border-separator bg-overlay p-1 shadow-lg"
@@ -455,28 +676,32 @@ export function TiptapMarkdownEditor({
           style={{ top: slash.top, left: slash.left }}
         >
           {slash.mode === "items" ? (
-            SLASH_ITEMS.filter((item) =>
-              item.label.toLowerCase().includes(slash.query.toLowerCase()),
-            ).map((item) => (
-              <button
-                key={item.id}
-                className="flex w-full items-center justify-between px-2.5 py-1.5 text-left text-[12px] text-foreground hover:bg-default/60"
-                role="menuitem"
-                type="button"
-                onClick={() => applySlash(item)}
-              >
-                {item.label}
-                {item.hint ? (
-                  <span className="text-[11px] text-muted">{item.hint}</span>
-                ) : null}
-              </button>
-            ))
+            slashItems(labels.slash)
+              .filter((item) =>
+                item.label.toLowerCase().includes(slash.query.toLowerCase()),
+              )
+              .map((item) => (
+                <button
+                  key={item.id}
+                  className="flex w-full items-center justify-between px-2.5 py-1.5 text-left text-[12px] text-foreground hover:bg-default/60"
+                  role="menuitem"
+                  type="button"
+                  onClick={() => applySlash(item)}
+                >
+                  {item.label}
+                  {item.hint ? (
+                    <span className="text-[11px] text-muted">{item.hint}</span>
+                  ) : null}
+                </button>
+              ))
           ) : (
             <>
               <input
                 className="h-7 w-full rounded-md border border-separator bg-background px-2 text-[12px] text-foreground"
                 placeholder={
-                  slash.mode === "page" ? "Search pages…" : "Search people…"
+                  slash.mode === "page"
+                    ? labels.slash.searchPages
+                    : labels.slash.searchPeople
                 }
                 onChange={(event) => {
                   if (slash.mode !== "items") {

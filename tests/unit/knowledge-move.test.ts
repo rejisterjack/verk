@@ -164,6 +164,8 @@ describe("updateKnowledgePage metadata + force", () => {
       "user-1",
       { title: "T", body: "# resolved\n" },
       "page-1",
+      // Knowledge bodies are stored in canonical Markdown form.
+      { canonicalizeBody: true },
     );
   });
 

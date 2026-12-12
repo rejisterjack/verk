@@ -4,6 +4,7 @@
  * is deterministic and idempotent: normalize(normalize(x)) === normalize(x), which the
  * round-trip fixture suite in tests/unit/knowledge-markdown.test.ts proves.
  */
+import { embedUrlFor } from "@/lib/knowledge/embeds";
 
 /** Mirrors the save endpoint's body limit. */
 export const MAX_MARKDOWN_BYTES = 50_000;
@@ -16,6 +17,8 @@ export const MAX_MARKDOWN_BYTES = 50_000;
  *  - Runs of 3+ blank lines collapse to a single blank line.
  *  - The document ends with at most one newline.
  *  - Tabs in leading indentation become two spaces (lists and code fences stay intact).
+ *  - Embed references (`![embed](url)`, see `lib/knowledge/embeds.ts`) are rewritten to
+ *    their embeddable form — outside code fences, where the text is an example.
  */
 export function normalizeMarkdown(text: string): string {
   const lf = text.replace(/\r\n?/g, "\n").replace(/\0/g, "");
@@ -42,7 +45,18 @@ export function normalizeMarkdown(text: string): string {
       continue;
     }
 
-    let next = line.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length));
+    let next = line
+      .replace(/^\t+/, (tabs) => "  ".repeat(tabs.length))
+      .replaceAll(
+        /!\[embed\]\(([^)\s]+)(\s+"[^"]*")?\)/g,
+        (whole: string, url: string, title?: string) => {
+          const embed = embedUrlFor(url);
+
+          return embed && embed.src !== url
+            ? `![embed](${embed.src}${title ?? ""})`
+            : whole;
+        },
+      );
 
     // Trailing whitespace: 2+ trailing spaces are a hard line break — keep exactly two.
     if (/\S/.test(next) && /\s{2,}$/.test(next)) {
@@ -105,6 +119,22 @@ export function uniquePageSlug(
 }
 
 export type MarkdownHeading = { level: 1 | 2 | 3 | 4 | 5 | 6; text: string };
+
+/**
+ * A stable, readable anchor for the nth heading of a page (`#imported-from-word-0`).
+ * Shared by the print view's table of contents and the read-only renderer, so the
+ * links and the ids they target can never disagree.
+ */
+export function headingAnchor(text: string, index: number): string {
+  const base = text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  return `${base || "section"}-${index}`;
+}
 
 /**
  * Extracts ATX headings for the page outline. Fenced code blocks are skipped so a

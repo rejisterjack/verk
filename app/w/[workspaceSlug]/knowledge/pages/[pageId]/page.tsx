@@ -6,7 +6,9 @@ import { KnowledgeAssetsPanel } from "@/components/knowledge-assets-panel";
 import { KnowledgeEditor } from "@/components/knowledge-editor";
 import { KnowledgeHeader } from "@/components/knowledge-header";
 import { KnowledgePageTools } from "@/components/knowledge-page-tools";
-import { MarkdownBody } from "@/components/markdown-body";
+import { KnowledgeSaveTemplate } from "@/components/knowledge-save-template";
+import { KnowledgeWordExport } from "@/components/knowledge-word-export";
+import { KnowledgePageBody } from "@/components/knowledge-page-body";
 import { ReviewerPicker } from "@/components/reviewer-picker";
 import { CommentAnchorBridge } from "@/components/comment-anchor-bridge";
 import { toggleFavoriteAction } from "@/lib/actions/favorites";
@@ -27,6 +29,9 @@ import {
   getKnowledgePage,
   listSpacePages,
 } from "@/lib/services/knowledge-pages";
+import { listTemplates } from "@/lib/services/page-templates";
+import { editorLabels } from "@/lib/knowledge/labels";
+import { serverTranslator } from "@/lib/server-locale";
 
 export default async function KnowledgePageView({
   params,
@@ -58,6 +63,10 @@ export default async function KnowledgePageView({
     detail.access.capability === "MANAGE";
   const canManage = detail.access.capability === "MANAGE";
   const canComment = canEdit || detail.access.capability === "COMMENT";
+  const t = await serverTranslator();
+  const labels = editorLabels(t);
+  const templates =
+    canEdit && !page.archivedAt ? await listTemplates(page.workspaceId!) : [];
   // Favorites are team-scoped rows (kind "doc"); the team's slug is needed for the
   // toggle action's refresh, and the star state drives the header button.
   const [starred, starTeam] = await Promise.all([
@@ -145,16 +154,29 @@ export default async function KnowledgePageView({
                 <input name="parentId" type="hidden" value={page.id} />
                 <input
                   required
-                  aria-label="New subpage title"
+                  aria-label={t("knowledge.newSubpageTitle")}
                   className="h-8 min-w-0 flex-1 rounded-md border border-separator bg-background px-2.5 text-[13px] text-foreground"
                   name="title"
-                  placeholder="New subpage title"
+                  placeholder={t("knowledge.newSubpageTitle")}
                 />
+                <select
+                  aria-label={t("knowledge.startFromTemplate")}
+                  className="h-8 max-w-48 rounded-md border border-separator bg-background px-2 text-[13px] text-foreground"
+                  defaultValue=""
+                  name="templateId"
+                >
+                  <option value="">{t("knowledge.blankPage")}</option>
+                  {templates.map((template) => (
+                    <option key={template.id} value={template.id}>
+                      {template.name}
+                    </option>
+                  ))}
+                </select>
                 <button
                   className="h-8 rounded-md border border-separator bg-surface px-3 text-[12px] font-medium text-foreground hover:bg-default"
                   type="submit"
                 >
-                  Add subpage
+                  {t("knowledge.addSubpage")}
                 </button>
               </form>
             ) : null}
@@ -187,6 +209,7 @@ export default async function KnowledgePageView({
                 initialBody={page.body}
                 initialRevision={page.revision}
                 initialTitle={page.title}
+                labels={labels}
                 pageId={page.id}
                 teamId={page.teamId}
                 workspaceId={page.workspaceId!}
@@ -199,7 +222,10 @@ export default async function KnowledgePageView({
                 </h1>
                 {page.body ? (
                   <div className="rounded-lg border border-separator bg-background p-4">
-                    <MarkdownBody text={page.body} />
+                    <KnowledgePageBody
+                      label={page.title}
+                      markdown={page.body}
+                    />
                   </div>
                 ) : (
                   <p className="text-[13px] italic text-muted">
@@ -550,6 +576,13 @@ export default async function KnowledgePageView({
             {canEdit && !page.archivedAt ? (
               <KnowledgePageTools
                 currentParentId={page.parentId}
+                labels={{
+                  organize: t("knowledge.organize"),
+                  moveUnder: t("knowledge.moveUnder"),
+                  spaceRoot: t("knowledge.spaceRoot"),
+                  moveToTop: t("knowledge.moveToTop"),
+                  couldNotMove: t("knowledge.couldNotMove"),
+                }}
                 pageId={page.id}
                 pages={spacePages.map((p) => ({
                   id: p.id,
@@ -562,7 +595,7 @@ export default async function KnowledgePageView({
             {detail.headings.length > 0 ? (
               <section className="rounded-xl border border-separator bg-overlay p-4 shadow-sm">
                 <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted">
-                  Outline
+                  {t("knowledge.outline")}
                 </h2>
                 <ul className="mt-2 space-y-1 text-[12px]">
                   {detail.headings.map((heading, index) => (
@@ -579,20 +612,49 @@ export default async function KnowledgePageView({
 
             <section className="rounded-xl border border-separator bg-overlay p-4 shadow-sm">
               <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted">
-                Export
+                {t("knowledge.export")}
               </h2>
               <a
                 download
-                className="mt-2 inline-block text-[12px] font-medium text-accent hover:underline"
+                className="mt-2 block text-[12px] font-medium text-accent hover:underline"
                 href={`/api/workspaces/${page.workspaceId}/knowledge/pages/${page.id}/export`}
               >
-                Download this page (.md)
+                {t("knowledge.downloadMd")}
               </a>
+              <a
+                className="mt-1.5 block text-[12px] font-medium text-accent hover:underline"
+                href={`/w/${workspaceSlug}/knowledge/pages/${page.id}/print`}
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                {t("knowledge.downloadPdf")}
+              </a>
+              <KnowledgeWordExport
+                body={page.body}
+                label={t("editor.exportWord")}
+                title={page.title}
+              />
             </section>
+
+            {canEdit && !page.archivedAt ? (
+              <KnowledgeSaveTemplate
+                body={page.body}
+                labels={{
+                  heading: t("knowledge.templates"),
+                  saveAsTemplate: t("knowledge.saveAsTemplate"),
+                  name: t("knowledge.templateName"),
+                  placeholder: t("knowledge.templateNamePlaceholder"),
+                  saved: t("knowledge.templateSaved"),
+                  failed: t("knowledge.templateFailed"),
+                }}
+                title={page.title}
+                workspaceId={page.workspaceId!}
+              />
+            ) : null}
 
             <section className="rounded-xl border border-separator bg-overlay p-4 shadow-sm">
               <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted">
-                History
+                {t("knowledge.history")}
               </h2>
               <ul className="mt-2 space-y-2 text-[12px]">
                 {detail.revisions.map((revision) => (
@@ -603,10 +665,10 @@ export default async function KnowledgePageView({
                     <span className="text-muted">
                       #{revision.revisionNumber} · {revision.kind.toLowerCase()}
                       {revision.id === page.currentRevisionId
-                        ? " · current"
+                        ? ` · ${t("knowledge.current")}`
                         : ""}
                       {revision.id === detail.approvedRevisionId
-                        ? " · approved"
+                        ? ` · ${t("knowledge.approved")}`
                         : ""}
                     </span>
                     {canEdit && revision.id !== page.currentRevisionId ? (
@@ -626,7 +688,7 @@ export default async function KnowledgePageView({
                           className="font-medium text-accent hover:underline"
                           type="submit"
                         >
-                          Restore
+                          {t("knowledge.restore")}
                         </button>
                       </form>
                     ) : null}
@@ -638,11 +700,11 @@ export default async function KnowledgePageView({
             {canEdit ? (
               <section className="rounded-xl border border-separator bg-overlay p-4 shadow-sm">
                 <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted">
-                  Danger zone
+                  {t("knowledge.dangerZone")}
                 </h2>
                 {page.archivedAt ? (
                   <p className="mt-2 text-[12px] text-muted">
-                    This page is archived. History is preserved.
+                    {t("knowledge.archivedNote")}
                   </p>
                 ) : (
                   <form
@@ -657,7 +719,7 @@ export default async function KnowledgePageView({
                       className="mt-2 text-[12px] font-medium text-danger hover:bg-danger/10 rounded-md px-2 py-1"
                       type="submit"
                     >
-                      Archive page
+                      {t("knowledge.archivePage")}
                     </button>
                   </form>
                 )}

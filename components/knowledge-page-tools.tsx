@@ -13,11 +13,25 @@ export function KnowledgePageTools({
   pageId,
   currentParentId,
   pages,
+  labels = {
+    organize: "Organize",
+    moveUnder: "Move page under",
+    spaceRoot: "Space root",
+    moveToTop: "Move to top",
+    couldNotMove: "Could not move the page",
+  },
 }: {
   workspaceId: string;
   pageId: string;
   currentParentId: string | null;
   pages: PageOption[];
+  labels?: {
+    organize: string;
+    moveUnder: string;
+    spaceRoot: string;
+    moveToTop: string;
+    couldNotMove: string;
+  };
 }) {
   const base = `/api/workspaces/${workspaceId}/knowledge/pages/${pageId}`;
   const [message, setMessage] = useState("");
@@ -32,7 +46,7 @@ export function KnowledgePageTools({
     const json = (await res.json().catch(() => ({}))) as { error?: string };
 
     if (!res.ok) {
-      setMessage(json.error ?? "Could not move the page");
+      setMessage(json.error ?? labels.couldNotMove);
 
       return;
     }
@@ -46,17 +60,17 @@ export function KnowledgePageTools({
   return (
     <section className="space-y-2 rounded-xl border border-separator bg-overlay p-4 shadow-sm">
       <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted">
-        Organize
+        {labels.organize}
       </h2>
       <select
-        aria-label="Move page under"
+        aria-label={labels.moveUnder}
         className="h-8 w-full rounded-md border border-separator bg-background px-2 text-[12px] text-foreground"
         value={currentParentId ?? ""}
         onChange={(event) =>
           void move({ parentId: event.target.value || null, position: 999 })
         }
       >
-        <option value="">Space root</option>
+        <option value="">{labels.spaceRoot}</option>
         {options.map((page) => (
           <option key={page.id} value={page.id}>
             {" ".repeat(page.depth * 2)}
@@ -70,7 +84,7 @@ export function KnowledgePageTools({
           type="button"
           onClick={() => void move({ position: 0 })}
         >
-          Move to top
+          {labels.moveToTop}
         </button>
       </div>
       {message ? (

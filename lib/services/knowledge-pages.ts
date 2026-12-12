@@ -9,7 +9,7 @@ import {
   uniquePageSlug,
 } from "@/lib/knowledge/markdown";
 import { slugifyPageSlug } from "@/lib/knowledge/markdown";
-import { findPageTemplate } from "@/lib/knowledge/templates";
+import { resolveTemplate } from "@/lib/services/page-templates";
 import {
   listPageReviews,
   notifyMentionedUsers,
@@ -106,7 +106,9 @@ export async function createKnowledgePage(
   const position =
     siblings.length > 0 ? Math.max(...siblings.map((s) => s.position)) + 1 : 0;
 
-  const template = input.body ? null : findPageTemplate(input.templateId);
+  const template = input.body
+    ? null
+    : await resolveTemplate(space.workspaceId, input.templateId);
   const created = await saveDocument(
     anchorTeamId,
     userId,
@@ -225,6 +227,9 @@ export async function updateKnowledgePage(
         : {}),
     },
     page.id,
+    // Knowledge bodies are canonical Markdown; a merge keeps the server's
+    // verbatim text for unchanged regions, so canonicalize the result too.
+    { canonicalizeBody: true },
   );
 }
 

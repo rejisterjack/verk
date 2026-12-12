@@ -320,6 +320,42 @@ export const workspacePaths = {
       responses: { "204": { description: "Deleted" } },
     },
   },
+  "/api/workspaces/{workspaceId}/page-templates": {
+    parameters: [workspaceIdRef],
+    get: {
+      operationId: "listPageTemplates",
+      summary:
+        "The workspace's page templates — the built-in set first, then its own; each carries source builtin|workspace (any workspace member)",
+      responses: { "200": { description: "Templates" } },
+    },
+    post: {
+      operationId: "createPageTemplate",
+      summary:
+        "Save a page template (any workspace member); names are unique per workspace",
+      requestBody: jsonBody({
+        type: "object",
+        required: ["name", "markdown"],
+        properties: {
+          name: { type: "string", minLength: 1, maxLength: 80 },
+          description: { type: "string", maxLength: 200 },
+          markdown: { type: "string" },
+        },
+      }),
+      responses: {
+        "201": { description: "Created template" },
+        "409": { description: "A template with that name already exists" },
+      },
+    },
+  },
+  "/api/workspaces/{workspaceId}/page-templates/{templateId}": {
+    parameters: [workspaceIdRef, idRef("templateId")],
+    delete: {
+      operationId: "deletePageTemplate",
+      summary:
+        "Delete a workspace template (its author or a workspace admin; built-ins cannot be deleted)",
+      responses: { "204": { description: "Deleted" } },
+    },
+  },
   "/api/workspaces/{workspaceId}/knowledge/search": {
     parameters: [workspaceIdRef],
     get: {

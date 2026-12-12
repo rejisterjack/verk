@@ -324,6 +324,7 @@ model Workspace {
   documentGrants         DocumentGrant[]
   documents              Document[]
   phaseTemplates         PhaseTemplate[]
+  pageTemplates          PageTemplate[]
   /// External share links stay disabled until a workspace admin turns them on.
   knowledgeSharesEnabled Boolean                 @default(false)
   /// Maximum lifetime admins allow for share links, in days. Null = unlimited.
@@ -1823,6 +1824,25 @@ model PhaseTemplate {
   /// [{ name, goal, requirements: [{ type: "EVIDENCE", label }] }] — only EVIDENCE
   /// requirements are templatable; every other type targets live project entities.
   phases      Json
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, name])
+}
+
+/// A workspace's own page template: the Markdown a new page starts from.
+/// Built-in templates live in `lib/knowledge/templates.ts`; these are the ones
+/// members save for each other. Content is canonical Markdown, never a locked
+/// structure — a page created from one is an ordinary draft.
+model PageTemplate {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  description String   @default("") @db.Text
+  markdown    String   @db.Text
   createdById String
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

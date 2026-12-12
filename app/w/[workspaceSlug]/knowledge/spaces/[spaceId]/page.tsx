@@ -10,7 +10,8 @@ import { prisma } from "@/lib/db";
 import { knowledgeWorkspaceEnabled } from "@/lib/feature-flags";
 import { listSpacePages } from "@/lib/services/knowledge-pages";
 import { resolveSpaceAccess } from "@/lib/services/knowledge-policy";
-import { PAGE_TEMPLATES } from "@/lib/knowledge/templates";
+import { listTemplates } from "@/lib/services/page-templates";
+import { serverTranslator } from "@/lib/server-locale";
 
 type PageNode = {
   id: string;
@@ -98,6 +99,8 @@ export default async function KnowledgeSpacePage({
   const pages = await listSpacePages(spaceId, principal);
   const canEdit =
     access.capability === "EDIT" || access.capability === "MANAGE";
+  const templates = canEdit ? await listTemplates(space.workspaceId) : [];
+  const t = await serverTranslator();
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
@@ -140,21 +143,22 @@ export default async function KnowledgeSpacePage({
           >
             <input
               required
-              aria-label="New page title"
+              aria-label={t("knowledge.newPageTitle")}
               className="h-8 min-w-0 flex-1 rounded-md border border-separator bg-background px-2.5 text-[13px] text-foreground"
               name="title"
-              placeholder="New page title"
+              placeholder={t("knowledge.newPageTitle")}
             />
             <select
-              aria-label="Template"
-              className="h-8 rounded-md border border-separator bg-background px-2 text-[13px] text-foreground"
+              aria-label={t("knowledge.startFromTemplate")}
+              className="h-8 max-w-56 rounded-md border border-separator bg-background px-2 text-[13px] text-foreground"
               defaultValue=""
               name="templateId"
             >
-              <option value="">Blank page</option>
-              {PAGE_TEMPLATES.map((tpl) => (
+              <option value="">{t("knowledge.blankPage")}</option>
+              {templates.map((tpl) => (
                 <option key={tpl.id} value={tpl.id}>
                   {tpl.name}
+                  {tpl.source === "workspace" ? " ·" : ""}
                 </option>
               ))}
             </select>
@@ -162,7 +166,7 @@ export default async function KnowledgeSpacePage({
               className="h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-white transition-colors hover:bg-accent/90"
               type="submit"
             >
-              Create page
+              {t("knowledge.createPage")}
             </button>
           </form>
         ) : null}

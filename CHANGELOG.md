@@ -15,6 +15,25 @@ release, versions are anchored to `package.json`.
 
 ### Added
 
+- **Images in pages**: paste or drop an image and it uploads as a page asset and
+  renders inline, written as `![alt](…/assets/{id}/content)` in the canonical
+  Markdown — the long-standing "images degrade to alt text" gap is closed, and the
+  round-trip suite now pins images and embeds.
+- **Embeds**: paste a YouTube, Vimeo, Loom or Figma link to embed it
+  (`![embed](…)` in Markdown; watch URLs normalized to privacy-friendly embeds).
+- **Word import and export**: `.docx` → Markdown on import (headings, emphasis,
+  lists and task boxes, quotes, code, tables, links) and Markdown → `.docx` on
+  export, with no new dependency.
+- **PDF export**: a print view with a table of contents and print typography.
+- **Preview you can trust**: the editor's Preview and the print view render through
+  the same pipeline as the editor itself, so GFM tables and task lists appear as
+  tables and checkboxes instead of raw Markdown (and embeds size to 16:9).
+- **Workspace page templates**: save a page as a template, start new pages and
+  subpages from it (`PageTemplate` model, additive migration
+  `20261216000000_page_templates`, REST under `/api/workspaces/{id}/page-templates`).
+- **The knowledge editor in four languages**: tabs, toolbar, slash menu, status
+  messages, prompts and the page sidebar now follow the reader's language
+  (English, German, French, Spanish).
 - `SECURITY.md` with a private reporting policy (GitHub Security Advisories).
 - This changelog.
 

@@ -90,6 +90,47 @@ Passcodes are bcrypt-hashed and travel only via POST; a solved passcode mints a
 short-lived HttpOnly · Secure · SameSite=Lax cookie. Workspace admins cap link lifetime
 (`PATCH /api/workspaces/{id}/knowledge/settings`). Rate-limited and non-enumerating.
 
+## Media, Word and PDF, templates
+
+Everything below writes canonical Markdown — the stored body stays portable and
+searchable, and the Markdown round-trip suite (`tests/unit/knowledge-tiptap-roundtrip.test.ts`)
+pins each form:
+
+- **Images** are `![alt](src)` with `src` pointing at the page's authorized asset
+  route (`…/assets/{id}/content?name=…`), so they render for anyone who may view
+  the page and never expose a raw storage URL. Pasting or dropping an image in the
+  editor uploads it as a page asset (EDIT on the page, 10 MB, MIME signature
+  checked) and inserts the reference; the toolbar's image button does the same from
+  a file picker. Images written mid-sentence stay inline; one on its own line is
+  its own paragraph.
+- **Embeds** (YouTube, Vimeo, Loom, Figma) are the image syntax with the alt
+  sentinel `embed`: `![embed](https://www.youtube-nocookie.com/embed/…)`. Watch and
+  share URLs are normalized to the embeddable form on the way in (`lib/knowledge/embeds.ts`),
+  and the canonical form is what gets stored: `normalizeMarkdown` rewrites
+  `![embed](…)` references, so a page saved from source mode, the API or MCP ends up
+  with the embeddable URL too (outside code fences, where the text is an example).
+  Only `https` addresses of known providers become iframes — anything else stays a
+  plain link, and a sentinel for an unknown provider stays a plain image reference
+  so the URL never disappears. Pasting a video or Figma link on its own inserts the
+  embed.
+- **Word**: *Import .docx* turns a Word document into Markdown (headings,
+  emphasis, lists and task boxes, quotes, code, tables, links; `lib/knowledge/docx.ts`,
+  no extra dependency — a .docx is a ZIP of XML). *Download as Word* renders the
+  page as a .docx with real heading styles, list numbering, a bordered table and
+  clickable links. Importing replaces the page's content after a confirmation.
+- **PDF**: *Download as PDF* opens a print view (`…/pages/{id}/print`) with a title
+  block, a table of contents and print typography, and opens the browser's print
+  dialog once the body is rendered — Save as PDF is a destination there.
+- **One renderer everywhere**: the read-only view, Preview and the print view render the
+  body through the same Tiptap pipeline the editor uses (`KnowledgePageBody`), so tables,
+  task boxes, images and embeds look identical for viewers, in Preview and on paper. The
+  contents links and the heading ids they target come from one `headingAnchor` helper.
+- **Workspace templates**: *Save as template* (page sidebar, editors) stores the
+  editor's **live draft** — including edits not yet saved — as a workspace template
+  (`PageTemplate`; names unique per workspace, any member can save, the author or a
+  workspace admin can delete). New-page and new-subpage pickers list the built-in
+  templates first, then the workspace's own. REST: `/api/workspaces/{id}/page-templates`.
+
 ## Recovery procedures
 
 - **Parked document conflict (offline)**: open the page online — the editor shows

@@ -107,7 +107,9 @@ for saves, `inheritAccess`). History is append-only: `DocumentRevision`
 `DocumentShareLink` (hashed passcode, scope, expiry), `DocumentGrant` (direct
 page grants), `DocumentView`, `DocumentAsset` (private storage; authorized
 downloads), `DocumentLink` (page ↔ issue). The legacy team-documents surface
-reads the same rows through the knowledge policy.
+reads the same rows through the knowledge policy. `PageTemplate` holds a
+workspace's own page templates (name unique per workspace, canonical Markdown);
+the built-in set is static code in `lib/knowledge/templates.ts`.
 
 ### Agent control plane
 

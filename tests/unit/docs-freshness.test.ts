@@ -134,7 +134,11 @@ describe("docs freshness", () => {
     const broken: string[] = [];
 
     for (const doc of docs) {
-      const source = read(doc);
+      // Code blocks and inline code show Markdown syntax as examples — a `](…)`
+      // in there is documentation, not a link.
+      const source = read(doc)
+        .replace(/```[\s\S]*?```/g, "")
+        .replace(/`[^`\n]*`/g, "");
 
       for (const match of source.matchAll(/\]\(([^)]+)\)/g)) {
         const link = match[1];

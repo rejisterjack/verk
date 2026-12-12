@@ -3,13 +3,25 @@
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { MarkdownBody } from "@/components/markdown-body";
+import { KNOWLEDGE_BODY_STYLES } from "@/lib/knowledge/body-styles";
 import { countWords } from "@/lib/knowledge/markdown";
+import {
+  ENGLISH_EDITOR_LABELS,
+  type EditorLabels,
+} from "@/lib/knowledge/labels";
 
 const TiptapMarkdownEditor = dynamic(
   () =>
     import("@/components/knowledge-tiptap").then(
       (mod) => mod.TiptapMarkdownEditor,
+    ),
+  { ssr: false },
+);
+
+const KnowledgePageBody = dynamic(
+  () =>
+    import("@/components/knowledge-page-body").then(
+      (mod) => mod.KnowledgePageBody,
     ),
   { ssr: false },
 );
@@ -37,6 +49,7 @@ export function KnowledgeEditor({
   initialTitle,
   initialBody,
   initialRevision,
+  labels = ENGLISH_EDITOR_LABELS,
 }: {
   workspaceId: string;
   workspaceSlug: string;
@@ -45,6 +58,7 @@ export function KnowledgeEditor({
   initialTitle: string;
   initialBody: string;
   initialRevision: number;
+  labels?: EditorLabels;
 }) {
   const [title, setTitle] = useState(initialTitle);
   const [body, setBody] = useState(initialBody);
@@ -62,9 +76,52 @@ export function KnowledgeEditor({
     server: string;
   } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const docxInput = useRef<HTMLInputElement | null>(null);
 
   const dirty = title !== savedTitle || body !== savedBody;
+
+  // Share the live draft with the page's other panels: "Save as template"
+  // captures what the editor holds now, not the body the page rendered with.
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("verk-knowledge-draft", { detail: { title, body } }),
+    );
+  }, [title, body]);
   const words = useMemo(() => countWords(body), [body]);
+
+  /** Replace the page with a Word document's content (Markdown is canonical). */
+  async function importWord(file: File) {
+    try {
+      const { docxToMarkdown } = await import("@/lib/knowledge/docx");
+      const markdown = docxToMarkdown(new Uint8Array(await file.arrayBuffer()));
+
+      if (body.trim() && !window.confirm(labels.importReplaceConfirm)) return;
+      setBody(markdown);
+      setMessage(labels.imported);
+    } catch {
+      setMessage(labels.importFailed);
+      setStatus("error");
+      setTimeout(() => setStatus((s) => (s === "error" ? "idle" : s)), 4000);
+    }
+  }
+
+  /** The page as a .docx, generated in the browser. */
+  async function exportWord() {
+    const { docxFileName, markdownToDocx } =
+      await import("@/lib/knowledge/docx");
+    const bytes = markdownToDocx(body, { title });
+    const url = URL.createObjectURL(
+      new Blob([bytes as BlobPart], {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }),
+    );
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = docxFileName(title);
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
   async function save(nextTitle: string, nextBody: string) {
     setStatus("saving");
@@ -90,7 +147,7 @@ export function KnowledgeEditor({
       setSavedTitle(nextTitle);
       setSavedBody(nextBody);
       setStatus("saved");
-      setMessage("Offline — saved locally and queued to sync.");
+      setMessage(labels.offlineQueued);
       setTimeout(() => setStatus((s) => (s === "saved" ? "idle" : s)), 2000);
 
       return true;
@@ -130,13 +187,9 @@ export function KnowledgeEditor({
             local: nextBody,
             server: server.body ?? savedBody,
           });
-          setMessage(
-            "Someone else saved this page. Choose how to combine the versions.",
-          );
+          setMessage(labels.someoneSaved);
         } catch {
-          setMessage(
-            "Someone else saved this page. Reload to see their version.",
-          );
+          setMessage(labels.reloadToSee);
         }
 
         return;
@@ -163,7 +216,7 @@ export function KnowledgeEditor({
       // than showing an error the user cannot act on.
       if (await queueOffline()) return;
       setStatus("error");
-      setMessage("Could not save. Retrying with your next change…");
+      setMessage(labels.saveRetry);
     }
   }
 
@@ -178,7 +231,7 @@ export function KnowledgeEditor({
       setSavedBody(choice.body);
       setTitle(savedTitle);
       setStatus("idle");
-      setMessage("Kept their version.");
+      setMessage(labels.keptTheirs);
 
       return;
     }
@@ -196,7 +249,7 @@ export function KnowledgeEditor({
     );
 
     if (!response.ok) {
-      setMessage("Could not save the resolution. Try again.");
+      setMessage(labels.couldNotResolve);
 
       return;
     }
@@ -214,9 +267,7 @@ export function KnowledgeEditor({
     setBody(saved.body);
     setStatus("idle");
     setMessage(
-      choice.action === "merged"
-        ? "Saved the merged result."
-        : "Kept your version.",
+      choice.action === "merged" ? labels.savedMerged : labels.keptYours,
     );
   }
 
@@ -250,14 +301,14 @@ export function KnowledgeEditor({
   return (
     <div className="space-y-3">
       <input
-        aria-label="Page title"
+        aria-label={labels.pageTitle}
         className="w-full border-none bg-transparent text-[22px] font-semibold tracking-tight text-foreground outline-none"
         value={title}
         onChange={(event) => setTitle(event.target.value)}
       />
-      <div className="flex items-center justify-between gap-2 border-b border-separator pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator pb-2">
         <div
-          aria-label="Editor mode"
+          aria-label={labels.formatting}
           className="flex items-center gap-1"
           role="tablist"
         >
@@ -272,7 +323,7 @@ export function KnowledgeEditor({
             type="button"
             onClick={() => setMode("write")}
           >
-            Write
+            {labels.write}
           </button>
           <button
             aria-selected={mode === "source"}
@@ -285,7 +336,7 @@ export function KnowledgeEditor({
             type="button"
             onClick={() => setMode("source")}
           >
-            Source
+            {labels.source}
           </button>
           <button
             aria-selected={mode === "preview"}
@@ -298,22 +349,50 @@ export function KnowledgeEditor({
             type="button"
             onClick={() => setMode("preview")}
           >
-            Preview
+            {labels.preview}
           </button>
         </div>
-        <p aria-live="polite" className="text-[12px] tabular-nums text-muted">
-          {words} {words === 1 ? "word" : "words"}
-          {" · "}
-          {status === "saving"
-            ? "Saving…"
-            : status === "saved"
-              ? "Saved"
-              : status === "dirty"
-                ? "Unsaved changes"
-                : status === "conflict" || status === "error"
-                  ? message
-                  : "Up to date"}
-        </p>
+        <div className="flex items-center gap-2">
+          <input
+            ref={docxInput}
+            hidden
+            accept=".docx"
+            type="file"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+
+              event.target.value = "";
+              if (file) void importWord(file);
+            }}
+          />
+          <button
+            className="rounded-md px-2 py-1 text-[12px] font-medium text-muted transition-colors hover:bg-default/60 hover:text-foreground"
+            type="button"
+            onClick={() => docxInput.current?.click()}
+          >
+            {labels.importWord}
+          </button>
+          <button
+            className="rounded-md px-2 py-1 text-[12px] font-medium text-muted transition-colors hover:bg-default/60 hover:text-foreground"
+            type="button"
+            onClick={() => void exportWord()}
+          >
+            {labels.exportWord}
+          </button>
+          <p aria-live="polite" className="text-[12px] tabular-nums text-muted">
+            {words} {words === 1 ? labels.word : labels.words}
+            {" · "}
+            {status === "saving"
+              ? labels.saving
+              : status === "saved"
+                ? labels.saved
+                : status === "dirty"
+                  ? labels.unsaved
+                  : status === "conflict" || status === "error"
+                    ? message
+                    : labels.upToDate}
+          </p>
+        </div>
       </div>
 
       {conflict ? (
@@ -340,7 +419,7 @@ export function KnowledgeEditor({
             type="button"
             onClick={() => window.location.reload()}
           >
-            Reload
+            {labels.reload}
           </button>
         </div>
       ) : status === "conflict" ? (
@@ -353,9 +432,12 @@ export function KnowledgeEditor({
       ) : null}
 
       {mode === "write" ? (
-        <div className="prose prose-sm max-w-none [&_.tiptap-content:focus]:outline-none [&_.tiptap-content_h1]:text-[20px] [&_.tiptap-content_h2]:text-[16px] [&_.tiptap-content_h3]:text-[14px] [&_.tiptap-content_p]:my-2 [&_.tiptap-content_ul]:my-2 [&_.tiptap-content_ol]:my-2 [&_.tiptap-content_li]:my-0.5 [&_.tiptap-content_blockquote]:border-l-2 [&_.tiptap-content_blockquote]:border-separator [&_.tiptap-content_blockquote]:pl-3 [&_.tiptap-content_pre]:rounded-md [&_.tiptap-content_pre]:bg-surface [&_.tiptap-content_pre]:p-3 [&_.tiptap-content_code]:text-xs [&_.tiptap-content_table]:border-collapse [&_.tiptap-content_td]:border [&_.tiptap-content_td]:border-separator [&_.tiptap-content_td]:px-2 [&_.tiptap-content_td]:py-1 [&_.tiptap-content_th]:border [&_.tiptap-content_th]:border-separator [&_.tiptap-content_th]:bg-surface [&_.tiptap-content_th]:px-2 [&_.tiptap-content_th]:py-1 [&_.tiptap-content_p_is-editor-empty:first-child]:text-muted">
+        // The editor mounts client-only; reserving its height keeps everything
+        // below it from jumping when it appears.
+        <div className={`${KNOWLEDGE_BODY_STYLES} min-h-[420px]`}>
           <TiptapMarkdownEditor
             initialMarkdown={body}
+            labels={labels}
             pageId={pageId}
             teamId={teamId}
             workspaceId={workspaceId}
@@ -365,7 +447,7 @@ export function KnowledgeEditor({
         </div>
       ) : mode === "source" ? (
         <textarea
-          aria-label="Page content (Markdown)"
+          aria-label={labels.contentSource}
           className="min-h-[420px] w-full resize-y rounded-lg border border-separator bg-background p-4 font-mono text-[12.5px] leading-6 text-foreground outline-none focus:border-accent"
           spellCheck={false}
           value={body}
@@ -373,7 +455,7 @@ export function KnowledgeEditor({
         />
       ) : (
         <div className="min-h-[420px] rounded-lg border border-separator bg-background p-4">
-          <MarkdownBody text={body} />
+          <KnowledgePageBody label={labels.contentRich} markdown={body} />
         </div>
       )}
     </div>

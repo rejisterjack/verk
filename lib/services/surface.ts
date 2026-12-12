@@ -18,6 +18,7 @@ import { isValidEmoji, MAX_DISTINCT_EMOJI } from "@/lib/reactions";
 import { assertRole } from "@/lib/roles";
 import { postSlackMessage } from "@/lib/slack";
 import { mergeThreeWay } from "@/lib/three-way-merge";
+import { normalizeMarkdown } from "@/lib/knowledge/markdown";
 import { sha256 } from "@/lib/utils";
 
 export async function toggleReaction(
@@ -302,6 +303,12 @@ export type SaveDocumentOptions = {
   /** Which surface produced the save. */
   source?: DocumentChangeSource;
   summary?: string;
+  /**
+   * Store the body in canonical Markdown form (`normalizeMarkdown`). Knowledge
+   * pages, whose bodies are canonical by contract, set this; the legacy docs
+   * surface stores what it is sent.
+   */
+  canonicalizeBody?: boolean;
 };
 
 /** How many autosave revisions a page keeps; other kinds are retained indefinitely. */
@@ -523,6 +530,13 @@ export async function saveDocument(
         bodyToWrite = reMerged.text;
       }
 
+      // The stored form is canonical Markdown whatever path produced it: a
+      // three-way merge keeps the server's verbatim text for unchanged regions,
+      // which may predate a canonicalization rule (embed URLs). Only applied
+      // when the save already changes the body, so a no-op save stays a no-op.
+      if (options.canonicalizeBody && fresh.body !== bodyToWrite) {
+        bodyToWrite = normalizeMarkdown(bodyToWrite);
+      }
       const changed = fresh.title !== data.title || fresh.body !== bodyToWrite;
       let currentRevisionId = fresh.currentRevisionId;
 
