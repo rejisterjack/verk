@@ -1,3 +1,15 @@
+/**
+ * app/api/workspaces/[workspaceId]/portfolio/initiatives
+ *
+ * POST — Create a workspace cross-team initiative
+ *
+ * PATCH — Update a workspace initiative (?id=)
+ *
+ * DELETE — Delete a workspace initiative (?id=)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import type { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";

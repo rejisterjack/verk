@@ -1,3 +1,13 @@
+/**
+ * app/api/workspaces/[workspaceId]/proposals
+ *
+ * GET — Change proposals, newest first
+ *
+ * POST — Create a protected change proposal (service accounts change things this way); supports idempotencyKey and an originating snapshotId
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import type { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";

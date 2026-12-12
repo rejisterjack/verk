@@ -1,3 +1,17 @@
+/**
+ * app/api/workspaces/[workspaceId]/approval-policies
+ *
+ * GET — The workspace's approval policies
+ *
+ * POST — Create a policy (workspace admins)
+ *
+ * PATCH — Update a policy (?id=; workspace admins)
+ *
+ * DELETE — Delete a policy (?id=; workspace admins)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import type { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";

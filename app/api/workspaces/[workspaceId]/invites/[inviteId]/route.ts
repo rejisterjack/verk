@@ -1,3 +1,11 @@
+/**
+ * app/api/workspaces/[workspaceId]/invites/[inviteId]
+ *
+ * DELETE — Revoke an invite (ADMIN)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";

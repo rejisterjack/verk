@@ -1,3 +1,15 @@
+/**
+ * app/api/workspaces/[workspaceId]/service-accounts
+ *
+ * GET — The workspace's service accounts (scopes, team allowlist, expiry — never the credential)
+ *
+ * POST — Create a service account; the vksa_ credential is returned once and stored hashed
+ *
+ * DELETE — Delete a service account (?id=; its credential stops working at once)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import type { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";

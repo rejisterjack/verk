@@ -76,6 +76,8 @@ Minimal project management for solo developers and small teams — issues, cycle
 - Issue list display options: group by
   status, priority, assignee, project or cycle, and sort by priority, newest, oldest or title. The choice lives in the URL (`?listGroup=assignee&listSort=priority`) and is saved with a view. Keyboard focus and range-select follow what is on screen
 - Roadmap rescheduling: move a project a week earlier or later, or edit its dates, right on the Roadmap page. Saved insight reports: name a builder query, keep it private or share it with the team
+- **Workspaces** (`/w/{slug}`): a workspace groups your teams under one membership — one invite list, cross-team initiatives with key results, a portfolio rollup (WIP, throughput, cycle time, SLA and capacity per team), workspace service accounts with scoped `vksa_…` credentials, approval policies for agent change proposals, the integration credential vault, and the knowledge workspace. Every team belongs to exactly one workspace; team roles and project-scoped guests work unchanged inside it
+- **More views and rules**: a Calendar (issues and key dates on a month grid, `More → Calendar`), Dashboards (saved insight cards on one page), Inbox **Pulse** (a digest of recent activity, updates and comments), Triage rules (match a title, priority or label to route an issue automatically), Status rules (when an issue enters a status: set assignee, label, priority or cycle, or post a comment), Issue templates (Settings → Templates; applied from the new-issue form), and label groups (a `group` keeps long label lists readable)
 - GraphQL API (`POST /api/teams/{id}/graphql`) with the same API-key auth and role checks as REST. Queries: `issue`, `issues`, `projects`, `cycles`, `labels`, `members`, `workflowStatuses`, plus `initiatives`, `releases`, `views`, `documents`, `customers` and `projectDependencies` (these need a `MEMBER` key). Mutations: `createIssue`, `updateIssue`, `addComment`, `createInitiative`, `updateInitiative`, `createRelease`, `setIssueRelease`, `setCustomerValue`, `addProjectDependency`, `removeProjectDependency`. Automations and the audit log are REST and MCP only;
   query depth and size are limited
 - OAuth apps (Settings → OAuth apps): authorization-code flow with PKCE (`/oauth/authorize`, `POST /api/oauth/token`). Issued tokens are ordinary scoped API keys tied to the app, so revoking the app revokes them
@@ -136,7 +138,7 @@ Seeded demo login: `demo@verk.dev` / `demo1234` · team slug `acme-engineering`
 3. `vercel-build` runs `prisma migrate deploy` then `next build --webpack`.
 4. Sign in (or seed), confirm issues/board, point your domain.
 5. `GET /api/health` should return 200 once the app and database are up.
-6. Cron routes are `GET /api/cron/cycles`, `GET /api/cron/jobs`, and `GET /api/cron/demo-reset`. Send `Authorization: Bearer $CRON_SECRET`. Without the secret they stay off (404). The daily cycles route also drains due background jobs; call the jobs route more frequently when you need lower retry latency.
+6. Cron routes are `GET /api/cron/cycles`, `GET /api/cron/jobs`, and `GET /api/cron/demo-reset`. Send `Authorization: Bearer $CRON_SECRET`. Without the secret they stay off (404). `vercel.json` schedules only cycles and demo-reset (the Vercel Hobby plan allows two crons), so by default due background jobs and webhook retries drain once a day, inside the cycles route. For lower retry latency, schedule `/api/cron/jobs` more frequently — on Vercel Pro, or from any external scheduler — with the same bearer header.
 7. A private host is a normal deployment: sign-in is required and data stays in your database. `DEMO_MODE=true` is the public demo only. It resets on the demo cron and must not be set on a private host.
 8. Turn on Slack with `SLACK_SIGNING_SECRET` and `SLACK_BOT_TOKEN`, SCIM with `SCIM_TOKEN`, AI summaries and triage with `AI_API_KEY`, and git status with `GITHUB_WEBHOOK_SECRET` plus `GITLAB_WEBHOOK_SECRET`. Missing `AI_API_KEY` is a supported setup: summaries fall back to a keyword extract.
 9. Microsoft Clarity records sessions only when `NEXT_PUBLIC_CLARITY_PROJECT_ID` is set on the production environment. Leave it empty for a private self-host. The value is read at build time, so a new production deployment is required after setting it. There is no preview deployment.
@@ -161,20 +163,22 @@ Copy [`.env.example`](.env.example). Core + integrations for full product surfac
 | `CRON_SECRET`                              | Bearer for the Vercel crons `/api/cron/cycles`, `/api/cron/jobs`, and `/api/cron/demo-reset`. Without it they return 404 |
 | `LOG_LEVEL`                                | Optional. Structured log verbosity: `debug` (also traces every domain-event handler), `info` (default), `warn`, `error`  |
 | `INTAKE_TOKEN`                             | Bearer for `POST /api/teams/{teamId}/intake` (create an issue from an outside form)                                      |
-| `EMAIL_INTAKE_TOKEN`                       | Bearer for `POST /api/teams/{teamId}/email`. Turns inbound email into a triage issue. See [Email intake](#email-intake)  |
-| `SENTRY_WEBHOOK_SECRET`                    | Client secret of a Sentry internal integration. Turns on `POST /api/teams/{teamId}/sentry`. See [Sentry](#sentry)        |
+| `EMAIL_INTAKE_TOKEN`                       | Bearer for `POST /api/teams/{teamId}/email`. Turns inbound email into a triage issue. See [docs/integrations/email-intake.md](docs/integrations/email-intake.md)  |
+| `SENTRY_WEBHOOK_SECRET`                    | Client secret of a Sentry internal integration. Turns on `POST /api/teams/{teamId}/sentry`. See [docs/integrations/sentry.md](docs/integrations/sentry.md)        |
 | `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN`    | Optional server/browser application error tracking                                                                       |
 | `SCIM_TOKEN`                               | Bearer for `/api/scim/*`. Without it SCIM is off                                                                         |
-| `SAML_IDP_SSO_URL` / `SAML_IDP_CERT`       | Turn on SAML single sign-on. See [SAML](#saml-single-sign-on)                                                            |
-| `SLACK_SIGNING_SECRET` / `SLACK_BOT_TOKEN` | Turn on the Slack app. See [Slack](#slack)                                                                               |
+| `SAML_IDP_SSO_URL` / `SAML_IDP_CERT`       | Turn on SAML single sign-on. See [docs/integrations/saml-scim.md](docs/integrations/saml-scim.md)                                                            |
+| `SLACK_SIGNING_SECRET` / `SLACK_BOT_TOKEN` | Turn on the Slack app. See [docs/integrations/slack.md](docs/integrations/slack.md)                                                                               |
 | `AI_API_KEY`                               | Turns on the agent, AI suggestions and semantic embeddings; embedding endpoint/model are optional                        |
 | `CREDENTIAL_ENCRYPTION_KEY`                | Optional 32-byte base64 key for the workspace integration credential vault                                               |
+| `MCP_RATE_LIMIT_PER_KEY` / `MCP_RATE_LIMIT_PER_IP` | Optional. MCP request budgets per minute (defaults 240 per key, 600 per client IP) |
+| `VERK_COLLABORATION_URL` / `NEXT_PUBLIC_VERK_COLLABORATION_URL` / `VERK_COLLAB_PORT` | Optional. Realtime collaboration server; see [docs/knowledge-phases-agents.md](docs/knowledge-phases-agents.md) |
 
-Every variable the code reads is listed in [`.env.example`](.env.example).
+Every runtime variable the code reads is listed in [`.env.example`](.env.example). Build-time and script-only inputs are documented where they are used: `SENTRY_AUTH_TOKEN` (Sentry sourcemap upload at build) and the `PERF_*` variables for `bun run perf:gate` (`scripts/performance-gate.mts`).
 
 The Vercel build script (`scripts/vercel-build.mjs`) runs `prisma migrate deploy` before `next build`. It skips the migration when `DIRECT_URL` and `DATABASE_URL` are both empty or point at localhost, so a build without a database still succeeds. Vercel builds only when the git ref is `main`, and that build is production. `postinstall` only runs `prisma generate`.
 
-GitHub sign-in uses `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`. Create a GitHub OAuth App whose callback is `{AUTH_URL}/api/auth/callback/github`. On a private host, set `AUTH_ALLOWED_GITHUB` to a comma-separated list of GitHub usernames or numeric account ids; an empty value leaves sign-up open. A pull request that mentions the team key (`ACM-123` for slug `acme-engineering`) is stored as one GitHub link on that issue (`GITHUB_WEBHOOK_SECRET`, webhook URL `{AUTH_URL}/api/github/webhook`). When the issue status changes and `GITHUB_TOKEN` is set, Verk posts a comment on that pull request that links back to the issue. Verk does not merge pull requests. Outbound webhooks are configured in Settings → Webhooks.
+GitHub sign-in uses `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET` (callback `{AUTH_URL}/api/auth/callback/github`); on a private host `AUTH_ALLOWED_GITHUB` allowlists accounts. A pull request that mentions the team key (`ACM-123` for slug `acme-engineering`) links to the issue, opening it starts the issue, and merging it can finish the issue — the same rules for GitLab merge requests. Verk never merges pull requests. The full setup (OAuth app, webhook, PR-linking rules, `GITHUB_TOKEN` comments, GitLab): [docs/integrations/github-gitlab.md](docs/integrations/github-gitlab.md). Outbound webhooks are configured in Settings → Webhooks and documented in [docs/webhooks.md](docs/webhooks.md).
 
 ### Offline / PWA
 
@@ -263,61 +267,26 @@ On seeded `acme-engineering` after migrate + seed:
 
 ## CI/CD
 
-Workflows run only on a push to `main`. A pull request, any other branch, a tag push, a schedule, and a manual run do not start CI or CD. The only deploy target is production. Vercel builds only when the git ref is `main`. Lint, typecheck, unit tests, a production build, migrations, seed, and the Playwright suite run on that push. CI provisions an isolated PostgreSQL 16 service for the browser tests, so it never needs a shared database secret and never skips E2E silently.
+CI runs on a push to `main` and on pull requests targeting `main` or `dev`; a tag push, a schedule, or a manual run does not start it. CD has one target: Vercel builds and deploys only when the git ref is `main`. Lint, typecheck, unit tests, a production build, migrations, seed, and the Playwright suite run on every CI run. CI provisions an isolated PostgreSQL 16 service for the browser tests, so it never needs a shared database secret and never skips E2E silently.
 
-## SCIM
+## SCIM and SAML
 
-All `/api/scim/*` routes need `Authorization: Bearer $SCIM_TOKEN` and answer with RFC 7644 `application/scim+json` bodies, including errors.
+- **SCIM** (`/api/scim/*`, bearer `SCIM_TOKEN`): RFC 7644 users and groups — a group is a Verk team; deactivating a user stops every sign-in path and their API keys; owners are never demoted; unknown users are skipped, not created. Check a live server with `SCIM_TOKEN=... SCIM_TEAM_NAME="Acme" bun run scim:smoke`.
+- **SAML 2.0** (built for Google Workspace; any signing IdP works): set `SAML_IDP_SSO_URL` and `SAML_IDP_CERT`, give the IdP the ACS URL `{AUTH_URL}/api/auth/saml/acs` and Entity ID `{AUTH_URL}/api/auth/saml/metadata`, Name ID format `EMAIL`. Responses are checked for signature, audience, validity window and replay; SAML is refused on a private host (`AUTH_ALLOWED_GITHUB`).
 
-- **Users.** `GET/POST /Users`, `GET/PUT/PATCH/DELETE /Users/{id}`. `POST` needs only `userName`; add `teamId` to also add a membership. `GET /Users?filter=userName eq "a@b.co"` finds a user. `active:false` (PATCH) or `DELETE` deactivates the user: their sessions, password and OAuth logins, SAML logins and API keys all stop working.
-- **Groups.** A group is a Verk team and its `id` is the team id. `GET /Groups` (with `filter=displayName eq "Acme"` and pagination), `GET /Groups/{id}` (lists `members` by user id), `PATCH /Groups/{id}` (RFC 7644 `add`, `remove` and `replace` on `members`, including `members[value eq "<id>"]`), `PUT /Groups/{id}` (replace the member list), and `DELETE /Groups/{id}` (empties the group). `POST /Groups` _links_ to an existing team by `displayName` or `externalId`; it never creates a team, because a team needs an owner.
-- **Rules.** New members get `MEMBER`; existing members keep their role. **Owners are never removed or demoted**, whatever the IdP sends. Unknown users are skipped, not created. Members match by user id, and by email for older clients. The old `PATCH /Groups?id=<teamId>` form still works.
-- Discovery: `GET /ServiceProviderConfig` and `GET /ResourceTypes`.
-- Check a live server with `SCIM_TOKEN=... SCIM_TEAM_NAME="Acme" bun run scim:smoke`.
-
-## SAML single sign-on
-
-Built and tested against Google Workspace; any SAML 2.0 IdP that signs its assertions works. Auth.js has no SAML provider, so Verk validates the IdP's response itself (`@node-saml/node-saml`) and hands a 60-second signed ticket to a `saml` credentials provider.
-
-1. In the Google Admin console go to **Apps → Web and mobile apps → Add app → Add custom SAML app**.
-2. Copy Google's **SSO URL** and **certificate** into `SAML_IDP_SSO_URL` and `SAML_IDP_CERT` (optionally its **Entity ID** into `SAML_IDP_ISSUER`).
-3. Give Google the **ACS URL** `{AUTH_URL}/api/auth/saml/acs` and **Entity ID** `{AUTH_URL}/api/auth/saml/metadata` (the metadata is served at that URL). Set **Name ID format** to `EMAIL` and **Name ID** to the primary email.
-4. Turn the app **ON** for your users in Google.
-5. Optional: set `SAML_ALLOWED_DOMAINS=acme.com` to accept only your domain.
-
-The login page then shows **Continue with SAML**. A first-time user is created and lands on onboarding. SAML is checked for signature, audience, validity window, `InResponseTo` and replay (assertion and request ids are stored in `SamlSeen`, so a captured response cannot be reused, even across serverless instances). A SCIM-deactivated user cannot sign in. SAML is refused on a private host (`AUTH_ALLOWED_GITHUB`), so that allowlist stays authoritative. With the `SAML_*` variables unset nothing changes.
+Step-by-step setup, filter forms, group-mapping rules and the private-host interaction: [docs/integrations/saml-scim.md](docs/integrations/saml-scim.md).
 
 ## Slack
 
-Create the app from [`docs/slack-app-manifest.json`](docs/slack-app-manifest.json) (replace `YOUR-APP.vercel.app` with your `AUTH_URL`). It declares the `/verk` command, the **Create Verk issue** message shortcut, the `app_mention` event and the scopes (`commands`, `chat:write`, `app_mentions:read`, `users:read`, `users:read.email`). Set `SLACK_SIGNING_SECRET` and `SLACK_BOT_TOKEN`.
-
-- **Which team.** In **Team settings → Integrations** enter the Slack workspace id (`T…`) and, optionally, a channel id (`C…`). An exact workspace+channel match wins, then a workspace-wide mapping. `SLACK_TEAM_SLUG` is the fallback when nothing is mapped.
-- **Who.** The Slack user is matched to the Verk member with the **same email**, and acts with that member's own role, never as owner. People who aren't team members, and guests, can't create issues.
-- **Commands.** `/verk <title>`, `/verk customer:Acme <title>` (also records a customer request), `/verk assign <number> <email>`, `/verk status <number> <status>`.
-- **@mention.** `@Verk fix the login bug` creates an issue and replies in the thread. Slack's 3-second retries are ignored, so nothing is created twice.
-- **Shortcut.** On any message, **⋯ → Create Verk issue** turns it into an issue with the text and a link back to the message.
-- **Notifications.** Creation, assignment, status changes and comments post once to the team's channel (or `SLACK_CHANNEL`) through the bot; without a bot they use the team's incoming webhook. Never both.
-- Requests older than 5 minutes are rejected, so a captured signed request cannot be replayed.
+Off until `SLACK_SIGNING_SECRET` and `SLACK_BOT_TOKEN` are set. Create the app from [`docs/slack-app-manifest.json`](docs/slack-app-manifest.json), map the Slack workspace (and optionally a channel) to a team in Team settings, and Slack users act as the Verk member with the same email, with that member's role. `/verk <title>` creates an issue, `@Verk …` creates one from a mention, **⋯ → Create Verk issue** turns any message into an issue, and creation, assignment, status changes and comments post to the team's channel. Requests older than 5 minutes are rejected, so a captured signed request cannot be replayed. Commands, scopes and notification rules: [docs/integrations/slack.md](docs/integrations/slack.md).
 
 ## Email intake
 
-Let people email a request straight into triage. Verk does not run a mail server; a provider does, and posts each message to Verk as JSON (Postmark, Resend, SendGrid and Mailgun inbound webhooks all can).
-
-1. Set `EMAIL_INTAKE_TOKEN`. Until it is set the route answers 404.
-2. Point the provider's inbound webhook at `POST {AUTH_URL}/api/teams/{teamId}/email` with header `Authorization: Bearer $EMAIL_INTAKE_TOKEN`.
-3. A message becomes a backlog issue (so it shows in Triage): the subject is the title (`Re:`/`Fwd:` removed), the body is the description with quoted replies and signatures cut, and the sender is noted at the top. If the sender's company domain matches a customer's domain, the request is recorded against that customer; a new customer is created otherwise. Free webmail domains (gmail.com and similar) never match.
-4. Auto-replies, bounces, no-reply senders and mailing-list traffic are dropped (the route answers 200 so the provider does not retry), so two robots cannot loop. A provider retry of the same message id returns the same issue instead of a second one. Limited to 60 requests per minute per IP.
-
-The email body is stored as plain text and shown through the Markdown renderer, which does not run HTML. Attachments are not imported.
+Point a mail provider's inbound webhook (Postmark, Resend, SendGrid, Mailgun) at `POST {AUTH_URL}/api/teams/{teamId}/email` with `Authorization: Bearer $EMAIL_INTAKE_TOKEN` and each message becomes a triage issue — subject as title, quoted replies cut, the sender's company matched to a customer. Automated mail is dropped and provider retries dedupe by message id, so two robots cannot loop. Off (404) until the token is set. Payload details and limits: [docs/integrations/email-intake.md](docs/integrations/email-intake.md).
 
 ## Sentry
 
-Turn a new Sentry error into a triage issue. Create an **internal integration** in Sentry, set its webhook URL to `{AUTH_URL}/api/teams/{teamId}/sentry`, subscribe it to **Issue** (and, if you want alert-rule events, **Event alerts**), and set `SENTRY_WEBHOOK_SECRET` to its client secret. Until it is set the route answers 404.
-
-- Requests are trusted only if `Sentry-Hook-Signature` is the HMAC-SHA256 of the raw body.
-- Only `issue` → `created` and `event_alert` are handled; assigned, resolved, comments and metric alerts are ignored with a 200.
-- `fatal` → Urgent, `error` → High, `warning` → Medium, anything else Low. The Sentry link is attached to the issue.
-- Each Sentry issue id is the idempotency key, so a retry, a repeat alert and the "created" event for the same error make one Verk issue.
+Create a Sentry **internal integration**, point its webhook at `{AUTH_URL}/api/teams/{teamId}/sentry`, subscribe it to **Issue** (and optionally **Event alerts**), and set `SENTRY_WEBHOOK_SECRET` to its client secret. Requests are trusted only with a valid `Sentry-Hook-Signature`; each Sentry issue becomes at most one Verk triage issue (its id is the idempotency key). Off (404) until the secret is set. Severity mapping and event handling: [docs/integrations/sentry.md](docs/integrations/sentry.md).
 
 ## Project dependencies and customer revenue
 
@@ -338,13 +307,21 @@ Verk has no Electron, iOS, or Android shell to build, sign, and publish separate
   sub-issues and document saves. State-changing operations supersede older queued state for
   the same target, while additive activity remains ordered.
 - Initiatives, SLA hour targets, and GitHub pull-request links are included. Status changes comment on linked pull requests when `GITHUB_TOKEN` is set. Verk does not merge pull requests.
-- MCP, SCIM, SAML, Linear import, the GitHub webhook, Slack, the issue agent, sign-in and demo reset are limited to 20 requests per minute per client IP (30 for sign-in routes). The counter lives in Postgres, so it is shared by every serverless instance, and the 21st request returns 429. If the database is briefly unreachable the limiter falls back to a per-instance counter instead of failing requests. Knowledge surfaces throttle independently: page saves 60/min per user, comments 20/min, share-link views 30/min per IP, exports/imports 10/hour, agent context generation 10/min.
+- MCP has its own request budget: 240 requests per minute per key and 600 per client IP by default (`MCP_RATE_LIMIT_PER_KEY`, `MCP_RATE_LIMIT_PER_IP`), answered with 429 and a `Retry-After` header. SCIM, SAML, Linear import, the GitHub webhook, Slack, the issue agent, sign-in and demo reset are limited to 20 requests per minute per client IP (30 for sign-in routes). The counter lives in Postgres, so it is shared by every serverless instance, and the 21st request returns 429. If the database is briefly unreachable the limiter falls back to a per-instance counter instead of failing requests. Knowledge surfaces throttle independently: page saves 60/min per user, comments 20/min, share-link views 30/min per IP, exports/imports 10/hour, agent context generation 10/min.
 - `GET /api/teams/{teamId}/export` downloads the team's issues as CSV or JSON (number, title, description, status, priority, estimate, people, project, cycle, labels, parent, due date and timestamps). It does not include comments, attachments or activity history.
 - Releases belong to a pipeline, and each pipeline has its own ordered stages (rename, reorder and delete them on the Releases page). Deleting a stage moves its issues to the first remaining stage.
 
 ## Stack
 
 Next.js App Router · HeroUI · Heroicons · Neon Postgres · Prisma · Auth.js · node-saml · MCP SDK · Vercel Blob · Serwist
+
+## Security
+
+Report vulnerabilities privately through GitHub Security Advisories — see [SECURITY.md](SECURITY.md). Please do not open a public issue for a security problem.
+
+## Accessibility
+
+WCAG 2.1 AA is the target, in both themes — how it is enforced and how to report a problem: [docs/accessibility.md](docs/accessibility.md).
 
 ## License
 

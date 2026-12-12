@@ -1,3 +1,11 @@
+/**
+ * app/api/workspaces/[workspaceId]/portfolio/export
+ *
+ * GET — The portfolio as a download
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import type { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";

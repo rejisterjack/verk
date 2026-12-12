@@ -1,3 +1,11 @@
+/**
+ * app/api/teams/[teamId]/intake
+ *
+ * POST — Create a triage issue from an outside form; Bearer $INTAKE_TOKEN (404 until set)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { prisma } from "@/lib/db";

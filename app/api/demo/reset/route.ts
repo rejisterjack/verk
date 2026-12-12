@@ -1,3 +1,11 @@
+/**
+ * app/api/demo/reset
+ *
+ * Demo reset behind DEMO_RESET_SECRET (DEMO_MODE hosts only).
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { timingSafeEqual } from "node:crypto";
 
 import { NextRequest } from "next/server";

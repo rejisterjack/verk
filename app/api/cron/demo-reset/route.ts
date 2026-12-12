@@ -1,3 +1,11 @@
+/**
+ * app/api/cron/demo-reset
+ *
+ * Daily demo-host reset (bearer CRON_SECRET). Scheduled by vercel.json; DEMO_MODE hosts only.
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { isDemoMode } from "@/lib/utils";
 
 export async function GET(request: Request) {

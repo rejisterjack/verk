@@ -1,3 +1,15 @@
+/**
+ * app/api/teams/[teamId]/issues/[issueId]/comments
+ *
+ * GET — The issue's discussion
+ *
+ * POST — Post a comment
+ *
+ * DELETE — Delete a comment (author or admin)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

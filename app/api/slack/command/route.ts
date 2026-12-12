@@ -1,3 +1,11 @@
+/**
+ * app/api/slack/command
+ *
+ * Slack slash-command surface (/verk ...). Signature-checked; see docs/integrations/slack.md.
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { rateLimitShared } from "@/lib/rate-limit";
 import { prisma } from "@/lib/db";
 import * as issuesService from "@/lib/services/issues";

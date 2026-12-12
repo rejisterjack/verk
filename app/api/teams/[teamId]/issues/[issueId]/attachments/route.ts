@@ -1,3 +1,15 @@
+/**
+ * app/api/teams/[teamId]/issues/[issueId]/attachments
+ *
+ * GET — The issue's attachments
+ *
+ * POST — Upload (10 MB, 25 per issue; real bytes must match the type; guests cannot upload)
+ *
+ * DELETE — Delete (uploader or admin)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

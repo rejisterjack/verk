@@ -1,3 +1,15 @@
+/**
+ * app/api/workspaces/[workspaceId]/credentials
+ *
+ * GET — Stored integration credentials — names, providers and rotation metadata only, never a value (needs CREDENTIAL_ENCRYPTION_KEY)
+ *
+ * POST — Store or rotate a credential value (AES-256-GCM at rest; stamps rotatedAt)
+ *
+ * DELETE — Delete a credential (?id=)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import type { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";

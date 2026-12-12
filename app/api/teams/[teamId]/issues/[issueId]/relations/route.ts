@@ -1,3 +1,13 @@
+/**
+ * app/api/teams/[teamId]/issues/[issueId]/relations
+ *
+ * GET — The issue's relations
+ *
+ * POST — Link two issues (loops and self-relations rejected; DUPLICATE cancels the duplicate and moves its watchers)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

@@ -1,0 +1,60 @@
+# Verk documentation
+
+Start with the row that matches what you are doing. The [README](../README.md) stays the front door: pitch, screenshots, quickstart, deploy checklist and the MCP guide.
+
+| If you are… | Read |
+| --- | --- |
+| **Evaluating or using Verk** | the in-app docs on your Verk host (`/docs`), then the README feature list |
+| **Self-hosting or operating** | [deployment.md](deployment.md) — first deploy, upgrades, rollback, cron — and the [runbooks/](runbooks/) |
+| **Contributing code** | [CONTRIBUTING.md](../CONTRIBUTING.md), then [architecture.md](architecture.md) and [testing.md](testing.md); migrations in [migrations.md](migrations.md); a local database in [local-database.md](local-database.md) |
+| **Integrating (REST, webhooks, SDK)** | the OpenAPI document at `GET /api/openapi` on your host, [webhooks.md](webhooks.md), and the SDK guide at [`sdk/README.md`](../sdk/README.md) |
+| **Connecting an AI agent** | [agent-quickstart.md](agent-quickstart.md), `/llms.txt` on your host, and the portable skill at [`.agents/skills/verk`](../.agents/skills/verk/SKILL.md) |
+| **Working on Verk with an AI agent** | [AGENTS.md](../AGENTS.md) — invariants, traps and gates |
+| **Running a specific integration** | [integrations/](integrations/): Slack, SAML/SCIM, email intake, Sentry, GitHub/GitLab |
+
+## Reference
+
+| Document | Purpose |
+| --- | --- |
+| [architecture.md](architecture.md) | How the system fits together: tenancy, request lifecycle, events, jobs, search, offline, auth, MCP |
+| [data-model.md](data-model.md) | The 97-model schema by cluster, with a core ERD |
+| [migrations.md](migrations.md) | The additive-only compatibility promise and workflow |
+| [testing.md](testing.md) | Every verification layer and how to run it |
+| [webhooks.md](webhooks.md) | Event catalog, payload shapes, signature verification, retries, SSRF rules |
+| [deployment.md](deployment.md) | Deploy, upgrade, rollback, cron topology, observability |
+| [knowledge-phases-agents.md](knowledge-phases-agents.md) | Rollout flags, deployment variables, permission matrices, MCP resources, recovery |
+| [agent-quickstart.md](agent-quickstart.md) | Connect an agent over MCP in one sitting |
+| [i18n.md](i18n.md) | How languages work, adding a translation, adding a language |
+| [performance.md](performance.md) | The perf gate, its env knobs, and what keeps hot paths fast |
+| [troubleshooting.md](troubleshooting.md) | The human FAQ: dev traps, 429s, passkeys, 2FA, sync, MCP refusals |
+| [accessibility.md](accessibility.md) | The WCAG AA target, how it is enforced, how to report |
+| [reference/error-codes.md](reference/error-codes.md) | Every machine error code and what to do about it |
+| [reference/rate-limits.md](reference/rate-limits.md) | Every request budget, keyed by surface |
+
+## Decisions
+
+[decisions/](decisions/README.md) holds the architecture decision records — the *why* behind the shape: Vercel+Neon only, PWA-only, additive migrations, domain events, workflow-vs-coarse status, optional collaboration, idempotent MCP writes, one services layer, offline supersession, and staged-rollout flags.
+
+## Integrations
+
+Step-by-step setup, moved out of the README so each can stay precise:
+
+- [integrations/slack.md](integrations/slack.md) — the Slack app, slash commands, mentions, shortcuts, notifications
+- [integrations/saml-scim.md](integrations/saml-scim.md) — SAML single sign-on and SCIM provisioning
+- [integrations/email-intake.md](integrations/email-intake.md) — inbound email as triage issues
+- [integrations/sentry.md](integrations/sentry.md) — Sentry errors as triage issues
+- [integrations/github-gitlab.md](integrations/github-gitlab.md) — GitHub sign-in, and pull/merge requests that work an issue
+
+## Runbooks
+
+- [runbooks/backup-restore.md](runbooks/backup-restore.md) — logical backup, verified restore, the quarterly drill
+- [runbooks/secret-rotation.md](runbooks/secret-rotation.md) — rotating every secret, and what each rotation breaks
+- [runbooks/incident-response.md](runbooks/incident-response.md) — triage path, symptom table, escalation
+
+## Process records
+
+[process/](process/README.md) keeps the founding vision, the roadmap completion record, the ship plan and report, and the knowledge closure history — provenance, not current reference.
+
+## Assets
+
+[`screenshots/`](screenshots/) and [`demo.gif`](demo.gif) are used by the README. [`slack-app-manifest.json`](slack-app-manifest.json) creates the Slack app (see [integrations/slack.md](integrations/slack.md)).

@@ -27,7 +27,11 @@ export async function GET(request: NextRequest, context: Context) {
     const payload = (job.payload ?? {}) as Record<string, unknown>;
 
     if (payload.requestedById !== principal.userId) {
-      throw new AuthError("This export belongs to someone else", "FORBIDDEN", 403);
+      throw new AuthError(
+        "This export belongs to someone else",
+        "FORBIDDEN",
+        403,
+      );
     }
     if (job.status === "queued" || job.status === "running") {
       return Response.json({ status: job.status }, { status: 202 });
@@ -38,7 +42,8 @@ export async function GET(request: NextRequest, context: Context) {
         { status: 410 },
       );
     }
-    const blobUrl = typeof payload.blobUrl === "string" ? payload.blobUrl : null;
+    const blobUrl =
+      typeof payload.blobUrl === "string" ? payload.blobUrl : null;
 
     if (!blobUrl) {
       return Response.json({ error: "Export not found" }, { status: 404 });

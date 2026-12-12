@@ -1,3 +1,15 @@
+/**
+ * app/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]
+ *
+ * GET — One space
+ *
+ * PATCH — Rename, re-describe or change visibility (MANAGE)
+ *
+ * DELETE — Delete a space (MANAGE)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";

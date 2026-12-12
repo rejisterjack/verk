@@ -1,3 +1,11 @@
+/**
+ * app/api/teams/[teamId]/pulls
+ *
+ * GET — Open GitHub pull requests for an issue's branch (needs GITHUB_TOKEN)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

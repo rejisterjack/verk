@@ -1,3 +1,13 @@
+/**
+ * app/api/teams/[teamId]/projects
+ *
+ * GET — The team's projects (with rolled-up progress and health)
+ *
+ * POST — Create a project with optional startDate/targetDate (start after target is rejected)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

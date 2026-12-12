@@ -1,3 +1,13 @@
+/**
+ * app/api/teams/[teamId]/issues/[issueId]/presence
+ *
+ * GET — Who is viewing the issue now
+ *
+ * POST — Heartbeat: the caller is viewing the issue
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

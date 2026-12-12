@@ -1,0 +1,265 @@
+/**
+ * Team operations: analytics, exports, insights, GraphQL, live events, drafts,
+ * notifications, inbound intake, search, and the coding-agent surface.
+ */
+import { jsonBody, teamIdRef } from "../schemas";
+
+export const teamPaths = {
+  "/api/teams/{teamId}/analytics": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "getTeamAnalytics",
+      summary:
+        "WIP, throughput, cycle time, aging, SLA (daily snapshots) plus live project risk, capacity and a forecast",
+      parameters: [
+        {
+          name: "days",
+          in: "query",
+          schema: { type: "integer", maximum: 365 },
+        },
+      ],
+      responses: { "200": { description: "Historical analytics" } },
+    },
+  },
+  "/api/teams/{teamId}/export": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "exportIssues",
+      summary:
+        "Download every issue as CSV or JSON (members and above; guests cannot export; capped at 20,000 rows, X-Truncated: 1 says when)",
+      parameters: [
+        {
+          name: "format",
+          in: "query",
+          schema: { type: "string", enum: ["csv", "json"] },
+        },
+        { name: "archived", in: "query", schema: { type: "string" } },
+      ],
+      responses: { "200": { description: "Attachment download" } },
+    },
+  },
+  "/api/teams/{teamId}/export/analytics": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "exportAnalytics",
+      summary:
+        "The analytics series and reports as a download (CSV: one row per snapshot day; JSON: the dashboard payload)",
+      parameters: [
+        {
+          name: "format",
+          in: "query",
+          schema: { type: "string", enum: ["csv", "json"] },
+        },
+        { name: "days", in: "query", schema: { type: "integer" } },
+      ],
+      responses: { "200": { description: "Attachment download" } },
+    },
+  },
+  "/api/teams/{teamId}/insights": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "runInsight",
+      summary:
+        "Group and count issues by any dimension; filter is the same JSON tree as the issues API",
+      parameters: [
+        {
+          name: "measure",
+          in: "query",
+          schema: {
+            type: "string",
+            enum: [
+              "count",
+              "points",
+              "avg_age_days",
+              "avg_cycle_days",
+              "avg_lead_days",
+            ],
+          },
+        },
+        {
+          name: "dimension",
+          in: "query",
+          schema: {
+            type: "string",
+            enum: [
+              "status",
+              "priority",
+              "assignee",
+              "project",
+              "cycle",
+              "label",
+              "created_week",
+              "completed_week",
+            ],
+          },
+        },
+        { name: "filter", in: "query", schema: { type: "string" } },
+      ],
+      responses: { "200": { description: "Insight rows" } },
+    },
+  },
+  "/api/teams/{teamId}/graphql": {
+    parameters: [teamIdRef],
+    post: {
+      operationId: "graphql",
+      summary:
+        "GraphQL over the same services and authorization as REST; reads need a guest or above, mutations member or above; depth and size limited",
+      requestBody: jsonBody({
+        type: "object",
+        required: ["query"],
+        properties: {
+          query: { type: "string" },
+          variables: { type: "object" },
+          operationName: { type: "string" },
+        },
+      }),
+      responses: { "200": { description: "GraphQL response" } },
+    },
+  },
+  "/api/teams/{teamId}/events": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "teamEvents",
+      summary:
+        "Server-sent events for issue/comment/project changes; 15s pings, Last-Event-ID resume, clean close after 4 minutes; guests only hear about their projects",
+      responses: {
+        "200": {
+          description: "text/event-stream",
+          content: { "text/event-stream": { schema: { type: "string" } } },
+        },
+      },
+    },
+  },
+  "/api/teams/{teamId}/pulls": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "listIssuePulls",
+      summary:
+        "Open GitHub pull requests for an issue's branch (needs GITHUB_TOKEN)",
+      parameters: [
+        {
+          name: "issueId",
+          in: "query",
+          required: true,
+          schema: { type: "string" },
+        },
+      ],
+      responses: { "200": { description: "Pull requests" } },
+    },
+  },
+  "/api/teams/{teamId}/drafts": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "listDrafts",
+      summary:
+        "The caller's own drafts in this team (private to their author; members and above)",
+      responses: { "200": { description: "Drafts" } },
+    },
+    post: {
+      operationId: "saveDraft",
+      summary:
+        "Save an unfinished issue as a draft (max 50 per author per team; queued offline and saved on reconnect)",
+      requestBody: jsonBody({
+        type: "object",
+        required: ["title"],
+        properties: { title: { type: "string" } },
+      }),
+      responses: { "201": { description: "Created draft" } },
+    },
+  },
+  "/api/teams/{teamId}/notifications": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "listNotifications",
+      summary: "The caller's inbox (unread state, snooze)",
+      parameters: [{ name: "filter", in: "query", schema: { type: "string" } }],
+      responses: { "200": { description: "Notifications" } },
+    },
+  },
+  "/api/teams/{teamId}/notifications/{notificationId}": {
+    parameters: [
+      teamIdRef,
+      {
+        name: "notificationId",
+        in: "path",
+        required: true,
+        schema: { type: "string" },
+      },
+    ],
+    patch: {
+      operationId: "updateNotification",
+      summary: "Mark read or snooze (read, snoozedUntil)",
+      requestBody: jsonBody({
+        type: "object",
+        properties: {
+          read: { type: "boolean" },
+          snoozedUntil: { type: ["string", "null"], format: "date-time" },
+        },
+      }),
+      responses: { "200": { description: "Updated notification" } },
+    },
+  },
+  "/api/teams/{teamId}/intake": {
+    parameters: [teamIdRef],
+    post: {
+      operationId: "intakeIssue",
+      summary:
+        "Create a triage issue from an outside form; Bearer $INTAKE_TOKEN (404 until set)",
+      security: [],
+      requestBody: jsonBody({
+        type: "object",
+        required: ["title"],
+        properties: {
+          title: { type: "string" },
+          description: { type: "string" },
+        },
+      }),
+      responses: { "201": { description: "Created triage issue" } },
+    },
+  },
+  "/api/teams/{teamId}/email": {
+    parameters: [teamIdRef],
+    post: {
+      operationId: "emailIntake",
+      summary:
+        "Inbound email as a request (Postmark, Resend, SendGrid, Mailgun webhooks); Bearer $EMAIL_INTAKE_TOKEN; automated mail dropped, retries deduped by message id; 60/min per IP",
+      security: [],
+      requestBody: jsonBody({ type: "object", additionalProperties: true }),
+      responses: {
+        "200": {
+          description:
+            "The issue created (or the request was dropped with 200)",
+        },
+        "404": { description: "Off until EMAIL_INTAKE_TOKEN is set" },
+      },
+    },
+  },
+  "/api/teams/{teamId}/sentry": {
+    parameters: [teamIdRef],
+    post: {
+      operationId: "sentryIntake",
+      summary:
+        "A new Sentry error becomes a triage issue; trusted only with a valid Sentry-Hook-Signature; one Verk issue per Sentry issue id",
+      security: [],
+      requestBody: jsonBody({ type: "object", additionalProperties: true }),
+      responses: {
+        "200": { description: "Handled (or ignored with 200)" },
+        "404": { description: "Off until SENTRY_WEBHOOK_SECRET is set" },
+      },
+    },
+  },
+  "/api/teams/{teamId}/search": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "searchTeam",
+      summary:
+        "Searches issues (title, description, comments), projects, initiatives, docs, customers, cycles, releases and people; words, phrases, -exclusions, ENG-123 jumps, assignee:/status:/label: operators",
+      parameters: [
+        { name: "q", in: "query", required: true, schema: { type: "string" } },
+        { name: "limit", in: "query", schema: { type: "integer" } },
+        { name: "cursor", in: "query", schema: { type: "string" } },
+      ],
+      responses: { "200": { description: "Ranked results and nextCursor" } },
+    },
+  },
+} as const;

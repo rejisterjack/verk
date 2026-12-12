@@ -1,3 +1,11 @@
+/**
+ * app/api/teams/[teamId]/issues/sync
+ *
+ * GET — Incremental pull for offline clients (issues changed since a cursor)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

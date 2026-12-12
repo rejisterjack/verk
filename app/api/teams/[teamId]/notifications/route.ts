@@ -1,3 +1,11 @@
+/**
+ * app/api/teams/[teamId]/notifications
+ *
+ * GET — The caller's inbox (unread state, snooze)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

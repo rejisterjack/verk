@@ -1,3 +1,11 @@
+/**
+ * app/api/scim/ServiceProviderConfig
+ *
+ * SCIM discovery (RFC 7643). Bearer SCIM_TOKEN; see docs/integrations/saml-scim.md.
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { scimJson } from "@/lib/scim";
 
 export async function GET() {

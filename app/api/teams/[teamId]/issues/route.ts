@@ -1,3 +1,13 @@
+/**
+ * app/api/teams/[teamId]/issues
+ *
+ * GET — A page of issues; filter=<json> takes the same filter tree as saved views
+ *
+ * POST — Create an issue (members and above)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

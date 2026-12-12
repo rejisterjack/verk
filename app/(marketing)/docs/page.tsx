@@ -108,10 +108,10 @@ export default function DocsPage() {
 
           <DocCard eyebrow="02" title="Local development">
             <pre className="overflow-x-auto rounded-xl border border-separator/70 bg-background/80 p-4 font-mono text-sm text-foreground">{`cp .env.example .env
-npm install
-npm run db:migrate
-npm run db:seed
-npm run dev`}</pre>
+bun install
+bun run db:migrate
+bun run db:seed
+bun run dev`}</pre>
             <p className="text-sm leading-relaxed text-muted">
               The seed script loads sample issues into your own database. Sign
               in with an account you create, or with GitHub if you set{" "}
@@ -189,27 +189,166 @@ codex mcp add verk \\
   --url "https://your-app.vercel.app/api/mcp" \\
   --bearer-token-env-var VERK_API_KEY`}</pre>
             <p className="text-sm leading-relaxed text-muted">
-              47 tools. Issues: list_issues, get_issue, create_issue,
-              update_issue, archive_issue, restore_issue, bulk_update_issues,
-              add_comment, list_comments, delete_comment, add_relation, search,
-              find_similar_issues, create_sub_issue, set_parent_issue,
-              list_sub_issues. Planning: list_cycles, list_members,
-              list_projects, create_project, update_project, list_labels,
-              list_statuses, create_status, list_initiatives, create_initiative,
-              update_initiative, list_releases, create_release,
-              set_issue_release, list_documents, save_document, list_customers,
-              add_customer_request, set_customer_value, list_views,
-              list_project_dependencies, add_project_dependency,
-              remove_project_dependency. Admin keys only: list_automations,
-              list_audit_log. AI: summarize_issue, suggest_triage. Agents:
-              claim_issue, agent_heartbeat, report_result, release_issue. REST
-              lives under /api/teams.
+              73 tools in five parts: issues, planning, knowledge, agent and
+              admin. A host with a small tool budget can take one part with{" "}
+              <code className="font-mono text-sm text-foreground">
+                {"?tools="}
+              </code>{" "}
+              on the MCP URL; without it every tool is offered. The{" "}
+              <code className="font-mono text-sm text-foreground">
+                tools/list
+              </code>{" "}
+              response from the server is the authoritative inventory. REST
+              lives under{" "}
+              <code className="font-mono text-sm text-foreground">
+                /api/teams
+              </code>
+              , and the machine-readable catalog is at{" "}
+              <code className="font-mono text-sm text-foreground">
+                /api/openapi
+              </code>
+              .
+            </p>
+            <p className="text-sm leading-relaxed text-muted">
+              The first-five-minutes guide, error codes and limits:{" "}
+              <a
+                className="font-medium text-accent"
+                href={`${siteConfig.links.github}/blob/main/docs/agent-quickstart.md`}
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                docs/agent-quickstart.md
+              </a>
+              , and the machine-readable summary is{" "}
+              <a className="font-medium text-accent" href="/llms.txt">
+                /llms.txt
+              </a>
+              .
             </p>
           </DocCard>
 
           <DocCard
             className="lg:col-span-2"
             eyebrow="04"
+            id="api"
+            title="REST API, webhooks and the SDK"
+          >
+            <p className="leading-relaxed text-muted">
+              Everything the MCP server can do is also a REST API: team-scoped
+              routes under{" "}
+              <code className="font-mono text-sm text-foreground">
+                /api/teams
+              </code>{" "}
+              and workspace routes under{" "}
+              <code className="font-mono text-sm text-foreground">
+                /api/workspaces
+              </code>
+              , authenticated with the same{" "}
+              <code className="font-mono text-sm text-foreground">Bearer</code>{" "}
+              key. The machine-readable catalog is{" "}
+              <a className="font-medium text-accent" href="/api/openapi">
+                /api/openapi
+              </a>
+              .
+            </p>
+            <ul className="list-disc space-y-2 pl-5 leading-relaxed text-muted">
+              <li>
+                <strong className="text-foreground">Errors</strong> are JSON:{" "}
+                <code className="font-mono text-sm text-foreground">
+                  {"{ error, code, details }"}
+                </code>
+                . Writes that can race take an{" "}
+                <code className="font-mono text-sm text-foreground">
+                  If-Match
+                </code>{" "}
+                revision and answer 409 instead of overwriting.
+              </li>
+              <li>
+                <strong className="text-foreground">Outbound webhooks</strong>{" "}
+                sign every delivery with{" "}
+                <code className="font-mono text-sm text-foreground">
+                  X-Verk-Signature
+                </code>{" "}
+                (HMAC-SHA256 of the raw body) and retry with backoff. The event
+                catalog and verification guide:{" "}
+                <a
+                  className="font-medium text-accent"
+                  href={`${siteConfig.links.github}/blob/main/docs/webhooks.md`}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                >
+                  docs/webhooks.md
+                </a>
+                .
+              </li>
+              <li>
+                <strong className="text-foreground">TypeScript SDK</strong>: a
+                single zero-dependency file —{" "}
+                <a
+                  className="font-medium text-accent"
+                  href={`${siteConfig.links.github}/blob/main/sdk/README.md`}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                >
+                  sdk/README.md
+                </a>
+                .
+              </li>
+            </ul>
+          </DocCard>
+
+          <DocCard
+            className="lg:col-span-2"
+            eyebrow="05"
+            id="operations"
+            title="Self-hosting and operations"
+          >
+            <p className="leading-relaxed text-muted">
+              A private host is a normal deployment: sign-in is required and
+              data stays in your database. The operator guides live in the
+              repository:
+            </p>
+            <ul className="list-disc space-y-2 pl-5 leading-relaxed text-muted">
+              <li>
+                <a
+                  className="font-medium text-accent"
+                  href={`${siteConfig.links.github}/blob/main/docs/deployment.md`}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                >
+                  docs/deployment.md
+                </a>{" "}
+                — first deploy, upgrades, rollback, the cron topology (including
+                the unscheduled jobs route) and what to watch.
+              </li>
+              <li>
+                <a
+                  className="font-medium text-accent"
+                  href={`${siteConfig.links.github}/blob/main/docs/runbooks/backup-restore.md`}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                >
+                  docs/runbooks/
+                </a>{" "}
+                — backup and restore drills, secret rotation, incident response.
+              </li>
+              <li>
+                <a
+                  className="font-medium text-accent"
+                  href={`${siteConfig.links.github}/blob/main/docs/README.md`}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                >
+                  docs/README.md
+                </a>{" "}
+                — the full documentation index.
+              </li>
+            </ul>
+          </DocCard>
+
+          <DocCard
+            className="lg:col-span-2"
+            eyebrow="06"
             id="migrate-from-linear"
             title="Moving from Linear"
           >
@@ -243,7 +382,7 @@ codex mcp add verk \\
             </p>
           </DocCard>
 
-          <DocCard eyebrow="05" id="offline" title="Install & offline">
+          <DocCard eyebrow="07" id="offline" title="Install & offline">
             <p className="leading-relaxed text-muted">
               Verk is a Progressive Web App. After you sign in and open a board
               once online, you can install it (browser install prompt, or iOS
@@ -285,7 +424,7 @@ codex mcp add verk \\
             </ul>
           </DocCard>
 
-          <DocCard eyebrow="06" title="Honest caveats">
+          <DocCard eyebrow="08" title="Honest caveats">
             <ul className="list-disc space-y-2 pl-5 leading-relaxed text-muted">
               <li>
                 Neon free tier sleeps after inactivity — the first request after

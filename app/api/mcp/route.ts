@@ -1,3 +1,11 @@
+/**
+ * app/api/mcp
+ *
+ * The MCP server (Streamable HTTP): team API keys, 73 tools offered in ?tools= toolsets. See docs/agent-quickstart.md.
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { NextRequest } from "next/server";
 

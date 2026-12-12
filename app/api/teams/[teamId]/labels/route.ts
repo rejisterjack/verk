@@ -1,3 +1,17 @@
+/**
+ * app/api/teams/[teamId]/labels
+ *
+ * GET — The team's labels (with optional groups)
+ *
+ * POST — Create a label (members and above)
+ *
+ * PATCH — Rename, recolor or regroup a label (?id=)
+ *
+ * DELETE — Delete a label (?id=)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

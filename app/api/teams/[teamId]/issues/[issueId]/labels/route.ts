@@ -1,3 +1,11 @@
+/**
+ * app/api/teams/[teamId]/issues/[issueId]/labels
+ *
+ * PUT — Replace the issue's label set (the complete desired set)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

@@ -1,3 +1,15 @@
+/**
+ * app/api/teams/[teamId]/releases
+ *
+ * GET — The team's pipelines, ordered stages and releases
+ *
+ * POST — Create a release (members and above)
+ *
+ * PUT — Collection update (reorder stages or rename a pipeline)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

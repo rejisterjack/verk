@@ -1,10 +1,10 @@
 # Ship plan
 
 This is the acceptance specification for taking Verk from implemented to release-certified.
-**Months 1–12 are code-complete**; [the roadmap completion record](docs/roadmap-completion.md)
+**Months 1–12 are code-complete**; [the roadmap completion record](roadmap-completion.md)
 maps each month to its implementation. The per-feature statuses below are the original
 manual acceptance checklist and do not represent missing code. They remain intentionally
-unchanged until their release checks are executed. [SHIP_REPORT.md](SHIP_REPORT.md) records
+unchanged until their release checks are executed. [ship-report.md](ship-report.md) records
 earlier live checks, which do not satisfy every ship gate in this document.
 
 ## Product summary

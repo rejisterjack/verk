@@ -1,3 +1,11 @@
+/**
+ * app/api/cron/jobs
+ *
+ * Drains due background jobs and webhook retries (bearer CRON_SECRET). Not scheduled by vercel.json — see docs/deployment.md.
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import {
   REQUEST_ID_HEADER,
   newRequestId,

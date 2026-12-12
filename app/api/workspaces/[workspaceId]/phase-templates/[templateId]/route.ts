@@ -1,3 +1,13 @@
+/**
+ * app/api/workspaces/[workspaceId]/phase-templates/[templateId]
+ *
+ * PATCH — Rename or edit a template (workspace admins)
+ *
+ * DELETE — Delete a template (workspace admins)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";

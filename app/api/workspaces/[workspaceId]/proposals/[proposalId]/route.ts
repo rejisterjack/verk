@@ -1,3 +1,11 @@
+/**
+ * app/api/workspaces/[workspaceId]/proposals/[proposalId]
+ *
+ * PATCH — Approve or reject a proposal (per the workspace approval policy)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import type { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";

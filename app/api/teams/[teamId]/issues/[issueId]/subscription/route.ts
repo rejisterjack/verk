@@ -1,3 +1,15 @@
+/**
+ * app/api/teams/[teamId]/issues/[issueId]/subscription
+ *
+ * GET — Is the caller subscribed
+ *
+ * POST — Subscribe to the issue
+ *
+ * DELETE — Unsubscribe
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

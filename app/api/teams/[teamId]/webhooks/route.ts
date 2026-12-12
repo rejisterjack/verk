@@ -1,3 +1,13 @@
+/**
+ * app/api/teams/[teamId]/webhooks
+ *
+ * GET — The team's outbound webhooks (ADMIN)
+ *
+ * POST — Create a webhook; the signing secret is returned once (ADMIN)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

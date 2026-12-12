@@ -1,3 +1,11 @@
+/**
+ * app/api/teams/[teamId]/members
+ *
+ * GET — The team's members with roles
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

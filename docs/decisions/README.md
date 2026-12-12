@@ -1,0 +1,46 @@
+# Architecture decision records
+
+Short, permanent records of the decisions that shape Verk — the **why** behind
+the shape [docs/architecture.md](../architecture.md) describes. Each ADR is
+immutable once accepted: to change a decision, add a new ADR that supersedes the
+old one and update its status line.
+
+## Index
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-vercel-neon-only-no-docker.md) | Vercel + Neon only — no Docker, no Redis | Accepted |
+| [0002](0002-pwa-only-no-native-shells.md) | The installed PWA is the only client — no native shells | Accepted |
+| [0003](0003-additive-migrations.md) | Migrations are additive-only; removal takes three releases | Accepted |
+| [0004](0004-domain-events-then-handlers.md) | Services record domain events; handlers consume them | Accepted |
+| [0005](0005-workflow-status-vs-coarse-status.md) | Every issue carries a workflow status and a coarse status | Accepted |
+| [0006](0006-optional-external-collaboration.md) | Realtime collaboration is a separate, optional process | Accepted |
+| [0007](0007-mcp-idempotency-and-runs.md) | Every MCP write is idempotent; runs can be undone | Accepted |
+| [0008](0008-one-services-layer.md) | One services layer behind UI, REST, GraphQL, MCP and sync | Accepted |
+| [0009](0009-offline-outbox-supersession.md) | The offline outbox: supersession, rebase-once, parked conflicts | Accepted |
+| [0010](0010-staged-rollout-flags.md) | New surfaces ship behind opt-in production flags | Accepted |
+
+## Adding a decision
+
+Copy the block below into `NNNN-slug.md` (next free number), fill it in, add a
+row to the index above, and link it from the relevant section of
+[architecture.md](../architecture.md) when it explains current structure.
+
+```markdown
+# ADR NNNN — Title
+
+- **Status**: proposed | accepted | superseded by NNNN
+- **Date**: YYYY-MM
+
+## Context
+
+The forces at play — what made a decision necessary.
+
+## Decision
+
+What was decided, in present tense, with links to the code that embodies it.
+
+## Consequences
+
+What gets easier, what gets harder, and what a future change must keep in mind.
+```

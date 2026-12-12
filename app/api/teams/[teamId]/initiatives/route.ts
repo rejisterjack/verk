@@ -1,3 +1,17 @@
+/**
+ * app/api/teams/[teamId]/initiatives
+ *
+ * GET — The team's initiatives (nesting, rolled-up projects, health, key results)
+ *
+ * POST — Create an initiative (members and above)
+ *
+ * PATCH — Update an initiative (?id=; members and above)
+ *
+ * DELETE — Delete an initiative (?id=; members and above)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

@@ -51,9 +51,8 @@ export async function GET(request: NextRequest, context: Context) {
     // zip hundreds of pages inline. The completed job row becomes the authorized
     // download record (see …/knowledge/exports/{jobId}).
     if (process.env.BLOB_READ_WRITE_TOKEN && principal.type === "user") {
-      const { ASYNC_EXPORT_MIN_PAGES } = await import(
-        "@/lib/services/knowledge-maintenance"
-      );
+      const { ASYNC_EXPORT_MIN_PAGES } =
+        await import("@/lib/services/knowledge-maintenance");
 
       if (visible.length >= ASYNC_EXPORT_MIN_PAGES) {
         const { enqueueJob } = await import("@/lib/services/jobs");

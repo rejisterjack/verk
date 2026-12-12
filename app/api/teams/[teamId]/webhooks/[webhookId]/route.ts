@@ -1,3 +1,13 @@
+/**
+ * app/api/teams/[teamId]/webhooks/[webhookId]
+ *
+ * PATCH — Enable or disable a webhook (ADMIN)
+ *
+ * DELETE — Delete a webhook (ADMIN)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

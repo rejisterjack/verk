@@ -1,3 +1,11 @@
+/**
+ * app/api/cron/cycles
+ *
+ * Daily cron (bearer CRON_SECRET): cycle rollover and snapshots, and it drains due background jobs. Scheduled by vercel.json.
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { runDueJobs } from "@/lib/services/jobs";
 import { runDailyMaintenance } from "@/lib/services/maintenance";
 

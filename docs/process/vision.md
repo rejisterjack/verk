@@ -1,6 +1,6 @@
-# Verk: Minimal Project Management for Teams
+# Verk: the founding vision
 
-Private doc for me, Rupam. Not for public. Product name: Verk. Home: verk.rejisterjack.com.
+The product thinking Verk started from, kept as a record. The product has grown well past this page — workspaces, the knowledge workspace, project phases, an offline-first PWA and a 73-tool MCP server are all outside the original scope below. For what Verk is today, read the [README](../../README.md) and [docs/architecture.md](../architecture.md). Home: verk.rejisterjack.com.
 
 ## The one-line idea
 
@@ -82,3 +82,7 @@ Linear is the best project management tool available but it costs money, and the
 - Prisma migrations run automatically on Vercel deploy: the `vercel-build` script runs `prisma migrate deploy` before `next build` (`postinstall` only runs `prisma generate`)
 - No Railway needed for this one, the whole stack runs on Vercel and Neon
 - Demo at verk.rejisterjack.com uses fake data only
+
+## Where this went
+
+The core above shipped, and the scope grew around it: workspace tenancy, documents and the knowledge workspace, project phases, an offline-first PWA with a sync outbox, GraphQL and a 73-tool MCP server with agent context packs and change proposals. The 2026-12 state is recorded in [roadmap-completion.md](roadmap-completion.md); the release-gates checklist lives in [ship-plan.md](ship-plan.md).

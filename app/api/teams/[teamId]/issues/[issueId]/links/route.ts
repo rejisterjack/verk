@@ -1,3 +1,15 @@
+/**
+ * app/api/teams/[teamId]/issues/[issueId]/links
+ *
+ * GET — External links (GitHub/GitLab pull requests, Sentry)
+ *
+ * POST — Attach an external link
+ *
+ * DELETE — Remove a link (?id=)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

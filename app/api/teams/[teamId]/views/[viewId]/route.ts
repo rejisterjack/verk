@@ -1,3 +1,13 @@
+/**
+ * app/api/teams/[teamId]/views/[viewId]
+ *
+ * PATCH — Rename, edit or pin a view
+ *
+ * DELETE — Delete a view
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

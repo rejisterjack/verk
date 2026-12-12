@@ -1,3 +1,11 @@
+/**
+ * app/api/teams/[teamId]/issues/[issueId]/activity
+ *
+ * GET — The issue's activity timeline
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

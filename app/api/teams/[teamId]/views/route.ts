@@ -1,3 +1,13 @@
+/**
+ * app/api/teams/[teamId]/views
+ *
+ * GET — Saved views (layout + filter)
+ *
+ * POST — Save a view (members and above)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

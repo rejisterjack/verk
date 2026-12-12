@@ -1,3 +1,13 @@
+/**
+ * app/api/teams/[teamId]/projects/[projectId]/updates
+ *
+ * GET — The project's status updates
+ *
+ * POST — Post a project update
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

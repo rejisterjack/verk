@@ -1,3 +1,9 @@
+/**
+ * Verk TypeScript SDK — a single-file, zero-dependency client for the Verk REST API.
+ * Copy this file into a project; there is nothing to install. See sdk/README.md for
+ * usage, and GET /api/openapi on a Verk host for the full machine-readable catalog.
+ */
+
 export type VerkIssue = {
   id: string;
   teamId: string;

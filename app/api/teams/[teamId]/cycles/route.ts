@@ -1,3 +1,13 @@
+/**
+ * app/api/teams/[teamId]/cycles
+ *
+ * GET — The team's cycles
+ *
+ * POST — Create a cycle (members and above)
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";

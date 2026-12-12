@@ -1,3 +1,11 @@
+/**
+ * app/api/slack/events
+ *
+ * Slack events: an app_mention creates an issue and replies in the thread. See docs/integrations/slack.md.
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { rateLimitShared } from "@/lib/rate-limit";
 import {
   buildUnfurls,

@@ -1,3 +1,15 @@
+/**
+ * app/api/teams/[teamId]/issues/[issueId]
+ *
+ * GET — One issue by id
+ *
+ * PATCH — Update an issue; If-Match refuses to overwrite a newer revision
+ *
+ * DELETE — Delete an issue for good
+ *
+ * Part of the surface documented in lib/openapi (served at /api/openapi).
+ */
+
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
