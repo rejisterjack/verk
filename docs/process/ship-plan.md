@@ -18,7 +18,7 @@ There is no payment system, no Redis, and no Dockerfile.
 Slack, SCIM, GitHub, GitLab, Sentry, email intake, and AI stay off until their secrets are set.
 Rate limits live in the `RateLimitBucket` table. Sessions are Auth.js cookies.
 The operator deploys to Vercel. Production is the `main` branch.
-A forgotten password has no in-app reset. Account privacy is export and erasure, not a public legal page.
+A forgotten password has an in-app reset (`/forgot`, `/reset/{token}`, a 30-minute one-time link). Account privacy is export and erasure, and `/privacy` and `/terms` are the public legal pages. Email confirmation applies only where `RESEND_API_KEY` is configured; without it a registered account signs in straight away.
 
 ## Feature inventory
 
@@ -110,13 +110,19 @@ A forgotten password has no in-app reset. Account privacy is export and erasure,
 
 | ID     | Gap                         | Mark  | Reason                                                                                                                                         |
 | ------ | --------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| GAP-01 | Password reset              | BUILD | Register exists in `app/(auth)/register/page.tsx`. No forgot-password route exists. A person who forgets a password has no in-app path.        |
-| GAP-02 | Public privacy and terms    | BUILD | Account export and erasure exist in `lib/services/privacy.ts`. There is no public `/privacy` or `/terms` page. The ship gate requires both.    |
-| GAP-03 | Content-Security-Policy     | BUILD | `next.config.mjs` sets frame, nosniff, referrer, HSTS, and permissions headers. It does not set CSP. Production Clarity must stay allowed.     |
+| GAP-01 | Password reset              | SHIPPED | Register exists in `app/(auth)/register/page.tsx`. No forgot-password route exists. A person who forgets a password has no in-app path.        |
+| GAP-02 | Public privacy and terms    | SHIPPED | Account export and erasure exist in `lib/services/privacy.ts`. There is no public `/privacy` or `/terms` page. The ship gate requires both.    |
+| GAP-03 | Content-Security-Policy     | SHIPPED | `next.config.mjs` sets frame, nosniff, referrer, HSTS, and permissions headers. It does not set CSP. Production Clarity must stay allowed.     |
 | GAP-04 | Docker image                | DEFER | Deploy is Vercel via `vercel.json`. The repo has no Dockerfile. A container is not how this product ships.                                     |
 | GAP-05 | Payments                    | DEFER | Customer revenue is a stored number. README states there is no billing integration.                                                            |
 | GAP-06 | Redis                       | DEFER | Rate limits use the `RateLimitBucket` table. No Redis client exists.                                                                           |
 | GAP-07 | Guest access to member REST | DEFER | `authenticateRequest` defaults to role MEMBER, so a guest receives 403. The issues page applies `guestIssueScope`. The UI is the guest client. |
+
+> **Status (15 December 2026).** GAP-01, GAP-02 and GAP-03 are closed and marked SHIPPED
+> above: password reset (`/forgot`, `/reset/{token}`, a one-time 30-minute link), the
+> public `/privacy` and `/terms` pages, and a Content-Security-Policy — since hardened to
+> a per-request nonce. The "Reason" column keeps the original finding for provenance.
+> See [final-audit-report.md](final-audit-report.md) §2.4.
 
 ## Standard test matrix
 

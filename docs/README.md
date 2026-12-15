@@ -17,7 +17,7 @@ Start with the row that matches what you are doing. The [README](../README.md) s
 | Document | Purpose |
 | --- | --- |
 | [architecture.md](architecture.md) | How the system fits together: tenancy, request lifecycle, events, jobs, search, offline, auth, MCP |
-| [data-model.md](data-model.md) | The 97-model schema by cluster, with a core ERD |
+| [data-model.md](data-model.md) | The 98-model schema by cluster, with a core ERD |
 | [migrations.md](migrations.md) | The additive-only compatibility promise and workflow |
 | [testing.md](testing.md) | Every verification layer and how to run it |
 | [webhooks.md](webhooks.md) | Event catalog, payload shapes, signature verification, retries, SSRF rules |

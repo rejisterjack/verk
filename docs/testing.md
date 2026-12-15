@@ -8,7 +8,7 @@ gate before any source change is done: `bunx tsc --noEmit && bunx eslint
 
 | Layer | Runner | What it proves | Where |
 | --- | --- | --- | --- |
-| Unit | vitest (114 files, ~1,070 tests) | Services, pure logic, route contracts, MCP tool surface, migrations | `tests/unit/` |
+| Unit | vitest (122 files) | Services, pure logic, route contracts, MCP tool surface, migrations | `tests/unit/` |
 | Browser (e2e) | Playwright, chromium | Sign-in, board, keyboard, offline, releases, phases, system health | `tests/e2e/` |
 | MCP smoke / acceptance | `bun run mcp:smoke`, `bun run mcp:acceptance` | The live MCP endpoint speaks the protocol end to end | `scripts/mcp-*.ts` |
 | SCIM smoke | `bun run scim:smoke` | A live SCIM deployment answers RFC 7644 | `scripts/scim-smoke.ts` |

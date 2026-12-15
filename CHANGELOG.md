@@ -7,8 +7,43 @@ release, versions are anchored to `package.json`.
 
 ## [Unreleased]
 
+### Security
+
+- **The Content-Security-Policy uses a per-request nonce** (`proxy.ts`,
+  `lib/security-headers.mjs`): scripts are allowed only through the nonce and
+  `'strict-dynamic'`, so `'unsafe-inline'` is gone from `script-src`. The policy
+  also gains the `frame-src` it was missing for the knowledge embeds (YouTube,
+  Vimeo, Loom, Figma), `worker-src 'self'` for the service worker, and
+  `object-src 'none'`.
+- Registration no longer reveals whether an email is registered: the form shows
+  the same message either way, and where mail is configured the owner of an
+  existing address gets a short notice instead of a stray confirmation link.
+
+### Changed
+
+- **Staged surfaces are on by default** (ADR 0011): `VERK_KNOWLEDGE_WORKSPACE`,
+  `VERK_PHASES`, `VERK_AGENT_CONTEXT` and `VERK_PUBLIC_SHARING` are now kill
+  switches (`=0`), and switching one off hides the surface whole — its pages,
+  REST routes, MCP tools and GraphQL fields.
+- **Background jobs drain after writes, not only daily**: after a request that
+  may have queued work, the proxy runs the queue for a few seconds. The daily
+  cron stays as the backstop.
+- The repository pins LF line endings (`.gitattributes`), so a Windows checkout
+  no longer produces a hundred thousand prettier warnings, and `turbopack.root`
+  is pinned so a stray lock file above the repository is ignored.
+
 ### Fixed
 
+- **Issue keys no longer show a double dash for teams whose slug starts with a short
+  word** (`QA--1` became `QAT-1`): the key prefix is derived once (`teamKeyPrefix` in
+  `lib/utils.ts`, skipping separators) and used everywhere a key is shown or matched —
+  lists, search, export, favorites, the palette, Slack, and the GitHub/GitLab mention parser.
+- **A fresh deploy without a mail provider no longer locks new accounts out.**
+  Registration used to queue a 24-hour email confirmation even when nothing
+  could send it, and sign-in was held while that confirmation was pending. Now
+  an address is confirmed outright where no provider is configured, and where
+  one is, the sign-in form offers *Resend confirmation email* (the previous
+  resend action required a session and was unreachable).
 - Documentation: the CI description, the MCP request budgets and the MCP tool
   counts now match the code across the README, the in-app docs page and the
   portable agent skill.
@@ -56,6 +91,10 @@ release, versions are anchored to `package.json`.
   messages, prompts and the page sidebar now follow the reader's language
   (English, German, French, Spanish).
 - `SECURITY.md` with a private reporting policy (GitHub Security Advisories).
+- `tests/unit/email-verification.test.ts` pins the no-provider registration path,
+  `tests/unit/staged-surfaces.test.ts` pins what a switched-off surface hides,
+  `tests/unit/security-headers.test.ts` now pins the nonce policy, and
+  `tests/unit/migrations.test.ts` refuses shared timestamps for new migrations.
 - This changelog.
 
 ## [0.1.0] — 2026-12

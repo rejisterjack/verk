@@ -66,6 +66,12 @@ access.
   a session is required, and on a private host (`AUTH_ALLOWED_GITHUB` set) the
   GitHub identity must be allowlisted. Every page response echoes a well-formed
   incoming `x-request-id` or mints one, so a browser report matches server logs.
+- The same proxy runs for every document and does three more things. It mints a
+  per-request nonce and builds the Content-Security-Policy from it
+  (`lib/security-headers.mjs`): Next.js reads the nonce back and puts it on
+  every script it emits, so `script-src` carries no `'unsafe-inline'`. It answers
+  404 for the REST routes of a switched-off surface. And after a write that may
+  have queued work it drains the job queue briefly with `after()`.
 - **Pages and server actions** (`app/`, `lib/actions/`) render React Server
   Components and call services directly.
 - **REST** (`app/api/teams/{teamId}/…`, `app/api/workspaces/{workspaceId}/…`)
@@ -130,8 +136,12 @@ Cron routes (bearer `CRON_SECRET`, 404 without it):
 - `/api/cron/demo-reset` — daily, demo host only.
 - `/api/cron/jobs` — drains due jobs and webhook retries. **Not scheduled by
   `vercel.json`** (the Hobby plan's two-cron budget is used); schedule it on
-  Pro or from an external scheduler for lower retry latency. Webhook dispatch
-  also retries that team's overdue deliveries opportunistically.
+  Pro or from an external scheduler for a timed drain as well.
+- After a write — the fast path. `proxy.ts` ends every mutating request under
+  `/api/teams`, `/api/workspaces` and `/api/mcp` with a few seconds of
+  `runDueJobs()` (`after()`), so a queued reindex or webhook retry usually runs
+  within seconds of the write that queued it; the daily cron is the backstop.
+  Webhook dispatch also retries that team's overdue deliveries opportunistically.
 
 ## Search
 
@@ -181,10 +191,11 @@ the account page's device list and "sign out everywhere".
 
 ## Knowledge, phases, and the agent control plane
 
-Staged surfaces guarded by rollout flags (`lib/feature-flags.ts`; opt-in in
-production, opt-out in dev/test — see
-[knowledge-phases-agents.md](knowledge-phases-agents.md) for the flag table and
-permission matrices):
+Staged surfaces behind kill-switch flags (`lib/feature-flags.ts`; on unless
+`VERK_<FLAG>=0`, per [ADR 0011](decisions/0011-staged-surfaces-ga-opt-out-flags.md) —
+see [knowledge-phases-agents.md](knowledge-phases-agents.md) for the flag table and
+permission matrices). A switched-off surface is hidden whole: pages, REST routes, MCP
+tools and GraphQL fields:
 
 - **Knowledge workspace** — spaces with capabilities
   (`VIEW < COMMENT < EDIT < MANAGE`), grants (users, teams, guests, service
