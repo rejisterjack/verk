@@ -182,6 +182,16 @@ export function registerAgentTools(server: McpServer, ctx: McpContext): void {
               type: "text" as const,
               text: `---\nsnapshot: ${pack.snapshotId}\nhash: ${pack.contentHash}\ntokens: ${pack.tokenEstimate}/${pack.tokenBudget}\n---\n\n${pack.markdown}`,
             },
+            // The pack is immutable, so it can be read again by URI instead of
+            // being carried in the conversation: a host may drop the text above
+            // and keep only this link.
+            {
+              type: "resource_link" as const,
+              uri: `verk://context/${pack.snapshotId}`,
+              name: "context_snapshot",
+              description: `Context pack ${pack.snapshotId} (${pack.tokenEstimate} tokens). Read it again by URI instead of keeping it in the conversation`,
+              mimeType: "text/markdown",
+            },
           ],
           structuredContent: {
             snapshotId: pack.snapshotId,

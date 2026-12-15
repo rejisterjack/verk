@@ -1,9 +1,11 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { Button } from "@/components/ui/form-controls";
 import { auth } from "@/lib/auth";
 import { decideAuthorizationAction } from "@/lib/actions/oauth";
-import { SCOPES, parseScope } from "@/lib/oauth";
+import { requestOrigin } from "@/lib/mcp/oauth-metadata";
+import { SCOPES, canonicalResource, parseScope } from "@/lib/oauth";
 import { getAuthorizeRequest } from "@/lib/services/oauth";
 
 type Search = Record<string, string | string[] | undefined>;
@@ -14,7 +16,8 @@ const one = (value: string | string[] | undefined) =>
 /**
  * Consent screen: `/oauth/authorize?response_type=code&client_id=&redirect_uri=&scope=&state=
  * &code_challenge=&code_challenge_method=S256`. A request with an unknown app or an unregistered
- * redirect URI is shown as an error and never redirected anywhere.
+ * redirect URI is shown as an error and never redirected anywhere. An MCP client also sends
+ * `resource` (RFC 8707): it must name this Verk, since that is the only server its tokens open.
  */
 export default async function AuthorizePage({
   searchParams,
@@ -34,6 +37,16 @@ export default async function AuthorizePage({
     if (one(params.response_type) !== "code")
       throw new Error("response_type must be code");
     if (!scope) throw new Error("Unknown scope");
+    const resource = one(params.resource);
+
+    if (
+      resource &&
+      !canonicalResource(resource, requestOrigin({ headers: await headers() }))
+    ) {
+      throw new Error(
+        "resource must be this Verk deployment or one of its MCP endpoints",
+      );
+    }
     app = await getAuthorizeRequest({
       clientId,
       redirectUri,

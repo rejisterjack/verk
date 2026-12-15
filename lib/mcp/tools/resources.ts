@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 
+import { issueIdCompleter, pageIdCompleter } from "@/lib/mcp/completions";
 import { knowledgePrincipal, type McpContext } from "@/lib/mcp/context";
 import { resolveWorkspaceId } from "@/lib/mcp/tools/shared";
 import * as cyclesService from "@/lib/services/cycles";
@@ -112,7 +113,10 @@ export function registerResources(server: McpServer, ctx: McpContext): void {
   // Knowledge and planning resources: retrievable, access-controlled, and stable.
   server.registerResource(
     "knowledge_page",
-    new ResourceTemplate("verk://knowledge/{pageId}", { list: undefined }),
+    new ResourceTemplate("verk://knowledge/{pageId}", {
+      list: undefined,
+      complete: { pageId: pageIdCompleter(ctx) },
+    }),
     {
       title: "Knowledge page (approved revision)",
       description:
@@ -165,7 +169,10 @@ export function registerResources(server: McpServer, ctx: McpContext): void {
 
   server.registerResource(
     "issue",
-    new ResourceTemplate("verk://issue/{issueId}", { list: undefined }),
+    new ResourceTemplate("verk://issue/{issueId}", {
+      list: undefined,
+      complete: { issueId: issueIdCompleter(ctx) },
+    }),
     {
       title: "Issue",
       description:

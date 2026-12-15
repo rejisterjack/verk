@@ -1,9 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { auth } from "@/lib/auth";
+import { requestOrigin } from "@/lib/mcp/oauth-metadata";
 import { parseScope, redirectWith } from "@/lib/oauth";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as oauth from "@/lib/services/oauth";
@@ -26,8 +28,12 @@ export async function decideAuthorizationAction(formData: FormData) {
     codeChallengeMethod: String(formData.get("code_challenge_method") ?? ""),
   });
 
+  // RFC 9207: the authorization response names its issuer, so a client can
+  // check it against the one it recorded from the metadata document.
+  const iss = requestOrigin({ headers: await headers() });
+
   if (formData.get("decision") !== "allow" || !scope) {
-    redirect(redirectWith(redirectUri, { error: "access_denied", state }));
+    redirect(redirectWith(redirectUri, { error: "access_denied", state, iss }));
   }
   const code = await oauth.issueCode({
     appId: app.id,
@@ -37,7 +43,7 @@ export async function decideAuthorizationAction(formData: FormData) {
     scope: scope!,
   });
 
-  redirect(redirectWith(redirectUri, { code, state }));
+  redirect(redirectWith(redirectUri, { code, state, iss }));
 }
 
 export async function createOAuthAppAction(

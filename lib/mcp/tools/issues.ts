@@ -13,9 +13,11 @@ import {
   sealPreview,
 } from "@/lib/mcp/preview";
 import {
+  FIELDS_HELP,
   changesBetween,
   failureResult,
   json,
+  pick,
   refusal,
   revisionConflict,
 } from "@/lib/mcp/tools/shared";
@@ -84,25 +86,26 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
           .describe("Only the sub-issues of this issue"),
         topLevel: z.boolean().optional().describe("true hides every sub-issue"),
         labelGroup: z.string().max(40).optional(),
+        fields: z
+          .array(z.string().max(60))
+          .max(30)
+          .optional()
+          .describe(FIELDS_HELP),
       },
     },
     async (args) => {
-      const result = await issuesService.listIssues(ctx.teamId, args, {
+      const { fields, ...query } = args;
+      const result = await issuesService.listIssues(ctx.teamId, query, {
         userId: ctx.userId,
       });
 
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              { ...result, hasMore: result.nextCursor !== undefined },
-              null,
-              2,
-            ),
-          },
-        ],
-      };
+      return json({
+        ...result,
+        issues: result.issues.map((issue) =>
+          pick(issue as Record<string, unknown>, fields),
+        ),
+        hasMore: result.nextCursor !== undefined,
+      });
     },
   );
 
@@ -121,6 +124,11 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
           .describe(
             "Sections to return beside the issue, so one call replaces three: comments (the discussion), subIssues (parent, sub-issues and how many are finished), relations (links to other issues)",
           ),
+        fields: z
+          .array(z.string().max(60))
+          .max(30)
+          .optional()
+          .describe(FIELDS_HELP),
       },
     },
     async (args) => {
@@ -160,14 +168,10 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         sections.relations = await listRelations(ctx.teamId, issue.id);
       }
 
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({ ...issue, ...sections }, null, 2),
-          },
-        ],
-      };
+      return json({
+        ...pick(issue as Record<string, unknown>, args.fields),
+        ...sections,
+      });
     },
   );
 

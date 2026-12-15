@@ -94,11 +94,12 @@ describe("MCP tool standards", () => {
       issues: [{ id: "a1" }],
       total: 1,
     });
-    // The protocol only allows an object there, so an array stays text-only.
+    // The protocol only allows an object there, so an array is wrapped: the
+    // text and the structured form carry the same { items } object.
     const list = await client.callTool({ name: "list_things", arguments: {} });
 
-    expect(textOf(list)).toBe('[{"id":"x"}]');
-    expect(list.structuredContent).toBeUndefined();
+    expect(textOf(list)).toBe('{"items":[{"id":"x"}]}');
+    expect(list.structuredContent).toEqual({ items: [{ id: "x" }] });
   });
 
   it("stamps every response with a request id", async () => {
@@ -119,16 +120,20 @@ describe("MCP tool standards", () => {
     const reported = await client.callTool({ name: "reported", arguments: {} });
 
     expect(refused.isError).toBe(true);
-    expect(refused.structuredContent).toEqual({
+    // Guidance (hint, suggestedTool) rides beside the three fields a client
+    // branches on; it is advice, so the tests pin the fields, not the prose.
+    expect(refused.structuredContent).toMatchObject({
       error: {
         code: "NOT_FOUND",
         message: "Issue not found",
         retryable: false,
+        suggestedTool: "search",
+        hint: expect.any(String),
       },
     });
     expect(JSON.parse(textOf(refused))).toEqual(refused.structuredContent);
     // No code came with this one: the message decides, and it reads as transient.
-    expect(crashed.structuredContent).toEqual({
+    expect(crashed.structuredContent).toMatchObject({
       error: {
         code: "UNAVAILABLE",
         message: "connection refused by the database",
@@ -139,7 +144,7 @@ describe("MCP tool standards", () => {
     // much its message reads like a complaint about the arguments.
     const buggy = await client.callTool({ name: "buggy", arguments: {} });
 
-    expect(buggy.structuredContent).toEqual({
+    expect(buggy.structuredContent).toMatchObject({
       error: {
         code: "INTERNAL",
         message: "Cannot read properties of undefined (reading 'x')",
@@ -147,7 +152,7 @@ describe("MCP tool standards", () => {
       },
     });
     // A tool that reported plain text keeps its words and gains a code.
-    expect(reported.structuredContent).toEqual({
+    expect(reported.structuredContent).toMatchObject({
       error: {
         code: "NOT_FOUND",
         message: "Issue not found",
@@ -291,9 +296,12 @@ describe("MCP tool standards", () => {
     const listed = JSON.stringify(tools).length;
 
     // Measured when the descriptions were rewritten: 17,029 and 43,741, and
-    // about 53,000 listed once every write took an idempotency key.
+    // about 68,000 listed once every write took an idempotency key. Declaring
+    // a specific output schema on every tool added about 26,000 more (95,215):
+    // the price of letting a host plan around each answer. mcp-quality-gate
+    // caps the schemas' share of the list.
     expect(described).toBeLessThan(26_000);
-    expect(listed).toBeLessThan(72_000);
+    expect(listed).toBeLessThan(100_000);
   });
 
   it("lets an agent page through issues", async () => {

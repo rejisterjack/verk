@@ -43,11 +43,14 @@ function isProtectedPage(pathname: string) {
   );
 }
 
-/** API families and app pages whose writes may queue a background job or a webhook delivery. */
+/**
+ * API families and app pages whose writes may queue a background job or a webhook
+ * delivery. The MCP endpoint is not here: nearly all of its calls are reads, so
+ * lib/mcp/http.ts queues the drain itself, only after a request that wrote.
+ */
 const QUEUEING_PATHS = [
   "/api/teams/",
   "/api/workspaces/",
-  "/api/mcp",
   // Server actions post to the page they are rendered on.
   "/t/",
   "/w/",
