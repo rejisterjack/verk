@@ -19,10 +19,19 @@ function walk(dir: string, filter: (file: string) => boolean): string[] {
   const out: string[] = [];
 
   for (const entry of readdirSync(dir)) {
+    // Never descend into dependencies or build output. The link check used to
+    // read every file under node_modules and filter afterwards, which took
+    // several seconds and timed out whenever the machine was busy.
+    if (entry === "node_modules" || entry === ".git" || entry === ".next")
+      continue;
+
     const full = join(dir, entry);
 
     if (statSync(full).isDirectory()) out.push(...walk(full, filter));
-    else if (filter(full)) out.push(relative(ROOT, full));
+    // Forward slashes on every platform: the checks below compare against
+    // "node_modules/", "docs/..." and the index's own links, and Windows'
+    // `relative()` would otherwise return backslashes and match none of them.
+    else if (filter(full)) out.push(relative(ROOT, full).split("\\").join("/"));
   }
 
   return out.sort();
@@ -36,9 +45,9 @@ describe("docs freshness", () => {
 
     expect(pinned).toBeTruthy();
     expect(read("README.md")).toContain(`Tools (${pinned}):`);
-    expect(
-      read(".agents/skills/verk/references/mcp-operations.md"),
-    ).toContain(`server has ${pinned} tools`);
+    expect(read(".agents/skills/verk/references/mcp-operations.md")).toContain(
+      `server has ${pinned} tools`,
+    );
     expect(read("app/(marketing)/docs/page.tsx")).toContain(
       `${pinned} tools in five parts`,
     );
@@ -61,7 +70,9 @@ describe("docs freshness", () => {
     }
     expect(read("lib/agent-docs.ts")).toContain(`${perKey} a minute`);
     expect(read("lib/agent-docs.ts")).toContain(`${perIp} a minute`);
-    expect(read("docs/agent-quickstart.md")).toContain(`${perKey} a minute per key`);
+    expect(read("docs/agent-quickstart.md")).toContain(
+      `${perKey} a minute per key`,
+    );
   });
 
   it("every runtime env var the code reads is documented in .env.example", () => {
@@ -79,7 +90,10 @@ describe("docs freshness", () => {
     ]);
     const sourceFiles = [
       ...walk(join(ROOT, "app"), (f) => /\.tsx?$/.test(f)),
-      ...walk(join(ROOT, "lib"), (f) => /\.ts$/.test(f) && !f.includes("lib/generated")),
+      ...walk(
+        join(ROOT, "lib"),
+        (f) => /\.ts$/.test(f) && !f.includes("lib/generated"),
+      ),
       ...walk(join(ROOT, "scripts"), (f) => /\.mts?$/.test(f)),
       ...[
         "proxy.ts",
@@ -120,7 +134,7 @@ describe("docs freshness", () => {
   it("every relative link in the documentation resolves", () => {
     // Historical process records keep their original links; fixtures are not docs.
     const docs = walk(ROOT, (f) => {
-      const rel = relative(ROOT, f);
+      const rel = relative(ROOT, f).split("\\").join("/");
 
       return (
         f.endsWith(".md") &&
