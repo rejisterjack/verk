@@ -9,6 +9,7 @@ import { z } from "zod";
 import { logger } from "@/lib/logger";
 import { AuthError } from "@/lib/errors";
 import { runIdempotent } from "@/lib/mcp/idempotency";
+import { outputSchemaFor } from "@/lib/mcp/output-schemas";
 import { getLogContext, newRequestId } from "@/lib/request-context";
 
 /**
@@ -82,13 +83,22 @@ type ToolRegistration = {
   title?: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  outputSchema?: unknown;
   annotations?: ToolAnnotations;
 };
 
 type ToolRunner = (args: unknown, extra: unknown) => unknown | Promise<unknown>;
 
 type Envelope = {
-  error: { code: string; message: string; retryable: boolean };
+  error: {
+    code: string;
+    message: string;
+    retryable: boolean;
+    /** What to do next, in a sentence. Present when guidance is on. */
+    hint?: string;
+    /** A tool that helps with the next step. */
+    suggestedTool?: string;
+  };
   /** Whatever a tool put beside its error, such as the current row of a conflict. */
   [key: string]: unknown;
 };
@@ -133,6 +143,78 @@ export function codeFromMessage(message: string): string {
   return "TOOL_ERROR";
 }
 
+/**
+ * What an agent should do about a failure, by code: one sentence, and a tool
+ * that helps when there is one. Guidance is advice, never a promise: `retryable`
+ * stays the only field a client may branch on mechanically.
+ */
+export function errorGuidance(
+  code: string,
+  message: string,
+): { hint?: string; suggestedTool?: string } {
+  switch (code) {
+    case "NOT_FOUND":
+      return /status|label|project|cycle|member|assignee/i.test(message)
+        ? {
+            hint: "That id does not exist in this team. Ids differ per team: read them instead of guessing.",
+            suggestedTool: "get_team",
+          }
+        : {
+            hint: "No such record, or this key cannot see it. Look it up again instead of retrying the same id.",
+            suggestedTool: "search",
+          };
+    case "REVISION_CONFLICT":
+      return {
+        hint: "Someone changed it first. Read the current row (also in this error's conflict field), merge your change, then retry with its revision.",
+        suggestedTool: "get_issue",
+      };
+    case "PREVIEW_STALE":
+      return {
+        hint: "The rows changed since the dry run. Run the dry run again and apply the new previewToken.",
+      };
+    case "FORBIDDEN":
+      return {
+        hint: "This key's role or scopes do not allow it. Do not retry: tell the user which permission is missing.",
+      };
+    case "VALIDATION":
+      return {
+        hint: "Check argument names and types against the tool's inputSchema. Ids (statuses, labels, members) come from get_team.",
+        suggestedTool: "get_team",
+      };
+    case "CONTEXT_BUDGET_EXCEEDED":
+      return {
+        hint: "The pack does not fit. Raise tokenBudget (200000 at most) or ask for a narrower target.",
+      };
+    case "RATE_LIMITED":
+      return { hint: "Too many calls. Wait a few seconds, then retry." };
+    case "IDEMPOTENCY_IN_PROGRESS":
+      return {
+        hint: "The same call is still running. Wait a moment, then retry with the same idempotencyKey.",
+      };
+    case "UNAVAILABLE":
+    case "TIMEOUT":
+    case "INTERNAL":
+      return {
+        hint: "A temporary problem on the server. Retry with backoff; quote _meta.requestId if it persists.",
+      };
+    default:
+      return {};
+  }
+}
+
+/** The error envelope, with guidance added by code. */
+function envelopeFor(
+  code: string,
+  message: string,
+  retryable: boolean,
+  details: Record<string, unknown> = {},
+): Envelope {
+  return {
+    ...details,
+    error: { code, message, retryable, ...errorGuidance(code, message) },
+  };
+}
+
 /** The one failure shape, for anything a tool threw. */
 export function failure(error: unknown): CallToolResult {
   const message = error instanceof Error ? error.message : String(error);
@@ -146,9 +228,7 @@ export function failure(error: unknown): CallToolResult {
       : error instanceof TypeError
         ? "INTERNAL"
         : codeFromMessage(message);
-  const envelope: Envelope = {
-    error: { code, message, retryable: RETRYABLE_CODES.has(code) },
-  };
+  const envelope = envelopeFor(code, message, RETRYABLE_CODES.has(code));
 
   return {
     isError: true,
@@ -163,9 +243,14 @@ export function failure(error: unknown): CallToolResult {
  * gets the error envelope; anything else passes through untouched.
  */
 export function standardizeResult(result: CallToolResult): CallToolResult {
-  if (!result || !Array.isArray(result.content)) {
-    return result ?? { content: [textPart({ ok: true })] };
+  if (!result) {
+    return {
+      content: [textPart({ ok: true })],
+      structuredContent: { ok: true },
+    };
   }
+
+  if (!Array.isArray(result.content)) return result;
 
   const text = result.content.find((part) => part.type === "text");
   const raw = text && text.type === "text" ? text.text : undefined;
@@ -185,14 +270,18 @@ export function standardizeResult(result: CallToolResult): CallToolResult {
       typeof given.code === "string" && given.code
         ? given.code
         : codeFromMessage(message);
-    const envelope: Envelope = {
-      ...details,
-      error: {
-        code,
-        message,
-        retryable: given.retryable === true || RETRYABLE_CODES.has(code),
-      },
-    };
+    const envelope = envelopeFor(
+      code,
+      message,
+      given.retryable === true || RETRYABLE_CODES.has(code),
+      details,
+    );
+
+    // A tool that gave its own hint or suggestedTool keeps it.
+    if (typeof given.hint === "string") envelope.error.hint = given.hint;
+    if (typeof given.suggestedTool === "string") {
+      envelope.error.suggestedTool = given.suggestedTool;
+    }
 
     return {
       ...result,
@@ -201,13 +290,29 @@ export function standardizeResult(result: CallToolResult): CallToolResult {
     };
   }
 
-  if (parsed === undefined) return result;
+  // A tool that built its own structured result keeps it.
+  if (result.structuredContent) return result;
+
+  // `structuredContent` must be an object, and every tool declares an output
+  // schema, so an array or a bare value is wrapped rather than left text-only.
+  // The text carries the same wrapper: one shape for both forms.
+  if (parsed === undefined) {
+    return {
+      ...result,
+      structuredContent: raw === undefined ? {} : { text: raw },
+    };
+  }
+
+  const structured = isObject(parsed)
+    ? parsed
+    : Array.isArray(parsed)
+      ? { items: parsed }
+      : { value: parsed };
 
   return {
     ...result,
-    content: [textPart(parsed)],
-    // The protocol only allows an object here; arrays stay text-only.
-    ...(isObject(parsed) ? { structuredContent: parsed } : {}),
+    content: [textPart(structured)],
+    structuredContent: structured,
   };
 }
 
@@ -264,7 +369,14 @@ const idempotencyKeyInput = z
 type Standards = {
   /** The team every tool acts in. It scopes idempotency keys. */
   scope?: string;
+  /** Called after a write tool returned without an error, once per call. */
+  onWrite?: () => void;
 };
+
+/** True when a finished call changed something: a write tool that did not fail. */
+function didWrite(annotations: ToolAnnotations, result: CallToolResult) {
+  return annotations.readOnlyHint !== true && result.isError !== true;
+}
 
 /**
  * Wraps a server so every tool it registers is held to the standards above.
@@ -300,6 +412,9 @@ export function withToolStandards(
           {
             ...config,
             annotations,
+            // Every tool declares what it answers with: its own shape, or the
+            // table's, or at least "an object". Hosts plan around it.
+            outputSchema: config.outputSchema ?? outputSchemaFor(name),
             ...(keyed
               ? {
                   inputSchema: {
@@ -340,6 +455,8 @@ export function withToolStandards(
               ) {
                 const result = await run();
 
+                if (didWrite(annotations, result)) standards.onWrite?.();
+
                 return { ...result, _meta: { ...result._meta, ...meta } };
               }
 
@@ -352,6 +469,11 @@ export function withToolStandards(
                 // A failure is not remembered, so the same key may try again.
                 keep: (result) => result.isError !== true,
               });
+
+              // A replayed call ran nothing new, so there is nothing to drain.
+              if (!outcome.replayed && didWrite(annotations, outcome.value)) {
+                standards.onWrite?.();
+              }
 
               return {
                 ...outcome.value,

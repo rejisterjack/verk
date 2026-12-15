@@ -87,3 +87,35 @@ export function redirectWith(
 
   return url.toString();
 }
+
+/**
+ * RFC 8707: the `resource` an MCP client asks its token for. Verk is its own
+ * audience, so the answer is this deployment's origin or one of its MCP
+ * endpoints; anything else is refused (`invalid_target`) rather than ignored.
+ * Returns the canonical form, or null when the value is not one of ours.
+ */
+export function canonicalResource(
+  raw: string | null | undefined,
+  issuer: string,
+): string | null {
+  if (!raw) return null;
+
+  let url: URL;
+  let base: URL;
+
+  try {
+    url = new URL(raw);
+    base = new URL(issuer);
+  } catch {
+    return null;
+  }
+
+  if (url.hash || url.origin !== base.origin) return null;
+
+  const path = url.pathname.replace(/\/+$/, "");
+
+  if (path !== "" && path !== "/api/mcp" && !path.startsWith("/api/mcp/"))
+    return null;
+
+  return `${url.origin}${path}`;
+}

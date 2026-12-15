@@ -4,6 +4,12 @@
  * blocked, unassigned-to-anyone-else-but-not-this-agent, or finished are never offered.
  */
 
+import {
+  LEGACY_PROTOCOL_VERSIONS,
+  MODERN_PROTOCOL_VERSION,
+  TOOLSET_NAMES,
+} from "@/lib/mcp/protocol";
+
 export type WorkCandidate = {
   id: string;
   number: number;
@@ -85,11 +91,34 @@ export function agentManifest(origin: string) {
       rest: `${base}/api/teams/{teamId}`,
       graphql: `${base}/api/teams/{teamId}/graphql`,
       mcp: `${base}/api/mcp`,
+      mcpTeam: `${base}/api/mcp/teams/{teamId}`,
       agentPrompt: `${base}/api/agent`,
       nextWork: `${base}/api/teams/{teamId}/agent/next`,
       claims: `${base}/api/teams/{teamId}/agent/claims`,
       webhooks: `${base}/api/teams/{teamId}/hooks`,
       search: `${base}/api/teams/{teamId}/search?q=`,
+      llms: `${base}/llms.txt`,
+      mcpServerCard: `${base}/.well-known/mcp/server-card.json`,
+    },
+    protocol: {
+      mcp: {
+        transport: "streamable-http",
+        // Two eras, one endpoint (ADR 0012): modern clients send each request with its own `_meta`; legacy clients open with `initialize`.
+        versions: [MODERN_PROTOCOL_VERSION, ...LEGACY_PROTOCOL_VERSIONS],
+        toolsets: TOOLSET_NAMES,
+        capabilities: ["tools", "resources", "prompts"],
+        serverCard: `${base}/.well-known/mcp/server-card.json`,
+        auth: {
+          schemes: ["bearer"],
+          credentials: ["team API key (verk_…)", "service account (vksa_…)"],
+          oauth: {
+            protectedResourceMetadata: `${base}/.well-known/oauth-protected-resource`,
+            authorizationServerMetadata: `${base}/.well-known/oauth-authorization-server`,
+            clientRegistration:
+              "pre-registered: a team admin adds the app under team settings",
+          },
+        },
+      },
     },
     workflow: [
       "GET nextWork to find an open issue you may take",

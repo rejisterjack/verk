@@ -143,6 +143,52 @@ describe("MCP round trips", () => {
     expect(last.structuredContent).toMatchObject({ hasMore: false });
   });
 
+  it("returns only the fields asked for, and never drops id or number", async () => {
+    const row = {
+      id: "a",
+      number: 4,
+      title: "T",
+      description: "a long body",
+      status: "TODO",
+    };
+
+    issues.listIssues.mockResolvedValue({
+      issues: [row],
+      nextCursor: undefined,
+    });
+    issues.getIssueById.mockResolvedValue(row);
+
+    const list = await registered._registeredTools.list_issues!.handler({
+      fields: ["title"],
+    });
+    const one = await registered._registeredTools.get_issue!.handler({
+      id: "a",
+      fields: ["status"],
+    });
+    const whole = await registered._registeredTools.list_issues!.handler({});
+
+    expect(list.structuredContent).toMatchObject({
+      issues: [{ id: "a", number: 4, title: "T" }],
+    });
+    expect(
+      (list.structuredContent as { issues: Record<string, unknown>[] })
+        .issues[0],
+    ).not.toHaveProperty("description");
+    expect(one.structuredContent).toEqual({
+      id: "a",
+      number: 4,
+      status: "TODO",
+    });
+    // `fields` is a request for less: leaving it out changes nothing.
+    expect(whole.structuredContent).toMatchObject({ issues: [row] });
+    // The service never sees it: it is not a filter.
+    expect(issues.listIssues).toHaveBeenLastCalledWith(
+      "t1",
+      expect.not.objectContaining({ fields: expect.anything() }),
+      { userId: "u1" },
+    );
+  });
+
   it("hands the new filters to the service unchanged", async () => {
     issues.listIssues.mockResolvedValue({ issues: [], nextCursor: undefined });
 

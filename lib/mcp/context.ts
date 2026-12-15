@@ -18,6 +18,12 @@ export type McpContext = {
   };
   /** The team's workspace, when known — workspace-scoped tools resolve it lazily otherwise. */
   workspaceId?: string;
+  /**
+   * Set by the standards layer when a write tool finished without an error, so
+   * the route can queue a job-queue drain for this request alone instead of
+   * after every call, reads included.
+   */
+  wrote?: boolean;
 };
 
 /**

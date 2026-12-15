@@ -15,6 +15,7 @@ Agents: read this first. It describes what the product is and how to talk to its
 - [Product docs](/docs): getting-started guides and the REST/webhooks overview
 - [OpenAPI schema](/api/openapi): the REST API, machine-readable
 - [Full agent reference](/llms-full.txt): roles, the first five minutes, rules of the road, the claim lifecycle
+- [MCP server card](/.well-known/mcp/server-card.json): connection facts, toolsets and every tool's name, summary and safety hints, readable without a credential
 
 ## API
 - REST: \`/api/teams/{teamId}/...\` with \`Authorization: Bearer <key>\`. Errors are JSON: \`{ "error": "message", "code": "CODE" }\`.
@@ -35,7 +36,8 @@ Agents: read this first. It describes what the product is and how to talk to its
 - MCP has two request budgets: \`MCP_RATE_LIMIT_PER_KEY\` (240 a minute) and \`MCP_RATE_LIMIT_PER_IP\` (600 a minute). Over either is HTTP 429 with a \`Retry-After\` header.
 - \`?tools=issues\` on the MCP URL offers one part of the tool list (\`issues\`, \`agent\`, \`planning\`, \`knowledge\`, \`admin\`); without it every tool is offered.
 - ADMIN keys also get automation rules, webhooks and their deliveries, the job queue (\`list_jobs\`) and \`get_diagnostics\`. A webhook's signing secret is returned by \`create_webhook\` only.
-- Every tool answers with a JSON object: \`list_statuses\` wraps its list as \`{ statuses }\`. The reports of \`begin_run\`, \`end_run\` and \`undo_run\` declare their shape (\`outputSchema\`).
+- Every tool answers with a JSON object and declares its shape (\`outputSchema\`): \`list_statuses\` wraps its list as \`{ statuses }\`, and a result that was a bare list comes as \`{ items }\`.
+- A failure may carry \`hint\` (what to do next) and \`suggestedTool\` beside \`code\`, \`message\` and \`retryable\`. They are advice: branch on \`code\` and \`retryable\`.
 - For several changes: \`begin_run\` first, \`end_run\` after. \`undo_run\` puts the latest run back, newest change first, and skips anything a person changed since.
 - Every write tool takes \`idempotencyKey\`: a call repeated with the same key returns the first result instead of running again.
 - \`update_issue\` takes \`expectedRevision\` (a conflict comes back as data, with the current issue) and, like \`bulk_update_issues\`, \`dryRun\` with a \`previewToken\`. Updates return a \`changes\` list.

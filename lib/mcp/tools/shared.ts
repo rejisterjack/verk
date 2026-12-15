@@ -7,6 +7,29 @@ export function json(value: unknown) {
   };
 }
 
+/**
+ * Keeps only the named top-level fields of a row, so an agent that wants an
+ * id and a title does not pay for forty columns. `id` and `number` always
+ * stay: a row an agent cannot refer to back is no use to it. Without `fields`
+ * the row is returned untouched.
+ */
+export function pick<T extends Record<string, unknown>>(
+  row: T,
+  fields: readonly string[] | undefined,
+): Partial<T> {
+  if (!fields || fields.length === 0) return row;
+
+  const keep = new Set<string>(["id", "number", ...fields]);
+
+  return Object.fromEntries(
+    Object.entries(row).filter(([key]) => keep.has(key)),
+  ) as Partial<T>;
+}
+
+/** The `fields` argument, as every read tool that offers it describes it. */
+export const FIELDS_HELP =
+  "Return only these top-level fields of each issue (id and number always come back). Use it to keep a long list cheap; leave it out for the whole row";
+
 /** A reported failure. The standards layer adds the code envelope. */
 export function failureResult(error: unknown) {
   return {
