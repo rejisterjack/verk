@@ -6,6 +6,7 @@ import { signIn } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { rateLimitShared } from "@/lib/rate-limit";
 import { safeCallbackPath } from "@/lib/saml";
+import { hasPendingEmailVerification } from "@/lib/services/email-verification";
 import { isTwoFactorEnabled } from "@/lib/services/two-factor";
 
 /**
@@ -44,13 +45,21 @@ export async function POST(request: Request) {
 
   if (!code) {
     const user = await prisma.user.findUnique({ where: { email } });
-
-    if (
+    const passwordOk = Boolean(
       user?.passwordHash &&
       !user.disabled &&
-      (await bcrypt.compare(password, user.passwordHash)) &&
-      (await isTwoFactorEnabled(user.id))
-    ) {
+      (await bcrypt.compare(password, user.passwordHash)),
+    );
+
+    // Both steps below reveal something only once the password is already proven,
+    // so a wrong password never tells whether an address is registered.
+    if (passwordOk && (await hasPendingEmailVerification(email))) {
+      loginUrl.searchParams.set("error", "ConfirmEmail");
+      loginUrl.searchParams.set("email", email);
+
+      return NextResponse.redirect(loginUrl, 303);
+    }
+    if (user && passwordOk && (await isTwoFactorEnabled(user.id))) {
       loginUrl.searchParams.set("step", "code");
       loginUrl.searchParams.set("email", email);
 
