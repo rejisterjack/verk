@@ -51,10 +51,14 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const requestHeaders = await headers();
   const saved = (await cookies()).get(LOCALE_COOKIE)?.value;
   const locale = isLocale(saved)
     ? saved
-    : pickLocale((await headers()).get("accept-language"));
+    : pickLocale(requestHeaders.get("accept-language"));
+  // Fresh for every request (proxy.ts). Next.js puts it on the scripts it emits;
+  // the pre-paint script below and the theme provider are the two that are ours.
+  const nonce = requestHeaders.get("x-nonce") ?? undefined;
 
   return (
     <html
@@ -64,7 +68,10 @@ export default async function RootLayout({
     >
       <head>
         {/* Sets accent / density / contrast before first paint so they never flash. */}
-        <script dangerouslySetInnerHTML={{ __html: APPEARANCE_SCRIPT }} />
+        <script
+          dangerouslySetInnerHTML={{ __html: APPEARANCE_SCRIPT }}
+          nonce={nonce}
+        />
       </head>
       <body
         className={clsx(
@@ -75,7 +82,9 @@ export default async function RootLayout({
         )}
       >
         <ClarityScript />
-        <Providers themeProps={{ attribute: "class", defaultTheme: "light" }}>
+        <Providers
+          themeProps={{ attribute: "class", defaultTheme: "light", nonce }}
+        >
           <LocaleProvider initial={locale}>
             <DemoBanner />
             {children}
