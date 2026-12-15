@@ -59,6 +59,9 @@ release, versions are anchored to `package.json`.
   rows that are still on screen.
 - `/t/{team}` now lands on the team's issue list instead of a 404, and the Agent brief
   heading shows the target's own title (`Issue #12: Fix login`) instead of its id.
+- The Group and Sort selects on the issue list size to their content instead of
+  clipping their value on a phone, and the landing page has no contrast failures
+  (Lighthouse accessibility 100 on the issues list and the landing page).
 - **Issue keys no longer show a double dash for teams whose slug starts with a short
   word** (`QA--1` became `QAT-1`): the key prefix is derived once (`teamKeyPrefix` in
   `lib/utils.ts`, skipping separators) and used everywhere a key is shown or matched —
