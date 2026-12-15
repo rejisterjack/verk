@@ -1,3 +1,5 @@
+import { teamKeyPrefix } from "@/lib/utils";
+
 /**
  * Pure decisions for the GitHub integration: which issues a pull request mentions, whether it
  * says it closes them, and what each GitHub event should do. The route and the service do the I/O.
@@ -18,7 +20,7 @@ export type MentionedIssue = { number: number; closes: boolean };
 
 /** Every distinct issue key in `text` for this team, with whether a closing word precedes it. */
 export function findMentions(text: string, teamSlug: string): MentionedIssue[] {
-  const prefixes = [...new Set([teamSlug.slice(0, 3), teamSlug])]
+  const prefixes = [...new Set([teamKeyPrefix(teamSlug), teamSlug])]
     .filter(Boolean)
     .map(escapeRegExp)
     .join("|");

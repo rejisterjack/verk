@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import { teamKeyPrefix } from "@/lib/utils";
 
 export const FAVORITE_KINDS = [
   "issue",
@@ -49,7 +50,7 @@ async function resolveTarget(
 
       return issue
         ? {
-            label: `${teamSlug.slice(0, 3).toUpperCase()}-${issue.number} ${issue.title}`,
+            label: `${teamKeyPrefix(teamSlug)}-${issue.number} ${issue.title}`,
             href: `${base}/issues/${issue.number}`,
           }
         : null;
@@ -148,7 +149,7 @@ export async function listFavorites(
       }),
     ]);
   const base = `/t/${teamSlug}`;
-  const key = teamSlug.slice(0, 3).toUpperCase();
+  const key = teamKeyPrefix(teamSlug);
   const lookup = new Map<string, { label: string; href: string }>();
 
   for (const i of issues) {

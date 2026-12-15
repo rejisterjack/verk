@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { fetchSlackUserEmail } from "@/lib/slack";
 import * as issuesService from "@/lib/services/issues";
 import { addCustomerRequest, createCustomer } from "@/lib/services/surface";
+import { teamKeyPrefix } from "@/lib/utils";
 
 export type SlackContext = {
   team: { id: string; slug: string; slackChannelId: string | null };
@@ -109,7 +110,7 @@ export async function resolveSlackContext(
 
 /** `ACM-12`-style key shown back to the Slack user. */
 export function slackIssueKey(teamSlug: string, number: number) {
-  return `${teamSlug.slice(0, 3).toUpperCase()}-${number}`;
+  return `${teamKeyPrefix(teamSlug)}-${number}`;
 }
 
 /**
