@@ -12,6 +12,7 @@ import {
   DragEndEvent,
   DragOverlay,
   DragStartEvent,
+  type KeyboardCoordinateGetter,
   KeyboardSensor,
   PointerSensor,
   pointerWithin,
@@ -21,7 +22,6 @@ import {
 } from "@dnd-kit/core";
 import {
   SortableContext,
-  sortableKeyboardCoordinates,
   useSortable,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
@@ -41,7 +41,7 @@ import { Button, Checkbox } from "@heroui/react";
 import clsx from "clsx";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { IssuePeek } from "@/components/app/issue-peek";
 import {
@@ -132,13 +132,25 @@ function uniqueBoardIssues(rows: BoardIssue[]) {
  * the board would still move the card into the nearest column. Prefer whatever is
  * directly under the pointer; fall back to the nearest container only within a small
  * margin, and treat anything else as a cancelled drop.
+ *
+ * A keyboard drag has no pointer: dnd-kit starts it at `{0, 0}` and reports the drag's
+ * translate as the pointer coordinates, which lands anywhere in the viewport. What is
+ * "under" a keyboard drag is the middle of the dragged card.
  */
-const boardCollisionDetection: CollisionDetection = (args) => {
-  const within = pointerWithin(args);
+function detectBoardCollisions(
+  args: Parameters<CollisionDetection>[0],
+  isKeyboardDrag: boolean,
+) {
+  const pointer =
+    isKeyboardDrag && args.collisionRect
+      ? {
+          x: args.collisionRect.left + args.collisionRect.width / 2,
+          y: args.collisionRect.top + args.collisionRect.height / 2,
+        }
+      : args.pointerCoordinates;
+  const within = pointerWithin({ ...args, pointerCoordinates: pointer });
 
   if (within.length) return within;
-
-  const pointer = args.pointerCoordinates;
 
   if (!pointer) return [];
 
@@ -159,7 +171,77 @@ const boardCollisionDetection: CollisionDetection = (args) => {
   if (!nearby.length) return [];
 
   return closestCorners({ ...args, droppableContainers: nearby });
-};
+}
+
+type ColumnRect = { id: string; rect: ClientRect };
+
+/**
+ * Where a keyboard drag goes on an arrow key. dnd-kit's stock sortable getter steps by
+ * neighbouring-item geometry, which on a board moved the dragged card a few pixels
+ * inside its own column — so `M`, arrows, Enter could never reach another column.
+ * Here left and right mean the adjacent column at the same height, and up and down the
+ * row above or below inside the current column.
+ */
+function makeBoardKeyboardCoordinates(
+  columnIds: readonly string[],
+): KeyboardCoordinateGetter {
+  return (event, { context, currentCoordinates }) => {
+    const { collisionRect, droppableRects } = context;
+
+    if (!collisionRect || !currentCoordinates) return undefined;
+
+    const columns = columnIds
+      .map((id) => ({ id, rect: droppableRects.get(id) ?? null }))
+      .filter((column): column is ColumnRect => column.rect !== null)
+      .sort((a, b) => a.rect.left - b.rect.left);
+
+    if (!columns.length) return undefined;
+
+    const clamp = (value: number, min: number, max: number) =>
+      Math.max(min, Math.min(max, value));
+    const centerX = currentCoordinates.x + collisionRect.width / 2;
+    const currentIndex = Math.max(
+      0,
+      columns.findIndex(
+        (column) => centerX >= column.rect.left && centerX <= column.rect.right,
+      ),
+    );
+    const current = columns[currentIndex]!;
+
+    if (event.code === "ArrowLeft" || event.code === "ArrowRight") {
+      const step = event.code === "ArrowRight" ? 1 : -1;
+      const target =
+        columns[clamp(currentIndex + step, 0, columns.length - 1)]!;
+
+      return {
+        x: target.rect.left + target.rect.width / 2 - collisionRect.width / 2,
+        y: clamp(
+          currentCoordinates.y,
+          target.rect.top,
+          Math.max(target.rect.top, target.rect.bottom - collisionRect.height),
+        ),
+      };
+    }
+
+    if (event.code === "ArrowUp" || event.code === "ArrowDown") {
+      const step = event.code === "ArrowDown" ? 1 : -1;
+
+      return {
+        x: currentCoordinates.x,
+        y: clamp(
+          currentCoordinates.y + step * (collisionRect.height + 8),
+          current.rect.top,
+          Math.max(
+            current.rect.top,
+            current.rect.bottom - collisionRect.height,
+          ),
+        ),
+      };
+    }
+
+    return undefined;
+  };
+}
 
 /**
  * Spinner for queued edits. Shown immediately when offline (the edit is parked in the
@@ -1122,6 +1204,14 @@ export function BoardView({
     setIssues(uniqueBoardIssues(initialIssues));
   }, [initialIssues]);
 
+  const columnIds = columns.length ? columns : BOARD_COLUMNS;
+  const keyboardCoordinates = useMemo(
+    () => makeBoardKeyboardCoordinates(columnIds),
+    // The column set is what identifies the getter; its contents are its identity.
+
+    [columnIds.join("|")],
+  );
+
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {
@@ -1129,7 +1219,7 @@ export function BoardView({
       },
     }),
     useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
+      coordinateGetter: keyboardCoordinates,
       // Space peeks and Enter opens the issue app-wide, so keyboard drags get their
       // own pick-up key; Enter/Space still drop an active drag (handled above).
       keyboardCodes: {
@@ -1139,7 +1229,6 @@ export function BoardView({
       },
     }),
   );
-  const columnIds = columns.length ? columns : BOARD_COLUMNS;
 
   useEffect(() => {
     if (!isOfflineEnabled()) return;
@@ -1498,6 +1587,13 @@ export function BoardView({
   // mark the drop as cancelled and clear the overlay immediately instead of leaving a
   // frozen ghost card until the next click.
   const dragCancelledRef = useRef(false);
+  // Set on pick-up: a keyboard drag has no pointer, so collision detection measures
+  // the dragged card instead (see detectBoardCollisions).
+  const keyboardDragRef = useRef(false);
+  const collisionDetection = useCallback<CollisionDetection>(
+    (args) => detectBoardCollisions(args, keyboardDragRef.current),
+    [],
+  );
 
   useEffect(() => {
     if (!activeId) return;
@@ -1517,6 +1613,12 @@ export function BoardView({
   function onDragStart(event: DragStartEvent) {
     if (readOnly) return;
     dragCancelledRef.current = false;
+    // The KeyboardSensor is started by a key press; a pointer drag by a pointer event.
+    keyboardDragRef.current = Boolean(
+      event.activatorEvent &&
+      typeof KeyboardEvent !== "undefined" &&
+      event.activatorEvent instanceof KeyboardEvent,
+    );
     setActiveId(String(event.active.id));
   }
 
@@ -1741,7 +1843,15 @@ export function BoardView({
       ) : null}
 
       <DndContext
-        collisionDetection={boardCollisionDetection}
+        accessibility={{
+          // dnd-kit's default text tells people to pick up with the space bar, which
+          // peeks the issue on this board. These are the keys the board really uses.
+          screenReaderInstructions: {
+            draggable:
+              "To pick up a card, press M. Use the arrow keys to move it — left and right change the column — then press Enter or Space to drop it, or Escape to cancel.",
+          },
+        }}
+        collisionDetection={collisionDetection}
         sensors={sensors}
         onDragCancel={() => setActiveId(null)}
         onDragEnd={onDragEnd}
