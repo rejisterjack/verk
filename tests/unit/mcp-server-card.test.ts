@@ -23,6 +23,8 @@ describe("the MCP server card", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toContain("public");
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    // The body depends on the Host header, so a shared cache must key on it.
+    expect(response.headers.get("vary")).toContain("Host");
   });
 
   it("names the endpoints on the origin the client used", async () => {

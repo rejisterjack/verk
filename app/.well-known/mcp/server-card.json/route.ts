@@ -11,6 +11,8 @@ export function GET(request: Request) {
     headers: {
       "Cache-Control": "public, max-age=3600",
       "Access-Control-Allow-Origin": "*",
+      // Every URL in the card is built from the origin the client used.
+      Vary: "Host, X-Forwarded-Proto",
     },
   });
 }

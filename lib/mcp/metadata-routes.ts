@@ -14,6 +14,9 @@ import {
 const PUBLIC = {
   "Cache-Control": "public, max-age=300",
   "Access-Control-Allow-Origin": "*",
+  // The body names the origin the client used (see requestOrigin), so a shared
+  // cache must not hand one host's document to a request for another.
+  Vary: "Host, X-Forwarded-Proto",
 } as const;
 
 /** RFC 9728, for the MCP endpoint at `resourcePath` (the team-key route by default). */
