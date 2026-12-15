@@ -185,7 +185,7 @@ export function McpShowcase() {
                   Verk&quot;
                 </div>
 
-                <div className="text-muted/80">
+                <div className="text-muted">
                   ⚡ Connected to MCP server at{" "}
                   <span className="text-foreground">/api/mcp</span>
                 </div>
@@ -203,7 +203,7 @@ export function McpShowcase() {
                   <div className="rounded-md border border-accent/30 bg-accent/10 p-3 text-accent transition-all duration-300">
                     <div className="font-semibold flex items-center justify-between">
                       <span>Calling MCP tool: create_issue</span>
-                      <span className="text-[10px] uppercase tracking-wider">
+                      <span className="text-[11px] uppercase tracking-wider">
                         JSON-RPC 2.0
                       </span>
                     </div>
@@ -225,7 +225,7 @@ export function McpShowcase() {
                         <CheckCircleIcon className="h-4 w-4" />
                         <span>MCP 200 OK — Issue #VRK-44 Created</span>
                       </div>
-                      <span className="font-mono text-[10px] text-muted">
+                      <span className="font-mono text-[11px] text-success">
                         18ms
                       </span>
                     </div>

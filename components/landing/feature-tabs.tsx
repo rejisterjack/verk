@@ -131,7 +131,7 @@ export function FeatureTabs() {
                     <div className="text-[11px] font-mono text-muted uppercase font-bold mb-2">
                       Done (1)
                     </div>
-                    <div className="rounded bg-background p-2 border border-separator/60 text-xs shadow-xs opacity-75">
+                    <div className="rounded bg-background p-2 border border-separator/60 text-xs shadow-xs">
                       <span className="font-mono text-[9px] text-success font-semibold">
                         DONE
                       </span>

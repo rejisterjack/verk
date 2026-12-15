@@ -41,7 +41,7 @@ export function IssuesDisplayMenu({
       <SelectField
         hideLabel
         aria-label={t("display.group")}
-        className="w-32 shrink-0"
+        className="min-w-36 max-w-56 shrink"
         fullWidth={false}
         label={t("display.group")}
         name="listGroup"
@@ -60,7 +60,7 @@ export function IssuesDisplayMenu({
       <SelectField
         hideLabel
         aria-label={t("display.sort")}
-        className="w-32 shrink-0"
+        className="min-w-36 max-w-56 shrink"
         fullWidth={false}
         label={t("display.sort")}
         name="listSort"
