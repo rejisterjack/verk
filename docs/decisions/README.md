@@ -20,6 +20,8 @@ old one and update its status line.
 | [0009](0009-offline-outbox-supersession.md) | The offline outbox: supersession, rebase-once, parked conflicts | Accepted |
 | [0010](0010-staged-rollout-flags.md) | New surfaces ship behind opt-in production flags | Superseded by 0011 as to the opt-in rule |
 | [0011](0011-staged-surfaces-ga-opt-out-flags.md) | Staged surfaces are GA; their flags become opt-out kill switches | Accepted |
+| [0012](0012-mcp-two-protocol-eras.md) | One MCP endpoint serves the modern and the legacy protocol, from one set of tools | Accepted |
+| [0013](0013-agent-surface-contract.md) | The agent surface is a contract — output schemas, object results, error guidance — held by a test | Accepted |
 
 ## Adding a decision
 
