@@ -35,6 +35,7 @@ export default defineConfig([globalIgnores([
     "**/node_modules",
     "**/coverage",
     "lib/generated/**",
+    "next-env.d.ts",
     "**/.next",
     "**/build",
     "!**/.commitlintrc.cjs",
