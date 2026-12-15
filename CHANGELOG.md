@@ -34,6 +34,14 @@ release, versions are anchored to `package.json`.
 
 ### Fixed
 
+- **The issue list's keyboard cursor follows its issue through a refresh.** Focus was
+  tracked by row position and every edit or live update reset it, so after a keyboard
+  status change the next `X`/`S` silently hit whichever row had moved into that
+  position, and a selection made with `X` or shift-click was wiped by a live update
+  landing mid-task. Focus is now tracked by issue id and a refresh keeps the selected
+  rows that are still on screen.
+- `/t/{team}` now lands on the team's issue list instead of a 404, and the Agent brief
+  heading shows the target's own title (`Issue #12: Fix login`) instead of its id.
 - **Issue keys no longer show a double dash for teams whose slug starts with a short
   word** (`QA--1` became `QAT-1`): the key prefix is derived once (`teamKeyPrefix` in
   `lib/utils.ts`, skipping separators) and used everywhere a key is shown or matched —

@@ -12,7 +12,7 @@ import { Button, Checkbox, toast } from "@heroui/react";
 import clsx from "clsx";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { IssuePeek } from "@/components/app/issue-peek";
 import {
@@ -239,7 +239,21 @@ export function IssuesListClient({
   }
   const [cursor, setCursor] = useState(initialCursor);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [focusIndex, setFocusIndex] = useState(-1);
+  // The focused row is tracked by issue id, not by position: the list re-orders under
+  // the cursor (a bulk status change moves the row, a live update inserts one), and "J/K
+  // follow what is on screen" has to mean the cursor stays on the same issue.
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const focusIndex = focusId
+    ? issues.findIndex((issue) => issue.id === focusId)
+    : -1;
+  const setFocusIndex = useCallback(
+    (next: number | ((i: number) => number)) => {
+      const base = typeof next === "function" ? next(focusIndex) : next;
+
+      setFocusId(base >= 0 && base < issues.length ? issues[base]!.id : null);
+    },
+    [focusIndex, issues],
+  );
   const [peekOpen, setPeekOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [lastClicked, setLastClicked] = useState<number | null>(null);
@@ -277,8 +291,17 @@ export function IssuesListClient({
     // The server's list is now the truth, so nothing is waiting to disappear.
     pendingRemovalRef.current.clear();
     setIssues(uniqueIssues(initialIssues));
-    setFocusIndex(-1);
-    setSelected(new Set());
+    // A refresh must not throw away what the person was doing: every edit and every
+    // live update comes through here. The cursor follows its issue (focus is tracked
+    // by id), and the selection keeps the rows that are still on screen — archived or
+    // deleted rows drop out on their own.
+    setSelected((prev) => {
+      const visible = new Set(initialIssues.map((issue) => issue.id));
+      const kept = [...prev].filter((id) => visible.has(id));
+
+      return kept.length === prev.size ? prev : new Set(kept);
+    });
+    // The shift-range anchor is a position, so it cannot survive a re-order.
     setLastClicked(null);
   }, [initialIssues]);
 
