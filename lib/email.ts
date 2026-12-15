@@ -105,6 +105,37 @@ export async function sendVerificationEmail(opts: {
   }
 }
 
+/**
+ * Sent when someone registers with an address that already has an account. The
+ * form shows the same message either way (so it cannot be used to probe which
+ * emails are registered); this note is what makes that honest for the real owner.
+ */
+export async function sendExistingAccountEmail(opts: {
+  to: string;
+  signInUrl: string;
+}): Promise<{ sent: boolean }> {
+  const apiKey = process.env.RESEND_API_KEY;
+
+  if (!apiKey) return { sent: false };
+
+  const resend = new Resend(apiKey);
+  const from = process.env.EMAIL_FROM ?? "Verk <onboarding@resend.dev>";
+
+  try {
+    await resend.emails.send({
+      from,
+      to: opts.to,
+      subject: "You already have a Verk account",
+      text: `Someone entered this address on the Verk sign-up form, but an account with it already exists. Nothing changed. If that was you, sign in: ${opts.signInUrl}\n\nIf it was not you, you can ignore this email.`,
+      html: `<p>Someone entered this address on the Verk sign-up form, but an account with it already exists. Nothing changed.</p><p>If that was you, <a href="${escapeHtml(opts.signInUrl)}">sign in</a>. If it was not you, you can ignore this email.</p>`,
+    });
+
+    return { sent: true };
+  } catch {
+    return { sent: false };
+  }
+}
+
 export async function sendInboxEmail(opts: {
   to: string;
   title: string;

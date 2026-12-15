@@ -30,6 +30,7 @@ export default async function LoginPage({
         process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET,
       )}
       initialEmail={params.email ?? ""}
+      needsConfirmation={params.error === "ConfirmEmail"}
       oidcEnabled={Boolean(
         process.env.AUTH_OIDC_ISSUER && process.env.AUTH_OIDC_CLIENT_ID,
       )}

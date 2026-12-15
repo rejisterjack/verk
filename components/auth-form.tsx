@@ -2,7 +2,7 @@
 
 import { Button, FieldError, Input, Label, TextField } from "@heroui/react";
 import NextLink from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import {
   githubSignInAction,
@@ -10,6 +10,7 @@ import {
   loginAction,
   oidcSignInAction,
   registerAction,
+  resendConfirmationAction,
 } from "@/lib/actions/auth";
 import { siteConfig } from "@/config/site";
 import { PasskeySignIn } from "@/components/passkey-sign-in";
@@ -36,6 +37,7 @@ export function LoginForm({
   samlEnabled,
   samlError,
   askForCode = false,
+  needsConfirmation = false,
   initialEmail = "",
   credentialsError = false,
   throttled = false,
@@ -50,6 +52,8 @@ export function LoginForm({
   samlEnabled?: boolean;
   samlError?: string;
   askForCode?: boolean;
+  /** Sign-in was held for email confirmation: show the notice and a resend control. */
+  needsConfirmation?: boolean;
   initialEmail?: string;
   credentialsError?: boolean;
   throttled?: boolean;
@@ -63,6 +67,14 @@ export function LoginForm({
   );
   const [pending, setPending] = useState(false);
   const [needsCode, setNeedsCode] = useState(askForCode);
+  const [confirming, setConfirming] = useState(needsConfirmation);
+  const [resending, setResending] = useState(false);
+  const [resendNote, setResendNote] = useState<{
+    error?: string;
+    message?: string;
+  } | null>(null);
+  // The resend control reads the email from the form it sits in.
+  const formRef = useRef<HTMLFormElement>(null);
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
@@ -118,6 +130,7 @@ export function LoginForm({
 
         {privateHost ? null : (
           <form
+            ref={formRef}
             action="/api/auth/password"
             className="mt-6 flex flex-col gap-4"
             method="post"
@@ -125,12 +138,20 @@ export function LoginForm({
               event.preventDefault();
               setPending(true);
               setError(null);
+              setResendNote(null);
               const formData = new FormData(event.currentTarget);
 
               formData.set("callbackUrl", callbackUrl);
               void loginAction(formData).then((result) => {
                 if (result && "needsCode" in result && result.needsCode) {
                   setNeedsCode(true);
+                }
+                if (
+                  result &&
+                  "needsConfirmation" in result &&
+                  result.needsConfirmation
+                ) {
+                  setConfirming(true);
                 }
                 if (result && "error" in result && result.error) {
                   setError(result.error);
@@ -180,6 +201,40 @@ export function LoginForm({
               </TextField>
             ) : null}
             {error ? <p className="text-danger text-sm">{error}</p> : null}
+            {confirming ? (
+              <div className="rounded-xl border border-separator/80 bg-default/30 px-3 py-2 text-sm">
+                <p className="text-foreground">
+                  A confirmation link was sent to this address when it was
+                  registered. Open it to sign in.
+                </p>
+                <Button
+                  className="mt-1 h-8 px-2 text-accent"
+                  isDisabled={resending}
+                  type="button"
+                  variant="ghost"
+                  onPress={() => {
+                    const data = formRef.current
+                      ? new FormData(formRef.current)
+                      : new FormData();
+
+                    setResending(true);
+                    setResendNote(null);
+                    void resendConfirmationAction(data).then((result) => {
+                      setResendNote(result);
+                      setResending(false);
+                    });
+                  }}
+                >
+                  {resending ? "Sending…" : "Resend confirmation email"}
+                </Button>
+                {resendNote?.error ? (
+                  <p className="text-danger">{resendNote.error}</p>
+                ) : null}
+                {resendNote?.message ? (
+                  <p className="text-muted">{resendNote.message}</p>
+                ) : null}
+              </div>
+            ) : null}
             <Button className="h-11 w-full" isDisabled={pending} type="submit">
               {pending ? "Signing in…" : needsCode ? "Verify" : "Sign in"}
             </Button>
