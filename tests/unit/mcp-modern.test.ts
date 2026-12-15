@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 vi.mock("@/lib/auth", () => ({ auth: vi.fn(async () => null) }));
@@ -300,6 +301,72 @@ describe("modern dispatch", () => {
       result.structuredContent,
     );
     expect(issues.listIssues).not.toHaveBeenCalled();
+  });
+
+  it("turns an answer that breaks its own output schema into a retryable INTERNAL failure", async () => {
+    // A tool whose answer does not match what it declared must not hand the model
+    // a result it cannot trust. The SDK does this on the legacy path; so does this.
+    const bad = {
+      name: "bad_shape",
+      config: { outputSchema: { count: z.number() } },
+      handler: async () => ({
+        content: [{ type: "text", text: "{}" }],
+        structuredContent: { count: "not a number" },
+      }),
+    };
+    const missing = {
+      name: "no_structured",
+      config: { outputSchema: { count: z.number() } },
+      handler: async () => ({ content: [{ type: "text", text: "{}" }] }),
+    };
+    const refused = {
+      name: "refused_ok",
+      config: { outputSchema: { count: z.number() } },
+      // A failure is exempt: its shape is the error envelope, not the schema.
+      handler: async () => ({
+        isError: true,
+        content: [{ type: "text", text: "{}" }],
+      }),
+    };
+    const reg = {
+      ...registry,
+      tools: new Map([
+        ["bad_shape", bad],
+        ["no_structured", missing],
+        ["refused_ok", refused],
+      ]),
+    } as unknown as typeof registry;
+
+    const wrong = await call(
+      request("tools/call", { name: "bad_shape", arguments: {} }),
+      {},
+      reg,
+    );
+    const none = await call(
+      request("tools/call", { name: "no_structured", arguments: {} }),
+      {},
+      reg,
+    );
+    const failed = await call(
+      request("tools/call", { name: "refused_ok", arguments: {} }),
+      {},
+      reg,
+    );
+
+    expect(resultOf(wrong.body).isError).toBe(true);
+    expect(resultOf(wrong.body).structuredContent).toMatchObject({
+      error: { code: "INTERNAL", retryable: true },
+    });
+    expect(
+      (resultOf(wrong.body).structuredContent as { error: { message: string } })
+        .error.message,
+    ).toContain("Invalid structured content for tool bad_shape");
+    expect(resultOf(none.body).structuredContent).toMatchObject({
+      error: { code: "INTERNAL" },
+    });
+    // A refusal is returned as it is, not re-judged against the success schema.
+    expect(resultOf(failed.body).isError).toBe(true);
+    expect(resultOf(failed.body).structuredContent).toBeUndefined();
   });
 
   it("refuses an unknown tool as a protocol error, and a GUEST's write as before", async () => {

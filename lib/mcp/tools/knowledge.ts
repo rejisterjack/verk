@@ -168,8 +168,15 @@ export function registerKnowledgeTools(
     async (args) => {
       try {
         const { prisma } = await import("@/lib/db");
+        const workspaceId = await resolveWorkspaceId(ctx);
+
+        // Scoped to the caller's workspace: an id from another workspace is
+        // answered exactly like one that does not exist, so a proposal's status
+        // and error text cannot be read across the boundary.
+        if (!workspaceId) throw new Error("Proposal not found");
+
         const proposal = await prisma.changeProposal.findFirst({
-          where: { id: args.proposalId },
+          where: { id: args.proposalId, workspaceId },
           select: {
             id: true,
             status: true,
