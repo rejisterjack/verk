@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   searchDocument: { count: vi.fn() },
   $queryRaw: vi.fn(),
-  issue: { findMany: vi.fn() },
+  issue: { findMany: vi.fn(), count: vi.fn() },
   project: { findMany: vi.fn() },
   initiative: { findMany: vi.fn() },
   document: { findMany: vi.fn() },
@@ -44,7 +44,10 @@ const row = (overrides: Record<string, unknown>) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // A complete index: as many indexed issues as live ones. The service only
+  // trusts the index when every live issue has a row (commit 0a75eb9).
   db.searchDocument.count.mockResolvedValue(10);
+  db.issue.count.mockResolvedValue(10);
   db.issue.findMany.mockResolvedValue([]);
   db.project.findMany.mockResolvedValue([]);
   db.initiative.findMany.mockResolvedValue([]);
@@ -95,6 +98,21 @@ describe("searchTeam routing", () => {
     );
   });
 
+  it("a partly built index is not trusted: search falls back to live tables and rebuilds", async () => {
+    // 3 of 10 live issues are indexed. "At least one row" used to be enough, and
+    // search then silently missed the other seven.
+    db.searchDocument.count.mockResolvedValue(3);
+    db.issue.count.mockResolvedValue(10);
+
+    await searchTeam("t-partial", "acme", "login", { userId: "u1" });
+
+    expect(db.$queryRaw).not.toHaveBeenCalled();
+    expect(db.issue.findMany).toHaveBeenCalled();
+    expect(enqueueJob).toHaveBeenCalledWith(
+      expect.objectContaining({ dedupeKey: "search-reindex:t-partial" }),
+    );
+  });
+
   it("word searches run the indexed query with permission filters before ranking", async () => {
     await searchTeam("t1", "acme", "login", {
       userId: "u1",
@@ -142,8 +160,26 @@ describe("searchTeam routing", () => {
     db.$queryRaw.mockResolvedValueOnce([
       row({ id: "a", kind: "issue", score: 0.9 }),
       row({ id: "b", kind: "comment", resourceId: "c1", score: 0.4 }),
-      row({ id: "c", kind: "person", resourceId: "u2", issueId: null, issueNumber: null, title: "Ada", body: "ada@example.com", score: 0.2 }),
-      row({ id: "d", kind: "release", resourceId: "r1", issueId: null, issueNumber: null, title: "v2.4", body: "", score: 0.1 }),
+      row({
+        id: "c",
+        kind: "person",
+        resourceId: "u2",
+        issueId: null,
+        issueNumber: null,
+        title: "Ada",
+        body: "ada@example.com",
+        score: 0.2,
+      }),
+      row({
+        id: "d",
+        kind: "release",
+        resourceId: "r1",
+        issueId: null,
+        issueNumber: null,
+        title: "v2.4",
+        body: "",
+        score: 0.1,
+      }),
     ]);
 
     const page1 = await searchTeam("t1", "acme", "login", {

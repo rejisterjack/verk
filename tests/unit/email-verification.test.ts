@@ -47,9 +47,9 @@ describe("email verification without a mail provider", () => {
   it("never reports a pending confirmation, even for a token left over from before", async () => {
     db.verificationToken.findFirst.mockResolvedValue({ token: "left-over" });
 
-    await expect(
-      hasPendingEmailVerification("ada@example.com"),
-    ).resolves.toBe(false);
+    await expect(hasPendingEmailVerification("ada@example.com")).resolves.toBe(
+      false,
+    );
     expect(db.verificationToken.findFirst).not.toHaveBeenCalled();
   });
 
@@ -80,8 +80,9 @@ describe("email verification with a mail provider", () => {
     });
     expect(db.verificationToken.create).toHaveBeenCalledTimes(1);
 
-    const [call] = db.verificationToken.create.mock.calls as unknown as [
-      { data: { identifier: string; expires: Date } },
+    // `mock.calls` is a list of argument lists: the first argument of the first call.
+    const [[call]] = db.verificationToken.create.mock.calls as unknown as [
+      [{ data: { identifier: string; expires: Date } }],
     ];
 
     expect(call.data.identifier).toBe("email-verify:ada@example.com");
@@ -103,9 +104,9 @@ describe("email verification with a mail provider", () => {
   it("holds sign-in while a live token is outstanding", async () => {
     db.verificationToken.findFirst.mockResolvedValue({ token: "t" });
 
-    await expect(
-      hasPendingEmailVerification("ada@example.com"),
-    ).resolves.toBe(true);
+    await expect(hasPendingEmailVerification("ada@example.com")).resolves.toBe(
+      true,
+    );
     expect(db.verificationToken.findFirst).toHaveBeenCalledWith({
       where: {
         identifier: "email-verify:ada@example.com",

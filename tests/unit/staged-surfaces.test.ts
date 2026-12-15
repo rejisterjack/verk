@@ -8,7 +8,11 @@ import { createVerkMcpServer } from "@/lib/mcp/server";
 
 const member: GqlContext = { teamId: "t1", userId: "u1", role: "MEMBER" };
 
-const KNOWLEDGE_TOOLS = ["get_knowledge_page", "search_knowledge", "manage_review"];
+const KNOWLEDGE_TOOLS = [
+  "get_knowledge_page",
+  "search_knowledge",
+  "manage_review",
+];
 const PHASE_TOOLS = ["list_phases", "evaluate_phase"];
 const CONTEXT_TOOLS = [
   "request_context",
@@ -76,11 +80,15 @@ describe("switched-off staged surfaces (ADR 0011)", () => {
   it("answer NOT_FOUND from their GraphQL fields", async () => {
     process.env.VERK_KNOWLEDGE_WORKSPACE = "0";
 
+    // The gate throws before it reaches the resolver, so the call itself throws
+    // rather than returning a rejected promise. GraphQL treats both the same; the
+    // `async` wrapper makes the test do too.
     await expect(
-      rootValue.knowledgeSpaces({}, member),
+      (async () => rootValue.knowledgeSpaces({}, member))(),
     ).rejects.toMatchObject({ extensions: { code: "NOT_FOUND" } });
     await expect(
-      rootValue.createKnowledgePage({ input: {} } as never, member),
+      (async () =>
+        rootValue.createKnowledgePage({ input: {} } as never, member))(),
     ).rejects.toMatchObject({ extensions: { code: "NOT_FOUND" } });
   });
 
