@@ -28,6 +28,7 @@ not be verified on this machine, is in [live-qa-log.md](live-qa-log.md).
 | Found live, fixed | Keyboard board moves never crossed a column; a partly built search index went blind; the list cursor and selection were reset by every refresh; a fast `G` chord was dropped; `QA--1` issue keys; a bare team URL 404; a contrast failure and clipped selects on mobile/landing |
 | F-11, F-12 | Not changed: landing LCP 462 ms / CLS 0.00 gave no reason to split components; the extension stays minimal |
 | Not interactively walked | Triage, releases, insights, roadmap, project documents and nested replies were verified to render and their APIs to answer, not clicked through end to end; the 13 Nov plan keeps its walk box open |
+| MCP | Implemented and served: 73 tools, acceptance run 23/23, every tool invoked once. Most write tools were verified for wiring and error contract, not for a successful effect through MCP; two low findings are open (`pin_context` accepts a page that does not exist; `id` vs `issueId` argument names) — see the QA log |
 | Remaining to release-certify | Run `bunx vitest run` and `bun run test:e2e` once, finish the interactive walk above, merge `dev → main`, tag |
 
 ## Contents
