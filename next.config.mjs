@@ -22,7 +22,7 @@ const isDev = process.env.NODE_ENV === "development";
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
-  turbopack: {},
+  turbopack: { root: import.meta.dirname },
   experimental: {
     agentUpgrade: "security",
   },

@@ -90,4 +90,20 @@ describe("migrations", () => {
       ).toBeNull();
     }
   });
+
+  it("give every new migration its own timestamp", () => {
+    // Four pairs of folders from before this rule share a timestamp, so the order
+    // between them rests on the name tiebreak. From UNIQUE_FROM on, a timestamp
+    // identifies exactly one migration.
+    const UNIQUE_FROM = "20261216100000";
+    const stamps = readdirSync(MIGRATIONS_DIR)
+      .filter((entry) => statSync(join(MIGRATIONS_DIR, entry)).isDirectory())
+      .map((entry) => entry.slice(0, 14))
+      .filter((stamp) => stamp >= UNIQUE_FROM);
+    const duplicates = stamps.filter(
+      (stamp, index) => stamps.indexOf(stamp) !== index,
+    );
+
+    expect(duplicates).toEqual([]);
+  });
 });

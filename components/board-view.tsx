@@ -336,6 +336,7 @@ function AssigneeAvatar({
 
   if (image) {
     return (
+      // eslint-disable-next-line @next/next/no-img-element -- avatar URLs come from whichever OAuth provider signed in, which next/image cannot optimize without a host list
       <img
         alt={label}
         className={clsx(
