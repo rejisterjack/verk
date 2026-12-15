@@ -1,16 +1,14 @@
 /**
- * Feature flags for staged rollouts. Each stage of the knowledge/phases/agent evolution is
- * reversible by flipping its flag off — no migration is ever required to back out.
+ * Feature flags for staged surfaces. Each surface can be switched off by flipping its
+ * flag — no migration is ever required to back out.
  *
- * Production requires an explicit opt-IN (`VERK_<FLAG>=1`), so a deploy never turns
- * on a new surface silently. Development and test default to on (opt-out with `=0`)
- * so local environments and CI exercise the full product.
+ * Every flag is opt-OUT in every environment (ADR 0011): the product ships complete,
+ * and `VERK_<FLAG>=0` is the kill switch an operator keeps for a bad rollout.
+ * Before GA these were opt-in in production (ADR 0010).
  */
 
 function enabled(flag: string): boolean {
-  const value = process.env[`VERK_${flag}`];
-
-  return process.env.NODE_ENV === "production" ? value === "1" : value !== "0";
+  return process.env[`VERK_${flag}`] !== "0";
 }
 
 /** Knowledge workspace: spaces, page trees, lifecycle, grants, share links. */

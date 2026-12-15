@@ -18,7 +18,8 @@ old one and update its status line.
 | [0007](0007-mcp-idempotency-and-runs.md) | Every MCP write is idempotent; runs can be undone | Accepted |
 | [0008](0008-one-services-layer.md) | One services layer behind UI, REST, GraphQL, MCP and sync | Accepted |
 | [0009](0009-offline-outbox-supersession.md) | The offline outbox: supersession, rebase-once, parked conflicts | Accepted |
-| [0010](0010-staged-rollout-flags.md) | New surfaces ship behind opt-in production flags | Accepted |
+| [0010](0010-staged-rollout-flags.md) | New surfaces ship behind opt-in production flags | Superseded by 0011 as to the opt-in rule |
+| [0011](0011-staged-surfaces-ga-opt-out-flags.md) | Staged surfaces are GA; their flags become opt-out kill switches | Accepted |
 
 ## Adding a decision
 

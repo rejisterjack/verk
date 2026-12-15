@@ -2,6 +2,11 @@ import type { McpContext } from "@/lib/mcp/context";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
+import {
+  agentContextEnabled,
+  knowledgeWorkspaceEnabled,
+  phasesEnabled,
+} from "@/lib/feature-flags";
 import { AGENT_INSTRUCTIONS, withToolStandards } from "@/lib/mcp/verk-tool";
 import { registerAdminTools } from "@/lib/mcp/tools/admin";
 import { registerAgentTools } from "@/lib/mcp/tools/agent";
@@ -20,6 +25,56 @@ export { knowledgePrincipal, requireWrite } from "@/lib/mcp/context";
 export type { McpContext } from "@/lib/mcp/context";
 
 type RegisterTools = (server: McpServer, ctx: McpContext) => void;
+
+type StagedSurface = "knowledgeWorkspace" | "phases" | "agentContext";
+
+const SURFACE_ENABLED: Record<StagedSurface, () => boolean> = {
+  knowledgeWorkspace: knowledgeWorkspaceEnabled,
+  phases: phasesEnabled,
+  agentContext: agentContextEnabled,
+};
+
+/**
+ * Tools and resources that belong to a staged surface (ADR 0011). While the
+ * surface is switched off they are not offered at all — a host never sees a
+ * tool that can only answer "disabled" — which matches the pages and the REST
+ * routes, which 404.
+ */
+const STAGED_TOOLS: Record<StagedSurface, readonly string[]> = {
+  knowledgeWorkspace: [
+    "get_knowledge_page",
+    "search_knowledge",
+    "manage_review",
+  ],
+  phases: ["list_phases", "evaluate_phase"],
+  agentContext: [
+    "request_context",
+    "context_delta",
+    "pin_context",
+    "propose_change",
+    "proposal_status",
+  ],
+};
+
+const STAGED_RESOURCES: Record<StagedSurface, readonly string[]> = {
+  knowledgeWorkspace: ["knowledge_page", "workspace_knowledge"],
+  phases: ["project_phase"],
+  agentContext: [
+    "context_snapshot",
+    "project_context",
+    "phase_context",
+    "issue_context",
+  ],
+};
+
+function stagedSurfaceOff(
+  table: Record<StagedSurface, readonly string[]>,
+  name: string,
+) {
+  return (Object.keys(table) as StagedSurface[]).some(
+    (surface) => table[surface].includes(name) && !SURFACE_ENABLED[surface](),
+  );
+}
 
 /** What an agent needs to work issues. Every other set starts from here. */
 const ISSUE_TOOLS: readonly RegisterTools[] = [
@@ -82,7 +137,7 @@ export function createVerkMcpServer(
   // Every tool goes through the standards layer: annotations, compact
   // structured results, one error shape, and a request id. The guide reaches
   // the host once, when it connects.
-  const server = withToolStandards(
+  const standards = withToolStandards(
     new McpServer(
       { name: "verk", version: "0.1.0" },
       { instructions: AGENT_INSTRUCTIONS },
@@ -91,6 +146,29 @@ export function createVerkMcpServer(
     // another call.
     { scope: ctx.teamId },
   );
+  // Registration passes one more layer: a tool or resource on a switched-off
+  // staged surface is never registered, so it is absent from `tools/list`.
+  const server = new Proxy(standards, {
+    get(target, property) {
+      const value = Reflect.get(target, property);
+
+      if (typeof value !== "function") return value;
+
+      const table =
+        property === "registerTool"
+          ? STAGED_TOOLS
+          : property === "registerResource"
+            ? STAGED_RESOURCES
+            : null;
+
+      if (!table) return value;
+
+      return (name: string, ...rest: unknown[]) =>
+        stagedSurfaceOff(table, name)
+          ? undefined
+          : (value as (...args: unknown[]) => unknown)(name, ...rest);
+    },
+  }) as McpServer;
 
   for (const register of TOOLSETS[options.toolset ?? "all"]) {
     register(server, ctx);
