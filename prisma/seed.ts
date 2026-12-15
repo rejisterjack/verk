@@ -422,6 +422,17 @@ export async function seedDemo() {
     data: { issueCounter: titles.length },
   });
 
+  // The seed writes rows directly, so nothing has indexed them. Build the search
+  // index for every team here: otherwise ⌘K, the search API and MCP `search` find
+  // nothing on a freshly seeded install until some unrelated job happens to run.
+  // (Search does fall back to the live tables while an index is incomplete, but
+  // that fallback is a safety net, not the way a new install should start.)
+  const { reindexTeam } = await import("../lib/services/search-index");
+
+  for (const row of await prisma.team.findMany({ select: { id: true } })) {
+    await reindexTeam(row.id);
+  }
+
   // eslint-disable-next-line no-console -- seed CLI feedback
   console.log(
     "Seed complete. Demo: demo@verk.dev / demo1234 · acme-engineering",

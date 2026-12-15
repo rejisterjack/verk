@@ -34,6 +34,23 @@ release, versions are anchored to `package.json`.
 
 ### Fixed
 
+- **Search no longer goes blind on a partly built index.** Word search trusted the
+  index as soon as a team had a single row in it, so a freshly seeded install — or
+  any team whose first edited issue got indexed — missed everything not yet indexed
+  (`launch`, `deploy` and `vercel` returned nothing on the demo data). The index is
+  trusted only when it covers every live issue; until then search answers from the live
+  tables and queues the rebuild. The seed now builds the index, and the daily sweep
+  heals teams that have fallen behind, not only empty ones.
+- **Keyboard board moves reach the next column.** `M`, arrows, Enter was documented but
+  never worked across columns: dnd-kit's stock getter nudged the card a few pixels
+  inside its own column, and its "pointer" for a keyboard drag landed at the top of the
+  viewport, where the board's off-board guard cancelled the drop. Left and right now
+  mean the adjacent column at the same height, up and down the row above or below, and
+  the card's middle decides what it is over. The screen-reader instructions match these
+  keys instead of the stock "press the space bar".
+- **A fast `G then <key>` chord is no longer dropped.** The keyboard shell read its
+  armed state from React state, so a second key that arrived before the re-render was
+  ignored.
 - **The issue list's keyboard cursor follows its issue through a refresh.** Focus was
   tracked by row position and every edit or live update reset it, so after a keyboard
   status change the next `X`/`S` silently hit whichever row had moved into that

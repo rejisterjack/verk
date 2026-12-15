@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -43,12 +44,16 @@ export function KeyboardShell({
   const router = useRouter();
   const [cmdOpen, setCmdOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [goArmed, setGoArmedState] = useState(false);
   const base = `/t/${teamSlug}`;
+  // The chord lives in the shared flag, set synchronously on the key press. Reading it
+  // from React state instead dropped a fast roll of `G` `S`: the second key arrived
+  // before React had re-attached this listener with the new state.
+  const disarmTimer = useRef<number | null>(null);
 
   const setGoArmed = useCallback((value: boolean) => {
     chord.goArmed = value;
-    setGoArmedState(value);
+    if (disarmTimer.current != null) window.clearTimeout(disarmTimer.current);
+    disarmTimer.current = null;
   }, []);
 
   const openCreate = useCallback(() => {
@@ -82,7 +87,7 @@ export function KeyboardShell({
         return;
       }
 
-      if (goArmed) {
+      if (chord.goArmed) {
         e.preventDefault();
         const map: Record<string, string> = {
           i: `${base}/inbox`,
@@ -109,8 +114,11 @@ export function KeyboardShell({
       }
 
       if (e.key.toLowerCase() === "g" && !e.metaKey && !e.ctrlKey) {
-        setGoArmed(true);
-        window.setTimeout(() => setGoArmed(false), 1500);
+        chord.goArmed = true;
+        disarmTimer.current = window.setTimeout(() => {
+          chord.goArmed = false;
+          disarmTimer.current = null;
+        }, 1500);
 
         return;
       }
@@ -142,8 +150,12 @@ export function KeyboardShell({
 
     window.addEventListener("keydown", onKey);
 
-    return () => window.removeEventListener("keydown", onKey);
-  }, [base, openCreate, router, goArmed, setGoArmed]);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      chord.goArmed = false;
+      if (disarmTimer.current != null) window.clearTimeout(disarmTimer.current);
+    };
+  }, [base, openCreate, router, setGoArmed]);
 
   return (
     <Ctx.Provider

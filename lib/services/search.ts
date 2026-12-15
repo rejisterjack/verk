@@ -777,23 +777,33 @@ async function searchIndex(
   };
 }
 
-const availableIndexes = new Map<string, number>();
+const coveredIndexes = new Map<string, number>();
 
-/** False when the team's index has not been built yet (upgrade window). */
-async function hasIndex(teamId: string): Promise<boolean> {
-  const expiresAt = availableIndexes.get(teamId);
+/**
+ * Whether the index can be trusted for a word search: every live issue of the team
+ * has a row. "At least one row" was the old test, and it failed exactly when an index
+ * was partly built — a seeded team whose first edited issue got indexed, or a rebuild
+ * that stopped half way — after which search silently missed everything not yet indexed.
+ * The answer is kept for a few minutes so a burst of searches does not count twice each.
+ */
+async function indexCoversLiveIssues(teamId: string): Promise<boolean> {
+  const expiresAt = coveredIndexes.get(teamId);
 
   if (expiresAt && expiresAt > Date.now()) return true;
   try {
-    const count = await prisma.searchDocument.count({ where: { teamId } });
+    const [indexedIssues, liveIssues] = await Promise.all([
+      prisma.searchDocument.count({ where: { teamId, kind: "issue" } }),
+      prisma.issue.count({ where: { teamId, archivedAt: null } }),
+    ]);
+    const covered = liveIssues === 0 || indexedIssues >= liveIssues;
 
-    if (count > 0) {
-      availableIndexes.set(teamId, Date.now() + 5 * 60 * 1000);
+    if (covered) {
+      coveredIndexes.set(teamId, Date.now() + 5 * 60 * 1000);
     } else {
-      availableIndexes.delete(teamId);
+      coveredIndexes.delete(teamId);
     }
 
-    return count > 0;
+    return covered;
   } catch {
     return false;
   }
@@ -803,7 +813,7 @@ async function hasIndex(teamId: string): Promise<boolean> {
  * The search entry point. Operator and issue-number queries stay on the live tables
  * (their behavior is unchanged; the index deliberately does not mirror labels, statuses
  * or cycles); word searches run against the index, falling back to the live path while
- * a team's index is still being built — and queuing the rebuild that ends that state.
+ * the index is missing or only partly built — and queuing the rebuild that ends that state.
  */
 export async function searchTeam(
   teamId: string,
@@ -826,11 +836,12 @@ export async function searchTeam(
     return searchTeamLive(teamId, teamSlug, rawQuery, opts);
   }
 
-  const indexed = await hasIndex(teamId);
+  const indexed = await indexCoversLiveIssues(teamId);
 
   if (!indexed) {
-    // First search after the upgrade: answer from the live tables this once and
-    // queue the durable rebuild so the next one is fast.
+    // A fresh seed, a rebuild that stopped half way, an index that fell behind: answer
+    // from the live tables this once and queue the durable rebuild so the next one is
+    // both fast and complete. The dedupe key keeps that to one queued job per team.
     const { enqueueJob } = await import("@/lib/services/jobs");
 
     await enqueueJob({

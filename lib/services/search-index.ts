@@ -540,16 +540,25 @@ export async function searchIndexStatus(teamId: string) {
   };
 }
 
-/** Daily maintenance: teams whose index is empty get a durable reindex queued. */
+/**
+ * Daily maintenance: teams whose index is empty or has fallen behind — fewer issue rows
+ * than live issues, which is what a seed or an interrupted rebuild leaves — get a durable
+ * reindex queued. Search already answers from the live tables for such a team.
+ */
 export async function reindexEmptyTeams(): Promise<string[]> {
   const teams = await prisma.team.findMany({
     select: {
       id: true,
-      _count: { select: { issues: true, searchDocuments: true } },
+      _count: {
+        select: {
+          issues: { where: { archivedAt: null } },
+          searchDocuments: { where: { kind: "issue" } },
+        },
+      },
     },
   });
   const stale = teams.filter(
-    (team) => team._count.searchDocuments === 0 && team._count.issues > 0,
+    (team) => team._count.searchDocuments < team._count.issues,
   );
   const { enqueueJob } = await import("@/lib/services/jobs");
 
