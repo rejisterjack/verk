@@ -20,7 +20,7 @@ not be verified on this machine, is in [live-qa-log.md](live-qa-log.md).
 | Roadmap item | State now |
 | --- | --- |
 | F-1 verification lockout | **Fixed and verified** — a provider-less deploy registers and signs in at once |
-| F-2 `dev` ahead of `main` | Commits are on `dev` (now 12 ahead); the merge itself is deliberately left to you (D1) |
+| F-2 `dev` ahead of `main` | Commits are on `dev` (now 11 ahead of the build audited above, 50 ahead of `main`); the merge itself is deliberately left to you (D1) |
 | F-3 release tag | Deliberately left to you (D1) |
 | F-4 rollout flags | **Decided and done** — GA, opt-out kill switches, whole-surface gating verified (ADR 0011) |
 | Release gates | `tsc`, `eslint` (0 problems) and a clean production `next build` pass; `mcp:acceptance` 23/23, `perf:gate`, `doctor` 9/9, backup/restore drill. The unit and Playwright suites were **not run**, by instruction |
