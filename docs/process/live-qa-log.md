@@ -70,6 +70,32 @@ a crashing seed before).
   or focus-ring issues; at 360 px — no horizontal overflow, the sidebar is a drawer and the
   mobile top bar is present.
 
+## MCP coverage, precisely
+
+- **73 tools** are offered over the stateless HTTP endpoint with an API key; the
+  acceptance run (`bun run mcp:acceptance`) passes 23/23 against the production build.
+- **A separate pass invoked every tool once.** All 23 id-free read tools answered with
+  data (lists, search, triage suggestions, similar issues, diagnostics, jobs, audit log,
+  webhook deliveries, phases, knowledge search); the other read tools need a fixture
+  the demo lacks (knowledge page, phase, snapshot, proposal) and answered a clean
+  `NOT_FOUND`; the issue-based reads (`list_sub_issues`, `list_comments`) and the
+  dry-run writes (`bulk_update_issues` → preview token) were confirmed with correct
+  arguments, and the dry runs left the issue untouched.
+- **Write tools other than those in the acceptance run were verified for wiring and
+  their error contract** (validation, `NOT_FOUND`, "a project cannot depend on itself",
+  "pass customerId or customerName"), not for a successful end-to-end effect through
+  MCP. They share the services behind the REST and UI paths.
+- **QA-16 (open, low): `pin_context` creates a pending `context.pin` proposal for a page
+  and document that do not exist.** Repro: `pin_context { pageId: <any id>, documentId:
+  <any id>, canonicalPin: true }` → `{ proposalId, status: PENDING }`. It should check
+  that the page exists and the caller may pin it first. Found by this pass; the two
+  proposals it created were removed.
+- **QA-17 (open, low): argument names are inconsistent across tools** — `get_issue`,
+  `list_sub_issues` and `update_issue` take `id`; `list_comments`, `summarize_issue`
+  and `add_comment` take `issueId`. An agent that reads each schema copes; one that
+  assumes a convention does not. Renaming is a breaking change for existing agents, so
+  it is recorded rather than done.
+
 ## Not walked end to end
 
 Triage, releases, insights, roadmap, project documents and nested replies were verified
