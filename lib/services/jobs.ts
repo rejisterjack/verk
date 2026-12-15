@@ -272,6 +272,8 @@ export async function runDueJobs(
     maxJobs?: number;
     budgetMs?: number;
     workerId?: string;
+    /** Skip the summary line when nothing was due — for drains that follow every write. */
+    quietWhenIdle?: boolean;
   } = {},
 ) {
   const maxJobs = Math.min(100, Math.max(1, options.maxJobs ?? 25));
@@ -322,12 +324,15 @@ export async function runDueJobs(
     }
   }
 
-  logger.info("jobs.run", {
-    claimed,
-    completed,
-    failed,
-    durationMs: Date.now() - startedAt,
-  });
+  // A drain that follows every write only speaks when it found something to do.
+  if (claimed > 0 || !options.quietWhenIdle) {
+    logger.info("jobs.run", {
+      claimed,
+      completed,
+      failed,
+      durationMs: Date.now() - startedAt,
+    });
+  }
 
   return { workerId, claimed, completed, failed };
 }
