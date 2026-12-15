@@ -5,14 +5,15 @@ permission matrices, MCP usage examples, and recovery procedures.
 
 ## Feature flags
 
-Flags default to **enabled in development/test** (opt-out with `=0`) and **disabled in
-production until explicitly enabled** (opt-in with `=1`) — a deploy never turns on a new
-surface silently. Flags are read at request time — no migration is ever required to back
-out.
+The four staged surfaces are GA and **on in every environment unless switched off**
+([ADR 0011](decisions/0011-staged-surfaces-ga-opt-out-flags.md)): set a flag to `0` to turn
+its surface off. Flags are read at request time — no migration is ever required to back
+out. A switched-off surface disappears whole: its pages, its REST routes (404), its MCP
+tools and resources (not offered) and its GraphQL fields (`NOT_FOUND`).
 
 | Flag | Env var | Controls |
 | --- | --- | --- |
-| Knowledge workspace | `VERK_KNOWLEDGE_WORKSPACE` (prod: `=1` to enable; dev: `=0` to disable) | Spaces, pages, grants, share links, search |
+| Knowledge workspace | `VERK_KNOWLEDGE_WORKSPACE` (`0` to switch off) | Spaces, pages, grants, share links, search |
 | Phases | `VERK_PHASES` (same) | Phase planning, gates, templates, roadmap, analytics |
 | Agent context | `VERK_AGENT_CONTEXT` (same) | Context snapshots, deltas, retrieval routes |
 | Public sharing | `VERK_PUBLIC_SHARING` (same) | Share-link creation/resolution (deployment-wide; the per-workspace admin toggle still applies) |

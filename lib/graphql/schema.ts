@@ -4,6 +4,7 @@ import {
   buildSchema,
   type DocumentNode,
   type GraphQLSchema,
+  GraphQLError,
   Kind,
   type SelectionSetNode,
   parse,
@@ -12,6 +13,11 @@ import {
 
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import {
+  agentContextEnabled,
+  knowledgeWorkspaceEnabled,
+  phasesEnabled,
+} from "@/lib/feature-flags";
 import { assertRole } from "@/lib/roles";
 import * as comments from "@/lib/services/comments";
 import * as cycles from "@/lib/services/cycles";
@@ -482,7 +488,9 @@ function shapeRelease(row: Json) {
   };
 }
 
-export const rootValue = {
+// The resolvers as written. `rootValue` below is this object with the resolvers of
+// switched-off staged surfaces wrapped, so gating lives in exactly one place.
+const resolvers = {
   async issue(args: { id?: string; number?: number }, ctx: GqlContext) {
     if (args.id == null && args.number == null) {
       throw new AuthError("Pass an id or a number", "BAD_REQUEST", 400);
@@ -1191,6 +1199,76 @@ export const rootValue = {
     };
   },
 };
+
+type StagedSurface = "knowledgeWorkspace" | "phases" | "agentContext";
+
+const SURFACE_ENABLED: Record<StagedSurface, () => boolean> = {
+  knowledgeWorkspace: knowledgeWorkspaceEnabled,
+  phases: phasesEnabled,
+  agentContext: agentContextEnabled,
+};
+
+/** Resolvers that belong to a staged surface (ADR 0011). Query and Mutation share one namespace here. */
+const STAGED_RESOLVERS: Record<StagedSurface, readonly string[]> = {
+  knowledgeWorkspace: [
+    "knowledgeSpaces",
+    "knowledgePage",
+    "pageTree",
+    "documentRevisions",
+    "documentReviews",
+    "createKnowledgePage",
+    "updateKnowledgePage",
+    "requestPageReview",
+    "decidePageReview",
+  ],
+  phases: [
+    "projectPhases",
+    "evaluatePhase",
+    "createPhase",
+    "deletePhase",
+    "addPhaseRequirement",
+    "recordPhaseApproval",
+    "transitionPhase",
+  ],
+  agentContext: ["contextSnapshot", "changeProposals"],
+};
+
+/**
+ * While a staged surface is switched off, its fields answer "not found" — the
+ * same answer the pages, the REST routes and the MCP tools give — instead of
+ * failing somewhere deeper with a message about a table the surface does not have.
+ */
+function gateStagedSurfaces<T extends Record<string, unknown>>(source: T): T {
+  const gated = { ...source } as Record<string, unknown>;
+
+  for (const surface of [
+    "knowledgeWorkspace",
+    "phases",
+    "agentContext",
+  ] as const) {
+    for (const field of STAGED_RESOLVERS[surface]) {
+      const resolver = gated[field];
+
+      if (typeof resolver !== "function") continue;
+      gated[field] = (args: unknown, ctx: GqlContext) => {
+        if (!SURFACE_ENABLED[surface]()) {
+          throw new GraphQLError("Not found", {
+            extensions: { code: "NOT_FOUND" },
+          });
+        }
+
+        return (resolver as (args: unknown, ctx: GqlContext) => unknown)(
+          args,
+          ctx,
+        );
+      };
+    }
+  }
+
+  return gated as T;
+}
+
+export const rootValue = gateStagedSurfaces(resolvers);
 
 let cached: GraphQLSchema | null = null;
 

@@ -1,6 +1,6 @@
 # ADR 0010 — New surfaces ship behind opt-in production flags
 
-- **Status**: accepted
+- **Status**: superseded by [ADR 0011](0011-staged-surfaces-ga-opt-out-flags.md) as to the opt-in rule; its reversibility reasoning still applies
 - **Date**: 2026-12
 
 ## Context
