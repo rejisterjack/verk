@@ -11,6 +11,25 @@
 
 **Status legend** — ✅ Implemented (code present and wired) · 🟡 Partial / gated / needs follow-up · ⚜ Pending (not in code)
 
+## Post-implementation status (15 December 2026)
+
+The Tier 0 and Tier 1 roadmap below was executed the same day. Everything in §5 marked
+as a fix or a decision is done and was verified live; the evidence, including what could
+not be verified on this machine, is in [live-qa-log.md](live-qa-log.md).
+
+| Roadmap item | State now |
+| --- | --- |
+| F-1 verification lockout | **Fixed and verified** — a provider-less deploy registers and signs in at once |
+| F-2 `dev` ahead of `main` | Commits are on `dev` (now 12 ahead); the merge itself is deliberately left to you (D1) |
+| F-3 release tag | Deliberately left to you (D1) |
+| F-4 rollout flags | **Decided and done** — GA, opt-out kill switches, whole-surface gating verified (ADR 0011) |
+| Release gates | `tsc`, `eslint` (0 problems) and a clean production `next build` pass; `mcp:acceptance` 23/23, `perf:gate`, `doctor` 9/9, backup/restore drill. The unit and Playwright suites were **not run**, by instruction |
+| F-5…F-7, F-9, F-10 | Fixed (F-8 needs no change) |
+| Found live, fixed | Keyboard board moves never crossed a column; a partly built search index went blind; the list cursor and selection were reset by every refresh; a fast `G` chord was dropped; `QA--1` issue keys; a bare team URL 404; a contrast failure and clipped selects on mobile/landing |
+| F-11, F-12 | Not changed: landing LCP 462 ms / CLS 0.00 gave no reason to split components; the extension stays minimal |
+| Not interactively walked | Triage, releases, insights, roadmap, project documents and nested replies were verified to render and their APIs to answer, not clicked through end to end; the 13 Nov plan keeps its walk box open |
+| Remaining to release-certify | Run `bunx vitest run` and `bun run test:e2e` once, finish the interactive walk above, merge `dev → main`, tag |
+
 ## Contents
 
 1. [Executive summary](#1-executive-summary)

@@ -85,7 +85,7 @@ No new vendors. This is the next build.
 - Test: submitting the form creates an issue with the template title and priority.
 
 - [x] Ship phase 1 as one migration and the pages above (release pipelines finished in `20261114100000_release_pipelines`: per-pipeline stages, `Release.stageId`, the old stage enum is gone)
-- [ ] Walk triage, releases, insights, roadmap, a project document, a status change, a nested reply, and the intake form on `http://localhost:3000`
+- [ ] Walk triage, releases, insights, roadmap, a project document, a status change, a nested reply, and the intake form on `http://localhost:3000` — partly done 15 Dec 2026: every one of these pages rendered live, status changes and the intake path were exercised, but the click-by-click walk of triage, releases, insights, roadmap and nested replies is still open. See [live-qa-log.md](../live-qa-log.md)
 
 ---
 
