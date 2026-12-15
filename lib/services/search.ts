@@ -15,6 +15,7 @@ import {
   snippet,
   toTsQuery,
 } from "@/lib/search";
+import { teamKeyPrefix } from "@/lib/utils";
 
 export type SearchHit = {
   kind: SearchKind;
@@ -114,7 +115,7 @@ async function searchTeamLive(
     limit?: number;
   } = {},
 ): Promise<SearchResult> {
-  const key = teamSlug.slice(0, 3).toUpperCase();
+  const key = teamKeyPrefix(teamSlug);
   const parsed = parseQuery(rawQuery, key);
   const applied: string[] = [];
 
@@ -524,7 +525,7 @@ async function searchIndex(
     cursor?: string | null;
   },
 ): Promise<SearchResult> {
-  const key = teamSlug.slice(0, 3).toUpperCase();
+  const key = teamKeyPrefix(teamSlug);
   const me = opts.userId ?? "";
   const isAdmin = opts.role === "ADMIN" || opts.role === "OWNER" ? true : false;
   const limit = opts.limit ?? 20;
@@ -816,7 +817,7 @@ export async function searchTeam(
     cursor?: string | null;
   } = {},
 ): Promise<SearchResult> {
-  const parsed = parseQuery(rawQuery, teamSlug.slice(0, 3).toUpperCase());
+  const parsed = parseQuery(rawQuery, teamKeyPrefix(teamSlug));
 
   if (isEmptyQuery(parsed)) {
     return { query: rawQuery, hits: [], applied: [], nextCursor: null };

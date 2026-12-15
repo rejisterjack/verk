@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { parseIssueLink, unfurlBlocks } from "@/lib/slack-unfurl";
 import { canSeeIssue } from "@/lib/services/guest-scope";
 import { resolveSlackContext } from "@/lib/services/slack-intake";
+import { teamKeyPrefix } from "@/lib/utils";
 
 export type LinkSharedEvent = {
   type?: string;
@@ -69,7 +70,7 @@ export async function buildUnfurls(
     out[parsed.url] = {
       blocks: unfurlBlocks(
         {
-          key: `${parsed.slug.slice(0, 3).toUpperCase()}-${issue.number}`,
+          key: `${teamKeyPrefix(parsed.slug)}-${issue.number}`,
           title: issue.title,
           status: issue.status,
           priority: issue.priority,

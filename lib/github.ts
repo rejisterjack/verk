@@ -2,13 +2,13 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
-import { issueKey } from "@/lib/utils";
+import { issueKey, teamKeyPrefix } from "@/lib/utils";
 
 export function matchIssueNumber(
   text: string,
   teamSlug: string,
 ): number | null {
-  const prefix = (teamSlug.slice(0, 3) || "VRK").toUpperCase();
+  const prefix = teamKeyPrefix(teamSlug);
   const escape = (value: string) =>
     value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const patterns = [

@@ -6,6 +6,7 @@ import { Button, Input, Label, TextField } from "@heroui/react";
 import { useEffect, useState } from "react";
 
 import { SelectField } from "@/components/ui/select-field";
+import { teamKeyPrefix } from "@/lib/utils";
 
 type Rel = {
   id: string;
@@ -196,8 +197,7 @@ export function IssueRelations({
                     className="text-accent hover:underline"
                     href={`/t/${teamSlug}/issues/${other.number}`}
                   >
-                    {teamSlug.slice(0, 3).toUpperCase()}-{other.number}{" "}
-                    {other.title}
+                    {teamKeyPrefix(teamSlug)}-{other.number} {other.title}
                   </a>
                 </span>
                 <Button size="sm" variant="ghost" onPress={() => remove(r)}>

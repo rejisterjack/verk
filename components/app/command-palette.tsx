@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { parseIssueQuery } from "@/lib/issue-query";
 import { PRIORITY_LABELS, STATUS_LABELS } from "@/lib/labels";
+import { teamKeyPrefix } from "@/lib/utils";
 
 type SearchIssue = {
   id: string;
@@ -260,7 +261,7 @@ export function CommandPalette({
             className="w-full border-b border-separator bg-transparent px-4 py-3 text-sm outline-none"
             placeholder={
               selectedIssue
-                ? `Actions for ${teamSlug.slice(0, 3).toUpperCase()}-${selectedIssue.number}…`
+                ? `Actions for ${teamKeyPrefix(teamSlug)}-${selectedIssue.number}…`
                 : "Search, or try assignee:me status:todo…"
             }
             value={query}
@@ -360,7 +361,7 @@ export function CommandPalette({
                       >
                         <span className="truncate">
                           <span className="font-mono text-muted">
-                            {teamSlug.slice(0, 3).toUpperCase()}-{issue.number}
+                            {teamKeyPrefix(teamSlug)}-{issue.number}
                           </span>{" "}
                           {issue.title}
                         </span>
