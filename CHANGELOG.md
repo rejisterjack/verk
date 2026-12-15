@@ -19,8 +19,31 @@ release, versions are anchored to `package.json`.
   the same message either way, and where mail is configured the owner of an
   existing address gets a short notice instead of a stray confirmation link.
 
+### Added
+
+- **The agent surface is a contract** (ADR 0013): every MCP tool now declares an
+  `outputSchema` (`lib/mcp/output-schemas.ts`), results are always objects (a bare
+  list comes as `{ items }`), and `tests/unit/mcp-quality-gate.test.ts` fails when a
+  tool lacks a title, annotations or a schema.
+- **Errors say what to do next**: a tool failure may carry `hint` and
+  `suggestedTool` beside `code`, `message` and `retryable`.
+- **`fields` on `list_issues` and `get_issue`** returns only the named top-level
+  fields; `request_context` adds a `resource_link` to its immutable pack.
+- **`/.well-known/mcp/server-card.json`**: connection facts, toolset sizes and one
+  line per tool, readable without a credential; linked from `llms.txt` and
+  `/.well-known/verk-agent.json`.
+- **Argument completion** (`completion/complete`, in both protocol eras): the
+  `standup_report`, `break_down_issue` and `sprint_status` prompts complete project,
+  issue and cycle ids, and the `verk://issue/{issueId}` and
+  `verk://knowledge/{pageId}` resource templates complete issue and page ids. Every
+  value comes through the caller's own access, so a guest or a restricted page is never
+  offered.
+- ADR 0012 (the two protocol eras, which the code already cited) and ADR 0013.
+
 ### Changed
 
+- `tools/list` is about 26,000 characters larger because every tool now declares
+  its output; `?tools=core` and `?tools=readonly` stay available for small budgets.
 - **Staged surfaces are on by default** (ADR 0011): `VERK_KNOWLEDGE_WORKSPACE`,
   `VERK_PHASES`, `VERK_AGENT_CONTEXT` and `VERK_PUBLIC_SHARING` are now kill
   switches (`=0`), and switching one off hides the surface whole — its pages,
@@ -70,7 +93,7 @@ release, versions are anchored to `package.json`.
   Registration used to queue a 24-hour email confirmation even when nothing
   could send it, and sign-in was held while that confirmation was pending. Now
   an address is confirmed outright where no provider is configured, and where
-  one is, the sign-in form offers *Resend confirmation email* (the previous
+  one is, the sign-in form offers _Resend confirmation email_ (the previous
   resend action required a session and was unreachable).
 - Documentation: the CI description, the MCP request budgets and the MCP tool
   counts now match the code across the README, the in-app docs page and the

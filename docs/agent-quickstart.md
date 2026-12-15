@@ -6,6 +6,11 @@ the first day. For the wire-level facts, read `/llms.txt` on your Verk host.
 An agent gets 73 tools and a short guide that arrives when it connects. Reads
 are safe to batch; writes are marked with annotations so a host can ask first.
 
+Before you have a key, `GET /.well-known/mcp/server-card.json` describes the server
+without one: the endpoints, protocol versions, how many tools each `?tools=` part
+offers, and one line per tool with its safety hints. Its tool list is the full surface;
+`tools/list` on a connection is exact for that caller.
+
 ## 1. Create a key
 
 Team settings → **API keys** → create a key. It is shown once and starts with
@@ -30,7 +35,8 @@ is limited to named scopes, teams and an expiry.
 | Transport | Streamable HTTP                                                                               |
 | Auth      | `Authorization: Bearer verk_...`                                                              |
 
-Some hosts have a small tool budget. `?tools=` on the URL offers one part of
+`tools/list` is about 95,000 characters (some 24,000 tokens) for all 73 tools, a little
+over a quarter of it output schemas. Some hosts have a small tool budget. `?tools=` on the URL offers one part of
 the surface instead of all of it: `issues` (28 tools, everything needed to work
 issues), `agent`, `planning`, `knowledge` or `admin`. Each part includes the
 issue tools. Without it, all 73 are offered.
@@ -90,10 +96,21 @@ const page = await client.callTool({
 ## 4. Rules of the road
 
 - **Results** are JSON in `content[0].text`, minified, and the same object in
-  `structuredContent`.
+  `structuredContent`. Every tool declares its result shape (`outputSchema`), and
+  the result is always an object: a bare list comes as `{ items }`.
 - **Failures** are `isError: true` with `{ error: { code, message, retryable } }`.
   Call again only when `retryable` is true. `NOT_FOUND` means listing again for
-  a current id; `FORBIDDEN` means the key's role or scopes are not enough.
+  a current id; `FORBIDDEN` means the key's role or scopes are not enough. A
+  failure may also carry `hint` (what to do next) and `suggestedTool`. They are
+  advice: branch on `code` and `retryable`, not on the wording.
+- **Keep reads cheap**: `list_issues` and `get_issue` take `fields`, a list of
+  the top-level fields you want (`id` and `number` always come back).
+  `request_context` returns a `resource_link` to its pack, which you can read
+  again by URI instead of carrying the text.
+- **Completion**: a host can offer project, cycle and issue ids for a prompt's
+  arguments, and issue and page ids for the `verk://issue/{issueId}` and
+  `verk://knowledge/{pageId}` resources, as the user types (`completion/complete`).
+  Only what the key may see is offered.
 - **Annotations** come with every tool. `readOnlyHint` marks a safe batch, and
   `destructiveHint` marks a tool that removes or hides a person's work.
 - **`_meta.requestId`** is on every response. Quote it when reporting a problem.
