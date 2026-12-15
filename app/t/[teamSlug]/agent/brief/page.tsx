@@ -51,6 +51,10 @@ export default async function AgentBriefPage({
   }
   const items = preview.manifest.items ?? [];
   const elided = items.filter((item) => item.truncated).length;
+  // The pack opens with the target's own heading — `# Issue #12: Fix login`,
+  // `# Phase: …`, `# Project: …` — which says far more to a person than an id.
+  const heading =
+    preview.markdown.match(/^# (.+)$/m)?.[1] ?? `${KIND_LABEL[kind]} ${id}`;
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
@@ -61,7 +65,7 @@ export default async function AgentBriefPage({
               Agent brief
             </p>
             <h1 className="text-[16px] font-semibold text-foreground">
-              {KIND_LABEL[kind]} · {id}
+              {heading}
             </h1>
             <p className="mt-1 text-[12px] tabular-nums text-muted">
               ~{preview.tokenEstimate.toLocaleString()} /{" "}
