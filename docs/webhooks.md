@@ -112,10 +112,12 @@ drop it.
   status, response code, and error per delivery, with a manual **retry** button
   for failed or pending ones (admins; also `retry_webhook_delivery` over MCP).
 - Retention: delivery rows are kept **14 days**.
-- Retry latency depends on the cron topology: overdue retries drain inside any
-  later event for the same team (opportunistic), once a day from the daily
-  cycles cron, and whenever `/api/cron/jobs` runs — schedule that route for
-  lower latency (see [deployment.md](deployment.md#cron-topology)).
+- Retry latency depends on the cron topology: overdue retries drain right after
+  the next write (the proxy runs the queue for a few seconds after any request
+  that may have queued work), inside any later event for the same team
+  (opportunistic), once a day from the daily cycles cron as the backstop, and
+  whenever `/api/cron/jobs` runs — schedule that route for a timed drain as well
+  (see [deployment.md](deployment.md#cron-topology)).
 
 ## Destination rules (SSRF guard)
 

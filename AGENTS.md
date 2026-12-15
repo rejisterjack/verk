@@ -27,6 +27,7 @@ If a code change seems to "not apply" (old styling, old logic running), suspect 
 1. Check `navigator.serviceWorker.controller` in the console — if a SW controls the page **in dev**, it's serving precached chunks. `PwaProvider` self-heals this on mount (unregister + clear caches); a hard reload (⌘⇧R) also clears it.
 2. Turbopack occasionally serves stale chunks on soft reloads. Verify with an `ignoreCache` reload (or DevTools "Disable cache") before concluding a fix is broken.
 3. When verifying CSS live, always **measure computed styles** (`getComputedStyle`) — never trust "it looks right" across reloads.
+4. A page that reloads itself about once a second (`GET /… 200` repeating in the terminal, `[HMR] connected` and then a fresh document) is a **wedged Turbopack dev session**, not your code — it can follow a burst of edits to `proxy.ts`. Stop the dev server, delete `.next`, start again. Bisecting the page code first wastes an hour.
 
 ## HeroUI v3 gotchas
 

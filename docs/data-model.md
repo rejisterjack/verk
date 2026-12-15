@@ -1,6 +1,6 @@
 # Data model
 
-The persisted model is `prisma/schema.prisma` (97 models) — that file is the
+The persisted model is `prisma/schema.prisma` (98 models) — that file is the
 source of truth; this page explains how the clusters fit together. Migrations
 are additive-only; see [migrations.md](migrations.md).
 

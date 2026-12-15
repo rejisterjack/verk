@@ -33,9 +33,13 @@ Cron routes answer 404 unless sent `Authorization: Bearer $CRON_SECRET`.
 | `/api/cron/jobs` | **unscheduled by default** | due background jobs and webhook retries |
 
 `vercel.json` deliberately schedules only two routes — the Vercel Hobby plan's
-entire cron budget. Consequence: by default, due background jobs and webhook
-retries drain **once a day** (inside the cycles route), plus opportunistically
-whenever a team fires another event. When you need lower retry latency:
+entire cron budget. Background jobs and webhook retries therefore have two
+drains. The fast one is **right after a write**: the proxy runs the queue for a
+few seconds after any request under `/api/teams`, `/api/workspaces` or
+`/api/mcp` that may have queued work, and a team's webhook retries also run when
+it fires another event. The daily cron (inside the cycles route) is the backstop
+for whatever nothing triggers — maintenance, snapshots, retries whose write
+happened while the queue was busy. To run the queue on a schedule as well:
 
 - on Vercel Pro, add a schedule for `/api/cron/jobs` (for example every 5
   minutes), or
@@ -69,8 +73,9 @@ migration; never edit a migration that has been applied anywhere.
   [runbooks/backup-restore.md](runbooks/backup-restore.md).
 - **A staged surface** (knowledge, phases, agent context, public sharing) can
   be turned off without a rollback: its `VERK_<FLAG>` is read at request time —
-  set it to anything other than `1` in production and the surface disappears on
-  the next request. No migration is ever required to back out.
+  set it to `0` and the surface disappears whole (pages, REST routes, MCP tools,
+  GraphQL fields) on the next request. No migration is ever required to back
+  out.
 
 ## Observability
 
