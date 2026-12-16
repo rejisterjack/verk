@@ -43,7 +43,7 @@ export async function requestPasswordResetAction(formData: FormData) {
 
   if (!parsed.success) return { error: "Enter a valid email address" };
 
-  const origin = (await headers()).get("origin") || "http://localhost:3000";
+  const origin = (await headers()).get("origin") || "http://localhost:23817";
   const result = await requestPasswordReset(
     parsed.data.email.toLowerCase(),
     origin,

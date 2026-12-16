@@ -9,7 +9,7 @@ import * as membersService from "@/lib/services/members";
 export async function inviteMemberAction(teamSlug: string, formData: FormData) {
   const { team, membership, user } = await requireTeamBySlug(teamSlug, "ADMIN");
   const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:23817";
   const proto = h.get("x-forwarded-proto") ?? "http";
   const origin = process.env.AUTH_URL ?? `${proto}://${host}`;
 
@@ -43,7 +43,7 @@ export async function inviteMemberAction(teamSlug: string, formData: FormData) {
 export async function resendInviteAction(teamSlug: string, inviteId: string) {
   const { team, membership } = await requireTeamBySlug(teamSlug, "ADMIN");
   const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:23817";
   const proto = h.get("x-forwarded-proto") ?? "http";
   const origin = process.env.AUTH_URL ?? `${proto}://${host}`;
 

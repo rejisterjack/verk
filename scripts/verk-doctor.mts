@@ -120,9 +120,9 @@ function checkSchema() {
   }
 }
 
-/** When the process listening on port 3000 started, or null when none does. */
+/** When the process listening on port 23817 started, or null when none does. */
 function devServerStartedAt(): number | null {
-  const listening = run("lsof", ["-ti", "tcp:3000", "-sTCP:LISTEN"], 10_000)
+  const listening = run("lsof", ["-ti", "tcp:23817", "-sTCP:LISTEN"], 10_000)
     .text.trim()
     .split("\n")
     .filter(Boolean);
@@ -167,7 +167,7 @@ function checkGeneratedClient() {
     report(
       "warn",
       "dev server",
-      "the one on port 3000 started before the Prisma client was generated",
+      "the one on port 23817 started before the Prisma client was generated",
       "Restart it: bun run dev. A server keeps the client it loaded, so new tables are missing from it",
     );
   }
@@ -239,7 +239,7 @@ const INITIALIZE = JSON.stringify({
 async function checkMcp() {
   console.log("\nMCP");
 
-  const base = process.env.VERK_BASE_URL ?? "http://localhost:3000";
+  const base = process.env.VERK_BASE_URL ?? "http://localhost:23817";
   let health: Response;
 
   try {
@@ -329,7 +329,7 @@ function checkJobs() {
     "info",
     "queue",
     "jobs run when /api/cron/jobs is called",
-    'Nothing calls it in development unless you do. To run what is due: curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/jobs',
+    'Nothing calls it in development unless you do. To run what is due: curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:23817/api/cron/jobs',
   );
 }
 

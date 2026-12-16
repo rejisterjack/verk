@@ -22,7 +22,7 @@ import {
   issueEmailVerification,
 } from "@/lib/services/email-verification";
 
-const ORIGIN = "http://localhost:3000";
+const ORIGIN = "http://localhost:23817";
 
 describe("email verification without a mail provider", () => {
   beforeEach(() => {
@@ -89,7 +89,7 @@ describe("email verification with a mail provider", () => {
     expect(call.data.expires.getTime()).toBeGreaterThan(Date.now());
     expect(mail.sendVerificationEmail).toHaveBeenCalledWith({
       to: "ada@example.com",
-      verifyUrl: expect.stringMatching(/^http:\/\/localhost:3000\/verify\//),
+      verifyUrl: expect.stringMatching(/^http:\/\/localhost:23817\/verify\//),
     });
   });
 

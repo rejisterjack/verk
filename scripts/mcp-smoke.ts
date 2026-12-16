@@ -1,11 +1,11 @@
 /**
  * Smoke-test Verk MCP tools against a running server.
- * Usage: VERK_BASE_URL=http://localhost:3000 VERK_API_KEY=verk_... bun run mcp:smoke
+ * Usage: VERK_BASE_URL=http://localhost:23817 VERK_API_KEY=verk_... bun run mcp:smoke
  */
 
 export {};
 
-const baseUrl = process.env.VERK_BASE_URL ?? "http://localhost:3000";
+const baseUrl = process.env.VERK_BASE_URL ?? "http://localhost:23817";
 const apiKey = process.env.VERK_API_KEY;
 
 if (!apiKey) {

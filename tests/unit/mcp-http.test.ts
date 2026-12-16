@@ -85,7 +85,7 @@ import {
  * the two credentials, and what a request leaves behind it.
  */
 
-const ORIGIN = "http://localhost:3000";
+const ORIGIN = "http://localhost:23817";
 const memberKey = {
   id: "k1",
   teamId: "t1",
@@ -126,7 +126,7 @@ function post(
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       authorization: "Bearer verk_x",
-      host: "localhost:3000",
+      host: "localhost:23817",
       ...headers,
     },
     body: typeof body === "string" ? body : JSON.stringify(body),

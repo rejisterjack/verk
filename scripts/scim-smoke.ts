@@ -2,7 +2,7 @@
  * Smoke-test the SCIM Users and Groups lifecycle against a running server.
  *
  * Usage:
- *   VERK_BASE_URL=http://localhost:3000 SCIM_TOKEN=... SCIM_TEAM_NAME="Acme Engineering" bun run scim:smoke
+ *   VERK_BASE_URL=http://localhost:23817 SCIM_TOKEN=... SCIM_TEAM_NAME="Acme Engineering" bun run scim:smoke
  *
  * SCIM_TEAM_NAME (or its slug) must name an EXISTING Verk team: SCIM links to
  * teams, it never creates them. The script provisions a throwaway user, walks it
@@ -11,7 +11,7 @@
 
 export {};
 
-const baseUrl = (process.env.VERK_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
+const baseUrl = (process.env.VERK_BASE_URL ?? "http://localhost:23817").replace(/\/$/, "");
 const token = process.env.SCIM_TOKEN;
 const teamName = process.env.SCIM_TEAM_NAME ?? "acme-engineering";
 

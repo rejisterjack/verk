@@ -26,7 +26,7 @@ async function requireWorkspace(
 }
 
 function originFrom(hostHeader: string | null, protoHeader: string | null) {
-  const host = hostHeader ?? "localhost:3000";
+  const host = hostHeader ?? "localhost:23817";
   const proto = protoHeader ?? "http";
 
   return process.env.AUTH_URL ?? `${proto}://${host}`;

@@ -101,7 +101,7 @@ describe("team diagnostics", () => {
       ]);
     vi.stubEnv("DATABASE_URL", "postgres://verk");
     vi.stubEnv("AUTH_SECRET", "a-secret-value");
-    vi.stubEnv("AUTH_URL", "http://localhost:3000");
+    vi.stubEnv("AUTH_URL", "http://localhost:23817");
     vi.stubEnv("SLACK_BOT_TOKEN", "xoxb-very-secret");
 
     const result = await teamDiagnostics("team-1", now);

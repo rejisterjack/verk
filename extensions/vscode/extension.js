@@ -3,7 +3,7 @@ const vscode = require("vscode");
 async function signIn() {
   const base = await vscode.window.showInputBox({
     prompt: "Verk URL",
-    value: "http://localhost:3000",
+    value: "http://localhost:23817",
   });
   const teamId = await vscode.window.showInputBox({ prompt: "Team id" });
   const key = await vscode.window.showInputBox({

@@ -52,7 +52,7 @@ describe("PKCE", () => {
 describe("redirect URIs", () => {
   it("allows https and loopback http only", () => {
     expect(isValidRedirectUri("https://app.example.com/cb")).toBe(true);
-    expect(isValidRedirectUri("http://localhost:3000/cb")).toBe(true);
+    expect(isValidRedirectUri("http://localhost:23817/cb")).toBe(true);
     expect(isValidRedirectUri("http://127.0.0.1/cb")).toBe(true);
     expect(isValidRedirectUri("http://example.com/cb")).toBe(false);
     expect(isValidRedirectUri("javascript:alert(1)")).toBe(false);

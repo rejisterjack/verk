@@ -26,7 +26,7 @@ export const MAX_PASSKEYS_PER_USER = 10;
 const CHALLENGE_TTL_MS = 5 * 60_000;
 
 function site() {
-  const url = new URL(process.env.AUTH_URL ?? "http://localhost:3000");
+  const url = new URL(process.env.AUTH_URL ?? "http://localhost:23817");
 
   return { rpID: url.hostname, origin: url.origin, rpName: "Verk" };
 }

@@ -109,7 +109,7 @@ describe("isSafeWebhookUrl (SSRF guard)", () => {
   });
 
   it("allows private targets and plain http only when explicitly enabled", () => {
-    expect(isSafeWebhookUrl("http://localhost:3000/hook", true)).toBe(true);
+    expect(isSafeWebhookUrl("http://localhost:23817/hook", true)).toBe(true);
     expect(isSafeWebhookUrl("ftp://localhost/hook", true)).toBe(false);
     expect(isSafeWebhookUrl("https://user:pw@localhost/", true)).toBe(false);
   });

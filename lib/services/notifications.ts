@@ -116,7 +116,7 @@ export async function emailInboxNotices(opts: {
       select: { number: true, team: { select: { slug: true } } },
     }),
   ]);
-  const origin = process.env.AUTH_URL ?? "http://localhost:3000";
+  const origin = process.env.AUTH_URL ?? "http://localhost:23817";
   const url = issue
     ? `${origin}/t/${issue.team.slug}/issues/${issue.number}`
     : origin;

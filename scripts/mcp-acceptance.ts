@@ -4,7 +4,7 @@
  * a temporary ADMIN key, labels everything it creates, and removes all of it
  * afterwards, whatever happens.
  *
- * Usage: bun run mcp:acceptance  (VERK_BASE_URL defaults to localhost:3000)
+ * Usage: bun run mcp:acceptance  (VERK_BASE_URL defaults to localhost:23817)
  */
 import "dotenv/config";
 import { createHash, randomBytes } from "node:crypto";
@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { PrismaClient } from "../lib/generated/prisma/client";
 import { createPrismaAdapter } from "../lib/prisma-adapter";
 
-const baseUrl = process.env.VERK_BASE_URL ?? "http://localhost:3000";
+const baseUrl = process.env.VERK_BASE_URL ?? "http://localhost:23817";
 const stamp = Date.now().toString(36);
 /** Every title the run creates starts with this, so cleanup can find them. */
 const TAG = `[acceptance ${stamp}]`;
