@@ -93,6 +93,7 @@ export function CycleScopeHeader({
 
         {showCreateToggle ? (
           <Button
+            className="h-7 text-[12px]"
             size="sm"
             variant={open ? "secondary" : "primary"}
             onPress={() => setOpen((v) => !v)}

@@ -160,12 +160,14 @@ export default async function CycleDetailPage({
               <form
                 key={row.userId}
                 action={saveCapacityAction.bind(null, teamSlug, cycleId)}
-                className="flex items-center gap-2 text-[12px]"
+                className="grid grid-cols-[minmax(0,1fr)_3.25rem_3.25rem_auto] items-center gap-1.5 text-[12px]"
               >
                 <input name="userId" type="hidden" value={row.userId} />
-                <span className="w-28 truncate">{row.name}</span>
+                <span className="min-w-0 truncate" title={row.name}>
+                  {row.name}
+                </span>
                 <TextField
-                  className="w-16"
+                  className="w-full"
                   defaultValue={String(row.points ?? "")}
                   name="points"
                 >
@@ -173,11 +175,12 @@ export default async function CycleDetailPage({
                   <Input
                     className="!h-7 !min-h-7 !px-1.5 !py-0 !text-[12px] leading-none"
                     min={0}
+                    placeholder="Pts"
                     type="number"
                   />
                 </TextField>
                 <TextField
-                  className="w-16"
+                  className="w-full"
                   defaultValue={String(row.daysOff ?? "")}
                   name="daysOff"
                 >
@@ -185,10 +188,17 @@ export default async function CycleDetailPage({
                   <Input
                     className="!h-7 !min-h-7 !px-1.5 !py-0 !text-[12px] leading-none"
                     min={0}
+                    placeholder="Off"
                     type="number"
                   />
                 </TextField>
-                <Button type="submit">Save</Button>
+                <Button
+                  className="h-7 px-2.5 text-[12px]"
+                  size="sm"
+                  type="submit"
+                >
+                  Save
+                </Button>
               </form>
             ))}
           </div>
@@ -205,7 +215,8 @@ export default async function CycleDetailPage({
                 submit
                 label="Delete cycle"
                 prompt="Delete cycle? Issues in it are kept."
-                size="md"
+                size="sm"
+                triggerClassName="h-7 text-[12px]"
               />
             </form>
           ) : null}

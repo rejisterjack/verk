@@ -19,7 +19,7 @@ type Passkey = {
   backedUp: boolean;
 };
 
-const compactInput = "!h-9 !min-h-9 !px-2.5 !py-0 !text-sm leading-none";
+const compactInput = "!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none";
 
 /** Passkeys on the account page: add one for this device, see them, remove one. */
 export function PasskeySettings({ passkeys }: { passkeys: Passkey[] }) {
@@ -58,8 +58,8 @@ export function PasskeySettings({ passkeys }: { passkeys: Passkey[] }) {
   }
 
   return (
-    <div className="space-y-3 text-sm">
-      <p className="text-muted">
+    <div className="space-y-3 text-[13px]">
+      <p className="text-[12px] text-muted">
         A passkey signs you in with your fingerprint, face or device PIN. No
         password and no code to type.
       </p>
@@ -81,6 +81,7 @@ export function PasskeySettings({ passkeys }: { passkeys: Passkey[] }) {
                 </span>
               </span>
               <Button
+                className="text-[12px]"
                 isDisabled={pending}
                 size="sm"
                 variant="outline"
@@ -100,9 +101,9 @@ export function PasskeySettings({ passkeys }: { passkeys: Passkey[] }) {
         </ul>
       ) : null}
       {supported ? (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <TextField className="w-full sm:w-64" value={name} onChange={setName}>
-            <Label className="sr-only">Passkey name</Label>
+            <Label className="sr-only !text-[12px]">Passkey name</Label>
             <Input
               className={compactInput}
               maxLength={60}
@@ -110,6 +111,7 @@ export function PasskeySettings({ passkeys }: { passkeys: Passkey[] }) {
             />
           </TextField>
           <Button
+            className="h-8 text-[12px]"
             isDisabled={pending}
             size="sm"
             variant="outline"

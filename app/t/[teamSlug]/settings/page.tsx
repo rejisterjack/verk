@@ -9,7 +9,6 @@ import {
   TeamSettingsForm,
 } from "@/components/team-settings-form";
 import { deleteTeamAction, updateTeamAction } from "@/lib/actions/teams";
-import { isDemoMode } from "@/lib/utils";
 import { listUserTeams, requireTeamBySlug } from "@/lib/rbac";
 import { listMembers } from "@/lib/services/members";
 
@@ -61,7 +60,7 @@ export default async function SettingsPage({
         </p>
       )}
 
-      {membership.role === "OWNER" && !isDemoMode() ? (
+      {membership.role === "OWNER" ? (
         <TeamDeleteForm
           action={async (formData) => {
             "use server";
@@ -69,13 +68,6 @@ export default async function SettingsPage({
           }}
           teamSlug={team.slug}
         />
-      ) : null}
-
-      {isDemoMode() ? (
-        <p className="text-sm text-muted">
-          Demo mode is on — team deletion is disabled. Shared demo data resets
-          daily via cron (secret-gated). Do not put real secrets here.
-        </p>
       ) : null}
     </SettingsShell>
   );

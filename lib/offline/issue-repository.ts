@@ -182,9 +182,9 @@ export async function hydrateIssuesFromServer(
     .filter((i) => !pendingIds.has(i.id))
     .map((i) => toLocal(i, teamId, "synced"));
 
-  // Rows left over from a previous database seed keep their old ids forever: they
-  // win by-number dedupe and every write against them 404s. Whenever the server
-  // claims a number under a different id, the cached row is stale — evict it.
+  // A cached row can outlive the issue it mirrors: it then keeps its old id
+  // forever, wins by-number dedupe and every write against it 404s. Whenever the
+  // server claims a number under a different id, the cached row is stale — evict it.
   const staleIds = staleLocalRowIds(
     issues.map((i) => ({ id: i.id, number: i.number ?? null })),
     teamRows,

@@ -1,14 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAsDemo } from "./helpers/auth";
+import { signIn } from "./helpers/auth";
 
 test("command palette opens with meta+k", async ({ page }) => {
-  await loginAsDemo(page);
+  await signIn(page);
   await page.goto("/t/acme-engineering/issues");
   await expect(page.getByRole("heading", { name: /issues/i })).toBeVisible();
 
-  await page.keyboard.press("Meta+k");
-  await expect(page.getByPlaceholder(/command or search/i)).toBeVisible({
-    timeout: 5000,
-  });
+  // Ctrl on Windows and Linux, Command on macOS.
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(
+    page.getByRole("combobox", { name: "Command menu" }),
+  ).toBeVisible({ timeout: 5000 });
 });

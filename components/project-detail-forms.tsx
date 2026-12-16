@@ -42,23 +42,25 @@ export function ProjectSettingsForm({
 
   return (
     <ActionForm
+      data-compact-form
       action={action}
-      className="mb-8 space-y-2 rounded-xl border border-separator p-4"
+      className="mb-6 space-y-2.5 rounded-xl border border-separator bg-overlay p-3.5 shadow-xs"
       successMessage="Project saved"
     >
       <TextField isRequired defaultValue={project.name} name="name">
-        <Label>Name</Label>
-        <Input />
+        <Label className="!text-[12px] !font-medium !text-muted">Name</Label>
+        <Input className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none" />
       </TextField>
       <TextField defaultValue={project.summary} name="summary">
-        <Label>Summary</Label>
-        <TextArea />
+        <Label className="!text-[12px] !font-medium !text-muted">Summary</Label>
+        <TextArea className="!text-[12px]" />
       </TextField>
       <SelectField
         defaultValue={project.status}
         label="Status"
         name="status"
         options={PROJECT_STATUS_OPTIONS}
+        size="sm"
       />
       <SelectField
         clearable
@@ -70,6 +72,7 @@ export function ProjectSettingsForm({
           label: member.user.name ?? member.user.email,
         }))}
         placeholder="No lead"
+        size="sm"
       />
       <SelectField
         clearable
@@ -78,18 +81,27 @@ export function ProjectSettingsForm({
         name="initiativeId"
         options={initiatives.map((item) => ({ id: item.id, label: item.name }))}
         placeholder="No initiative"
+        size="sm"
       />
       <DateFieldControl
         defaultValue={start}
+        groupClassName="!h-7 !min-h-7 !max-h-7 !overflow-hidden !px-2.5 !py-0 text-[12px]"
+        inputClassName="!h-7 !min-h-0 !py-0"
         label="Start date"
+        labelClassName="!text-[12px] !font-medium !text-muted"
         name="startDate"
       />
       <DateFieldControl
         defaultValue={target}
+        groupClassName="!h-7 !min-h-7 !max-h-7 !overflow-hidden !px-2.5 !py-0 text-[12px]"
+        inputClassName="!h-7 !min-h-0 !py-0"
         label="Target date"
+        labelClassName="!text-[12px] !font-medium !text-muted"
         name="targetDate"
       />
-      <Button type="submit">Save project</Button>
+      <Button className="h-7 w-full text-[12px]" size="sm" type="submit">
+        Save project
+      </Button>
     </ActionForm>
   );
 }
@@ -139,21 +151,25 @@ export function PostProjectUpdateForm({
 }) {
   return (
     <ActionForm
+      data-compact-form
       action={action}
-      className="mt-2 space-y-2"
+      className="mt-2 space-y-2.5"
       successMessage="Update posted"
     >
       <TextField isRequired name="body">
-        <Label>Update</Label>
-        <TextArea />
+        <Label className="!text-[12px] !font-medium !text-muted">Update</Label>
+        <TextArea className="!text-[12px]" />
       </TextField>
       <SelectField
         defaultValue="ON_TRACK"
         label="Health"
         name="health"
         options={INITIATIVE_HEALTH_OPTIONS}
+        size="sm"
       />
-      <Button type="submit">Post update</Button>
+      <Button className="h-7 text-[12px]" size="sm" type="submit">
+        Post update
+      </Button>
     </ActionForm>
   );
 }

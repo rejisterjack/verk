@@ -27,7 +27,7 @@ export function KnowledgeHeader({
           </NextLink>
           <span className="hidden h-4 w-px bg-separator sm:block" />
           <NextLink
-            className="hidden truncate text-[13px] font-semibold tracking-tight text-foreground hover:text-accent sm:block"
+            className="hidden min-h-6 items-center truncate text-[13px] font-semibold tracking-tight text-foreground hover:text-accent sm:inline-flex"
             href={`/w/${workspaceSlug}/knowledge`}
           >
             {workspaceName} · Knowledge

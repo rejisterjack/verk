@@ -10,7 +10,7 @@ import {
   regenerateRecoveryCodesAction,
 } from "@/lib/actions/two-factor";
 
-const compactInput = "!h-9 !min-h-9 !px-2.5 !py-0 !text-sm leading-none";
+const compactInput = "!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none";
 
 /**
  * Two-factor sign-in for password accounts. Setup is two steps (scan or type the secret, then
@@ -38,7 +38,7 @@ export function TwoFactorSettings({
 
   if (!hasPassword && !on) {
     return (
-      <p className="text-sm text-muted">
+      <p className="text-[12px] text-muted">
         You sign in through GitHub, Google, SSO or SAML, so your identity
         provider handles two-factor authentication. Set it up there.
       </p>
@@ -105,8 +105,8 @@ export function TwoFactorSettings({
   }
 
   return (
-    <div className="space-y-3 text-sm">
-      <p className="text-muted">
+    <div className="space-y-3 text-[13px]">
+      <p className="text-[12px] text-muted">
         {on
           ? "Sign-in asks for a code from your authenticator app after your password."
           : "Add a second step to password sign-in with an authenticator app (Google Authenticator, 1Password, Authy)."}
@@ -125,7 +125,8 @@ export function TwoFactorSettings({
             ))}
           </ul>
           <Button
-            className="mt-3"
+            className="mt-3 text-[12px]"
+            size="sm"
             variant="outline"
             onPress={() => setCodes(null)}
           >
@@ -135,7 +136,13 @@ export function TwoFactorSettings({
       ) : null}
 
       {!on && !setup ? (
-        <Button isDisabled={pending} variant="outline" onPress={begin}>
+        <Button
+          className="text-[12px]"
+          isDisabled={pending}
+          size="sm"
+          variant="outline"
+          onPress={begin}
+        >
           Set up two-factor sign-in
         </Button>
       ) : null}
@@ -175,7 +182,9 @@ export function TwoFactorSettings({
               />
             </TextField>
             <Button
+              className="text-[12px]"
               isDisabled={pending || code.replace(/\s/g, "").length < 6}
+              size="sm"
               variant="outline"
               onPress={confirm}
             >
@@ -190,7 +199,13 @@ export function TwoFactorSettings({
           <p className="text-[12px] text-muted">
             {left} recovery code{left === 1 ? "" : "s"} left.
           </p>
-          <Button isDisabled={pending} variant="outline" onPress={regenerate}>
+          <Button
+            className="text-[12px]"
+            isDisabled={pending}
+            size="sm"
+            variant="outline"
+            onPress={regenerate}
+          >
             Make new recovery codes
           </Button>
           <div className="flex flex-wrap items-center gap-2">
@@ -218,8 +233,9 @@ export function TwoFactorSettings({
               </TextField>
             )}
             <Button
-              className="text-danger"
+              className="text-[12px] text-danger"
               isDisabled={pending || (hasPassword ? !password : !code)}
+              size="sm"
               variant="outline"
               onPress={disable}
             >

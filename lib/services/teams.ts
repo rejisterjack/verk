@@ -2,7 +2,7 @@ import { Prisma, Role } from "@/lib/generated/prisma/client";
 import { type AuditEvent, recordAudit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { AuthError, assertRole, requireUser } from "@/lib/rbac";
-import { isDemoMode, slugify } from "@/lib/utils";
+import { slugify } from "@/lib/utils";
 import { createTeamSchema, updateTeamSchema } from "@/lib/validators";
 
 export async function createTeam(input: unknown) {
@@ -105,13 +105,6 @@ export async function updateTeam(
 
 export async function deleteTeam(teamId: string, role: Role) {
   assertRole(role, "OWNER");
-  if (isDemoMode()) {
-    throw new AuthError(
-      "Team deletion is disabled in demo mode",
-      "DEMO_LOCKED",
-      403,
-    );
-  }
   await prisma.team.delete({ where: { id: teamId } });
 }
 

@@ -10,9 +10,6 @@
  *   /api/cron/jobs     every 5 minutes — due background jobs and webhook retries
  *   /api/cron/cycles   daily at 06:00 UTC — cycle rollover, snapshots, maintenance
  *
- * /api/cron/demo-reset is deliberately not scheduled: DEMO_MODE belongs to the
- * public demo host, never to a private container.
- *
  *   VERK_BASE_URL   where the app answers (default http://localhost:23817)
  *   CRON_SECRET     the bearer the cron routes require; without it they answer 404
  */

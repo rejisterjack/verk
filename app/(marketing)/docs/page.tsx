@@ -1,8 +1,17 @@
 import { Metadata } from "next";
 
+import { DocsCodeBlock } from "@/components/docs/code-block";
 import { siteConfig } from "@/config/site";
 
 export const metadata: Metadata = { title: "Docs" };
+
+function InlineCode({ children }: { children: React.ReactNode }) {
+  return (
+    <code className="rounded border border-separator/80 bg-surface px-1.5 py-0.5 font-mono text-[13px] text-foreground">
+      {children}
+    </code>
+  );
+}
 
 function DocCard({
   id,
@@ -19,7 +28,7 @@ function DocCard({
 }) {
   return (
     <section
-      className={`min-w-0 rounded-xl border border-separator/80 bg-surface/80 p-6 backdrop-blur-sm sm:p-8 ${className}`}
+      className={`min-w-0 scroll-mt-24 rounded-xl border border-separator bg-overlay p-6 shadow-xs sm:p-8 ${className}`}
       id={id}
     >
       <p className="font-mono text-[11px] font-semibold uppercase tracking-widest text-accent">
@@ -28,14 +37,31 @@ function DocCard({
       <h2 className="mt-2 font-display text-2xl font-semibold tracking-tight text-foreground">
         {title}
       </h2>
-      <div className="mt-5 space-y-4">{children}</div>
+      <div className="mt-5 space-y-4 text-sm leading-relaxed text-muted">
+        {children}
+      </div>
     </section>
   );
 }
 
+const toc = [
+  { href: "#deploy", label: "01 Deploy" },
+  { href: "#local", label: "02 Local Dev" },
+  { href: "#mcp", label: "03 MCP" },
+  { href: "#api", label: "04 REST API" },
+  { href: "#operations", label: "05 Operations" },
+  { href: "#migrate-from-linear", label: "06 Linear Import" },
+  { href: "#offline", label: "07 Offline PWA" },
+  { href: "#caveats", label: "08 Caveats" },
+];
+
 export default function DocsPage() {
   return (
-    <div className="relative overflow-hidden verk-grain verk-grid">
+    <div className="relative overflow-hidden verk-grain">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-[440px] verk-grid [mask-image:radial-gradient(ellipse_75%_85%_at_50%_0%,black,transparent)]"
+      />
       <article className="relative z-10 mx-auto max-w-6xl px-6 py-20">
         <header className="mx-auto max-w-3xl text-center">
           <p className="font-mono text-xs font-semibold uppercase tracking-widest text-accent">
@@ -48,26 +74,35 @@ export default function DocsPage() {
             Set DATABASE_URL, DIRECT_URL, AUTH_SECRET, and AUTH_URL. A live
             board in under five minutes.
           </p>
+
+          <nav
+            aria-label="Documentation sections"
+            className="mt-8 flex flex-wrap items-center justify-center gap-2"
+          >
+            {toc.map((item) => (
+              <a
+                key={item.href}
+                className="inline-flex h-8 items-center rounded-md border border-separator bg-overlay px-3 font-mono text-xs font-medium text-muted shadow-xs transition-colors hover:border-foreground/30 hover:text-foreground"
+                href={item.href}
+              >
+                {item.label}
+              </a>
+            ))}
+          </nav>
         </header>
 
-        <div className="mt-14 grid gap-6 lg:grid-cols-2">
-          <DocCard eyebrow="01" title="Deploy to Vercel">
-            <ol className="list-decimal space-y-3 pl-5 text-muted leading-relaxed">
+        <div className="mt-12 grid gap-6 lg:grid-cols-2">
+          <DocCard eyebrow="01" id="deploy" title="Deploy to Vercel">
+            <ol className="list-decimal space-y-3 pl-5">
               <li>
                 Create a Neon project and copy the pooled{" "}
-                <code className="font-mono text-sm text-foreground">
-                  DATABASE_URL
-                </code>{" "}
-                and non-pooler{" "}
-                <code className="font-mono text-sm text-foreground">
-                  DIRECT_URL
-                </code>
-                .
+                <InlineCode>DATABASE_URL</InlineCode> and non-pooler{" "}
+                <InlineCode>DIRECT_URL</InlineCode>.
               </li>
               <li>
                 Click{" "}
                 <a
-                  className="font-medium text-accent"
+                  className="font-medium text-accent hover:underline"
                   href={siteConfig.links.deploy}
                   rel="noopener noreferrer"
                   target="_blank"
@@ -75,59 +110,34 @@ export default function DocsPage() {
                   Deploy to Vercel
                 </a>{" "}
                 and set the four required variables:{" "}
-                <code className="font-mono text-sm text-foreground">
-                  DATABASE_URL
-                </code>
-                ,{" "}
-                <code className="font-mono text-sm text-foreground">
-                  DIRECT_URL
-                </code>
-                ,{" "}
-                <code className="font-mono text-sm text-foreground">
-                  AUTH_SECRET
-                </code>
-                , and{" "}
-                <code className="font-mono text-sm text-foreground">
-                  AUTH_URL
-                </code>
-                .
+                <InlineCode>DATABASE_URL</InlineCode>,{" "}
+                <InlineCode>DIRECT_URL</InlineCode>,{" "}
+                <InlineCode>AUTH_SECRET</InlineCode>, and{" "}
+                <InlineCode>AUTH_URL</InlineCode>.
               </li>
               <li>
-                Set{" "}
-                <code className="font-mono text-sm text-foreground">
-                  AUTH_URL
-                </code>{" "}
-                to your production URL. Prisma runs{" "}
-                <code className="font-mono text-sm text-foreground">
-                  migrate deploy
-                </code>{" "}
-                during the build.
+                Set <InlineCode>AUTH_URL</InlineCode> to your production URL.
+                Prisma runs <InlineCode>migrate deploy</InlineCode> during the
+                build.
               </li>
             </ol>
           </DocCard>
 
-          <DocCard eyebrow="02" title="Local development">
-            <pre className="overflow-x-auto rounded-xl border border-separator/70 bg-background/80 p-4 font-mono text-sm text-foreground">{`cp .env.example .env
+          <DocCard eyebrow="02" id="local" title="Local development">
+            <DocsCodeBlock
+              code={`cp .env.example .env
 bun install
 bun run db:migrate
-bun run db:seed
-bun run dev`}</pre>
-            <p className="text-sm leading-relaxed text-muted">
-              The seed script loads sample issues into your own database. Sign
-              in with an account you create, or with GitHub if you set{" "}
-              <code className="font-mono text-foreground">AUTH_GITHUB_ID</code>{" "}
-              and{" "}
-              <code className="font-mono text-foreground">
-                AUTH_GITHUB_SECRET
-              </code>
-              . The OAuth callback is{" "}
-              <code className="font-mono text-foreground">
-                {"{AUTH_URL}/api/auth/callback/github"}
-              </code>
-              . On a private host,{" "}
-              <code className="font-mono text-foreground">
-                AUTH_ALLOWED_GITHUB
-              </code>{" "}
+bun run dev`}
+              label="shell"
+            />
+            <p>
+              The database starts empty and is never seeded: register an account
+              at <InlineCode>/register</InlineCode>, or sign in with GitHub if
+              you set <InlineCode>AUTH_GITHUB_ID</InlineCode> and{" "}
+              <InlineCode>AUTH_GITHUB_SECRET</InlineCode>. The OAuth callback is{" "}
+              <InlineCode>{"{AUTH_URL}/api/auth/callback/github"}</InlineCode>.
+              On a private host, <InlineCode>AUTH_ALLOWED_GITHUB</InlineCode>{" "}
               limits which GitHub accounts can sign in. This site does not
               publish a shared password.
             </p>
@@ -139,22 +149,15 @@ bun run dev`}</pre>
             id="mcp"
             title="MCP for AI agents"
           >
-            <p className="leading-relaxed text-muted">
+            <p>
               Create an API key in Team Settings → API keys, then point your
-              agent at{" "}
-              <code className="font-mono text-sm text-foreground">
-                {"{AUTH_URL}/api/mcp"}
-              </code>{" "}
-              with{" "}
-              <code className="font-mono text-sm text-foreground">
-                Authorization: Bearer verk_…
-              </code>
-              .
+              agent at <InlineCode>{"{AUTH_URL}/api/mcp"}</InlineCode> with{" "}
+              <InlineCode>Authorization: Bearer verk_…</InlineCode>.
             </p>
-            <p className="leading-relaxed text-muted">
+            <p>
               For reliable workflows, install the portable Verk Agent Skill from{" "}
               <a
-                className="font-medium text-accent"
+                className="font-medium text-accent hover:underline"
                 href={`${siteConfig.links.github}/tree/main/.agents/skills/verk`}
                 rel="noopener noreferrer"
                 target="_blank"
@@ -164,13 +167,12 @@ bun run dev`}</pre>
               . Codex and Cursor discover it automatically inside this
               repository. To use it from any project, copy the complete folder,
               including its references, to{" "}
-              <code className="font-mono text-sm text-foreground">
-                ~/.agents/skills/verk
-              </code>
-              . The skill supplies workflow guidance; MCP supplies authenticated
-              access to one Verk team.
+              <InlineCode>~/.agents/skills/verk</InlineCode>. The skill supplies
+              workflow guidance; MCP supplies authenticated access to one Verk
+              team.
             </p>
-            <pre className="overflow-x-auto rounded-xl border border-separator/70 bg-background/80 p-4 font-mono text-sm text-foreground">{`{
+            <DocsCodeBlock
+              code={`{
   "mcpServers": {
     "verk": {
       "url": "https://your-app.vercel.app/api/mcp",
@@ -179,40 +181,34 @@ bun run dev`}</pre>
       }
     }
   }
-}`}</pre>
-            <p className="text-sm leading-relaxed text-muted">
+}`}
+              label="mcp.json"
+            />
+            <p>
               Codex CLI can keep the key outside project files and register the
               deployment directly:
             </p>
-            <pre className="overflow-x-auto rounded-xl border border-separator/70 bg-background/80 p-4 font-mono text-sm text-foreground">{`export VERK_API_KEY="verk_..."
+            <DocsCodeBlock
+              code={`export VERK_API_KEY="verk_..."
 codex mcp add verk \\
   --url "https://your-app.vercel.app/api/mcp" \\
-  --bearer-token-env-var VERK_API_KEY`}</pre>
-            <p className="text-sm leading-relaxed text-muted">
+  --bearer-token-env-var VERK_API_KEY`}
+              label="codex cli"
+            />
+            <p>
               73 tools in five parts: issues, planning, knowledge, agent and
               admin. A host with a small tool budget can take one part with{" "}
-              <code className="font-mono text-sm text-foreground">
-                {"?tools="}
-              </code>{" "}
-              on the MCP URL; without it every tool is offered. The{" "}
-              <code className="font-mono text-sm text-foreground">
-                tools/list
-              </code>{" "}
+              <InlineCode>{"?tools="}</InlineCode> on the MCP URL; without it
+              every tool is offered. The <InlineCode>tools/list</InlineCode>{" "}
               response from the server is the authoritative inventory. REST
-              lives under{" "}
-              <code className="font-mono text-sm text-foreground">
-                /api/teams
-              </code>
-              , and the machine-readable catalog is at{" "}
-              <code className="font-mono text-sm text-foreground">
-                /api/openapi
-              </code>
-              .
+              lives under <InlineCode>/api/teams</InlineCode>, and the
+              machine-readable catalog is at{" "}
+              <InlineCode>/api/openapi</InlineCode>.
             </p>
-            <p className="text-sm leading-relaxed text-muted">
+            <p>
               The first-five-minutes guide, error codes and limits:{" "}
               <a
-                className="font-medium text-accent"
+                className="font-medium text-accent hover:underline"
                 href={`${siteConfig.links.github}/blob/main/docs/agent-quickstart.md`}
                 rel="noopener noreferrer"
                 target="_blank"
@@ -220,7 +216,10 @@ codex mcp add verk \\
                 docs/agent-quickstart.md
               </a>
               , and the machine-readable summary is{" "}
-              <a className="font-medium text-accent" href="/llms.txt">
+              <a
+                className="font-medium text-accent hover:underline"
+                href="/llms.txt"
+              >
                 /llms.txt
               </a>
               .
@@ -233,46 +232,35 @@ codex mcp add verk \\
             id="api"
             title="REST API, webhooks and the SDK"
           >
-            <p className="leading-relaxed text-muted">
+            <p>
               Everything the MCP server can do is also a REST API: team-scoped
-              routes under{" "}
-              <code className="font-mono text-sm text-foreground">
-                /api/teams
-              </code>{" "}
-              and workspace routes under{" "}
-              <code className="font-mono text-sm text-foreground">
-                /api/workspaces
-              </code>
-              , authenticated with the same{" "}
-              <code className="font-mono text-sm text-foreground">Bearer</code>{" "}
-              key. The machine-readable catalog is{" "}
-              <a className="font-medium text-accent" href="/api/openapi">
+              routes under <InlineCode>/api/teams</InlineCode> and workspace
+              routes under <InlineCode>/api/workspaces</InlineCode>,
+              authenticated with the same <InlineCode>Bearer</InlineCode> key.
+              The machine-readable catalog is{" "}
+              <a
+                className="font-medium text-accent hover:underline"
+                href="/api/openapi"
+              >
                 /api/openapi
               </a>
               .
             </p>
-            <ul className="list-disc space-y-2 pl-5 leading-relaxed text-muted">
+            <ul className="list-disc space-y-2 pl-5">
               <li>
                 <strong className="text-foreground">Errors</strong> are JSON:{" "}
-                <code className="font-mono text-sm text-foreground">
-                  {"{ error, code, details }"}
-                </code>
-                . Writes that can race take an{" "}
-                <code className="font-mono text-sm text-foreground">
-                  If-Match
-                </code>{" "}
-                revision and answer 409 instead of overwriting.
+                <InlineCode>{"{ error, code, details }"}</InlineCode>. Writes
+                that can race take an <InlineCode>If-Match</InlineCode> revision
+                and answer 409 instead of overwriting.
               </li>
               <li>
                 <strong className="text-foreground">Outbound webhooks</strong>{" "}
                 sign every delivery with{" "}
-                <code className="font-mono text-sm text-foreground">
-                  X-Verk-Signature
-                </code>{" "}
-                (HMAC-SHA256 of the raw body) and retry with backoff. The event
-                catalog and verification guide:{" "}
+                <InlineCode>X-Verk-Signature</InlineCode> (HMAC-SHA256 of the
+                raw body) and retry with backoff. The event catalog and
+                verification guide:{" "}
                 <a
-                  className="font-medium text-accent"
+                  className="font-medium text-accent hover:underline"
                   href={`${siteConfig.links.github}/blob/main/docs/webhooks.md`}
                   rel="noopener noreferrer"
                   target="_blank"
@@ -285,7 +273,7 @@ codex mcp add verk \\
                 <strong className="text-foreground">TypeScript SDK</strong>: a
                 single zero-dependency file —{" "}
                 <a
-                  className="font-medium text-accent"
+                  className="font-medium text-accent hover:underline"
                   href={`${siteConfig.links.github}/blob/main/sdk/README.md`}
                   rel="noopener noreferrer"
                   target="_blank"
@@ -303,15 +291,15 @@ codex mcp add verk \\
             id="operations"
             title="Self-hosting and operations"
           >
-            <p className="leading-relaxed text-muted">
+            <p>
               A private host is a normal deployment: sign-in is required and
               data stays in your database. The operator guides live in the
               repository:
             </p>
-            <ul className="list-disc space-y-2 pl-5 leading-relaxed text-muted">
+            <ul className="list-disc space-y-2 pl-5">
               <li>
                 <a
-                  className="font-medium text-accent"
+                  className="font-medium text-accent hover:underline"
                   href={`${siteConfig.links.github}/blob/main/docs/deployment.md`}
                   rel="noopener noreferrer"
                   target="_blank"
@@ -323,7 +311,7 @@ codex mcp add verk \\
               </li>
               <li>
                 <a
-                  className="font-medium text-accent"
+                  className="font-medium text-accent hover:underline"
                   href={`${siteConfig.links.github}/blob/main/docs/runbooks/backup-restore.md`}
                   rel="noopener noreferrer"
                   target="_blank"
@@ -334,7 +322,7 @@ codex mcp add verk \\
               </li>
               <li>
                 <a
-                  className="font-medium text-accent"
+                  className="font-medium text-accent hover:underline"
                   href={`${siteConfig.links.github}/blob/main/docs/README.md`}
                   rel="noopener noreferrer"
                   target="_blank"
@@ -352,11 +340,11 @@ codex mcp add verk \\
             id="migrate-from-linear"
             title="Moving from Linear"
           >
-            <p className="leading-relaxed text-muted">
+            <p>
               Verk uses Linear vocabulary (Issues, Cycles, Projects, Triage,
               Inbox) and keyboard habits (⌘K, C to create, G then I for Inbox).
             </p>
-            <ol className="list-decimal space-y-2 pl-5 leading-relaxed text-muted">
+            <ol className="list-decimal space-y-2 pl-5">
               <li>
                 Open{" "}
                 <strong className="text-foreground">Settings → Import</strong>{" "}
@@ -371,7 +359,7 @@ codex mcp add verk \\
                 group outcomes; pin Saved Views in the sidebar.
               </li>
             </ol>
-            <p className="text-sm leading-relaxed text-muted">
+            <p>
               CSV import surfaces created/total/errors and maps Labels and
               Project columns. Linear API import pages through results, stops at
               2,000 issues, and maps label and project names. Initiatives and
@@ -383,13 +371,13 @@ codex mcp add verk \\
           </DocCard>
 
           <DocCard eyebrow="07" id="offline" title="Install & offline">
-            <p className="leading-relaxed text-muted">
+            <p>
               Verk is a Progressive Web App. After you sign in and open a board
               once online, you can install it (browser install prompt, or iOS
               Share → Add to Home Screen) and keep working on issues without a
               network.
             </p>
-            <ul className="list-disc space-y-2 pl-5 leading-relaxed text-muted">
+            <ul className="list-disc space-y-2 pl-5">
               <li>
                 <strong className="text-foreground">Works offline:</strong>{" "}
                 board &amp; list reads; create / update / reorder / delete
@@ -403,19 +391,13 @@ codex mcp add verk \\
                 attachments (Blob), webhooks, import, MCP.
               </li>
               <li>
-                Conflicts use server{" "}
-                <code className="font-mono text-sm text-foreground">
-                  revision
-                </code>{" "}
-                — you choose keep mine or keep server; no silent last-write-wins
-                on title/description.
+                Conflicts use server <InlineCode>revision</InlineCode> — you
+                choose keep mine or keep server; no silent last-write-wins on
+                title/description.
               </li>
               <li>
-                Set{" "}
-                <code className="font-mono text-sm text-foreground">
-                  NEXT_PUBLIC_PWA_OFFLINE=false
-                </code>{" "}
-                to disable the outbox. The service worker still builds for
+                Set <InlineCode>NEXT_PUBLIC_PWA_OFFLINE=false</InlineCode> to
+                disable the outbox. The service worker still builds for
                 installability.
               </li>
               <li>
@@ -424,8 +406,8 @@ codex mcp add verk \\
             </ul>
           </DocCard>
 
-          <DocCard eyebrow="08" title="Honest caveats">
-            <ul className="list-disc space-y-2 pl-5 leading-relaxed text-muted">
+          <DocCard eyebrow="08" id="caveats" title="Honest caveats">
+            <ul className="list-disc space-y-2 pl-5">
               <li>
                 Neon free tier sleeps after inactivity — the first request after
                 idle can be slow.
@@ -441,23 +423,11 @@ codex mcp add verk \\
               </li>
               <li>
                 Issue attachments, document images and large exports need object
-                storage:{" "}
-                <code className="font-mono text-sm text-foreground">
-                  BLOB_READ_WRITE_TOKEN
-                </code>{" "}
-                for Vercel Blob, or{" "}
-                <code className="font-mono text-sm text-foreground">
-                  S3_ENDPOINT
-                </code>
-                ,{" "}
-                <code className="font-mono text-sm text-foreground">
-                  S3_ACCESS_KEY_ID
-                </code>{" "}
-                and{" "}
-                <code className="font-mono text-sm text-foreground">
-                  S3_SECRET_ACCESS_KEY
-                </code>{" "}
-                for an S3-compatible store such as RustFS or MinIO.
+                storage: <InlineCode>BLOB_READ_WRITE_TOKEN</InlineCode> for
+                Vercel Blob, or <InlineCode>S3_ENDPOINT</InlineCode>,{" "}
+                <InlineCode>S3_ACCESS_KEY_ID</InlineCode> and{" "}
+                <InlineCode>S3_SECRET_ACCESS_KEY</InlineCode> for an
+                S3-compatible store such as RustFS or MinIO.
               </li>
             </ul>
           </DocCard>

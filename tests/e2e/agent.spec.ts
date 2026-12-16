@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAsDemo } from "./helpers/auth";
+import { signIn } from "./helpers/auth";
 
 // Dev-mode server actions and first-compile page loads exceed the 5s default.
 const settle = { timeout: 30_000 } as const;
@@ -9,7 +9,7 @@ test("agent: brief preview → persisted snapshot from an issue", async ({
   page,
 }) => {
   test.setTimeout(120_000);
-  await loginAsDemo(page);
+  await signIn(page);
 
   await page.goto("/t/acme-engineering/issues");
   await page.locator('a[href*="/issues/"]').first().click();

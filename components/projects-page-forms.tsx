@@ -59,18 +59,16 @@ export function CreateProjectForm({
         ) : null}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <TextField fullWidth isRequired name="name">
-          <Label className="text-[12px] text-muted">Project name</Label>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <TextField fullWidth isRequired className="lg:col-span-2" name="name">
+          <Label className="text-[12px] font-medium text-muted">
+            Project name
+          </Label>
           <Input placeholder="Launch Verk v2" />
         </TextField>
 
-        <TextField
-          fullWidth
-          className="sm:col-span-1 lg:col-span-2"
-          name="summary"
-        >
-          <Label className="text-[12px] text-muted">Summary</Label>
+        <TextField fullWidth className="lg:col-span-2" name="summary">
+          <Label className="text-[12px] font-medium text-muted">Summary</Label>
           <Input placeholder="Short objective or scope for the team" />
         </TextField>
 

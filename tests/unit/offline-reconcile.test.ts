@@ -12,7 +12,7 @@ describe("staleLocalRowIds", () => {
   it("flags rows whose number the server now serves under a different id", () => {
     const local = [
       { id: "new-1", number: 1, syncStatus: "synced" }, // current — keep
-      { id: "old-2", number: 2, syncStatus: "synced" }, // stale seed — evict
+      { id: "old-2", number: 2, syncStatus: "synced" }, // stale row — evict
       { id: "tmp-abc", number: null, syncStatus: "pending" }, // offline create — keep
     ];
 

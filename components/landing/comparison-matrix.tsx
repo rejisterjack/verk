@@ -4,7 +4,7 @@ import { CheckIcon, XMarkIcon } from "@heroicons/react/24/outline";
 
 export function ComparisonMatrix() {
   return (
-    <section className="border-t border-separator/80 bg-surface/30 py-24">
+    <section className="border-t border-separator bg-surface/65 py-24 dark:bg-surface/40">
       <div className="mx-auto max-w-6xl px-6">
         {/* Section Header */}
         <div className="mx-auto max-w-2xl text-center">
@@ -27,21 +27,21 @@ export function ComparisonMatrix() {
         {/* Responsive Table Container adhering to modern-web-guidance */}
         <div
           aria-labelledby="comparison-heading"
-          className="table-responsive-wrapper mt-12 rounded-lg border border-separator/80 bg-surface/80 p-1 backdrop-blur-md shadow-lg"
+          className="table-responsive-wrapper mt-12 rounded-lg border border-separator bg-overlay shadow-md"
           role="region"
         >
           <table className="comparison-table w-full text-left">
             <thead>
-              <tr className="border-b border-separator/70 bg-surface/90 text-xs font-mono uppercase tracking-wider text-muted">
+              <tr className="border-b border-separator bg-surface/80 text-xs font-mono uppercase tracking-wider text-muted">
                 <th className="py-4 px-6 font-semibold">Dimension</th>
                 <th className="py-4 px-6 font-semibold">Linear</th>
                 <th className="py-4 px-6 font-semibold">Plane (OSS)</th>
-                <th className="py-4 px-6 font-bold text-accent border-l border-r border-separator/70">
+                <th className="border-l border-separator bg-accent-soft/50 py-4 px-6 font-bold text-accent-soft-foreground">
                   Verk (OSS)
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-separator/50 text-sm">
+            <tbody className="divide-y divide-separator/60 text-sm">
               <tr>
                 <th className="py-4 px-6 font-medium text-foreground">
                   Annual Cost (10 devs)
@@ -59,10 +59,10 @@ export function ComparisonMatrix() {
                   ~$120/yr (VPS compute)
                 </td>
                 <td
-                  className="py-4 px-6 font-mono font-bold text-success border-l border-r border-separator/70"
+                  className="border-l border-separator bg-accent-soft/35 py-4 px-6 font-mono font-bold text-success"
                   data-label="Verk"
                 >
-                  $0 (Vercel & Neon free tier)
+                  $0 (Vercel &amp; Neon free tier)
                 </td>
               </tr>
 
@@ -77,7 +77,7 @@ export function ComparisonMatrix() {
                   Docker, Redis, VPS, storage
                 </td>
                 <td
-                  className="py-4 px-6 font-semibold text-foreground border-l border-r border-separator/70"
+                  className="border-l border-separator bg-accent-soft/35 py-4 px-6 font-semibold text-foreground"
                   data-label="Verk"
                 >
                   Serverless (Zero server upkeep)
@@ -95,7 +95,7 @@ export function ComparisonMatrix() {
                   30–60 mins DevOps scripting
                 </td>
                 <td
-                  className="py-4 px-6 font-bold text-accent border-l border-r border-separator/70"
+                  className="border-l border-separator bg-accent-soft/35 py-4 px-6 font-bold text-accent"
                   data-label="Verk"
                 >
                   &lt; 5 minutes (1-Click button)
@@ -119,10 +119,10 @@ export function ComparisonMatrix() {
                   </div>
                 </td>
                 <td
-                  className="py-4 px-6 border-l border-r border-separator/70"
+                  className="border-l border-separator bg-accent-soft/35 py-4 px-6"
                   data-label="Verk"
                 >
-                  <div className="flex items-center gap-1.5 text-success font-semibold">
+                  <div className="flex items-center gap-1.5 font-semibold text-success">
                     <CheckIcon className="h-5 w-5 text-success" />
                     <span className="text-xs">Built into Next.js API</span>
                   </div>
@@ -131,7 +131,7 @@ export function ComparisonMatrix() {
 
               <tr>
                 <th className="py-4 px-6 font-medium text-foreground">
-                  Database & Data Ownership
+                  Database &amp; Data Ownership
                 </th>
                 <td className="py-4 px-6 text-muted" data-label="Linear">
                   Proprietary lock-in
@@ -140,7 +140,7 @@ export function ComparisonMatrix() {
                   Self-managed Postgres
                 </td>
                 <td
-                  className="py-4 px-6 font-medium text-foreground border-l border-r border-separator/70"
+                  className="border-l border-separator bg-accent-soft/35 py-4 px-6 font-medium text-foreground"
                   data-label="Verk"
                 >
                   100% Owned Neon Postgres
@@ -149,7 +149,7 @@ export function ComparisonMatrix() {
 
               <tr>
                 <th className="py-4 px-6 font-medium text-foreground">
-                  Customization & Stack
+                  Customization &amp; Stack
                 </th>
                 <td className="py-4 px-6 text-muted" data-label="Linear">
                   None (Closed source)
@@ -158,7 +158,7 @@ export function ComparisonMatrix() {
                   Complex multi-service Django/TS
                 </td>
                 <td
-                  className="py-4 px-6 font-semibold text-accent border-l border-r border-separator/70"
+                  className="border-l border-separator bg-accent-soft/35 py-4 px-6 font-semibold text-accent"
                   data-label="Verk"
                 >
                   Standard Next.js App Router + Prisma

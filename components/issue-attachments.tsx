@@ -123,7 +123,7 @@ export function IssueAttachments({
 
   return (
     <section
-      className="mt-10 border-t border-separator pt-6"
+      className="mt-6 border-t border-separator pt-5"
       onDragLeave={() => setDragging(false)}
       onDragOver={(e) => {
         if (readOnly) return;
@@ -137,11 +137,11 @@ export function IssueAttachments({
         void upload([...e.dataTransfer.files]);
       }}
     >
-      <h2 className="text-sm font-semibold">
+      <h2 className="text-[13px] font-semibold text-foreground">
         Attachments{" "}
         <span className="font-normal text-muted">({items.length})</span>
       </h2>
-      <ul className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+      <ul className="mt-2.5 grid gap-2 text-[13px] sm:grid-cols-2">
         {items.map((a) => (
           <li
             key={a.id}
@@ -192,17 +192,17 @@ export function IssueAttachments({
           </li>
         ))}
         {items.length === 0 ? (
-          <li className="text-muted">No attachments.</li>
+          <li className="text-[12px] text-muted">No attachments.</li>
         ) : null}
       </ul>
       {readOnly ? null : (
         <div
-          className={`mt-3 flex items-center gap-3 rounded-lg border border-dashed px-3 py-3 text-sm ${
+          className={`mt-3 flex items-center gap-3 rounded-lg border border-dashed px-3 py-2.5 text-[12px] ${
             dragging ? "border-accent bg-accent/10" : "border-separator"
           }`}
         >
           <Button
-            className="h-8 px-3 text-[13px]"
+            className="h-7 px-2.5 text-[12px] font-medium"
             isDisabled={busy > 0}
             size="sm"
             variant="outline"

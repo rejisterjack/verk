@@ -18,7 +18,7 @@ export function CreateCustomerForm({
     <Form
       data-compact-form
       action={action}
-      className="grid items-end gap-2.5 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_1fr_auto]"
+      className="grid items-end gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
     >
       <TextField isRequired name="name">
         <Label className="text-[12px] font-medium text-muted">Name</Label>
@@ -62,7 +62,7 @@ export function CustomerValueForm({
     <Form
       data-compact-form
       action={action}
-      className="grid items-end gap-2.5 sm:grid-cols-[1fr_1fr_auto]"
+      className="grid items-end gap-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
     >
       <TextField defaultValue={tier} name="tier">
         <Label className="text-[12px] font-medium text-muted">Tier</Label>

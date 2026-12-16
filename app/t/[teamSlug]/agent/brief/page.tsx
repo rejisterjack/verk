@@ -70,7 +70,7 @@ export default async function AgentBriefPage({
             <p className="mt-1 text-[12px] tabular-nums text-muted">
               ~{preview.tokenEstimate.toLocaleString()} /{" "}
               {preview.tokenBudget.toLocaleString()} tokens · {items.length}{" "}
-              sources
+              {items.length === 1 ? "source" : "sources"}
               {elided > 0
                 ? ` · ${elided} over-budget source${elided === 1 ? "" : "s"} elided`
                 : ""}{" "}
@@ -87,7 +87,9 @@ export default async function AgentBriefPage({
         </div>
       </header>
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 md:px-6">
-        <MarkdownBody text={preview.markdown} />
+        <div className="rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+          <MarkdownBody text={preview.markdown} />
+        </div>
       </main>
     </div>
   );

@@ -87,6 +87,8 @@ export function IssueEditor({
   phases = [],
   initialLabelIds = [],
   readerIds = [],
+  /** The human-readable agent brief for this issue, when the feature is on. */
+  agentBriefHref,
   canDelete,
   archived = false,
   favorite = false,
@@ -133,6 +135,8 @@ export function IssueEditor({
   initialLabelIds?: string[];
   /** Extra people who can see a restricted issue, besides the creator, assignee, and admins. */
   readerIds?: string[];
+  /** Human-readable agent brief link; rendered in the toolbar when the feature is on. */
+  agentBriefHref?: string | null;
   canDelete: boolean;
   /** The issue is in the archive. The page shows a banner and a Restore button. */
   archived?: boolean;
@@ -439,6 +443,14 @@ export function IssueEditor({
       <ViewToolbar
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {agentBriefHref ? (
+              <a
+                className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+                href={agentBriefHref}
+              >
+                Agent brief →
+              </a>
+            ) : null}
             {readOnly ? (
               <span className="text-[12px] text-muted">View only</span>
             ) : (
@@ -458,8 +470,7 @@ export function IssueEditor({
             )}
             {issue.number != null ? (
               <FavoriteButton
-                // Matches the 32px desktop / 36px mobile buttons beside it.
-                className="size-9 min-w-0 rounded-md text-muted sm:size-8"
+                className="size-7 min-w-0 rounded-md text-muted hover:text-foreground"
                 initial={favorite}
                 kind="issue"
                 targetId={issue.id}
@@ -468,6 +479,7 @@ export function IssueEditor({
             ) : null}
             {!readOnly ? (
               <Button
+                className="h-7 px-2.5 text-[12px] font-medium"
                 isDisabled={pending}
                 size="sm"
                 type="button"
@@ -480,6 +492,8 @@ export function IssueEditor({
             {canDelete && !readOnly ? (
               <ConfirmDelete
                 prompt="Delete this issue? This cannot be undone."
+                size="sm"
+                triggerClassName="h-7 px-2.5 text-[12px] font-medium"
                 onConfirm={() => void onDelete()}
               />
             ) : null}
@@ -543,7 +557,7 @@ export function IssueEditor({
           >
             <Label className="sr-only">Title</Label>
             <Input
-              className="border-0 bg-transparent px-0 text-[18px] font-semibold shadow-none"
+              className="border-0 bg-transparent px-0 text-[16px] font-semibold tracking-tight shadow-none"
               onKeyDown={(e) => {
                 // The title is a single line: Enter saves instead of doing nothing.
                 if (e.key === "Enter") {
@@ -603,7 +617,8 @@ export function IssueEditor({
         </div>
 
         <aside
-          className={`flex flex-col gap-3 border-t border-separator bg-surface/40 px-4 py-4 text-[13px] lg:border-t-0 lg:px-3 ${
+          data-compact-form
+          className={`flex flex-col gap-2.5 border-t border-separator bg-surface/40 px-4 py-4 text-[12px] lg:border-t-0 lg:px-3.5 ${
             readOnly ? "pointer-events-none opacity-80" : ""
           }`}
         >
@@ -624,6 +639,7 @@ export function IssueEditor({
                     label,
                   }))
             }
+            size="sm"
           />
           <SelectField
             key={"p" + issue.priority}
@@ -635,6 +651,7 @@ export function IssueEditor({
               id,
               label,
             }))}
+            size="sm"
           />
           <SelectField
             key={"k" + (issue.kind ?? "TASK")}
@@ -645,6 +662,7 @@ export function IssueEditor({
               { id: "TASK", label: "Task" },
               { id: "FEATURE", label: "Feature" },
             ]}
+            size="sm"
           />
           {phases && phases.length > 0 ? (
             <SelectField
@@ -656,6 +674,7 @@ export function IssueEditor({
                 { id: "", label: "No phase" },
                 ...phases.map((phase) => ({ id: phase.id, label: phase.name })),
               ]}
+              size="sm"
             />
           ) : null}
           <SelectField
@@ -666,6 +685,7 @@ export function IssueEditor({
               normalizeScale(estimateScale),
               issue.estimate,
             )}
+            size="sm"
           />
           <DatePicker
             aria-label="Start date"
@@ -676,12 +696,36 @@ export function IssueEditor({
             isReadOnly={readOnly}
             name="startDate"
           >
-            <Label>Start date</Label>
-            <DateField.Group>
-              <DateField.Input>
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Start date
+            </Label>
+            <DateField.Group className="!h-7 !min-h-7 !max-h-7 !overflow-hidden !px-2.5 !py-0 !text-[12px]">
+              <DateField.Input className="!h-7 !min-h-0 !py-0 !text-[12px]">
                 {(segment) => <DateField.Segment segment={segment} />}
               </DateField.Input>
+              <DateField.Suffix>
+                <DatePicker.Trigger className="!size-6">
+                  <DatePicker.TriggerIndicator />
+                </DatePicker.Trigger>
+              </DateField.Suffix>
             </DateField.Group>
+            <DatePicker.Popover>
+              <Calendar aria-label="Choose start date">
+                <Calendar.Header>
+                  <Calendar.Heading />
+                  <Calendar.NavButton slot="previous" />
+                  <Calendar.NavButton slot="next" />
+                </Calendar.Header>
+                <Calendar.Grid>
+                  <Calendar.GridHeader>
+                    {(day) => <Calendar.HeaderCell>{day}</Calendar.HeaderCell>}
+                  </Calendar.GridHeader>
+                  <Calendar.GridBody>
+                    {(date) => <Calendar.Cell date={date} />}
+                  </Calendar.GridBody>
+                </Calendar.Grid>
+              </Calendar>
+            </DatePicker.Popover>
           </DatePicker>
           <DatePicker
             aria-label="Due date"
@@ -690,13 +734,15 @@ export function IssueEditor({
             isReadOnly={readOnly}
             name="dueDate"
           >
-            <Label>Due date</Label>
-            <DateField.Group>
-              <DateField.Input>
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Due date
+            </Label>
+            <DateField.Group className="!h-7 !min-h-7 !max-h-7 !overflow-hidden !px-2.5 !py-0 !text-[12px]">
+              <DateField.Input className="!h-7 !min-h-0 !py-0 !text-[12px]">
                 {(segment) => <DateField.Segment segment={segment} />}
               </DateField.Input>
               <DateField.Suffix>
-                <DatePicker.Trigger>
+                <DatePicker.Trigger className="!size-6">
                   <DatePicker.TriggerIndicator />
                 </DatePicker.Trigger>
               </DateField.Suffix>
@@ -729,6 +775,7 @@ export function IssueEditor({
               label: m.name ?? m.email,
             }))}
             placeholder="Unassigned"
+            size="sm"
           />
           <SelectField
             clearable
@@ -737,6 +784,7 @@ export function IssueEditor({
             name="cycleId"
             options={cycles.map((c) => ({ id: c.id, label: c.name }))}
             placeholder="No cycle"
+            size="sm"
           />
           <SelectField
             clearable
@@ -745,6 +793,7 @@ export function IssueEditor({
             name="projectId"
             options={projects.map((p) => ({ id: p.id, label: p.name }))}
             placeholder="No project"
+            size="sm"
           />
           {githubRepo && issue.number != null ? (
             <IssueBranch
@@ -764,6 +813,7 @@ export function IssueEditor({
             name="milestoneId"
             options={milestones.map((m) => ({ id: m.id, label: m.name }))}
             placeholder="No milestone"
+            size="sm"
           />
           {labels.length ? (
             <LabelChecklist
@@ -796,13 +846,16 @@ export function IssueEditor({
                 { id: "TEAM", label: "Team" },
                 { id: "RESTRICTED", label: "Restricted" },
               ]}
+              size="sm"
             />
           )}
           {readOnly ? null : (
             <input name="readersTouched" type="hidden" value="1" />
           )}
-          <fieldset className="flex flex-col gap-1 text-sm">
-            <legend className="text-muted">Extra readers</legend>
+          <fieldset className="flex flex-col gap-1.5 text-[12px]">
+            <legend className="text-[12px] font-medium text-muted">
+              Extra readers
+            </legend>
             {members
               .filter((member) => member.id !== currentUserId)
               .map((member) => (
@@ -818,7 +871,7 @@ export function IssueEditor({
                     <Checkbox.Control>
                       <Checkbox.Indicator />
                     </Checkbox.Control>
-                    <Label className="text-sm">
+                    <Label className="!text-[12px] !font-normal text-foreground">
                       {member.name ?? member.email}
                     </Label>
                   </Checkbox.Content>
@@ -934,7 +987,9 @@ function SubscribeToggle({
         <Switch.Thumb />
       </Switch.Control>
       <Switch.Content>
-        <Label>{on ? "Subscribed" : "Subscribe"}</Label>
+        <Label className="!text-[12px] !font-medium text-muted">
+          {on ? "Subscribed" : "Subscribe"}
+        </Label>
       </Switch.Content>
     </Switch>
   );

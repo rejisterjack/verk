@@ -542,7 +542,7 @@ export async function searchIndexStatus(teamId: string) {
 
 /**
  * Daily maintenance: teams whose index is empty or has fallen behind — fewer issue rows
- * than live issues, which is what a seed or an interrupted rebuild leaves — get a durable
+ * than live issues, which is what an interrupted rebuild leaves — get a durable
  * reindex queued. Search already answers from the live tables for such a team.
  */
 export async function reindexEmptyTeams(): Promise<string[]> {

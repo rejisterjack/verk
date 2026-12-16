@@ -54,9 +54,8 @@ jobs:
         run: bunx prisma migrate deploy
       - name: Migrations reproduce schema.prisma (no drift)
         run: bun run db:drift
-      - name: Seed + Playwright
+      - name: Playwright
         run: |
-          bun run db:seed
           bunx playwright install --with-deps chromium
           bun run test:e2e
       - name: Upload Playwright report on failure

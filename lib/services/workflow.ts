@@ -41,7 +41,7 @@ const DEFAULTS = [
   color: string;
 }[];
 
-/** All of a team's statuses in board order. Seeds the five defaults for a brand-new team. */
+/** All of a team's statuses in board order. Creates the five defaults for a brand-new team. */
 export async function getWorkflow(teamId: string) {
   let rows = await prisma.workflowStatus.findMany({
     where: { teamId },

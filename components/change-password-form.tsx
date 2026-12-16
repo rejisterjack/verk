@@ -67,6 +67,7 @@ export function ChangePasswordForm({ hasPassword }: { hasPassword: boolean }) {
       ) : null}
       <div className="flex justify-end">
         <Button
+          className="text-[12px]"
           isDisabled={pending}
           size="sm"
           type="submit"

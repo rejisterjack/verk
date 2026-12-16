@@ -40,11 +40,14 @@ export function CreateInitiativeForm({
       data-compact-form
       action={action}
       className={
-        className ?? "grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end"
+        className ??
+        "grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end"
       }
     >
       <TextField fullWidth isRequired name="name">
-        <Label className="text-[12px] text-muted">Initiative</Label>
+        <Label className="!text-[12px] !font-medium !text-muted">
+          Initiative
+        </Label>
         <Input
           className={compactInput}
           placeholder="e.g. Q4 Mobile App Launch"
@@ -57,6 +60,7 @@ export function CreateInitiativeForm({
           name="parentId"
           options={parents}
           placeholder="Top level"
+          size="sm"
         />
       ) : null}
       <DatePicker defaultValue={null} name="targetDate">

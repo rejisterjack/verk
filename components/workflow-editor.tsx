@@ -164,7 +164,7 @@ export function WorkflowEditor({
       ) : null}
 
       <form
-        className="flex flex-wrap items-end gap-2"
+        className="flex flex-wrap items-end gap-3 rounded-xl border border-separator bg-overlay p-4 shadow-sm"
         onSubmit={(event) => {
           event.preventDefault();
           if (!name.trim()) return;
@@ -181,8 +181,8 @@ export function WorkflowEditor({
           });
         }}
       >
-        <TextField className="w-44" value={name} onChange={setName}>
-          <Label className="text-xs text-muted">Name</Label>
+        <TextField className="min-w-44 flex-1" value={name} onChange={setName}>
+          <Label className="!text-[12px] !font-medium !text-muted">Name</Label>
           <Input
             className={compactInput}
             maxLength={40}
@@ -190,7 +190,7 @@ export function WorkflowEditor({
           />
         </TextField>
         <SelectField
-          className="w-44"
+          className="w-40"
           fullWidth={false}
           label="Type"
           options={WORKFLOW_TYPES.map((t) => ({
@@ -202,19 +202,25 @@ export function WorkflowEditor({
           onChange={(key) => setType(String(key ?? "started") as Row["type"])}
         />
         <div className="flex flex-col gap-1">
-          <span className="text-xs text-muted">Color</span>
+          <span className="text-[12px] font-medium text-muted">Color</span>
           <StatusColorPicker
             ariaLabel="Color"
             value={color}
             onChange={setColor}
           />
         </div>
-        <Button isDisabled={pending || !name.trim()} type="submit">
+        <Button
+          className="h-8 px-3.5 text-[12px] font-medium"
+          isDisabled={pending || !name.trim()}
+          size="sm"
+          type="submit"
+          variant="primary"
+        >
           Add status
         </Button>
       </form>
 
-      <ul className="space-y-2">
+      <ul className="space-y-3">
         {statuses.map((row, index) => {
           const up = moved(statuses, row.id, -1);
           const down = moved(statuses, row.id, 1);
@@ -224,9 +230,9 @@ export function WorkflowEditor({
           return (
             <li
               key={row.id}
-              className="rounded-xl border border-separator p-3 text-sm"
+              className="space-y-3 rounded-xl border border-separator bg-overlay p-4 text-sm shadow-sm"
             >
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <StatusColorPicker
                   ariaLabel={`Color of ${row.name}`}
                   defaultValue={row.color}
@@ -241,7 +247,7 @@ export function WorkflowEditor({
                   }}
                 />
                 <TextField
-                  className="min-w-0 flex-1"
+                  className="min-w-40 flex-1"
                   defaultValue={row.name}
                   maxLength={40}
                 >
@@ -264,85 +270,90 @@ export function WorkflowEditor({
                     }}
                   />
                 </TextField>
-                <span className="rounded bg-default px-1.5 py-0.5 text-[11px] text-muted">
+                <span className="rounded-full border border-separator bg-surface px-2.5 py-0.5 text-[11px] font-medium text-muted">
                   {TYPE_LABELS[row.type]}
                 </span>
-                <span className="flex flex-wrap gap-2 text-[11px] text-muted">
-                  {REQUIRED_FIELDS.map((field) => (
-                    <Checkbox
-                      key={field}
-                      isSelected={row.requiredFields.includes(field)}
-                      onChange={(checked) => {
-                        const next = checked
-                          ? [...row.requiredFields, field]
-                          : row.requiredFields.filter((item) => item !== field);
-
-                        act(() =>
-                          updateStatusAction(teamSlug, row.id, {
-                            requiredFields: next,
-                          }),
-                        );
-                      }}
-                    >
-                      <Checkbox.Content>
-                        <Checkbox.Control>
-                          <Checkbox.Indicator />
-                        </Checkbox.Control>
-                        <Label className="text-[11px] text-muted">
-                          {field}
-                        </Label>
-                      </Checkbox.Content>
-                    </Checkbox>
-                  ))}
-                </span>
-                <span className="w-16 text-right text-[11px] text-muted">
+                <span className="min-w-16 text-right text-[12px] tabular-nums text-muted">
                   {row.count} issue{row.count === 1 ? "" : "s"}
                 </span>
-                {/* Reordering swaps same-type neighbours only; when no legal
-                    move exists, hide the control instead of shipping a dead
-                    button every row would otherwise carry. */}
-                {up ? (
+                <div className="flex items-center gap-1">
+                  {/* Reordering swaps same-type neighbours only; when no legal
+                      move exists, hide the control instead of shipping a dead
+                      button every row would otherwise carry. */}
+                  {up ? (
+                    <Button
+                      isIconOnly
+                      aria-label={`Move ${row.name} up`}
+                      className="h-7 w-7 min-w-0 text-muted hover:text-foreground"
+                      isDisabled={pending}
+                      size="sm"
+                      variant="ghost"
+                      onPress={() =>
+                        act(() => reorderStatusesAction(teamSlug, up))
+                      }
+                    >
+                      ↑
+                    </Button>
+                  ) : null}
+                  {down ? (
+                    <Button
+                      isIconOnly
+                      aria-label={`Move ${row.name} down`}
+                      className="h-7 w-7 min-w-0 text-muted hover:text-foreground"
+                      isDisabled={pending}
+                      size="sm"
+                      variant="ghost"
+                      onPress={() =>
+                        act(() => reorderStatusesAction(teamSlug, down))
+                      }
+                    >
+                      ↓
+                    </Button>
+                  ) : null}
                   <Button
-                    isIconOnly
-                    aria-label={`Move ${row.name} up`}
-                    className="h-7 w-7 min-w-0 text-muted"
-                    isDisabled={pending}
+                    className="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
+                    isDisabled={pending || targets.length === 0}
                     size="sm"
                     variant="ghost"
-                    onPress={() =>
-                      act(() => reorderStatusesAction(teamSlug, up))
-                    }
+                    onPress={() => {
+                      setDeleting(isDeleting ? null : row.id);
+                      setMoveTo(targets[0]?.id ?? "");
+                    }}
                   >
-                    ↑
+                    Delete
                   </Button>
-                ) : null}
-                {down ? (
-                  <Button
-                    isIconOnly
-                    aria-label={`Move ${row.name} down`}
-                    className="h-7 w-7 min-w-0 text-muted"
-                    isDisabled={pending}
-                    size="sm"
-                    variant="ghost"
-                    onPress={() =>
-                      act(() => reorderStatusesAction(teamSlug, down))
-                    }
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-separator/70 pt-2.5 text-[12px] text-muted">
+                <span className="text-[11px] font-medium text-muted">
+                  Required fields:
+                </span>
+                {REQUIRED_FIELDS.map((field) => (
+                  <Checkbox
+                    key={field}
+                    isSelected={row.requiredFields.includes(field)}
+                    onChange={(checked) => {
+                      const next = checked
+                        ? [...row.requiredFields, field]
+                        : row.requiredFields.filter((item) => item !== field);
+
+                      act(() =>
+                        updateStatusAction(teamSlug, row.id, {
+                          requiredFields: next,
+                        }),
+                      );
+                    }}
                   >
-                    ↓
-                  </Button>
-                ) : null}
-                <Button
-                  className="h-7 px-2 text-danger"
-                  isDisabled={pending || targets.length === 0}
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => {
-                    setDeleting(isDeleting ? null : row.id);
-                    setMoveTo(targets[0]?.id ?? "");
-                  }}
-                >
-                  Delete
-                </Button>
+                    <Checkbox.Content>
+                      <Checkbox.Control>
+                        <Checkbox.Indicator />
+                      </Checkbox.Control>
+                      <Label className="!text-[12px] !font-normal text-muted">
+                        {field}
+                      </Label>
+                    </Checkbox.Content>
+                  </Checkbox>
+                ))}
               </div>
               {isDeleting ? (
                 <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-separator pt-3">

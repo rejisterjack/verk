@@ -4,9 +4,9 @@
 export function OfflineRetry() {
   return (
     <button
-      className="rounded-md border border-separator bg-background px-4 py-2 text-sm text-foreground transition-colors hover:bg-default"
-      onClick={() => window.location.reload()}
+      className="inline-flex h-10 items-center rounded-md border border-separator bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-default"
       type="button"
+      onClick={() => window.location.reload()}
     >
       Retry
     </button>

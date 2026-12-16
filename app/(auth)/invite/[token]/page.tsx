@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
+
 import { redirect } from "next/navigation";
 
 import { SubmitButton as Button } from "@/components/submit-button";
+import { VerkIcon } from "@/components/verk-logo";
 import { auth } from "@/lib/auth";
 import { acceptInviteAction } from "@/lib/actions/teams";
+
+export const metadata: Metadata = { title: "Team invite" };
 
 export default async function InvitePage({
   params,
@@ -17,18 +22,30 @@ export default async function InvitePage({
   }
 
   return (
-    <div className="mx-auto max-w-md space-y-4 text-center">
-      <h1 className="text-2xl font-semibold">Team invite</h1>
-      <p className="text-muted text-sm">
-        Signed in as {session.user.email}. Accept to join the team.
-      </p>
+    <div className="mx-auto w-full max-w-[420px] rounded-xl border border-separator bg-overlay p-6 shadow-xl sm:p-8">
+      <VerkIcon glow={false} size={44} />
+      <div className="mt-5">
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
+          Team invite
+        </h1>
+        <p className="mt-2 text-sm leading-relaxed text-muted">
+          Signed in as{" "}
+          <span className="font-medium text-foreground">
+            {session.user.email}
+          </span>
+          . Accept this invitation to join the team.
+        </p>
+      </div>
       <form
         action={async () => {
           "use server";
           await acceptInviteAction(token);
         }}
+        className="mt-6"
       >
-        <Button type="submit">Accept invite</Button>
+        <Button className="h-11 w-full" type="submit">
+          Accept invite
+        </Button>
       </form>
     </div>
   );

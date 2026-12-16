@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAsDemo } from "./helpers/auth";
+import { signIn } from "./helpers/auth";
 
 test("a non-form login body redirects instead of failing", async ({
   request,
@@ -16,8 +16,8 @@ test("a non-form login body redirects instead of failing", async ({
   expect(response.headers().location ?? "").not.toContain("not+a+form");
 });
 
-test("demo user can sign in and sign out", async ({ page }) => {
-  await loginAsDemo(page);
+test("a user can sign in and sign out", async ({ page }) => {
+  await signIn(page);
   await page.goto("/account");
   await page.getByRole("button", { name: /sign out/i }).click();
   await expect(page).toHaveURL(/\/$/);

@@ -538,7 +538,7 @@ function BoardCardContent({
             </span>
           ) : null}
           <NextLink
-            className="truncate font-mono text-[11px] font-medium tracking-wide text-muted transition-colors hover:text-accent"
+            className="inline-flex min-h-6 items-center truncate font-mono text-[11px] font-medium tracking-wide text-muted transition-colors hover:text-accent"
             data-card-interactive=""
             href={href}
             onClick={(e) => e.stopPropagation()}
@@ -1091,7 +1091,7 @@ function Column({
               <span>No issues · Drop here</span>
               {canCreate && workflowId ? (
                 <button
-                  className="rounded-md px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-default hover:text-foreground"
+                  className="inline-flex h-7 items-center rounded-md px-2.5 text-[11px] font-medium text-muted transition-colors hover:bg-default hover:text-foreground"
                   type="button"
                   onClick={onOpenQuickCreate}
                 >
@@ -1122,7 +1122,7 @@ function Column({
 
           {issues.length > 0 && canCreate && workflowId && !quickCreateOpen ? (
             <button
-              className="mt-0.5 flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-[12px] font-medium text-muted opacity-0 transition-[opacity,background-color,color] group-hover/col:opacity-100 focus:opacity-100 hover:bg-default/70 hover:text-foreground"
+              className="mt-0.5 flex h-7 w-full items-center gap-1 rounded-md px-2 text-left text-[12px] font-medium text-muted opacity-0 transition-[opacity,background-color,color] group-hover/col:opacity-100 focus:opacity-100 hover:bg-default/70 hover:text-foreground"
               type="button"
               onClick={onOpenQuickCreate}
             >

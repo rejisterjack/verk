@@ -63,7 +63,7 @@ creations and deletions are audited.
 
 ## Inbound shared secrets (`CRON_SECRET`, `SCIM_TOKEN`, `INTAKE_TOKEN`,
 `EMAIL_INTAKE_TOKEN`, `SENTRY_WEBHOOK_SECRET`, `GITHUB_WEBHOOK_SECRET`,
-`GITLAB_WEBHOOK_SECRET`, `DEMO_RESET_SECRET`)
+`GITLAB_WEBHOOK_SECRET`)
 
 Each is compared directly, so rotation is a two-sided change: set the new value
 in the deployment environment, update the sender (IdP, GitHub/GitLab, Sentry,

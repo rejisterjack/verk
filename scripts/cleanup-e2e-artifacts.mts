@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
  * Removes test artifacts left behind by tests/e2e/*.spec.ts runs against the
- * demo workspace (everything the specs create is name-prefixed "E2E"). Safe to
- * run repeatedly; reports what it removed. Context snapshots are audit rows and
- * are deliberately left alone.
+ * suite''s own team (see tests/e2e/global-setup.ts; what the specs create is
+ * name-prefixed "E2E"). Safe to run repeatedly; reports what it removed.
+ * Context snapshots are audit rows and are deliberately left alone.
  *
  *   bun scripts/cleanup-e2e-artifacts.mts
  */

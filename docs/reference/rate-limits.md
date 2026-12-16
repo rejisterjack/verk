@@ -11,7 +11,7 @@ budget overrun answers `429` (MCP adds a `Retry-After` header).
 | --- | --- | --- |
 | MCP | 240/min per key · 600/min per IP — defaults, tunable with `MCP_RATE_LIMIT_PER_KEY` / `MCP_RATE_LIMIT_PER_IP` | key id / IP |
 | Sign-in routes | 30/min | IP |
-| Shared surface (SCIM, SAML, Linear import, GitHub webhook, Slack, the issue agent, demo reset, passkey sign-in, OAuth token) | 20/min | IP |
+| Shared surface (SCIM, SAML, Linear import, GitHub webhook, Slack, the issue agent, passkey sign-in, OAuth token) | 20/min | IP |
 | Inbound email intake | 60/min | IP |
 | Account data export | 5/hour | user |
 | Knowledge page saves | 60/min | user |

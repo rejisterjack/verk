@@ -21,7 +21,6 @@ export async function GET(request: Request) {
       {
         ok: true,
         status: "healthy",
-        demo: process.env.DEMO_MODE === "true",
         latencyMs: Date.now() - started,
       },
       { headers },

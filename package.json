@@ -17,7 +17,6 @@
     "db:deploy": "prisma migrate deploy",
     "db:drift": "bun scripts/check-migration-drift.mts",
     "db:push": "prisma db push",
-    "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio",
     "db:backup": "tsx scripts/backup-database.mts",
     "db:restore": "tsx scripts/restore-database.mts",

@@ -12,7 +12,7 @@ VM, with nothing to install but Docker
 | --- | --- | --- |
 | `db` | `pgvector/pgvector:pg17` | Postgres with `pg_trgm`, `pgcrypto` and `pgvector`; the data lives in the `verk-db` volume. Not published to the host. |
 | `storage` | `rustfs/rustfs:1.0.7` | [RustFS](https://rustfs.com), an S3-compatible object store, for issue attachments, document images and knowledge exports. Private: the app streams a file only after authorizing the request. Publishes no port — the console is opt-in (see [Object storage](#object-storage)). |
-| `init` | `verk-tools` | A one-shot that runs on every start: wait for the database → `prisma migrate deploy` → seed the demo on an empty database → create the storage bucket. `app` starts only after it succeeds. |
+| `init` | `verk-tools` | A one-shot that runs on every start: wait for the database → `prisma migrate deploy` → create the storage bucket. `app` starts only after it succeeds. |
 | `app` | `verk` | The Next.js standalone server on port 23817. |
 | `cron` | `verk` | The scheduler that replaces Vercel Cron: `/api/cron/jobs` every 5 minutes, `/api/cron/cycles` daily at 06:00 UTC ([deployment.md](deployment.md#cron-topology)). |
 | `tools` | `verk-tools`, profile `tools` | An operator shell for the runbook commands (`docker compose run --rm tools …`). |
@@ -31,15 +31,13 @@ Docker with Compose v2 (Docker Desktop has it) is the only requirement.
 
 ```sh
 docker compose up -d
-docker compose logs -f init      # migrations, the seed, the storage bucket, then "initialised"
+docker compose logs -f init      # migrations, the storage bucket, then "initialised"
 ```
 
 The first build takes a few minutes: it runs the same `bun install` and
 `next build --webpack` as CI, plus one production-only install for the tools
-image. The database then starts empty: open <http://localhost:23817> and
-register your own account. For the demo team instead (`demo@verk.dev` /
-`demo1234`), set `SEED_DEMO` on the `init` service to `"true"` in
-`compose.yaml` before the first start.
+image. The database then starts empty, and it is never seeded: open
+<http://localhost:23817> and register your own account.
 
 `GET http://localhost:23817/api/health` answers `{"ok":true,…}` once the app and
 the database are up; Compose uses it as the container's health check.
@@ -59,7 +57,6 @@ arguments. To change something, edit the file and run `docker compose up -d`
 | `CRON_SECRET` on `app`, `cron` and `tools` | `verk-local-cron-secret-change-me` | The bearer the cron sidecar sends. The cron routes answer 404 without it. |
 | `AUTH_URL` on `app` and `tools` | `http://localhost:23817` | Where the app is reachable: invite links, OAuth callbacks, passkeys (bound to this host). |
 | `ports` on `app` | `23817:23817` | The host port for the container's 23817 — Verk's port everywhere: `dev`, `start`, Playwright and this image all use it. A different host port needs the matching `AUTH_URL`. |
-| `SEED_DEMO` on `init` | `"false"` | `"true"` seeds the demo team (`demo@verk.dev` / `demo1234`) — only while the database has no users. With `"false"` an empty database stays empty; register your own account at `/register`. |
 | `LOG_LEVEL` on `app` | `info` | `debug`, `info`, `warn` or `error` — same as [`.env.example`](../.env.example). |
 
 Every other variable in [`.env.example`](../.env.example) — GitHub sign-in,
@@ -115,11 +112,11 @@ succeeds:
 2. Runs `prisma migrate deploy`: pending migrations only, and they are additive
    ([migrations.md](migrations.md)). A failing migration stops `init`, so the
    app never serves on a schema it was not built for.
-3. Runs `prisma/seed.ts` **only** when `SEED_DEMO` is not `false` and the
-   database has no users. The seed resets the demo team, so it never runs
-   against a database anyone has used.
-4. Runs `scripts/storage-init.mts`: creates the S3 bucket when it is missing
+3. Runs `scripts/storage-init.mts`: creates the S3 bucket when it is missing
    and proves the credentials work — retried while RustFS is still starting.
+
+No step writes a row: the database is never seeded, so a new one stays empty
+until someone registers ([ADR 0016](decisions/0016-the-database-is-never-seeded.md)).
 
 Every step is safe to repeat: `docker compose restart app`, a second
 `docker compose up -d` and host reboots change nothing. An upgrade is
@@ -146,7 +143,7 @@ docker run -d --name verk-postgres --network verk \
 docker run -d --name verk-storage --network verk -v verk-storage:/data \
   -e RUSTFS_ACCESS_KEY=verk -e RUSTFS_SECRET_KEY=verk-local-storage-secret \
   rustfs/rustfs:1.0.7 /data
-# Once per start: migrate, seed an empty database, create the bucket.
+# Once per start: migrate, create the bucket.
 docker run --rm --network verk \
   -e DATABASE_URL=postgresql://verk:verk@verk-postgres:5432/verk \
   -e DIRECT_URL=postgresql://verk:verk@verk-postgres:5432/verk \
@@ -195,7 +192,7 @@ Off by default; editors fall back to autosave. To turn it on:
 - **Run a command**: the app image is only the server; the operator commands
   run in the `tools` service —
   `docker compose run --rm tools bun run doctor`, `… bunx prisma migrate status`,
-  `… bun run db:seed` (resets the demo team),
+
   `… bun scripts/storage-init.mts`.
 - **Backup and restore**: `bun run db:backup` shells out to `pg_dump`, which no
   image carries; use the database container, whose `pg_dump` matches the server
@@ -208,7 +205,7 @@ Off by default; editors fall back to autosave. To turn it on:
   `docker run --rm -v verk-storage:/data -v "$PWD":/out alpine tar czf /out/verk-storage.tgz -C /data .`
 - **Reset everything**: `docker compose down -v` deletes the three volumes —
   database, files and Next.js cache. The next `docker compose up -d` builds
-  nothing (the images remain), migrates and seeds a fresh database and creates
+  nothing (the images remain), migrates a fresh, empty database and creates
   a fresh bucket.
 
 ## Exposing it beyond localhost
@@ -221,7 +218,7 @@ and:
   rebuild; `robots.txt` and `sitemap.xml` are generated at build time;
 - replace `AUTH_SECRET` and `CRON_SECRET` in `compose.yaml` with real values:
   the ones in the file are public in the repository;
-- leave `DEMO_MODE` unset — it is for the public demo host only;
+
 - leave RustFS where it is: it stays on the internal network, because the app
   streams every file itself; its S3 port is never published, and if you add
   the console port keep it bound to `127.0.0.1`;
@@ -238,7 +235,6 @@ and:
 | `init` reports `object storage was not ready` | RustFS failed its health check, or the `RUSTFS_*` credentials were changed after the volume was created | `docker compose logs storage`; credentials are set once, with the volume — reset (`down -v`) to change them. |
 | Uploads answer "need object storage" | no driver is configured for the app | put the `S3_*` lines back on the `app` service, or add a `BLOB_READ_WRITE_TOKEN`. |
 | An attachment link answers 404 | the caller cannot see the issue, or the key is unknown — the two look the same on purpose | Sign in as a member of the team; `docker compose logs app` has the request. |
-| The demo data is gone after a restart | by design: the seed is destructive and runs only on an empty database | Re-seed deliberately: `docker compose run --rm tools bun run db:seed` resets the demo team. |
 | An `AUTH_URL` or `NEXT_PUBLIC_*` change had no effect | inlined at build time | Set it in the `build` stage of `docker/Dockerfile`, not only in `compose.yaml`, then `docker compose up -d --build`. |
 | The UI looks stale after an upgrade | the service worker | [troubleshooting.md](troubleshooting.md). |
 
@@ -262,7 +258,7 @@ and:
    460 MB, two thirds of it the Node base image.
 3. **tools-deps → tools** — image `verk-tools`: a production-only
    `bun install --production`, the sources and the operator scripts — what runs
-   `prisma migrate deploy`, the seed, the doctor and the collaboration server:
+   `prisma migrate deploy`, the doctor and the collaboration server:
    about 1.4 GB — the framework, the Sentry SDKs and the compiler are removed
    from it after the install, because nothing in it serves the UI.
 

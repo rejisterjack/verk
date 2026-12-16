@@ -67,7 +67,7 @@ export function TeamSettingsForm({
       className="space-y-6"
       successMessage="Settings saved"
     >
-      <section className="space-y-4 rounded-xl border border-separator bg-surface p-5">
+      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
         <div>
           <h2 className="font-semibold text-foreground">General</h2>
           <p className="text-xs text-muted">
@@ -76,11 +76,15 @@ export function TeamSettingsForm({
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <TextField isRequired defaultValue={team.name} name="name">
-            <Label>Team Name</Label>
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Team Name
+            </Label>
             <Input />
           </TextField>
           <TextField isRequired defaultValue={team.slug} name="slug">
-            <Label>Slug</Label>
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Slug
+            </Label>
             <Input />
           </TextField>
         </div>
@@ -91,18 +95,21 @@ export function TeamSettingsForm({
           name="parentId"
           options={teams}
           placeholder="No parent"
+          size="sm"
         />
         <Switch defaultSelected={team.isPrivate} name="isPrivate" value="true">
           <Switch.Control>
             <Switch.Thumb />
           </Switch.Control>
           <Switch.Content>
-            <Label>Private team</Label>
+            <Label className="!text-[13px] !font-medium !text-foreground">
+              Private team
+            </Label>
           </Switch.Content>
         </Switch>
       </section>
 
-      <section className="space-y-4 rounded-xl border border-separator bg-surface p-5">
+      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
         <div>
           <h2 className="font-semibold text-foreground">Estimates</h2>
           <p className="text-sm text-muted">
@@ -118,10 +125,11 @@ export function TeamSettingsForm({
             id: scale,
             label: SCALE_LABELS[scale],
           }))}
+          size="sm"
         />
       </section>
 
-      <section className="space-y-4 rounded-xl border border-separator bg-surface p-5">
+      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
         <div>
           <h2 className="font-semibold text-foreground">Sub-issues</h2>
           <p className="text-sm text-muted">
@@ -137,7 +145,9 @@ export function TeamSettingsForm({
             <Switch.Thumb />
           </Switch.Control>
           <Switch.Content>
-            <Label>Finish the parent when its last sub-issue is done</Label>
+            <Label className="!text-[13px] !font-medium !text-foreground">
+              Finish the parent when its last sub-issue is done
+            </Label>
           </Switch.Content>
         </Switch>
         <Switch
@@ -149,14 +159,14 @@ export function TeamSettingsForm({
             <Switch.Thumb />
           </Switch.Control>
           <Switch.Content>
-            <Label>
+            <Label className="!text-[13px] !font-medium !text-foreground">
               New sub-issues copy the parent&apos;s project, cycle and labels
             </Label>
           </Switch.Content>
         </Switch>
       </section>
 
-      <section className="space-y-4 rounded-xl border border-separator bg-surface p-5">
+      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
         <div>
           <h2 className="font-semibold text-foreground">Sprint Cycles</h2>
           <p className="text-xs text-muted">
@@ -168,20 +178,24 @@ export function TeamSettingsForm({
             defaultValue={String(team.cycleDurationWeeks)}
             name="cycleDurationWeeks"
           >
-            <Label>Cycle duration (weeks)</Label>
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Cycle duration (weeks)
+            </Label>
             <Input max={8} min={1} type="number" />
           </TextField>
           <TextField
             defaultValue={String(team.cycleCooldownDays)}
             name="cycleCooldownDays"
           >
-            <Label>Cycle cooldown (days)</Label>
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Cycle cooldown (days)
+            </Label>
             <Input min={0} type="number" />
           </TextField>
         </div>
       </section>
 
-      <section className="space-y-4 rounded-xl border border-separator bg-surface p-5">
+      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
         <div>
           <h2 className="font-semibold text-foreground">Integrations</h2>
           <p className="text-xs text-muted">
@@ -190,7 +204,9 @@ export function TeamSettingsForm({
         </div>
         <div className="space-y-3">
           <TextField defaultValue={team.githubRepo ?? ""} name="githubRepo">
-            <Label>GitHub repository (owner/repo)</Label>
+            <Label className="!text-[12px] !font-medium !text-muted">
+              GitHub repository (owner/repo)
+            </Label>
             <Input placeholder="e.g. acme/web-app" />
           </TextField>
           <p className="text-[11px] text-muted">
@@ -207,14 +223,18 @@ export function TeamSettingsForm({
               <Switch.Thumb />
             </Switch.Control>
             <Switch.Content>
-              <Label>Auto-complete when a linked GitHub PR merges</Label>
+              <Label className="!text-[13px] !font-medium !text-foreground">
+                Auto-complete when a linked GitHub PR merges
+              </Label>
             </Switch.Content>
           </Switch>
           <TextField
             defaultValue={team.gitlabProject ?? ""}
             name="gitlabProject"
           >
-            <Label>GitLab project (group/project)</Label>
+            <Label className="!text-[12px] !font-medium !text-muted">
+              GitLab project (group/project)
+            </Label>
             <Input placeholder="e.g. acme/web-app" />
           </TextField>
           <p className="text-[11px] text-muted">
@@ -228,7 +248,9 @@ export function TeamSettingsForm({
             defaultValue={team.slackWebhookUrl ?? ""}
             name="slackWebhookUrl"
           >
-            <Label>Slack incoming webhook</Label>
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Slack incoming webhook
+            </Label>
             <Input placeholder="https://hooks.slack.com/services/..." />
           </TextField>
           <p className="text-[11px] text-muted">
@@ -237,14 +259,18 @@ export function TeamSettingsForm({
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <TextField defaultValue={team.slackTeamId ?? ""} name="slackTeamId">
-              <Label>Slack workspace id</Label>
+              <Label className="!text-[12px] !font-medium !text-muted">
+                Slack workspace id
+              </Label>
               <Input placeholder="T01234567" />
             </TextField>
             <TextField
               defaultValue={team.slackChannelId ?? ""}
               name="slackChannelId"
             >
-              <Label>Slack channel id (optional)</Label>
+              <Label className="!text-[12px] !font-medium !text-muted">
+                Slack channel id (optional)
+              </Label>
               <Input placeholder="C01234567" />
             </TextField>
           </div>
@@ -257,7 +283,7 @@ export function TeamSettingsForm({
         </div>
       </section>
 
-      <section className="space-y-4 rounded-xl border border-separator bg-surface p-5">
+      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
         <div>
           <h2 className="font-semibold text-foreground">Triage & SLA</h2>
           <p className="text-xs text-muted">
@@ -276,14 +302,19 @@ export function TeamSettingsForm({
               label: member.user.name ?? member.user.email,
             }))}
             placeholder="None (unassigned queue)"
+            size="sm"
           />
           <div className="grid gap-3 sm:grid-cols-2">
             <TextField defaultValue={team.timezone} name="timezone">
-              <Label>SLA timezone</Label>
+              <Label className="!text-[12px] !font-medium !text-muted">
+                SLA timezone
+              </Label>
               <Input placeholder="UTC" />
             </TextField>
             <TextField defaultValue={team.slaWeekdays} name="slaWeekdays">
-              <Label>SLA active weekdays (1=Mon … 7=Sun)</Label>
+              <Label className="!text-[12px] !font-medium !text-muted">
+                SLA active weekdays (1=Mon … 7=Sun)
+              </Label>
               <Input />
             </TextField>
           </div>
@@ -292,11 +323,15 @@ export function TeamSettingsForm({
               defaultValue={String(team.slaStartHour)}
               name="slaStartHour"
             >
-              <Label>Operating start hour (0-23)</Label>
+              <Label className="!text-[12px] !font-medium !text-muted">
+                Operating start hour (0-23)
+              </Label>
               <Input max={23} min={0} type="number" />
             </TextField>
             <TextField defaultValue={String(team.slaEndHour)} name="slaEndHour">
-              <Label>Operating end hour (1-24)</Label>
+              <Label className="!text-[12px] !font-medium !text-muted">
+                Operating end hour (1-24)
+              </Label>
               <Input max={24} min={1} type="number" />
             </TextField>
           </div>
@@ -313,7 +348,9 @@ export function TeamSettingsForm({
                   }
                   name={`sla_${key}`}
                 >
-                  <Label>{key}</Label>
+                  <Label className="!text-[12px] !font-medium !text-muted">
+                    {key}
+                  </Label>
                   <Input min={0} placeholder="Hours" type="number" />
                 </TextField>
               ))}
@@ -322,7 +359,9 @@ export function TeamSettingsForm({
         </div>
       </section>
 
-      <Button type="submit">Save settings</Button>
+      <Button className="h-8 text-[12px]" size="sm" type="submit">
+        Save settings
+      </Button>
     </ActionForm>
   );
 }
@@ -337,17 +376,22 @@ export function TeamDeleteForm({
   return (
     <Form
       action={action}
-      className="space-y-3 rounded-xl border border-danger/40 p-4"
+      className="space-y-3 rounded-xl border border-danger/40 bg-overlay p-5 shadow-sm"
     >
       <h2 className="font-semibold text-danger">Danger zone</h2>
       <p className="text-sm text-muted">
         Type <code>{teamSlug}</code> to permanently delete this team.
       </p>
       <TextField name="confirm">
-        <Label className="sr-only">Confirm slug</Label>
+        <Label className="sr-only !text-[12px]">Confirm slug</Label>
         <Input placeholder={teamSlug} />
       </TextField>
-      <Button type="submit" variant="danger">
+      <Button
+        className="h-8 text-[12px]"
+        size="sm"
+        type="submit"
+        variant="danger"
+      >
         Delete team
       </Button>
     </Form>

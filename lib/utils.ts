@@ -35,10 +35,6 @@ export function issueKey(
   return `${prefix}-${number}`;
 }
 
-export function isDemoMode(): boolean {
-  return process.env.DEMO_MODE === "true";
-}
-
 export async function sha256(value: string): Promise<string> {
   const data = new TextEncoder().encode(value);
   const hash = await crypto.subtle.digest("SHA-256", data);

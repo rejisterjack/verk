@@ -104,7 +104,6 @@ const INTEGRATIONS: {
 export function deploymentHealth(env: NodeJS.ProcessEnv = process.env) {
   return {
     nodeEnv: env.NODE_ENV ?? "development",
-    demoMode: env.DEMO_MODE === "true",
     missingRequired: REQUIRED_ENV.filter((name) => !env[name]),
     integrations: INTEGRATIONS.map(({ key, label, requires, anyOf }) => ({
       key,

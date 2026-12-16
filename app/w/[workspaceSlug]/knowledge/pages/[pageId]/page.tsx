@@ -114,14 +114,14 @@ export default async function KnowledgePageView({
         workspaceSlug={workspaceSlug}
       />
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 md:px-6 md:py-8">
-        <div className="grid gap-8 lg:grid-cols-[1fr_220px]">
+        <div className="grid gap-8 lg:grid-cols-[1fr_260px]">
           <div className="min-w-0 space-y-6">
             <nav
               aria-label="Breadcrumb"
               className="flex flex-wrap items-center gap-1 text-[12px] text-muted"
             >
               <NextLink
-                className="hover:text-foreground"
+                className="inline-flex min-h-6 items-center hover:text-foreground"
                 href={`/w/${workspaceSlug}/knowledge/spaces/${page.spaceId}`}
               >
                 {page.space?.name ?? "Space"}
@@ -130,7 +130,7 @@ export default async function KnowledgePageView({
                 <span key={ancestor.id} className="flex items-center gap-1">
                   <span aria-hidden="true">/</span>
                   <NextLink
-                    className="hover:text-foreground"
+                    className="inline-flex min-h-6 items-center hover:text-foreground"
                     href={`/w/${workspaceSlug}/knowledge/pages/${ancestor.id}`}
                   >
                     {ancestor.title}
@@ -196,7 +196,7 @@ export default async function KnowledgePageView({
             {starTeam ? (
               <form action={toggleStarAction}>
                 <button
-                  className="text-[12px] text-muted transition-colors hover:text-foreground"
+                  className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
                   title="Favorites"
                   type="submit"
                 >
@@ -616,13 +616,13 @@ export default async function KnowledgePageView({
               </h2>
               <a
                 download
-                className="mt-2 block text-[12px] font-medium text-accent hover:underline"
+                className="mt-2 flex min-h-6 items-center text-[12px] font-medium text-accent hover:underline"
                 href={`/api/workspaces/${page.workspaceId}/knowledge/pages/${page.id}/export`}
               >
                 {t("knowledge.downloadMd")}
               </a>
               <a
-                className="mt-1.5 block text-[12px] font-medium text-accent hover:underline"
+                className="mt-1 flex min-h-6 items-center text-[12px] font-medium text-accent hover:underline"
                 href={`/w/${workspaceSlug}/knowledge/pages/${page.id}/print`}
                 rel="noopener noreferrer"
                 target="_blank"

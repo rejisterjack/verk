@@ -83,6 +83,7 @@ export function CreateDocumentForm({
 }) {
   return (
     <Form
+      data-compact-form
       action={async (formData) => {
         formData.set("teamSlug", teamSlug);
         await createDocumentAction(formData);
@@ -99,15 +100,20 @@ export function CreateDocumentForm({
         <input name="redirectTo" type="hidden" value={redirectTo} />
       ) : null}
       <TextField isRequired name="title">
-        <Label>Title</Label>
-        <Input placeholder="Title" />
+        <Label className="!text-[12px] !font-medium !text-muted">Title</Label>
+        <Input
+          className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none"
+          placeholder="Title"
+        />
       </TextField>
       <TextField name="body">
-        <Label>Body</Label>
-        <TextArea placeholder="Markdown" />
+        <Label className="!text-[12px] !font-medium !text-muted">Body</Label>
+        <TextArea className="!text-[12px]" placeholder="Markdown" />
       </TextField>
       <LinkFields initiatives={initiatives} projects={projects} />
-      <Button type="submit">Save document</Button>
+      <Button className="h-7 text-[12px]" size="sm" type="submit">
+        Save document
+      </Button>
     </Form>
   );
 }
@@ -196,12 +202,12 @@ export function UpdateDocumentForm({
         <input name="initiativeId" type="hidden" value={lockInitiativeId} />
       ) : null}
       <TextField isRequired defaultValue={title} name="title">
-        <Label>Title</Label>
-        <Input />
+        <Label className="!text-[12px] !font-medium !text-muted">Title</Label>
+        <Input className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none" />
       </TextField>
       <TextField defaultValue={body} name="body">
-        <Label>Body</Label>
-        <TextArea />
+        <Label className="!text-[12px] !font-medium !text-muted">Body</Label>
+        <TextArea className="!text-[12px]" />
       </TextField>
       {lockProjectId || lockInitiativeId ? null : (
         <LinkFields
@@ -211,7 +217,7 @@ export function UpdateDocumentForm({
           projects={projects}
         />
       )}
-      <Button size="sm" type="submit">
+      <Button className="h-7 text-[12px]" size="sm" type="submit">
         Update
       </Button>
     </Form>

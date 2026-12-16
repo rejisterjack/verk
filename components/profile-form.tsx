@@ -61,7 +61,12 @@ export function ProfileForm({ name, email }: { name: string; email: string }) {
       {error ? <p className="text-[13px] text-danger">{error}</p> : null}
       {message ? <p className="text-[13px] text-success">{message}</p> : null}
       <div className="flex justify-end border-t border-separator pt-3">
-        <Button isDisabled={pending} size="sm" type="submit">
+        <Button
+          className="text-[12px]"
+          isDisabled={pending}
+          size="sm"
+          type="submit"
+        >
           {pending ? "Saving…" : "Save profile"}
         </Button>
       </div>

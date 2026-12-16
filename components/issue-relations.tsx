@@ -177,10 +177,10 @@ export function IssueRelations({
   const visible = relations.filter((relation) => relation.type !== "CHILD");
 
   return (
-    <section className="mt-10 space-y-8 border-t border-separator pt-6">
+    <section className="mt-6 space-y-4 border-t border-separator pt-5">
       <div>
-        <h2 className="text-sm font-semibold">Relations</h2>
-        <ul className="mt-3 space-y-2 text-sm">
+        <h2 className="text-[13px] font-semibold text-foreground">Relations</h2>
+        <ul className="mt-2.5 space-y-2 text-[13px]">
           {visible.map((r) => {
             const other = r.fromIssue.id === issueId ? r.toIssue : r.fromIssue;
 
@@ -190,7 +190,7 @@ export function IssueRelations({
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator px-3 py-2"
               >
                 <span>
-                  <span className="text-xs text-muted">
+                  <span className="text-[12px] text-muted">
                     {RELATION_LABELS[r.type] ?? r.type}
                   </span>{" "}
                   <a
@@ -200,14 +200,19 @@ export function IssueRelations({
                     {teamKeyPrefix(teamSlug)}-{other.number} {other.title}
                   </a>
                 </span>
-                <Button size="sm" variant="ghost" onPress={() => remove(r)}>
+                <Button
+                  className="h-7 px-2 text-[12px]"
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => remove(r)}
+                >
                   Remove
                 </Button>
               </li>
             );
           })}
           {visible.length === 0 ? (
-            <li className="text-muted">No relations yet.</li>
+            <li className="text-[12px] text-muted">No relations yet.</li>
           ) : null}
         </ul>
         <div className="mt-3 grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(9rem,12rem)_6rem_auto]">
@@ -224,6 +229,7 @@ export function IssueRelations({
               { id: "DUPLICATE", label: "Duplicate of" },
               { id: "DUPLICATED_BY", label: "Duplicated by" },
             ]}
+            size="sm"
             value={type}
             onChange={(key) => setType(key ?? "RELATED")}
           />
@@ -233,13 +239,19 @@ export function IssueRelations({
             value={targetNumber}
             onChange={setTargetNumber}
           >
-            <Label>Issue #</Label>
-            <Input placeholder="42" />
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Issue #
+            </Label>
+            <Input
+              className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none"
+              placeholder="42"
+            />
           </TextField>
           <Button
+            className="h-7 px-2.5 text-[12px] font-medium"
             size="sm"
             type="button"
-            variant="tertiary"
+            variant="secondary"
             onPress={() => void add()}
           >
             Add

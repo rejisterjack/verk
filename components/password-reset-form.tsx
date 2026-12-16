@@ -17,7 +17,7 @@ export function ForgotPasswordForm() {
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
-      <div className="rounded-xl border border-separator/80 bg-surface/90 p-8 shadow-xl backdrop-blur-md">
+      <div className="rounded-xl border border-separator bg-overlay p-6 shadow-xl sm:p-8">
         <VerkIcon glow={false} size={44} />
         <div className="mt-5">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
@@ -83,20 +83,28 @@ export function SetPasswordForm({ token }: { token: string }) {
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
-      <div className="rounded-xl border border-separator/80 bg-surface/90 p-8 shadow-xl backdrop-blur-md">
+      <div className="rounded-xl border border-separator bg-overlay p-6 shadow-xl sm:p-8">
         <VerkIcon glow={false} size={44} />
         <div className="mt-5">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
             Choose a new password
           </h1>
+          <p className="mt-2 text-sm leading-relaxed text-muted">
+            Enter a new password of at least 8 characters.
+          </p>
         </div>
         {done ? (
-          <p className="mt-6 text-sm text-foreground">
-            Password updated.{" "}
-            <NextLink className="text-accent underline" href="/login">
+          <div className="mt-6 space-y-4">
+            <p className="rounded-md border border-success/30 bg-success-soft px-3 py-2 text-sm text-success-soft-foreground">
+              Password updated. You can now log in with your new password.
+            </p>
+            <NextLink
+              className="inline-flex h-11 w-full items-center justify-center rounded-md bg-accent px-4 text-sm font-semibold text-accent-foreground transition-opacity hover:opacity-95"
+              href="/login"
+            >
               Log in
             </NextLink>
-          </p>
+          </div>
         ) : (
           <form
             className="mt-6 flex flex-col gap-4"

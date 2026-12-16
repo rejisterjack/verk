@@ -223,7 +223,12 @@ export default async function ProjectDetailPage({
                       value={`/t/${teamSlug}/projects/${projectId}`}
                     />
                     <input name="teamSlug" type="hidden" value={teamSlug} />
-                    <Button size="sm" type="submit" variant="danger">
+                    <Button
+                      className="h-7 text-[12px]"
+                      size="sm"
+                      type="submit"
+                      variant="danger"
+                    >
                       Delete
                     </Button>
                   </form>
@@ -238,84 +243,90 @@ export default async function ProjectDetailPage({
               redirectTo={`/t/${teamSlug}/projects/${projectId}`}
               teamSlug={teamSlug}
             />
-            <h2 className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted">
-              Timeline
-            </h2>
-            <ul className="mb-4 space-y-1 text-[13px]">
-              {[
-                ...updates.map((update) => ({
-                  at: update.createdAt,
-                  label: update.body,
-                })),
-                ...project.milestones
-                  .filter((milestone) => milestone.targetDate)
-                  .map((milestone) => ({
-                    at: milestone.targetDate!,
-                    label: milestone.name,
+            <div className="mt-5 border-t border-separator pt-4">
+              <h2 className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted">
+                Timeline
+              </h2>
+              <ul className="space-y-1 text-[13px]">
+                {[
+                  ...updates.map((update) => ({
+                    at: update.createdAt,
+                    label: update.body,
                   })),
-              ]
-                .sort((a, b) => a.at.getTime() - b.at.getTime())
-                .map((item) => (
-                  <li key={item.label + item.at.toISOString()}>
-                    <span className="text-muted">
-                      {item.at.toISOString().slice(0, 10)}
-                    </span>
-                    <span className="text-muted"> · </span>
-                    {item.label}
-                  </li>
-                ))}
-            </ul>
-            <h2 className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted">
-              Issues
-            </h2>
-            <div className="divide-y divide-separator">
-              {[
-                ...project.milestones.map((milestone) => ({
-                  id: milestone.id,
-                  name: milestone.name,
-                  issues: project.issues.filter(
-                    (issue) => issue.milestoneId === milestone.id,
-                  ),
-                })),
-                {
-                  id: "none",
-                  name: "No milestone",
-                  issues: project.issues.filter((issue) => !issue.milestoneId),
-                },
-              ]
-                // An empty milestone header above a populated "No milestone"
-                // group reads as a parent/child pair — only show real groups.
-                .filter((group) => group.issues.length > 0)
-                .map((group) => (
-                  <div key={group.id} className="py-2">
-                    <p className="px-1 text-[11px] uppercase tracking-wide text-muted">
-                      {group.name}
-                    </p>
-                    {group.issues.map((issue) => (
-                      <NextLink
-                        key={issue.id}
-                        className="flex h-[var(--row-h)] items-center gap-3 text-[13px] hover:bg-default/40"
-                        href={`/t/${teamSlug}/issues/${issue.number}`}
-                      >
-                        <span className="w-16 shrink-0 font-mono text-[11px] text-muted">
-                          {issueKey(teamSlug, issue.number)}
-                        </span>
-                        <span
-                          className="min-w-0 flex-1 truncate font-medium"
-                          title={issue.title}
+                  ...project.milestones
+                    .filter((milestone) => milestone.targetDate)
+                    .map((milestone) => ({
+                      at: milestone.targetDate!,
+                      label: milestone.name,
+                    })),
+                ]
+                  .sort((a, b) => a.at.getTime() - b.at.getTime())
+                  .map((item) => (
+                    <li key={item.label + item.at.toISOString()}>
+                      <span className="text-muted">
+                        {item.at.toISOString().slice(0, 10)}
+                      </span>
+                      <span className="text-muted"> · </span>
+                      {item.label}
+                    </li>
+                  ))}
+              </ul>
+            </div>
+            <div className="mt-5 border-t border-separator pt-4">
+              <h2 className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted">
+                Issues
+              </h2>
+              <div className="divide-y divide-separator">
+                {[
+                  ...project.milestones.map((milestone) => ({
+                    id: milestone.id,
+                    name: milestone.name,
+                    issues: project.issues.filter(
+                      (issue) => issue.milestoneId === milestone.id,
+                    ),
+                  })),
+                  {
+                    id: "none",
+                    name: "No milestone",
+                    issues: project.issues.filter(
+                      (issue) => !issue.milestoneId,
+                    ),
+                  },
+                ]
+                  // An empty milestone header above a populated "No milestone"
+                  // group reads as a parent/child pair — only show real groups.
+                  .filter((group) => group.issues.length > 0)
+                  .map((group) => (
+                    <div key={group.id} className="py-2">
+                      <p className="px-1 text-[11px] uppercase tracking-wide text-muted">
+                        {group.name}
+                      </p>
+                      {group.issues.map((issue) => (
+                        <NextLink
+                          key={issue.id}
+                          className="flex h-[var(--row-h)] items-center gap-3 text-[13px] hover:bg-default/40"
+                          href={`/t/${teamSlug}/issues/${issue.number}`}
                         >
-                          {issue.title}
-                        </span>
-                        <StatusChip status={issue.status} />
-                      </NextLink>
-                    ))}
-                  </div>
-                ))}
-              {project.issues.length === 0 ? (
-                <p className="py-6 text-[13px] text-muted">
-                  No issues in this project yet.
-                </p>
-              ) : null}
+                          <span className="w-16 shrink-0 font-mono text-[11px] text-muted">
+                            {issueKey(teamSlug, issue.number)}
+                          </span>
+                          <span
+                            className="min-w-0 flex-1 truncate font-medium"
+                            title={issue.title}
+                          >
+                            {issue.title}
+                          </span>
+                          <StatusChip status={issue.status} />
+                        </NextLink>
+                      ))}
+                    </div>
+                  ))}
+                {project.issues.length === 0 ? (
+                  <p className="py-4 text-[13px] text-muted">
+                    No issues in this project yet.
+                  </p>
+                ) : null}
+              </div>
             </div>
           </section>
           <section className="border-b border-separator px-4 py-3">
@@ -363,7 +374,12 @@ export default async function ProjectDetailPage({
                         type="hidden"
                         value={dep.dependsOnId}
                       />
-                      <Button size="sm" type="submit" variant="danger">
+                      <Button
+                        className="h-7 text-[12px]"
+                        size="sm"
+                        type="submit"
+                        variant="danger"
+                      >
                         Remove
                       </Button>
                     </form>
@@ -414,7 +430,12 @@ export default async function ProjectDetailPage({
                   </span>
                   <form action={removeMilestone}>
                     <input name="id" type="hidden" value={m.id} />
-                    <Button size="sm" type="submit" variant="danger">
+                    <Button
+                      className="h-7 text-[12px]"
+                      size="sm"
+                      type="submit"
+                      variant="danger"
+                    >
                       Delete
                     </Button>
                   </form>
@@ -452,7 +473,13 @@ export default async function ProjectDetailPage({
                 placeholder="Contributing team"
                 size="sm"
               />
-              <Button type="submit">Link team</Button>
+              <Button
+                className="h-7 w-full text-[12px]"
+                size="sm"
+                type="submit"
+              >
+                Link team
+              </Button>
             </form>
           ) : null}
           {canAdmin ? (
@@ -461,7 +488,8 @@ export default async function ProjectDetailPage({
                 submit
                 label="Delete project"
                 prompt="Delete project? Its issues are kept."
-                size="md"
+                size="sm"
+                triggerClassName="h-7 text-[12px]"
               />
             </form>
           ) : null}

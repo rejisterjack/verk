@@ -87,6 +87,7 @@ export function IssueReleaseField({
           label: release.name,
         }))}
         placeholder="No release"
+        size="sm"
         value={releaseId}
         onChange={(key: Key | null) =>
           // Changing release resets the stage to that pipeline's first stage.
@@ -99,6 +100,7 @@ export function IssueReleaseField({
           name="releaseStageId"
           options={stages.map((stage) => ({ id: stage.id, label: stage.name }))}
           placeholder="Stage"
+          size="sm"
           value={stageId}
           onChange={(key: Key | null) =>
             void save(releaseId, key ? String(key) : null)

@@ -97,7 +97,7 @@ export function CreateCycleForm({
     <Form
       data-compact-form
       action={action}
-      className="grid w-full max-w-3xl items-end gap-x-3 gap-y-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.35fr)_9.75rem_9.75rem_3.5rem_auto]"
+      className="grid w-full max-w-4xl items-end gap-x-3 gap-y-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.35fr)_9.75rem_9.75rem_auto_auto]"
     >
       <TextField
         fullWidth
@@ -105,7 +105,7 @@ export function CreateCycleForm({
         className="sm:col-span-2 lg:col-span-1"
         name="name"
       >
-        <Label className="text-[12px] text-muted">Name</Label>
+        <Label className="text-[12px] font-medium text-muted">Name</Label>
         <Input className={compactInput} placeholder="Cycle 2" />
       </TextField>
       <CycleDatePicker
@@ -122,25 +122,28 @@ export function CreateCycleForm({
         value={endDate}
         onChange={setEndDate}
       />
-      <div className="flex flex-col gap-1">
-        <Label className="text-[12px] text-muted">Active</Label>
-        <div className="flex h-7 items-center">
-          <Checkbox name="isActive" value="on">
-            <Checkbox.Control className="border border-separator bg-background">
-              <Checkbox.Indicator />
-            </Checkbox.Control>
-            <Checkbox.Content>
-              <Label className="sr-only">Mark as active cycle</Label>
-            </Checkbox.Content>
-          </Checkbox>
-        </div>
+      <div className="flex h-7 items-center px-1">
+        <Checkbox
+          className="inline-flex flex-row items-center gap-1.5"
+          name="isActive"
+          value="on"
+        >
+          <Checkbox.Control className="border border-separator bg-background">
+            <Checkbox.Indicator />
+          </Checkbox.Control>
+          <Checkbox.Content>
+            <Label className="whitespace-nowrap !text-[12px] font-medium text-foreground">
+              Active cycle
+            </Label>
+          </Checkbox.Content>
+        </Checkbox>
       </div>
       <Button
         className="h-7 w-full px-3 text-[12px] sm:col-span-2 sm:w-auto lg:col-span-1"
         isDisabled={!startDate || !endDate}
         size="sm"
         type="submit"
-        variant="secondary"
+        variant="primary"
       >
         Create
       </Button>
@@ -174,25 +177,21 @@ export function UpdateCycleForm({
     <Form
       data-compact-form
       action={action}
-      className="grid items-end gap-3 rounded-lg border border-separator p-3 sm:grid-cols-2"
+      className="grid gap-3 rounded-lg border border-separator bg-overlay p-3.5 shadow-xs"
     >
-      <TextField
-        className="sm:col-span-2"
-        defaultValue={cycle.name}
-        name="name"
-      >
-        <Label className="text-[12px] text-muted">Name</Label>
+      <TextField defaultValue={cycle.name} name="name">
+        <Label className="text-[12px] font-medium text-muted">Name</Label>
         <Input className={compactInput} />
       </TextField>
       <CycleDatePicker
-        className="min-w-[9.5rem] flex-1"
+        className="w-full"
         label="Start"
         name="startDate"
         value={startDate}
         onChange={setStartDate}
       />
       <CycleDatePicker
-        className="min-w-[9.5rem] flex-1"
+        className="w-full"
         label="End"
         name="endDate"
         value={endDate}
@@ -204,22 +203,29 @@ export function UpdateCycleForm({
         }
         name="capacityPoints"
       >
-        <Label className="text-[12px] text-muted">Capacity (points)</Label>
+        <Label className="text-[12px] font-medium text-muted">
+          Capacity (points)
+        </Label>
         <Input className={compactInput} min={0} type="number" />
       </TextField>
-      <Checkbox defaultSelected={cycle.isActive} name="isActive" value="on">
+      <Checkbox
+        className="inline-flex flex-row items-center gap-2"
+        defaultSelected={cycle.isActive}
+        name="isActive"
+        value="on"
+      >
         <Checkbox.Control>
           <Checkbox.Indicator />
         </Checkbox.Control>
         <Checkbox.Content>
-          <Label>Active cycle</Label>
+          <Label className="!text-[12px] font-medium text-foreground">
+            Active cycle
+          </Label>
         </Checkbox.Content>
       </Checkbox>
-      <div>
-        <Button className="h-7 px-2.5 text-[12px]" size="sm" type="submit">
-          Save
-        </Button>
-      </div>
+      <Button className="h-7 w-full text-[12px]" size="sm" type="submit">
+        Save
+      </Button>
     </Form>
   );
 }

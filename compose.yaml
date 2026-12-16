@@ -46,7 +46,6 @@ services:
     environment:
       DATABASE_URL: postgresql://verk:verk@db:5432/verk
       DIRECT_URL: postgresql://verk:verk@db:5432/verk
-      SEED_DEMO: "false"
       S3_ENDPOINT: http://storage:9000
       S3_REGION: us-east-1
       S3_BUCKET: verk

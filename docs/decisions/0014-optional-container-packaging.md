@@ -1,6 +1,6 @@
 # ADR 0014 — Container packaging is optional and lives beside the Vercel deploy
 
-- **Status**: accepted
+- **Status**: accepted — amended by [0016](0016-the-database-is-never-seeded.md) as to seeding
 - **Date**: 2026-12
 
 ## Context

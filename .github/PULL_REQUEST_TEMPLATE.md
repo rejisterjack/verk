@@ -12,4 +12,4 @@
 
 ## Notes for the reviewer
 
-<!-- Anything not verified, demo data moved and restored, or context the reviewer needs. -->
+<!-- Anything not verified, or context the reviewer needs. -->

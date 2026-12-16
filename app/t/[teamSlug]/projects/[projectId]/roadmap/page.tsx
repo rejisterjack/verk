@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 
+import { EmptyState } from "@/components/empty-state";
 import { ViewToolbar } from "@/components/page-header";
 import { phasesEnabled } from "@/lib/feature-flags";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -68,7 +69,7 @@ export default async function ProjectRoadmapPage({
       <ViewToolbar
         actions={
           <a
-            className="rounded px-2 py-1 text-[12px] text-accent hover:bg-default"
+            className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
             href={`/t/${teamSlug}/projects/${projectId}/phases`}
           >
             ← Phases
@@ -79,10 +80,10 @@ export default async function ProjectRoadmapPage({
       />
       <div className="mx-auto w-full max-w-4xl space-y-5 px-4 py-6 md:px-6">
         {analytics.phases.length === 0 ? (
-          <p className="text-[13px] text-muted">
-            No phases yet — create phases (or instantiate a template) to see the
-            roadmap.
-          </p>
+          <EmptyState
+            description="Create phases or instantiate a template to view the project roadmap."
+            title="No phases yet"
+          />
         ) : dated.length >= 1 && rangeStart && rangeEnd ? (
           <div className="space-y-2 rounded-xl border border-separator bg-overlay p-4 shadow-sm">
             <div className="flex justify-between text-[11px] tabular-nums text-muted">

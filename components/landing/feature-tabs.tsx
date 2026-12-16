@@ -24,7 +24,7 @@ export function FeatureTabs() {
   ] as const;
 
   return (
-    <section className="border-t border-separator/80 py-24">
+    <section className="border-t border-separator bg-background py-24">
       <div className="mx-auto max-w-6xl px-6">
         {/* Header */}
         <div className="mx-auto max-w-2xl text-center">
@@ -51,7 +51,7 @@ export function FeatureTabs() {
               <Button
                 key={tab.id}
                 aria-pressed={isActive}
-                className={`h-auto items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium ${isActive ? "bg-accent text-accent-foreground shadow-md font-semibold" : "border border-separator/70 bg-surface/80 text-muted hover:border-foreground/30 hover:text-foreground"}`}
+                className={`h-10 items-center gap-2 rounded-md border px-4 text-sm font-medium ${isActive ? "border-transparent bg-accent font-semibold text-accent-foreground shadow-sm" : "border-separator bg-overlay text-muted hover:border-foreground/30 hover:text-foreground"}`}
                 size="sm"
                 variant="ghost"
                 onPress={() => setActiveTab(tab.id)}
@@ -64,12 +64,12 @@ export function FeatureTabs() {
         </div>
 
         {/* Interactive Feature Display Window */}
-        <div className="mt-8 rounded-xl border border-separator/80 bg-surface/80 p-6 shadow-xl backdrop-blur-xl">
+        <div className="mt-8 rounded-xl border border-separator bg-overlay p-6 shadow-lg">
           {/* TAB 1: BOARD VIEW */}
           {activeTab === "board" && (
             <div className="grid gap-6 lg:grid-cols-12 lg:items-center">
               <div className="lg:col-span-5 space-y-4">
-                <h3 className="font-display text-2xl font-bold text-foreground">
+                <h3 className="font-display text-2xl font-semibold tracking-[-0.02em] text-foreground">
                   Fluid Kanban with zero lag
                 </h3>
                 <p className="text-sm leading-relaxed text-muted">
@@ -89,13 +89,13 @@ export function FeatureTabs() {
                 </ul>
               </div>
 
-              <div className="lg:col-span-7 rounded-lg border border-separator/60 bg-background/90 p-4">
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="rounded-lg bg-surface/50 p-2.5 border border-separator/50">
+              <div className="rounded-lg border border-separator bg-surface/80 p-4 lg:col-span-7">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border border-separator/80 bg-background/70 p-2.5">
                     <div className="text-[11px] font-mono text-muted uppercase font-bold mb-2">
                       Todo (2)
                     </div>
-                    <div className="rounded bg-background p-2 border border-separator/60 text-xs shadow-xs mb-2">
+                    <div className="mb-2 rounded-md border border-separator bg-overlay p-2 text-xs shadow-xs">
                       <span className="font-mono text-[9px] text-danger font-semibold">
                         URGENT
                       </span>
@@ -103,7 +103,7 @@ export function FeatureTabs() {
                         Fix CORS on /api/mcp
                       </p>
                     </div>
-                    <div className="rounded bg-background p-2 border border-separator/60 text-xs shadow-xs">
+                    <div className="rounded-md border border-separator bg-overlay p-2 text-xs shadow-xs">
                       <span className="font-mono text-[9px] text-accent font-semibold">
                         HIGH
                       </span>
@@ -113,11 +113,11 @@ export function FeatureTabs() {
                     </div>
                   </div>
 
-                  <div className="rounded-lg bg-surface/50 p-2.5 border border-separator/50">
+                  <div className="rounded-lg border border-separator/80 bg-background/70 p-2.5">
                     <div className="text-[11px] font-mono text-muted uppercase font-bold mb-2">
                       In Progress (1)
                     </div>
-                    <div className="rounded bg-background p-2 border border-accent/40 bg-accent/5 text-xs shadow-xs">
+                    <div className="rounded-md border border-accent/45 bg-overlay p-2 text-xs shadow-xs">
                       <span className="font-mono text-[9px] text-accent font-semibold">
                         HIGH
                       </span>
@@ -127,11 +127,11 @@ export function FeatureTabs() {
                     </div>
                   </div>
 
-                  <div className="rounded-lg bg-surface/50 p-2.5 border border-separator/50">
+                  <div className="rounded-lg border border-separator/80 bg-background/70 p-2.5">
                     <div className="text-[11px] font-mono text-muted uppercase font-bold mb-2">
                       Done (1)
                     </div>
-                    <div className="rounded bg-background p-2 border border-separator/60 text-xs shadow-xs">
+                    <div className="rounded-md border border-separator bg-overlay p-2 text-xs shadow-xs">
                       <span className="font-mono text-[9px] text-success font-semibold">
                         DONE
                       </span>
@@ -149,7 +149,7 @@ export function FeatureTabs() {
           {activeTab === "list" && (
             <div className="grid gap-6 lg:grid-cols-12 lg:items-center">
               <div className="lg:col-span-5 space-y-4">
-                <h3 className="font-display text-2xl font-bold text-foreground">
+                <h3 className="font-display text-2xl font-semibold tracking-[-0.02em] text-foreground">
                   High-density list for rapid triage
                 </h3>
                 <p className="text-sm leading-relaxed text-muted">
@@ -157,14 +157,14 @@ export function FeatureTabs() {
                   keyboard navigation lets you arrow through issues, update
                   priorities with numbers 1–4, and change status instantly.
                 </p>
-                <div className="rounded-lg bg-background/80 p-3 border border-separator/60 font-mono text-xs text-muted">
+                <div className="rounded-lg border border-separator bg-surface/80 p-3 font-mono text-xs text-muted">
                   <span>
                     Protip: Press{" "}
-                    <kbd className="rounded bg-surface px-1 border border-separator">
+                    <kbd className="rounded border border-separator bg-overlay px-1">
                       j
                     </kbd>{" "}
                     and{" "}
-                    <kbd className="rounded bg-surface px-1 border border-separator">
+                    <kbd className="rounded border border-separator bg-overlay px-1">
                       k
                     </kbd>{" "}
                     to move selection
@@ -172,7 +172,7 @@ export function FeatureTabs() {
                 </div>
               </div>
 
-              <div className="lg:col-span-7 rounded-lg border border-separator/60 bg-background/90 divide-y divide-separator/40 font-mono text-xs">
+              <div className="divide-y divide-separator/60 overflow-hidden rounded-lg border border-separator bg-surface/60 font-mono text-xs lg:col-span-7">
                 {[
                   {
                     id: "VRK-01",
@@ -207,16 +207,18 @@ export function FeatureTabs() {
                 ].map((row, idx) => (
                   <div
                     key={row.id}
-                    className={`flex items-center justify-between p-3 ${idx === 2 ? "bg-accent-soft border-l-2 border-accent" : ""}`}
+                    className={`flex items-center justify-between gap-3 p-3 ${idx === 2 ? "border-l-2 border-accent bg-accent-soft" : ""}`}
                   >
-                    <div className="flex items-center gap-3">
-                      <span className="text-muted text-[11px]">{row.id}</span>
-                      <span className="text-foreground font-sans font-medium">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="shrink-0 text-[11px] text-muted">
+                        {row.id}
+                      </span>
+                      <span className="truncate font-sans font-medium text-foreground">
                         {row.title}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="rounded bg-surface px-2 py-0.5 text-[10px] text-muted border border-separator/50">
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="rounded border border-separator bg-overlay px-2 py-0.5 text-[10px] text-muted">
                         {row.status}
                       </span>
                       <span
@@ -241,7 +243,7 @@ export function FeatureTabs() {
           {activeTab === "cycles" && (
             <div className="grid gap-6 lg:grid-cols-12 lg:items-center">
               <div className="lg:col-span-5 space-y-4">
-                <h3 className="font-display text-2xl font-bold text-foreground">
+                <h3 className="font-display text-2xl font-semibold tracking-[-0.02em] text-foreground">
                   Sprint cycles with automated rollover
                 </h3>
                 <p className="text-sm leading-relaxed text-muted">
@@ -256,8 +258,8 @@ export function FeatureTabs() {
                 </div>
               </div>
 
-              <div className="lg:col-span-7 rounded-lg border border-separator/60 bg-background/90 p-4 space-y-3">
-                <div className="flex items-center justify-between border-b border-separator/60 pb-3">
+              <div className="space-y-3 rounded-lg border border-separator bg-surface/75 p-4 lg:col-span-7">
+                <div className="flex items-center justify-between border-b border-separator pb-3">
                   <div>
                     <h4 className="font-sans font-bold text-sm text-foreground">
                       Cycle 04 (Current Sprint)
@@ -276,7 +278,7 @@ export function FeatureTabs() {
                     <span>Sprint Completion</span>
                     <span className="text-foreground font-semibold">68%</span>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-surface overflow-hidden border border-separator/50">
+                  <div className="h-2 w-full overflow-hidden rounded-full border border-separator bg-background">
                     <div
                       className="h-full bg-accent transition-all duration-500"
                       style={{ width: "68%" }}
@@ -285,19 +287,19 @@ export function FeatureTabs() {
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 pt-2 text-center">
-                  <div className="rounded-lg bg-surface/60 p-2 border border-separator/40">
+                  <div className="rounded-lg border border-separator bg-overlay p-2">
                     <span className="block font-mono text-xs font-bold text-foreground">
                       12
                     </span>
                     <span className="text-[10px] text-muted">Completed</span>
                   </div>
-                  <div className="rounded-lg bg-surface/60 p-2 border border-separator/40">
+                  <div className="rounded-lg border border-separator bg-overlay p-2">
                     <span className="block font-mono text-xs font-bold text-accent">
                       4
                     </span>
                     <span className="text-[10px] text-muted">In Progress</span>
                   </div>
-                  <div className="rounded-lg bg-surface/60 p-2 border border-separator/40">
+                  <div className="rounded-lg border border-separator bg-overlay p-2">
                     <span className="block font-mono text-xs font-bold text-muted">
                       2
                     </span>
@@ -312,7 +314,7 @@ export function FeatureTabs() {
           {activeTab === "rbac" && (
             <div className="grid gap-6 lg:grid-cols-12 lg:items-center">
               <div className="lg:col-span-5 space-y-4">
-                <h3 className="font-display text-2xl font-bold text-foreground">
+                <h3 className="font-display text-2xl font-semibold tracking-[-0.02em] text-foreground">
                   Team collaboration with scoped API keys
                 </h3>
                 <p className="text-sm leading-relaxed text-muted">
@@ -326,9 +328,9 @@ export function FeatureTabs() {
                 </div>
               </div>
 
-              <div className="lg:col-span-7 rounded-lg border border-separator/60 bg-background/90 p-4 space-y-2">
+              <div className="space-y-2 rounded-lg border border-separator bg-surface/75 p-4 lg:col-span-7">
                 <div className="text-xs font-mono font-semibold text-muted mb-2 uppercase">
-                  Team Members & Permissions
+                  Team Members &amp; Permissions
                 </div>
                 {[
                   {
@@ -341,7 +343,7 @@ export function FeatureTabs() {
                     name: "Alex",
                     email: "alex@example.com",
                     role: "Admin",
-                    color: "bg-surface text-foreground",
+                    color: "bg-surface text-foreground border border-separator",
                   },
                   {
                     name: "Claude Coding Agent",
@@ -352,18 +354,18 @@ export function FeatureTabs() {
                 ].map((member) => (
                   <div
                     key={member.name}
-                    className="flex items-center justify-between p-2.5 rounded-lg bg-surface/40 border border-separator/50 text-xs"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-separator bg-overlay p-2.5 text-xs"
                   >
-                    <div>
-                      <p className="font-medium text-foreground">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-foreground">
                         {member.name}
                       </p>
-                      <p className="font-mono text-[10px] text-muted">
+                      <p className="truncate font-mono text-[10px] text-muted">
                         {member.email}
                       </p>
                     </div>
                     <span
-                      className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold ${member.color}`}
+                      className={`shrink-0 rounded px-2 py-0.5 font-mono text-[10px] font-semibold ${member.color}`}
                     >
                       {member.role}
                     </span>

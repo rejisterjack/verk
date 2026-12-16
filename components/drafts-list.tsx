@@ -161,7 +161,12 @@ export function DraftsList({
         <div className="mx-auto max-w-4xl rounded-xl border border-separator bg-overlay shadow-sm">
           <EmptyState
             action={
-              <Button size="sm" variant="primary" onPress={openCreateDialog}>
+              <Button
+                className="h-7 text-[12px]"
+                size="sm"
+                variant="primary"
+                onPress={openCreateDialog}
+              >
                 <PlusIcon className="mr-1 size-3.5" />
                 New issue draft
               </Button>
@@ -199,7 +204,12 @@ export function DraftsList({
           ) : null}
         </div>
 
-        <Button size="sm" variant="primary" onPress={openCreateDialog}>
+        <Button
+          className="h-7 text-[12px]"
+          size="sm"
+          variant="primary"
+          onPress={openCreateDialog}
+        >
           <PlusIcon className="mr-1 size-3.5" />
           New issue
         </Button>

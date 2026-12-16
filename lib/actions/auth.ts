@@ -17,7 +17,6 @@ import {
 } from "@/lib/services/email-verification";
 import { revokeSession } from "@/lib/services/sessions";
 import { isTwoFactorEnabled } from "@/lib/services/two-factor";
-import { isDemoMode } from "@/lib/utils";
 import { registerSchema } from "@/lib/validators";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -50,12 +49,6 @@ function registrationMessage() {
 }
 
 export async function registerAction(formData: FormData) {
-  if (isDemoMode()) {
-    return {
-      error: "Registration is disabled on the public demo. Use demo@verk.dev.",
-    };
-  }
-
   if (isPrivateHost()) {
     return {
       error: "This host is private. Deploy your own Verk to create an account.",

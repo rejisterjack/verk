@@ -311,7 +311,7 @@ export function ProjectsDirectoryClient({
             </div>
           ) : null}
 
-          <div className="w-36">
+          <div className="w-44">
             <SelectField
               hideLabel
               aria-label="Sort projects"
@@ -325,11 +325,16 @@ export function ProjectsDirectoryClient({
 
           {canCreate ? (
             <Button
+              className="h-7 text-[12px]"
               size="sm"
               variant={showCreate ? "secondary" : "primary"}
               onPress={() => setShowCreate((open) => !open)}
             >
-              <PlusIcon className="size-3.5" />
+              {showCreate ? (
+                <XMarkIcon className="size-3.5" />
+              ) : (
+                <PlusIcon className="size-3.5" />
+              )}
               <span>{showCreate ? "Hide form" : "New project"}</span>
             </Button>
           ) : null}
@@ -397,6 +402,7 @@ export function ProjectsDirectoryClient({
               action={
                 canCreate && !showCreate ? (
                   <Button
+                    className="h-7 text-[12px]"
                     size="sm"
                     variant="primary"
                     onPress={() => setShowCreate(true)}

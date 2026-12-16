@@ -64,11 +64,11 @@ export default async function ApiSettingsPage({
               teamId: {teamId}
             </span>
           </div>
-          <ul className="grid gap-2 sm:grid-cols-2">
+          <ul className="grid gap-2">
             {GROUPS.map((group) => (
               <li
                 key={group}
-                className="rounded-md border border-separator bg-surface/60 px-3 py-2 font-mono text-[12px] text-foreground"
+                className="overflow-x-auto rounded-md border border-separator bg-surface/60 px-3 py-2 font-mono text-[12px] text-foreground"
               >
                 /api/teams/{teamId}/{group}
               </li>

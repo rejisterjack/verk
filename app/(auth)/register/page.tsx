@@ -1,11 +1,14 @@
+import type { Metadata } from "next";
+
 import { redirect } from "next/navigation";
 
 import { RegisterForm } from "@/components/auth-form";
 import { isPrivateHost } from "@/lib/auth-allowlist";
-import { isDemoMode } from "@/lib/utils";
+
+export const metadata: Metadata = { title: "Register" };
 
 export default function RegisterPage() {
-  if (isDemoMode() || isPrivateHost()) {
+  if (isPrivateHost()) {
     redirect("/login");
   }
 

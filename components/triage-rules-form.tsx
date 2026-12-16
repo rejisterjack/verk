@@ -24,8 +24,13 @@ export function TriageRulesForm({
       successMessage="Triage rules saved"
     >
       <TextField className="sm:col-span-2" name="titleContains">
-        <Label className="text-[12px] text-muted">Title contains</Label>
-        <Input placeholder="bug, outage, billing…" />
+        <Label className="!text-[12px] !font-medium !text-muted">
+          Title contains
+        </Label>
+        <Input
+          className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none"
+          placeholder="bug, outage, billing…"
+        />
       </TextField>
       <SelectField
         clearable
@@ -80,7 +85,12 @@ export function TriageRulesForm({
         size="sm"
       />
       <div className="pt-0.5 sm:col-span-2">
-        <Button size="sm" type="submit" variant="primary">
+        <Button
+          className="h-7 text-[12px]"
+          size="sm"
+          type="submit"
+          variant="primary"
+        >
           Add rule
         </Button>
       </div>

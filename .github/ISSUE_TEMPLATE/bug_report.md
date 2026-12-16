@@ -6,7 +6,7 @@ labels: bug
 
 **What happened** — and **what you expected** instead.
 
-**Where**: the page or API route, and the deployment (self-hosted Vercel+Neon, or the public demo at verk.rejisterjack.com).
+**Where**: the page or API route, and the deployment (self-hosted on Vercel+Neon, or in the container stack).
 
 **Version**: the commit, or roughly when the deployment was made. If a request failed, quote the `x-request-id` response header — it matches the server logs.
 

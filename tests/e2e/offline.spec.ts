@@ -1,38 +1,40 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAsDemo } from "./helpers/auth";
+import { firstEstimate, openCreateDialog, signIn } from "./helpers/auth";
 
 test.describe("offline issue workflow", () => {
   test("create issue offline then sync when back online", async ({
     page,
     context,
   }) => {
-    await loginAsDemo(page);
+    await signIn(page);
 
     await page.goto("/t/acme-engineering/issues");
     await expect(page.getByRole("heading", { name: "Issues" })).toBeVisible();
     await page.waitForTimeout(500);
 
     await context.setOffline(true);
-    await page.getByRole("button", { name: /new issue/i }).click();
     const title = `Offline issue ${Date.now()}`;
 
-    await page.getByPlaceholder("Ship MCP docs").fill(title);
-    await page
-      .locator('select[name="estimate"]')
-      .evaluate((el) => {
-        const select = el as HTMLSelectElement;
+    await openCreateDialog(page);
+    await page.getByPlaceholder("Issue title").fill(title);
+    // Whatever the team's scale offers first: Fibonacci by default, T-shirt, other.
+    const estimate = await firstEstimate(page);
 
-        select.value = "M";
-        select.dispatchEvent(new Event("input", { bubbles: true }));
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-    await expect(page.locator('select[name="estimate"]')).toHaveValue("M");
+    await page.locator('select[name="estimate"]').evaluate((el, value) => {
+      const select = el as HTMLSelectElement;
+
+      select.value = value;
+      select.dispatchEvent(new Event("input", { bubbles: true }));
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }, estimate);
+    await expect(page.locator('select[name="estimate"]')).toHaveValue(estimate);
     await page.getByRole("button", { name: "Create", exact: true }).click();
 
-    await expect(
-      page.getByRole("heading", { name: "Create issue" }),
-    ).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByRole("dialog", { name: "New issue" })).toHaveCount(
+      0,
+      { timeout: 10_000 },
+    );
 
     await context.setOffline(false);
     await page.waitForTimeout(3000);

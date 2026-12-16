@@ -8,6 +8,7 @@ import {
   QueueListIcon,
   TrashIcon,
   ViewColumnsIcon,
+  XMarkIcon,
 } from "@heroicons/react/24/outline";
 import { BookmarkIcon as BookmarkSolidIcon } from "@heroicons/react/24/solid";
 import { Button, Checkbox, Form, Input, Label, TextField } from "@heroui/react";
@@ -89,9 +90,9 @@ function ViewFormPanel({
         <input name="preserveFilter" type="hidden" value="1" />
       ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-[1fr_180px]">
+      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_180px]">
         <TextField isRequired defaultValue={view?.name ?? ""} name="name">
-          <Label className="text-[12px] font-medium text-muted">
+          <Label className="!text-[12px] !font-medium !text-muted">
             View name
           </Label>
           <Input placeholder="e.g. Urgent bugs, Sprint triage…" />
@@ -102,11 +103,12 @@ function ViewFormPanel({
           label="Default layout"
           name="layout"
           options={VIEW_LAYOUT_OPTIONS}
+          size="sm"
         />
       </div>
 
       {isAdvancedV2 ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-separator bg-background px-3.5 py-3 text-[12px]">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-separator bg-surface/50 px-3.5 py-3 text-[12px]">
           <p className="text-muted">
             This view uses an advanced filter expression created from Issues.
             Its filter rules are preserved automatically when you save.
@@ -122,7 +124,7 @@ function ViewFormPanel({
           ) : null}
         </div>
       ) : (
-        <div className="space-y-3 rounded-lg border border-separator bg-background p-3.5">
+        <div className="space-y-3 rounded-lg border border-separator bg-surface/50 p-3.5">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
             Filter criteria
           </p>
@@ -134,6 +136,7 @@ function ViewFormPanel({
               name="workflowStatusId"
               options={workflows}
               placeholder="Any status"
+              size="sm"
             />
             <SelectField
               clearable
@@ -142,6 +145,7 @@ function ViewFormPanel({
               name="priority"
               options={VIEW_PRIORITY_OPTIONS.filter((o) => o.id !== "")}
               placeholder="Any priority"
+              size="sm"
             />
             <SelectField
               clearable
@@ -150,6 +154,7 @@ function ViewFormPanel({
               name="cycleId"
               options={cycles}
               placeholder="Any cycle"
+              size="sm"
             />
             <SelectField
               clearable
@@ -158,6 +163,7 @@ function ViewFormPanel({
               name="assigneeId"
               options={members}
               placeholder="Any assignee"
+              size="sm"
             />
             <SelectField
               clearable
@@ -166,6 +172,7 @@ function ViewFormPanel({
               name="projectId"
               options={projects}
               placeholder="Any project"
+              size="sm"
             />
           </div>
         </div>
@@ -365,7 +372,11 @@ export function ViewsManager({
               setCreating((prev) => !prev);
             }}
           >
-            <PlusIcon className="mr-1 size-3.5" />
+            {creating ? (
+              <XMarkIcon className="mr-1 size-3.5" />
+            ) : (
+              <PlusIcon className="mr-1 size-3.5" />
+            )}
             {creating ? "Close" : "New view"}
           </Button>
         }
@@ -381,7 +392,7 @@ export function ViewsManager({
       />
 
       {creating ? (
-        <section className="mb-6 rounded-xl border border-separator bg-surface p-5 shadow-sm">
+        <section className="mb-6 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
           <div className="mb-4">
             <h2 className="text-[14px] font-semibold text-foreground">
               Create saved view

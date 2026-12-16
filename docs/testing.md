@@ -15,7 +15,7 @@ gate before any source change is done: `bunx tsc --noEmit && bunx eslint
 | Performance gate | `bun run perf:gate` | Hot endpoints stay under p95 thresholds | `scripts/performance-gate.mts` |
 
 CI runs lint, typecheck, the full unit suite, a production build, migrations,
-the drift check, seed, and Playwright — on pushes to `main` and PRs targeting
+the drift check and Playwright — on pushes to `main` and PRs targeting
 `main` and `dev` (`.github/workflows/ci.yml`), with an isolated Postgres
 service so e2e never needs a shared database.
 
@@ -59,15 +59,23 @@ bunx playwright test --debug            # headed, with the inspector
 
 Playwright reuses an already-running dev server on `:23817`
 (`reuseExistingServer`), or starts one; point it elsewhere with
-`PLAYWRIGHT_BASE_URL`. The database must be migrated and seeded first
-(`bun run db:migrate && bun run db:seed`). Specs sign in through
-`tests/e2e/helpers/auth.ts` (`loginAsDemo` — the seeded `demo@verk.dev`), and
-everything they create is name-prefixed `E2E`; against the demo workspace, clean
-up with:
+`PLAYWRIGHT_BASE_URL`. The database must be migrated first
+(`bun run db:migrate`) and nothing is seeded: `tests/e2e/global-setup.ts`
+registers the suite''s own account (`e2e@verk.dev` by default — `E2E_EMAIL` and
+`E2E_PASSWORD` override it), creates its team `acme-engineering` through
+onboarding, and adds the few rows some specs open by number. On a database that
+already has them it only signs in, so it needs a host with open registration and
+no email provider — CI''s. Specs sign in through `tests/e2e/helpers/auth.ts`
+(`signIn`), and everything they create is name-prefixed `E2E`; to clean that up:
 
 ```bash
 bun scripts/cleanup-e2e-artifacts.mts
 ```
+
+Run against a fast server — the container stack, for instance — with one
+worker, `bunx playwright test --workers=1`: every spec signs in and the app
+allows 30 sign-ins a minute per address, and a few specs write to the same
+fixture issue. CI's dev server is slow enough on its own.
 
 Install the browser once with `bunx playwright install chromium` (CI uses
 `--with-deps`).
@@ -81,9 +89,11 @@ SCIM_TOKEN=... SCIM_TEAM_NAME="Acme" bun run scim:smoke
 PERF_TEAM_ID=... PERF_API_KEY=... bun run perf:gate
 ```
 
-The acceptance run makes a temporary admin key, walks a complete agent session
-(connect, orient, file, change safely, read back, remove), deletes everything
-it created, and exits non-zero if any check fails.
+The acceptance run needs a team to run as — the first team and its first owner,
+or the ones `VERK_TEAM_SLUG` and `VERK_USER_EMAIL` name — makes a temporary
+admin key, walks a complete agent session (connect, orient, file, change safely,
+read back, remove), deletes everything it created, and exits non-zero if any
+check fails.
 
 ## Where a new test goes
 
@@ -94,5 +104,6 @@ it created, and exits non-zero if any check fails.
 - A new REST route → add it to `lib/openapi` (the coverage test fails
   otherwise).
 - A user-visible flow (sign-in, board, keyboard, offline) → a Playwright spec;
-  keep it deterministic against the seed.
+  keep it deterministic: create what it needs, or rely on the rows
+  `global-setup.ts` already made.
 - A migration-sensitive behavior → `migrations.test.ts` plus the drift check.

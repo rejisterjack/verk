@@ -50,7 +50,7 @@ If a code change seems to "not apply" (old styling, old logic running), suspect 
 - Move/edit ops are **last-write-wins**: a new drag/quick-edit supersedes the issue's queued update/reorder ops. Comments/labels/drafts are additive — never superseded.
 - On 409 for a move op the engine **rebases once** onto the server revision and retries; only a second conflict parks the issue for the manual keep-mine/keep-server dialog. Conflict-parked ops never re-enter the queue.
 - Retries use `nextAttemptAt` scheduling — never `await sleep()` inline in the queue loop (one failing op must not block others).
-- The cache self-heals stale seed rows on hydrate (`lib/offline/reconcile.ts`): rows whose number the server serves under a different id get evicted. Don't "fix" 404s by deleting the 404-drop logic.
+- The cache self-heals stale cached rows on hydrate (`lib/offline/reconcile.ts`): rows whose number the server serves under a different id get evicted. Don't "fix" 404s by deleting the 404-drop logic.
 
 ## Domain events, handlers & logs (`lib/services/event-handlers.ts`)
 
@@ -79,15 +79,15 @@ Guards that must survive refactors: self-drop no-op (`over.id === active.id`), b
 bunx tsc --noEmit && bunx eslint <changed files> && bunx vitest run
 ```
 
-Live-verify UI changes with Chrome DevTools MCP (computed styles + a Lighthouse snapshot for a11y-relevant work). Demo login: `demo@verk.dev` / `demo1234`. If you move demo data while testing, restore it.
+Live-verify UI changes with Chrome DevTools MCP (computed styles + a Lighthouse snapshot for a11y-relevant work). Sign in with your own local account — the database is never seeded.
 
 ## Containers (`docker/`, `compose.yaml`) and object storage (`lib/object-storage/`)
 
-- One Dockerfile, two images: `runtime` (Next.js standalone — nothing that `server.js` does not trace) and `tools` (production install + sources, for migrate, seed, doctor, storage-init and the collaboration server). Both come from CI's commands; there is no second build path.
+- One Dockerfile, two images: `runtime` (Next.js standalone — nothing that `server.js` does not trace) and `tools` (production install + sources, for migrate, doctor, storage-init and the collaboration server). Both come from CI's commands; there is no second build path.
 - `compose.yaml`, `docker/Dockerfile` and `docker/Dockerfile.dockerignore` carry no comments and no variables — no `${…}` interpolation, no build args: every value is written directly, because the stack is for local use. Don't add either; `docs/docker.md` is where they are explained.
 - `VERK_OUTPUT=standalone` turns on `output: "standalone"` for the container build alone (`next.config.mjs`). Don't set it elsewhere, and don't add to the runtime image what the server does not need.
-- `docker/init.mjs` seeds only a database with no users — `prisma/seed.ts` resets the demo team. Never make that step unconditional.
-- `docker/cron-runner.mjs` replaces Vercel Cron for the stack. Never schedule `/api/cron/demo-reset` there: `DEMO_MODE` is for the public host.
+- The database is **never seeded** (ADR 0016): `docker/init.mjs` migrates and creates the bucket, nothing more, and a new database stays empty until someone registers. Don't add a seed step, a demo account or sample data back — not in `init`, a script, a migration or a start-up hook.
+- `docker/cron-runner.mjs` replaces Vercel Cron for the stack, with the schedules `vercel.json` and docs/deployment.md describe.
 - Every stored byte goes through `lib/object-storage`. Never import `@vercel/blob` in a service and never assemble a storage URL by hand: S3 objects are private, the database keeps `/api/files/<key>`, and only `app/api/files/[...key]` and the routes that already authorize knowledge assets and exports may stream one.
 - `lib/prisma-adapter.ts` gives the `pg` adapter to every host that is not `neon.tech`. A compose network is not `localhost`; `tests/unit/prisma-adapter.test.ts` pins it.
-- Guide: `docs/docker.md`; decisions: ADR 0014 and ADR 0015.
+- Guide: `docs/docker.md`; decisions: ADR 0014, 0015 and 0016.

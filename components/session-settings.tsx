@@ -138,8 +138,8 @@ export function SessionSettings() {
   }
 
   return (
-    <div className="space-y-3 text-sm">
-      <p className="text-muted">
+    <div className="space-y-3 text-[13px]">
+      <p className="text-[12px] text-muted">
         Devices currently signed in as you. Signing one out ends its access on
         the next request.
       </p>
@@ -172,6 +172,7 @@ export function SessionSettings() {
                   </p>
                 </div>
                 <Button
+                  className="text-[12px]"
                   isDisabled={pending}
                   size="sm"
                   variant="outline"
@@ -192,6 +193,7 @@ export function SessionSettings() {
       {data.sessions.length > 1 ? (
         <div>
           <Button
+            className="text-[12px]"
             isDisabled={pending}
             size="sm"
             variant="outline"

@@ -25,7 +25,11 @@ const points = [
 
 export default function AboutPage() {
   return (
-    <div className="relative overflow-hidden verk-grain verk-grid">
+    <div className="relative flex-1 overflow-hidden verk-grain">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-[440px] verk-grid [mask-image:radial-gradient(ellipse_75%_85%_at_50%_0%,black,transparent)]"
+      />
       <div className="relative z-10 mx-auto max-w-6xl px-6 py-20">
         <header className="mx-auto max-w-3xl text-center">
           <p className="font-mono text-xs font-semibold uppercase tracking-widest text-accent">
@@ -44,7 +48,7 @@ export default function AboutPage() {
           {points.map((point) => (
             <section
               key={point.title}
-              className="rounded-lg border border-separator/80 bg-surface/80 p-6 backdrop-blur-sm"
+              className="rounded-xl border border-separator bg-overlay p-6 shadow-xs transition-all hover:border-accent/40 hover:shadow-md"
             >
               <p className="font-mono text-[11px] font-semibold uppercase tracking-widest text-accent">
                 {point.eyebrow}
@@ -59,9 +63,9 @@ export default function AboutPage() {
           ))}
         </div>
 
-        <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
+        <div className="mt-12 flex flex-wrap items-center justify-center gap-3">
           <a
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-6 py-3 text-sm font-semibold text-accent-foreground shadow-lg shadow-accent/20 transition-all hover:-translate-y-0.5 hover:opacity-95"
+            className="inline-flex h-11 items-center gap-2 rounded-md bg-accent px-6 text-sm font-semibold text-accent-foreground shadow-md transition-all hover:opacity-95 hover:shadow-lg"
             href={siteConfig.links.github}
             rel="noopener noreferrer"
             target="_blank"
@@ -69,7 +73,7 @@ export default function AboutPage() {
             github.com/rejisterjack/verk
           </a>
           <NextLink
-            className="inline-flex items-center gap-2 rounded-md border border-separator/80 bg-surface/80 px-6 py-3 text-sm font-medium text-foreground backdrop-blur-md transition-all hover:-translate-y-0.5 hover:border-foreground/30"
+            className="inline-flex h-11 items-center gap-2 rounded-md border border-separator bg-overlay px-6 text-sm font-medium text-foreground shadow-xs transition-colors hover:border-foreground/30"
             href="/"
           >
             Back home

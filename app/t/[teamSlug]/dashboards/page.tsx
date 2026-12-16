@@ -365,7 +365,7 @@ export default async function DashboardsPage({
               <CheckboxField
                 defaultSelected
                 label="Shared with team"
-                labelClassName="text-[12px] text-foreground"
+                labelClassName="!text-[12px] text-foreground"
                 name="shared"
                 value="on"
               />
@@ -506,7 +506,7 @@ export default async function DashboardsPage({
                   <form
                     data-compact-form
                     action={widget}
-                    className="grid items-end gap-2.5 rounded-lg border border-separator bg-surface/50 p-3 sm:grid-cols-[150px_1fr_1.4fr_auto]"
+                    className="grid items-end gap-2.5 rounded-lg border border-separator bg-surface/50 p-3 sm:grid-cols-[9.5rem_minmax(0,1fr)_minmax(0,1.4fr)_auto]"
                   >
                     <input
                       name="dashboardId"

@@ -1,12 +1,18 @@
+import type { Metadata } from "next";
+
 import { headers } from "next/headers";
+import NextLink from "next/link";
 import { redirect } from "next/navigation";
 
 import { Button } from "@/components/ui/form-controls";
+import { VerkIcon } from "@/components/verk-logo";
 import { auth } from "@/lib/auth";
 import { decideAuthorizationAction } from "@/lib/actions/oauth";
 import { requestOrigin } from "@/lib/mcp/oauth-metadata";
 import { SCOPES, canonicalResource, parseScope } from "@/lib/oauth";
 import { getAuthorizeRequest } from "@/lib/services/oauth";
+
+export const metadata: Metadata = { title: "Authorize app" };
 
 type Search = Record<string, string | string[] | undefined>;
 
@@ -55,12 +61,29 @@ export default async function AuthorizePage({
     });
   } catch (error) {
     return (
-      <div className="mx-auto max-w-md space-y-2 text-sm">
-        <h1 className="text-xl font-semibold">Can&apos;t authorize this app</h1>
-        <p className="text-muted">
-          {error instanceof Error ? error.message : "The request is not valid."}
-        </p>
-      </div>
+      <main className="relative flex min-h-screen items-center justify-center overflow-hidden px-6 py-16 verk-grain">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 verk-grid [mask-image:radial-gradient(ellipse_75%_65%_at_50%_40%,black,transparent)]"
+        />
+        <div className="relative z-10 w-full max-w-[420px] rounded-xl border border-separator bg-overlay p-6 shadow-xl sm:p-8">
+          <VerkIcon glow={false} size={44} />
+          <h1 className="mt-5 font-display text-2xl font-semibold tracking-tight text-foreground">
+            Can&apos;t authorize this app
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-muted">
+            {error instanceof Error
+              ? error.message
+              : "The request is not valid."}
+          </p>
+          <NextLink
+            className="mt-6 inline-flex h-10 w-full items-center justify-center rounded-md border border-separator bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-default"
+            href="/t"
+          >
+            Go to teams
+          </NextLink>
+        </div>
+      </main>
     );
   }
   const session = await auth();
@@ -79,39 +102,58 @@ export default async function AuthorizePage({
   }
 
   return (
-    <div className="mx-auto w-full max-w-md space-y-4 rounded-xl border border-separator bg-surface/90 p-6 text-sm shadow-xl">
-      <h1 className="text-xl font-semibold">Authorize {app.name}</h1>
-      <p className="text-muted">
-        <strong className="text-foreground">{app.name}</strong> wants to access
-        the <strong className="text-foreground">{app.team.name}</strong> team as{" "}
-        <strong className="text-foreground">{session.user.email}</strong>.
-      </p>
-      <p className="rounded-md bg-default px-3 py-2">{SCOPES[scope!]}</p>
-      <p className="text-[12px] text-muted">
-        You&apos;ll be sent back to{" "}
-        <span className="break-all font-mono">{redirectUri}</span>. You can
-        revoke access any time from the team&apos;s OAuth settings.
-      </p>
-      <form action={decideAuthorizationAction} className="flex gap-2">
-        <input name="client_id" type="hidden" value={clientId} />
-        <input name="redirect_uri" type="hidden" value={redirectUri} />
-        <input name="code_challenge" type="hidden" value={codeChallenge} />
-        <input name="code_challenge_method" type="hidden" value={method} />
-        <input name="scope" type="hidden" value={scope!} />
-        <input name="state" type="hidden" value={state} />
-        <Button className="flex-1" name="decision" type="submit" value="allow">
-          Allow
-        </Button>
-        <Button
-          className="flex-1"
-          name="decision"
-          type="submit"
-          value="deny"
-          variant="outline"
-        >
-          Deny
-        </Button>
-      </form>
-    </div>
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden px-6 py-16 verk-grain">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 verk-grid [mask-image:radial-gradient(ellipse_75%_65%_at_50%_40%,black,transparent)]"
+      />
+      <div className="relative z-10 w-full max-w-md space-y-4 rounded-xl border border-separator bg-overlay p-6 text-sm shadow-xl sm:p-8">
+        <VerkIcon glow={false} size={44} />
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">
+          Authorize {app.name}
+        </h1>
+        <p className="leading-relaxed text-muted">
+          <strong className="text-foreground">{app.name}</strong> wants to
+          access the{" "}
+          <strong className="text-foreground">{app.team.name}</strong> team as{" "}
+          <strong className="text-foreground">{session.user.email}</strong>.
+        </p>
+        <p className="rounded-md border border-separator bg-surface px-3 py-2 text-[13px] text-foreground">
+          {SCOPES[scope!]}
+        </p>
+        <p className="text-[12px] leading-relaxed text-muted">
+          You&apos;ll be sent back to{" "}
+          <span className="break-all font-mono text-foreground">
+            {redirectUri}
+          </span>
+          . You can revoke access any time from the team&apos;s OAuth settings.
+        </p>
+        <form action={decideAuthorizationAction} className="flex gap-2 pt-2">
+          <input name="client_id" type="hidden" value={clientId} />
+          <input name="redirect_uri" type="hidden" value={redirectUri} />
+          <input name="code_challenge" type="hidden" value={codeChallenge} />
+          <input name="code_challenge_method" type="hidden" value={method} />
+          <input name="scope" type="hidden" value={scope!} />
+          <input name="state" type="hidden" value={state} />
+          <Button
+            className="h-10 flex-1"
+            name="decision"
+            type="submit"
+            value="allow"
+          >
+            Allow
+          </Button>
+          <Button
+            className="h-10 flex-1"
+            name="decision"
+            type="submit"
+            value="deny"
+            variant="outline"
+          >
+            Deny
+          </Button>
+        </form>
+      </div>
+    </main>
   );
 }

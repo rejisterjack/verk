@@ -1,7 +1,43 @@
 "use client";
 
-import { Button, ButtonGroup, Label, TextArea, TextField } from "@heroui/react";
+import { Label, TextArea, TextField } from "@heroui/react";
 import { useRef } from "react";
+
+/**
+ * Quiet formatting actions, matching the app's dense-control language
+ * (12px ink, 28px target) and the knowledge editor's toolbar pattern —
+ * these wrap the selection in markdown, nothing more.
+ */
+const FORMAT_ACTIONS = [
+  {
+    after: "**",
+    before: "**",
+    id: "bold",
+    label: "Bold",
+    title: "Wrap in bold (**)",
+  },
+  {
+    after: "",
+    before: "\n- ",
+    id: "list",
+    label: "List",
+    title: "Start a bulleted list (- )",
+  },
+  {
+    after: "](https://)",
+    before: "[",
+    id: "link",
+    label: "Link",
+    title: "Wrap in a link ([text](url))",
+  },
+  {
+    after: "`",
+    before: "`",
+    id: "code",
+    label: "Code",
+    title: "Wrap in inline code (`)",
+  },
+] as const;
 
 export function MarkdownField({
   name,
@@ -35,22 +71,30 @@ export function MarkdownField({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Label id={`${name}-label`}>Description</Label>
+        <Label
+          className="!text-[12px] !font-medium !text-muted"
+          id={`${name}-label`}
+        >
+          Description
+        </Label>
         {!readOnly ? (
-          <ButtonGroup size="sm" variant="tertiary">
-            <Button type="button" onPress={() => insert("**")}>
-              Bold
-            </Button>
-            <Button type="button" onPress={() => insert("\n- ", "")}>
-              List
-            </Button>
-            <Button type="button" onPress={() => insert("[", "](https://)")}>
-              Link
-            </Button>
-            <Button type="button" onPress={() => insert("`")}>
-              Code
-            </Button>
-          </ButtonGroup>
+          <div
+            aria-label="Formatting"
+            className="flex items-center gap-0.5"
+            role="group"
+          >
+            {FORMAT_ACTIONS.map((action) => (
+              <button
+                key={action.id}
+                className="inline-flex h-7 items-center rounded-md px-2 text-[12px] font-medium text-muted transition-colors hover:bg-default/60 hover:text-foreground"
+                title={action.title}
+                type="button"
+                onClick={() => insert(action.before, action.after)}
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
         ) : null}
       </div>
       <TextField
@@ -60,7 +104,7 @@ export function MarkdownField({
         isReadOnly={readOnly}
         name={name}
       >
-        <TextArea ref={ref} fullWidth rows={6} />
+        <TextArea ref={ref} fullWidth className="!text-[13px]" rows={5} />
       </TextField>
     </div>
   );

@@ -160,6 +160,8 @@ From the repository, against a running server and the database it uses:
 VERK_BASE_URL=http://localhost:23817 bun run mcp:acceptance
 ```
 
-It makes a temporary admin key, runs a first agent session end to end (connect,
-orient, file, change safely, read back, remove), deletes everything it created,
-and exits non-zero if any of its checks fails.
+It runs as a team that already exists — the first team and its first owner, or
+the ones `VERK_TEAM_SLUG` and `VERK_USER_EMAIL` name — makes a temporary admin
+key, runs a first agent session end to end (connect, orient, file, change
+safely, read back, remove), deletes everything it created, and exits non-zero if
+any of its checks fails.

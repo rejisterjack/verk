@@ -141,7 +141,7 @@ Cron routes (bearer `CRON_SECRET`, 404 without it):
 
 - `/api/cron/cycles` — daily; cycle rollover, snapshots, and it also drains due
   background jobs.
-- `/api/cron/demo-reset` — daily, demo host only.
+
 - `/api/cron/jobs` — drains due jobs and webhook retries. **Not scheduled by
   `vercel.json`** (the Hobby plan's two-cron budget is used); schedule it on
   Pro or from an external scheduler for a timed drain as well.
@@ -179,7 +179,7 @@ by `lib/offline/sync-engine.ts`.
   keep-mine/keep-server dialog, and parked ops never re-enter the queue.
 - Retries use `nextAttemptAt` scheduling — never an inline sleep in the queue
   loop.
-- The cache self-heals stale seed rows on hydrate (`lib/offline/reconcile.ts`).
+- The cache self-heals stale cached rows on hydrate (`lib/offline/reconcile.ts`).
 - Document saves queue with `workspaceId` and flush to the workspace PATCH with
   `baseMarkdown`, preserving the three-way merge end to end.
 

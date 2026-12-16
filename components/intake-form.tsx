@@ -116,7 +116,12 @@ export function IntakeForm({
         <span className="text-[12px] text-muted">
           Files a new issue in Backlog and opens it immediately.
         </span>
-        <Button size="sm" type="submit" variant="primary">
+        <Button
+          className="text-[12px]"
+          size="sm"
+          type="submit"
+          variant="primary"
+        >
           Create issue
         </Button>
       </div>

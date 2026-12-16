@@ -149,7 +149,7 @@ export default async function ImportPage({
               name="file"
               type="file"
             />
-            <Button size="sm" type="submit">
+            <Button className="h-8 text-[12px]" size="sm" type="submit">
               Upload CSV
             </Button>
           </form>

@@ -14,7 +14,6 @@ export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
     path: "prisma/migrations",
-    seed: "tsx prisma/seed.ts",
   },
   datasource: {
     // CLI / migrations use the direct (non-pooler) Neon URL when available

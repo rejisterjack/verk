@@ -26,35 +26,54 @@ export function CreateTemplateForm({
 }) {
   return (
     <ActionForm
+      data-compact-form
       action={action}
-      className="space-y-2"
+      className="space-y-2.5"
       successMessage="Template added"
     >
       <TextField isRequired name="name">
-        <Label>Template name</Label>
-        <Input placeholder="Template name" />
+        <Label className="!text-[12px] !font-medium !text-muted">
+          Template name
+        </Label>
+        <Input
+          className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none"
+          placeholder="Template name"
+        />
       </TextField>
       <TextField isRequired name="title">
-        <Label>Issue title</Label>
-        <Input placeholder="Issue title" />
+        <Label className="!text-[12px] !font-medium !text-muted">
+          Issue title
+        </Label>
+        <Input
+          className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none"
+          placeholder="Issue title"
+        />
       </TextField>
       <TextField name="description">
-        <Label>Description</Label>
-        <TextArea placeholder="Description" />
+        <Label className="!text-[12px] !font-medium !text-muted">
+          Description
+        </Label>
+        <TextArea className="!text-[12px]" placeholder="Description" />
       </TextField>
-      <SelectField
-        defaultValue="NONE"
-        label="Priority"
-        name="priority"
-        options={TEMPLATE_PRIORITY_OPTIONS}
-      />
-      <SelectField
-        defaultValue="NONE"
-        label="Estimate"
-        name="estimate"
-        options={estimateOptions(normalizeScale(estimateScale))}
-      />
-      <Button type="submit">Save template</Button>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <SelectField
+          defaultValue="NONE"
+          label="Priority"
+          name="priority"
+          options={TEMPLATE_PRIORITY_OPTIONS}
+          size="sm"
+        />
+        <SelectField
+          defaultValue="NONE"
+          label="Estimate"
+          name="estimate"
+          options={estimateOptions(normalizeScale(estimateScale))}
+          size="sm"
+        />
+      </div>
+      <Button className="h-7 text-[12px]" size="sm" type="submit">
+        Save template
+      </Button>
     </ActionForm>
   );
 }
@@ -70,38 +89,49 @@ export function UpdateTemplateForm({
 }) {
   return (
     <ActionForm
+      data-compact-form
       action={action}
-      className="space-y-2"
+      className="space-y-2.5"
       successMessage="Template saved"
     >
       <TextField isRequired defaultValue={template.name} name="name">
-        <Label>Template name</Label>
-        <Input />
+        <Label className="!text-[12px] !font-medium !text-muted">
+          Template name
+        </Label>
+        <Input className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none" />
       </TextField>
       <TextField isRequired defaultValue={template.title} name="title">
-        <Label>Issue title</Label>
-        <Input />
+        <Label className="!text-[12px] !font-medium !text-muted">
+          Issue title
+        </Label>
+        <Input className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none" />
       </TextField>
       <TextField defaultValue={template.description} name="description">
-        <Label>Description</Label>
-        <TextArea />
+        <Label className="!text-[12px] !font-medium !text-muted">
+          Description
+        </Label>
+        <TextArea className="!text-[12px]" />
       </TextField>
-      <SelectField
-        defaultValue={template.priority}
-        label="Priority"
-        name="priority"
-        options={TEMPLATE_PRIORITY_OPTIONS}
-      />
-      <SelectField
-        defaultValue={template.estimate}
-        label="Estimate"
-        name="estimate"
-        options={estimateOptions(
-          normalizeScale(estimateScale),
-          template.estimate,
-        )}
-      />
-      <Button size="sm" type="submit">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <SelectField
+          defaultValue={template.priority}
+          label="Priority"
+          name="priority"
+          options={TEMPLATE_PRIORITY_OPTIONS}
+          size="sm"
+        />
+        <SelectField
+          defaultValue={template.estimate}
+          label="Estimate"
+          name="estimate"
+          options={estimateOptions(
+            normalizeScale(estimateScale),
+            template.estimate,
+          )}
+          size="sm"
+        />
+      </div>
+      <Button className="h-7 text-[12px]" size="sm" type="submit">
         Update
       </Button>
     </ActionForm>

@@ -49,10 +49,12 @@ export default async function TemplatesPage({
         description="Apply these from the new-issue form"
         title="Templates"
       />
-      <CreateTemplateForm
-        action={create}
-        estimateScale={teamCtx.team.estimateScale}
-      />
+      <div className="rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <CreateTemplateForm
+          action={create}
+          estimateScale={teamCtx.team.estimateScale}
+        />
+      </div>
       {templates.length === 0 ? (
         <EmptyState
           description="Create a template to speed up new issues."
@@ -63,7 +65,7 @@ export default async function TemplatesPage({
           {templates.map((template) => (
             <li
               key={template.id}
-              className="rounded-lg border border-separator p-3"
+              className="rounded-xl border border-separator bg-overlay p-5 shadow-sm"
             >
               <UpdateTemplateForm
                 action={async (formData) => {

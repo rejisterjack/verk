@@ -67,11 +67,11 @@ export function McpShowcase() {
   };
 
   return (
-    <section className="relative border-t border-separator/80 py-24 overflow-hidden">
+    <section className="relative overflow-hidden border-t border-separator bg-surface/65 py-24 dark:bg-surface/40">
       {/* Background glow */}
       <div
         aria-hidden
-        className="pointer-events-none absolute -bottom-24 right-0 h-96 w-96 rounded-full bg-accent/10 blur-3xl"
+        className="pointer-events-none absolute bottom-10 right-12 h-72 w-72 rounded-full bg-accent/10 blur-3xl"
       />
 
       <div className="mx-auto max-w-6xl px-6">
@@ -100,14 +100,14 @@ export function McpShowcase() {
             </p>
 
             {/* Config Snippet Switcher */}
-            <div className="rounded-lg border border-separator/80 bg-surface/70 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator/50 pb-3">
-                <div className="flex gap-2">
+            <div className="rounded-lg border border-separator bg-overlay p-4 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator pb-3">
+                <div className="flex gap-1.5">
                   {(["cursor", "claude", "windsurf"] as const).map((tab) => (
                     <Button
                       key={tab}
                       aria-pressed={activeTab === tab}
-                      className={`h-auto rounded-md px-3 py-1 font-mono text-xs font-medium capitalize ${activeTab === tab ? "bg-accent text-accent-foreground font-semibold" : "text-muted hover:text-foreground"}`}
+                      className={`h-7 rounded-md border px-3 font-mono text-xs font-medium capitalize ${activeTab === tab ? "border-transparent bg-accent font-semibold text-accent-foreground" : "border-transparent text-muted hover:bg-default hover:text-foreground"}`}
                       size="sm"
                       variant="ghost"
                       onPress={() => setActiveTab(tab)}
@@ -118,7 +118,7 @@ export function McpShowcase() {
                 </div>
 
                 <Button
-                  className="h-auto items-center gap-1 font-mono text-xs text-muted hover:text-foreground"
+                  className="h-7 items-center gap-1.5 px-2.5 font-mono text-xs text-muted hover:bg-default hover:text-foreground"
                   size="sm"
                   variant="ghost"
                   onPress={handleCopy}
@@ -137,14 +137,14 @@ export function McpShowcase() {
                 </Button>
               </div>
 
-              <pre className="mt-3 overflow-x-auto font-mono text-xs leading-relaxed text-foreground/90 p-1">
+              <pre className="mt-3 overflow-x-auto rounded-md border border-separator/70 bg-surface/75 p-3 font-mono text-xs leading-relaxed text-foreground">
                 {configSnippets[activeTab]}
               </pre>
             </div>
 
             <div>
               <NextLink
-                className="inline-flex items-center gap-2 text-sm font-semibold text-accent hover:underline"
+                className="inline-flex min-h-7 items-center gap-2 text-sm font-semibold text-accent hover:underline"
                 href="/docs#mcp"
               >
                 Read MCP integration specification
@@ -155,9 +155,9 @@ export function McpShowcase() {
 
           {/* Right Column: Live Terminal Simulation */}
           <div className="min-w-0 lg:col-span-6">
-            <div className="rounded-xl border border-separator/80 bg-surface/90 shadow-2xl backdrop-blur-xl overflow-hidden">
+            <div className="overflow-hidden rounded-xl border border-separator bg-overlay shadow-xl">
               {/* Terminal Titlebar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator/60 bg-surface px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator bg-surface/80 px-4 py-3">
                 <div className="flex items-center gap-2">
                   <CommandLineIcon className="h-4 w-4 text-accent" />
                   <span className="font-mono text-xs font-semibold text-foreground">
@@ -165,20 +165,24 @@ export function McpShowcase() {
                   </span>
                 </div>
                 <Button
-                  className="h-auto items-center gap-1.5 rounded-md px-3 py-1 font-mono text-xs font-semibold shadow-xs"
+                  className="h-8 items-center gap-1.5 rounded-md px-3 font-mono text-xs font-semibold shadow-xs"
                   isDisabled={isSimulating}
                   size="sm"
                   onPress={runSimulation}
                 >
                   <PlayIcon className="h-3.5 w-3.5" />
                   <span>
-                    {isSimulating ? "Executing..." : "Run Agent Simulation"}
+                    {isSimulating
+                      ? "Executing..."
+                      : simStep >= 3
+                        ? "Replay Simulation"
+                        : "Run Agent Simulation"}
                   </span>
                 </Button>
               </div>
 
               {/* Console log area */}
-              <div className="min-h-[290px] p-5 font-mono text-xs space-y-3 bg-background/80">
+              <div className="min-h-[310px] space-y-3 bg-surface/40 p-5 font-mono text-xs">
                 <div className="text-muted">
                   <span className="text-accent font-semibold">$</span> claude
                   &quot;Inspect failing auth test and file an urgent issue in
@@ -248,7 +252,7 @@ export function McpShowcase() {
               </div>
 
               {/* Terminal Footer */}
-              <div className="border-t border-separator/40 bg-surface px-4 py-2 text-[11px] font-mono text-muted flex items-center justify-between">
+              <div className="flex items-center justify-between border-t border-separator bg-surface/80 px-4 py-2 text-[11px] font-mono text-muted">
                 <span>Protocol: Model Context Protocol v1.0</span>
                 <span className="text-accent font-semibold">
                   Zero middleware required

@@ -52,7 +52,7 @@ export function BurndownChart({
         viewBox={`0 0 ${W} ${H}`}
       >
         <title>{`Burndown (${unit}): ${last ? `${last.remaining} remaining` : "no data"}`}</title>
-        {[0, 0.5, 1].map((t) => (
+        {(max >= 2 ? [0, 0.5, 1] : [0, 1]).map((t) => (
           <g key={t}>
             <line
               stroke="currentColor"

@@ -3,7 +3,7 @@
 import { Bars3Icon, XMarkIcon } from "@heroicons/react/24/outline";
 import { Button } from "@heroui/react";
 import NextLink from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { ThemeSwitch } from "@/components/theme-switch";
@@ -11,26 +11,17 @@ import { VerkLogo } from "@/components/verk-logo";
 import { siteConfig } from "@/config/site";
 
 export function MarketingNavbar({
-  demoMode = false,
   privateHost = false,
   signedIn = false,
 }: {
-  demoMode?: boolean;
   privateHost?: boolean;
   signedIn?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const pathname = usePathname();
   const router = useRouter();
-  const ctaHref = privateHost
-    ? siteConfig.links.deploy
-    : demoMode
-      ? "/login"
-      : "/register";
-  const ctaLabel = privateHost
-    ? "Deploy your own"
-    : demoMode
-      ? "Try demo"
-      : "Start free";
+  const ctaHref = privateHost ? siteConfig.links.deploy : "/register";
+  const ctaLabel = privateHost ? "Deploy your own" : "Start free";
   const openCta = () => {
     if (ctaHref.startsWith("http")) {
       window.location.assign(ctaHref);
@@ -46,25 +37,31 @@ export function MarketingNavbar({
       <header className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-6">
         <div className="flex items-center gap-8">
           <NextLink
-            className="group flex items-center transition-transform hover:scale-[1.02]"
+            className="group flex items-center transition-opacity hover:opacity-85"
             href="/"
           >
             <VerkLogo size={28} />
           </NextLink>
           <ul className="hidden md:flex gap-6">
-            {siteConfig.navItems.map((item) => (
-              <li key={item.href}>
-                <NextLink
-                  className="text-sm text-muted hover:text-foreground transition-colors"
-                  href={item.href}
-                >
-                  {item.label}
-                </NextLink>
-              </li>
-            ))}
+            {siteConfig.navItems.map((item) => {
+              const active =
+                pathname === item.href || pathname.startsWith(`${item.href}/`);
+
+              return (
+                <li key={item.href}>
+                  <NextLink
+                    aria-current={active ? "page" : undefined}
+                    className={`inline-flex min-h-7 items-center rounded-md px-1.5 text-sm transition-colors ${active ? "font-medium text-foreground" : "text-muted hover:text-foreground"}`}
+                    href={item.href}
+                  >
+                    {item.label}
+                  </NextLink>
+                </li>
+              );
+            })}
             <li>
               <a
-                className="text-sm text-muted hover:text-foreground transition-colors"
+                className="inline-flex min-h-7 items-center rounded-md px-1.5 text-sm text-muted hover:text-foreground transition-colors"
                 href={siteConfig.links.github}
                 rel="noopener noreferrer"
                 target="_blank"
@@ -100,14 +97,14 @@ export function MarketingNavbar({
           <Button
             isIconOnly
             aria-label="Toggle menu"
-            className="size-10 min-w-0"
+            className="size-9 min-w-0 rounded-md"
             variant="ghost"
             onPress={() => setOpen((v) => !v)}
           >
             {open ? (
-              <XMarkIcon className="h-6 w-6" />
+              <XMarkIcon className="h-5 w-5" />
             ) : (
-              <Bars3Icon className="h-6 w-6" />
+              <Bars3Icon className="h-5 w-5" />
             )}
           </Button>
         </div>
@@ -117,7 +114,7 @@ export function MarketingNavbar({
           {siteConfig.navMenuItems.map((item) => (
             <NextLink
               key={item.href}
-              className="py-1 text-sm text-muted transition-colors hover:text-foreground"
+              className="inline-flex min-h-9 items-center py-1 text-sm text-muted transition-colors hover:text-foreground"
               href={item.href}
               onClick={() => setOpen(false)}
             >
@@ -125,7 +122,7 @@ export function MarketingNavbar({
             </NextLink>
           ))}
           <a
-            className="py-1 text-sm text-muted transition-colors hover:text-foreground"
+            className="inline-flex min-h-9 items-center py-1 text-sm text-muted transition-colors hover:text-foreground"
             href={siteConfig.links.github}
             rel="noopener noreferrer"
             target="_blank"

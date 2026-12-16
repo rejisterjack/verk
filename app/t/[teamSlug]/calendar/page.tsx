@@ -166,11 +166,11 @@ export default async function CalendarPage({
                   key={key ?? `pad-${index}`}
                   className={
                     !day
-                      ? "min-h-28 bg-surface/40 p-2"
+                      ? "min-h-28 bg-surface p-2"
                       : isToday
-                        ? "min-h-28 bg-accent/5 p-2"
+                        ? "min-h-28 bg-overlay p-2 ring-1 ring-inset ring-accent/50"
                         : isWeekend
-                          ? "min-h-28 bg-surface/60 p-2"
+                          ? "min-h-28 bg-background p-2"
                           : "min-h-28 bg-overlay p-2"
                   }
                 >

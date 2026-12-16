@@ -10,7 +10,6 @@
 
 Minimal project management for solo developers and small teams — issues, cycles, board & list views, team RBAC, and a built-in MCP server so AI agents can work your backlog natively.
 
-**Live demo (fake data, resets daily): [verk.rejisterjack.com](https://verk.rejisterjack.com) — sign in as `demo@verk.dev` / `demo1234`**
 
 ## Screenshots
 
@@ -70,7 +69,7 @@ Minimal project management for solo developers and small teams — issues, cycle
 - Passkeys (Account → Passkeys): sign in with a fingerprint, face or device PIN and no password or code (WebAuthn via `@simplewebauthn`). A passkey needs the device plus a local unlock, so it replaces the TOTP step; sign-in checks the signature, the site (`AUTH_URL`), a single-use five-minute challenge and a forward-moving counter. Up to 10 per person; adding and removing are in the audit log. The relying-party id is the host of `AUTH_URL`, so a passkey only works on the site it was made for
 - Coding-agent delegation (Settings → Agents; `GET`/`POST /api/teams/{id}/agent/claims`; MCP `claim_issue`, `agent_heartbeat`, `report_result`, `release_issue`): an agent takes a 30-minute lease on an issue (up to 4 hours), becomes the assignee and moves it to In progress, keeps the lease alive with heartbeats and reports back. Two agents can't hold one issue (the take is a compare-and-set), an agent holds at most 5 at once, and if it goes quiet the lease runs out and the issue is free again. A finished claim posts the agent's note as a comment; a failed or released one returns the issue to Todo, unassigned. Admins can take an issue back (audited)
 - GitLab: merge requests that mention `ENG-12` link to the issue, opening one starts it, and merging finishes it ("fixes ENG-12", or the team's merge-completes switch) — the same rules as GitHub. Set the team's GitLab project, `GITLAB_WEBHOOK_SECRET`, and add `/api/gitlab/webhook` with the "Merge request events" trigger and that secret as the token
-- Privacy and compliance: Account → Your data downloads everything Verk holds about you as JSON (no secrets) and can erase your account (password-confirmed, off on the demo; identity is removed, issues and comments stay as "Deleted user", and a sole owner must hand over or delete the team first). Teams choose how long to keep audit entries (30 days to 2 years, or forever), and admins can download the audit log as CSV. This is tooling, not a certification: SOC 2 and similar are audits of your own processes
+- Privacy and compliance: Account → Your data downloads everything Verk holds about you as JSON (no secrets) and can erase your account (password-confirmed; identity is removed, issues and comments stay as "Deleted user", and a sole owner must hand over or delete the team first). Teams choose how long to keep audit entries (30 days to 2 years, or forever), and admins can download the audit log as CSV. This is tooling, not a certification: SOC 2 and similar are audits of your own processes
 - Concurrent document edits: if someone saves a document while you edit it, the two changes are merged by line when they touch different places, and refused with a clear message when they touch the same lines, never silently overwritten. Issues use revision checks with a keep-mine/keep-theirs dialog
 - Installed-app shortcuts (New issue, My issues, Inbox) and "Share to Verk": share a link or text from another app to start a pre-filled issue. Verk is PWA-only — install it from the browser instead of maintaining separate desktop or mobile shells
 - Issue list display options: group by
@@ -109,13 +108,9 @@ Minimal project management for solo developers and small teams — issues, cycle
 - Sentry application telemetry, admin deployment diagnostics, logical backup/restore commands and a recovery runbook
 - One-click Vercel + Neon deploy — **no Docker**
 
-## Demo
+## Walkthrough
 
-The public host [verk.rejisterjack.com](https://verk.rejisterjack.com) is a **shared writable playground** with fake data (`DEMO_MODE=true`). Sign in as `demo@verk.dev` / `demo1234`. Open registration and team deletion are off. Issue/board edits work so you can try the product; data resets daily. Do not put secrets there — self-host for private data.
-
-Walk the demo: command palette search, create with labels and estimate, board drag, inbox snooze, Settings → Import.
-
-Demo clip: [docs/demo.gif](docs/demo.gif).
+Demo clip: [docs/demo.gif](docs/demo.gif) — command palette search, create with labels and estimate, board drag, inbox snooze, Settings → Import.
 
 ## Quick start (local)
 
@@ -124,27 +119,26 @@ cp .env.example .env
 # Required: DATABASE_URL, DIRECT_URL, AUTH_SECRET, AUTH_URL
 bun install
 bun run db:migrate
-bun run db:seed
 bun run dev
 ```
 
 If something is off, `bun run doctor` checks the environment, the database, its migrations, the generated Prisma client, the dev server and the MCP endpoint, and says what to do. To work against a local database instead of a remote one, see [docs/local-database.md](docs/local-database.md).
 
-Seeded demo login: `demo@verk.dev` / `demo1234` · team slug `acme-engineering`
+The database is never seeded: it starts empty, and the first account you register at `/register` creates its own team.
 
 ## Run with Docker (optional)
 
-Prefer a container? `docker compose up -d` builds the images, starts Postgres with pgvector and RustFS object storage, applies the migrations, and serves Verk at <http://localhost:23817> — the same port as `bun run dev` — with an empty database: register your own account (the demo team is opt-in through `SEED_DEMO`). Nothing else needs to be installed. Configuration, backup and troubleshooting: [docs/docker.md](docs/docker.md).
+Prefer a container? `docker compose up -d` builds the images, starts Postgres with pgvector and RustFS object storage, applies the migrations, and serves Verk at <http://localhost:23817> — the same port as `bun run dev` — with an empty database: register your own account. Nothing else needs to be installed. Configuration, backup and troubleshooting: [docs/docker.md](docs/docker.md).
 
 ## Deploy checklist
 
 1. Create a Neon project; copy pooled `DATABASE_URL` and direct `DIRECT_URL`.
 2. Deploy to Vercel. The button asks for the four required variables: `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET`, and `AUTH_URL`. Add GitHub, Resend, or Blob from `.env.example` only for those features.
 3. `vercel-build` runs `prisma migrate deploy` then `next build --webpack`.
-4. Sign in (or seed), confirm issues/board, point your domain.
+4. Register your account, create a team, confirm issues/board, point your domain.
 5. `GET /api/health` should return 200 once the app and database are up.
-6. Cron routes are `GET /api/cron/cycles`, `GET /api/cron/jobs`, and `GET /api/cron/demo-reset`. Send `Authorization: Bearer $CRON_SECRET`. Without the secret they stay off (404). `vercel.json` schedules only cycles and demo-reset (the Vercel Hobby plan allows two crons). Background jobs and webhook retries do not wait for that daily run: the queue is also drained for a few seconds right after any write that may have queued work, and the daily cron inside the cycles route is the backstop for whatever is left. To run the queue on a schedule as well, schedule `/api/cron/jobs` — on Vercel Pro, or from any external scheduler — with the same bearer header.
-7. A private host is a normal deployment: sign-in is required and data stays in your database. `DEMO_MODE=true` is the public demo only. It resets on the demo cron and must not be set on a private host.
+6. Cron routes are `GET /api/cron/cycles` and `GET /api/cron/jobs`. Send `Authorization: Bearer $CRON_SECRET`. Without the secret they stay off (404). `vercel.json` schedules only cycles (the Vercel Hobby plan allows two crons). Background jobs and webhook retries do not wait for that daily run: the queue is also drained for a few seconds right after any write that may have queued work, and the daily cron inside the cycles route is the backstop for whatever is left. To run the queue on a schedule as well, schedule `/api/cron/jobs` — on Vercel Pro, or from any external scheduler — with the same bearer header.
+7. A private host is a normal deployment: sign-in is required and data stays in your database.
 8. Turn on Slack with `SLACK_SIGNING_SECRET` and `SLACK_BOT_TOKEN`, SCIM with `SCIM_TOKEN`, AI summaries and triage with `AI_API_KEY`, and git status with `GITHUB_WEBHOOK_SECRET` plus `GITLAB_WEBHOOK_SECRET`. Missing `AI_API_KEY` is a supported setup: summaries fall back to a keyword extract.
 9. Microsoft Clarity records sessions only when `NEXT_PUBLIC_CLARITY_PROJECT_ID` is set on the production environment. Leave it empty for a private self-host. The value is read at build time, so a new production deployment is required after setting it. There is no preview deployment.
 
@@ -165,8 +159,7 @@ Copy [`.env.example`](.env.example). Core + integrations for full product surfac
 | `NEXT_PUBLIC_PWA_OFFLINE`                  | Offline outbox (`true` default; set `false` to disable)                                                                  |
 | `GITHUB_WEBHOOK_SECRET`                    | HMAC secret for `POST /api/github/webhook`                                                                               |
 | `GITHUB_TOKEN`                             | Comments on linked pull requests when issue status changes, and lists open pull requests for an issue's branch           |
-| `DEMO_RESET_SECRET`                        | Header `x-demo-reset-secret` for `POST /api/demo/reset` when `DEMO_MODE=true`                                            |
-| `CRON_SECRET`                              | Bearer for the Vercel crons `/api/cron/cycles`, `/api/cron/jobs`, and `/api/cron/demo-reset`. Without it they return 404 |
+| `CRON_SECRET`                              | Bearer for the Vercel crons `/api/cron/cycles` and `/api/cron/jobs`. Without it they return 404                          |
 | `LOG_LEVEL`                                | Optional. Structured log verbosity: `debug` (also traces every domain-event handler), `info` (default), `warn`, `error`  |
 | `INTAKE_TOKEN`                             | Bearer for `POST /api/teams/{teamId}/intake` (create an issue from an outside form)                                      |
 | `EMAIL_INTAKE_TOKEN`                       | Bearer for `POST /api/teams/{teamId}/email`. Turns inbound email into a triage issue. See [docs/integrations/email-intake.md](docs/integrations/email-intake.md)  |
@@ -255,13 +248,13 @@ Resources: `verk://backlog`, `verk://cycles`, `verk://context/{snapshotId}`, `ve
 
 **Key roles.** Each API key has a role: `GUEST` (read-only), `MEMBER` (the default) or `ADMIN`. A key can never be more powerful than the person who created it, and its power is capped by that person's _current_ team role. Demote the creator and their keys weaken at once; remove them from the team, or have SCIM deactivate them, and their keys stop working. Write tools need `MEMBER` or higher. Keys created before roles existed were backfilled to `ADMIN`, so nothing broke. Rotate them to a lower role when you can.
 
-Smoke test: `bun run mcp:smoke` (requires `VERK_API_KEY` and `VERK_BASE_URL`). Acceptance run: `bun run mcp:acceptance` (a first agent session, end to end, against a running server; it cleans up after itself).
+Smoke test: `bun run mcp:smoke` (requires `VERK_API_KEY` and `VERK_BASE_URL`). Acceptance run: `bun run mcp:acceptance` (a first agent session, end to end, against a running server, as the first team and its first owner — or the ones `VERK_TEAM_SLUG` / `VERK_USER_EMAIL` name; it cleans up after itself).
 
 `POST /api/agent` is a smaller issue-only agent. It needs `AI_API_KEY` (optional `AI_API_URL`, `AI_MODEL`) and `Authorization: Bearer verk_…` with JSON `{ "teamId", "prompt" }`. It creates or updates issues with the key's own role; `GUEST` keys are refused. Prompts that ask to open or merge a pull request are refused. Bad input returns 400, an unusable model reply 502, and a model that takes longer than 15 seconds 504. MCP remains the fuller tool surface.
 
 ## Launch QA (manual)
 
-On seeded `acme-engineering` after migrate + seed:
+On your own team, after registering and creating it:
 
 1. ⌘K search `1` → set status via palette
 2. Create issue with project, labels, estimate, due date
@@ -274,7 +267,7 @@ On seeded `acme-engineering` after migrate + seed:
 
 ## CI/CD
 
-CI runs on a push to `main` and on pull requests targeting `main` or `dev`; a tag push, a schedule, or a manual run does not start it. CD has one target: Vercel builds and deploys only when the git ref is `main`. Lint, typecheck, unit tests, a production build, migrations, seed, and the Playwright suite run on every CI run. CI provisions an isolated PostgreSQL 16 service for the browser tests, so it never needs a shared database secret and never skips E2E silently.
+CI runs on a push to `main` and on pull requests targeting `main` or `dev`; a tag push, a schedule, or a manual run does not start it. CD has one target: Vercel builds and deploys only when the git ref is `main`. Lint, typecheck, unit tests, a production build, migrations and the Playwright suite run on every CI run. CI provisions an isolated PostgreSQL 16 service for the browser tests, so it never needs a shared database secret and never skips E2E silently.
 
 ## SCIM and SAML
 
@@ -314,7 +307,7 @@ Verk has no Electron, iOS, or Android shell to build, sign, and publish separate
   sub-issues and document saves. State-changing operations supersede older queued state for
   the same target, while additive activity remains ordered.
 - Initiatives, SLA hour targets, and GitHub pull-request links are included. Status changes comment on linked pull requests when `GITHUB_TOKEN` is set. Verk does not merge pull requests.
-- MCP has its own request budget: 240 requests per minute per key and 600 per client IP by default (`MCP_RATE_LIMIT_PER_KEY`, `MCP_RATE_LIMIT_PER_IP`), answered with 429 and a `Retry-After` header. SCIM, SAML, Linear import, the GitHub webhook, Slack, the issue agent, sign-in and demo reset are limited to 20 requests per minute per client IP (30 for sign-in routes). The counter lives in Postgres, so it is shared by every serverless instance, and the 21st request returns 429. If the database is briefly unreachable the limiter falls back to a per-instance counter instead of failing requests. Knowledge surfaces throttle independently: page saves 60/min per user, comments 20/min, share-link views 30/min per IP, exports/imports 10/hour, agent context generation 10/min.
+- MCP has its own request budget: 240 requests per minute per key and 600 per client IP by default (`MCP_RATE_LIMIT_PER_KEY`, `MCP_RATE_LIMIT_PER_IP`), answered with 429 and a `Retry-After` header. SCIM, SAML, Linear import, the GitHub webhook, Slack, the issue agent and sign-in are limited to 20 requests per minute per client IP (30 for sign-in routes). The counter lives in Postgres, so it is shared by every serverless instance, and the 21st request returns 429. If the database is briefly unreachable the limiter falls back to a per-instance counter instead of failing requests. Knowledge surfaces throttle independently: page saves 60/min per user, comments 20/min, share-link views 30/min per IP, exports/imports 10/hour, agent context generation 10/min.
 - `GET /api/teams/{teamId}/export` downloads the team's issues as CSV or JSON (number, title, description, status, priority, estimate, people, project, cycle, labels, parent, due date and timestamps). It does not include comments, attachments or activity history.
 - Releases belong to a pipeline, and each pipeline has its own ordered stages (rename, reorder and delete them on the Releases page). Deleting a stage moves its issues to the first remaining stage.
 

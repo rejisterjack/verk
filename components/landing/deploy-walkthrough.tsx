@@ -33,12 +33,12 @@ export function DeployWalkthrough() {
       description:
         "Create a free database in Neon with one click. Copy the connection string. Neon auto-scales to zero when idle so you never pay for dormant servers.",
       callout: (
-        <div className="mt-4 flex items-center justify-between rounded-lg border border-separator/70 bg-background/80 px-3 py-2 text-xs font-mono">
-          <span className="truncate text-muted mr-2">
-            DATABASE_URL=&quot;postgresql://...&quot;
+        <div className="mt-5 flex items-center justify-between gap-2 rounded-md border border-separator bg-surface px-3 py-1.5 text-xs font-mono">
+          <span className="truncate text-muted" title={sampleConnectionString}>
+            postgres://neon.tech/verk
           </span>
           <Button
-            className="h-auto shrink-0 items-center gap-1 text-accent hover:underline"
+            className="h-7 shrink-0 items-center gap-1 px-2.5 text-xs text-accent hover:bg-default"
             size="sm"
             variant="ghost"
             onPress={handleCopy}
@@ -66,9 +66,9 @@ export function DeployWalkthrough() {
       description:
         "Click the Vercel Deploy button. Paste your Neon URL and an AUTH_SECRET. Vercel provisions the full Next.js App Router project and sets up edge caching.",
       callout: (
-        <div className="mt-4">
+        <div className="mt-5">
           <Link
-            className="inline-flex items-center gap-2 rounded-md border border-separator bg-background px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-surface"
+            className="inline-flex h-10 items-center gap-2 rounded-md border border-separator bg-surface px-4 text-xs font-semibold text-foreground transition-colors hover:border-foreground/30 hover:bg-default"
             href={siteConfig.links.deploy}
             rel="noopener noreferrer"
             target="_blank"
@@ -90,7 +90,7 @@ export function DeployWalkthrough() {
       description:
         "Prisma executes schema migrations automatically during the build phase. Invite team members by email or connect Cursor via MCP immediately.",
       callout: (
-        <div className="mt-4 flex items-center gap-2 rounded-lg border border-success/30 bg-success-soft px-3 py-2 text-xs text-success-soft-foreground font-mono">
+        <div className="mt-5 flex h-10 items-center gap-2 rounded-md border border-success/30 bg-success-soft px-3 text-xs font-mono text-success-soft-foreground">
           <CheckIcon className="h-4 w-4 shrink-0" />
           <span>Migrations applied</span>
         </div>
@@ -99,7 +99,7 @@ export function DeployWalkthrough() {
   ];
 
   return (
-    <section className="border-t border-separator/80 bg-surface/40 py-24">
+    <section className="border-t border-separator bg-background py-24">
       <div className="mx-auto max-w-6xl px-6">
         {/* Header */}
         <div className="mx-auto max-w-2xl text-center">
@@ -123,19 +123,19 @@ export function DeployWalkthrough() {
             return (
               <div
                 key={item.step}
-                className="relative flex min-w-0 flex-col justify-between rounded-lg border border-separator/80 bg-surface/90 p-7 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-accent/40 hover:shadow-lg"
+                className="relative flex min-w-0 flex-col justify-between rounded-lg border border-separator bg-overlay p-7 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-md"
               >
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-soft text-accent-soft-foreground ring-1 ring-accent/25">
                       <Icon className="h-5 w-5" />
                     </span>
-                    <span className="rounded-full bg-background/80 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-muted border border-separator/50">
+                    <span className="rounded-full border border-separator bg-surface px-2.5 py-0.5 font-mono text-[11px] font-semibold text-muted">
                       {item.badge}
                     </span>
                   </div>
 
-                  <h3 className="mt-5 font-display text-xl font-bold text-foreground">
+                  <h3 className="mt-5 font-display text-xl font-semibold tracking-[-0.02em] text-foreground">
                     {item.title}
                   </h3>
                   <p className="mt-2 text-sm leading-relaxed text-muted">

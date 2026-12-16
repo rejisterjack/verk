@@ -782,7 +782,7 @@ const coveredIndexes = new Map<string, number>();
 /**
  * Whether the index can be trusted for a word search: every live issue of the team
  * has a row. "At least one row" was the old test, and it failed exactly when an index
- * was partly built — a seeded team whose first edited issue got indexed, or a rebuild
+ * was partly built — a team whose first edited issue got indexed, or a rebuild
  * that stopped half way — after which search silently missed everything not yet indexed.
  * The answer is kept for a few minutes so a burst of searches does not count twice each.
  */
@@ -839,7 +839,7 @@ export async function searchTeam(
   const indexed = await indexCoversLiveIssues(teamId);
 
   if (!indexed) {
-    // A fresh seed, a rebuild that stopped half way, an index that fell behind: answer
+    // A rebuild that stopped half way, an index that fell behind: answer
     // from the live tables this once and queue the durable rebuild so the next one is
     // both fast and complete. The dedupe key keeps that to one queued job per team.
     const { enqueueJob } = await import("@/lib/services/jobs");

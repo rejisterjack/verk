@@ -10,7 +10,6 @@ Requirements: Bun 1.4.5+ (the repo pins `packageManager`), Node 22+, and a Postg
 cp .env.example .env    # Required: DATABASE_URL, DIRECT_URL, AUTH_SECRET, AUTH_URL
 bun install
 bun run db:migrate
-bun run db:seed         # demo login: demo@verk.dev / demo1234, team slug acme-engineering
 bun run dev
 ```
 
@@ -29,11 +28,11 @@ bun run lint                                     # eslint .
 bunx tsc --noEmit                                # typecheck
 bun run test                                     # vitest run — the full unit suite
 bunx vitest run tests/unit/<file>.test.ts        # one file, while iterating
-bun run test:e2e                                 # Playwright (needs a migrated, seeded database)
+bun run test:e2e                                 # Playwright (needs a migrated database; it registers its own account)
 bun run db:drift                                 # migrations must reproduce schema.prisma (CI runs this too)
 ```
 
-Before declaring any source change done, run the gate from [AGENTS.md](AGENTS.md): `bunx tsc --noEmit && bunx eslint <changed files> && bunx vitest run`. For UI or accessibility changes, also live-verify in a browser (computed styles, plus a Lighthouse snapshot when the change touches a11y-relevant surfaces) and restore any demo data you moved. How the suites fit together: [docs/testing.md](docs/testing.md).
+Before declaring any source change done, run the gate from [AGENTS.md](AGENTS.md): `bunx tsc --noEmit && bunx eslint <changed files> && bunx vitest run`. For UI or accessibility changes, also live-verify in a browser (computed styles, plus a Lighthouse snapshot when the change touches a11y-relevant surfaces). How the suites fit together: [docs/testing.md](docs/testing.md).
 
 ## Pull requests
 

@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
+
 import { redirect } from "next/navigation";
 
 import { SubmitButton as Button } from "@/components/submit-button";
+import { VerkIcon } from "@/components/verk-logo";
 import { acceptWorkspaceInviteAction } from "@/lib/actions/workspaces";
 import { auth } from "@/lib/auth";
+
+export const metadata: Metadata = { title: "Workspace invite" };
 
 export default async function WorkspaceInvitePage({
   params,
@@ -19,18 +24,30 @@ export default async function WorkspaceInvitePage({
   }
 
   return (
-    <div className="mx-auto max-w-md space-y-4 text-center">
-      <h1 className="text-2xl font-semibold">Workspace invite</h1>
-      <p className="text-muted text-sm">
-        Signed in as {session.user.email}. Accept to join the workspace.
-      </p>
+    <div className="mx-auto w-full max-w-[420px] rounded-xl border border-separator bg-overlay p-6 shadow-xl sm:p-8">
+      <VerkIcon glow={false} size={44} />
+      <div className="mt-5">
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
+          Workspace invite
+        </h1>
+        <p className="mt-2 text-sm leading-relaxed text-muted">
+          Signed in as{" "}
+          <span className="font-medium text-foreground">
+            {session.user.email}
+          </span>
+          . Accept this invitation to join the workspace.
+        </p>
+      </div>
       <form
         action={async () => {
           "use server";
           await acceptWorkspaceInviteAction(token);
         }}
+        className="mt-6"
       >
-        <Button type="submit">Accept invite</Button>
+        <Button className="h-11 w-full" type="submit">
+          Accept invite
+        </Button>
       </form>
     </div>
   );

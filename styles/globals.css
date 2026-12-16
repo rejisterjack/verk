@@ -74,16 +74,16 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 :root,
 [data-theme="light"] {
-  --background: oklch(0.985 0.008 95);
+  --background: oklch(0.982 0.009 95);
   --foreground: oklch(0.2 0.02 250);
-  --surface: oklch(0.97 0.01 95);
-  --overlay: oklch(1 0 0);
+  --surface: oklch(0.958 0.012 95);
+  --overlay: oklch(0.992 0.006 95);
   --muted: oklch(0.48 0.02 250);
-  --separator: oklch(0.88 0.015 95);
+  --separator: oklch(0.875 0.015 95);
   --accent: oklch(0.46 0.12 175);
   --accent-foreground: oklch(0.99 0.01 175);
-  --default: oklch(0.94 0.012 95);
-  --field-background: oklch(0.995 0.005 95);
+  --default: oklch(0.935 0.012 95);
+  --field-background: oklch(0.99 0.006 95);
   --danger: oklch(0.55 0.18 25);
   --warning: oklch(0.55 0.16 65);
   --success: oklch(0.5 0.12 155);
@@ -286,16 +286,16 @@
 
   .verk-grain {
     background-image:
-      radial-gradient(ellipse 80% 50% at 20% -10%, oklch(0.72 0.08 175 / 0.18), transparent 55%),
-      radial-gradient(ellipse 60% 40% at 90% 10%, oklch(0.75 0.04 95 / 0.35), transparent 50%),
-      linear-gradient(180deg, oklch(0.99 0.01 95), oklch(0.96 0.012 95) 45%, oklch(0.985 0.008 95));
+      radial-gradient(ellipse 75% 45% at 20% 0%, oklch(0.72 0.08 175 / 0.15), transparent 60%),
+      radial-gradient(ellipse 60% 45% at 85% 15%, oklch(0.82 0.035 95 / 0.3), transparent 55%),
+      linear-gradient(180deg, oklch(0.986 0.009 95), oklch(0.968 0.011 95) 55%, oklch(0.982 0.009 95));
   }
 
   .dark .verk-grain {
     background-image:
-      radial-gradient(ellipse 80% 50% at 20% -10%, oklch(0.48 0.12 175 / 0.22), transparent 55%),
-      radial-gradient(ellipse 60% 40% at 90% 10%, oklch(0.28 0.03 250 / 0.5), transparent 50%),
-      linear-gradient(180deg, oklch(0.15 0.018 250), oklch(0.13 0.015 250) 50%, oklch(0.14 0.015 250));
+      radial-gradient(ellipse 75% 45% at 20% 0%, oklch(0.48 0.12 175 / 0.2), transparent 60%),
+      radial-gradient(ellipse 60% 45% at 85% 15%, oklch(0.26 0.03 250 / 0.45), transparent 55%),
+      linear-gradient(180deg, oklch(0.15 0.018 250), oklch(0.135 0.015 250) 55%, oklch(0.14 0.015 250));
   }
 
   .verk-grid {
@@ -518,7 +518,9 @@ html:root {
 }
 
 /* One control radius app-wide: 6px. HeroUI buttons default to a 24px pill and
-   inputs/selects to 12px — normalize every control to the app's 6px language.
+   inputs/selects/textareas to 12px — normalize every control to the app's 6px
+   language. (HeroUI v3 emits textareas as `.textarea`; `.text-area` is kept for
+   any raw slot usage.)
    Cards keep 8px (rounded-lg), dialogs and the command palette keep 12px, and true
    pills (badges, avatars, dots) are spans/divs so they stay round.
    Selectors are :root-prefixed so they beat HeroUI's defaults on specificity,
@@ -526,6 +528,7 @@ html:root {
 :root .button,
 :root .input,
 :root .text-area,
+:root .textarea,
 :root .select__trigger,
 :root .date-input-group,
 :root [data-slot="color-picker-trigger"] {
@@ -584,6 +587,30 @@ html:root {
 :root .list-box-item [data-slot="list-box-item-indicator"] {
   width: 0.875rem;
   height: 0.875rem;
+}
+
+/* Switches lay out inline (control + label) rather than stacked, and off-state
+   switches and unchecked checkboxes keep a visible hairline against light and
+   dark paper surfaces. */
+:root .switch {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+:root .switch:not([data-selected="true"]) .switch__control {
+  border: 1px solid color-mix(in oklch, var(--separator) 75%, var(--foreground) 25%);
+}
+
+:root .checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+:root .checkbox:not([data-selected="true"]) .checkbox__control {
+  border: 1.5px solid color-mix(in oklch, var(--separator) 70%, var(--foreground) 30%);
+  background-color: var(--field-background);
 }
 
 /* Respect the OS-level reduced-motion preference: collapse animations and transitions

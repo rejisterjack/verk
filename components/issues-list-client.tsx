@@ -1093,7 +1093,7 @@ export function IssuesListClient({
 
                   {/* Mono key */}
                   <NextLink
-                    className="w-16 shrink-0 truncate font-mono text-[11px] tabular-nums text-muted transition-colors hover:text-accent"
+                    className="inline-flex min-h-6 w-16 shrink-0 items-center truncate font-mono text-[11px] tabular-nums text-muted transition-colors hover:text-accent"
                     href={href}
                   >
                     {issueKey(teamSlug, issue.number)}
@@ -1115,7 +1115,7 @@ export function IssuesListClient({
                       ) : null}
                       <NextLink
                         className={clsx(
-                          "min-w-0 truncate font-medium transition-colors hover:text-accent",
+                          "inline-flex min-h-6 min-w-0 items-center truncate font-medium transition-colors hover:text-accent",
                           settled ? "text-muted" : "text-foreground",
                         )}
                         href={href}

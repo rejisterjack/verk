@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAsDemo } from "./helpers/auth";
+import { signIn } from "./helpers/auth";
 
 const MOBILE = { width: 390, height: 844 };
 const DESKTOP = { width: 1280, height: 800 };
@@ -9,7 +9,7 @@ test.describe("mobile shell", () => {
   test.use({ viewport: MOBILE });
 
   test.beforeEach(async ({ page }) => {
-    await loginAsDemo(page);
+    await signIn(page);
   });
 
   test("top bar replaces the sidebar below lg", async ({ page }) => {
@@ -110,7 +110,7 @@ test.describe("desktop shell regression", () => {
   test("sidebar is a static column and the top bar is hidden at lg+", async ({
     page,
   }) => {
-    await loginAsDemo(page);
+    await signIn(page);
     await page.goto("/t/acme-engineering/issues");
 
     const sidebar = page.locator("#verk-sidebar");

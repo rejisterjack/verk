@@ -67,7 +67,15 @@ export function SelectField({
       }
       onChange={(key) => onChange?.(key)}
     >
-      {hideLabel ? null : <Label>{label}</Label>}
+      {hideLabel ? null : (
+        <Label
+          className={
+            compact ? "!text-[12px] !font-medium !text-muted" : undefined
+          }
+        >
+          {label}
+        </Label>
+      )}
       <Select.Trigger
         className={[
           "min-w-0",

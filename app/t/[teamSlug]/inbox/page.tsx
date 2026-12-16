@@ -106,7 +106,7 @@ export default async function InboxPage({
             </NextLink>
             <form action={markAll}>
               <Button
-                className="h-7"
+                className="h-7 text-[12px]"
                 isDisabled={unreadCount === 0}
                 size="sm"
                 type="submit"

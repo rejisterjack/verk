@@ -32,12 +32,13 @@ DATABASE_URL_REMOTE=<the value DATABASE_URL had>
 DATABASE_URL=postgresql://postgres:verk@localhost:5432/verk?schema=public
 ```
 
-## 3. Migrate and seed
+## 3. Migrate
 
 ```sh
 bunx prisma migrate deploy
-bun run db:seed
 ```
+
+The database is never seeded: it stays empty until an account registers.
 
 ## 4. Restart the dev server
 

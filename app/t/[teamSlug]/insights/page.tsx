@@ -125,7 +125,7 @@ function CumulativeFlowChart({ flow }: { flow: FlowDay[] }) {
         role="img"
         viewBox={`0 0 ${svgW} ${padTop + chartH + padBottom}`}
       >
-        {[0, 0.5, 1].map((ratio) => {
+        {(maxTotal >= 2 ? [0, 0.5, 1] : [0, 1]).map((ratio) => {
           const y = padTop + chartH * (1 - ratio);
           const tickVal = Math.round(maxTotal * ratio);
 
@@ -256,7 +256,7 @@ function WeeklyThroughputChart({
         role="img"
         viewBox={`0 0 ${svgW} ${padTop + chartH + padBottom}`}
       >
-        {[0, 0.5, 1].map((ratio) => {
+        {(max >= 2 ? [0, 0.5, 1] : [0, 1]).map((ratio) => {
           const y = padTop + chartH * (1 - ratio);
           const tickVal = Math.round(max * ratio);
 

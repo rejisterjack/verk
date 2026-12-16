@@ -54,12 +54,24 @@ export function AskSettings({
   }
 
   return (
-    <div className="space-y-4 text-sm">
+    <div className="space-y-4 rounded-xl border border-separator bg-overlay p-5 text-sm shadow-sm">
+      <div className="space-y-1">
+        <h2 className="font-semibold text-foreground">Public link</h2>
+        {link ? (
+          <p className="text-[13px] text-muted">
+            A link starting with{" "}
+            <code className="font-mono text-foreground">{link.prefix}…</code> is{" "}
+            {link.enabled ? "on" : "off"}.
+          </p>
+        ) : (
+          <p className="text-[13px] text-muted">No public link yet.</p>
+        )}
+      </div>
       {token ? (
-        <div className="rounded-lg border border-separator p-3">
-          <p className="font-medium">Your public link</p>
+        <div className="rounded-lg border border-separator bg-surface/60 p-3">
+          <p className="font-medium text-foreground">Your public link</p>
           <p
-            className="mt-1 break-all font-mono text-[13px]"
+            className="mt-1 break-all font-mono text-[13px] text-foreground"
             data-clarity-mask="true"
           >
             {origin}/ask/{token}
@@ -70,14 +82,6 @@ export function AskSettings({
           </p>
         </div>
       ) : null}
-      {link ? (
-        <p className="text-muted">
-          A link starting with <code className="font-mono">{link.prefix}…</code>{" "}
-          is {link.enabled ? "on" : "off"}.
-        </p>
-      ) : (
-        <p className="text-muted">No public link yet.</p>
-      )}
       <div className="flex flex-wrap gap-2">
         <Button
           className="h-8 px-3 text-[13px]"

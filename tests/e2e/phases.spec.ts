@@ -1,15 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAsDemo } from "./helpers/auth";
+import { signIn } from "./helpers/auth";
 
 // Dev-mode server actions (create + revalidate) regularly exceed the 5s default.
 const settle = { timeout: 20_000 } as const;
 
 test("phases: create → activate → agent brief", async ({ page }) => {
   test.setTimeout(120_000);
-  await loginAsDemo(page);
+  await signIn(page);
 
-  // Any seeded project works — phases are opt-in per project.
+  // Any project works — phases are opt-in per project; global-setup.ts made one.
   await page.goto("/t/acme-engineering/projects");
   await page.locator('a[href*="/projects/"]').first().click();
   await page.waitForURL(/\/t\/acme-engineering\/projects\/[^/?#]+$/, settle);

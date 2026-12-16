@@ -88,13 +88,22 @@ export function CsvImport({ teamSlug }: { teamSlug: string }) {
 
   return (
     <div className="space-y-4 text-sm">
-      <input
-        accept=".csv,text/csv"
-        aria-label="CSV file"
-        className="block w-full text-sm"
-        type="file"
-        onChange={(e) => void onFile(e.target.files?.[0])}
-      />
+      <label className="flex flex-col gap-2 rounded-lg border border-dashed border-separator bg-surface/50 p-4 text-[13px] transition-colors hover:bg-surface">
+        <span className="font-medium text-foreground">
+          Choose a CSV file (.csv)
+        </span>
+        <span className="text-[12px] text-muted">
+          You will review column mapping and a row preview before any issues are
+          created.
+        </span>
+        <input
+          accept=".csv,text/csv"
+          aria-label="CSV file"
+          className="mt-1 block w-full cursor-pointer text-[13px] text-muted file:mr-3 file:rounded-md file:border file:border-separator file:bg-overlay file:px-3 file:py-1.5 file:text-[12px] file:font-medium file:text-foreground"
+          type="file"
+          onChange={(e) => void onFile(e.target.files?.[0])}
+        />
+      </label>
       {error ? <p className="text-danger">{error}</p> : null}
 
       {done ? (

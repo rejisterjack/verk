@@ -124,33 +124,39 @@ export function CreateIssueForm({
       modal.open();
     };
 
+    // Only the global instance answers — the one mounted in the team layout,
+    // without a trigger of its own. A page can mount a second form (an empty
+    // board has its own "New issue"), and two forms opening at once stack two
+    // modals that each make the other inert: a dialog nobody can type in. The
+    // instance with a trigger opens through that trigger alone.
+    if (!hideTrigger) {
+      return;
+    }
+
     window.addEventListener("verk:create-issue", openHandler);
     window.addEventListener("verk:resume-draft", resumeHandler);
 
     // Opened from an installed-app shortcut or "Share to Verk": `?new=1&title=…&description=…`.
-    // Only the global instance reacts, so two forms on one page don't both open.
-    if (hideTrigger) {
-      const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(window.location.search);
 
-      if (params.get("new") === "1") {
-        const fields: DraftFields = {};
-        const title = params.get("title");
-        const description = params.get("description");
+    if (params.get("new") === "1") {
+      const fields: DraftFields = {};
+      const title = params.get("title");
+      const description = params.get("description");
 
-        if (title) fields.title = title.slice(0, 300);
-        if (description) fields.description = description.slice(0, 20_000);
-        resumeHandler(
-          new CustomEvent("verk:resume-draft", { detail: { id: "", fields } }),
-        );
-        for (const key of ["new", "title", "description"]) params.delete(key);
-        const rest = params.toString();
+      if (title) fields.title = title.slice(0, 300);
+      if (description) fields.description = description.slice(0, 20_000);
+      resumeHandler(
+        new CustomEvent("verk:resume-draft", { detail: { id: "", fields } }),
+      );
+      for (const key of ["new", "title", "description"]) params.delete(key);
+      const rest = params.toString();
 
-        window.history.replaceState(
-          null,
-          "",
-          `${window.location.pathname}${rest ? `?${rest}` : ""}`,
-        );
-      }
+      window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${rest ? `?${rest}` : ""}`,
+      );
     }
 
     return () => {
@@ -237,11 +243,11 @@ export function CreateIssueForm({
                     New issue
                   </Modal.Heading>
                 </Modal.Header>
-                <Modal.Body>
+                <Modal.Body className="overflow-x-hidden">
                   <Form
                     key={draft?.id ?? "new"}
                     ref={formRef}
-                    className="flex flex-col gap-3"
+                    className="flex min-w-0 flex-col gap-3"
                     onSubmit={async (e) => {
                       e.preventDefault();
                       setPending(true);
@@ -473,19 +479,17 @@ export function CreateIssueForm({
                         }))}
                         placeholder="No cycle"
                       />
-                      <div className="sm:col-span-2">
-                        <SelectField
-                          clearable
-                          defaultValue={prefill?.projectId}
-                          label="Project"
-                          name="projectId"
-                          options={projects.map((p) => ({
-                            id: p.id,
-                            label: p.name,
-                          }))}
-                          placeholder="No project"
-                        />
-                      </div>
+                      <SelectField
+                        clearable
+                        defaultValue={prefill?.projectId}
+                        label="Project"
+                        name="projectId"
+                        options={projects.map((p) => ({
+                          id: p.id,
+                          label: p.name,
+                        }))}
+                        placeholder="No project"
+                      />
                       <div className="sm:col-span-2">
                         <SelectField
                           clearable
@@ -526,7 +530,7 @@ export function CreateIssueForm({
                     {/* Sticky footer: the primary action stays visible while the
                         modal body scrolls — essential on phones where the form
                         exceeds the viewport. */}
-                    <div className="sticky bottom-0 -mx-6 -mb-6 flex flex-wrap justify-end gap-2 bg-overlay/95 px-6 pb-6 pt-3 backdrop-blur-md">
+                    <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-separator bg-overlay/95 pb-1 pt-3 backdrop-blur-md">
                       <Button slot="close" variant="tertiary">
                         Cancel
                       </Button>

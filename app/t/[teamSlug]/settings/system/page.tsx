@@ -28,10 +28,16 @@ function Stat({
   value: number | string;
   tone?: string;
 }) {
+  const isLongString = typeof value === "string" && value.length > 8;
+
   return (
-    <div className="min-w-0 rounded-lg border border-separator bg-surface px-3 py-2.5">
+    <div className="min-w-0 rounded-xl border border-separator bg-overlay px-3.5 py-2.5 shadow-sm">
       <dt className="text-xs text-muted">{label}</dt>
-      <dd className={`mt-0.5 break-all text-xl font-semibold ${tone}`}>
+      <dd
+        className={`mt-1 tabular-nums font-semibold ${
+          isLongString ? "text-[14px] leading-snug" : "text-xl"
+        } ${tone}`}
+      >
         {value}
       </dd>
     </div>
@@ -371,11 +377,6 @@ export default async function SystemHealthPage({
         )}
 
         <ul className="mt-3 flex flex-wrap gap-1.5">
-          {config.demoMode ? (
-            <li className="rounded-full border border-warning/40 bg-warning-soft px-2.5 py-0.5 text-xs text-warning-soft-foreground">
-              Demo mode
-            </li>
-          ) : null}
           {config.integrations.map((integration) => (
             <li
               key={integration.key}

@@ -4,6 +4,7 @@ import { Button, Form, Input, Label, TextField } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { EmptyState } from "@/components/empty-state";
 import { SelectField } from "@/components/ui/select-field";
 import { createApiKeyAction, revokeApiKeyAction } from "@/lib/actions/api-keys";
 
@@ -124,51 +125,58 @@ export function ApiKeysSettings({
         ) : null}
       </Form>
 
-      <div className="overflow-x-auto rounded-xl border border-separator">
-        <table className="w-full text-sm">
-          <thead className="border-b border-separator bg-surface text-left text-muted">
-            <tr>
-              <th className="px-4 py-3">Name</th>
-              <th className="px-4 py-3">Prefix</th>
-              <th className="px-4 py-3">Role</th>
-              <th className="px-4 py-3">Last used</th>
-              <th className="px-4 py-3" />
-            </tr>
-          </thead>
-          <tbody>
-            {keys.map((key) => (
-              <tr
-                key={key.id}
-                className="border-b border-separator last:border-0"
-              >
-                <td className="px-4 py-3">{key.name}</td>
-                <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">
-                  {key.prefix}…
-                </td>
-                <td className="px-4 py-3 text-xs whitespace-nowrap">
-                  {key.role.charAt(0) + key.role.slice(1).toLowerCase()}
-                </td>
-                <td className="px-4 py-3 text-muted whitespace-nowrap">
-                  {key.lastUsedAt ? formatUtcStamp(key.lastUsedAt) : "Never"}
-                </td>
-                <td className="px-4 py-3 text-right whitespace-nowrap">
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onPress={async () => {
-                      await revokeApiKeyAction(teamSlug, key.id);
-                      setPlaintext(null);
-                      router.refresh();
-                    }}
-                  >
-                    Revoke
-                  </Button>
-                </td>
+      {keys.length === 0 ? (
+        <EmptyState
+          description="Create an API key above to authenticate /api/mcp, /api/agent, or the REST API."
+          title="No API keys yet"
+        />
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-separator bg-overlay shadow-sm">
+          <table className="w-full text-sm">
+            <thead className="border-b border-separator bg-surface text-left text-muted">
+              <tr>
+                <th className="px-4 py-3">Name</th>
+                <th className="px-4 py-3">Prefix</th>
+                <th className="px-4 py-3">Role</th>
+                <th className="px-4 py-3">Last used</th>
+                <th className="px-4 py-3" />
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {keys.map((key) => (
+                <tr
+                  key={key.id}
+                  className="border-b border-separator last:border-0"
+                >
+                  <td className="px-4 py-3">{key.name}</td>
+                  <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">
+                    {key.prefix}…
+                  </td>
+                  <td className="px-4 py-3 text-xs whitespace-nowrap">
+                    {key.role.charAt(0) + key.role.slice(1).toLowerCase()}
+                  </td>
+                  <td className="px-4 py-3 text-muted whitespace-nowrap">
+                    {key.lastUsedAt ? formatUtcStamp(key.lastUsedAt) : "Never"}
+                  </td>
+                  <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onPress={async () => {
+                        await revokeApiKeyAction(teamSlug, key.id);
+                        setPlaintext(null);
+                        router.refresh();
+                      }}
+                    >
+                      Revoke
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

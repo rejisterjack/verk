@@ -53,7 +53,7 @@ export function PortfolioView({
           </p>
         </div>
         <a
-          className="text-[12px] font-medium text-accent hover:underline"
+          className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
           href={`/api/workspaces/${workspaceId}/portfolio/export`}
         >
           Export NDJSON
@@ -157,7 +157,7 @@ export function PortfolioView({
           >
             <p className="flex items-center justify-between gap-2">
               <a
-                className="truncate text-[13px] font-medium text-foreground hover:text-accent"
+                className="inline-flex min-h-6 items-center truncate text-[13px] font-medium text-foreground hover:text-accent"
                 href={`/t/${team.team.slug}/issues`}
               >
                 {team.team.name}

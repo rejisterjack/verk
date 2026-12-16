@@ -52,8 +52,10 @@ export function InsightReports({
   }
 
   return (
-    <section className="space-y-2 border-b border-separator px-4 py-3 text-[12px]">
-      <p className="font-medium text-muted">Saved reports</p>
+    <section className="space-y-3 rounded-xl border border-separator bg-overlay p-4 text-[12px] shadow-sm">
+      <h2 className="text-[13px] font-semibold text-foreground">
+        Saved reports
+      </h2>
       {reports.length === 0 ? (
         <p className="text-muted">None yet. Run a query, then save it below.</p>
       ) : (
@@ -61,9 +63,12 @@ export function InsightReports({
           {reports.map((report) => (
             <li
               key={report.id}
-              className="inline-flex items-center gap-1 rounded-md border border-separator px-2 py-1"
+              className="inline-flex items-center gap-1 rounded-md border border-separator bg-surface px-2 py-1"
             >
-              <NextLink className="hover:text-accent" href={hrefFor(report)}>
+              <NextLink
+                className="font-medium hover:text-accent"
+                href={hrefFor(report)}
+              >
                 {report.name}
               </NextLink>
               {!report.shared ? (
@@ -73,7 +78,7 @@ export function InsightReports({
                 <Button
                   isIconOnly
                   aria-label={`Delete ${report.name}`}
-                  className="h-5 w-5 min-w-0 text-muted hover:text-danger"
+                  className="h-6 w-6 min-w-0 text-muted hover:text-danger"
                   isDisabled={pending}
                   size="sm"
                   variant="ghost"
@@ -127,12 +132,19 @@ export function InsightReports({
               placeholder="Name this report"
             />
           </TextField>
-          <Checkbox defaultSelected name="shared" value="on">
+          <Checkbox
+            defaultSelected
+            className="inline-flex flex-row items-center gap-2"
+            name="shared"
+            value="on"
+          >
             <Checkbox.Content>
               <Checkbox.Control>
                 <Checkbox.Indicator />
               </Checkbox.Control>
-              <Label className="text-muted">Share with the team</Label>
+              <Label className="!text-[12px] !font-medium text-muted">
+                Share with the team
+              </Label>
             </Checkbox.Content>
           </Checkbox>
           <Button

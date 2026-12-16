@@ -43,36 +43,36 @@ export function NotificationSettings({
   }
 
   return (
-    <div className="space-y-1 text-sm">
-      {NOTIFICATION_TYPES.map((type) => {
-        const on = !muted.has(type.id);
+    <div className="space-y-2 text-sm">
+      <div className="divide-y divide-separator rounded-xl border border-separator bg-overlay shadow-sm">
+        {NOTIFICATION_TYPES.map((type) => {
+          const on = !muted.has(type.id);
 
-        return (
-          <div
-            key={type.id}
-            className="flex items-start gap-3 rounded-md px-1 py-2"
-          >
-            <Checkbox
-              className="mt-0.5"
-              isDisabled={pending}
-              isSelected={on}
-              onChange={(checked) => toggle(type.id, checked)}
-            >
-              <Checkbox.Content>
-                <Checkbox.Control>
-                  <Checkbox.Indicator />
-                </Checkbox.Control>
-                <Label>
-                  <span className="font-medium">{type.label}</span>
-                  <span className="block text-[12px] text-muted">
-                    {type.hint}
-                  </span>
-                </Label>
-              </Checkbox.Content>
-            </Checkbox>
-          </div>
-        );
-      })}
+          return (
+            <div key={type.id} className="px-4 py-3">
+              <Checkbox
+                isDisabled={pending}
+                isSelected={on}
+                onChange={(checked) => toggle(type.id, checked)}
+              >
+                <Checkbox.Content>
+                  <Checkbox.Control>
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                  <Label>
+                    <span className="font-medium text-foreground">
+                      {type.label}
+                    </span>
+                    <span className="block text-[12px] text-muted">
+                      {type.hint}
+                    </span>
+                  </Label>
+                </Checkbox.Content>
+              </Checkbox>
+            </div>
+          );
+        })}
+      </div>
       <p aria-live="polite" className="h-4 pt-1 text-[12px] text-muted">
         {pending ? "Saving…" : message}
       </p>

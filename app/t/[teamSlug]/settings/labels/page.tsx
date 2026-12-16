@@ -1,6 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 
+import { EmptyState } from "@/components/empty-state";
 import {
   CreateLabelForm,
   RenameLabelForm,
@@ -88,29 +89,39 @@ export default async function LabelsSettingsPage({
       <div className="mb-5 rounded-xl border border-separator bg-overlay p-4 shadow-sm">
         <CreateLabelForm action={create} />
       </div>
-      <ul className="divide-y divide-separator rounded-xl border border-separator bg-overlay shadow-sm">
-        {labels.map((l) => (
-          <li key={l.id} className="flex items-center gap-3 px-4 py-2 text-sm">
-            <span
-              className="size-3 rounded-full"
-              style={{ background: l.color }}
-            />
-            <RenameLabelForm
-              action={rename}
-              color={l.color}
-              group={l.group}
-              id={l.id}
-              name={l.name}
-            />
-            <form action={remove}>
-              <input name="id" type="hidden" value={l.id} />
-              <Button size="sm" type="submit" variant="danger">
-                Delete
-              </Button>
-            </form>
-          </li>
-        ))}
-      </ul>
+      {labels.length === 0 ? (
+        <EmptyState
+          description="Create labels above to organize, categorize, and filter issues."
+          title="No labels yet"
+        />
+      ) : (
+        <ul className="divide-y divide-separator rounded-xl border border-separator bg-overlay shadow-sm">
+          {labels.map((l) => (
+            <li
+              key={l.id}
+              className="flex items-center gap-3 px-4 py-2 text-sm"
+            >
+              <span
+                className="size-3 rounded-full"
+                style={{ background: l.color }}
+              />
+              <RenameLabelForm
+                action={rename}
+                color={l.color}
+                group={l.group}
+                id={l.id}
+                name={l.name}
+              />
+              <form action={remove}>
+                <input name="id" type="hidden" value={l.id} />
+                <Button size="sm" type="submit" variant="danger">
+                  Delete
+                </Button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      )}
     </SettingsPage>
   );
 }

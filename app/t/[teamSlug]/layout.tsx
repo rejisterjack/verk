@@ -44,7 +44,7 @@ export default async function TeamLayout({
     .findUnique({ where: { id: team.workspaceId } })
     .catch(() => null);
 
-  // Makes sure the team has its statuses (seeds the five defaults for a brand-new team).
+  // Makes sure the team has its statuses (creates the five defaults for a brand-new team).
   await getWorkflow(team.id).catch(() => undefined);
 
   const [favorites, inboxCount] = await Promise.all([

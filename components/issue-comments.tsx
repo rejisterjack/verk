@@ -248,10 +248,10 @@ export function IssueComments({
   }
 
   return (
-    <section className="mt-10 border-t border-separator pt-6">
-      <h2 className="text-sm font-semibold">Comments</h2>
+    <section className="mt-6 border-t border-separator pt-5">
+      <h2 className="text-[13px] font-semibold text-foreground">Comments</h2>
       <QueryView
-        empty={<p className="mt-3 text-sm text-muted">No comments yet.</p>}
+        empty={<p className="mt-2 text-[12px] text-muted">No comments yet.</p>}
         isEmpty={(data) => data.comments.length === 0}
         loading={{ label: "Loading comments", rows: 2 }}
         query={query}
@@ -311,11 +311,18 @@ export function IssueComments({
                         value={replyBody}
                         onChange={setReplyBody}
                       >
-                        <Label>Reply</Label>
-                        <TextArea placeholder="Reply…" rows={2} />
+                        <Label className="!text-[12px] !font-medium !text-muted">
+                          Reply
+                        </Label>
+                        <TextArea
+                          className="!text-[13px]"
+                          placeholder="Reply…"
+                          rows={2}
+                        />
                       </TextField>
                       <div>
                         <Button
+                          className="h-7 px-2.5 text-[12px] font-medium"
                           isDisabled={post.isPending}
                           size="sm"
                           type="button"
@@ -335,11 +342,18 @@ export function IssueComments({
       </QueryView>
       <div className="mt-4 flex flex-col gap-2">
         <TextField name="body" value={body} onChange={setBody}>
-          <Label>Comment</Label>
-          <TextArea placeholder="Leave a comment…" rows={3} />
+          <Label className="!text-[12px] !font-medium !text-muted">
+            Comment
+          </Label>
+          <TextArea
+            className="!text-[13px]"
+            placeholder="Leave a comment…"
+            rows={3}
+          />
         </TextField>
         <div>
           <Button
+            className="h-7 px-3 text-[12px] font-medium"
             isDisabled={post.isPending || !body.trim()}
             size="sm"
             type="button"

@@ -1,3 +1,5 @@
+import type { Metadata } from "next";
+
 import NextLink from "next/link";
 import { redirect } from "next/navigation";
 
@@ -7,6 +9,7 @@ import { PrivacySettings } from "@/components/privacy-settings";
 import { ProfileForm } from "@/components/profile-form";
 import { SessionSettings } from "@/components/session-settings";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { ThemeSwitch } from "@/components/theme-switch";
 import { TwoFactorSettings } from "@/components/two-factor-settings";
 import { logoutAction } from "@/lib/actions/auth";
 import { auth } from "@/lib/auth";
@@ -15,6 +18,8 @@ import { ROLE_LABELS } from "@/lib/labels";
 import { listUserTeams } from "@/lib/rbac";
 import { listPasskeys } from "@/lib/services/passkeys";
 import { getTwoFactorStatus } from "@/lib/services/two-factor";
+
+export const metadata: Metadata = { title: "Account" };
 
 const SECTIONS = [
   { id: "profile", label: "Profile" },
@@ -90,16 +95,19 @@ export default async function AccountPage({
             </span>
           </div>
 
-          <form action={logoutAction}>
-            <Button
-              className="h-7 px-2.5 text-[12px]"
-              size="sm"
-              type="submit"
-              variant="secondary"
-            >
-              Sign out
-            </Button>
-          </form>
+          <div className="flex items-center gap-2">
+            <ThemeSwitch />
+            <form action={logoutAction}>
+              <Button
+                className="h-8 px-3 text-[12px]"
+                size="sm"
+                type="submit"
+                variant="secondary"
+              >
+                Sign out
+              </Button>
+            </form>
+          </div>
         </div>
       </header>
 
@@ -241,32 +249,39 @@ export default async function AccountPage({
                 + New team
               </NextLink>
             </div>
-            <ul className="divide-y divide-separator rounded-lg border border-separator bg-background">
-              {memberships.map((m) => (
-                <li
-                  key={m.id}
-                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-[13px]"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span
-                      className="truncate font-medium text-foreground"
-                      title={m.team.name}
-                    >
-                      {m.team.name}
-                    </span>
-                    <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium text-muted">
-                      {ROLE_LABELS[m.role] ?? m.role}
-                    </span>
-                  </div>
-                  <NextLink
-                    className="shrink-0 text-[12px] font-medium text-accent hover:underline"
-                    href={`/t/${m.team.slug}/issues`}
+            {memberships.length > 0 ? (
+              <ul className="divide-y divide-separator rounded-lg border border-separator bg-background">
+                {memberships.map((m) => (
+                  <li
+                    key={m.id}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-[13px]"
                   >
-                    Open →
-                  </NextLink>
-                </li>
-              ))}
-            </ul>
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className="truncate font-medium text-foreground"
+                        title={m.team.name}
+                      >
+                        {m.team.name}
+                      </span>
+                      <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium text-muted">
+                        {ROLE_LABELS[m.role] ?? m.role}
+                      </span>
+                    </div>
+                    <NextLink
+                      className="shrink-0 text-[12px] font-medium text-accent hover:underline"
+                      href={`/t/${m.team.slug}/issues`}
+                    >
+                      Open →
+                    </NextLink>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="rounded-lg border border-separator bg-surface/60 px-3.5 py-3 text-[13px] text-muted">
+                You don&apos;t belong to any teams yet. Create a team to get
+                started.
+              </p>
+            )}
           </section>
 
           {/* Data & privacy */}

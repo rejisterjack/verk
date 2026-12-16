@@ -18,10 +18,8 @@ const INTERNAL_ROUTES: Record<string, string> = {
   "app/api/auth/saml/metadata/route.ts": "IdP handshake; README SAML section",
   "app/api/cron/cycles/route.ts":
     "operator cron surface (CRON_SECRET); docs/deployment.md",
-  "app/api/cron/demo-reset/route.ts": "operator cron surface; demo host only",
   "app/api/cron/jobs/route.ts":
     "operator cron surface (CRON_SECRET); docs/deployment.md",
-  "app/api/demo/reset/route.ts": "demo host only",
   "app/api/github/webhook/route.ts":
     "inbound provider webhook (HMAC); README GitHub section",
   "app/api/gitlab/webhook/route.ts":

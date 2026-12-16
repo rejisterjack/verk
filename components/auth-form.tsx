@@ -28,7 +28,6 @@ const SAML_ERROR_TEXT: Record<string, string> = {
 
 export function LoginForm({
   callbackUrl = "/onboarding",
-  demoMode = false,
   privateHost = false,
   accessDenied = false,
   githubEnabled,
@@ -43,7 +42,6 @@ export function LoginForm({
   throttled = false,
 }: {
   callbackUrl?: string;
-  demoMode?: boolean;
   privateHost?: boolean;
   accessDenied?: boolean;
   githubEnabled: boolean;
@@ -78,7 +76,7 @@ export function LoginForm({
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
-      <div className="rounded-xl border border-separator/80 bg-surface/90 p-6 shadow-xl backdrop-blur-md sm:p-8">
+      <div className="rounded-xl border border-separator bg-overlay p-6 shadow-xl sm:p-8">
         <VerkIcon glow={false} size={44} />
         <div className="mt-5">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
@@ -87,13 +85,6 @@ export function LoginForm({
           {privateHost ? (
             <p className="mt-2 text-sm leading-relaxed text-muted">
               This host is private. Only its GitHub account can open the app.
-            </p>
-          ) : demoMode ? (
-            <p className="mt-2 text-sm leading-relaxed text-muted">
-              Public demo credentials:{" "}
-              <code className="font-mono text-foreground">demo@verk.dev</code> /{" "}
-              <code className="font-mono text-foreground">demo1234</code>. Open
-              registration is off on this host.
             </p>
           ) : (
             <p className="mt-2 text-sm leading-relaxed text-muted">
@@ -178,13 +169,15 @@ export function LoginForm({
                 <Input placeholder="••••••••" />
                 <FieldError />
               </TextField>
-              {privateHost || demoMode ? null : (
-                <NextLink
-                  className="text-sm text-accent underline"
-                  href="/forgot"
-                >
-                  Forgot password?
-                </NextLink>
+              {privateHost ? null : (
+                <div className="-mt-2 flex justify-end">
+                  <NextLink
+                    className="inline-flex min-h-7 items-center text-xs font-medium text-accent hover:underline"
+                    href="/forgot"
+                  >
+                    Forgot password?
+                  </NextLink>
+                </div>
               )}
             </div>
             {needsCode ? (
@@ -282,16 +275,14 @@ export function LoginForm({
         ) : null}
         {!privateHost && samlEnabled ? (
           <a
-            className="mt-3 inline-flex h-11 w-full items-center justify-center rounded-xl border border-separator bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-default/40"
+            className="mt-3 inline-flex h-11 w-full items-center justify-center rounded-md border border-separator bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-default"
             href={`/api/auth/saml/login?callbackUrl=${encodeURIComponent(callbackUrl)}`}
           >
             Continue with SAML
           </a>
         ) : null}
 
-        {privateHost || demoMode ? null : (
-          <PasskeySignIn callbackUrl={callbackUrl} />
-        )}
+        {privateHost ? null : <PasskeySignIn callbackUrl={callbackUrl} />}
         {privateHost ? (
           <a
             className="mt-4 inline-flex w-full items-center justify-center gap-1.5 text-sm text-muted transition-colors hover:text-foreground"
@@ -316,9 +307,9 @@ function AuthDivider() {
         aria-hidden
         className="absolute inset-0 flex items-center justify-center"
       >
-        <div className="w-full border-t border-separator/80" />
+        <div className="w-full border-t border-separator" />
       </div>
-      <p className="relative mx-auto w-fit bg-surface/90 px-3 text-xs font-medium uppercase tracking-wide text-muted">
+      <p className="relative mx-auto w-fit bg-overlay px-3 text-xs font-medium uppercase tracking-wide text-muted">
         or
       </p>
     </div>
@@ -340,7 +331,7 @@ export function RegisterForm({ githubEnabled }: { githubEnabled: boolean }) {
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
-      <div className="rounded-xl border border-separator/80 bg-surface/90 p-6 shadow-xl backdrop-blur-md sm:p-8">
+      <div className="rounded-xl border border-separator bg-overlay p-6 shadow-xl sm:p-8">
         <VerkIcon glow={false} size={44} />
         <div className="mt-5">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">

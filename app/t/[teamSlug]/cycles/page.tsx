@@ -144,7 +144,12 @@ export default async function CyclesPage({
         await scheduleNextCycleAction(teamSlug);
       }}
     >
-      <Button className="h-7" size="sm" type="submit" variant="secondary">
+      <Button
+        className="h-7 text-[12px]"
+        size="sm"
+        type="submit"
+        variant="secondary"
+      >
         Schedule upcoming
       </Button>
     </form>
@@ -157,7 +162,12 @@ export default async function CyclesPage({
         await advanceCycleAction(teamSlug);
       }}
     >
-      <Button className="h-7" size="sm" type="submit" variant="secondary">
+      <Button
+        className="h-7 text-[12px]"
+        size="sm"
+        type="submit"
+        variant="secondary"
+      >
         Start next cycle
       </Button>
     </form>
@@ -656,7 +666,7 @@ export default async function CyclesPage({
                       ) : (
                         <div className="hidden items-center gap-4 border-b border-separator bg-surface/60 px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-muted md:flex">
                           <span className="min-w-0 flex-1">Cycle</span>
-                          <span className="w-48 shrink-0">Dates</span>
+                          <span className="w-56 shrink-0">Dates</span>
                           <span className="w-40 shrink-0">Progress</span>
                           <span className="w-36 shrink-0 text-right">
                             Actions
@@ -721,7 +731,7 @@ export default async function CyclesPage({
                               </div>
 
                               {/* Date Range */}
-                              <div className="w-auto shrink-0 text-[12px] tabular-nums text-muted md:w-48">
+                              <div className="w-auto shrink-0 whitespace-nowrap text-[12px] tabular-nums text-muted md:w-56">
                                 {formatRange(cycle.startDate, cycle.endDate)}
                                 <span className="ml-1 text-muted">
                                   ({sprintDays}d)
@@ -765,7 +775,7 @@ export default async function CyclesPage({
                               {/* Quick Actions */}
                               <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5 md:ml-0 md:w-36">
                                 <NextLink
-                                  className="rounded-md px-2 py-1 text-[12px] font-medium text-muted transition-colors hover:bg-default hover:text-foreground"
+                                  className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
                                   href={`/t/${teamSlug}/issues?cycle=${cycle.id}`}
                                 >
                                   Issues

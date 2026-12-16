@@ -319,9 +319,9 @@ export function KnowledgeAccessPanel({
               </select>
               <input
                 aria-label="Expires in days"
-                className="h-8 w-28 rounded-md border border-separator bg-background px-2 text-[12px] text-foreground"
+                className="h-8 min-w-20 flex-1 rounded-md border border-separator bg-background px-2 text-[12px] text-foreground"
                 min="1"
-                placeholder="Days (optional)"
+                placeholder="Expires (days)"
                 type="number"
                 value={expiryDays}
                 onChange={(event) => setExpiryDays(event.target.value)}

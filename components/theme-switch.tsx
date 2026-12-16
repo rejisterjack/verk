@@ -19,21 +19,24 @@ export const ThemeSwitch: FC<ThemeSwitchProps> = ({ className }) => {
     setIsMounted(true);
   }, []);
 
-  if (!isMounted) return <div aria-hidden className="w-6 h-6" />;
+  if (!isMounted) return <div aria-hidden className="size-8" />;
 
   return (
     <Button
       isIconOnly
       aria-label={`Switch to ${isLight ? "dark" : "light"} mode`}
-      className={clsx("size-6 min-w-0 rounded-lg text-muted", className)}
+      className={clsx(
+        "size-8 min-w-0 rounded-md text-muted hover:bg-default hover:text-foreground",
+        className,
+      )}
       size="sm"
       variant="ghost"
       onPress={() => setTheme(isLight ? "dark" : "light")}
     >
       {isLight ? (
-        <SunIcon className="h-5 w-5" />
+        <SunIcon className="h-4 w-4" />
       ) : (
-        <MoonIcon className="h-5 w-5" />
+        <MoonIcon className="h-4 w-4" />
       )}
     </Button>
   );

@@ -7,16 +7,12 @@ import { prisma } from "@/lib/db";
 import { rateLimitShared } from "@/lib/rate-limit";
 import { requireUser } from "@/lib/rbac";
 import { eraseAccount } from "@/lib/services/privacy";
-import { isDemoMode } from "@/lib/utils";
 
 /**
  * Permanently erase your own account. Password accounts must type their password; accounts that
- * sign in through a provider must type their email address. Throttled hard, and off on the demo.
+ * sign in through a provider must type their email address. Throttled hard.
  */
 export async function eraseAccountAction(confirmation: string) {
-  if (isDemoMode()) {
-    return { error: "Account erasure is disabled on the public demo." };
-  }
   const user = await requireUser();
   const attempt = await rateLimitShared(`erase:${user.id}`, 5, 60 * 60_000);
 

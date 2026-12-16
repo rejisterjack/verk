@@ -46,7 +46,7 @@ FROM tools-deps AS tools
 ENV NODE_ENV=production \
     PORT=23817
 LABEL org.opencontainers.image.source="https://github.com/rejisterjack/verk" \
-      org.opencontainers.image.description="Verk tools — migrations, seed, doctor and the collaboration server"
+      org.opencontainers.image.description="Verk tools — migrations, doctor and the collaboration server"
 COPY . .
 USER nextjs
 ENTRYPOINT ["node", "docker/init.mjs"]

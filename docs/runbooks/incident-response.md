@@ -29,7 +29,6 @@ A triage path for a production Verk deployment. Data-loss scenarios start with
 | Search returns nothing / stale | search index lagging or embeddings off | Lexical fallback should still return; check `search.reindex_team` jobs in diagnostics; run a reindex. |
 | Attachments fail | no object storage configured, or it is unreachable: `BLOB_READ_WRITE_TOKEN` missing/expired, or `S3_*` wrong or the store is down | Fix the token, or the S3 settings / the store; uploads refuse cleanly without storage. |
 | A deploy is stuck/failing in migrations | a bad migration (build stops before go-live) | Fix forward with a new migration; never edit an applied one. Previous deployment keeps serving. |
-| Demo host acting strangely | expected — it resets daily | Not an incident; do not put real data there. |
 
 ## Escalation paths
 
@@ -48,8 +47,6 @@ A triage path for a production Verk deployment. Data-loss scenarios start with
 
 - Quote the `x-request-id` of the failing request in any bug report or GitHub
   issue — it matches server logs and Sentry events.
-- For the shared demo host, state that data resets daily before debugging
-  "missing" data.
 
 ## Post-incident
 

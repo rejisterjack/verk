@@ -78,7 +78,7 @@ export function KnowledgeSharingSettings({
         </label>
         <input
           aria-label="Maximum share link lifetime in days"
-          className="h-8 w-20 rounded-md border border-separator bg-background px-2 text-[12px] text-foreground"
+          className="h-8 w-28 rounded-md border border-separator bg-background px-2 text-[12px] text-foreground"
           id="max-share-days"
           min="1"
           placeholder="Unlimited"

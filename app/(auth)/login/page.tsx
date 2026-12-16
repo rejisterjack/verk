@@ -1,7 +1,10 @@
+import type { Metadata } from "next";
+
 import { LoginForm } from "@/components/auth-form";
 import { isPrivateHost } from "@/lib/auth-allowlist";
 import { isSamlEnabled } from "@/lib/saml";
-import { isDemoMode } from "@/lib/utils";
+
+export const metadata: Metadata = { title: "Log in" };
 
 export default async function LoginPage({
   searchParams,
@@ -14,7 +17,6 @@ export default async function LoginPage({
   }>;
 }) {
   const params = await searchParams;
-  const demo = isDemoMode();
 
   return (
     <LoginForm
@@ -22,7 +24,6 @@ export default async function LoginPage({
       askForCode={params.step === "code"}
       callbackUrl={params.callbackUrl ?? "/onboarding"}
       credentialsError={params.error === "CredentialsSignin"}
-      demoMode={demo}
       githubEnabled={Boolean(
         process.env.AUTH_GITHUB_ID && process.env.AUTH_GITHUB_SECRET,
       )}

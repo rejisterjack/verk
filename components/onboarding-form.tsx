@@ -19,7 +19,9 @@ export function OnboardingForm({
         <Label>Slug (optional)</Label>
         <Input placeholder="acme-engineering" />
       </TextField>
-      <Button type="submit">Create team</Button>
+      <Button className="h-11 w-full" type="submit">
+        Create team
+      </Button>
     </Form>
   );
 }

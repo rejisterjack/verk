@@ -160,7 +160,7 @@ export default async function KnowledgeHomePage({
           {canAdmin ? (
             <form
               action={createSpaceAction.bind(null, workspaceSlug)}
-              className="grid gap-2 rounded-lg border border-separator bg-surface/50 p-3 sm:grid-cols-[1fr_1fr_auto]"
+              className="grid gap-2 rounded-lg border border-separator bg-surface/50 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
             >
               <input
                 required

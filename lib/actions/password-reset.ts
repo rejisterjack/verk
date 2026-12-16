@@ -2,7 +2,6 @@
 
 import { headers } from "next/headers";
 
-import { isDemoMode } from "@/lib/utils";
 import { rateLimitShared } from "@/lib/rate-limit";
 import {
   completePasswordReset,
@@ -20,13 +19,6 @@ async function clientIp() {
 }
 
 export async function requestPasswordResetAction(formData: FormData) {
-  if (isDemoMode()) {
-    return {
-      error:
-        "Password reset is disabled on the public demo. Use demo@verk.dev.",
-    };
-  }
-
   const throttle = await rateLimitShared(
     `auth:reset:${await clientIp()}`,
     10,

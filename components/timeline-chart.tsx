@@ -96,7 +96,7 @@ export function TimelineChart({
         </div>
         {undated > 0 && teamSlug ? (
           <NextLink
-            className="text-[12px] text-muted hover:text-accent hover:underline"
+            className="inline-flex min-h-6 items-center text-[12px] text-muted hover:text-accent hover:underline"
             href={`/t/${teamSlug}/projects`}
           >
             {undated} undated project{undated === 1 ? "" : "s"} →
@@ -195,7 +195,7 @@ export function TimelineChart({
                       ) : null}
                       {bar ? (
                         <NextLink
-                          className={`absolute top-1/2 flex h-5 -translate-y-1/2 items-center overflow-hidden px-2 text-[11px] font-medium transition-opacity hover:opacity-90 ${
+                          className={`absolute top-1/2 flex h-6 -translate-y-1/2 items-center overflow-hidden px-2 text-[11px] font-medium transition-opacity hover:opacity-90 ${
                             TONE_CLASS[row.tone]
                           } ${
                             bar.clippedStart ? "rounded-l-none" : "rounded-l-md"

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAsDemo } from "./helpers/auth";
+import { signIn } from "./helpers/auth";
 
 // Dev-mode server actions (create + revalidate) regularly exceed the 5s default.
 const settle = { timeout: 20_000 } as const;
@@ -9,7 +9,7 @@ test("knowledge: space → page → comment → canonical redirect", async ({
   page,
 }) => {
   test.setTimeout(120_000);
-  await loginAsDemo(page);
+  await signIn(page);
   await page.goto("/w/acme-engineering/knowledge");
   await expect(page.getByRole("heading", { name: /knowledge/i })).toBeVisible(
     settle,

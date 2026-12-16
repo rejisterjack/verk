@@ -7,7 +7,7 @@ import { useState, useTransition } from "react";
 
 import { eraseAccountAction } from "@/lib/actions/privacy";
 
-const compactInput = "!h-9 !min-h-9 !px-2.5 !py-0 !text-sm leading-none";
+const compactInput = "!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none";
 
 /** Account page: download your data, or erase the account. */
 export function PrivacySettings({ hasPassword }: { hasPassword: boolean }) {
@@ -17,8 +17,8 @@ export function PrivacySettings({ hasPassword }: { hasPassword: boolean }) {
   const [error, setError] = useState<string | null>(null);
 
   return (
-    <div className="space-y-3 text-sm">
-      <p className="text-muted">
+    <div className="space-y-3 text-[13px]">
+      <p className="text-[12px] text-muted">
         Download a copy of everything Verk holds about you, or erase your
         account. Erasing removes your name, email, sign-in methods and keys;
         issues and comments you wrote stay for your team and show as
@@ -26,6 +26,7 @@ export function PrivacySettings({ hasPassword }: { hasPassword: boolean }) {
       </p>
       <div className="flex flex-wrap gap-2">
         <Button
+          className="text-[12px]"
           render={(props) => (
             // The anchor's content (children) arrives through the spread props.
             // eslint-disable-next-line jsx-a11y/anchor-has-content
@@ -40,7 +41,7 @@ export function PrivacySettings({ hasPassword }: { hasPassword: boolean }) {
           Download my data
         </Button>
         <Button
-          className="text-danger"
+          className="text-[12px] text-danger"
           size="sm"
           variant="outline"
           onPress={() => setOpen((value) => !value)}
@@ -50,7 +51,7 @@ export function PrivacySettings({ hasPassword }: { hasPassword: boolean }) {
       </div>
       {open ? (
         <div className="space-y-2 rounded-lg border border-danger/40 p-3">
-          <p>
+          <p className="text-[12px] text-foreground">
             This cannot be undone.{" "}
             {hasPassword
               ? "Enter your password to confirm."
@@ -62,14 +63,14 @@ export function PrivacySettings({ hasPassword }: { hasPassword: boolean }) {
             value={confirmation}
             onChange={setConfirmation}
           >
-            <Label className="sr-only">Confirm erase</Label>
+            <Label className="sr-only !text-[12px]">Confirm erase</Label>
             <Input
               className={compactInput}
               type={hasPassword ? "password" : "text"}
             />
           </TextField>
           <Button
-            className="text-danger"
+            className="text-[12px] text-danger"
             isDisabled={pending || !confirmation}
             size="sm"
             variant="outline"

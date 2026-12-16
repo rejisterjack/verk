@@ -37,12 +37,12 @@ export function IssueActivityList({
   });
 
   return (
-    <section className="mt-8">
-      <h2 className="text-sm font-semibold">Activity</h2>
+    <section className="mt-6 border-t border-separator pt-5">
+      <h2 className="text-[13px] font-semibold text-foreground">Activity</h2>
       <div className="mt-2">
         <QueryView
           empty={
-            <p className="text-xs text-muted">
+            <p className="text-[12px] text-muted">
               No activity yet. Changes and comments will show up here.
             </p>
           }

@@ -23,12 +23,6 @@ export async function register() {
     });
   }
 
-  if (health.demoMode) {
-    logger.warn("config.demo_mode", {
-      note: "open registration and team deletion are locked; treat as a shared playground",
-    });
-  }
-
   logger.info("server.started", {
     nodeEnv: health.nodeEnv,
     integrations: health.integrations

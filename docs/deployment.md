@@ -15,15 +15,14 @@ in place of Vercel Cron.
    variables). `vercel-build` runs `prisma migrate deploy` and then
    `next build --webpack`; a failing migration stops the deploy before it
    reaches the running app.
-3. Sign in or seed, confirm issues/board on your domain.
+3. Register your account, create a team, confirm issues/board on your domain.
 4. `GET /api/health` answers 200 once the app and database are up.
 5. Add optional integrations from [`.env.example`](../.env.example) only for the
    features you want; each stays off until its variables are set. The full
    variable reference is the README env table.
 
-`DEMO_MODE=true` is for the public demo only — it resets on the demo cron and
-must not be set on a private host. There are no preview deployments; `main` is
-the only build ref.
+The database is never seeded — it starts empty. There are no preview
+deployments; `main` is the only build ref.
 
 ## Cron topology
 
@@ -32,7 +31,6 @@ Cron routes answer 404 unless sent `Authorization: Bearer $CRON_SECRET`.
 | Route | Default schedule | Drains |
 | --- | --- | --- |
 | `/api/cron/cycles` | daily 06:00 (`vercel.json`) | cycle rollover, daily snapshots, due background jobs |
-| `/api/cron/demo-reset` | daily 12:00 (`vercel.json`, demo host only) | demo data reset |
 | `/api/cron/jobs` | **unscheduled by default** | due background jobs and webhook retries |
 
 `vercel.json` deliberately schedules only two routes — the Vercel Hobby plan's

@@ -6,18 +6,15 @@
  *
  *   1. wait for Postgres
  *   2. prisma migrate deploy — pending migrations only
- *   3. prisma/seed.ts — only while the database has no users (it resets the
- *      demo team, so it never runs against a database anyone has used)
- *   4. scripts/storage-init.mts — create the object-storage bucket and prove
+ *   3. scripts/storage-init.mts — create the object-storage bucket and prove
  *      the credentials; retried while the store is still starting
  *
+ * The database is never seeded: a new one stays empty until someone registers.
+ *
  *   DATABASE_URL / DIRECT_URL   the database (required)
- *   SEED_DEMO                   "false" leaves an empty database empty
  */
 import { spawnSync } from "node:child_process";
 import net from "node:net";
-
-import pg from "pg";
 
 const DATABASE_WAIT_MS = 120_000;
 const STORAGE_WAIT_MS = 90_000;
@@ -69,22 +66,6 @@ async function waitForDatabase(connectionString) {
   }
 }
 
-/** The seed decision: an empty database has no users. */
-async function hasUsers(connectionString) {
-  const client = new pg.Client({ connectionString });
-
-  await client.connect();
-  try {
-    const { rows } = await client.query(
-      'SELECT COUNT(*)::int AS count FROM "User"',
-    );
-
-    return Number(rows[0]?.count ?? 0) > 0;
-  } finally {
-    await client.end();
-  }
-}
-
 /** Run one step in the foreground; a failure ends the container. */
 function run(command, args) {
   const result = spawnSync(command, args, {
@@ -112,16 +93,7 @@ if (
   process.exit(1);
 }
 
-if (process.env.SEED_DEMO === "false") {
-  log("SEED_DEMO=false: the database is left as it is");
-} else if (await hasUsers(process.env.DATABASE_URL || url)) {
-  log("the database already has users: skipping the demo seed");
-} else {
-  log("empty database: seeding the demo (demo@verk.dev / demo1234)");
-  if (run("node", ["node_modules/tsx/dist/cli.mjs", "prisma/seed.ts"]) !== 0) {
-    process.exit(1);
-  }
-}
+log("the database is never seeded: it stays as it is");
 
 // The store may still be starting next door: keep asking until it answers.
 for (const started = Date.now(); ; await sleep(2_000)) {

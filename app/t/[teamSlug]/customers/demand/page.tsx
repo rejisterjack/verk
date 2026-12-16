@@ -1,6 +1,7 @@
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
 
+import { EmptyState } from "@/components/empty-state";
 import { ViewToolbar } from "@/components/page-header";
 import { formatArr, rankDemand } from "@/lib/demand";
 import { prisma } from "@/lib/db";
@@ -88,15 +89,21 @@ export default async function DemandPage({
     <div className="flex min-h-full flex-col">
       <ViewToolbar
         actions={
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             <NextLink
-              className="rounded px-2 py-1 text-[12px] text-accent hover:bg-default"
+              className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+              href={`/t/${teamSlug}/customers`}
+            >
+              ← Customers
+            </NextLink>
+            <NextLink
+              className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
               href={link("sort")}
             >
               {byRevenue ? "Rank by customers" : "Rank by revenue"}
             </NextLink>
             <NextLink
-              className="rounded px-2 py-1 text-[12px] text-accent hover:bg-default"
+              className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
               href={link("closed")}
             >
               {query.closed === "1"
@@ -112,66 +119,77 @@ export default async function DemandPage({
         }
         title="Customer demand"
       />
-      {rows.length === 0 ? (
-        <p className="px-4 py-8 text-[13px] text-muted">
-          No customer requests are linked to issues yet. Link a request to an
-          issue on the Customers page.
-        </p>
-      ) : (
-        <ul className="divide-y divide-separator text-[13px]">
-          {rows.map((row) => (
-            <li
-              key={row.issue.id}
-              className="flex flex-wrap items-center gap-3 px-4 py-2.5"
-            >
-              <span className="w-24 shrink-0 text-center">
-                <span className="text-lg font-semibold">
-                  {row.customerCount}
-                </span>
-                <span className="block text-[11px] text-muted">
-                  customer{row.customerCount === 1 ? "" : "s"}
-                </span>
-              </span>
-              <div className="min-w-0 flex-1">
-                <NextLink
-                  className="font-medium hover:text-accent"
-                  href={`/t/${teamSlug}/issues/${row.issue.number}`}
-                >
-                  <span className="font-mono text-[11px] text-muted">
-                    {issueKey(teamSlug, row.issue.number)}
-                  </span>{" "}
-                  {row.issue.title}
-                </NextLink>
-                <p className="truncate text-[12px] text-muted">
-                  {row.customers
-                    .slice(0, 6)
-                    .map((c) => {
-                      const label = c.tier ? `${c.name} (${c.tier})` : c.name;
-
-                      return c.asks > 1 ? `${label} ×${c.asks}` : label;
-                    })
-                    .join(", ")}
-                  {row.customers.length > 6
-                    ? ` +${row.customers.length - 6} more`
-                    : ""}
-                  {" · "}
-                  {row.requestCount} request{row.requestCount === 1 ? "" : "s"},
-                  oldest {row.oldestAsk.toISOString().slice(0, 10)}
-                </p>
-              </div>
-              <span
-                className="w-16 text-right text-[12px] text-muted"
-                title="Annual revenue of the customers asking"
+      <div className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 md:px-6">
+        {rows.length === 0 ? (
+          <EmptyState
+            action={
+              <NextLink
+                className="inline-flex h-8 items-center rounded-md border border-separator bg-surface px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+                href={`/t/${teamSlug}/customers`}
               >
-                {formatArr(row.totalArr)}
-              </span>
-              <span className="text-[12px] text-muted">
-                {row.issue.status.replace("_", " ").toLowerCase()}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+                Go to Customers
+              </NextLink>
+            }
+            description="No customer requests are linked to issues yet. Link a request to an issue on the Customers page."
+            title="No customer demand yet"
+          />
+        ) : (
+          <ul className="divide-y divide-separator rounded-xl border border-separator bg-overlay text-[13px] shadow-sm">
+            {rows.map((row) => (
+              <li
+                key={row.issue.id}
+                className="flex flex-wrap items-center gap-3 px-4 py-2.5"
+              >
+                <span className="w-24 shrink-0 text-center">
+                  <span className="text-lg font-semibold">
+                    {row.customerCount}
+                  </span>
+                  <span className="block text-[11px] text-muted">
+                    customer{row.customerCount === 1 ? "" : "s"}
+                  </span>
+                </span>
+                <div className="min-w-0 flex-1">
+                  <NextLink
+                    className="font-medium hover:text-accent"
+                    href={`/t/${teamSlug}/issues/${row.issue.number}`}
+                  >
+                    <span className="font-mono text-[11px] text-muted">
+                      {issueKey(teamSlug, row.issue.number)}
+                    </span>{" "}
+                    {row.issue.title}
+                  </NextLink>
+                  <p className="truncate text-[12px] text-muted">
+                    {row.customers
+                      .slice(0, 6)
+                      .map((c) => {
+                        const label = c.tier ? `${c.name} (${c.tier})` : c.name;
+
+                        return c.asks > 1 ? `${label} ×${c.asks}` : label;
+                      })
+                      .join(", ")}
+                    {row.customers.length > 6
+                      ? ` +${row.customers.length - 6} more`
+                      : ""}
+                    {" · "}
+                    {row.requestCount} request
+                    {row.requestCount === 1 ? "" : "s"}, oldest{" "}
+                    {row.oldestAsk.toISOString().slice(0, 10)}
+                  </p>
+                </div>
+                <span
+                  className="w-16 text-right text-[12px] text-muted"
+                  title="Annual revenue of the customers asking"
+                >
+                  {formatArr(row.totalArr)}
+                </span>
+                <span className="text-[12px] text-muted">
+                  {row.issue.status.replace("_", " ").toLowerCase()}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }

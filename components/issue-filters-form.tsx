@@ -257,7 +257,7 @@ export function SaveViewForm({
                 <Checkbox.Control>
                   <Checkbox.Indicator />
                 </Checkbox.Control>
-                <Label className="text-[12px] text-muted">
+                <Label className="!text-[12px] !font-medium text-muted">
                   Shared with team
                 </Label>
               </Checkbox.Content>

@@ -12,15 +12,23 @@ export function CreateWebhookForm({
 }) {
   return (
     <ActionForm
+      data-compact-form
       action={action}
-      className="mb-6 flex items-end gap-2"
+      className="flex items-end gap-2.5 rounded-xl border border-separator bg-overlay p-4 shadow-sm"
       successMessage="Webhook added"
     >
       <TextField isRequired className="flex-1" name="url" type="url">
-        <Label>Webhook URL</Label>
-        <Input placeholder="https://example.com/hooks/verk" />
+        <Label className="!text-[12px] !font-medium !text-muted">
+          Webhook URL
+        </Label>
+        <Input
+          className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none"
+          placeholder="https://example.com/hooks/verk"
+        />
       </TextField>
-      <Button type="submit">Add</Button>
+      <Button className="h-7 px-3 text-[12px]" size="sm" type="submit">
+        Add
+      </Button>
     </ActionForm>
   );
 }

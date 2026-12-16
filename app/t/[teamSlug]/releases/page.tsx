@@ -152,7 +152,7 @@ export default async function ReleasesPage({
               <form
                 data-compact-form
                 action={create}
-                className="grid items-end gap-2.5 sm:grid-cols-[1fr_140px_170px_auto]"
+                className="grid items-end gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_8.75rem_10.625rem_auto]"
               >
                 <TextField isRequired name="name">
                   <Label className="text-[12px] font-medium text-muted">
@@ -445,7 +445,11 @@ export default async function ReleasesPage({
             </span>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div
+            className={
+              pipelines.length > 1 ? "grid gap-4 md:grid-cols-2" : "grid gap-4"
+            }
+          >
             {pipelines.map((pipeline) => (
               <div
                 key={pipeline.id}

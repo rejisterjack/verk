@@ -55,6 +55,9 @@ async function requestJson(url: string, init?: RequestInit) {
   return body;
 }
 
+const compactInput = "!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none";
+const fieldLabel = "!text-[12px] !font-medium !text-muted";
+
 export function WorkspaceGovernance({
   workspaceId,
   teams,
@@ -179,7 +182,8 @@ export function WorkspaceGovernance({
           </p>
         </div>
         <Form
-          className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_1fr_auto] sm:items-end"
+          data-compact-form
+          className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,11rem)_auto] sm:items-end"
           onSubmit={(event) =>
             void submit(event, "credentials", (form) => ({
               provider: form.get("provider"),
@@ -190,24 +194,25 @@ export function WorkspaceGovernance({
           }
         >
           <TextField isRequired name="provider">
-            <Label>Provider</Label>
-            <Input placeholder="github" />
+            <Label className={fieldLabel}>Provider</Label>
+            <Input className={compactInput} placeholder="github" />
           </TextField>
           <TextField isRequired name="credentialName">
-            <Label>Name</Label>
-            <Input placeholder="production" />
+            <Label className={fieldLabel}>Name</Label>
+            <Input className={compactInput} placeholder="production" />
           </TextField>
           <TextField isRequired name="secret">
-            <Label>Secret</Label>
-            <Input type="password" />
+            <Label className={fieldLabel}>Secret</Label>
+            <Input className={compactInput} type="password" />
           </TextField>
           <SelectField
             label="Team (optional)"
             name="credentialTeam"
             options={teams}
             placeholder="Workspace"
+            size="sm"
           />
-          <Button size="sm" type="submit">
+          <Button className="h-7 px-3 text-[12px]" size="sm" type="submit">
             Store
           </Button>
         </Form>
@@ -239,7 +244,8 @@ export function WorkspaceGovernance({
       <div className="space-y-3 border-t border-separator pt-4">
         <h3 className="text-[13px] font-semibold">Service accounts</h3>
         <Form
-          className="grid gap-2 sm:grid-cols-[1fr_150px_1fr_auto] sm:items-end"
+          data-compact-form
+          className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_9.5rem_minmax(0,1fr)_auto] sm:items-end"
           onSubmit={(event) =>
             void submit(event, "service-accounts", (form) => ({
               name: form.get("accountName"),
@@ -252,8 +258,8 @@ export function WorkspaceGovernance({
           }
         >
           <TextField isRequired name="accountName">
-            <Label>Name</Label>
-            <Input placeholder="Release agent" />
+            <Label className={fieldLabel}>Name</Label>
+            <Input className={compactInput} placeholder="Release agent" />
           </TextField>
           <SelectField
             isRequired
@@ -264,14 +270,16 @@ export function WorkspaceGovernance({
               { id: "MEMBER", label: "Member" },
               { id: "ADMIN", label: "Admin" },
             ]}
+            size="sm"
           />
           <SelectField
             label="Allowed team"
             name="accountTeam"
             options={teams}
             placeholder="All teams"
+            size="sm"
           />
-          <Button size="sm" type="submit">
+          <Button className="h-7 px-3 text-[12px]" size="sm" type="submit">
             Create
           </Button>
         </Form>
@@ -306,7 +314,8 @@ export function WorkspaceGovernance({
       <div className="space-y-3 border-t border-separator pt-4">
         <h3 className="text-[13px] font-semibold">Approval policies</h3>
         <Form
-          className="grid gap-2 sm:grid-cols-[1fr_1fr_150px_auto] sm:items-end"
+          data-compact-form
+          className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9.5rem_auto] sm:items-end"
           onSubmit={(event) =>
             void submit(event, "approval-policies", (form) => ({
               name: form.get("policyName"),
@@ -318,12 +327,12 @@ export function WorkspaceGovernance({
           }
         >
           <TextField isRequired name="policyName">
-            <Label>Name</Label>
-            <Input placeholder="Issue changes" />
+            <Label className={fieldLabel}>Name</Label>
+            <Input className={compactInput} placeholder="Issue changes" />
           </TextField>
           <TextField isRequired name="actionPattern">
-            <Label>Action pattern</Label>
-            <Input placeholder="issue.*" />
+            <Label className={fieldLabel}>Action pattern</Label>
+            <Input className={compactInput} placeholder="issue.*" />
           </TextField>
           <SelectField
             isRequired
@@ -335,8 +344,9 @@ export function WorkspaceGovernance({
               { id: "ADMIN", label: "Admin" },
               { id: "OWNER", label: "Owner" },
             ]}
+            size="sm"
           />
-          <Button size="sm" type="submit">
+          <Button className="h-7 px-3 text-[12px]" size="sm" type="submit">
             Add policy
           </Button>
         </Form>

@@ -1,6 +1,7 @@
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
 
+import { EmptyState } from "@/components/empty-state";
 import { Button, Input, Label, TextField } from "@/components/ui/form-controls";
 import { InsightReports } from "@/components/insight-reports";
 import { ViewToolbar } from "@/components/page-header";
@@ -56,116 +57,133 @@ export default async function InsightsBuilderPage({
   return (
     <div className="flex min-h-full flex-col">
       <ViewToolbar
+        actions={
+          <NextLink
+            className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+            href={`/t/${teamSlug}/insights`}
+          >
+            ← Back to insights
+          </NextLink>
+        }
         description="Measure issues by status, person, project, label or week."
         title="Insights builder"
       />
-      <form
-        action={`/t/${teamSlug}/insights/builder`}
-        className="flex flex-wrap items-end gap-3 border-b border-separator px-4 py-3 text-[12px]"
-        method="get"
-      >
-        <SelectField
-          className="w-44"
-          defaultValue={measure}
-          fullWidth={false}
-          label="Measure"
-          name="measure"
-          options={MEASURES.map((m) => ({ id: m.id, label: m.label }))}
-          size="sm"
-        />
-        <SelectField
-          className="w-44"
-          defaultValue={dimension}
-          fullWidth={false}
-          label="Group by"
-          name="dimension"
-          options={DIMENSIONS.map((d) => ({ id: d.id, label: d.label }))}
-          size="sm"
-        />
-        <TextField
-          className="min-w-60 flex-1"
-          defaultValue={query.filter ?? ""}
-          name="filter"
+      <div className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6 md:px-6">
+        <form
+          action={`/t/${teamSlug}/insights/builder`}
+          className="flex flex-wrap items-end gap-3 rounded-xl border border-separator bg-overlay p-4 text-[12px] shadow-sm"
+          method="get"
         >
-          <Label className="text-[12px] text-muted">
-            Filter (optional JSON)
-          </Label>
-          <Input
-            className="!h-8 !min-h-8 !px-2.5 !py-0 font-mono !text-[13px] leading-none"
-            placeholder='{"field":"status","op":"is","value":"TODO"}'
+          <SelectField
+            className="w-44"
+            defaultValue={measure}
+            fullWidth={false}
+            label="Measure"
+            name="measure"
+            options={MEASURES.map((m) => ({ id: m.id, label: m.label }))}
+            size="sm"
           />
-        </TextField>
-        <Button
-          className="h-8 px-3 text-[13px]"
-          size="sm"
-          type="submit"
-          variant="outline"
-        >
-          Run
-        </Button>
-      </form>
+          <SelectField
+            className="w-44"
+            defaultValue={dimension}
+            fullWidth={false}
+            label="Group by"
+            name="dimension"
+            options={DIMENSIONS.map((d) => ({ id: d.id, label: d.label }))}
+            size="sm"
+          />
+          <TextField
+            className="min-w-60 flex-1"
+            defaultValue={query.filter ?? ""}
+            name="filter"
+          >
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Filter (optional JSON)
+            </Label>
+            <Input
+              className="!h-7 !min-h-7 !px-2.5 !py-0 font-mono !text-[12px] leading-none"
+              placeholder='{"field":"status","op":"is","value":"TODO"}'
+            />
+          </TextField>
+          <Button
+            className="h-7 px-3.5 text-[12px] font-medium"
+            size="sm"
+            type="submit"
+            variant="primary"
+          >
+            Run
+          </Button>
+        </form>
 
-      <InsightReports
-        canSave={teamCtx.membership.role !== "GUEST"}
-        current={{ measure, dimension, filter: query.filter ?? "" }}
-        isAdmin={roleAtLeast(teamCtx.membership.role, "ADMIN")}
-        reports={reports.map((report) => ({
-          id: report.id,
-          name: report.name,
-          measure: report.measure,
-          dimension: report.dimension,
-          filter: report.filter,
-          shared: report.shared,
-          mine: report.ownerId === teamCtx.user.id,
-        }))}
-        teamSlug={teamSlug}
-      />
+        <InsightReports
+          canSave={teamCtx.membership.role !== "GUEST"}
+          current={{ measure, dimension, filter: query.filter ?? "" }}
+          isAdmin={roleAtLeast(teamCtx.membership.role, "ADMIN")}
+          reports={reports.map((report) => ({
+            id: report.id,
+            name: report.name,
+            measure: report.measure,
+            dimension: report.dimension,
+            filter: report.filter,
+            shared: report.shared,
+            mine: report.ownerId === teamCtx.user.id,
+          }))}
+          teamSlug={teamSlug}
+        />
 
-      {error ? <p className="px-4 py-4 text-sm text-danger">{error}</p> : null}
-      {result ? (
-        <div className="px-4 py-4 text-sm">
-          <p className="text-muted">
-            {result.rows} issue{result.rows === 1 ? "" : "s"}
-            {result.truncated ? " (the newest 20,000)" : ""}
-            {unit === "issues" ? "" : ` · overall ${result.total} ${unit}`}
-          </p>
-          {result.buckets.length === 0 ? (
-            <p className="mt-3 text-muted">No data for that selection.</p>
-          ) : (
-            <ul className="mt-3 space-y-1.5">
-              {result.buckets.slice(0, 40).map((bucket) => (
-                <li key={bucket.key} className="flex items-center gap-3">
-                  <span
-                    className="w-28 shrink-0 truncate text-[13px] sm:w-40"
-                    title={bucket.label}
-                  >
-                    {bucket.label}
-                  </span>
-                  <div className="h-4 flex-1 overflow-hidden rounded bg-default">
-                    <div
-                      className="h-full bg-accent"
-                      style={{
-                        width: `${Math.max(1, (bucket.value / max) * 100)}%`,
-                      }}
-                    />
-                  </div>
-                  <span className="w-20 shrink-0 text-right text-[12px] text-muted sm:w-24">
-                    {bucket.value} {unit}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      ) : null}
-      <p className="px-4 pb-6 text-[12px] text-muted">
-        <NextLink
-          className="text-accent hover:underline"
-          href={`/t/${teamSlug}/insights`}
-        >
-          ← Back to insights
-        </NextLink>
-      </p>
+        {error ? (
+          <div className="rounded-xl border border-danger/40 bg-danger-soft px-4 py-3 text-[13px] text-danger-soft-foreground">
+            {error}
+          </div>
+        ) : null}
+        {result ? (
+          <section className="rounded-xl border border-separator bg-overlay p-4 text-[13px] shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator pb-3">
+              <h2 className="text-[13px] font-semibold text-foreground">
+                Query results
+              </h2>
+              <p className="text-[12px] tabular-nums text-muted">
+                {result.rows} issue{result.rows === 1 ? "" : "s"}
+                {result.truncated ? " (the newest 20,000)" : ""}
+                {unit === "issues" ? "" : ` · overall ${result.total} ${unit}`}
+              </p>
+            </div>
+            {result.buckets.length === 0 ? (
+              <div className="pt-4">
+                <EmptyState
+                  description="Try relaxing the optional JSON filter or selecting another dimension."
+                  title="No matching data"
+                />
+              </div>
+            ) : (
+              <ul className="mt-4 space-y-2.5">
+                {result.buckets.slice(0, 40).map((bucket) => (
+                  <li key={bucket.key} className="flex items-center gap-3">
+                    <span
+                      className="w-28 shrink-0 truncate text-[13px] text-foreground sm:w-40"
+                      title={bucket.label}
+                    >
+                      {bucket.label}
+                    </span>
+                    <div className="h-4 flex-1 overflow-hidden rounded bg-default">
+                      <div
+                        className="h-full bg-accent"
+                        style={{
+                          width: `${Math.max(1, (bucket.value / max) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="w-20 shrink-0 text-right text-[12px] tabular-nums text-muted sm:w-24">
+                      {bucket.value}{" "}
+                      {bucket.value === 1 && unit === "issues" ? "issue" : unit}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ) : null}
+      </div>
     </div>
   );
 }

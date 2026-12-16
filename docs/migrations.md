@@ -40,7 +40,7 @@ large table, add the index during low traffic and keep it targeted; partial inde
   `bun run db:drift` fails when the applied migrations do not reproduce `schema.prisma`.
   The checker permits exactly one externally managed difference: the pgvector HNSW
   embedding index, which Prisma cannot represent on an `Unsupported("vector(1536)")` field.
-- `prisma/seed.ts` must run against the newest migration; CI seeds before Playwright.
+
 
 ## Deploys
 

@@ -53,8 +53,10 @@ export function LabelChecklist({
                 }
               : {})}
           >
-            <Label>{group.name || "Labels"}</Label>
-            <div className="flex flex-wrap gap-x-4 gap-y-2">
+            <Label className="!text-[12px] !font-medium !text-muted">
+              {group.name || "Labels"}
+            </Label>
+            <div className="flex flex-wrap gap-x-3 gap-y-1.5">
               {group.labels.map((label) => (
                 <Checkbox
                   key={label.id}
@@ -70,7 +72,9 @@ export function LabelChecklist({
                       className="inline-block size-2 shrink-0 rounded-full"
                       style={{ background: label.color }}
                     />
-                    {label.name}
+                    <span className="text-[12px] text-foreground">
+                      {label.name}
+                    </span>
                   </Checkbox.Content>
                 </Checkbox>
               ))}

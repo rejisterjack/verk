@@ -7,6 +7,7 @@ import {
   Label,
   TextField,
 } from "@/components/ui/form-controls";
+import { EmptyState } from "@/components/empty-state";
 import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { SelectField } from "@/components/ui/select-field";
@@ -51,84 +52,100 @@ export default async function AuditSettingsPage({
         description="Who changed members, API keys, webhooks, settings and exports. Admins only."
         title="Audit log"
       />
-      <div className="mb-3 flex flex-wrap items-end gap-3 text-[12px]">
+      <div className="mb-5 space-y-3 rounded-xl border border-separator bg-overlay p-4 shadow-sm">
+        <div className="flex flex-wrap items-end justify-between gap-3 text-[12px]">
+          <form
+            action={setAuditRetentionAction.bind(null, teamSlug)}
+            className="flex items-end gap-2"
+          >
+            <SelectField
+              className="w-40"
+              defaultValue={String(teamCtx.team.auditRetentionDays)}
+              fullWidth={false}
+              label="Keep entries for"
+              name="days"
+              options={RETENTION_CHOICES.map((choice) => ({
+                id: String(choice.days),
+                label: choice.label,
+              }))}
+              size="sm"
+            />
+            <Button
+              className="h-8 px-3 text-[12px]"
+              size="sm"
+              type="submit"
+              variant="secondary"
+            >
+              Save
+            </Button>
+          </form>
+          <a
+            className="inline-flex h-8 items-center rounded-md border border-separator bg-surface px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+            href={`/api/teams/${teamCtx.team.id}/audit/export`}
+          >
+            Download CSV
+          </a>
+        </div>
         <form
-          action={setAuditRetentionAction.bind(null, teamSlug)}
-          className="flex items-end gap-2"
+          action={base}
+          className="flex flex-wrap items-end gap-2 border-t border-separator pt-3 text-[12px]"
+          method="get"
         >
           <SelectField
-            className="w-40"
-            defaultValue={String(teamCtx.team.auditRetentionDays)}
+            className="w-44"
+            defaultValue={query.action ?? ""}
             fullWidth={false}
-            label="Keep entries for"
-            name="days"
-            options={RETENTION_CHOICES.map((choice) => ({
-              id: String(choice.days),
-              label: choice.label,
-            }))}
+            label="Action"
+            name="action"
+            options={[
+              { id: "", label: "All actions" },
+              ...Object.entries(AUDIT_ACTIONS).map(([value, label]) => ({
+                id: value,
+                label,
+              })),
+            ]}
             size="sm"
           />
-          <Button size="sm" type="submit" variant="secondary">
-            Save
-          </Button>
+          <TextField
+            className="w-36"
+            defaultValue={query.from ?? ""}
+            name="from"
+          >
+            <Label className="!text-[12px] !font-medium !text-muted">
+              From
+            </Label>
+            <Input
+              className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
+              type="date"
+            />
+          </TextField>
+          <TextField className="w-36" defaultValue={query.to ?? ""} name="to">
+            <Label className="!text-[12px] !font-medium !text-muted">To</Label>
+            <Input
+              className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
+              type="date"
+            />
+          </TextField>
+          <HeroUIButton
+            className="h-8 px-3 text-[12px] font-medium"
+            size="sm"
+            type="submit"
+            variant="outline"
+          >
+            Filter
+          </HeroUIButton>
         </form>
-        <a
-          className="h-8 rounded-md border border-separator px-3 text-[13px] leading-8 hover:bg-default"
-          href={`/api/teams/${teamCtx.team.id}/audit/export`}
-        >
-          Download CSV
-        </a>
       </div>
-      <form
-        action={base}
-        className="mb-3 flex flex-wrap items-end gap-2 text-[12px]"
-        method="get"
-      >
-        <SelectField
-          className="w-44"
-          defaultValue={query.action ?? ""}
-          fullWidth={false}
-          label="Action"
-          name="action"
-          options={[
-            { id: "", label: "All actions" },
-            ...Object.entries(AUDIT_ACTIONS).map(([value, label]) => ({
-              id: value,
-              label,
-            })),
-          ]}
-          size="sm"
-        />
-        <TextField className="w-36" defaultValue={query.from ?? ""} name="from">
-          <Label className="text-[12px] text-muted">From</Label>
-          <Input
-            className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
-            type="date"
-          />
-        </TextField>
-        <TextField className="w-36" defaultValue={query.to ?? ""} name="to">
-          <Label className="text-[12px] text-muted">To</Label>
-          <Input
-            className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
-            type="date"
-          />
-        </TextField>
-        <HeroUIButton
-          className="h-8 px-3 text-[13px]"
-          size="sm"
-          type="submit"
-          variant="outline"
-        >
-          Filter
-        </HeroUIButton>
-      </form>
 
       {entries.length === 0 ? (
-        <p className="py-6 text-[13px] text-muted">Nothing logged yet.</p>
+        <EmptyState
+          description="Security, membership, webhook, and settings changes appear here automatically."
+          title="No audit entries yet"
+        />
       ) : (
-        <ul className="divide-y divide-separator rounded-lg border border-separator text-[13px]">
+        <ul className="divide-y divide-separator rounded-xl border border-separator bg-overlay text-[13px] shadow-sm">
           {entries.map((entry) => (
-            <li key={entry.id} className="flex items-start gap-3 px-3 py-2">
+            <li key={entry.id} className="flex items-start gap-3 px-4 py-3">
               <time
                 className="w-36 shrink-0 text-[12px] text-muted"
                 dateTime={entry.createdAt.toISOString()}

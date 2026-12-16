@@ -572,7 +572,12 @@ export default async function TriagePage({
                     size="sm"
                   />
                   <div className="pt-0.5 sm:col-span-2">
-                    <Button size="sm" type="submit" variant="primary">
+                    <Button
+                      className="h-7 text-[12px]"
+                      size="sm"
+                      type="submit"
+                      variant="primary"
+                    >
                       Add status rule
                     </Button>
                   </div>

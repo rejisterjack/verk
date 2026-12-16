@@ -226,9 +226,17 @@ export function AutomationsSettings({
     <div className="space-y-6 text-sm">
       <section>
         {automations.length === 0 ? (
-          <p className="text-muted">No automations yet.</p>
+          <div className="rounded-xl border border-dashed border-separator bg-overlay px-4 py-6 text-center shadow-xs">
+            <p className="text-[13px] font-medium text-foreground">
+              No automations yet
+            </p>
+            <p className="mt-1 text-[12px] text-muted">
+              Create your first rule below to automatically assign, prioritize,
+              or tag incoming issues.
+            </p>
+          </div>
         ) : (
-          <ul className="divide-y divide-separator rounded-lg border border-separator">
+          <ul className="divide-y divide-separator rounded-xl border border-separator bg-overlay shadow-sm">
             {automations.map((rule) => (
               <li key={rule.id} className="flex items-start gap-3 px-3 py-2.5">
                 <Checkbox
@@ -275,10 +283,12 @@ export function AutomationsSettings({
         )}
       </section>
 
-      <section className="space-y-3 rounded-lg border border-separator p-3">
-        <h2 className="font-medium">New automation</h2>
+      <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <h2 className="text-[13px] font-semibold text-foreground">
+          New automation
+        </h2>
         <TextField className="w-full" value={name} onChange={setName}>
-          <Label className="sr-only">Automation name</Label>
+          <Label className="sr-only !text-[12px]">Automation name</Label>
           <Input
             className={compactInput}
             maxLength={100}
@@ -488,8 +498,9 @@ export function AutomationsSettings({
 
         {error ? <p className="text-danger">{error}</p> : null}
         <Button
-          className="text-[13px]"
+          className="h-8 text-[12px]"
           isDisabled={pending || !name.trim()}
+          size="sm"
           onPress={save}
         >
           {pending ? "Saving…" : "Create automation"}

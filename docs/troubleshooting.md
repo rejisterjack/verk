@@ -49,7 +49,7 @@ code — there is deliberately no admin backdoor.
 The outbox flushes only while online and signed in; open the board online once
 after reconnecting. `NEXT_PUBLIC_PWA_OFFLINE=false` disables the outbox
 entirely. A parked conflict needs a human decision — look for the
-keep-mine/keep-server dialog. If a stale seed row 404s on hydrate, that is the
+keep-mine/keep-server dialog. If a stale cached row 404s on hydrate, that is the
 self-heal working, not a bug.
 
 ## MCP refuses my calls
@@ -65,10 +65,6 @@ known issue — list again; ids may have changed. Codes and remedies:
 The API import pages results and stops at **2,000 issues** by design. The CSV
 import has no such cap but maps only the columns you select.
 
-## Something on the demo host looks wrong
-
-The public demo resets daily and is a shared playground — "missing" data there
-is usually the reset. Never put real data on it.
 
 ## Still stuck
 

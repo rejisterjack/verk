@@ -1,6 +1,7 @@
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
 
+import { EmptyState } from "@/components/empty-state";
 import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { forceReleaseClaimAction } from "@/lib/actions/agents";
@@ -37,15 +38,16 @@ export default async function AgentsSettingsPage({
         title="Agents"
       />
       {claims.length === 0 ? (
-        <p className="py-6 text-[13px] text-muted">
-          No agent has claimed an issue yet.
-        </p>
+        <EmptyState
+          description="When an agent claims an issue via /agent/claims or MCP, its active lease, context snapshot, and release controls appear here."
+          title="No active or recent agent claims"
+        />
       ) : (
-        <ul className="divide-y divide-separator text-[13px]">
+        <ul className="divide-y divide-separator rounded-xl border border-separator bg-overlay px-4 text-[13px] shadow-sm">
           {claims.map((claim) => (
             <li
               key={claim.issueId}
-              className="flex flex-wrap items-center gap-3 py-2.5"
+              className="flex flex-wrap items-center gap-3 py-3"
             >
               <span className={`w-20 text-[12px] ${STATE_STYLE[claim.state]}`}>
                 {claim.state}

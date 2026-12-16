@@ -95,7 +95,7 @@ export default async function AskSettingsPage({
               <CheckboxField
                 key={field}
                 label={field}
-                labelClassName="text-[12px]"
+                labelClassName="!text-[12px] text-foreground"
                 name={field}
                 value="on"
               />
@@ -112,7 +112,9 @@ export default async function AskSettingsPage({
             <Input className={compactInput} placeholder="equals" />
           </TextField>
         </div>
-        <Button type="submit">Create form</Button>
+        <Button className="h-8 text-[12px]" size="sm" type="submit">
+          Create form
+        </Button>
         <ul className="text-[12px] text-muted">
           {forms.map((form) => (
             <li key={form.id}>

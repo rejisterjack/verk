@@ -22,8 +22,9 @@ old one and update its status line.
 | [0011](0011-staged-surfaces-ga-opt-out-flags.md) | Staged surfaces are GA; their flags become opt-out kill switches | Accepted |
 | [0012](0012-mcp-two-protocol-eras.md) | One MCP endpoint serves the modern and the legacy protocol, from one set of tools | Accepted |
 | [0013](0013-agent-surface-contract.md) | The agent surface is a contract — output schemas, object results, error guidance — held by a test | Accepted |
-| [0014](0014-optional-container-packaging.md) | Container packaging is optional and lives beside the Vercel deploy | Accepted |
+| [0014](0014-optional-container-packaging.md) | Container packaging is optional and lives beside the Vercel deploy | Accepted; amended by 0016 as to seeding |
 | [0015](0015-object-storage-is-a-driver.md) | Object storage is a driver, not a vendor: Vercel Blob or any S3-compatible store, always private on S3 | Accepted |
+| [0016](0016-the-database-is-never-seeded.md) | The database is never seeded — every install starts empty | Accepted |
 
 ## Adding a decision
 

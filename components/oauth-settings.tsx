@@ -111,11 +111,13 @@ export function OAuthSettings({
 
       <section>
         {apps.length === 0 ? (
-          <p className="text-muted">No apps registered.</p>
+          <p className="rounded-xl border border-dashed border-separator px-4 py-6 text-center text-[13px] text-muted">
+            No OAuth apps registered yet.
+          </p>
         ) : (
-          <ul className="divide-y divide-separator rounded-lg border border-separator">
+          <ul className="divide-y divide-separator rounded-xl border border-separator bg-overlay shadow-sm">
             {apps.map((app) => (
-              <li key={app.id} className="flex items-start gap-3 px-3 py-2.5">
+              <li key={app.id} className="flex items-start gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">{app.name}</p>
                   <p className="font-mono text-[12px] text-muted">
@@ -141,14 +143,18 @@ export function OAuthSettings({
         )}
       </section>
 
-      <section className="space-y-2 rounded-lg border border-separator p-3">
-        <h2 className="font-medium">Register an app</h2>
+      <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <h2 className="font-semibold text-foreground">Register an app</h2>
         <TextField className="w-full" value={name} onChange={setName}>
-          <Label className="sr-only">App name</Label>
+          <Label className="!text-[12px] !font-medium !text-muted">
+            App name
+          </Label>
           <Input className={compactInput} placeholder="App name" />
         </TextField>
         <TextField className="w-full" value={uris} onChange={setUris}>
-          <Label className="sr-only">Redirect URIs</Label>
+          <Label className="!text-[12px] !font-medium !text-muted">
+            Redirect URIs
+          </Label>
           <TextArea
             className="!h-20 !text-[13px]"
             placeholder={
@@ -165,30 +171,40 @@ export function OAuthSettings({
             <Checkbox.Control>
               <Checkbox.Indicator />
             </Checkbox.Control>
-            <Label>Server-side app (gets a client secret)</Label>
+            <Label className="!text-[12px] !font-medium !text-foreground">
+              Server-side app (gets a client secret)
+            </Label>
           </Checkbox.Content>
         </Checkbox>
         {error ? <p className="text-danger">{error}</p> : null}
         <Button
-          className="text-[13px]"
+          className="h-8 px-3 text-[12px]"
           isDisabled={pending || !name.trim() || !uris.trim()}
+          size="sm"
           onPress={create}
         >
           Register app
         </Button>
       </section>
 
-      <section className="text-[12px] text-muted">
-        <p className="font-medium text-foreground">How apps connect</p>
+      <section className="space-y-1.5 rounded-xl border border-separator bg-overlay p-5 text-[12px] leading-relaxed text-muted shadow-sm">
+        <h2 className="text-[13px] font-semibold text-foreground">
+          How apps connect
+        </h2>
         <p>
           Send people to{" "}
-          <code className="break-all font-mono">
+          <code className="break-all rounded bg-surface px-1 py-0.5 font-mono text-foreground">
             {origin}
             /oauth/authorize?response_type=code&amp;client_id=…&amp;redirect_uri=…&amp;scope=read|write&amp;state=…&amp;code_challenge=…&amp;code_challenge_method=S256
           </code>
-          , then POST the returned code with your <code>
+          , then POST the returned code with your{" "}
+          <code className="rounded bg-surface px-1 py-0.5 font-mono text-foreground">
             code_verifier
-          </code> to <code className="font-mono">{origin}/api/oauth/token</code>
+          </code>{" "}
+          to{" "}
+          <code className="rounded bg-surface px-1 py-0.5 font-mono text-foreground">
+            {origin}/api/oauth/token
+          </code>
           . The access token is a bearer token for the REST, GraphQL and MCP
           APIs.
         </p>

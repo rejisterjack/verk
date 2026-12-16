@@ -84,66 +84,72 @@ export default async function WebhooksPage({
         </div>
       ) : null}
       <CreateWebhookForm action={create} />
-      <ul className="space-y-2 text-sm">
-        {hooks.map((h) => (
-          <li
-            key={h.id}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator px-3 py-2"
-          >
-            <div>
-              <p className="font-mono text-xs">{h.url}</p>
-              <p className="text-xs text-muted">
-                {h.disabledAt ? "Disabled" : "Active"} · {h.events.join(", ")}
-              </p>
-            </div>
-            <div className="flex gap-1">
-              <form
-                action={async () => {
-                  "use server";
-                  await webhooksService.setWebhookDisabled(
-                    teamId,
-                    h.id,
-                    !h.disabledAt,
-                    { id: userId },
-                  );
-                  revalidatePath(`/t/${teamSlug}/settings/webhooks`);
-                  redirect(`/t/${teamSlug}/settings/webhooks`);
-                }}
-              >
-                <Button size="sm" type="submit" variant="ghost">
-                  {h.disabledAt ? "Enable" : "Disable"}
-                </Button>
-              </form>
-              <form
-                action={async () => {
-                  "use server";
-                  await webhooksService.deleteWebhook(teamId, h.id, {
-                    id: userId,
-                  });
-                  revalidatePath(`/t/${teamSlug}/settings/webhooks`);
-                  redirect(`/t/${teamSlug}/settings/webhooks`);
-                }}
-              >
-                <Button size="sm" type="submit" variant="danger">
-                  Delete
-                </Button>
-              </form>
-            </div>
-          </li>
-        ))}
-      </ul>
+      {hooks.length > 0 ? (
+        <ul className="mt-4 divide-y divide-separator rounded-xl border border-separator bg-overlay text-sm shadow-sm">
+          {hooks.map((h) => (
+            <li
+              key={h.id}
+              className="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
+            >
+              <div>
+                <p className="font-mono text-xs">{h.url}</p>
+                <p className="text-xs text-muted">
+                  {h.disabledAt ? "Disabled" : "Active"} · {h.events.join(", ")}
+                </p>
+              </div>
+              <div className="flex gap-1">
+                <form
+                  action={async () => {
+                    "use server";
+                    await webhooksService.setWebhookDisabled(
+                      teamId,
+                      h.id,
+                      !h.disabledAt,
+                      { id: userId },
+                    );
+                    revalidatePath(`/t/${teamSlug}/settings/webhooks`);
+                    redirect(`/t/${teamSlug}/settings/webhooks`);
+                  }}
+                >
+                  <Button size="sm" type="submit" variant="ghost">
+                    {h.disabledAt ? "Enable" : "Disable"}
+                  </Button>
+                </form>
+                <form
+                  action={async () => {
+                    "use server";
+                    await webhooksService.deleteWebhook(teamId, h.id, {
+                      id: userId,
+                    });
+                    revalidatePath(`/t/${teamSlug}/settings/webhooks`);
+                    redirect(`/t/${teamSlug}/settings/webhooks`);
+                  }}
+                >
+                  <Button size="sm" type="submit" variant="danger">
+                    Delete
+                  </Button>
+                </form>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
-      <section className="mt-8">
-        <h2 className="text-sm font-semibold">Recent deliveries</h2>
-        <p className="text-xs text-muted">
+      <section className="mt-6 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <h2 className="text-sm font-semibold text-foreground">
+          Recent deliveries
+        </h2>
+        <p className="mt-0.5 text-xs text-muted">
           Failed deliveries retry after 1 minute, 5 minutes, 30 minutes and 2
           hours (the daily job picks up anything still waiting). Entries are
           kept for 14 days.
         </p>
         {deliveries.length === 0 ? (
-          <p className="mt-2 text-sm text-muted">Nothing delivered yet.</p>
+          <p className="mt-4 rounded-lg border border-dashed border-separator py-6 text-center text-sm text-muted">
+            Nothing delivered yet.
+          </p>
         ) : (
-          <ul className="mt-2 space-y-1.5 text-xs">
+          <ul className="mt-3 space-y-1.5 text-xs">
             {deliveries.map((d) => (
               <li
                 key={d.id}

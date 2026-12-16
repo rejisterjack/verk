@@ -51,7 +51,8 @@ export function MembersSettings({
     <div className="space-y-8">
       {canAdmin ? (
         <Form
-          className="flex flex-wrap items-end gap-2 rounded-xl border border-separator p-4"
+          data-compact-form
+          className="flex flex-wrap items-end gap-2.5 rounded-xl border border-separator bg-overlay p-4 shadow-sm"
           onSubmit={async (e) => {
             e.preventDefault();
             const form = e.currentTarget;
@@ -81,8 +82,13 @@ export function MembersSettings({
             name="email"
             type="email"
           >
-            <Label>Email</Label>
-            <Input placeholder="teammate@company.com" />
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Email
+            </Label>
+            <Input
+              className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none"
+              placeholder="teammate@company.com"
+            />
           </TextField>
           <SelectField
             className="w-full sm:w-36"
@@ -95,8 +101,11 @@ export function MembersSettings({
               { id: "ADMIN", label: "Admin" },
               { id: "GUEST", label: "Guest" },
             ]}
+            size="sm"
           />
-          <Button type="submit">Invite</Button>
+          <Button className="h-7 text-[12px]" size="sm" type="submit">
+            Invite
+          </Button>
           {message ? (
             <p className="w-full text-sm text-muted">{message}</p>
           ) : null}
@@ -130,8 +139,8 @@ export function MembersSettings({
         </Form>
       ) : null}
 
-      <div className="overflow-x-auto rounded-xl border border-separator">
-        <table className="w-full text-sm">
+      <div className="overflow-x-auto rounded-xl border border-separator bg-overlay shadow-sm">
+        <table className="w-full text-[13px]">
           <thead className="border-b border-separator bg-surface text-left text-muted">
             <tr>
               <th className="px-4 py-3">Member</th>
@@ -161,6 +170,7 @@ export function MembersSettings({
                       options={Object.entries(ROLE_LABELS).map(
                         ([id, label]) => ({ id, label }),
                       )}
+                      size="sm"
                       onChange={async (key) => {
                         if (key == null) return;
                         const formData = new FormData();
@@ -238,7 +248,7 @@ export function MembersSettings({
       ) : null}
 
       <form
-        className="space-y-3 rounded-xl border border-separator p-4"
+        className="space-y-3 rounded-xl border border-danger/30 bg-overlay p-5 shadow-sm"
         onSubmit={async (event) => {
           event.preventDefault();
           setLeaveError(null);
@@ -255,22 +265,29 @@ export function MembersSettings({
           window.location.href = "/account";
         }}
       >
-        <h2 className="font-semibold">Leave team</h2>
+        <h2 className="font-semibold text-foreground">Leave team</h2>
         <p className="text-sm text-muted">
           Type {teamSlug} to leave. Your keys for this team stop working. Other
           members stay.
         </p>
         <TextField isRequired className="w-full max-w-sm" name="confirm">
-          <Label className="text-muted">Team slug</Label>
+          <Label className="!text-[12px] !font-medium !text-muted">
+            Team slug
+          </Label>
           <Input
-            className="!h-10 !min-h-10 !px-3 !py-0 !text-sm leading-none"
+            className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
             placeholder={teamSlug}
           />
         </TextField>
         {leaveError ? (
           <p className="text-danger text-sm">{leaveError}</p>
         ) : null}
-        <Button size="sm" type="submit" variant="outline">
+        <Button
+          className="h-8 border-danger/40 px-3 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
+          size="sm"
+          type="submit"
+          variant="outline"
+        >
           Leave team
         </Button>
       </form>

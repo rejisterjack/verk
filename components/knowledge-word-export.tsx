@@ -12,7 +12,7 @@ export function KnowledgeWordExport({
 }) {
   return (
     <button
-      className="mt-1.5 block text-[12px] font-medium text-accent hover:underline"
+      className="mt-1 flex min-h-6 items-center text-[12px] font-medium text-accent hover:underline"
       type="button"
       onClick={async () => {
         const { docxFileName, markdownToDocx } =

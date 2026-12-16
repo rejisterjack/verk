@@ -29,7 +29,7 @@ export function TradeoffsCard() {
   ];
 
   return (
-    <section className="border-t border-separator/80 bg-surface/30 py-24">
+    <section className="border-t border-separator bg-surface/65 py-24 dark:bg-surface/40">
       <div className="mx-auto max-w-6xl px-6">
         {/* Header */}
         <div className="mx-auto max-w-2xl text-center">
@@ -53,18 +53,18 @@ export function TradeoffsCard() {
             return (
               <div
                 key={item.title}
-                className="rounded-lg border border-separator/80 bg-surface/80 p-7 backdrop-blur-sm transition-all hover:border-accent/40"
+                className="rounded-lg border border-separator bg-overlay p-7 shadow-xs transition-all hover:border-accent/40 hover:shadow-md"
               >
                 <div className="flex items-center justify-between">
                   <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-soft text-accent-soft-foreground ring-1 ring-accent/25">
                     <Icon className="h-5 w-5" />
                   </span>
-                  <span className="rounded-full bg-background/80 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-muted border border-separator/50">
+                  <span className="rounded-full border border-separator bg-surface px-2.5 py-0.5 font-mono text-[11px] font-semibold text-muted">
                     {item.tag}
                   </span>
                 </div>
 
-                <h3 className="mt-4 font-display text-xl font-bold text-foreground">
+                <h3 className="mt-4 font-display text-xl font-semibold tracking-[-0.02em] text-foreground">
                   {item.title}
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-muted">

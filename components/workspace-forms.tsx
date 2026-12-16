@@ -81,7 +81,7 @@ export function WorkspaceInitiativeForm({
     <Form
       data-compact-form
       action={action}
-      className="grid gap-2.5 sm:grid-cols-[1fr_160px_160px_auto] sm:items-end"
+      className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_10rem_10rem_auto] sm:items-end"
     >
       <TextField fullWidth isRequired name="name">
         <Label className="text-[12px] font-medium text-muted">
@@ -95,6 +95,7 @@ export function WorkspaceInitiativeForm({
         name="teamId"
         options={teams}
         placeholder="Choose team"
+        size="sm"
       />
       <TextField name="targetDate">
         <Label className="text-[12px] font-medium text-muted">Target</Label>

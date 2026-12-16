@@ -146,7 +146,7 @@ export function IssueSubIssues({
   const { parent, children, progress } = data;
 
   return (
-    <section className="mt-10 space-y-3 border-t border-separator pt-6">
+    <section className="mt-6 space-y-3 border-t border-separator pt-5">
       {parent ? (
         <p className="text-sm text-muted">
           Sub-issue of{" "}
@@ -170,7 +170,9 @@ export function IssueSubIssues({
       ) : null}
 
       <div className="flex items-center gap-3">
-        <h2 className="text-sm font-semibold">Sub-issues</h2>
+        <h2 className="text-[13px] font-semibold text-foreground">
+          Sub-issues
+        </h2>
         {progress.total > 0 ? (
           <>
             <div
@@ -193,7 +195,7 @@ export function IssueSubIssues({
         ) : null}
       </div>
 
-      <ul className="divide-y divide-separator rounded-lg border border-separator text-sm">
+      <ul className="divide-y divide-separator rounded-lg border border-separator text-[13px]">
         {children.map((child) => (
           <li key={child.id} className="flex items-center gap-3 px-3 py-2">
             <span className="w-14 shrink-0 font-mono text-[11px] text-muted">
@@ -227,14 +229,20 @@ export function IssueSubIssues({
             value={title}
             onChange={setTitle}
           >
-            <Label>New sub-issue</Label>
-            <Input placeholder="Title" />
+            <Label className="!text-[12px] !font-medium !text-muted">
+              New sub-issue
+            </Label>
+            <Input
+              className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none"
+              placeholder="Title"
+            />
           </TextField>
           <Button
+            className="h-7 px-2.5 text-[12px] font-medium"
             isDisabled={pending}
             size="sm"
             type="button"
-            variant="tertiary"
+            variant="secondary"
             onPress={() => void add()}
           >
             Add

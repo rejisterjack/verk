@@ -35,10 +35,17 @@ export default function TmpIssuePage() {
 
   if (!issue || !teamId) {
     return (
-      <p className="text-sm text-muted">
-        Provisional issue not found in local cache. Open the board while online
-        first, or wait for sync.
-      </p>
+      <div className="mx-auto max-w-lg px-6 py-12">
+        <div className="rounded-xl border border-separator bg-overlay p-6 shadow-xs">
+          <h1 className="text-[16px] font-semibold text-foreground">
+            Provisional issue not found
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-muted">
+            This offline draft isn&apos;t in the local cache yet. Open the board
+            while online first, or wait for sync to finish.
+          </p>
+        </div>
+      </div>
     );
   }
 

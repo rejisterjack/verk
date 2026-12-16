@@ -5,6 +5,10 @@
  * afterwards, whatever happens.
  *
  * Usage: bun run mcp:acceptance  (VERK_BASE_URL defaults to localhost:23817)
+ *
+ * It runs as a team that already exists and one of that team''s owners:
+ * VERK_TEAM_SLUG and VERK_USER_EMAIL when set, else the first team and its
+ * first owner — the whole database on a fresh install. Nothing is seeded.
  */
 import "dotenv/config";
 import { createHash, randomBytes } from "node:crypto";
@@ -107,14 +111,30 @@ function data(result: CallResult): Data {
 }
 
 async function main() {
-  const team = await prisma.team.findFirst({
-    where: { slug: "acme-engineering" },
-  });
-  const user = await prisma.user.findFirst({
-    where: { email: "demo@verk.dev" },
-  });
+  const team = process.env.VERK_TEAM_SLUG
+    ? await prisma.team.findUnique({
+        where: { slug: process.env.VERK_TEAM_SLUG },
+      })
+    : await prisma.team.findFirst({ orderBy: { createdAt: "asc" } });
+  const user = team
+    ? process.env.VERK_USER_EMAIL
+      ? await prisma.user.findUnique({
+          where: { email: process.env.VERK_USER_EMAIL.toLowerCase() },
+        })
+      : (
+          await prisma.membership.findFirst({
+            where: { teamId: team.id, role: "OWNER" },
+            orderBy: { createdAt: "asc" },
+            include: { user: true },
+          })
+        )?.user
+    : undefined;
 
-  if (!team || !user) throw new Error("The demo team or demo user is missing");
+  if (!team || !user) {
+    throw new Error(
+      "No team to run as: register an account and create a team first, or point VERK_TEAM_SLUG and VERK_USER_EMAIL at a team that exists",
+    );
+  }
 
   // Anything of this user's made from here on belongs to the run.
   const startedAt = new Date(Date.now() - 5_000);

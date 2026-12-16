@@ -12,14 +12,29 @@ export function ImportApiForm({
   return (
     <Form action={action} className="space-y-3">
       <TextField isRequired name="apiKey" type="password">
-        <Label>Linear API key</Label>
-        <Input placeholder="lin_api_…" />
+        <Label className="!text-[12px] !font-medium !text-muted">
+          Linear API key
+        </Label>
+        <Input
+          className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
+          placeholder="lin_api_…"
+        />
       </TextField>
       <TextField name="teamKey">
-        <Label>Linear team key (optional)</Label>
-        <Input placeholder="Optional Linear team key filter (e.g. ENG)" />
+        <Label className="!text-[12px] !font-medium !text-muted">
+          Linear team key (optional)
+        </Label>
+        <Input
+          className="!h-8 !min-h-8 !px-2.5 !py-0 !text-[13px] leading-none"
+          placeholder="Optional Linear team key filter (e.g. ENG)"
+        />
       </TextField>
-      <Button type="submit" variant="secondary">
+      <Button
+        className="h-8 text-[12px]"
+        size="sm"
+        type="submit"
+        variant="secondary"
+      >
         Import from API
       </Button>
     </Form>
