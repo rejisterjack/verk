@@ -1,5 +1,6 @@
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { ChevronRightIcon } from "@heroicons/react/24/outline";
 
 import {
   CreateCustomerForm,
@@ -309,8 +310,9 @@ export default async function CustomersPage({
         )}
 
         {/* Collapsible API intake reference */}
-        <details className="rounded-xl border border-separator bg-surface/50 p-4 text-[12px] text-muted">
-          <summary className="cursor-pointer select-none font-medium text-foreground">
+        <details className="group rounded-xl border border-separator bg-surface/50 p-4 text-[12px] text-muted">
+          <summary className="flex cursor-pointer select-none list-none items-center gap-1.5 font-medium text-foreground [&::-webkit-details-marker]:hidden">
+            <ChevronRightIcon className="size-3 shrink-0 text-muted transition-transform group-open:rotate-90" />
             Intake API endpoint &amp; payload example
           </summary>
           <div className="mt-3 space-y-2 border-t border-separator pt-3">

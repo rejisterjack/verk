@@ -1,5 +1,6 @@
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { ChevronRightIcon } from "@heroicons/react/24/outline";
 
 import { CreateDocumentForm } from "@/components/docs-forms";
 import { EmptyState } from "@/components/empty-state";
@@ -408,8 +409,9 @@ export default async function InitiativesPage({
                           ) : null}
                           {!isGuest ? (
                             <details className="group">
-                              <summary className="cursor-pointer select-none text-[12px] font-medium text-muted hover:text-foreground">
-                                + Attach document
+                              <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[12px] font-medium text-muted transition-colors [&::-webkit-details-marker]:hidden hover:text-foreground">
+                                <ChevronRightIcon className="size-3 shrink-0 transition-transform group-open:rotate-90" />
+                                Attach document
                               </summary>
                               <div className="mt-2 rounded-lg border border-separator bg-background p-3">
                                 <CreateDocumentForm

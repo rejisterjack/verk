@@ -390,7 +390,8 @@ export default async function TriagePage({
 
                 {rules.length === 0 ? (
                   <p className="rounded-lg border border-dashed border-separator px-3 py-2.5 text-[12px] text-muted">
-                    No rules yet. Unassigned issues stay in the queue.
+                    No rules yet — create the first one below. Unassigned issues
+                    stay in the queue.
                   </p>
                 ) : (
                   <ul className="divide-y divide-separator rounded-lg border border-separator bg-surface/50">
@@ -518,7 +519,7 @@ export default async function TriagePage({
                   </ul>
                 ) : (
                   <p className="rounded-lg border border-dashed border-separator px-3 py-2.5 text-[12px] text-muted">
-                    No status rules configured yet.
+                    No status rules yet — create one below.
                   </p>
                 )}
 

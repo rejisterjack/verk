@@ -278,6 +278,9 @@ export default async function KnowledgeHomePage({
             <h2 className="text-[14px] font-semibold text-foreground">
               Review inbox
             </h2>
+            <p className="text-[12px] text-muted">
+              Pages waiting for your review decision.
+            </p>
             {inbox.length === 0 ? (
               <p className="text-[12px] text-muted">
                 No reviews are waiting on you.

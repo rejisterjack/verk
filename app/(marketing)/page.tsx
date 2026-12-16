@@ -51,7 +51,7 @@ export default function HomePage() {
           {/* Action CTAs */}
           <div className="animate-verk-rise-delay-3 mt-8 flex flex-wrap items-center justify-center gap-3.5">
             <a
-              className="inline-flex items-center gap-2 rounded-xl bg-accent px-6 py-3.5 text-sm font-semibold text-accent-foreground shadow-lg shadow-accent/20 transition-all hover:opacity-95 hover:shadow-xl hover:-translate-y-0.5"
+              className="inline-flex h-12 items-center gap-2 rounded-md bg-accent px-6 text-sm font-semibold text-accent-foreground shadow-lg shadow-accent/20 transition-all hover:opacity-95 hover:shadow-xl hover:-translate-y-0.5"
               href={siteConfig.links.deploy}
               rel="noopener noreferrer"
               target="_blank"
@@ -64,7 +64,7 @@ export default function HomePage() {
             </a>
 
             <NextLink
-              className="inline-flex items-center gap-2 rounded-xl border border-separator/60 px-4 py-3.5 text-xs font-mono text-muted transition-colors hover:text-foreground"
+              className="inline-flex h-12 items-center gap-2 rounded-md border border-separator/60 px-5 font-mono text-xs font-medium text-muted transition-colors hover:border-foreground/30 hover:text-foreground"
               href="/docs"
             >
               Self-Host Docs
@@ -117,7 +117,7 @@ export default function HomePage() {
 
           <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
             <a
-              className="inline-flex items-center gap-2 rounded-xl bg-accent px-7 py-4 text-base font-semibold text-accent-foreground shadow-xl shadow-accent/25 transition-all hover:opacity-95 hover:-translate-y-0.5"
+              className="inline-flex h-14 items-center gap-2 rounded-md bg-accent px-7 text-base font-semibold text-accent-foreground shadow-xl shadow-accent/25 transition-all hover:opacity-95 hover:-translate-y-0.5"
               href={siteConfig.links.deploy}
               rel="noopener noreferrer"
               target="_blank"
@@ -130,7 +130,7 @@ export default function HomePage() {
             </a>
 
             <a
-              className="inline-flex items-center gap-2 rounded-xl border border-separator/90 bg-surface/80 px-6 py-4 text-base font-medium text-foreground transition-all hover:border-foreground/30 hover:-translate-y-0.5"
+              className="inline-flex h-14 items-center gap-2 rounded-md border border-separator/90 bg-surface/80 px-7 text-base font-medium text-foreground transition-all hover:border-foreground/30 hover:-translate-y-0.5"
               href={siteConfig.links.github}
               rel="noopener noreferrer"
               target="_blank"

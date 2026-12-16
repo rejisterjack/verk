@@ -44,7 +44,7 @@ export default function AboutPage() {
           {points.map((point) => (
             <section
               key={point.title}
-              className="rounded-xl border border-separator/80 bg-surface/80 p-6 backdrop-blur-sm"
+              className="rounded-lg border border-separator/80 bg-surface/80 p-6 backdrop-blur-sm"
             >
               <p className="font-mono text-[11px] font-semibold uppercase tracking-widest text-accent">
                 {point.eyebrow}
@@ -61,7 +61,7 @@ export default function AboutPage() {
 
         <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
           <a
-            className="inline-flex items-center gap-2 rounded-xl bg-accent px-6 py-3 text-sm font-semibold text-accent-foreground shadow-lg shadow-accent/20 transition-all hover:-translate-y-0.5 hover:opacity-95"
+            className="inline-flex items-center gap-2 rounded-md bg-accent px-6 py-3 text-sm font-semibold text-accent-foreground shadow-lg shadow-accent/20 transition-all hover:-translate-y-0.5 hover:opacity-95"
             href={siteConfig.links.github}
             rel="noopener noreferrer"
             target="_blank"
@@ -69,7 +69,7 @@ export default function AboutPage() {
             github.com/rejisterjack/verk
           </a>
           <NextLink
-            className="inline-flex items-center gap-2 rounded-xl border border-separator/80 bg-surface/80 px-6 py-3 text-sm font-medium text-foreground backdrop-blur-md transition-all hover:-translate-y-0.5 hover:border-foreground/30"
+            className="inline-flex items-center gap-2 rounded-md border border-separator/80 bg-surface/80 px-6 py-3 text-sm font-medium text-foreground backdrop-blur-md transition-all hover:-translate-y-0.5 hover:border-foreground/30"
             href="/"
           >
             Back home

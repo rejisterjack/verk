@@ -78,7 +78,7 @@ export function McpShowcase() {
         <div className="grid gap-12 lg:grid-cols-12 lg:items-center">
           {/* Left Column: Context & Copy */}
           <div className="min-w-0 space-y-6 lg:col-span-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs font-mono font-semibold text-accent">
+            <div className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent-soft px-3 py-1 text-xs font-mono font-semibold text-accent-soft-foreground">
               <SparklesIcon className="h-4 w-4" />
               <span>Native Model Context Protocol (MCP)</span>
             </div>
@@ -100,7 +100,7 @@ export function McpShowcase() {
             </p>
 
             {/* Config Snippet Switcher */}
-            <div className="rounded-xl border border-separator/80 bg-surface/70 p-4">
+            <div className="rounded-lg border border-separator/80 bg-surface/70 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator/50 pb-3">
                 <div className="flex gap-2">
                   {(["cursor", "claude", "windsurf"] as const).map((tab) => (
@@ -155,7 +155,7 @@ export function McpShowcase() {
 
           {/* Right Column: Live Terminal Simulation */}
           <div className="min-w-0 lg:col-span-6">
-            <div className="rounded-2xl border border-separator/80 bg-surface/90 shadow-2xl backdrop-blur-xl overflow-hidden">
+            <div className="rounded-xl border border-separator/80 bg-surface/90 shadow-2xl backdrop-blur-xl overflow-hidden">
               {/* Terminal Titlebar */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator/60 bg-surface px-4 py-3">
                 <div className="flex items-center gap-2">
@@ -200,7 +200,7 @@ export function McpShowcase() {
                 )}
 
                 {simStep >= 2 && (
-                  <div className="rounded-md border border-accent/30 bg-accent/10 p-3 text-accent transition-all duration-300">
+                  <div className="rounded-md border border-accent/30 bg-accent-soft p-3 text-accent-soft-foreground transition-all duration-300">
                     <div className="font-semibold flex items-center justify-between">
                       <span>Calling MCP tool: create_issue</span>
                       <span className="text-[11px] uppercase tracking-wider">
@@ -219,13 +219,13 @@ export function McpShowcase() {
                 )}
 
                 {simStep >= 3 && (
-                  <div className="rounded-md border border-success/40 bg-success/10 p-3 text-success transition-all duration-300">
+                  <div className="rounded-md border border-success/30 bg-success-soft p-3 text-success-soft-foreground transition-all duration-300">
                     <div className="flex items-center justify-between font-semibold">
                       <div className="flex items-center gap-1.5">
                         <CheckCircleIcon className="h-4 w-4" />
                         <span>MCP 200 OK — Issue #VRK-44 Created</span>
                       </div>
-                      <span className="font-mono text-[11px] text-success">
+                      <span className="font-mono text-[11px] text-success-soft-foreground">
                         18ms
                       </span>
                     </div>

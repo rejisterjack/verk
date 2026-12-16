@@ -1,5 +1,7 @@
 import NextLink from "next/link";
 
+import { OfflineRetry } from "@/components/offline-retry";
+
 export const metadata = {
   title: "Offline",
   robots: { index: false, follow: false },
@@ -26,12 +28,7 @@ export default function OfflinePage() {
           >
             Go to teams
           </NextLink>
-          <NextLink
-            className="rounded-md border border-separator bg-background px-4 py-2 text-sm"
-            href="/t"
-          >
-            Retry
-          </NextLink>
+          <OfflineRetry />
         </div>
       </div>
     </main>

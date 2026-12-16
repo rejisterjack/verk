@@ -68,7 +68,7 @@ export function DeployWalkthrough() {
       callout: (
         <div className="mt-4">
           <Link
-            className="inline-flex items-center gap-2 rounded-lg border border-separator bg-background px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-surface"
+            className="inline-flex items-center gap-2 rounded-md border border-separator bg-background px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-surface"
             href={siteConfig.links.deploy}
             rel="noopener noreferrer"
             target="_blank"
@@ -90,7 +90,7 @@ export function DeployWalkthrough() {
       description:
         "Prisma executes schema migrations automatically during the build phase. Invite team members by email or connect Cursor via MCP immediately.",
       callout: (
-        <div className="mt-4 flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success font-mono">
+        <div className="mt-4 flex items-center gap-2 rounded-lg border border-success/30 bg-success-soft px-3 py-2 text-xs text-success-soft-foreground font-mono">
           <CheckIcon className="h-4 w-4 shrink-0" />
           <span>Migrations applied</span>
         </div>
@@ -123,11 +123,11 @@ export function DeployWalkthrough() {
             return (
               <div
                 key={item.step}
-                className="relative flex min-w-0 flex-col justify-between rounded-2xl border border-separator/80 bg-surface/90 p-7 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-accent/40 hover:shadow-lg"
+                className="relative flex min-w-0 flex-col justify-between rounded-lg border border-separator/80 bg-surface/90 p-7 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-accent/40 hover:shadow-lg"
               >
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent/15 text-accent">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-soft text-accent-soft-foreground ring-1 ring-accent/25">
                       <Icon className="h-5 w-5" />
                     </span>
                     <span className="rounded-full bg-background/80 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-muted border border-separator/50">

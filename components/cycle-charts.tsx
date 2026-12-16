@@ -147,6 +147,19 @@ export function VelocityChart({
   if (!points.length) {
     return <p className="text-[12px] text-muted">No cycles yet.</p>;
   }
+  if (!points.some((p) => p.planned > 0 || p.completed > 0)) {
+    return (
+      <div className="flex h-32 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-separator px-6 text-center">
+        <p className="text-[13px] font-medium text-foreground">
+          No velocity data yet
+        </p>
+        <p className="text-[12px] text-muted">
+          Planned vs. completed appears here once issues carry{" "}
+          {unit === "pts" ? "estimates" : "cycle assignments"}.
+        </p>
+      </div>
+    );
+  }
   const max = Math.max(1, ...points.flatMap((p) => [p.planned, p.completed]));
   const slot = (W - PAD.l - PAD.r) / points.length;
   const bar = Math.min(18, slot / 2 - 2);

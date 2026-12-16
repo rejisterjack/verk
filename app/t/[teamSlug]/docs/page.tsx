@@ -1,5 +1,6 @@
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
+import { ChevronRightIcon } from "@heroicons/react/24/outline";
 
 import {
   CreateDocumentForm,
@@ -101,7 +102,7 @@ export default async function TeamDocsPage({
 
         {docs.length === 0 ? (
           <EmptyState
-            description="Capture specs, notes, and decisions for the team."
+            description="Capture specs, architecture notes, and decisions for your team."
             title="No documents yet"
           />
         ) : (
@@ -235,8 +236,9 @@ export default async function TeamDocsPage({
 
                 {/* Collapsible document editor */}
                 {canEdit ? (
-                  <details className="border-t border-separator pt-3">
-                    <summary className="cursor-pointer select-none text-[12px] font-medium text-muted hover:text-foreground">
+                  <details className="group border-t border-separator pt-3">
+                    <summary className="flex cursor-pointer select-none list-none items-center gap-1.5 text-[12px] font-medium text-muted transition-colors [&::-webkit-details-marker]:hidden hover:text-foreground">
+                      <ChevronRightIcon className="size-3 shrink-0 transition-transform group-open:rotate-90" />
                       Edit document
                     </summary>
                     <div className="mt-3 rounded-lg border border-separator bg-surface/40 p-4">

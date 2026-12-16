@@ -27,7 +27,7 @@ export function ComparisonMatrix() {
         {/* Responsive Table Container adhering to modern-web-guidance */}
         <div
           aria-labelledby="comparison-heading"
-          className="table-responsive-wrapper mt-12 rounded-2xl border border-separator/80 bg-surface/80 p-1 backdrop-blur-md shadow-lg"
+          className="table-responsive-wrapper mt-12 rounded-lg border border-separator/80 bg-surface/80 p-1 backdrop-blur-md shadow-lg"
           role="region"
         >
           <table className="comparison-table w-full text-left">

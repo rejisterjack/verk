@@ -24,6 +24,7 @@
 .DS_Store
 *.pem
 .postqode
+.audit/
 
 # debug
 npm-debug.log*

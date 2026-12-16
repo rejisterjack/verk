@@ -298,32 +298,39 @@ export function WorkflowEditor({
                 <span className="w-16 text-right text-[11px] text-muted">
                   {row.count} issue{row.count === 1 ? "" : "s"}
                 </span>
-                <Button
-                  isIconOnly
-                  aria-label={`Move ${row.name} up`}
-                  className="h-7 w-7 min-w-0 text-muted"
-                  isDisabled={pending || !up}
-                  size="sm"
-                  variant="ghost"
-                  onPress={() =>
-                    up && act(() => reorderStatusesAction(teamSlug, up))
-                  }
-                >
-                  ↑
-                </Button>
-                <Button
-                  isIconOnly
-                  aria-label={`Move ${row.name} down`}
-                  className="h-7 w-7 min-w-0 text-muted"
-                  isDisabled={pending || !down}
-                  size="sm"
-                  variant="ghost"
-                  onPress={() =>
-                    down && act(() => reorderStatusesAction(teamSlug, down))
-                  }
-                >
-                  ↓
-                </Button>
+                {/* Reordering swaps same-type neighbours only; when no legal
+                    move exists, hide the control instead of shipping a dead
+                    button every row would otherwise carry. */}
+                {up ? (
+                  <Button
+                    isIconOnly
+                    aria-label={`Move ${row.name} up`}
+                    className="h-7 w-7 min-w-0 text-muted"
+                    isDisabled={pending}
+                    size="sm"
+                    variant="ghost"
+                    onPress={() =>
+                      act(() => reorderStatusesAction(teamSlug, up))
+                    }
+                  >
+                    ↑
+                  </Button>
+                ) : null}
+                {down ? (
+                  <Button
+                    isIconOnly
+                    aria-label={`Move ${row.name} down`}
+                    className="h-7 w-7 min-w-0 text-muted"
+                    isDisabled={pending}
+                    size="sm"
+                    variant="ghost"
+                    onPress={() =>
+                      act(() => reorderStatusesAction(teamSlug, down))
+                    }
+                  >
+                    ↓
+                  </Button>
+                ) : null}
                 <Button
                   className="h-7 px-2 text-danger"
                   isDisabled={pending || targets.length === 0}

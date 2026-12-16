@@ -226,8 +226,17 @@ function NavLink({
 
   void search;
 
+  // Keep the active route visible in the nav: with every section expanded the
+  // list overflows, and a freshly navigated item could sit clipped at the edge.
+  const ref = useRef<HTMLAnchorElement>(null);
+
+  useEffect(() => {
+    if (active) ref.current?.scrollIntoView({ block: "nearest" });
+  }, [active, pathname]);
+
   return (
     <NextLink
+      ref={ref}
       aria-current={active ? "page" : undefined}
       className={clsx(
         "flex items-center gap-2 rounded-md py-1.5 transition-colors",

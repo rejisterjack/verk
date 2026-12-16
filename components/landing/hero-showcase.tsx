@@ -131,7 +131,7 @@ export function HeroShowcase() {
       />
 
       {/* Main framed container */}
-      <div className="relative overflow-hidden rounded-2xl border border-separator/80 bg-surface/90 shadow-2xl backdrop-blur-xl transition-all duration-300">
+      <div className="relative overflow-hidden rounded-xl border border-separator/80 bg-surface/90 shadow-2xl backdrop-blur-xl transition-all duration-300">
         {/* App Title Bar / Chrome */}
         <div className="flex h-12 items-center justify-between border-b border-separator/60 px-4 bg-surface/70">
           <div className="flex items-center gap-3">
@@ -174,7 +174,7 @@ export function HeroShowcase() {
               <span>⌘K Command Menu</span>
             </div>
 
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-accent border border-accent/25">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 font-mono text-[11px] font-semibold text-accent-soft-foreground border border-accent/30">
               <SparklesIcon className="h-3 w-3 text-accent animate-pulse" />
               <span>MCP Native</span>
             </span>
@@ -252,7 +252,7 @@ export function HeroShowcase() {
                       </span>
                       <div className="flex items-center gap-1.5">
                         {issue.isAgent && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent">
+                          <span className="inline-flex items-center gap-0.5 rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent-soft-foreground">
                             🤖 Agent
                           </span>
                         )}
@@ -280,7 +280,7 @@ export function HeroShowcase() {
                         {issue.assignee}
                       </span>
                       {issue.cycle && (
-                        <span className="rounded bg-surface px-1.5 py-0.2 font-mono text-[9px] text-muted border border-separator/40">
+                        <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[9px] text-muted border border-separator/40">
                           {issue.cycle}
                         </span>
                       )}

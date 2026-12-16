@@ -1,5 +1,6 @@
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { ChevronRightIcon } from "@heroicons/react/24/outline";
 
 import { EmptyState } from "@/components/empty-state";
 import { ViewToolbar } from "@/components/page-header";
@@ -251,8 +252,9 @@ export default async function ProjectPhasesPage({
         ) : null}
 
         {canEdit ? (
-          <details className="rounded-lg border border-separator bg-surface/50 p-3">
-            <summary className="cursor-pointer text-[12px] font-medium text-muted">
+          <details className="group rounded-lg border border-separator bg-surface/50 p-3">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[12px] font-medium text-muted transition-colors [&::-webkit-details-marker]:hidden hover:text-foreground">
+              <ChevronRightIcon className="size-3 shrink-0 transition-transform group-open:rotate-90" />
               Manage templates
             </summary>
             <div className="mt-3 space-y-3">

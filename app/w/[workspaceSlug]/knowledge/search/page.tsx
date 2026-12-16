@@ -128,36 +128,41 @@ export default async function KnowledgeSearchPage({
             title="No results"
           />
         ) : (
-          <ul className="divide-y divide-separator rounded-lg border border-separator bg-background">
-            {results.map((result) => {
-              const page = result as {
-                id: string;
-                title: string;
-                snippet: string;
-                updatedAt: Date;
-                space?: { name: string } | null;
-              };
+          <div className="space-y-2">
+            <p className="text-[12px] tabular-nums text-muted">
+              {results.length} {results.length === 1 ? "page" : "pages"}
+            </p>
+            <ul className="divide-y divide-separator rounded-lg border border-separator bg-background">
+              {results.map((result) => {
+                const page = result as {
+                  id: string;
+                  title: string;
+                  snippet: string;
+                  updatedAt: Date;
+                  space?: { name: string } | null;
+                };
 
-              return (
-                <li key={page.id}>
-                  <NextLink
-                    className="block px-3.5 py-2.5 hover:bg-default/50"
-                    href={`/w/${workspaceSlug}/knowledge/pages/${page.id}`}
-                  >
-                    <p className="text-[13px] font-medium text-foreground">
-                      {page.title}
-                      <span className="ml-2 rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-normal text-muted">
-                        {page.space?.name ?? "Space"}
-                      </span>
-                    </p>
-                    <p className="mt-0.5 line-clamp-2 text-[12px] text-muted">
-                      {page.snippet}
-                    </p>
-                  </NextLink>
-                </li>
-              );
-            })}
-          </ul>
+                return (
+                  <li key={page.id}>
+                    <NextLink
+                      className="block px-3.5 py-2.5 hover:bg-default/50"
+                      href={`/w/${workspaceSlug}/knowledge/pages/${page.id}`}
+                    >
+                      <p className="text-[13px] font-medium text-foreground">
+                        {page.title}
+                        <span className="ml-2 rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-normal text-muted">
+                          {page.space?.name ?? "Space"}
+                        </span>
+                      </p>
+                      <p className="mt-0.5 line-clamp-2 text-[12px] text-muted">
+                        {page.snippet}
+                      </p>
+                    </NextLink>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
       </main>
     </div>

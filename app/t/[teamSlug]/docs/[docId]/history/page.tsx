@@ -1,5 +1,6 @@
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { ChevronRightIcon } from "@heroicons/react/24/outline";
 
 import { ViewToolbar } from "@/components/page-header";
 import { SubmitButton as Button } from "@/components/submit-button";
@@ -88,8 +89,9 @@ export default async function DocHistoryPage({
                     </form>
                   ) : null}
                 </div>
-                <details className="mt-2">
-                  <summary className="cursor-pointer text-[12px] text-muted">
+                <details className="group mt-2">
+                  <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[12px] text-muted transition-colors [&::-webkit-details-marker]:hidden hover:text-foreground">
+                    <ChevronRightIcon className="size-3 shrink-0 transition-transform group-open:rotate-90" />
                     Show changes
                   </summary>
                   <pre className="mt-2 max-h-72 overflow-auto rounded-md border border-separator bg-surface/60 p-2 text-[12px] leading-5">

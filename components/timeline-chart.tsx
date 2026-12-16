@@ -189,7 +189,7 @@ export function TimelineChart({
                       {today !== null ? (
                         <span
                           aria-hidden
-                          className="absolute inset-y-0 w-px bg-accent/70"
+                          className="absolute inset-y-0 w-px bg-accent"
                           style={{ left: `${today}%` }}
                         />
                       ) : null}

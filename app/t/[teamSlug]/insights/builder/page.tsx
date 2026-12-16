@@ -126,8 +126,8 @@ export default async function InsightsBuilderPage({
         <div className="px-4 py-4 text-sm">
           <p className="text-muted">
             {result.rows} issue{result.rows === 1 ? "" : "s"}
-            {result.truncated ? " (the newest 20,000)" : ""} · overall{" "}
-            {result.total} {unit}
+            {result.truncated ? " (the newest 20,000)" : ""}
+            {unit === "issues" ? "" : ` · overall ${result.total} ${unit}`}
           </p>
           {result.buckets.length === 0 ? (
             <p className="mt-3 text-muted">No data for that selection.</p>

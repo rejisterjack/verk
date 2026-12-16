@@ -259,7 +259,8 @@ export default async function ProjectDetailPage({
                   <li key={item.label + item.at.toISOString()}>
                     <span className="text-muted">
                       {item.at.toISOString().slice(0, 10)}
-                    </span>{" "}
+                    </span>
+                    <span className="text-muted"> · </span>
                     {item.label}
                   </li>
                 ))}
@@ -281,31 +282,35 @@ export default async function ProjectDetailPage({
                   name: "No milestone",
                   issues: project.issues.filter((issue) => !issue.milestoneId),
                 },
-              ].map((group) => (
-                <div key={group.id} className="py-2">
-                  <p className="px-1 text-[11px] uppercase tracking-wide text-muted">
-                    {group.name}
-                  </p>
-                  {group.issues.map((issue) => (
-                    <NextLink
-                      key={issue.id}
-                      className="flex h-[var(--row-h)] items-center gap-3 text-[13px] hover:bg-default/40"
-                      href={`/t/${teamSlug}/issues/${issue.number}`}
-                    >
-                      <span className="w-16 shrink-0 font-mono text-[11px] text-muted">
-                        {issueKey(teamSlug, issue.number)}
-                      </span>
-                      <span
-                        className="min-w-0 flex-1 truncate font-medium"
-                        title={issue.title}
+              ]
+                // An empty milestone header above a populated "No milestone"
+                // group reads as a parent/child pair — only show real groups.
+                .filter((group) => group.issues.length > 0)
+                .map((group) => (
+                  <div key={group.id} className="py-2">
+                    <p className="px-1 text-[11px] uppercase tracking-wide text-muted">
+                      {group.name}
+                    </p>
+                    {group.issues.map((issue) => (
+                      <NextLink
+                        key={issue.id}
+                        className="flex h-[var(--row-h)] items-center gap-3 text-[13px] hover:bg-default/40"
+                        href={`/t/${teamSlug}/issues/${issue.number}`}
                       >
-                        {issue.title}
-                      </span>
-                      <StatusChip status={issue.status} />
-                    </NextLink>
-                  ))}
-                </div>
-              ))}
+                        <span className="w-16 shrink-0 font-mono text-[11px] text-muted">
+                          {issueKey(teamSlug, issue.number)}
+                        </span>
+                        <span
+                          className="min-w-0 flex-1 truncate font-medium"
+                          title={issue.title}
+                        >
+                          {issue.title}
+                        </span>
+                        <StatusChip status={issue.status} />
+                      </NextLink>
+                    ))}
+                  </div>
+                ))}
               {project.issues.length === 0 ? (
                 <p className="py-6 text-[13px] text-muted">
                   No issues in this project yet.

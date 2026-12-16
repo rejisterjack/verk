@@ -53,21 +53,21 @@ export function TradeoffsCard() {
             return (
               <div
                 key={item.title}
-                className="rounded-2xl border border-separator/80 bg-surface/80 p-6 backdrop-blur-sm transition-all hover:border-accent/40"
+                className="rounded-lg border border-separator/80 bg-surface/80 p-7 backdrop-blur-sm transition-all hover:border-accent/40"
               >
                 <div className="flex items-center justify-between">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/15 text-accent">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-soft text-accent-soft-foreground ring-1 ring-accent/25">
                     <Icon className="h-5 w-5" />
                   </span>
-                  <span className="rounded-full bg-background/80 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-muted border border-separator/50">
+                  <span className="rounded-full bg-background/80 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-muted border border-separator/50">
                     {item.tag}
                   </span>
                 </div>
 
-                <h3 className="mt-4 font-display text-lg font-bold text-foreground">
+                <h3 className="mt-4 font-display text-xl font-bold text-foreground">
                   {item.title}
                 </h3>
-                <p className="mt-2 text-xs leading-relaxed text-muted">
+                <p className="mt-2 text-sm leading-relaxed text-muted">
                   {item.body}
                 </p>
               </div>

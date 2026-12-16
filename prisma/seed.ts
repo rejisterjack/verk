@@ -339,7 +339,7 @@ export async function seedDemo() {
         teamId: team.id,
         number: i + 1,
         title: item.title,
-        description: `${item.title}\n\nSeeded demo issue for Verk.`,
+        description: "Seeded demo issue for Verk.",
         status: item.status,
         workflowStatusId:
           workflowByType.get(

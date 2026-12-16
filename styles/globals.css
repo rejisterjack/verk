@@ -58,7 +58,7 @@
      dialogs/modals lift (--shadow-dialog, plus backdrop blur)
      Tailwind's shadow-* utilities are remapped to the same tints below.
 
-   TYPE — Geist Sans for UI, JetBrains Mono for keys/ids/estimates, display face
+   TYPE — Inter for UI, JetBrains Mono for keys/ids/estimates, display face
      only for marketing headings (.font-display). Densities: 11px labels/meta,
      12px controls & dense lists, 13px body rows, 14px forms, 16px+ headings.
      --ui-text adapts to the density setting; prefer it in custom CSS.
@@ -368,6 +368,17 @@
     overflow-x: auto;
     max-inline-size: 100%;
     container-type: inline-size;
+    /* The scroll container clips its content to this radius, so the sticky
+       header's square corners never poke past the card's rounded border. */
+    border-radius: var(--radius-card);
+  }
+
+  .comparison-table thead th:first-child {
+    border-start-start-radius: calc(var(--radius-card) - 0.25rem);
+  }
+
+  .comparison-table thead th:last-child {
+    border-start-end-radius: calc(var(--radius-card) - 0.25rem);
   }
 
   .comparison-table {
@@ -516,7 +527,8 @@ html:root {
 :root .input,
 :root .text-area,
 :root .select__trigger,
-:root .date-input-group {
+:root .date-input-group,
+:root [data-slot="color-picker-trigger"] {
   border-radius: var(--radius-control);
 }
 

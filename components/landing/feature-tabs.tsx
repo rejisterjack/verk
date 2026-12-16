@@ -51,7 +51,7 @@ export function FeatureTabs() {
               <Button
                 key={tab.id}
                 aria-pressed={isActive}
-                className={`h-auto items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium ${isActive ? "bg-accent text-accent-foreground shadow-md font-semibold" : "border border-separator/70 bg-surface/80 text-muted hover:border-foreground/30 hover:text-foreground"}`}
+                className={`h-auto items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium ${isActive ? "bg-accent text-accent-foreground shadow-md font-semibold" : "border border-separator/70 bg-surface/80 text-muted hover:border-foreground/30 hover:text-foreground"}`}
                 size="sm"
                 variant="ghost"
                 onPress={() => setActiveTab(tab.id)}
@@ -64,7 +64,7 @@ export function FeatureTabs() {
         </div>
 
         {/* Interactive Feature Display Window */}
-        <div className="mt-8 rounded-2xl border border-separator/80 bg-surface/80 p-6 shadow-xl backdrop-blur-xl">
+        <div className="mt-8 rounded-xl border border-separator/80 bg-surface/80 p-6 shadow-xl backdrop-blur-xl">
           {/* TAB 1: BOARD VIEW */}
           {activeTab === "board" && (
             <div className="grid gap-6 lg:grid-cols-12 lg:items-center">
@@ -89,7 +89,7 @@ export function FeatureTabs() {
                 </ul>
               </div>
 
-              <div className="lg:col-span-7 rounded-xl border border-separator/60 bg-background/90 p-4">
+              <div className="lg:col-span-7 rounded-lg border border-separator/60 bg-background/90 p-4">
                 <div className="grid grid-cols-3 gap-3">
                   <div className="rounded-lg bg-surface/50 p-2.5 border border-separator/50">
                     <div className="text-[11px] font-mono text-muted uppercase font-bold mb-2">
@@ -172,7 +172,7 @@ export function FeatureTabs() {
                 </div>
               </div>
 
-              <div className="lg:col-span-7 rounded-xl border border-separator/60 bg-background/90 divide-y divide-separator/40 font-mono text-xs">
+              <div className="lg:col-span-7 rounded-lg border border-separator/60 bg-background/90 divide-y divide-separator/40 font-mono text-xs">
                 {[
                   {
                     id: "VRK-01",
@@ -207,7 +207,7 @@ export function FeatureTabs() {
                 ].map((row, idx) => (
                   <div
                     key={row.id}
-                    className={`flex items-center justify-between p-3 ${idx === 2 ? "bg-accent/10 border-l-2 border-accent" : ""}`}
+                    className={`flex items-center justify-between p-3 ${idx === 2 ? "bg-accent-soft border-l-2 border-accent" : ""}`}
                   >
                     <div className="flex items-center gap-3">
                       <span className="text-muted text-[11px]">{row.id}</span>
@@ -256,7 +256,7 @@ export function FeatureTabs() {
                 </div>
               </div>
 
-              <div className="lg:col-span-7 rounded-xl border border-separator/60 bg-background/90 p-4 space-y-3">
+              <div className="lg:col-span-7 rounded-lg border border-separator/60 bg-background/90 p-4 space-y-3">
                 <div className="flex items-center justify-between border-b border-separator/60 pb-3">
                   <div>
                     <h4 className="font-sans font-bold text-sm text-foreground">
@@ -266,7 +266,7 @@ export function FeatureTabs() {
                       Nov 9 — Nov 22
                     </p>
                   </div>
-                  <span className="rounded-full bg-accent/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-accent border border-accent/30">
+                  <span className="rounded-full bg-accent-soft px-2.5 py-0.5 font-mono text-xs font-semibold text-accent-soft-foreground border border-accent/30">
                     Active
                   </span>
                 </div>
@@ -326,7 +326,7 @@ export function FeatureTabs() {
                 </div>
               </div>
 
-              <div className="lg:col-span-7 rounded-xl border border-separator/60 bg-background/90 p-4 space-y-2">
+              <div className="lg:col-span-7 rounded-lg border border-separator/60 bg-background/90 p-4 space-y-2">
                 <div className="text-xs font-mono font-semibold text-muted mb-2 uppercase">
                   Team Members & Permissions
                 </div>
@@ -335,7 +335,7 @@ export function FeatureTabs() {
                     name: "Rupam (You)",
                     email: "rupam@example.com",
                     role: "Owner",
-                    color: "bg-accent/20 text-accent",
+                    color: "bg-accent-soft text-accent-soft-foreground",
                   },
                   {
                     name: "Alex",
@@ -347,7 +347,7 @@ export function FeatureTabs() {
                     name: "Claude Coding Agent",
                     email: "claude-agent@mcp",
                     role: "Agent API Key",
-                    color: "bg-warning/20 text-warning",
+                    color: "bg-warning-soft text-warning-soft-foreground",
                   },
                 ].map((member) => (
                   <div
