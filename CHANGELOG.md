@@ -39,9 +39,28 @@ release, versions are anchored to `package.json`.
   value comes through the caller's own access, so a guest or a restricted page is never
   offered.
 - ADR 0012 (the two protocol eras, which the code already cited) and ADR 0013.
+- **Optional container stack** (ADR 0014): `docker/Dockerfile` builds two
+  images from CI's commands — the Next.js standalone server (enabled by
+  `VERK_OUTPUT=standalone`; no package manager, CLI or source) and a tools
+  image for migrations, the seed, the doctor and the collaboration server.
+  `compose.yaml` adds Postgres with pgvector, RustFS object storage, a one-shot
+  `init` that migrates, optionally seeds an empty database and creates the
+  bucket, and a cron sidecar. The Vercel + Neon deploy is unchanged
+  ([docs/docker.md](docs/docker.md)).
+- **S3-compatible object storage** (ADR 0015): attachments, document images
+  and large exports go through `lib/object-storage`, to Vercel Blob as before
+  or to any S3-compatible store (`S3_ENDPOINT`, `S3_ACCESS_KEY_ID`,
+  `S3_SECRET_ACCESS_KEY` — RustFS in the container stack). Files there are
+  private: streamed after authorization instead of linked as public URLs. The
+  client is AWS Signature V4 with no SDK. `@hocuspocus/server` and `tsx` moved
+  to `dependencies`, where the tools image runs them in production.
 
 ### Changed
 
+- **Any TCP Postgres selects the `pg` adapter**, not only `localhost`:
+  `lib/prisma-adapter.ts` keeps the Neon driver for `neon.tech` hosts and gives
+  every other host to `pg`. That is what lets the container stack reach its
+  database, and it also makes a VM or a managed Postgres work.
 - `tools/list` is about 26,000 characters larger because every tool now declares
   its output; `?tools=core` and `?tools=readonly` stay available for small budgets.
 - **Staged surfaces are on by default** (ADR 0011): `VERK_KNOWLEDGE_WORKSPACE`,
@@ -57,6 +76,10 @@ release, versions are anchored to `package.json`.
 
 ### Fixed
 
+- **The collaboration server starts again.** `scripts/collaboration-server.mts`
+  called `Server.configure`, which the installed `@hocuspocus/server` (3.1.0)
+  does not have; it now constructs `Server` directly, and the token check is
+  unchanged. Found while packaging the container image.
 - **Search no longer goes blind on a partly built index.** Word search trusted the
   index as soon as a team had a single row in it, so a freshly seeded install — or
   any team whose first edited issue got indexed — missed everything not yet indexed

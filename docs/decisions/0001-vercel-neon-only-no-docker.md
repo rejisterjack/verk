@@ -1,6 +1,6 @@
 # ADR 0001 — Vercel + Neon only, no Docker
 
-- **Status**: accepted
+- **Status**: accepted — amended by [0014](0014-optional-container-packaging.md) as to container packaging
 - **Date**: 2026-10 (founding decision; recorded 2026-12)
 
 ## Context

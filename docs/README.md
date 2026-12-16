@@ -5,7 +5,7 @@ Start with the row that matches what you are doing. The [README](../README.md) s
 | If you are… | Read |
 | --- | --- |
 | **Evaluating or using Verk** | the in-app docs on your Verk host (`/docs`), then the README feature list |
-| **Self-hosting or operating** | [deployment.md](deployment.md) — first deploy, upgrades, rollback, cron — and the [runbooks/](runbooks/) |
+| **Self-hosting or operating** | [deployment.md](deployment.md) — first deploy, upgrades, rollback, cron — [docker.md](docker.md) to run it as a container, and the [runbooks/](runbooks/) |
 | **Contributing code** | [CONTRIBUTING.md](../CONTRIBUTING.md), then [architecture.md](architecture.md) and [testing.md](testing.md); migrations in [migrations.md](migrations.md); a local database in [local-database.md](local-database.md) |
 | **Integrating (REST, webhooks, SDK)** | the OpenAPI document at `GET /api/openapi` on your host, [webhooks.md](webhooks.md), and the SDK guide at [`sdk/README.md`](../sdk/README.md) |
 | **Connecting an AI agent** | [agent-quickstart.md](agent-quickstart.md), `/llms.txt` on your host, and the portable skill at [`.agents/skills/verk`](../.agents/skills/verk/SKILL.md) |
@@ -22,6 +22,7 @@ Start with the row that matches what you are doing. The [README](../README.md) s
 | [testing.md](testing.md) | Every verification layer and how to run it |
 | [webhooks.md](webhooks.md) | Event catalog, payload shapes, signature verification, retries, SSRF rules |
 | [deployment.md](deployment.md) | Deploy, upgrade, rollback, cron topology, observability |
+| [docker.md](docker.md) | The optional container image and compose stack: Postgres with pgvector, the app, the cron sidecar |
 | [knowledge-phases-agents.md](knowledge-phases-agents.md) | Rollout flags, deployment variables, permission matrices, MCP resources, recovery |
 | [agent-quickstart.md](agent-quickstart.md) | Connect an agent over MCP in one sitting |
 | [i18n.md](i18n.md) | How languages work, adding a translation, adding a language |
@@ -33,7 +34,7 @@ Start with the row that matches what you are doing. The [README](../README.md) s
 
 ## Decisions
 
-[decisions/](decisions/README.md) holds the architecture decision records — the *why* behind the shape: Vercel+Neon only, PWA-only, additive migrations, domain events, workflow-vs-coarse status, optional collaboration, idempotent MCP writes, one services layer, offline supersession, and staged-rollout flags.
+[decisions/](decisions/README.md) holds the architecture decision records — the *why* behind the shape: Vercel+Neon only, with optional container packaging, object storage as a driver, PWA-only, additive migrations, domain events, workflow-vs-coarse status, optional collaboration, idempotent MCP writes, one services layer, offline supersession, and staged-rollout flags.
 
 ## Integrations
 

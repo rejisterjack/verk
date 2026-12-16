@@ -57,7 +57,7 @@ bunx playwright test tests/e2e/keyboard.spec.ts   # one spec
 bunx playwright test --debug            # headed, with the inspector
 ```
 
-Playwright reuses an already-running dev server on `:3000`
+Playwright reuses an already-running dev server on `:23817`
 (`reuseExistingServer`), or starts one; point it elsewhere with
 `PLAYWRIGHT_BASE_URL`. The database must be migrated and seeded first
 (`bun run db:migrate && bun run db:seed`). Specs sign in through
@@ -75,8 +75,8 @@ Install the browser once with `bunx playwright install chromium` (CI uses
 ## Live checks against a running server
 
 ```bash
-VERK_BASE_URL=http://localhost:3000 VERK_API_KEY=verk_... bun run mcp:smoke
-VERK_BASE_URL=http://localhost:3000 bun run mcp:acceptance   # first agent session, end to end; self-cleaning
+VERK_BASE_URL=http://localhost:23817 VERK_API_KEY=verk_... bun run mcp:smoke
+VERK_BASE_URL=http://localhost:23817 bun run mcp:acceptance   # first agent session, end to end; self-cleaning
 SCIM_TOKEN=... SCIM_TEAM_NAME="Acme" bun run scim:smoke
 PERF_TEAM_ID=... PERF_API_KEY=... bun run perf:gate
 ```

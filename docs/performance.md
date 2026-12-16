@@ -9,7 +9,7 @@ when any p95 crosses its threshold:
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `PERF_BASE_URL` | `http://localhost:3000` | the server under test |
+| `PERF_BASE_URL` | `http://localhost:23817` | the server under test |
 | `PERF_TEAM_ID`, `PERF_API_KEY` | required | a team and a key (MEMBER or above) |
 | `PERF_SAMPLES` | 50 | requests per case (minimum 10) |
 | `PERF_CONCURRENCY` | 5 | parallel requests |

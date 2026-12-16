@@ -2,7 +2,10 @@
 
 Running a private Verk: first deploy, upgrades, rollback, cron topology, and
 what to watch. Recovery from data loss is covered by the
-[backup and restore runbook](runbooks/backup-restore.md).
+[backup and restore runbook](runbooks/backup-restore.md). To run the same
+application as a container instead — a laptop or a single VM — see
+[docker.md](docker.md); the notes below apply there too, with the cron sidecar
+in place of Vercel Cron.
 
 ## First deploy
 

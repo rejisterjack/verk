@@ -2,6 +2,10 @@
 
 GitHub sign-in, and pull/merge requests that work an issue. Verk **never merges** pull requests.
 
+## Local development
+
+Verk's local port is **23817** (`AUTH_URL=http://localhost:23817`). GitHub can't reach `localhost`, so for webhooks run a tunnel to that port (`ngrok http 23817` or `cloudflared tunnel --url http://localhost:23817`) and use the tunnel URL as the webhook base. For GitHub sign-in the OAuth callback `http://localhost:23817/api/auth/callback/github` works without a tunnel, because the browser does the redirect.
+
 ## GitHub sign-in
 
 Create a GitHub OAuth App whose callback is `{AUTH_URL}/api/auth/callback/github`; set `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`. On a private host, set `AUTH_ALLOWED_GITHUB` to a comma-separated list of GitHub usernames or numeric account ids; an empty value leaves sign-up open.

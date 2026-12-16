@@ -23,7 +23,7 @@ Requires VS Code ^1.90.0.
 ## Commands
 
 - **Verk: Sign in with API key** — prompts for the Verk URL (default
-  `http://localhost:3000`), the team id, and an API key, and stores them in user
+  `http://localhost:23817`), the team id, and an API key, and stores them in user
   settings as `verk.baseUrl`, `verk.teamId`, and `verk.apiKey`.
 - **Verk: Create issue** — prompts for a title, creates the issue on the
   configured team through `POST /api/teams/{teamId}/issues`, and opens it in

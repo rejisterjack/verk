@@ -157,7 +157,7 @@ instead of being quietly trimmed.
 From the repository, against a running server and the database it uses:
 
 ```sh
-VERK_BASE_URL=http://localhost:3000 bun run mcp:acceptance
+VERK_BASE_URL=http://localhost:23817 bun run mcp:acceptance
 ```
 
 It makes a temporary admin key, runs a first agent session end to end (connect,

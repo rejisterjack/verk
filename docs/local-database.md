@@ -5,8 +5,9 @@ database, its migrations, the generated Prisma client, the dev server and the
 MCP endpoint, and says what to do about anything it finds.
 
 Verk needs PostgreSQL with three extensions: `pg_trgm`, `pgcrypto` and `vector`
-(pgvector). Anything that provides them works. The product itself ships no
-database and no container.
+(pgvector). Anything that provides them works. Development expects you to
+provide one; the container stack in [docker.md](docker.md) runs the whole
+product instead.
 
 With a remote database every query leaves the machine, so pages, tests and the
 MCP acceptance run are many times slower than they need to be. A local one is a

@@ -20,6 +20,14 @@ The canonical reference is the **"VERK DESIGN SYSTEM" header at the top of `styl
 - **Elevation**: three warm-ink shadow tokens; Tailwind's `shadow-*` utilities are already remapped to the palette tint.
 - **Changing palette tokens?** Every text/background pair must stay ≥ 4.5:1 (WCAG AA) in **both** themes — verify with a quick oklch→luminance computation (see git history for the audit script pattern) and a Lighthouse a11y snapshot. Dark needs its own semantic overrides; don't let `--danger/--warning/--success` inherit light values.
 
+## Local port (non-negotiable)
+
+Verk's dev server, `next start`, Docker image, Playwright and every script/doc default use **port `23817`** (not 3000, which collides with other local apps). Local origin: `http://localhost:23817`.
+
+- `AUTH_URL` in `.env` must be `http://localhost:23817`; OAuth callbacks (GitHub: `{AUTH_URL}/api/auth/callback/github`) and the GitHub webhook URL (`{AUTH_URL}/api/github/webhook`, via a tunnel when local) derive from it.
+- Don't reintroduce `3000` in code, docs, tests or compose files. Override only through env (`VERK_BASE_URL`, `PLAYWRIGHT_BASE_URL`, `PERF_BASE_URL`) — except `compose.yaml`, which holds its port directly.
+- Chrome DevTools MCP: open `http://localhost:23817`.
+
 ## Dev environment trap: stale chunks / zombie service worker
 
 If a code change seems to "not apply" (old styling, old logic running), suspect stale assets before suspecting the code:
@@ -72,3 +80,14 @@ bunx tsc --noEmit && bunx eslint <changed files> && bunx vitest run
 ```
 
 Live-verify UI changes with Chrome DevTools MCP (computed styles + a Lighthouse snapshot for a11y-relevant work). Demo login: `demo@verk.dev` / `demo1234`. If you move demo data while testing, restore it.
+
+## Containers (`docker/`, `compose.yaml`) and object storage (`lib/object-storage/`)
+
+- One Dockerfile, two images: `runtime` (Next.js standalone — nothing that `server.js` does not trace) and `tools` (production install + sources, for migrate, seed, doctor, storage-init and the collaboration server). Both come from CI's commands; there is no second build path.
+- `compose.yaml`, `docker/Dockerfile` and `docker/Dockerfile.dockerignore` carry no comments and no variables — no `${…}` interpolation, no build args: every value is written directly, because the stack is for local use. Don't add either; `docs/docker.md` is where they are explained.
+- `VERK_OUTPUT=standalone` turns on `output: "standalone"` for the container build alone (`next.config.mjs`). Don't set it elsewhere, and don't add to the runtime image what the server does not need.
+- `docker/init.mjs` seeds only a database with no users — `prisma/seed.ts` resets the demo team. Never make that step unconditional.
+- `docker/cron-runner.mjs` replaces Vercel Cron for the stack. Never schedule `/api/cron/demo-reset` there: `DEMO_MODE` is for the public host.
+- Every stored byte goes through `lib/object-storage`. Never import `@vercel/blob` in a service and never assemble a storage URL by hand: S3 objects are private, the database keeps `/api/files/<key>`, and only `app/api/files/[...key]` and the routes that already authorize knowledge assets and exports may stream one.
+- `lib/prisma-adapter.ts` gives the `pg` adapter to every host that is not `neon.tech`. A compose network is not `localhost`; `tests/unit/prisma-adapter.test.ts` pins it.
+- Guide: `docs/docker.md`; decisions: ADR 0014 and ADR 0015.

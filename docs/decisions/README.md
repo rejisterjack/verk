@@ -9,7 +9,7 @@ old one and update its status line.
 
 | ADR | Decision | Status |
 | --- | --- | --- |
-| [0001](0001-vercel-neon-only-no-docker.md) | Vercel + Neon only — no Docker, no Redis | Accepted |
+| [0001](0001-vercel-neon-only-no-docker.md) | Vercel + Neon only — no Docker, no Redis | Accepted; amended by 0014 as to container packaging |
 | [0002](0002-pwa-only-no-native-shells.md) | The installed PWA is the only client — no native shells | Accepted |
 | [0003](0003-additive-migrations.md) | Migrations are additive-only; removal takes three releases | Accepted |
 | [0004](0004-domain-events-then-handlers.md) | Services record domain events; handlers consume them | Accepted |
@@ -22,6 +22,8 @@ old one and update its status line.
 | [0011](0011-staged-surfaces-ga-opt-out-flags.md) | Staged surfaces are GA; their flags become opt-out kill switches | Accepted |
 | [0012](0012-mcp-two-protocol-eras.md) | One MCP endpoint serves the modern and the legacy protocol, from one set of tools | Accepted |
 | [0013](0013-agent-surface-contract.md) | The agent surface is a contract — output schemas, object results, error guidance — held by a test | Accepted |
+| [0014](0014-optional-container-packaging.md) | Container packaging is optional and lives beside the Vercel deploy | Accepted |
+| [0015](0015-object-storage-is-a-driver.md) | Object storage is a driver, not a vendor: Vercel Blob or any S3-compatible store, always private on S3 | Accepted |
 
 ## Adding a decision
 

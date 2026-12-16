@@ -24,7 +24,8 @@ tools and resources (not offered) and its GraphQL fields (`NOT_FOUND`).
 | Variable | Purpose |
 | --- | --- |
 | `AUTH_SECRET` | Session + HMAC sealing (share sessions, collab tokens, 2FA) |
-| `BLOB_READ_WRITE_TOKEN` | Vercel Blob token — required for document assets |
+| `BLOB_READ_WRITE_TOKEN` | Vercel Blob token — required for document assets when no S3 store is configured |
+| `S3_ENDPOINT` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | The same files on an S3-compatible store (RustFS, MinIO) instead; private, streamed through the app. Any `S3_*` variable selects this driver |
 | `NEXT_PUBLIC_VERK_COLLABORATION_URL` | Browser-visible Hocuspocus URL (e.g. `wss://collab.example.com`) |
 | `VERK_COLLAB_PORT` | Collab server port (default `4234`) |
 
@@ -140,7 +141,7 @@ pins each form:
 - **Orphaned context snapshots**: harmless (immutable audit rows); claims delete their
   orphan on a lost race automatically.
 - **Stale assets**: `cleanupOrphanAssets()` in `lib/services/knowledge-assets.ts`
-  sweeps storage blobs whose page no longer exists.
+  sweeps stored objects whose page no longer exists.
 - **Diagnostics**: `/t/{team}/settings/system` and `GET /api/teams/{id}/diagnostics`
   include review backlog, share attempts/denies, phase gate failures and overrides,
   context snapshot volume, claim compensations, proposal counts, failed async

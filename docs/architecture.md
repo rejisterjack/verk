@@ -6,11 +6,19 @@ decisions are in [`docs/decisions/`](decisions/README.md).
 
 ## System shape
 
-One Next.js App Router application, deployed on Vercel, with Postgres on Neon.
-There is no separate backend, no Docker, no Redis, and no native app shell: the
+One Next.js App Router application, deployed on Vercel, with Postgres on Neon
+— or packaged as a container
+([ADR 0014](decisions/0014-optional-container-packaging.md)). There is no
+separate backend, no Redis, and no native app shell: the
 installed PWA is the desktop and mobile client. Optional integrations (Slack,
 SCIM, SAML, GitHub/GitLab, Sentry, email intake, AI) stay off until their
 environment variables are set.
+
+Bytes that are not rows — issue attachments, document images, knowledge
+exports — go through `lib/object-storage` to Vercel Blob or to any
+S3-compatible store ([ADR 0015](decisions/0015-object-storage-is-a-driver.md)).
+On S3 they are private: the database keeps `/api/files/<key>`, and the app
+streams a file only after authorizing the request.
 
 ```mermaid
 flowchart LR

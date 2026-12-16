@@ -27,7 +27,7 @@ A triage path for a production Verk deployment. Data-loss scenarios start with
 | Sign-in broken for everyone | `AUTH_SECRET` changed (sessions invalid) or provider outage | If `AUTH_SECRET` was rotated, that is the cause — see the rotation runbook; otherwise check the provider. |
 | 2FA users locked out | `AUTH_SECRET` rotated without re-enrolling TOTP | Recovery codes still work; have users sign in with one and re-enroll. |
 | Search returns nothing / stale | search index lagging or embeddings off | Lexical fallback should still return; check `search.reindex_team` jobs in diagnostics; run a reindex. |
-| Attachments fail | `BLOB_READ_WRITE_TOKEN` missing/expired | Fix the token; uploads refuse cleanly without it. |
+| Attachments fail | no object storage configured, or it is unreachable: `BLOB_READ_WRITE_TOKEN` missing/expired, or `S3_*` wrong or the store is down | Fix the token, or the S3 settings / the store; uploads refuse cleanly without storage. |
 | A deploy is stuck/failing in migrations | a bad migration (build stops before go-live) | Fix forward with a new migration; never edit an applied one. Previous deployment keeps serving. |
 | Demo host acting strangely | expected — it resets daily | Not an incident; do not put real data there. |
 

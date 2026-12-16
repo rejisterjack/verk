@@ -132,6 +132,10 @@ If something is off, `bun run doctor` checks the environment, the database, its 
 
 Seeded demo login: `demo@verk.dev` / `demo1234` · team slug `acme-engineering`
 
+## Run with Docker (optional)
+
+Prefer a container? `docker compose up -d` builds the images, starts Postgres with pgvector and RustFS object storage, applies the migrations, and serves Verk at <http://localhost:23817> — the same port as `bun run dev` — with an empty database: register your own account (the demo team is opt-in through `SEED_DEMO`). Nothing else needs to be installed. Configuration, backup and troubleshooting: [docs/docker.md](docs/docker.md).
+
 ## Deploy checklist
 
 1. Create a Neon project; copy pooled `DATABASE_URL` and direct `DIRECT_URL`.
@@ -156,7 +160,8 @@ Copy [`.env.example`](.env.example). Core + integrations for full product surfac
 | `AUTH_URL`                                 | Required. App origin; OAuth callback base and invite links                                                               |
 | `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET`    | GitHub OAuth sign-in (callback: `{AUTH_URL}/api/auth/callback/github`)                                                   |
 | `RESEND_API_KEY` / `EMAIL_FROM`            | Send team invite emails                                                                                                  |
-| `BLOB_READ_WRITE_TOKEN`                    | Issue attachments via Vercel Blob                                                                                        |
+| `BLOB_READ_WRITE_TOKEN`                    | Issue attachments, document images and large exports on Vercel Blob                                                       |
+| `S3_ENDPOINT` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | The same files on any S3-compatible store (RustFS, MinIO) instead of Vercel Blob; optional `S3_REGION`, `S3_BUCKET`. Private — the app streams each file after authorizing the request |
 | `NEXT_PUBLIC_PWA_OFFLINE`                  | Offline outbox (`true` default; set `false` to disable)                                                                  |
 | `GITHUB_WEBHOOK_SECRET`                    | HMAC secret for `POST /api/github/webhook`                                                                               |
 | `GITHUB_TOKEN`                             | Comments on linked pull requests when issue status changes, and lists open pull requests for an issue's branch           |
