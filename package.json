@@ -5,10 +5,10 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbopack --port 3000",
+    "dev": "next dev --turbopack --port 23817",
     "build": "node scripts/vercel-build.mjs",
     "vercel-build": "node scripts/vercel-build.mjs",
-    "start": "next start",
+    "start": "next start --port 23817",
     "lint": "eslint .",
     "lint:fix": "eslint --fix .",
     "postinstall": "prisma generate",
@@ -28,7 +28,7 @@
     "mcp:acceptance": "tsx scripts/mcp-acceptance.ts",
     "doctor": "bun scripts/verk-doctor.mts",
     "scim:smoke": "tsx scripts/scim-smoke.ts",
-    "pwa:lighthouse": "bunx lighthouse http://localhost:3000 --only-categories=pwa --chrome-flags='--headless' --quiet",
+    "pwa:lighthouse": "bunx lighthouse http://localhost:23817 --only-categories=pwa --chrome-flags='--headless' --quiet",
     "perf:gate": "tsx scripts/performance-gate.mts"
   },
   "dependencies": {
@@ -40,6 +40,7 @@
     "@heroui/react": "3.2.6",
     "@heroui/styles": "3.2.6",
     "@hocuspocus/provider": "3.1.0",
+    "@hocuspocus/server": "3.1.0",
     "@internationalized/date": "^3.12.4",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@neondatabase/serverless": "^1.0.2",
@@ -89,6 +90,7 @@
     "react-markdown": "^10.1.0",
     "resend": "^6.35.0",
     "serwist": "^9.6.0",
+    "tsx": "^4.23.15",
     "yjs": "^13.6.33",
     "zod": "^4.6.7"
   },
@@ -96,7 +98,6 @@
     "@eslint/compat": "1.4.1",
     "@eslint/eslintrc": "3.3.7",
     "@eslint/js": "9.39.5",
-    "@hocuspocus/server": "3.1.0",
     "@next/eslint-plugin-next": "16.4.6",
     "@playwright/test": "^1.64.1",
     "@tailwindcss/postcss": "4.3.3",
@@ -123,7 +124,6 @@
     "prettier": "3.9.10",
     "tailwind-variants": "3.3.1",
     "tailwindcss": "4.3.3",
-    "tsx": "^4.23.15",
     "typescript": "5.9.3",
     "vite": "^7.3.7",
     "vitest": "4.1.12"

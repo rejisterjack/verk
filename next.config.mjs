@@ -22,6 +22,9 @@ const isDev = process.env.NODE_ENV === "development";
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  // The container image runs Next.js's standalone server (docs/docker.md): only
+  // the traced output ships. Builds without this flag — Vercel, CI — are unchanged.
+  ...(process.env.VERK_OUTPUT === "standalone" ? { output: "standalone" } : {}),
   turbopack: { root: import.meta.dirname },
   experimental: {
     agentUpgrade: "security",

@@ -1,12 +1,16 @@
 import { PrismaNeon } from "@prisma/adapter-neon";
 import { PrismaPg } from "@prisma/adapter-pg";
 
-/** Neon’s driver speaks HTTP or its own WebSocket proxy, not a local Postgres port. */
+/**
+ * Neon’s driver speaks HTTP or its own WebSocket proxy, so only a `neon.tech` host
+ * gets it. Every other reachable host is a TCP Postgres — localhost in development,
+ * a compose service name, a VM, a managed database — and takes the `pg` adapter.
+ */
 export function usesDirectPostgres(connectionString: string) {
   try {
     const host = new URL(connectionString).hostname;
 
-    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+    return host !== "neon.tech" && !host.endsWith(".neon.tech");
   } catch {
     return false;
   }

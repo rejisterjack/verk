@@ -16,7 +16,7 @@ import { Server } from "@hocuspocus/server";
 const port = Number(process.env.VERK_COLLAB_PORT ?? 4234);
 const { openCollabToken } = await import("../lib/collab-token.ts");
 
-const server = Server.configure({
+const server = new Server({
   async onAuthenticate({ token, documentName }) {
     const opened = openCollabToken(token, documentName);
 

@@ -12,7 +12,16 @@ describe("usesDirectPostgres", () => {
     ).toBe(true);
   });
 
-  it("keeps the Neon driver for a hosted database", () => {
+  it("uses TCP for any other reachable Postgres, not only localhost", () => {
+    // A compose network names the database by its service; a VM or a managed
+    // database by its own hostname. None of them speaks Neon's protocol.
+    expect(usesDirectPostgres("postgresql://verk:verk@db:5432/verk")).toBe(true);
+    expect(
+      usesDirectPostgres("postgresql://verk:verk@db.internal:5432/verk?sslmode=require"),
+    ).toBe(true);
+  });
+
+  it("keeps the Neon driver for a Neon host", () => {
     expect(
       usesDirectPostgres(
         "postgresql://user:pass@ep-xxx.region.aws.neon.tech/neondb?sslmode=require",
@@ -20,7 +29,7 @@ describe("usesDirectPostgres", () => {
     ).toBe(false);
   });
 
-  it("does not treat a broken URL as local", () => {
+  it("does not treat a broken URL as reachable", () => {
     expect(usesDirectPostgres("not a url")).toBe(false);
     expect(usesDirectPostgres("")).toBe(false);
   });

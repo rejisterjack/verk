@@ -87,6 +87,7 @@ describe("docs freshness", () => {
       "VERCEL",
       "CI",
       "SENTRY_AUTH_TOKEN", // build-time sourcemap upload
+      "VERK_OUTPUT", // build-time: standalone output for the container image (docker/Dockerfile)
     ]);
     const sourceFiles = [
       ...walk(join(ROOT, "app"), (f) => /\.tsx?$/.test(f)),
