@@ -18,6 +18,38 @@ export const corePaths = {
       },
     },
   },
+  "/api/files/{...key}": {
+    get: {
+      operationId: "getAttachmentFile",
+      summary:
+        "An attachment's bytes when storage is S3-compatible: the key is verk/{teamId}/… and needs the team's session or API key plus visibility of the issue (?download=1 to save it). Document assets and exports stream only through their own authorized routes",
+      security: [{ bearerAuth: [] }, {}],
+      parameters: [
+        {
+          name: "key",
+          in: "path",
+          required: true,
+          description: "The storage key, slash-separated",
+          schema: { type: "array", items: { type: "string" } },
+          style: "simple",
+          explode: false,
+        },
+      ],
+      responses: {
+        "200": {
+          description: "The file",
+          content: {
+            "application/octet-stream": {
+              schema: { type: "string", format: "binary" },
+            },
+          },
+        },
+        "404": {
+          description: "No such attachment, or not visible to the caller",
+        },
+      },
+    },
+  },
   "/api/agent": {
     post: {
       operationId: "promptAgent",

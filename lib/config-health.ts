@@ -11,8 +11,16 @@ export type IntegrationStatus = {
   configured: boolean;
 };
 
-/** Every variable a capability needs before it turns itself on. Values are never read. */
-const INTEGRATIONS: { key: string; label: string; requires: string[] }[] = [
+/**
+ * Every variable a capability needs before it turns itself on. Values are never read.
+ * `requires` is all-of; `anyOf` offers alternatives, each also all-of.
+ */
+const INTEGRATIONS: {
+  key: string;
+  label: string;
+  requires: string[];
+  anyOf?: string[][];
+}[] = [
   {
     key: "githubSignIn",
     label: "GitHub sign-in",
@@ -67,8 +75,13 @@ const INTEGRATIONS: { key: string; label: string; requires: string[] }[] = [
   },
   {
     key: "attachments",
-    label: "File attachments",
-    requires: ["BLOB_READ_WRITE_TOKEN"],
+    label: "File attachments and document assets",
+    requires: [],
+    // Either driver: Vercel Blob, or an S3-compatible store (RustFS, MinIO).
+    anyOf: [
+      ["BLOB_READ_WRITE_TOKEN"],
+      ["S3_ENDPOINT", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"],
+    ],
   },
   { key: "ai", label: "AI suggestions", requires: ["AI_API_KEY"] },
   {
@@ -93,10 +106,14 @@ export function deploymentHealth(env: NodeJS.ProcessEnv = process.env) {
     nodeEnv: env.NODE_ENV ?? "development",
     demoMode: env.DEMO_MODE === "true",
     missingRequired: REQUIRED_ENV.filter((name) => !env[name]),
-    integrations: INTEGRATIONS.map(({ key, label, requires }) => ({
+    integrations: INTEGRATIONS.map(({ key, label, requires, anyOf }) => ({
       key,
       label,
-      configured: requires.every((name) => Boolean(env[name])),
+      configured:
+        (requires.length > 0 && requires.every((name) => Boolean(env[name]))) ||
+        (anyOf ?? []).some((group) =>
+          group.every((name) => Boolean(env[name])),
+        ),
     })),
   };
 }

@@ -440,11 +440,24 @@ codex mcp add verk \\
                 their own workflow row.
               </li>
               <li>
-                Issue attachments require{" "}
+                Issue attachments, document images and large exports need object
+                storage:{" "}
                 <code className="font-mono text-sm text-foreground">
                   BLOB_READ_WRITE_TOKEN
+                </code>{" "}
+                for Vercel Blob, or{" "}
+                <code className="font-mono text-sm text-foreground">
+                  S3_ENDPOINT
                 </code>
-                .
+                ,{" "}
+                <code className="font-mono text-sm text-foreground">
+                  S3_ACCESS_KEY_ID
+                </code>{" "}
+                and{" "}
+                <code className="font-mono text-sm text-foreground">
+                  S3_SECRET_ACCESS_KEY
+                </code>{" "}
+                for an S3-compatible store such as RustFS or MinIO.
               </li>
             </ul>
           </DocCard>

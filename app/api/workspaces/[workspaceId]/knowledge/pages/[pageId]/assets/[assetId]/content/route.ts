@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";
+import { openObject, streamedObjectResponse } from "@/lib/object-storage";
 import {
   deleteDocumentAsset,
   resolveDocumentAsset,
@@ -14,7 +15,7 @@ type Context = {
   params: Promise<{ workspaceId: string; pageId: string; assetId: string }>;
 };
 
-/** Authorized download: VIEW on the page, then a redirect to the stored bytes. */
+/** Authorized download: VIEW on the page, then the bytes — streamed from object storage, or a redirect to a public Vercel Blob URL. */
 export async function GET(request: NextRequest, context: Context) {
   try {
     const { workspaceId, assetId } = await context.params;
@@ -22,6 +23,13 @@ export async function GET(request: NextRequest, context: Context) {
     const asset = await resolveDocumentAsset(assetId, principal);
     const download = new URL(request.url).searchParams.get("download") === "1";
     const name = new URL(request.url).searchParams.get("name") ?? asset.name;
+    const object = await openObject(asset.url);
+
+    if (object) {
+      return object.ok
+        ? streamedObjectResponse(object, { fileName: name, download })
+        : Response.json({ error: "Asset not found" }, { status: 404 });
+    }
 
     return Response.redirect(
       `${asset.url}${download ? `?download=${encodeURIComponent(name)}` : ""}`,

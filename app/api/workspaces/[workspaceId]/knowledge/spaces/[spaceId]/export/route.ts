@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 
 import { jsonError } from "@/lib/http-error";
+import { objectStorageConfigured } from "@/lib/object-storage";
 import { rateLimitShared } from "@/lib/rate-limit";
 import { exportSpaceMarkdown } from "@/lib/services/knowledge-export";
 import { listSpacePages } from "@/lib/services/knowledge-pages";
@@ -50,7 +51,7 @@ export async function GET(request: NextRequest, context: Context) {
     // Large exports move to the durable queue: a serverless request should not
     // zip hundreds of pages inline. The completed job row becomes the authorized
     // download record (see …/knowledge/exports/{jobId}).
-    if (process.env.BLOB_READ_WRITE_TOKEN && principal.type === "user") {
+    if (objectStorageConfigured() && principal.type === "user") {
       const { ASYNC_EXPORT_MIN_PAGES } =
         await import("@/lib/services/knowledge-maintenance");
 

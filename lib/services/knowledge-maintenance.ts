@@ -1,9 +1,12 @@
 import type { Prisma } from "@/lib/generated/prisma/client";
 
-import { put } from "@vercel/blob";
-
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
+import {
+  objectStorageConfigured,
+  putObject,
+  storageUnavailableMessage,
+} from "@/lib/object-storage";
 import { noteKnowledgeEvent } from "@/lib/services/knowledge-events";
 
 /**
@@ -220,11 +223,11 @@ export async function compactRevisions(now = new Date()) {
 export const ASYNC_EXPORT_MIN_PAGES = 150;
 
 /**
- * Builds a large space export in the background and stores the ZIP in blob
+ * Builds a large space export in the background and stores the ZIP in object
  * storage; the completed job row doubles as the download record (its payload
  * gains blobUrl/bytes) for `GET …/knowledge/exports/{jobId}`, which authorizes
- * the original requester and redirects. The blob URL never appears in any API
- * response. Downloads live as long as completed job rows do (~14 days).
+ * the original requester and streams it. The storage URL never appears in any
+ * API response. Downloads live as long as completed job rows do (~14 days).
  */
 export async function exportSpaceJob(input: {
   jobId: string;
@@ -233,21 +236,16 @@ export async function exportSpaceJob(input: {
   pageIds: string[];
   requestedById: string;
 }) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
-    throw new Error("Large knowledge exports need BLOB_READ_WRITE_TOKEN");
+  if (!objectStorageConfigured()) {
+    throw new Error(storageUnavailableMessage("Large knowledge exports"));
   }
   const { exportSpaceMarkdown } =
     await import("@/lib/services/knowledge-export");
   const zip = await exportSpaceMarkdown(input.spaceId, input.pageIds);
-  const blob = await put(
+  const stored = await putObject(
     `verk-exports/${input.spaceId}/${input.jobId}.zip`,
     Buffer.from(zip),
-    {
-      access: "public",
-      addRandomSuffix: false,
-      contentType: "application/zip",
-      token: process.env.BLOB_READ_WRITE_TOKEN,
-    },
+    { contentType: "application/zip" },
   );
 
   await prisma.backgroundJob.update({
@@ -260,7 +258,7 @@ export async function exportSpaceJob(input: {
         pageIds: input.pageIds,
         pages: input.pageIds.length,
         bytes: zip.byteLength,
-        blobUrl: blob.url,
+        blobUrl: stored.url,
       },
     },
   });

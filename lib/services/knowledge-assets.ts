@@ -1,8 +1,13 @@
-import { del, list, put } from "@vercel/blob";
-
 import { contentMatchesType, sanitizeFileName } from "@/lib/attachment-files";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import {
+  deleteObject,
+  listObjects,
+  objectStorageConfigured,
+  putObject,
+  storageUnavailableMessage,
+} from "@/lib/object-storage";
 import { sha256 } from "@/lib/utils";
 import { emitDomainEvent } from "@/lib/services/domain-events";
 import {
@@ -46,9 +51,9 @@ export function assetMarkdownPath(
 }
 
 export function assertAssetFile(file: { size: number; type: string }) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  if (!objectStorageConfigured()) {
     throw new AuthError(
-      "Document assets need BLOB_READ_WRITE_TOKEN. Add a Vercel Blob token to enable uploads.",
+      storageUnavailableMessage("Document assets"),
       "BAD_REQUEST",
       400,
     );
@@ -130,14 +135,10 @@ export async function createDocumentAsset(
   const contentHash = await sha256(
     Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(""),
   );
-  const blob = await put(
+  const stored = await putObject(
     `verk-assets/${page.workspaceId ?? "ws"}/${pageId}/${name}`,
     file,
-    {
-      access: "public",
-      addRandomSuffix: true,
-      token: process.env.BLOB_READ_WRITE_TOKEN,
-    },
+    { addRandomSuffix: true },
   );
   const asset = await prisma.documentAsset.create({
     data: {
@@ -146,7 +147,7 @@ export async function createDocumentAsset(
       name,
       contentType: claimed,
       size: file.size,
-      url: blob.url,
+      url: stored.url,
       contentHash,
       createdById: userId,
     },
@@ -228,11 +229,7 @@ export async function deleteDocumentAsset(
       403,
     );
   }
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    await del(asset.url, { token: process.env.BLOB_READ_WRITE_TOKEN }).catch(
-      () => undefined,
-    );
-  }
+  await deleteObject(asset.url).catch(() => undefined);
   await prisma.documentAsset.delete({ where: { id: asset.id } });
   await emitDomainEvent(
     {
@@ -249,37 +246,31 @@ export async function deleteDocumentAsset(
 
 /**
  * Storage-side orphan sweep. Asset rows cascade with their page, so what leaks is the
- * blob itself when a delete failed mid-flight. Blobs live under
- * `verk-assets/{workspace}/{page}/…`; a blob whose page id no longer exists is an
+ * stored object itself when a delete failed mid-flight. Objects live under
+ * `verk-assets/{workspace}/{page}/…`; one whose page id no longer exists is an
  * orphan. Best-effort: a listing failure is reported, never thrown.
  */
 export async function cleanupOrphanAssets(): Promise<number> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) return 0;
-  const token = process.env.BLOB_READ_WRITE_TOKEN;
+  if (!objectStorageConfigured()) return 0;
+
   let removed = 0;
-  let cursor: string | undefined;
 
   try {
-    do {
-      const page = await list({ prefix: "verk-assets/", token, cursor });
+    for (const blob of await listObjects("verk-assets/")) {
+      // Path shape: verk-assets/{workspaceId}/{pageId}/{random-suffix-name}
+      const pageId = blob.key.split("/")[2];
 
-      for (const blob of page.blobs) {
-        // Path shape: verk-assets/{workspaceId}/{pageId}/{random-suffix-name}
-        const pageId = blob.pathname.split("/")[2];
+      if (!pageId) continue;
+      const live = await prisma.document.findUnique({
+        where: { id: pageId },
+        select: { id: true },
+      });
 
-        if (!pageId) continue;
-        const live = await prisma.document.findUnique({
-          where: { id: pageId },
-          select: { id: true },
-        });
-
-        if (!live) {
-          await del(blob.url, { token }).catch(() => undefined);
-          removed += 1;
-        }
+      if (!live) {
+        await deleteObject(blob.url).catch(() => undefined);
+        removed += 1;
       }
-      cursor = page.cursor;
-    } while (cursor);
+    }
   } catch {
     return removed;
   }

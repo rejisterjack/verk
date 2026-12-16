@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import { jsonError } from "@/lib/http-error";
+import { openObject, streamedObjectResponse } from "@/lib/object-storage";
 import { sessionKnowledgePrincipal } from "@/lib/services/knowledge-policy";
 
 type Context = { params: Promise<{ workspaceId: string; jobId: string }> };
@@ -48,9 +49,21 @@ export async function GET(request: NextRequest, context: Context) {
     if (!blobUrl) {
       return Response.json({ error: "Export not found" }, { status: 404 });
     }
+    const name = `knowledge-export-${String(payload.spaceId ?? "space")}.zip`;
+    const object = await openObject(blobUrl);
+
+    if (object) {
+      return object.ok
+        ? streamedObjectResponse(object, {
+            fileName: name,
+            download: true,
+            cacheControl: "private, no-store",
+          })
+        : Response.json({ error: "Export not found" }, { status: 404 });
+    }
 
     return Response.redirect(
-      `${blobUrl}?download=${encodeURIComponent(`knowledge-export-${String(payload.spaceId ?? "space")}.zip`)}`,
+      `${blobUrl}?download=${encodeURIComponent(name)}`,
       302,
     );
   } catch (error) {

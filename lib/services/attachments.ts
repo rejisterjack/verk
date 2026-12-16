@@ -1,7 +1,5 @@
 import type { Role } from "@/lib/generated/prisma/client";
 
-import { del, put } from "@vercel/blob";
-
 import {
   contentMatchesType,
   MAX_ATTACHMENTS_PER_ISSUE,
@@ -9,6 +7,12 @@ import {
 } from "@/lib/attachment-files";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import {
+  deleteObject,
+  objectStorageConfigured,
+  putObject,
+  storageUnavailableMessage,
+} from "@/lib/object-storage";
 import { roleAtLeast } from "@/lib/roles";
 import { emitDomainEvent } from "@/lib/services/domain-events";
 
@@ -26,9 +30,9 @@ export const ALLOWED_ATTACHMENT_TYPES = new Set([
 ]);
 
 export function assertAttachmentFile(file: { size: number; type: string }) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  if (!objectStorageConfigured()) {
     throw new AuthError(
-      "Attachments need BLOB_READ_WRITE_TOKEN. Add a Vercel Blob token to enable uploads.",
+      storageUnavailableMessage("Attachments"),
       "BAD_REQUEST",
       400,
     );
@@ -119,17 +123,15 @@ export async function createAttachment(
     );
   }
   const name = sanitizeFileName(file.name);
-  const blob = await put(`verk/${teamId}/${issueId}/${name}`, file, {
-    access: "public",
-    // A random suffix stops two files with the same name from overwriting each other.
+  // A random suffix stops two files with the same name from overwriting each other.
+  const stored = await putObject(`verk/${teamId}/${issueId}/${name}`, file, {
     addRandomSuffix: true,
-    token: process.env.BLOB_READ_WRITE_TOKEN,
   });
 
   const attachment = await prisma.attachment.create({
     data: {
       issueId,
-      url: blob.url,
+      url: stored.url,
       name,
       size: file.size,
       contentType: claimed,
@@ -164,9 +166,7 @@ export async function deleteAttachment(
       403,
     );
   }
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    await del(existing.url, { token: process.env.BLOB_READ_WRITE_TOKEN });
-  }
+  await deleteObject(existing.url);
   await prisma.attachment.delete({ where: { id: attachmentId } });
   await noteAttachment(
     teamId,
