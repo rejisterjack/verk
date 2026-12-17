@@ -28,6 +28,8 @@ const INTERNAL_ROUTES: Record<string, string> = {
     "MCP protocol endpoint; docs/agent-quickstart.md and /llms.txt",
   "app/api/mcp/teams/[teamId]/route.ts":
     "MCP protocol endpoint; docs/agent-quickstart.md",
+  "app/api/mcp/readonly/route.ts":
+    "MCP protocol endpoint, read-only cut; docs/mcp.md",
   "app/api/openapi/route.ts": "serves this document",
   "app/api/scim/Groups/[id]/route.ts": "RFC 7644 surface; README SCIM section",
   "app/api/scim/Groups/route.ts": "RFC 7644 surface; README SCIM section",

@@ -36,6 +36,20 @@ export async function createIssueAction(teamSlug: string, formData: FormData) {
   const milestoneId = formNullId(formData, "milestoneId");
   const workflowStatusId = formNullId(formData, "workflowStatusId");
   const labelIds = formLabelIds(formData);
+  // "Parent issue" takes ENG-12, eng-12 or just 12; a number that matches nothing is an error
+  // shown in the composer, before anything is created.
+  const parentRaw = String(formData.get("parentIssue") ?? "").trim();
+  let parentId: string | null = null;
+
+  if (parentRaw) {
+    const number = Number(parentRaw.replace(/^.*?(\d+)$/, "$1"));
+    const parent = Number.isInteger(number)
+      ? await issuesService.getIssueByNumber(team.id, number)
+      : null;
+
+    if (!parent) return { error: `Parent issue "${parentRaw}" was not found` };
+    parentId = parent.id;
+  }
 
   try {
     const issue = await issuesService.createIssue(team.id, user.id, {
@@ -53,6 +67,12 @@ export async function createIssueAction(teamSlug: string, formData: FormData) {
       workflowStatusId,
       labelIds,
     });
+
+    if (parentId) {
+      const { setParent } = await import("@/lib/services/sub-issues");
+
+      await setParent(team.id, issue.id, parentId, "MEMBER", user.id);
+    }
 
     revalidatePath(`/t/${teamSlug}/issues`);
     revalidatePath(`/t/${teamSlug}/board`);
@@ -175,14 +195,46 @@ export async function updateIssueAction(
 export async function triageIssueAction(
   teamSlug: string,
   issueId: string,
-  action: "accept" | "decline" | "snooze",
+  action: "accept" | "decline" | "snooze" | "duplicate",
+  formData?: FormData,
 ) {
   const { team, membership, user } = await requireTeamBySlug(teamSlug);
 
   if (action === "snooze") {
-    const until = new Date(Date.now() + 60 * 60 * 1000);
+    // Linear snoozes to a time of your choosing: an hour, tomorrow morning or next week.
+    const choice = String(formData?.get("until") ?? "1h");
+    const until = new Date();
 
+    if (choice === "1d") {
+      until.setDate(until.getDate() + 1);
+      until.setHours(9, 0, 0, 0);
+    } else if (choice === "1w") {
+      until.setDate(until.getDate() + 7);
+      until.setHours(9, 0, 0, 0);
+    } else {
+      until.setTime(Date.now() + 60 * 60 * 1000);
+    }
     await issuesService.snoozeIssueTriage(team.id, issueId, until);
+  } else if (action === "duplicate") {
+    // "Mark as duplicate" asks which issue to merge into; the issue is canceled as a duplicate.
+    const raw = String(formData?.get("canonical") ?? "").trim();
+    const number = Number(raw.replace(/^.*?(\d+)$/, "$1"));
+    const canonical = Number.isInteger(number)
+      ? await issuesService.getIssueByNumber(team.id, number)
+      : null;
+
+    if (!canonical || canonical.id === issueId) {
+      throw new Error(`Issue "${raw}" was not found`);
+    }
+    const { markIssueAsDuplicate } = await import("@/lib/services/relations");
+
+    await markIssueAsDuplicate(
+      team.id,
+      issueId,
+      canonical.id,
+      membership.role,
+      user.id,
+    );
   } else {
     await issuesService.updateIssue(
       team.id,

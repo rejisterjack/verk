@@ -9,31 +9,8 @@ export function slugify(input: string): string {
     .slice(0, 48);
 }
 
-/**
- * The short prefix of an issue key: the first three letters and digits of the team slug,
- * upper-cased — `acme-engineering` → `ACM`, `qa-team` → `QAT`. Separators are skipped
- * rather than kept: taking the raw first three characters produced keys like `QA--1`
- * whenever a slug began with a short word. A slug with nothing usable falls back to `VRK`.
- */
-export function teamKeyPrefix(teamSlug: string): string {
-  return (
-    teamSlug
-      .replace(/[^a-zA-Z0-9]/g, "")
-      .slice(0, 3)
-      .toUpperCase() || "VRK"
-  );
-}
-
-export function issueKey(
-  teamSlug: string,
-  number: number | null | undefined,
-): string {
-  const prefix = teamKeyPrefix(teamSlug);
-
-  if (number == null) return `${prefix}-TMP`;
-
-  return `${prefix}-${number}`;
-}
+// Issue keys (`ENG-12`) live in `lib/team-key.ts`: a team's key is stored and editable, so
+// nothing here derives one from a slug any more.
 
 export async function sha256(value: string): Promise<string> {
   const data = new TextEncoder().encode(value);

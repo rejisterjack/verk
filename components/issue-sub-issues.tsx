@@ -4,7 +4,8 @@ import { Button, Input, Label, TextField } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 
 import { StatusChip } from "@/components/status-chip";
-import { issueKey } from "@/lib/utils";
+import { useTeamKey } from "@/components/team-key-provider";
+import { formatIssueKey } from "@/lib/team-key";
 
 type SubIssue = {
   id: string;
@@ -31,6 +32,7 @@ export function IssueSubIssues({
   issueId: string;
   readOnly?: boolean;
 }) {
+  const teamKey = useTeamKey(teamSlug);
   const [data, setData] = useState<Payload | null>(null);
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -154,7 +156,7 @@ export function IssueSubIssues({
             className="text-accent hover:underline"
             href={`/t/${teamSlug}/issues/${parent.number}`}
           >
-            {issueKey(teamSlug, parent.number)} {parent.title}
+            {formatIssueKey(teamKey, parent.number)} {parent.title}
           </a>
           {readOnly ? null : (
             <Button
@@ -201,7 +203,7 @@ export function IssueSubIssues({
             <span className="w-14 shrink-0 font-mono text-[11px] text-muted">
               {child.number == null
                 ? "Pending"
-                : issueKey(teamSlug, child.number)}
+                : formatIssueKey(teamKey, child.number)}
             </span>
             <a
               className="min-w-0 flex-1 truncate hover:text-accent"

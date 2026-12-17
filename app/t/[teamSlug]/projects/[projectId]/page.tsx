@@ -31,7 +31,7 @@ import {
   listDocuments,
   listProjectUpdates,
 } from "@/lib/services/surface";
-import { issueKey } from "@/lib/utils";
+import { issueKeyFor } from "@/lib/team-key";
 
 export default async function ProjectDetailPage({
   params,
@@ -308,7 +308,7 @@ export default async function ProjectDetailPage({
                           href={`/t/${teamSlug}/issues/${issue.number}`}
                         >
                           <span className="w-16 shrink-0 font-mono text-[11px] text-muted">
-                            {issueKey(teamSlug, issue.number)}
+                            {issueKeyFor(teamCtx.team, issue.number)}
                           </span>
                           <span
                             className="min-w-0 flex-1 truncate font-medium"
@@ -455,6 +455,22 @@ export default async function ProjectDetailPage({
             members={members}
             project={project}
           />
+          <p className="mt-4 mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
+            Teams
+          </p>
+          <ul className="space-y-1 text-[13px]">
+            <li className="flex items-center gap-2">
+              <span className="font-medium text-foreground">
+                {project.team.name}
+              </span>
+              <span className="text-[11px] text-muted">Owner</span>
+            </li>
+            {project.contributors.map((entry) => (
+              <li key={entry.team.id} className="text-foreground">
+                {entry.team.name}
+              </li>
+            ))}
+          </ul>
           {canAdmin && siblings.length ? (
             <form
               action={linkProjectTeamAction.bind(null, teamSlug, projectId)}

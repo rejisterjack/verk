@@ -1,7 +1,9 @@
 "use client";
 
 import { Label, TextArea, TextField } from "@heroui/react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
+
+import { MarkdownBody } from "@/components/markdown-body";
 
 /**
  * Quiet formatting actions, matching the app's dense-control language
@@ -43,12 +45,23 @@ export function MarkdownField({
   name,
   defaultValue,
   readOnly = false,
+  label = "Description",
+  rows = 5,
+  teamSlug,
 }: {
   name: string;
   defaultValue?: string;
   readOnly?: boolean;
+  label?: string;
+  rows?: number;
+  /** Lets the preview link issue keys such as ENG-12. */
+  teamSlug?: string;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  // Preview renders the text as it stands now; the textarea stays mounted (hidden) so the form
+  // still submits it and the edit position is kept.
+  const [mode, setMode] = useState<"write" | "preview">("write");
+  const [previewText, setPreviewText] = useState(defaultValue ?? "");
 
   function insert(before: string, after = before) {
     if (readOnly) return;
@@ -75,7 +88,7 @@ export function MarkdownField({
           className="!text-[12px] !font-medium !text-muted"
           id={`${name}-label`}
         >
-          Description
+          {label}
         </Label>
         {!readOnly ? (
           <div
@@ -83,29 +96,59 @@ export function MarkdownField({
             className="flex items-center gap-0.5"
             role="group"
           >
-            {FORMAT_ACTIONS.map((action) => (
+            {(["write", "preview"] as const).map((value) => (
               <button
-                key={action.id}
-                className="inline-flex h-7 items-center rounded-md px-2 text-[12px] font-medium text-muted transition-colors hover:bg-default/60 hover:text-foreground"
-                title={action.title}
+                key={value}
+                aria-pressed={mode === value}
+                className={`inline-flex h-7 items-center rounded-md px-2 text-[12px] font-medium capitalize transition-colors ${
+                  mode === value
+                    ? "bg-default text-foreground"
+                    : "text-muted hover:bg-default/60 hover:text-foreground"
+                }`}
                 type="button"
-                onClick={() => insert(action.before, action.after)}
+                onClick={() => {
+                  if (value === "preview") {
+                    setPreviewText(ref.current?.value ?? "");
+                  }
+                  setMode(value);
+                }}
               >
-                {action.label}
+                {value}
               </button>
             ))}
+            <span aria-hidden className="mx-1 h-4 w-px bg-separator" />
+            {mode === "write"
+              ? FORMAT_ACTIONS.map((action) => (
+                  <button
+                    key={action.id}
+                    className="inline-flex h-7 items-center rounded-md px-2 text-[12px] font-medium text-muted transition-colors hover:bg-default/60 hover:text-foreground"
+                    title={action.title}
+                    type="button"
+                    onClick={() => insert(action.before, action.after)}
+                  >
+                    {action.label}
+                  </button>
+                ))
+              : null}
           </div>
         ) : null}
       </div>
-      <TextField
-        fullWidth
-        aria-labelledby={`${name}-label`}
-        defaultValue={defaultValue}
-        isReadOnly={readOnly}
-        name={name}
-      >
-        <TextArea ref={ref} fullWidth className="!text-[13px]" rows={5} />
-      </TextField>
+      {mode === "preview" ? (
+        <div className="min-h-28 rounded-md border border-separator bg-surface/40 px-3 py-2">
+          <MarkdownBody teamSlug={teamSlug} text={previewText} />
+        </div>
+      ) : null}
+      <div className={mode === "preview" ? "hidden" : undefined}>
+        <TextField
+          fullWidth
+          aria-labelledby={`${name}-label`}
+          defaultValue={defaultValue}
+          isReadOnly={readOnly}
+          name={name}
+        >
+          <TextArea ref={ref} fullWidth className="!text-[13px]" rows={rows} />
+        </TextField>
+      </div>
     </div>
   );
 }

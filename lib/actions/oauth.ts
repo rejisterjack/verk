@@ -35,13 +35,21 @@ export async function decideAuthorizationAction(formData: FormData) {
   if (formData.get("decision") !== "allow" || !scope) {
     redirect(redirectWith(redirectUri, { error: "access_denied", state, iss }));
   }
-  const code = await oauth.issueCode({
-    appId: app.id,
-    userId: session.user.id,
-    redirectUri,
-    codeChallenge,
-    scope: scope!,
-  });
+  let code: string;
+
+  try {
+    code = await oauth.issueCode({
+      appId: app.id,
+      userId: session.user.id,
+      teamId: String(formData.get("team_id") ?? "") || null,
+      redirectUri,
+      codeChallenge,
+      scope,
+    });
+  } catch {
+    // The form is user-editable: a team the person is not in is a refusal, not a crash.
+    redirect(redirectWith(redirectUri, { error: "access_denied", state, iss }));
+  }
 
   redirect(redirectWith(redirectUri, { code, state, iss }));
 }

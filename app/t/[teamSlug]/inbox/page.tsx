@@ -25,7 +25,7 @@ import { requireTeamBySlug } from "@/lib/rbac";
 import { serverTranslator } from "@/lib/server-locale";
 import * as notifications from "@/lib/services/notifications";
 import { listPulse } from "@/lib/services/surface";
-import { issueKey } from "@/lib/utils";
+import { issueKeyFor } from "@/lib/team-key";
 
 const TYPE_META: Record<
   NotificationType,
@@ -384,7 +384,7 @@ export default async function InboxPage({
                             className="font-mono text-[11px] text-muted hover:text-accent"
                             href={`/t/${teamSlug}/issues/${n.issue.number}`}
                           >
-                            {issueKey(teamSlug, n.issue.number)}
+                            {issueKeyFor(teamCtx.team, n.issue.number)}
                           </NextLink>
                         ) : null}
                         <span className="tabular-nums">

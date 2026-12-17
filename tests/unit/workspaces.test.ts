@@ -24,7 +24,10 @@ function transacting(log: string[]) {
           return { id: "ws-new", ...(args as { data: object }).data };
         },
       },
+      // Key allocation reads the workspace's keys before the team row is written.
+      teamKeyAlias: { findFirst: async () => null },
       team: {
+        findFirst: async () => null,
         create: async (args: never) => {
           log.push("team.create");
           return {

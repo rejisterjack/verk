@@ -13,7 +13,7 @@ export const PROJECT_STATUS_OPTIONS: SelectOption[] = [
   { id: "PLANNED", label: "Planned" },
   { id: "IN_PROGRESS", label: "In progress" },
   { id: "COMPLETED", label: "Completed" },
-  { id: "CANCELLED", label: "Cancelled" },
+  { id: "CANCELLED", label: "Canceled" },
 ];
 
 export const WORKFLOW_STATUS_TYPE_OPTIONS: SelectOption[] = [

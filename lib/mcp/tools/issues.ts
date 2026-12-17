@@ -7,6 +7,12 @@ import { requireWrite, type McpContext } from "@/lib/mcp/context";
 import { fingerprint } from "@/lib/mcp/canonical";
 import { diffIssue, journal, openRun, type RunOp } from "@/lib/mcp/runs";
 import {
+  estimateField,
+  normalizeLinearWrite,
+  priorityField,
+} from "@/lib/mcp/linear-inputs";
+import { withLinearFields } from "@/lib/priority";
+import {
   PREVIEW_TTL_SECONDS,
   openPreview,
   pinsOf,
@@ -102,7 +108,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
       return json({
         ...result,
         issues: result.issues.map((issue) =>
-          pick(issue as Record<string, unknown>, fields),
+          pick(withLinearFields(issue) as Record<string, unknown>, fields),
         ),
         hasMore: result.nextCursor !== undefined,
       });
@@ -169,7 +175,10 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
       }
 
       return json({
-        ...pick(issue as Record<string, unknown>, args.fields),
+        ...pick(
+          withLinearFields(issue) as Record<string, unknown>,
+          args.fields,
+        ),
         ...sections,
       });
     },
@@ -187,11 +196,9 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         status: z
           .enum(["BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"])
           .optional(),
-        priority: z
-          .enum(["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"])
-          .optional(),
+        priority: priorityField.optional(),
         cycleId: z.string().nullable().optional(),
-        estimate: z.string().optional(),
+        estimate: estimateField.optional(),
         dueDate: z.string().nullable().optional(),
         projectId: z.string().nullable().optional(),
         parentId: z.string().nullable().optional(),
@@ -220,7 +227,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
       requireWrite(ctx, "MEMBER", ["issues:write"]);
       const { labelIds, ...rest } = args;
       const issue = await issuesService.createIssue(ctx.teamId, ctx.userId, {
-        ...rest,
+        ...normalizeLinearWrite(rest),
         labelIds,
       });
 
@@ -250,12 +257,10 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         status: z
           .enum(["BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"])
           .optional(),
-        priority: z
-          .enum(["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"])
-          .optional(),
+        priority: priorityField.optional(),
         assigneeId: z.string().nullable().optional(),
         cycleId: z.string().nullable().optional(),
-        estimate: z.string().optional(),
+        estimate: estimateField.optional(),
         dueDate: z.string().nullable().optional(),
         projectId: z.string().nullable().optional(),
         workflowStatusId: z
@@ -296,8 +301,15 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
     },
     async (args) => {
       requireWrite(ctx, "MEMBER", ["issues:write"]);
-      const { id, labelIds, expectedRevision, dryRun, previewToken, ...patch } =
-        args;
+      const {
+        id,
+        labelIds,
+        expectedRevision,
+        dryRun,
+        previewToken,
+        ...rawPatch
+      } = args;
+      const patch = normalizeLinearWrite(rawPatch);
       const intent = { id, patch, labelIds: labelIds ?? null };
       const before = await issuesService.getIssueById(ctx.teamId, id);
 
@@ -504,9 +516,8 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
             status: z
               .enum(["BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"])
               .optional(),
-            priority: z
-              .enum(["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"])
-              .optional(),
+            priority: priorityField.optional(),
+            estimate: estimateField.optional(),
             assigneeId: z.string().nullable().optional(),
             cycleId: z.string().nullable().optional(),
             projectId: z.string().nullable().optional(),
@@ -776,9 +787,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         parentId: z.string(),
         title: z.string(),
         description: z.string().optional(),
-        priority: z
-          .enum(["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"])
-          .optional(),
+        priority: priorityField.optional(),
         assigneeId: z.string().nullable().optional(),
       },
     },
@@ -790,7 +799,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         ctx.teamId,
         parentId,
         ctx.userId,
-        rest,
+        normalizeLinearWrite(rest),
       );
 
       if (issue) {

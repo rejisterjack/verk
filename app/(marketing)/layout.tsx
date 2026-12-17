@@ -17,7 +17,7 @@ export default function MarketingLayout({
           <div>
             <VerkLogo size={24} />
             <p className="mt-2 max-w-sm text-sm text-muted">
-              Linear UX. Vercel deploy. Neon database. Free forever.
+              Fast issue tracking on your own database. Open source.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm text-muted">

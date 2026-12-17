@@ -6,6 +6,7 @@ import { AuthError } from "@/lib/errors";
 import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { CreateWebhookForm } from "@/components/webhooks-form";
+import { parseWebhookFormat } from "@/lib/webhook-envelope";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as webhooksService from "@/lib/services/webhooks";
 
@@ -41,6 +42,7 @@ export default async function WebhooksPage({
       hook = await webhooksService.createWebhook(teamId, userId, {
         url: String(formData.get("url") ?? ""),
         events: ["issue.created", "issue.updated", "comment.created"],
+        format: parseWebhookFormat(formData.get("format")),
       });
     } catch (error) {
       const message =
@@ -94,7 +96,9 @@ export default async function WebhooksPage({
               <div>
                 <p className="font-mono text-xs">{h.url}</p>
                 <p className="text-xs text-muted">
-                  {h.disabledAt ? "Disabled" : "Active"} · {h.events.join(", ")}
+                  {h.disabledAt ? "Disabled" : "Active"} ·{" "}
+                  {h.format === "linear" ? "Linear-compatible" : "Verk"} ·{" "}
+                  {h.events.join(", ")}
                 </p>
               </div>
               <div className="flex gap-1">

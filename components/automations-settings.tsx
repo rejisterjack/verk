@@ -34,7 +34,7 @@ const STATUSES = [
   ["TODO", "Todo"],
   ["IN_PROGRESS", "In progress"],
   ["DONE", "Done"],
-  ["CANCELLED", "Cancelled"],
+  ["CANCELLED", "Canceled"],
 ] as const;
 const PRIORITIES = [
   ["URGENT", "Urgent"],

@@ -1,6 +1,6 @@
 # Data model
 
-The persisted model is `prisma/schema.prisma` (98 models) — that file is the
+The persisted model is `prisma/schema.prisma` (99 models) — that file is the
 source of truth; this page explains how the clusters fit together. Migrations
 are additive-only; see [migrations.md](migrations.md).
 
@@ -11,6 +11,7 @@ erDiagram
     Workspace ||--o{ Team : contains
     Workspace ||--o{ WorkspaceMember : has
     Team ||--o{ Membership : has
+    Team ||--o{ TeamKeyAlias : "old issue keys"
     Team ||--o{ Issue : owns
     Team ||--o{ WorkflowStatus : defines
     Team ||--o{ Label : defines
@@ -131,7 +132,7 @@ the built-in set is static code in `lib/knowledge/templates.ts`.
 
 ### Operations
 
-`Webhook` (per team; events list; secret) + `WebhookDelivery` (every attempt,
+`Webhook` (per team; events list; secret; payload format) + `WebhookDelivery` (every attempt,
 status, retry schedule; kept 14 days). `DomainEvent` (90-day fact log) +
 `EventHandlerRun` (per-handler outcomes). `BackgroundJob` (kind, payload, lease,
 `dedupeKey`, `nextAttemptAt`). `AuditLog` (retention per team, 30 days–2 years
@@ -150,5 +151,3 @@ vector index). `AskLink`/`AskForm` (the public ask form).
 - Hot query paths are covered by composite indexes (`teamId + status`,
   `teamId + assigneeId + status`, `teamId + projectId + status`,
   `teamId + order`, `teamId + updatedAt`).
-
-

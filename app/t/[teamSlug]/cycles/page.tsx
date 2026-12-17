@@ -182,7 +182,9 @@ export default async function CyclesPage({
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <ViewToolbar
         actions={
-          isCurrentView ? (
+          // With cycles on, the next one is created and rolled over automatically, so the manual
+          // buttons stay out of the way; they remain for a team that runs cycles by hand.
+          team.cyclesEnabled ? null : isCurrentView ? (
             advanceForm
           ) : isUpcomingView ? (
             scheduleForm
@@ -575,18 +577,26 @@ export default async function CyclesPage({
                   action={
                     <div className="flex flex-wrap items-center justify-center gap-2">
                       {scheduleForm}
-                      {advanceForm}
+                      {team.cyclesEnabled ? null : advanceForm}
                     </div>
                   }
-                  description="Create a cycle to group issues into timeboxed sprints."
+                  description={
+                    team.cyclesEnabled
+                      ? "Cycles run automatically: start the first one and the next is created as each ends."
+                      : "Create a cycle to group issues into timeboxed sprints."
+                  }
                   title="No cycles yet"
                 />
               </div>
             ) : isUpcomingView && upcoming.length === 0 ? (
               <div className="rounded-xl border border-separator bg-overlay shadow-sm">
                 <EmptyState
-                  action={scheduleForm}
-                  description="Use Schedule upcoming to generate the next sprint from your team cadence, or open Add upcoming cycle above."
+                  action={team.cyclesEnabled ? null : scheduleForm}
+                  description={
+                    team.cyclesEnabled
+                      ? "The next cycle is created automatically when the current one is under way."
+                      : "Use Schedule upcoming to generate the next sprint from your team cadence, or open Add upcoming cycle above."
+                  }
                   title="No upcoming cycles"
                 />
               </div>

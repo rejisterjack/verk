@@ -32,6 +32,8 @@ export async function authenticateRequest(
         keyHash,
         teamId,
         revokedAt: null,
+        // A token the OAuth server issued stops at its expiry; a hand-made key has none.
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
       },
       include: {
         team: true,

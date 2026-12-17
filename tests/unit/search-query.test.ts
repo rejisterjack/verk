@@ -10,6 +10,7 @@ const db = vi.hoisted(() => ({
   customer: { findMany: vi.fn() },
   cycle: { findMany: vi.fn() },
   membership: { findMany: vi.fn() },
+  team: { findUnique: vi.fn() },
 }));
 
 const enqueueJob = vi.hoisted(() => vi.fn());
@@ -46,6 +47,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   // A complete index: as many indexed issues as live ones. The service only
   // trusts the index when every live issue has a row (commit 0a75eb9).
+  db.team.findUnique.mockResolvedValue({ key: "ACM", keyAliases: [] });
   db.searchDocument.count.mockResolvedValue(10);
   db.issue.count.mockResolvedValue(10);
   db.issue.findMany.mockResolvedValue([]);

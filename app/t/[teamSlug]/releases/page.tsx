@@ -13,7 +13,7 @@ import {
 import { SelectField } from "@/components/ui/select-field";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as releases from "@/lib/services/releases";
-import { issueKey } from "@/lib/utils";
+import { issueKeyFor } from "@/lib/team-key";
 
 const compactInput = "!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none";
 
@@ -404,7 +404,10 @@ export default async function ReleasesPage({
                                       href={`/t/${teamSlug}/issues/${row.issue.number}`}
                                     >
                                       <span className="shrink-0 font-mono text-[11px] text-muted">
-                                        {issueKey(teamSlug, row.issue.number)}
+                                        {issueKeyFor(
+                                          teamCtx.team,
+                                          row.issue.number,
+                                        )}
                                       </span>
                                       <span
                                         className="truncate"

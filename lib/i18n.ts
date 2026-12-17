@@ -23,7 +23,7 @@ const en = {
   "status.TODO": "Todo",
   "status.IN_PROGRESS": "In progress",
   "status.DONE": "Done",
-  "status.CANCELLED": "Cancelled",
+  "status.CANCELLED": "Canceled",
   "priority.URGENT": "Urgent",
   "priority.HIGH": "High",
   "priority.MEDIUM": "Medium",

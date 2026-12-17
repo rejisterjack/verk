@@ -14,6 +14,7 @@ import {
   toolsetFromQuery,
   type Toolset,
 } from "@/lib/mcp/server";
+import { DEFAULT_SCOPE } from "@/lib/oauth";
 import {
   mcpLimits,
   mcpTooManyRequests,
@@ -28,8 +29,10 @@ import {
 import { resolveApiKey } from "@/lib/services/api-keys";
 
 /**
- * One request to the MCP endpoint, for both routes: `/api/mcp` with a team key,
- * and `/api/mcp/teams/{teamId}` with a team key or a service account.
+ * One request to the MCP endpoint, for all three routes: `/api/mcp` with a team
+ * key, `/api/mcp/teams/{teamId}` with a team key or a service account, and
+ * `/api/mcp/readonly`, which is either of those offering only the tools that
+ * change nothing. An OAuth access token is a team key, so it rides all three.
  *
  * In order: the Origin check the transport asks for, the `?tools=` toolset, two
  * request budgets (an address's, to stop a flood; the caller's, which is the
@@ -47,6 +50,8 @@ import { resolveApiKey } from "@/lib/services/api-keys";
 export type McpRouteOptions = {
   /** The team in the path, for the team-scoped route. */
   teamId?: string;
+  /** The read-only endpoint: only the tools that change nothing, whatever the caller's scope. */
+  readonly?: boolean;
   /** Schedules work after the response. Tests pass a stub: `after()` needs a request scope. */
   after?: (task: () => Promise<void>) => void;
 };
@@ -65,6 +70,15 @@ function stamped(response: Response, requestId: string): Response {
   response.headers.set(REQUEST_ID_HEADER, requestId);
 
   return response;
+}
+
+/** The read-only endpoint serves one cut: `?tools=` may name it or be left off, nothing else. */
+function readonlyToolset(
+  value: string | null,
+): { toolset: Toolset } | { error: string } {
+  return value === null || value === "" || value === "readonly"
+    ? { toolset: "readonly" }
+    : { error: "The read-only endpoint serves the readonly toolset only" };
 }
 
 export async function handleMcpRequest(
@@ -118,9 +132,10 @@ async function serve(
     );
   }
 
-  const toolset = toolsetFromQuery(
-    new URL(request.url).searchParams.get("tools"),
-  );
+  // On the read-only endpoint the cut is fixed: `?tools=` may only name it.
+  const toolset = options.readonly
+    ? readonlyToolset(new URL(request.url).searchParams.get("tools"))
+    : toolsetFromQuery(new URL(request.url).searchParams.get("tools"));
 
   if ("error" in toolset) {
     return stamped(
@@ -133,13 +148,16 @@ async function serve(
   const ip =
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
   const header = request.headers.get("authorization");
+  // What the challenge offers, and so what a client asks for: both scopes, or
+  // `read` alone on the read-only endpoint.
+  const scope = options.readonly ? "read" : DEFAULT_SCOPE;
 
   if (!header?.startsWith("Bearer ")) {
     return stamped(
       json(
         401,
         { error: "Missing Bearer credential", code: "UNAUTHORIZED" },
-        { "WWW-Authenticate": wwwAuthenticate(origin) },
+        { "WWW-Authenticate": wwwAuthenticate(origin, { scope }) },
       ),
       requestId,
     );
@@ -147,7 +165,12 @@ async function serve(
 
   const [address, principal] = await Promise.all([
     rateLimitShared(`mcp:ip:${ip}`, limits.perIp),
-    authenticate(header.slice("Bearer ".length).trim(), options.teamId, origin),
+    authenticate(
+      header.slice("Bearer ".length).trim(),
+      options.teamId,
+      origin,
+      scope,
+    ),
   ]);
 
   if (!address.ok) return stamped(mcpTooManyRequests("address"), requestId);
@@ -211,15 +234,18 @@ async function authenticate(
   token: string,
   teamId: string | undefined,
   origin: string,
+  scope: string,
 ): Promise<Authenticated | { response: Response }> {
   const invalid = (description: string) => ({
     "WWW-Authenticate": wwwAuthenticate(origin, {
+      scope,
       error: "invalid_token",
       description,
     }),
   });
   const insufficient = (description: string) => ({
     "WWW-Authenticate": wwwAuthenticate(origin, {
+      scope,
       error: "insufficient_scope",
       description,
     }),
@@ -235,7 +261,7 @@ async function authenticate(
               "A service-account credential is used with /api/mcp/teams/{teamId}",
             code: "UNAUTHORIZED",
           },
-          { "WWW-Authenticate": wwwAuthenticate(origin) },
+          { "WWW-Authenticate": wwwAuthenticate(origin, { scope }) },
         ),
       };
     }
@@ -348,7 +374,9 @@ async function authenticate(
               : "Invalid API key for this team",
           code: "UNAUTHORIZED",
         },
-        invalid("The API key is unknown, revoked, or not for this team"),
+        invalid(
+          "The credential is unknown, revoked, expired, or not for this team",
+        ),
       ),
     };
   }

@@ -20,6 +20,8 @@ export const AUDIT_ACTIONS = {
   "workflow.changed": "Changed the workflow",
   "oauth_app.created": "Registered an OAuth app",
   "oauth_app.deleted": "Deleted an OAuth app",
+  "oauth_token.created": "Authorized an app to act as a member",
+  "oauth_token.revoked": "Revoked an app's access",
   "automation.created": "Created an automation",
   "automation.toggled": "Enabled or disabled an automation",
   "automation.deleted": "Deleted an automation",

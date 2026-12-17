@@ -7,7 +7,6 @@ import { parseDate } from "@internationalized/date";
 import {
   Button,
   Calendar,
-  Checkbox,
   DateField,
   DatePicker,
   Input,
@@ -18,6 +17,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { EllipsisHorizontalIcon } from "@heroicons/react/24/outline";
 
 import { IssueActivityList } from "@/components/issue-activity";
 import { LabelChecklist } from "@/components/label-checklist";
@@ -60,7 +60,8 @@ import {
 } from "@/lib/offline/issue-repository";
 import { issueKeys } from "@/lib/query-keys";
 import { slaBreached, type SlaWindow } from "@/lib/sla";
-import { issueKey } from "@/lib/utils";
+import { formatIssueKey } from "@/lib/team-key";
+import { useTeamKey } from "@/components/team-key-provider";
 
 type Member = { id: string; name: string | null; email: string };
 type Opt = { id: string; name: string };
@@ -86,9 +87,6 @@ export function IssueEditor({
   workflows = [],
   phases = [],
   initialLabelIds = [],
-  readerIds = [],
-  /** The human-readable agent brief for this issue, when the feature is on. */
-  agentBriefHref,
   canDelete,
   archived = false,
   favorite = false,
@@ -133,10 +131,6 @@ export function IssueEditor({
   /** The issue's project phases, for the phase selector. */
   phases?: Opt[];
   initialLabelIds?: string[];
-  /** Extra people who can see a restricted issue, besides the creator, assignee, and admins. */
-  readerIds?: string[];
-  /** Human-readable agent brief link; rendered in the toolbar when the feature is on. */
-  agentBriefHref?: string | null;
   canDelete: boolean;
   /** The issue is in the archive. The page shows a banner and a Restore button. */
   archived?: boolean;
@@ -153,6 +147,7 @@ export function IssueEditor({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const teamKey = useTeamKey(teamSlug);
   const [issue, setIssue] = useState(initialIssue);
   const [selectedLabels, setSelectedLabels] = useState<Set<string>>(
     () => new Set(initialLabelIds),
@@ -295,8 +290,7 @@ export function IssueEditor({
       projectId: formData.get("projectId")
         ? String(formData.get("projectId"))
         : null,
-      // Phase and kind ride along with every save so offline edits preserve them.
-      kind: formData.has("kind") ? String(formData.get("kind")) : undefined,
+      // The phase rides along with every save so offline edits preserve it.
       phaseId: formData.has("phaseId")
         ? formData.get("phaseId")
           ? String(formData.get("phaseId"))
@@ -443,14 +437,6 @@ export function IssueEditor({
       <ViewToolbar
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {agentBriefHref ? (
-              <a
-                className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
-                href={agentBriefHref}
-              >
-                Agent brief →
-              </a>
-            ) : null}
             {readOnly ? (
               <span className="text-[12px] text-muted">View only</span>
             ) : (
@@ -478,28 +464,17 @@ export function IssueEditor({
               />
             ) : null}
             {!readOnly ? (
-              <Button
-                className="h-7 px-2.5 text-[12px] font-medium"
-                isDisabled={pending}
-                size="sm"
-                type="button"
-                variant="secondary"
-                onPress={onArchiveToggle}
-              >
-                {archived ? "Restore" : "Archive"}
-              </Button>
-            ) : null}
-            {canDelete && !readOnly ? (
-              <ConfirmDelete
-                prompt="Delete this issue? This cannot be undone."
-                size="sm"
-                triggerClassName="h-7 px-2.5 text-[12px] font-medium"
-                onConfirm={() => void onDelete()}
+              <IssueMoreMenu
+                archived={archived}
+                canDelete={canDelete}
+                pending={pending}
+                onArchiveToggle={onArchiveToggle}
+                onDelete={() => void onDelete()}
               />
             ) : null}
           </div>
         }
-        description={`${issueKey(teamSlug, issue.number)}${
+        description={`${formatIssueKey(teamKey, issue.number)}${
           createdAt &&
           slaBreached(
             issue.priority,
@@ -571,6 +546,7 @@ export function IssueEditor({
             defaultValue={issue.description}
             name="description"
             readOnly={readOnly}
+            teamSlug={teamSlug}
           />
           {error ? <p className="text-sm text-danger">{error}</p> : null}
           {!readOnly ? (
@@ -622,11 +598,14 @@ export function IssueEditor({
             readOnly ? "pointer-events-none opacity-80" : ""
           }`}
         >
+          <h2 className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+            Properties
+          </h2>
           <SelectField
             key={"s" + statusDefault}
-            isRequired
             defaultValue={statusDefault}
             label="Status"
+            layout="row"
             name={workflows.length ? "workflowStatusId" : "status"}
             options={
               workflows.length
@@ -643,9 +622,9 @@ export function IssueEditor({
           />
           <SelectField
             key={"p" + issue.priority}
-            isRequired
             defaultValue={issue.priority}
             label="Priority"
+            layout="row"
             name="priority"
             options={Object.entries(PRIORITY_LABELS).map(([id, label]) => ({
               id,
@@ -653,22 +632,12 @@ export function IssueEditor({
             }))}
             size="sm"
           />
-          <SelectField
-            key={"k" + (issue.kind ?? "TASK")}
-            defaultValue={issue.kind ?? "TASK"}
-            label="Kind"
-            name="kind"
-            options={[
-              { id: "TASK", label: "Task" },
-              { id: "FEATURE", label: "Feature" },
-            ]}
-            size="sm"
-          />
           {phases && phases.length > 0 ? (
             <SelectField
               key={"ph" + (issue.phaseId ?? "")}
               defaultValue={issue.phaseId ?? ""}
               label="Phase"
+              layout="row"
               name="phaseId"
               options={[
                 { id: "", label: "No phase" },
@@ -680,6 +649,7 @@ export function IssueEditor({
           <SelectField
             defaultValue={issue.estimate ?? "NONE"}
             label="Estimate"
+            layout="row"
             name="estimate"
             options={estimateOptions(
               normalizeScale(estimateScale),
@@ -689,17 +659,17 @@ export function IssueEditor({
           />
           <DatePicker
             aria-label="Start date"
-            className="w-full"
+            className="w-full flex-row items-center justify-between gap-2"
             defaultValue={
               issue.startDate ? parseDate(issue.startDate.slice(0, 10)) : null
             }
             isReadOnly={readOnly}
             name="startDate"
           >
-            <Label className="!text-[12px] !font-medium !text-muted">
+            <Label className="w-16 shrink-0 !text-[12px] !font-medium !text-muted">
               Start date
             </Label>
-            <DateField.Group className="!h-7 !min-h-7 !max-h-7 !overflow-hidden !px-2.5 !py-0 !text-[12px]">
+            <DateField.Group className="!h-7 !min-h-7 !max-h-7 min-w-0 flex-1 !overflow-hidden !border-transparent !bg-transparent !px-2.5 !py-0 !text-[12px] !shadow-none hover:!bg-default">
               <DateField.Input className="!h-7 !min-h-0 !py-0 !text-[12px]">
                 {(segment) => <DateField.Segment segment={segment} />}
               </DateField.Input>
@@ -729,15 +699,15 @@ export function IssueEditor({
           </DatePicker>
           <DatePicker
             aria-label="Due date"
-            className="w-full"
+            className="w-full flex-row items-center justify-between gap-2"
             defaultValue={dueValue ? parseDate(dueValue) : null}
             isReadOnly={readOnly}
             name="dueDate"
           >
-            <Label className="!text-[12px] !font-medium !text-muted">
+            <Label className="w-16 shrink-0 !text-[12px] !font-medium !text-muted">
               Due date
             </Label>
-            <DateField.Group className="!h-7 !min-h-7 !max-h-7 !overflow-hidden !px-2.5 !py-0 !text-[12px]">
+            <DateField.Group className="!h-7 !min-h-7 !max-h-7 min-w-0 flex-1 !overflow-hidden !border-transparent !bg-transparent !px-2.5 !py-0 !text-[12px] !shadow-none hover:!bg-default">
               <DateField.Input className="!h-7 !min-h-0 !py-0 !text-[12px]">
                 {(segment) => <DateField.Segment segment={segment} />}
               </DateField.Input>
@@ -769,6 +739,7 @@ export function IssueEditor({
             clearable
             defaultValue={issue.assigneeId ?? undefined}
             label="Assignee"
+            layout="row"
             name="assigneeId"
             options={members.map((m) => ({
               id: m.id,
@@ -781,6 +752,7 @@ export function IssueEditor({
             clearable
             defaultValue={issue.cycleId ?? undefined}
             label="Cycle"
+            layout="row"
             name="cycleId"
             options={cycles.map((c) => ({ id: c.id, label: c.name }))}
             placeholder="No cycle"
@@ -790,6 +762,7 @@ export function IssueEditor({
             clearable
             defaultValue={issue.projectId ?? undefined}
             label="Project"
+            layout="row"
             name="projectId"
             options={projects.map((p) => ({ id: p.id, label: p.name }))}
             placeholder="No project"
@@ -810,6 +783,7 @@ export function IssueEditor({
             clearable
             defaultValue={issue.milestoneId ?? undefined}
             label="Milestone"
+            layout="row"
             name="milestoneId"
             options={milestones.map((m) => ({ id: m.id, label: m.name }))}
             placeholder="No milestone"
@@ -832,52 +806,6 @@ export function IssueEditor({
               }}
             />
           ) : null}
-          {readOnly ? (
-            <p className="text-sm text-muted">
-              Visibility:{" "}
-              {issue.visibility === "RESTRICTED" ? "Restricted" : "Team"}
-            </p>
-          ) : (
-            <SelectField
-              defaultValue={issue.visibility ?? "TEAM"}
-              label="Visibility"
-              name="visibility"
-              options={[
-                { id: "TEAM", label: "Team" },
-                { id: "RESTRICTED", label: "Restricted" },
-              ]}
-              size="sm"
-            />
-          )}
-          {readOnly ? null : (
-            <input name="readersTouched" type="hidden" value="1" />
-          )}
-          <fieldset className="flex flex-col gap-1.5 text-[12px]">
-            <legend className="text-[12px] font-medium text-muted">
-              Extra readers
-            </legend>
-            {members
-              .filter((member) => member.id !== currentUserId)
-              .map((member) => (
-                <Checkbox
-                  key={member.id}
-                  defaultSelected={readerIds.includes(member.id)}
-                  id={`reader-${member.id}`}
-                  isDisabled={readOnly}
-                  name="readerIds"
-                  value={member.id}
-                >
-                  <Checkbox.Content>
-                    <Checkbox.Control>
-                      <Checkbox.Indicator />
-                    </Checkbox.Control>
-                    <Label className="!text-[12px] !font-normal text-foreground">
-                      {member.name ?? member.email}
-                    </Label>
-                  </Checkbox.Content>
-                </Checkbox>
-              ))}
-          </fieldset>
           {!readOnly ? (
             <SubscribeToggle issueId={issue.id} teamId={teamId} />
           ) : null}
@@ -929,6 +857,76 @@ export function IssueEditor({
               : undefined
           }
         />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Archive and Delete behind one "More" button, the way Linear keeps the toolbar quiet. Delete
+ * stays a two-step confirm inside the panel, so it is never one click away.
+ */
+function IssueMoreMenu({
+  archived,
+  canDelete,
+  pending,
+  onArchiveToggle,
+  onDelete,
+}: {
+  archived: boolean;
+  canDelete: boolean;
+  pending: boolean;
+  onArchiveToggle: () => void;
+  onDelete: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="relative">
+      <Button
+        isIconOnly
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label="More actions"
+        className="size-7 min-w-0 rounded-md text-muted hover:text-foreground"
+        size="sm"
+        type="button"
+        variant="ghost"
+        onPress={() => setOpen((value) => !value)}
+      >
+        <EllipsisHorizontalIcon className="size-4" />
+      </Button>
+      {open ? (
+        <div
+          className="absolute right-0 top-8 z-30 flex min-w-44 flex-col gap-1 rounded-lg border border-separator bg-overlay p-1.5 shadow-lg"
+          role="menu"
+        >
+          <Button
+            className="h-7 justify-start px-2 text-[12px] font-medium"
+            isDisabled={pending}
+            size="sm"
+            type="button"
+            variant="ghost"
+            onPress={() => {
+              setOpen(false);
+              onArchiveToggle();
+            }}
+          >
+            {archived ? "Restore" : "Archive"}
+          </Button>
+          {canDelete ? (
+            <ConfirmDelete
+              prompt="Delete this issue? This cannot be undone."
+              size="sm"
+              triggerClassName="h-7 w-full justify-start px-2 text-[12px] font-medium"
+              variant="ghost"
+              onConfirm={() => {
+                setOpen(false);
+                onDelete();
+              }}
+            />
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

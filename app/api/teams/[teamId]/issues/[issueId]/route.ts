@@ -13,6 +13,7 @@
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
+import { withLinearFields } from "@/lib/priority";
 import { canSeeIssue } from "@/lib/services/guest-scope";
 import * as issuesService from "@/lib/services/issues";
 
@@ -34,7 +35,7 @@ export async function GET(
       );
     }
 
-    return Response.json(issue);
+    return Response.json(withLinearFields(issue));
   } catch (error) {
     return jsonError(error);
   }
@@ -85,7 +86,7 @@ export async function PATCH(
         ifMatch,
       );
 
-      return Response.json(issue);
+      return Response.json(withLinearFields(issue));
     }
     const issue = await issuesService.updateIssue(
       teamId,
@@ -96,7 +97,7 @@ export async function PATCH(
       ifMatch,
     );
 
-    return Response.json(issue);
+    return Response.json(withLinearFields(issue));
   } catch (error) {
     return jsonError(error);
   }

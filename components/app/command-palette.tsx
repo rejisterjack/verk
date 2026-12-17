@@ -6,9 +6,13 @@ import { useTheme } from "next-themes";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
+import { toggleFavoriteAction } from "@/lib/actions/favorites";
+import { estimateOptions, normalizeScale } from "@/lib/estimate-points";
+import { branchName } from "@/lib/github-events";
 import { parseIssueQuery } from "@/lib/issue-query";
 import { PRIORITY_LABELS, STATUS_LABELS } from "@/lib/labels";
-import { teamKeyPrefix } from "@/lib/utils";
+import { formatIssueKey } from "@/lib/team-key";
+import { useTeamKey } from "@/components/team-key-provider";
 
 type SearchIssue = {
   id: string;
@@ -49,7 +53,9 @@ export function CommandPalette({
   open,
   onOpenChange,
   onCreateIssue,
+  estimateScale,
 }: {
+  estimateScale?: string | null;
   teamSlug: string;
   teamId: string;
   open: boolean;
@@ -58,12 +64,27 @@ export function CommandPalette({
 }) {
   const router = useRouter();
   const { setTheme } = useTheme();
+  const teamKey = useTeamKey(teamSlug);
   const base = `/t/${teamSlug}`;
   const [query, setQuery] = useState("");
   const [issues, setIssues] = useState<SearchIssue[]>([]);
   const [otherHits, setOtherHits] = useState<SearchHit[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [selectedIssue, setSelectedIssue] = useState<SearchIssue | null>(null);
+  // Which list the issue actions show: the root, or one picker (label, project...).
+  const [page, setPage] = useState<
+    "root" | "label" | "estimate" | "project" | "cycle" | "due"
+  >("root");
+  const [labelOpts, setLabelOpts] = useState<{ id: string; name: string }[]>(
+    [],
+  );
+  const [projectOpts, setProjectOpts] = useState<
+    { id: string; name: string }[]
+  >([]);
+  const [cycleOpts, setCycleOpts] = useState<{ id: string; name: string }[]>(
+    [],
+  );
+  const [notice, setNotice] = useState<string | null>(null);
   const [savingView, setSavingView] = useState(false);
   const [viewName, setViewName] = useState("");
 
@@ -91,6 +112,25 @@ export function CommandPalette({
         }
       })
       .catch(() => undefined);
+  }, [open, teamId]);
+
+  useEffect(() => {
+    if (!open || !teamId) return;
+    const load = (
+      path: string,
+      key: string,
+      set: (rows: { id: string; name: string }[]) => void,
+    ) =>
+      void fetch(`/api/teams/${teamId}/${path}`, { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (Array.isArray(data?.[key])) set(data[key]);
+        })
+        .catch(() => undefined);
+
+    load("labels", "labels", setLabelOpts);
+    load("projects", "projects", setProjectOpts);
+    load("cycles", "cycles", setCycleOpts);
   }, [open, teamId]);
 
   useEffect(() => {
@@ -142,6 +182,8 @@ export function CommandPalette({
     if (!open) {
       setQuery("");
       setSelectedIssue(null);
+      setPage("root");
+      setNotice(null);
       setSavingView(false);
       setViewName("");
     }
@@ -216,6 +258,16 @@ export function CommandPalette({
         className="relative z-10 w-full max-w-lg overflow-hidden rounded-xl border border-separator bg-background shadow-2xl"
         label="Command menu"
         shouldFilter={!selectedIssue && !savingView}
+        onKeyDown={(event) => {
+          // The palette's own input swallows Escape before the shell sees it: a sub-page goes
+          // back one step, the root closes the menu.
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (page !== "root") setPage("root");
+          else if (selectedIssue) setSelectedIssue(null);
+          else onOpenChange(false);
+        }}
       >
         {savingView ? (
           <div className="border-b border-separator px-4 py-3">
@@ -261,7 +313,7 @@ export function CommandPalette({
             className="w-full border-b border-separator bg-transparent px-4 py-3 text-sm outline-none"
             placeholder={
               selectedIssue
-                ? `Actions for ${teamKeyPrefix(teamSlug)}-${selectedIssue.number}…`
+                ? `Actions for ${teamKey}-${selectedIssue.number}…`
                 : "Search, or try assignee:me status:todo…"
             }
             value={query}
@@ -275,78 +327,34 @@ export function CommandPalette({
             </Command.Empty>
 
             {selectedIssue ? (
-              <>
-                <Command.Group
-                  className="text-[11px] font-medium uppercase tracking-wide text-muted"
-                  heading="Set status"
-                >
-                  {Object.entries(STATUS_LABELS).map(([value, label]) => (
-                    <Command.Item
-                      key={value}
-                      className="flex cursor-pointer items-center rounded-md px-3 py-1.5 text-[13px] aria-selected:bg-accent/15"
-                      onSelect={() =>
-                        void patchIssue(selectedIssue.id, { status: value })
-                      }
-                    >
-                      Status → {label}
-                    </Command.Item>
-                  ))}
-                </Command.Group>
-                <Command.Group
-                  className="mt-2 text-[11px] font-medium uppercase tracking-wide text-muted"
-                  heading="Set priority"
-                >
-                  {Object.entries(PRIORITY_LABELS).map(([value, label]) => (
-                    <Command.Item
-                      key={value}
-                      className="flex cursor-pointer items-center rounded-md px-3 py-1.5 text-[13px] aria-selected:bg-accent/15"
-                      onSelect={() =>
-                        void patchIssue(selectedIssue.id, { priority: value })
-                      }
-                    >
-                      Priority → {label}
-                    </Command.Item>
-                  ))}
-                </Command.Group>
-                <Command.Group
-                  className="mt-2 text-[11px] font-medium uppercase tracking-wide text-muted"
-                  heading="Assign"
-                >
-                  <Command.Item
-                    className="flex cursor-pointer items-center rounded-md px-3 py-1.5 text-[13px] aria-selected:bg-accent/15"
-                    onSelect={() =>
-                      void patchIssue(selectedIssue.id, { assigneeId: null })
-                    }
-                  >
-                    Unassigned
-                  </Command.Item>
-                  {members.map((m) => (
-                    <Command.Item
-                      key={m.id}
-                      className="flex cursor-pointer items-center rounded-md px-3 py-1.5 text-[13px] aria-selected:bg-accent/15"
-                      onSelect={() =>
-                        void patchIssue(selectedIssue.id, { assigneeId: m.id })
-                      }
-                    >
-                      {m.name ?? m.email}
-                    </Command.Item>
-                  ))}
-                </Command.Group>
-                <Command.Item
-                  className="mt-2 flex cursor-pointer items-center rounded-md px-3 py-1.5 text-[13px] aria-selected:bg-accent/15"
-                  onSelect={() => {
-                    setSelectedIssue(null);
-                    setQuery("");
-                  }}
-                >
-                  ← Back
-                </Command.Item>
-              </>
+              <IssueActions
+                base={base}
+                cycleOpts={cycleOpts}
+                estimateScale={estimateScale}
+                go={go}
+                issue={selectedIssue}
+                labelOpts={labelOpts}
+                members={members}
+                notice={notice}
+                page={page}
+                patchIssue={patchIssue}
+                projectOpts={projectOpts}
+                setNotice={setNotice}
+                setPage={setPage}
+                teamId={teamId}
+                teamKey={teamKey}
+                teamSlug={teamSlug}
+                onBack={() => {
+                  setSelectedIssue(null);
+                  setQuery("");
+                  setPage("root");
+                }}
+              />
             ) : (
               <>
                 {issues.length ? (
                   <Command.Group
-                    className="text-[11px] font-medium uppercase tracking-wide text-muted"
+                    className="text-[11px] font-medium text-muted"
                     heading="Issues"
                   >
                     {issues.map((issue) => (
@@ -361,7 +369,7 @@ export function CommandPalette({
                       >
                         <span className="truncate">
                           <span className="font-mono text-muted">
-                            {teamKeyPrefix(teamSlug)}-{issue.number}
+                            {teamKey}-{issue.number}
                           </span>{" "}
                           {issue.title}
                         </span>
@@ -386,7 +394,7 @@ export function CommandPalette({
                     return rows.length ? (
                       <Command.Group
                         key={kind}
-                        className="mt-2 text-[11px] font-medium uppercase tracking-wide text-muted"
+                        className="mt-2 text-[11px] font-medium text-muted"
                         heading={heading}
                       >
                         {rows.map((hit) => (
@@ -408,7 +416,7 @@ export function CommandPalette({
                     ) : null;
                   })}
                 <Command.Group
-                  className="text-[11px] font-medium uppercase tracking-wide text-muted"
+                  className="text-[11px] font-medium text-muted"
                   heading="Navigate"
                 >
                   <Command.Item
@@ -479,7 +487,7 @@ export function CommandPalette({
                   </Command.Item>
                 </Command.Group>
                 <Command.Group
-                  className="mt-2 text-[11px] font-medium uppercase tracking-wide text-muted"
+                  className="mt-2 text-[11px] font-medium text-muted"
                   heading="Actions"
                 >
                   <Command.Item
@@ -502,7 +510,7 @@ export function CommandPalette({
                   </Command.Item>
                 </Command.Group>
                 <Command.Group
-                  className="mt-2 text-[11px] font-medium uppercase tracking-wide text-muted"
+                  className="mt-2 text-[11px] font-medium text-muted"
                   heading="Appearance"
                 >
                   {(
@@ -538,5 +546,318 @@ export function CommandPalette({
         ) : null}
       </Command>
     </div>
+  );
+}
+
+type PickerOpt = { id: string; name: string };
+
+const ITEM =
+  "flex cursor-pointer items-center rounded-md px-3 py-1.5 text-[13px] aria-selected:bg-accent/15";
+const GROUP = "text-[11px] font-medium text-muted";
+
+/**
+ * What the palette can do to one issue. A root list of actions, and a page per picker (label,
+ * estimate, project, cycle, due date) so the root stays short and the picker can be searched.
+ */
+function IssueActions({
+  base,
+  cycleOpts,
+  estimateScale,
+  go,
+  issue,
+  labelOpts,
+  members,
+  notice,
+  onBack,
+  page,
+  patchIssue,
+  projectOpts,
+  setNotice,
+  setPage,
+  teamId,
+  teamKey,
+  teamSlug,
+}: {
+  base: string;
+  cycleOpts: PickerOpt[];
+  estimateScale?: string | null;
+  go: (path: string) => void;
+  issue: SearchIssue;
+  labelOpts: PickerOpt[];
+  members: Member[];
+  notice: string | null;
+  onBack: () => void;
+  page: "root" | "label" | "estimate" | "project" | "cycle" | "due";
+  patchIssue: (id: string, body: Record<string, unknown>) => Promise<void>;
+  projectOpts: PickerOpt[];
+  setNotice: (message: string | null) => void;
+  setPage: (
+    page: "root" | "label" | "estimate" | "project" | "cycle" | "due",
+  ) => void;
+  teamId: string;
+  teamKey: string;
+  teamSlug: string;
+}) {
+  const key = formatIssueKey(teamKey, issue.number);
+  const [due, setDue] = useState("");
+
+  async function copy(text: string, what: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice(`Copied ${what}`);
+    } catch {
+      setNotice("Could not copy");
+    }
+  }
+
+  async function setLabels(labelId: string) {
+    const current = await fetch(`/api/teams/${teamId}/issues/${issue.id}`, {
+      credentials: "same-origin",
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    const ids = new Set<string>(
+      (current?.labels ?? []).map(
+        (row: { labelId?: string; label?: { id: string } }) =>
+          row.labelId ?? row.label?.id ?? "",
+      ),
+    );
+
+    if (ids.has(labelId)) ids.delete(labelId);
+    else ids.add(labelId);
+    await fetch(`/api/teams/${teamId}/issues/${issue.id}/labels`, {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ labelIds: [...ids].filter(Boolean) }),
+    });
+    await patchIssue(issue.id, {});
+  }
+
+  async function toggleSubscription() {
+    const url = `/api/teams/${teamId}/issues/${issue.id}/subscription`;
+    const state = await fetch(url, { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    const on = Boolean(state?.subscribed);
+
+    await fetch(url, {
+      method: on ? "DELETE" : "POST",
+      credentials: "same-origin",
+    });
+    setNotice(on ? "Unsubscribed" : "Subscribed");
+  }
+
+  async function favorite() {
+    const result = await toggleFavoriteAction(teamSlug, "issue", issue.id);
+
+    setNotice(
+      result && "error" in result && result.error
+        ? String(result.error)
+        : "Favorite updated",
+    );
+  }
+
+  if (page !== "root") {
+    const back = (
+      <Command.Item className={ITEM} onSelect={() => setPage("root")}>
+        ← Back
+      </Command.Item>
+    );
+
+    if (page === "due") {
+      return (
+        <Command.Group className={GROUP} heading="Due date">
+          <form
+            className="flex gap-2 px-3 py-1.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void patchIssue(issue.id, { dueDate: due || null });
+            }}
+          >
+            <input
+              aria-label="Due date"
+              className="min-w-0 flex-1 rounded-md border border-separator bg-background px-2 py-1 text-[13px]"
+              type="date"
+              value={due}
+              onChange={(event) => setDue(event.target.value)}
+            />
+            <Button size="sm" type="submit">
+              Set
+            </Button>
+          </form>
+          <Command.Item
+            className={ITEM}
+            onSelect={() => void patchIssue(issue.id, { dueDate: null })}
+          >
+            Clear due date
+          </Command.Item>
+          {back}
+        </Command.Group>
+      );
+    }
+    const rows =
+      page === "label"
+        ? labelOpts
+        : page === "project"
+          ? projectOpts
+          : page === "cycle"
+            ? cycleOpts
+            : estimateOptions(normalizeScale(estimateScale)).map((option) => ({
+                id: option.id,
+                name: option.label,
+              }));
+    const heading = {
+      label: "Toggle label",
+      project: "Set project",
+      cycle: "Set cycle",
+      estimate: "Set estimate",
+    }[page];
+
+    return (
+      <Command.Group className={GROUP} heading={heading}>
+        {page === "project" || page === "cycle" ? (
+          <Command.Item
+            className={ITEM}
+            onSelect={() =>
+              void patchIssue(issue.id, {
+                [page === "project" ? "projectId" : "cycleId"]: null,
+              })
+            }
+          >
+            {page === "project" ? "No project" : "No cycle"}
+          </Command.Item>
+        ) : null}
+        {rows.map((row) => (
+          <Command.Item
+            key={row.id}
+            className={ITEM}
+            value={`${heading} ${row.name}`}
+            onSelect={() => {
+              if (page === "label") void setLabels(row.id);
+              else if (page === "estimate") {
+                void patchIssue(issue.id, { estimate: row.id });
+              } else {
+                void patchIssue(issue.id, {
+                  [page === "project" ? "projectId" : "cycleId"]: row.id,
+                });
+              }
+            }}
+          >
+            {row.name}
+          </Command.Item>
+        ))}
+        {back}
+      </Command.Group>
+    );
+  }
+
+  return (
+    <>
+      {notice ? (
+        <p className="px-3 py-1.5 text-[12px] text-accent" role="status">
+          {notice}
+        </p>
+      ) : null}
+      <Command.Group className={GROUP} heading="Set status">
+        {Object.entries(STATUS_LABELS).map(([value, label]) => (
+          <Command.Item
+            key={value}
+            className={ITEM}
+            onSelect={() => void patchIssue(issue.id, { status: value })}
+          >
+            Status → {label}
+          </Command.Item>
+        ))}
+      </Command.Group>
+      <Command.Group className={`mt-2 ${GROUP}`} heading="Set priority">
+        {Object.entries(PRIORITY_LABELS).map(([value, label]) => (
+          <Command.Item
+            key={value}
+            className={ITEM}
+            onSelect={() => void patchIssue(issue.id, { priority: value })}
+          >
+            Priority → {label}
+          </Command.Item>
+        ))}
+      </Command.Group>
+      <Command.Group className={`mt-2 ${GROUP}`} heading="Assign">
+        <Command.Item
+          className={ITEM}
+          onSelect={() => void patchIssue(issue.id, { assigneeId: null })}
+        >
+          Unassigned
+        </Command.Item>
+        {members.map((m) => (
+          <Command.Item
+            key={m.id}
+            className={ITEM}
+            onSelect={() => void patchIssue(issue.id, { assigneeId: m.id })}
+          >
+            {m.name ?? m.email}
+          </Command.Item>
+        ))}
+      </Command.Group>
+      <Command.Group className={`mt-2 ${GROUP}`} heading="More">
+        <Command.Item className={ITEM} onSelect={() => setPage("label")}>
+          Labels…
+        </Command.Item>
+        <Command.Item className={ITEM} onSelect={() => setPage("estimate")}>
+          Estimate…
+        </Command.Item>
+        <Command.Item className={ITEM} onSelect={() => setPage("project")}>
+          Project…
+        </Command.Item>
+        <Command.Item className={ITEM} onSelect={() => setPage("cycle")}>
+          Cycle…
+        </Command.Item>
+        <Command.Item className={ITEM} onSelect={() => setPage("due")}>
+          Due date…
+        </Command.Item>
+        <Command.Item
+          className={ITEM}
+          onSelect={() => void copy(key, "issue ID")}
+        >
+          Copy issue ID
+        </Command.Item>
+        <Command.Item
+          className={ITEM}
+          onSelect={() =>
+            void copy(branchName(key, issue.title), "branch name")
+          }
+        >
+          Copy branch name
+        </Command.Item>
+        <Command.Item
+          className={ITEM}
+          onSelect={() =>
+            void copy(
+              `${window.location.origin}${base}/issues/${issue.number}`,
+              "link",
+            )
+          }
+        >
+          Copy link
+        </Command.Item>
+        <Command.Item className={ITEM} onSelect={() => void favorite()}>
+          Favorite / unfavorite
+        </Command.Item>
+        <Command.Item
+          className={ITEM}
+          onSelect={() => void toggleSubscription()}
+        >
+          Subscribe / unsubscribe
+        </Command.Item>
+        <Command.Item
+          className={ITEM}
+          onSelect={() => go(`${base}/issues/${issue.number}`)}
+        >
+          Open issue
+        </Command.Item>
+        <Command.Item className={ITEM} onSelect={onBack}>
+          ← Back
+        </Command.Item>
+      </Command.Group>
+    </>
   );
 }

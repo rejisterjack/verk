@@ -241,10 +241,23 @@ describe("MCP round trips", () => {
       include: ["comments", "subIssues", "relations"],
     });
 
-    expect(bare.structuredContent).toEqual({ id: "i1", title: "A title" });
+    // Linear's shapes ride along with the stored row (a row with no priority reads as none).
+    const linear = {
+      priorityValue: 0,
+      priorityLabel: "No priority",
+      estimateValue: null,
+      stateType: "backlog",
+    };
+
+    expect(bare.structuredContent).toEqual({
+      id: "i1",
+      title: "A title",
+      ...linear,
+    });
     expect(full.structuredContent).toEqual({
       id: "i1",
       title: "A title",
+      ...linear,
       comments: [{ id: "cm1" }],
       subIssues: { parent: null, subIssues: [] },
       relations: [{ id: "r1" }],
@@ -452,5 +465,81 @@ describe("safe writes", () => {
         },
       ],
     });
+  });
+});
+
+describe("writes take Linear's numbers", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("turns a numeric priority and estimate into stored names on create", async () => {
+    issues.createIssue.mockResolvedValue({ id: "a", number: 1, title: "A" });
+
+    await registered._registeredTools.create_issue!.handler({
+      title: "A",
+      priority: 2,
+      estimate: 3,
+    });
+
+    expect(issues.createIssue).toHaveBeenCalledWith(
+      "t1",
+      "u1",
+      expect.objectContaining({ priority: "HIGH", estimate: "THREE" }),
+    );
+  });
+
+  it("does the same on update, and 0 clears the estimate", async () => {
+    const before = {
+      id: "i1",
+      number: 7,
+      title: "Old",
+      status: "TODO",
+      revision: 1,
+      labels: [],
+      archivedAt: null,
+    };
+
+    issues.getIssueById.mockResolvedValue(before);
+    issues.updateIssue.mockResolvedValue({ ...before, revision: 2 });
+
+    await registered._registeredTools.update_issue!.handler({
+      id: "i1",
+      priority: 0,
+      estimate: 0,
+    });
+
+    expect(issues.updateIssue).toHaveBeenCalledWith(
+      "t1",
+      "i1",
+      { priority: "NONE", estimate: "NONE" },
+      "MEMBER",
+      "u1",
+      null,
+    );
+  });
+
+  it("keeps a stored name as it is, in a batch too", async () => {
+    issues.createIssue.mockResolvedValue({ id: "a", number: 1, title: "A" });
+
+    await registered._registeredTools.bulk_create_issues!.handler({
+      issues: [
+        { title: "A", priority: "LOW", estimate: "XL" },
+        { title: "B", priority: 1 },
+      ],
+    });
+
+    expect(issues.createIssue).toHaveBeenNthCalledWith(
+      1,
+      "t1",
+      "u1",
+      expect.objectContaining({ priority: "LOW", estimate: "XL" }),
+    );
+    expect(issues.createIssue).toHaveBeenNthCalledWith(
+      2,
+      "t1",
+      "u1",
+      expect.objectContaining({ priority: "URGENT" }),
+    );
   });
 });

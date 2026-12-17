@@ -3,6 +3,7 @@
 import { Input, Label, TextField } from "@heroui/react";
 
 import { ActionForm } from "@/components/ui/action-form";
+import { SelectField } from "@/components/ui/select-field";
 import { SubmitButton as Button } from "@/components/submit-button";
 
 export function CreateWebhookForm({
@@ -26,6 +27,17 @@ export function CreateWebhookForm({
           placeholder="https://example.com/hooks/verk"
         />
       </TextField>
+      <SelectField
+        className="w-44 shrink-0"
+        defaultValue="verk"
+        label="Payload format"
+        name="format"
+        options={[
+          { id: "verk", label: "Verk" },
+          { id: "linear", label: "Linear-compatible" },
+        ]}
+        size="sm"
+      />
       <Button className="h-7 px-3 text-[12px]" size="sm" type="submit">
         Add
       </Button>

@@ -203,7 +203,7 @@ describe("before any tool runs", () => {
     expect(response.status).toBe(401);
     expect(body).toMatchObject({ code: "UNAUTHORIZED" });
     expect(response.headers.get("www-authenticate")).toBe(
-      `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource"`,
+      `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource", scope="read write"`,
     );
   });
 
@@ -254,6 +254,10 @@ describe("before any tool runs", () => {
     expect(invalid.body).toMatchObject({ error: "Invalid API key" });
     expect(invalid.response.headers.get("www-authenticate")).toContain(
       'error="invalid_token"',
+    );
+    // The challenge still says what to ask for, so a client can sign in again.
+    expect(invalid.response.headers.get("www-authenticate")).toContain(
+      'scope="read write"',
     );
 
     const elsewhere = await serve(modernPost("server/discover"), {
@@ -404,6 +408,73 @@ const account = {
   allowedSpaceIds: [],
   allowedTeamIds: ["t1"],
 };
+
+describe("the read-only endpoint", () => {
+  const READONLY = `${ORIGIN}/api/mcp/readonly`;
+  /** The route hands the handler the flag; the URL alone decides nothing. */
+  const route = { readonly: true };
+
+  it("offers only the tools that change nothing, even to a key that could write", async () => {
+    const { response, body } = await serve(
+      modernPost("tools/list", {}, {}, READONLY),
+      route,
+    );
+    const tools = body!.result!.tools as Json[];
+
+    expect(response.status).toBe(200);
+    expect(tools.length).toBeGreaterThan(20);
+    expect(tools.map((tool) => tool.name)).toContain("list_issues");
+    expect(tools.map((tool) => tool.name)).not.toContain("create_issue");
+    for (const tool of tools) {
+      expect(tool.annotations, String(tool.name)).toMatchObject({
+        readOnlyHint: true,
+      });
+    }
+  });
+
+  it("refuses a write outright: the tool is not there to call", async () => {
+    const { response, body } = await serve(
+      modernPost(
+        "tools/call",
+        { name: "create_issue", arguments: { title: "A" } },
+        {},
+        READONLY,
+      ),
+      route,
+    );
+
+    expect(response.status).toBe(400);
+    expect(body!.error).toMatchObject({ message: "Unknown tool: create_issue" });
+    expect(issues.createIssue).not.toHaveBeenCalled();
+  });
+
+  it("asks for read alone, and cannot be widened through ?tools=", async () => {
+    const missing = await serve(
+      post(modern("server/discover"), { authorization: "" }, READONLY),
+      route,
+    );
+
+    expect(missing.response.status).toBe(401);
+    expect(missing.response.headers.get("www-authenticate")).toBe(
+      `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource", scope="read"`,
+    );
+
+    const widened = await serve(
+      modernPost("tools/list", {}, {}, `${READONLY}?tools=all`),
+      route,
+    );
+
+    expect(widened.response.status).toBe(400);
+    expect(widened.body).toMatchObject({ code: "BAD_REQUEST" });
+
+    const named = await serve(
+      modernPost("tools/list", {}, {}, `${READONLY}?tools=readonly`),
+      route,
+    );
+
+    expect(named.response.status).toBe(200);
+  });
+});
 
 function serviceAccount(extra: Record<string, unknown> = {}) {
   db.serviceAccount.findUnique.mockResolvedValue({ ...account, ...extra });

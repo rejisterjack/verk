@@ -13,7 +13,7 @@ export type TimelineRow = {
 };
 
 export type TimelineSection = {
-  key: "projects" | "cycles" | "releases" | "initiatives";
+  key: "projects" | "cycles" | "releases" | "initiatives" | "issues";
   title: string;
   rows: TimelineRow[];
 };

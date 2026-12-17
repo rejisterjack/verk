@@ -76,7 +76,7 @@ const ENUM_LABELS: Record<string, string> = {
   TODO: "Todo",
   IN_PROGRESS: "In progress",
   DONE: "Done",
-  CANCELLED: "Cancelled",
+  CANCELLED: "Canceled",
   NONE: "None",
   URGENT: "Urgent",
   HIGH: "High",

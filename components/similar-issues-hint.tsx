@@ -3,7 +3,8 @@
 import NextLink from "next/link";
 import { useEffect, useState } from "react";
 
-import { issueKey } from "@/lib/utils";
+import { useTeamKey } from "@/components/team-key-provider";
+import { formatIssueKey } from "@/lib/team-key";
 
 type Similar = { id: string; number: number; title: string; status: string };
 
@@ -22,6 +23,7 @@ export function SimilarIssuesHint({
   title: string;
   excludeId?: string;
 }) {
+  const teamKey = useTeamKey(teamSlug);
   const [items, setItems] = useState<Similar[]>([]);
 
   useEffect(() => {
@@ -69,7 +71,7 @@ export function SimilarIssuesHint({
               rel="noreferrer"
               target="_blank"
             >
-              {issueKey(teamSlug, item.number)}
+              {formatIssueKey(teamKey, item.number)}
             </NextLink>{" "}
             <span className="text-muted">{item.title}</span>
           </li>

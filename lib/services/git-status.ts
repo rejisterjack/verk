@@ -21,13 +21,18 @@ export async function recordGitStatus(input: StatusPatch) {
       input.provider === "github"
         ? { githubRepo: input.repo }
         : { gitlabProject: input.repo },
-    select: { id: true, slug: true },
+    select: {
+      id: true,
+      slug: true,
+      key: true,
+      keyAliases: { select: { key: true } },
+    },
   });
   let updated = 0;
 
   for (const team of teams) {
     const numbers = input.text
-      ? findMentions(input.text, team.slug).map((mention) => mention.number)
+      ? findMentions(input.text, team).map((mention) => mention.number)
       : [];
     const issues = numbers.length
       ? await prisma.issue.findMany({

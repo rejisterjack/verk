@@ -17,7 +17,7 @@ import { cycleAnalytics } from "@/lib/services/cycle-analytics";
 import * as cyclesService from "@/lib/services/cycles";
 import { favoriteIds } from "@/lib/services/favorites";
 import { estimatePoints } from "@/lib/estimate-points";
-import { issueKey } from "@/lib/utils";
+import { issueKeyFor } from "@/lib/team-key";
 
 export default async function CycleDetailPage({
   params,
@@ -121,7 +121,7 @@ export default async function CycleDetailPage({
                 className="flex h-[var(--row-h)] items-center gap-3 px-4 text-[13px]"
               >
                 <span className="w-16 shrink-0 font-mono text-[11px] text-muted">
-                  {issueKey(teamSlug, issue.number)}
+                  {issueKeyFor(teamCtx.team, issue.number)}
                 </span>
                 <NextLink
                   className="min-w-0 flex-1 truncate hover:text-accent"

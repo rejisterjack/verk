@@ -11,14 +11,22 @@ function enabled(flag: string): boolean {
   return process.env[`VERK_${flag}`] !== "0";
 }
 
-/** Knowledge workspace: spaces, page trees, lifecycle, grants, share links. */
-export function knowledgeWorkspaceEnabled(): boolean {
-  return enabled("KNOWLEDGE_WORKSPACE");
+/**
+ * Surfaces that overlap Linear's own (project milestones, Docs) are opt-IN: on only when the
+ * variable is exactly "1" (ADR 0017). Everything else stays opt-out as above.
+ */
+function optedIn(flag: string): boolean {
+  return process.env[`VERK_${flag}`] === "1";
 }
 
-/** Project phases, feature planning, gates and baselines. */
+/** Knowledge workspace: spaces, page trees, lifecycle, grants, share links. Off by default. */
+export function knowledgeWorkspaceEnabled(): boolean {
+  return optedIn("KNOWLEDGE_WORKSPACE");
+}
+
+/** Project phases, feature planning, gates and baselines. Off by default. */
 export function phasesEnabled(): boolean {
-  return enabled("PHASES");
+  return optedIn("PHASES");
 }
 
 /** Agent control plane: context snapshots, deltas, expanded proposals. */

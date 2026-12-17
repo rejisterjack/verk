@@ -6,7 +6,7 @@ import {
   isoOrEmpty,
   toCsv,
 } from "@/lib/export";
-import { teamKeyPrefix } from "@/lib/utils";
+import { resolveTeamKeys } from "@/lib/services/team-keys";
 
 /** Hard cap so one request can't pull an unbounded table into memory. */
 export const EXPORT_LIMIT = 20_000;
@@ -16,7 +16,7 @@ export async function exportIssues(
   teamSlug: string,
   opts: { includeArchived?: boolean; userId?: string | null } = {},
 ): Promise<{ rows: ExportIssue[]; truncated: boolean }> {
-  const key = teamKeyPrefix(teamSlug);
+  const { key } = await resolveTeamKeys(teamId, teamSlug);
   const scope = await readableIssueScope(teamId, opts.userId);
   const issues = await prisma.issue.findMany({
     where: {

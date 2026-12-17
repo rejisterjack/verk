@@ -239,6 +239,31 @@ describe("addRelation", () => {
     expect(update.data.workflowStatusId).toBe("ws-cancelled");
   });
 
+  it("moves the duplicate to the team's Duplicate state when it has one", async () => {
+    db.workflowStatus.findFirst.mockImplementation(
+      async ({ where }: { where: { key?: string } }) =>
+        where.key === "duplicate" ? { id: "ws-duplicate" } : { id: "ws-cancelled" },
+    );
+    await addRelation("t1", id(1), { toIssueId: id(2), type: "DUPLICATE" }, "a");
+
+    const update = db.issue.update.mock.calls[0]![0];
+
+    expect(update.data.status).toBe("CANCELLED");
+    expect(update.data.workflowStatusId).toBe("ws-duplicate");
+  });
+
+  it("falls back to the first canceled state without a Duplicate one", async () => {
+    db.workflowStatus.findFirst.mockImplementation(
+      async ({ where }: { where: { key?: string } }) =>
+        where.key === "duplicate" ? null : { id: "ws-cancelled" },
+    );
+    await addRelation("t1", id(1), { toIssueId: id(2), type: "DUPLICATE" }, "a");
+
+    expect(db.issue.update.mock.calls[0]![0].data.workflowStatusId).toBe(
+      "ws-cancelled",
+    );
+  });
+
   it("cancels the right side for DUPLICATED_BY", async () => {
     await addRelation("t1", id(1), { toIssueId: id(2), type: "DUPLICATED_BY" });
     expect(db.issue.update.mock.calls[0]![0].where.id).toBe(id(2));

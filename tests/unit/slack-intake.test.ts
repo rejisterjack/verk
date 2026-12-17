@@ -205,6 +205,9 @@ describe("createIssueFromSlack", () => {
 
 describe("slackIssueKey", () => {
   it("builds the short key shown in Slack", () => {
-    expect(slackIssueKey("acme-engineering", 7)).toBe("ACM-7");
+    expect(slackIssueKey({ slug: "acme-engineering" }, 7)).toBe("ACM-7");
+    expect(slackIssueKey({ slug: "acme-engineering", key: "ENG" }, 7)).toBe(
+      "ENG-7",
+    );
   });
 });

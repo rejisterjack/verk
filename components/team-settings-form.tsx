@@ -10,6 +10,7 @@ import {
   SCALE_LABELS,
 } from "@/lib/estimate-points";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { TEAM_KEY_MAX_LENGTH } from "@/lib/team-key";
 
 type Member = {
   user: { id: string; name: string | null; email: string };
@@ -18,8 +19,10 @@ type Member = {
 type TeamSettings = {
   name: string;
   slug: string;
+  key?: string | null;
   cycleDurationWeeks: number;
   cycleCooldownDays: number;
+  cyclesEnabled?: boolean;
   githubRepo: string | null;
   githubMergeCompletes: boolean;
   gitlabProject?: string | null;
@@ -87,6 +90,26 @@ export function TeamSettingsForm({
             </Label>
             <Input />
           </TextField>
+        </div>
+        <div className="space-y-1">
+          <TextField
+            defaultValue={team.key ?? ""}
+            maxLength={TEAM_KEY_MAX_LENGTH}
+            name="key"
+          >
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Identifier
+            </Label>
+            <Input
+              className="uppercase"
+              pattern="[A-Za-z][A-Za-z0-9]{0,6}"
+              placeholder="ENG"
+            />
+          </TextField>
+          <p className="text-[11px] text-muted">
+            The prefix of every issue in this team, like ENG-12. Issues keep
+            working under the old identifier after you change it.
+          </p>
         </div>
         <SelectField
           clearable
@@ -173,6 +196,20 @@ export function TeamSettingsForm({
             Configure default duration and cooldown period between cycles
           </p>
         </div>
+        <Switch
+          defaultSelected={team.cyclesEnabled ?? false}
+          name="cyclesEnabled"
+          value="true"
+        >
+          <Switch.Control>
+            <Switch.Thumb />
+          </Switch.Control>
+          <Switch.Content>
+            <Label className="!text-[13px] !font-medium !text-foreground">
+              Enable cycles: the next cycle is created automatically
+            </Label>
+          </Switch.Content>
+        </Switch>
         <div className="grid gap-3 sm:grid-cols-2">
           <TextField
             defaultValue={String(team.cycleDurationWeeks)}

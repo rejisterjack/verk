@@ -7,6 +7,60 @@ release, versions are anchored to `package.json`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Linear drop-in parity, first slice** ([ADR 0017](docs/decisions/0017-linear-drop-in-parity.md),
+  tracker in `docs/linear-parity-matrix.md`):
+  - The team key is a stored, editable field (`Team.key`, unique per workspace, set under
+    team settings as "Identifier"). The old key is kept as a `TeamKeyAlias`, so `ACM-1`
+    keeps resolving in search, GitHub/GitLab/Slack mentions after a rename to `ENG-1`.
+  - **Breaking default:** `VERK_PHASES` and `VERK_KNOWLEDGE_WORKSPACE` are now opt-in
+    (`"1"`); they were on unless `"0"`. The other staged surfaces are unchanged.
+  - The issue page no longer shows Kind, Visibility, Extra readers or Agent brief. The
+    stored values and the MCP tools stay.
+  - UI copy says "Canceled"; command-palette items use sentence case.
+  - REST accepts Linear's vocabulary and adds its shapes to issue reads
+    ([ADR 0018](docs/decisions/0018-workflow-state-at-the-boundary.md)): priority as `0` to
+    `4` or a label, estimate as a number, status as `Canceled` or `In Progress`; reads add
+    `priorityValue`, `priorityLabel`, `estimateValue` and `stateType`. Stored values and the
+    `{status, order}` reorder payload are unchanged.
+  - Linear-shaped links now work: `/{workspace}/issue/ENG-123[/slug]` and
+    `/{workspace}/team/ENG[/board|backlog|triage|cycles|projects|…]` redirect to the matching
+    `/t/{team}/…` page, with a current or an old team key. Calendar, Intake and "Install Verk"
+    are gone from the sidebar (their pages still answer).
+  - More Linear-shaped links: `/{workspace}/inbox`, `/{workspace}/my-issues[/tab]`,
+    `/{workspace}/project/{name-slug-id}[/tab]` and `/{workspace}/cycle/{name-slug-id}` redirect
+    to the canonical pages (inbox and my issues open your first team in the workspace).
+  - The issue list's two Group/Sort selects are replaced by one "Display" popover, the same
+    button and panel style as the board's. The `listGroup` and `listSort` URL parameters are
+    unchanged.
+  - GraphQL `Issue` and the MCP `get_issue` / `list_issues` tools return `priorityValue`,
+    `priorityLabel`, `estimateValue` and `stateType` too, next to the stored fields.
+  - GraphQL `createIssue` / `updateIssue` accept `priorityValue` (0 to 4) and `estimateValue`
+    next to the stored-name `priority`.
+  - The MCP issue tools take `priority` as a stored name or Linear's 0 to 4, and `estimate` as a
+    stored name or a number (0 clears it); `bulk_update_issues` can now set an estimate too.
+  - GraphQL `Issue` has an `identifier` (`ENG-123`), and `issue(id: "ENG-123")` finds an issue by
+    a current or old key of the endpoint's team; another team's key finds nothing.
+  - A webhook can now send Linear's envelope (`{ action, type, data, url, createdAt,
+    organizationId, webhookTimestamp, webhookId }`): pick "Linear-compatible" when adding it, or
+    send `format: "linear"` to the REST API. The default stays Verk's `{ event, payload,
+    teamId }`, and an event Linear has no equivalent for is sent in the Verk body. A
+    Linear-compatible hook also gets `Linear-Delivery`, `Linear-Event` and `Linear-Signature`
+    (bare hex HMAC-SHA256 of the raw body) next to the `X-Verk-*` headers, and an
+    `issue.updated` carries `updatedFrom` (the previous values of the fields it changed). Migration
+    `20261217220000_webhook_format` adds `Webhook.format` with that default.
+  - **Linear import fixes:** the CSV importer now reads the file as real CSV, so a description
+    with line breaks, commas or quotes no longer splits into broken rows (it used to read line by
+    line). It also maps ID, Estimate, Due Date, Parent issue and Cycle: parents are linked after
+    every row exists, an estimate off the team's scale or an unknown cycle is reported and left
+    empty, and `Duplicate` / `In Review` states map sensibly. The API importer builds the same
+    columns and goes through the same parser.
+  - The issue list has All issues / Active / Backlog tabs (`?tab=active|backlog`), combined with
+    the other filters. Active is To do plus In progress.
+  - New teams get a sixth default state, **Duplicate** (a `canceled`-type state), and marking an
+    issue as a duplicate moves it there.
+
 ### Security
 
 - **The Content-Security-Policy uses a per-request nonce** (`proxy.ts`,

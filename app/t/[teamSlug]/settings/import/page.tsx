@@ -138,8 +138,10 @@ export default async function ImportPage({
             CSV import
           </h2>
           <p className="text-[13px] text-muted">
-            In Linear: Issues → Export CSV. Map columns Title, Description,
-            Status, Priority, Assignee.
+            In Linear: Issues → Export CSV. Columns are matched by name: ID,
+            Title, Description, Status, Priority, Estimate, Due Date, Assignee
+            (by email), Labels, Project, Parent issue and Cycle. Parents are
+            linked after every row is created.
           </p>
           <form action={importCsv} className="space-y-3">
             <input

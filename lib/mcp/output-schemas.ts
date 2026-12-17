@@ -35,6 +35,19 @@ const issue = loose({
   title: z.string().optional(),
   status: z.string().optional(),
   priority: z.string().optional(),
+  priorityValue: z
+    .number()
+    .optional()
+    .describe("Linear's priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low"),
+  priorityLabel: z.string().optional(),
+  estimateValue: z
+    .number()
+    .nullish()
+    .describe("The estimate as a number; null when there is none"),
+  stateType: z
+    .string()
+    .optional()
+    .describe("backlog, unstarted, started, completed or canceled"),
   revision: z
     .number()
     .optional()

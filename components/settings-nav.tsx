@@ -90,8 +90,8 @@ const NAV_GROUPS: SettingsGroup[] = [
     ],
   },
   {
-    key: "workflow",
-    label: "settings.group.workflow",
+    key: "team",
+    label: "settings.group.team",
     items: [
       {
         key: "views",
@@ -147,8 +147,8 @@ const NAV_GROUPS: SettingsGroup[] = [
     ],
   },
   {
-    key: "developers",
-    label: "settings.group.developers",
+    key: "integrations",
+    label: "settings.group.integrations",
     items: [
       {
         key: "api-keys",
@@ -178,6 +178,12 @@ const NAV_GROUPS: SettingsGroup[] = [
         icon: CpuChipIcon,
         adminOnly: true,
       },
+    ],
+  },
+  {
+    key: "governance",
+    label: "settings.group.governance",
+    items: [
       {
         key: "audit",
         path: "/audit",
@@ -294,7 +300,7 @@ export function SettingsNav({
                         className={clsx(
                           "flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors",
                           active
-                            ? "bg-accent-soft font-medium text-accent-soft-foreground"
+                            ? "bg-default font-medium text-foreground"
                             : "text-muted hover:bg-default hover:text-foreground",
                         )}
                         href={href}

@@ -5,7 +5,6 @@ import type { DraftFields } from "@/lib/drafts";
 
 import {
   Button,
-  DateField,
   FieldError,
   Form,
   Input,
@@ -21,6 +20,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { LabelChecklist } from "@/components/label-checklist";
 import { SimilarIssuesHint } from "@/components/similar-issues-hint";
+import { DatePickerField } from "@/components/ui/date-picker-field";
 import { SelectField } from "@/components/ui/select-field";
 import { deleteDraftAction, saveDraftAction } from "@/lib/actions/drafts";
 import { createIssueAction } from "@/lib/actions/issues";
@@ -88,6 +88,9 @@ export function CreateIssueForm({
   const [draftNote, setDraftNote] = useState<string | null>(null);
   const [labelSel, setLabelSel] = useState<Set<string>>(() => new Set());
   const formRef = useRef<HTMLFormElement>(null);
+  // "Create more" keeps the composer open after a create, with the form cleared.
+  const [createMore, setCreateMore] = useState(false);
+  const [formRun, setFormRun] = useState(0);
   const template = templates.find(
     (item) => item.id === String(templateId ?? ""),
   );
@@ -245,7 +248,7 @@ export function CreateIssueForm({
                 </Modal.Header>
                 <Modal.Body className="overflow-x-hidden">
                   <Form
-                    key={draft?.id ?? "new"}
+                    key={`${draft?.id ?? "new"}-${formRun}`}
                     ref={formRef}
                     className="flex min-w-0 flex-col gap-3"
                     onSubmit={async (e) => {
@@ -321,8 +324,17 @@ export function CreateIssueForm({
                           await deleteDraftAction(teamSlug, draft.id);
                           setDraft(null);
                         }
-                        close();
                         setPending(false);
+                        if (createMore) {
+                          setTypedTitle("");
+                          setLabelSel(new Set());
+                          setTemplateId(null);
+                          setFormRun((run) => run + 1);
+                          router.refresh();
+
+                          return;
+                        }
+                        close();
 
                         if (result?.number != null) {
                           router.push(`/t/${teamSlug}/issues/${result.number}`);
@@ -390,7 +402,6 @@ export function CreateIssueForm({
                     </TextField>
                     <div className="grid gap-2 border-t border-separator pt-3 sm:grid-cols-2">
                       <SelectField
-                        isRequired
                         defaultValue={
                           prefill?.workflowStatusId ??
                           prefill?.status ??
@@ -412,7 +423,6 @@ export function CreateIssueForm({
                       />
                       <SelectField
                         key={`${String(templateId)}-priority`}
-                        isRequired
                         defaultValue={
                           prefill?.priority ?? template?.priority ?? "NONE"
                         }
@@ -434,29 +444,12 @@ export function CreateIssueForm({
                           template?.estimate,
                         )}
                       />
-                      <DateField name="startDate">
-                        <Label>Start date</Label>
-                        <DateField.Group>
-                          <DateField.Input>
-                            {(segment) => (
-                              <DateField.Segment segment={segment} />
-                            )}
-                          </DateField.Input>
-                        </DateField.Group>
-                      </DateField>
-                      <DateField
+                      <DatePickerField label="Start date" name="startDate" />
+                      <DatePickerField
                         defaultValue={validDate(prefill?.dueDate)}
+                        label="Due date"
                         name="dueDate"
-                      >
-                        <Label>Due date</Label>
-                        <DateField.Group>
-                          <DateField.Input>
-                            {(segment) => (
-                              <DateField.Segment segment={segment} />
-                            )}
-                          </DateField.Input>
-                        </DateField.Group>
-                      </DateField>
+                      />
                       <SelectField
                         clearable
                         defaultValue={prefill?.assigneeId}
@@ -490,6 +483,14 @@ export function CreateIssueForm({
                         }))}
                         placeholder="No project"
                       />
+                      <TextField className="sm:col-span-2" name="parentIssue">
+                        <Label>Parent issue</Label>
+                        <Input
+                          autoComplete="off"
+                          placeholder="ENG-12"
+                          variant="secondary"
+                        />
+                      </TextField>
                       <div className="sm:col-span-2">
                         <SelectField
                           clearable
@@ -531,6 +532,17 @@ export function CreateIssueForm({
                         modal body scrolls — essential on phones where the form
                         exceeds the viewport. */}
                     <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-separator bg-overlay/95 pb-1 pt-3 backdrop-blur-md">
+                      <label className="mr-auto flex cursor-pointer items-center gap-2 self-center text-[12px] text-muted">
+                        <input
+                          checked={createMore}
+                          className="size-3.5 accent-[var(--accent)]"
+                          type="checkbox"
+                          onChange={(event) =>
+                            setCreateMore(event.target.checked)
+                          }
+                        />
+                        Create more
+                      </label>
                       <Button slot="close" variant="tertiary">
                         Cancel
                       </Button>

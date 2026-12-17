@@ -4,6 +4,11 @@ import { z } from "zod";
 
 import { AuthError } from "@/lib/errors";
 import { requireWrite, type McpContext } from "@/lib/mcp/context";
+import {
+  estimateField,
+  normalizeLinearWrite,
+  priorityField,
+} from "@/lib/mcp/linear-inputs";
 import { codeFromMessage } from "@/lib/mcp/verk-tool";
 import { journal } from "@/lib/mcp/runs";
 import { json } from "@/lib/mcp/tools/shared";
@@ -16,9 +21,9 @@ const issueInput = z.object({
   status: z
     .enum(["BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"])
     .optional(),
-  priority: z.enum(["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"]).optional(),
+  priority: priorityField.optional(),
   cycleId: z.string().nullable().optional(),
-  estimate: z.string().optional(),
+  estimate: estimateField.optional(),
   dueDate: z.string().nullable().optional(),
   projectId: z.string().nullable().optional(),
   parentId: z.string().nullable().optional(),
@@ -67,7 +72,7 @@ export function registerBulkTools(server: McpServer, ctx: McpContext): void {
       for (const [index, issue] of args.issues.entries()) {
         try {
           const row = await issuesService.createIssue(ctx.teamId, ctx.userId, {
-            ...issue,
+            ...normalizeLinearWrite(issue),
             ...(key ? { clientMutationId: `${key}#${index}` } : {}),
           });
 

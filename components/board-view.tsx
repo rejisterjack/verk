@@ -73,7 +73,8 @@ import {
 } from "@/lib/offline/issue-repository";
 import { chord, isTypingTarget } from "@/lib/shortcuts/registry";
 import { slaBreached, type SlaWindow } from "@/lib/sla";
-import { issueKey } from "@/lib/utils";
+import { formatIssueKey } from "@/lib/team-key";
+import { useTeamKey } from "@/components/team-key-provider";
 
 type BoardIssue = {
   id: string;
@@ -470,6 +471,7 @@ function BoardCardContent({
   readOnly?: boolean;
   onToggleSelect?: () => void;
 }) {
+  const teamKey = useTeamKey(teamSlug);
   const href =
     issue.number != null
       ? `/t/${teamSlug}/issues/${issue.number}`
@@ -524,7 +526,7 @@ function BoardCardContent({
               onPointerDown={(e) => e.stopPropagation()}
             >
               <Checkbox
-                aria-label={`Select ${issueKey(teamSlug, issue.number)}`}
+                aria-label={`Select ${formatIssueKey(teamKey, issue.number)}`}
                 id={`select-issue-${issue.id}`}
                 isSelected={Boolean(isSelected)}
                 onChange={onToggleSelect}
@@ -544,7 +546,7 @@ function BoardCardContent({
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
           >
-            {issueKey(teamSlug, issue.number)}
+            {formatIssueKey(teamKey, issue.number)}
           </NextLink>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">

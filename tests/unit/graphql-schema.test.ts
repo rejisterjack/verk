@@ -50,6 +50,18 @@ describe("GraphQL schema", () => {
     ).toBeUndefined();
   });
 
+  it("exposes Linear's priority, estimate and state type on an issue", () => {
+    const checked = parseAndCheck(`{
+      issue(number: 1) {
+        number priority priorityValue priorityLabel
+        estimate estimateValue status stateType
+      }
+      issues { issues { priorityValue stateType } }
+    }`);
+
+    expect(checked.errors).toBeUndefined();
+  });
+
   it("accepts the new mutations", () => {
     const checked = parseAndCheck(`mutation {
       createInitiative(input: { name: "Q3", parentId: "x" }) { id }

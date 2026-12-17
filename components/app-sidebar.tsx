@@ -7,7 +7,6 @@ import {
   ArrowRightStartOnRectangleIcon,
   BookOpenIcon,
   BuildingOffice2Icon,
-  CalendarDaysIcon,
   ChartBarSquareIcon,
   ChevronDownIcon,
   Cog6ToothIcon,
@@ -16,7 +15,6 @@ import {
   FlagIcon,
   FolderIcon,
   FunnelIcon,
-  InboxArrowDownIcon,
   InboxIcon,
   MagnifyingGlassIcon,
   MapIcon,
@@ -40,7 +38,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useKeyboardShell } from "@/components/app/keyboard-shell";
 import { useSidebarDrawer } from "@/components/app/sidebar-drawer";
 import { useT } from "@/components/locale-provider";
-import { InstallPrompt } from "@/components/pwa/install-prompt";
 import { logoutAction } from "@/lib/actions/auth";
 import {
   moveFavoriteToFolderAction,
@@ -53,9 +50,13 @@ type ViewOption = { id: string; name: string };
 function TeamSwitcher({
   teams,
   teamSlug,
+  workspaceSlug,
+  canManage,
 }: {
   teams: TeamOption[];
   teamSlug: string;
+  workspaceSlug?: string | null;
+  canManage: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -172,6 +173,36 @@ function TeamSwitcher({
               <PlusIcon className="size-3.5 shrink-0" />
               <span>New team</span>
             </Button>
+          </li>
+          <li className="mt-1 border-t border-separator pt-1" role="none">
+            {workspaceSlug ? (
+              <NextLink
+                className="flex items-center gap-2 px-2.5 py-1.5 text-[12px] text-foreground hover:bg-default"
+                href={`/w/${workspaceSlug}?team=${teamSlug}`}
+                onClick={() => setOpen(false)}
+              >
+                <BuildingOffice2Icon className="size-3.5 shrink-0 text-muted" />
+                <span>Workspace settings</span>
+              </NextLink>
+            ) : null}
+            {canManage ? (
+              <NextLink
+                className="flex items-center gap-2 px-2.5 py-1.5 text-[12px] text-foreground hover:bg-default"
+                href={`/t/${teamSlug}/settings/members`}
+                onClick={() => setOpen(false)}
+              >
+                <UserGroupIcon className="size-3.5 shrink-0 text-muted" />
+                <span>Invite and manage members</span>
+              </NextLink>
+            ) : null}
+            <NextLink
+              className="flex items-center gap-2 px-2.5 py-1.5 text-[12px] text-foreground hover:bg-default"
+              href={`/account?team=${teamSlug}`}
+              onClick={() => setOpen(false)}
+            >
+              <UserCircleIcon className="size-3.5 shrink-0 text-muted" />
+              <span>Account</span>
+            </NextLink>
           </li>
         </ul>
       ) : null}
@@ -550,18 +581,18 @@ export function AppSidebar({
     pathname.startsWith(`${base}/initiatives`) ||
     pathname.startsWith(`${base}/roadmap`) ||
     pathname.startsWith(`${base}/timeline`) ||
-    pathname.startsWith(`${base}/calendar`) ||
     pathname.startsWith(`${base}/dashboards`) ||
     pathname.startsWith(`${base}/insights`) ||
     pathname.startsWith(`${base}/releases`);
 
   const toolsActive =
-    pathname.startsWith(`${base}/intake`) ||
     pathname.startsWith(`${base}/docs`) ||
     pathname.startsWith(`${base}/customers`);
 
   const [teamOpen, setTeamOpen] = useState(true);
-  const [planningManualOpen, setPlanningManualOpen] = useState(false);
+  // Linear's sidebar shows the workspace-level section open; collapsing it is remembered
+  // for the session only.
+  const [planningManualOpen, setPlanningManualOpen] = useState(true);
   const [toolsManualOpen, setToolsManualOpen] = useState(false);
   const [favOpen, setFavOpen] = useState(true);
 
@@ -644,6 +675,16 @@ export function AppSidebar({
   ];
 
   const planningLinks: NavItem[] = [
+    ...(!isGuest
+      ? ([
+          {
+            href: `${base}/settings/views`,
+            label: "Views",
+            icon: FunnelIcon,
+            match: () => pathname.startsWith(`${base}/settings/views`),
+          },
+        ] satisfies NavItem[])
+      : []),
     {
       href: `${base}/initiatives`,
       label: "Initiatives",
@@ -658,11 +699,6 @@ export function AppSidebar({
       href: `${base}/timeline`,
       label: "Timeline",
       icon: ChartBarSquareIcon,
-    },
-    {
-      href: `${base}/calendar`,
-      label: "Calendar",
-      icon: CalendarDaysIcon,
     },
     {
       href: `${base}/dashboards`,
@@ -681,12 +717,9 @@ export function AppSidebar({
     },
   ];
 
+  // Calendar and Intake are no longer in the sidebar (ADR 0017): Linear has neither. Their
+  // pages still answer at /calendar and /intake.
   const toolLinks: NavItem[] = [
-    {
-      href: `${base}/intake`,
-      label: "Intake",
-      icon: InboxArrowDownIcon,
-    },
     {
       href: `${base}/docs`,
       label: "Docs",
@@ -725,7 +758,12 @@ export function AppSidebar({
       {/* Team switcher + mobile drawer close */}
       <div className="flex items-center gap-1.5">
         <div className="min-w-0 flex-1">
-          <TeamSwitcher teamSlug={teamSlug} teams={teams} />
+          <TeamSwitcher
+            canManage={role === "ADMIN" || role === "OWNER"}
+            teamSlug={teamSlug}
+            teams={teams}
+            workspaceSlug={workspaceSlug}
+          />
         </div>
         <Button
           isIconOnly
@@ -815,7 +853,7 @@ export function AppSidebar({
 
         <Section
           open={planningOpen}
-          title="Planning"
+          title="Workspace"
           onToggle={() => setPlanningManualOpen((v) => !v)}
         >
           {planningLinks.map((item) => (
@@ -836,8 +874,6 @@ export function AppSidebar({
 
       {/* Utility & Account Footer */}
       <div className="shrink-0 space-y-1 border-t border-separator pt-2">
-        <InstallPrompt />
-
         {!isGuest ? <NavLink item={settingsItem} /> : null}
 
         <div className="flex items-center gap-1">

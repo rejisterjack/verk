@@ -1,6 +1,11 @@
 "use client";
 
-import { QueueListIcon, ViewColumnsIcon } from "@heroicons/react/24/outline";
+import {
+  ChartBarIcon,
+  QueueListIcon,
+  TableCellsIcon,
+  ViewColumnsIcon,
+} from "@heroicons/react/24/outline";
 import NextLink from "next/link";
 import { useSearchParams } from "next/navigation";
 
@@ -33,7 +38,7 @@ export function IssuesLayoutToggle({
 }: {
   teamSlug: string;
   mine: boolean;
-  layout: "list" | "board";
+  layout: "list" | "board" | "table" | "timeline";
 }) {
   const searchParams = useSearchParams();
 
@@ -46,6 +51,18 @@ export function IssuesLayoutToggle({
     }),
     board: hrefWith(teamSlug, searchParams, {
       layout: "board",
+      ...(mine ? { assignee: "me" } : {}),
+    }),
+    timeline: hrefWith(teamSlug, searchParams, {
+      layout: "timeline",
+      group: null,
+      boardSort: null,
+      ...(mine ? { assignee: "me" } : {}),
+    }),
+    table: hrefWith(teamSlug, searchParams, {
+      layout: "table",
+      group: null,
+      boardSort: null,
       ...(mine ? { assignee: "me" } : {}),
     }),
   } as const;
@@ -78,6 +95,22 @@ export function IssuesLayoutToggle({
       >
         <ViewColumnsIcon className="size-3.5" />
         <span>Board</span>
+      </NextLink>
+      <NextLink
+        aria-current={layout === "table" ? "page" : undefined}
+        className={linkClass(layout === "table")}
+        href={hrefs.table}
+      >
+        <TableCellsIcon className="size-3.5" />
+        <span>Table</span>
+      </NextLink>
+      <NextLink
+        aria-current={layout === "timeline" ? "page" : undefined}
+        className={linkClass(layout === "timeline")}
+        href={hrefs.timeline}
+      >
+        <ChartBarIcon className="size-3.5" />
+        <span>Timeline</span>
       </NextLink>
     </div>
   );

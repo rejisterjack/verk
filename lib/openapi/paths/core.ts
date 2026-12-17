@@ -72,7 +72,7 @@ export const corePaths = {
     post: {
       operationId: "oauthToken",
       summary:
-        "OAuth authorization-code exchange with PKCE (application/x-www-form-urlencoded); issued tokens are ordinary scoped API keys tied to the app",
+        "OAuth token endpoint (RFC 6749, application/x-www-form-urlencoded). grant_type=authorization_code: exchange a code with PKCE and (RFC 8707) the resource. grant_type=refresh_token: a new access token and a rotated refresh credential, optionally narrowed with scope. The access token is a scoped API key tied to the app and to the team the person approved",
       security: [],
       requestBody: {
         required: true,
@@ -80,28 +80,106 @@ export const corePaths = {
           "application/x-www-form-urlencoded": {
             schema: {
               type: "object",
-              required: [
-                "grant_type",
-                "client_id",
-                "code",
-                "redirect_uri",
-                "code_verifier",
-              ],
+              required: ["grant_type", "client_id"],
               properties: {
-                grant_type: { type: "string" },
+                grant_type: {
+                  type: "string",
+                  enum: ["authorization_code", "refresh_token"],
+                },
                 client_id: { type: "string" },
                 client_secret: { type: "string" },
                 code: { type: "string" },
                 redirect_uri: { type: "string" },
                 code_verifier: { type: "string" },
+                refresh_token: { type: "string" },
+                scope: { type: "string" },
+                resource: { type: "string" },
               },
             },
           },
         },
       },
       responses: {
-        "200": { description: "{ access_token, token_type, scope, team_id }" },
+        "200": {
+          description:
+            "{ access_token, token_type, expires_in, refresh_token, scope, team_id, resource? }",
+        },
       },
+    },
+  },
+  "/api/oauth/register": {
+    post: {
+      operationId: "oauthRegisterClient",
+      summary:
+        "Dynamic client registration (RFC 7591, JSON): an MCP client registers itself with its redirect URIs and gets a client_id, so a person connects it with the server URL alone. No credential; rate limited per address; a confidential client gets a secret shown once",
+      security: [],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["redirect_uris"],
+              properties: {
+                redirect_uris: {
+                  type: "array",
+                  items: { type: "string" },
+                  description:
+                    "https URIs, http on loopback, or a private URI scheme",
+                },
+                client_name: { type: "string" },
+                grant_types: {
+                  type: "array",
+                  items: {
+                    type: "string",
+                    enum: ["authorization_code", "refresh_token"],
+                  },
+                },
+                response_types: { type: "array", items: { type: "string" } },
+                token_endpoint_auth_method: {
+                  type: "string",
+                  enum: ["none", "client_secret_post", "client_secret_basic"],
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        "201": { description: "The registered client's metadata" },
+        "400": {
+          description: "invalid_redirect_uri or invalid_client_metadata",
+        },
+      },
+    },
+  },
+  "/api/oauth/revoke": {
+    post: {
+      operationId: "oauthRevokeToken",
+      summary:
+        "Token revocation (RFC 7009, application/x-www-form-urlencoded): token, optional token_type_hint and the client's credentials end the whole connection, access and refresh together. 200 whether or not the token existed; 401 only for a client that cannot be authenticated",
+      security: [],
+      requestBody: {
+        required: true,
+        content: {
+          "application/x-www-form-urlencoded": {
+            schema: {
+              type: "object",
+              required: ["token", "client_id"],
+              properties: {
+                token: { type: "string" },
+                token_type_hint: {
+                  type: "string",
+                  enum: ["access_token", "refresh_token"],
+                },
+                client_id: { type: "string" },
+                client_secret: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+      responses: { "200": { description: "Revoked, or nothing to revoke" } },
     },
   },
   "/api/account/export": {
@@ -143,6 +221,35 @@ export const corePaths = {
       summary: "Sign out everywhere, including the current device",
       security: [],
       responses: { "200": { description: "How many sessions ended" } },
+    },
+  },
+  "/api/account/connected-apps": {
+    get: {
+      operationId: "listConnectedApps",
+      summary:
+        "The apps still able to act as the signed-in person through OAuth (MCP hosts and other clients), newest first; no credential is returned",
+      security: [],
+      responses: { "200": { description: "{ apps }" } },
+    },
+  },
+  "/api/account/connected-apps/{id}": {
+    parameters: [
+      {
+        name: "id",
+        in: "path",
+        required: true,
+        schema: { type: "string" },
+      },
+    ],
+    delete: {
+      operationId: "revokeConnectedApp",
+      summary:
+        "Revoke one of the caller's own app connections: its access and refresh credentials stop working at once",
+      security: [],
+      responses: {
+        "200": { description: "Revoked" },
+        "404": { description: "No such connection of this user" },
+      },
     },
   },
   "/api/teams/{teamId}/agent/claims": {

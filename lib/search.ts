@@ -62,10 +62,17 @@ function tokens(input: string): string[] {
 }
 
 /**
- * `teamKey` is the team's issue prefix (`ENG`). A token like `ENG-12` then means issue 12.
- * Any other three-letter prefix is treated as ordinary text.
+ * `teamKey` is the team's issue prefix (`ENG`), or all the prefixes it answers to (its key and
+ * the keys it had before). A token like `ENG-12` then means issue 12. Any other prefix is
+ * treated as ordinary text.
  */
-export function parseQuery(raw: string, teamKey?: string): ParsedQuery {
+export function parseQuery(
+  raw: string,
+  teamKey?: string | readonly string[],
+): ParsedQuery {
+  const teamKeys = (typeof teamKey === "string" ? [teamKey] : (teamKey ?? []))
+    .filter(Boolean)
+    .map((value) => value.toUpperCase());
   const input = raw.slice(0, MAX_QUERY_LENGTH).trim();
   const terms: string[] = [];
   const excluded: string[] = [];
@@ -95,13 +102,14 @@ export function parseQuery(raw: string, teamKey?: string): ParsedQuery {
       }
     }
     const key =
-      /^#(\d{1,9})$/.exec(body) ?? /^([A-Za-z]{2,6})-(\d{1,9})$/.exec(body);
+      /^#(\d{1,9})$/.exec(body) ??
+      /^([A-Za-z][A-Za-z0-9]{0,6})-(\d{1,9})$/.exec(body);
 
     if (key && !negate) {
       const prefix = key.length === 3 ? key[1]!.toUpperCase() : null;
       const num = Number(key[key.length - 1]);
 
-      if (!prefix || !teamKey || prefix === teamKey.toUpperCase()) {
+      if (!prefix || !teamKeys.length || teamKeys.includes(prefix)) {
         issueNumber = num;
         continue;
       }

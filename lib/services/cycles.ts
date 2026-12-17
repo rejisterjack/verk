@@ -104,10 +104,38 @@ export async function updateCycle(
 
   const cycle = await prisma.$transaction(async (tx) => {
     if (data.isActive === true) {
+      const running = await tx.cycle.findFirst({
+        where: { teamId, isActive: true, NOT: { id: cycleId } },
+      });
+
       await tx.cycle.updateMany({
         where: { teamId, isActive: true, NOT: { id: cycleId } },
         data: { isActive: false },
       });
+      // "Start cycle today": starting a cycle that is still ahead moves its start to now (and
+      // keeps its length), ends the running one, and carries the open issues across.
+      if (
+        existing.startDate.getTime() > Date.now() &&
+        data.startDate === undefined
+      ) {
+        const length =
+          existing.endDate.getTime() - existing.startDate.getTime();
+        const start = new Date();
+
+        data.startDate = start;
+        data.endDate = new Date(start.getTime() + length);
+      }
+      if (running) {
+        await tx.issue.updateMany({
+          where: {
+            teamId,
+            cycleId: running.id,
+            status: { in: ["TODO", "IN_PROGRESS"] },
+            triageAt: null,
+          },
+          data: { cycleId },
+        });
+      }
     }
 
     return tx.cycle.update({
@@ -163,23 +191,9 @@ export async function advanceDueCycles() {
     include: { team: { select: { cycleCooldownDays: true } } },
   });
   const advanced: string[] = [];
-  const teams = await prisma.team.findMany({
-    where: { cyclesEnabled: true },
-    select: { id: true },
-  });
 
-  for (const team of teams) {
-    for (let i = 0; i < 2; i += 1) {
-      const upcoming = await prisma.cycle.count({
-        where: { teamId: team.id, startDate: { gt: new Date() } },
-      });
-
-      if (upcoming >= 1) break;
-      await scheduleNextCycle(team.id, "OWNER");
-      advanced.push(team.id);
-    }
-  }
-
+  // Roll the finished cycle over first: it makes the next cycle the active one. Topping up
+  // "upcoming" before this would add a cycle over the same dates as the one the rollover makes.
   for (const cycle of due) {
     const ready = new Date(cycle.endDate);
 
@@ -197,6 +211,22 @@ export async function advanceDueCycles() {
       { bestEffort: true },
     );
     advanced.push(cycle.teamId);
+  }
+
+  // Then keep one cycle queued after the active one for every team that runs cycles.
+  const teams = await prisma.team.findMany({
+    where: { cyclesEnabled: true },
+    select: { id: true },
+  });
+
+  for (const team of teams) {
+    const upcoming = await prisma.cycle.count({
+      where: { teamId: team.id, startDate: { gt: new Date() } },
+    });
+
+    if (upcoming >= 1) continue;
+    await scheduleNextCycle(team.id, "OWNER");
+    advanced.push(team.id);
   }
 
   return advanced;
@@ -245,7 +275,10 @@ export async function advanceCycle(
         where: {
           teamId,
           cycleId: active.id,
-          status: { notIn: ["DONE", "CANCELLED"] },
+          // Only open work rolls over, as in Linear: an issue moved back to the backlog, into
+          // triage, or finished is left in the cycle it belongs to.
+          status: { in: ["TODO", "IN_PROGRESS"] },
+          triageAt: null,
         },
         data: { cycleId: next.id },
       });

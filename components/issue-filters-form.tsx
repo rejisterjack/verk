@@ -20,7 +20,7 @@ import NextLink from "next/link";
 import { useRef, useState } from "react";
 
 import { ISSUE_FILTER_PRIORITY_OPTIONS } from "@/components/form-options";
-import { SelectField } from "@/components/ui/select-field";
+import { IssueFilterChips } from "@/components/issue-filter-chips";
 import { SubmitButton } from "@/components/submit-button";
 
 type Workflow = { id: string; name: string };
@@ -32,6 +32,10 @@ export function IssueFiltersForm({
   priority,
   cycleId,
   labelGroup,
+  assigneeId,
+  projectId,
+  memberOptions = [],
+  projectOptions = [],
   workflows,
   cycles,
   activeCycleId,
@@ -45,6 +49,10 @@ export function IssueFiltersForm({
   priority?: string;
   cycleId?: string;
   labelGroup?: string;
+  assigneeId?: string;
+  projectId?: string;
+  memberOptions?: { id: string; label: string }[];
+  projectOptions?: { id: string; label: string }[];
   workflows: Workflow[];
   cycles: Cycle[];
   activeCycleId?: string;
@@ -69,14 +77,6 @@ export function IssueFiltersForm({
       .filter((c) => c.id !== activeCycleId)
       .map((c) => ({ id: c.id, label: c.name })),
   ];
-
-  // HeroUI/React Aria updates its hidden native <select> programmatically, which
-  // never dispatches a DOM change event — so the form-level onChange never fires.
-  // Submit from the SelectField's React callback instead, one frame later so the
-  // committed select value is what gets submitted.
-  const submitAfterCommit = () => {
-    window.requestAnimationFrame(() => formRef.current?.requestSubmit());
-  };
 
   return (
     <form
@@ -140,60 +140,56 @@ export function IssueFiltersForm({
           </button>
         ) : null}
       </div>
-      <SelectField
-        clearable
-        hideLabel
-        className="w-32"
-        defaultValue={workflowStatusId ?? undefined}
-        fullWidth={false}
-        label="Status"
-        name="workflowStatusId"
-        options={workflows.map((w) => ({ id: w.id, label: w.name }))}
-        placeholder="Status"
-        size="sm"
-        onChange={submitAfterCommit}
-      />
-      <SelectField
-        clearable
-        hideLabel
-        className="w-28"
-        defaultValue={priority ?? undefined}
-        fullWidth={false}
-        label="Priority"
-        name="priority"
-        options={ISSUE_FILTER_PRIORITY_OPTIONS.filter((o) => o.id !== "")}
-        placeholder="Priority"
-        size="sm"
-        onChange={submitAfterCommit}
-      />
-      <SelectField
-        clearable
-        hideLabel
-        className="w-36"
-        defaultValue={cycleId ?? undefined}
-        fullWidth={false}
-        label="Cycle"
-        name="cycleId"
-        options={cycleOptions}
-        placeholder="Cycle"
-        size="sm"
-        onChange={submitAfterCommit}
-      />
-      {labelGroups.length ? (
-        <SelectField
-          clearable
-          hideLabel
-          className="w-28"
-          defaultValue={labelGroup ?? undefined}
-          fullWidth={false}
-          label="Label group"
-          name="labelGroup"
-          options={labelGroups.map((group) => ({ id: group, label: group }))}
-          placeholder="Labels"
-          size="sm"
-          onChange={submitAfterCommit}
-        />
+      {workflowStatusId ? (
+        <input name="workflowStatusId" type="hidden" value={workflowStatusId} />
       ) : null}
+      {priority ? (
+        <input name="priority" type="hidden" value={priority} />
+      ) : null}
+      {cycleId ? <input name="cycleId" type="hidden" value={cycleId} /> : null}
+      {labelGroup ? (
+        <input name="labelGroup" type="hidden" value={labelGroup} />
+      ) : null}
+      <IssueFilterChips
+        fields={[
+          {
+            param: "workflowStatusId",
+            label: "Status",
+            options: workflows.map((w) => ({ id: w.id, label: w.name })),
+            value: workflowStatusId,
+          },
+          {
+            param: "priority",
+            label: "Priority",
+            options: ISSUE_FILTER_PRIORITY_OPTIONS.filter((o) => o.id !== ""),
+            value: priority,
+          },
+          {
+            param: "cycleId",
+            label: "Cycle",
+            options: cycleOptions.map((o) => ({ id: o.id, label: o.label })),
+            value: cycleId,
+          },
+          {
+            param: "labelGroup",
+            label: "Labels",
+            options: labelGroups.map((group) => ({ id: group, label: group })),
+            value: labelGroup,
+          },
+          {
+            param: "assigneeId",
+            label: "Assignee",
+            options: memberOptions,
+            value: assigneeId,
+          },
+          {
+            param: "projectId",
+            label: "Project",
+            options: projectOptions,
+            value: projectId,
+          },
+        ]}
+      />{" "}
       {hasActiveFilters && clearHref ? (
         <NextLink
           className="inline-flex h-7 items-center gap-1 rounded-md border border-separator/80 bg-surface/80 px-2 text-[12px] font-medium text-muted transition-colors hover:border-separator hover:bg-default hover:text-foreground"

@@ -1,8 +1,9 @@
 "use client";
 
-import { Form, Input, Label, TextArea, TextField } from "@heroui/react";
+import { Form, Input, Label, TextField } from "@heroui/react";
 import { useState } from "react";
 
+import { MarkdownField } from "@/components/markdown-field";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { SelectField } from "@/components/ui/select-field";
 import {
@@ -106,10 +107,7 @@ export function CreateDocumentForm({
           placeholder="Title"
         />
       </TextField>
-      <TextField name="body">
-        <Label className="!text-[12px] !font-medium !text-muted">Body</Label>
-        <TextArea className="!text-[12px]" placeholder="Markdown" />
-      </TextField>
+      <MarkdownField label="Body" name="body" rows={8} />
       <LinkFields initiatives={initiatives} projects={projects} />
       <Button className="h-7 text-[12px]" size="sm" type="submit">
         Save document
@@ -205,10 +203,7 @@ export function UpdateDocumentForm({
         <Label className="!text-[12px] !font-medium !text-muted">Title</Label>
         <Input className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none" />
       </TextField>
-      <TextField defaultValue={body} name="body">
-        <Label className="!text-[12px] !font-medium !text-muted">Body</Label>
-        <TextArea className="!text-[12px]" />
-      </TextField>
+      <MarkdownField defaultValue={body} label="Body" name="body" rows={8} />
       {lockProjectId || lockInitiativeId ? null : (
         <LinkFields
           initiativeId={initiativeId}

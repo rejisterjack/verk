@@ -67,6 +67,47 @@ Every delivery is a JSON POST of `{ event, payload, teamId }`:
 `GET /api/teams/{teamId}/hooks` (admin key) returns `{ events, samples }`, so a
 trigger can be tested before any real event fires.
 
+### Linear-compatible format
+
+A hook can ask for Linear's envelope instead: choose **Linear-compatible** as
+the payload format when adding it, or send `"format": "linear"` when creating
+it over REST. The default is `verk`, the shape above, and it never changes
+underneath an existing hook.
+
+```json
+{
+  "action": "update",
+  "type": "Issue",
+  "data": { "id": "…", "identifier": "ENG-42", "priority": 2, "priorityLabel": "High",
+            "estimate": 5, "state": { "type": "started" }, "status": "IN_PROGRESS" },
+  "url": "https://your-verk/acme/issue/ENG-42",
+  "createdAt": "2026-12-17T10:00:00.000Z",
+  "organizationId": "…",
+  "webhookTimestamp": 1797500000000,
+  "webhookId": "…"
+}
+```
+
+`action` is `create`, `update` or `remove`; `type` is `Issue`, `Comment`,
+`Attachment`, `Project` or `Cycle`. An issue's `data` keeps its stored fields
+(`status`, and the original priority name as `verkPriority`) next to Linear's.
+Knowledge, phase and agent events have no Linear equivalent, so they are sent
+in the Verk body even to a Linear-compatible hook.
+
+On an `issue.updated`, the envelope also carries `updatedFrom`: the previous
+value of each field the update really changed (`{ "priority": "NONE" }` after a
+change to High). A write that sets a field to the value it already had adds
+nothing, and an update that changes nothing has no `updatedFrom` at all. It
+holds Verk's stored values, so the old priority is the name (`NONE`), not the
+integer. Updates that come through other paths (a parent change, labels) send
+no `updatedFrom`.
+
+A Linear-compatible hook also gets Linear's headers next to the `X-Verk-*` set:
+`Linear-Delivery` (the delivery id), `Linear-Event` (the envelope's `type`, such
+as `Issue`) and `Linear-Signature`, the **bare hex** HMAC-SHA256 of the raw body
+(no `sha256=` prefix, unlike `X-Verk-Signature`). A receiver written for Linear
+verifies it with the hook's secret and needs no change.
+
 ## Verifying a delivery
 
 Verk signs the exact raw request body with the hook's secret (HMAC-SHA256).
@@ -153,4 +194,3 @@ ordinary webhooks. It needs an **admin API key or session**.
 
 Creating, toggling, and deleting hooks is written to the audit log (host and
 event names only — never the secret).
-

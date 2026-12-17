@@ -6,7 +6,7 @@ import { monthRange, shiftMonth } from "@/lib/dates";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { serverTranslator } from "@/lib/server-locale";
 import { calendarIssues } from "@/lib/services/planning";
-import { issueKey } from "@/lib/utils";
+import { issueKeyFor } from "@/lib/team-key";
 
 function dayKey(date: Date) {
   return date.toISOString().slice(0, 10);
@@ -216,13 +216,13 @@ export default async function CalendarPage({
                               <NextLink
                                 className="flex items-center gap-1.5 rounded-md border border-separator bg-surface px-1.5 py-1 text-[11px] text-foreground transition-colors hover:border-accent/40 hover:bg-default"
                                 href={`/t/${issue.team.slug}/issues/${issue.number}`}
-                                title={`${issueKey(issue.team.slug, issue.number)} ${issue.title} (${kindTitle})`}
+                                title={`${issueKeyFor(issue.team, issue.number)} ${issue.title} (${kindTitle})`}
                               >
                                 <span
                                   className={`size-1.5 shrink-0 rounded-full ${dotClass}`}
                                 />
                                 <span className="shrink-0 font-mono text-[11px] text-muted">
-                                  {issueKey(issue.team.slug, issue.number)}
+                                  {issueKeyFor(issue.team, issue.number)}
                                 </span>
                                 <span
                                   className="min-w-0 truncate"

@@ -12,6 +12,22 @@ export const STATUS_TO_TYPE: Record<IssueStatus, WorkflowStatusType> = {
   CANCELLED: "canceled",
 };
 
+/**
+ * A client's spelling of a coarse status as the stored value. Accepts Linear's "Canceled" (and
+ * "canceled", "In Progress", "in-progress") next to the stored `CANCELLED` / `IN_PROGRESS`.
+ * Returns `null` when it names no status. The stored enum keeps its original spelling (ADR 0018).
+ */
+export function parseIssueStatus(input: unknown): IssueStatus | null {
+  if (typeof input !== "string") return null;
+  const key = input
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, "_");
+  const normalized = key === "CANCELED" ? "CANCELLED" : key;
+
+  return normalized in STATUS_TO_TYPE ? (normalized as IssueStatus) : null;
+}
+
 export const TYPE_TO_STATUS: Record<WorkflowStatusType, IssueStatus> = {
   backlog: "BACKLOG",
   unstarted: "TODO",

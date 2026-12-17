@@ -8,7 +8,7 @@ import {
 } from "@/lib/gitlab-events";
 import { rateLimitShared } from "@/lib/rate-limit";
 import { addComment } from "@/lib/services/comments";
-import { issueKey } from "@/lib/utils";
+import { issueKeyFor } from "@/lib/team-key";
 
 /**
  * GitLab webhook: add it under Settings → Webhooks with the "Merge request events" trigger and
@@ -74,13 +74,14 @@ export async function POST(request: Request) {
   }
   const teams = await prisma.team.findMany({
     where: { gitlabProject: project },
+    include: { keyAliases: { select: { key: true } } },
   });
   const text = mergeRequestText(event);
   const url = event.object_attributes?.url;
   const touched: string[] = [];
 
   for (const team of teams) {
-    const mentions = findMentions(text, team.slug);
+    const mentions = findMentions(text, team);
 
     if (!mentions.length) continue;
     const owner = await prisma.membership.findFirst({
@@ -98,7 +99,7 @@ export async function POST(request: Request) {
       });
 
       if (!issue) continue;
-      const key = issueKey(team.slug, mention.number);
+      const key = issueKeyFor(team, mention.number);
 
       if (url) {
         const existing = await prisma.issueLink.findFirst({

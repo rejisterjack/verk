@@ -6,7 +6,7 @@ import { Button, Input, Label, TextField } from "@heroui/react";
 import { useEffect, useState } from "react";
 
 import { SelectField } from "@/components/ui/select-field";
-import { teamKeyPrefix } from "@/lib/utils";
+import { useTeamKey } from "@/components/team-key-provider";
 
 type Rel = {
   id: string;
@@ -34,6 +34,7 @@ export function IssueRelations({
   teamSlug: string;
   issueId: string;
 }) {
+  const teamKey = useTeamKey(teamSlug);
   const [relations, setRelations] = useState<Rel[]>([]);
   const [type, setType] = useState<Key>("RELATED");
   const [targetNumber, setTargetNumber] = useState("");
@@ -197,7 +198,7 @@ export function IssueRelations({
                     className="text-accent hover:underline"
                     href={`/t/${teamSlug}/issues/${other.number}`}
                   >
-                    {teamKeyPrefix(teamSlug)}-{other.number} {other.title}
+                    {teamKey}-{other.number} {other.title}
                   </a>
                 </span>
                 <Button

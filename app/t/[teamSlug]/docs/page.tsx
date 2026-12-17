@@ -177,7 +177,7 @@ export default async function TeamDocsPage({
                 {/* Rendered markdown body */}
                 <div className="rounded-lg border border-separator/70 bg-background p-4 text-[13px] leading-relaxed">
                   {doc.body ? (
-                    <MarkdownBody text={doc.body} />
+                    <MarkdownBody teamSlug={teamSlug} text={doc.body} />
                   ) : (
                     <p className="italic text-muted">No content yet.</p>
                   )}

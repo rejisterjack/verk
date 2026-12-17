@@ -23,7 +23,7 @@ export function TradeoffsCard() {
     {
       title: "Ruthless Core Scope",
       tag: "Engineering Philosophy",
-      body: "Verk delivers the core 80% of project management: drag-and-drop boards, high-density lists, sprint cycles, and MCP for AI agents. We intentionally do not build 100-page Gantt charts or enterprise timesheets.",
+      body: "Verk delivers the core 80% of project management: drag-and-drop boards, high-density lists, sprint cycles, and MCP for AI agents. There is a timeline for projects, cycles and releases, but no resource-levelled Gantt charts or enterprise timesheets.",
       icon: SparklesIcon,
     },
   ];

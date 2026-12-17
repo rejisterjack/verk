@@ -210,7 +210,7 @@ export async function calendarIssues(
       startDate: true,
       dueDate: true,
       status: true,
-      team: { select: { slug: true } },
+      team: { select: { slug: true, key: true } },
     },
     orderBy: { number: "asc" },
     take: 500,

@@ -105,14 +105,20 @@ export async function revokeApiKey(
  * Resolve a bearer token to its key plus the role it can actually use.
  * `effectiveRole` is the key's role capped by the creator's CURRENT team role,
  * so demoting or removing the creator immediately weakens or kills their keys.
- * Returns null for unknown, revoked, disabled-creator or orphaned keys.
+ * Returns null for unknown, revoked, expired, disabled-creator or orphaned keys.
  */
 export async function resolveApiKey(token: string) {
   if (!token.startsWith("verk_")) return null;
   const prefix = token.slice(0, 12);
   const keyHash = await sha256(token);
   const apiKey = await prisma.apiKey.findFirst({
-    where: { prefix, keyHash, revokedAt: null },
+    where: {
+      prefix,
+      keyHash,
+      revokedAt: null,
+      // A token the OAuth server issued stops at its expiry; a hand-made key has none.
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+    },
     include: {
       team: true,
       createdBy: {

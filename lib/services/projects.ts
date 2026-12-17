@@ -44,8 +44,16 @@ export async function listProjects(teamId: string, userId?: string | null) {
     ? (guestScope.projectId as { in: string[] }).in
     : null;
   const projects = await prisma.project.findMany({
-    where: { teamId, ...(allowed ? { id: { in: allowed } } : {}) },
+    // A project is on a team when the team owns it or is linked to it (`ProjectTeam`).
+    where: {
+      OR: [{ teamId }, { contributors: { some: { teamId } } }],
+      ...(allowed ? { id: { in: allowed } } : {}),
+    },
     include: {
+      team: { select: { id: true, name: true, slug: true } },
+      contributors: {
+        select: { team: { select: { id: true, name: true, slug: true } } },
+      },
       lead: { select: { id: true, name: true, email: true } },
       initiative: { select: { id: true, name: true } },
       milestones: { orderBy: { sortOrder: "asc" } },
@@ -59,8 +67,15 @@ export async function listProjects(teamId: string, userId?: string | null) {
 
 export async function getProject(teamId: string, projectId: string) {
   return prisma.project.findFirst({
-    where: { id: projectId, teamId },
+    where: {
+      id: projectId,
+      OR: [{ teamId }, { contributors: { some: { teamId } } }],
+    },
     include: {
+      team: { select: { id: true, name: true, slug: true } },
+      contributors: {
+        select: { team: { select: { id: true, name: true, slug: true } } },
+      },
       lead: { select: { id: true, name: true, email: true } },
       initiative: { select: { id: true, name: true } },
       milestones: { orderBy: { sortOrder: "asc" } },
@@ -181,8 +196,20 @@ export async function deleteProject(teamId: string, projectId: string) {
 }
 
 export async function listInitiatives(teamId: string) {
+  // Initiatives belong to the workspace, as in Linear: every team in it sees them all, and an
+  // older one that only carries a team still shows for that team.
+  const owner = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: { workspaceId: true },
+  });
+
   return prisma.initiative.findMany({
-    where: { teamId },
+    where: {
+      OR: [
+        { teamId },
+        ...(owner?.workspaceId ? [{ workspaceId: owner.workspaceId }] : []),
+      ],
+    },
     include: {
       parent: { select: { id: true, name: true } },
       _count: { select: { projects: true, children: true } },
@@ -204,9 +231,14 @@ export async function createInitiative(teamId: string, input: unknown) {
     })
     .parse(input);
 
+  const owner = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: { workspaceId: true },
+  });
   const initiative = await prisma.initiative.create({
     data: {
       teamId,
+      workspaceId: owner?.workspaceId ?? null,
       name: data.name,
       targetDate: data.targetDate ?? null,
       parentId: data.parentId ?? null,
@@ -224,14 +256,30 @@ export async function createInitiative(teamId: string, input: unknown) {
   return initiative;
 }
 
+/** An initiative the team can act on: its own, or one of its workspace. */
+async function findTeamInitiative(teamId: string, initiativeId: string) {
+  const owner = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: { workspaceId: true },
+  });
+
+  return prisma.initiative.findFirst({
+    where: {
+      id: initiativeId,
+      OR: [
+        { teamId },
+        ...(owner?.workspaceId ? [{ workspaceId: owner.workspaceId }] : []),
+      ],
+    },
+  });
+}
+
 export async function updateInitiative(
   teamId: string,
   initiativeId: string,
   input: unknown,
 ) {
-  const existing = await prisma.initiative.findFirst({
-    where: { id: initiativeId, teamId },
-  });
+  const existing = await findTeamInitiative(teamId, initiativeId);
 
   if (!existing) throw new AuthError("Initiative not found", "NOT_FOUND", 404);
   const data = z
@@ -262,9 +310,7 @@ export async function updateInitiative(
 }
 
 export async function deleteInitiative(teamId: string, initiativeId: string) {
-  const existing = await prisma.initiative.findFirst({
-    where: { id: initiativeId, teamId },
-  });
+  const existing = await findTeamInitiative(teamId, initiativeId);
 
   if (!existing) throw new AuthError("Initiative not found", "NOT_FOUND", 404);
   await prisma.initiative.delete({ where: { id: initiativeId } });

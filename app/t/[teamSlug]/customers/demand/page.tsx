@@ -7,7 +7,7 @@ import { formatArr, rankDemand } from "@/lib/demand";
 import { prisma } from "@/lib/db";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { guestIssueScope } from "@/lib/services/guest-scope";
-import { issueKey } from "@/lib/utils";
+import { issueKeyFor } from "@/lib/team-key";
 
 export default async function DemandPage({
   params,
@@ -154,7 +154,7 @@ export default async function DemandPage({
                     href={`/t/${teamSlug}/issues/${row.issue.number}`}
                   >
                     <span className="font-mono text-[11px] text-muted">
-                      {issueKey(teamSlug, row.issue.number)}
+                      {issueKeyFor(teamCtx.team, row.issue.number)}
                     </span>{" "}
                     {row.issue.title}
                   </NextLink>

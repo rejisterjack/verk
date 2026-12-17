@@ -16,14 +16,24 @@ import { EmptyState } from "@/components/empty-state";
 import { FilterBuilder } from "@/components/filter-builder";
 import { IssuesDisplayMenu } from "@/components/issues-display-menu";
 import { IssuesLayoutToggle } from "@/components/issues-layout-toggle";
+import { IssuesTabs } from "@/components/issues-tabs";
+import { parseIssueTab, statusForTab } from "@/lib/issue-tabs";
 import {
   buildBoardColumns,
   parseBoardGroupBy,
   parseBoardSortBy,
   resolveIssueColumnKey,
 } from "@/lib/board-columns";
-import { parseGroupBy, parseSortBy } from "@/lib/list-display";
+import {
+  parseGroupBy,
+  parseHiddenProperties,
+  parseSortBy,
+  parseSubGroup,
+} from "@/lib/list-display";
 import { IssuesListClient } from "@/components/issues-list-client";
+import { IssuesTableView } from "@/components/issues-table-view";
+import { TimelineChart } from "@/components/timeline-chart";
+import { addDays, visibleRange } from "@/lib/timeline";
 import { ViewToolbar } from "@/components/page-header";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -62,6 +72,11 @@ export default async function IssuesPage({
     filter?: string;
     listGroup?: string;
     listSort?: string;
+    listSub?: string;
+    listHide?: string;
+    assigneeId?: string;
+    projectId?: string;
+    tab?: string;
   }>;
 }) {
   const { teamSlug } = await params;
@@ -77,8 +92,12 @@ export default async function IssuesPage({
   const isGuest = membership.role === "GUEST";
   let listGroup = parseGroupBy(query.listGroup);
   let listSort = parseSortBy(query.listSort);
+  const listSub = parseSubGroup(query.listSub, listGroup);
+  const listHide = parseHiddenProperties(query.listHide);
   const boardGroup = parseBoardGroupBy(query.group);
   const boardSort = parseBoardSortBy(query.boardSort);
+  // The All / Active / Backlog tab narrows the list by status. The board shows every column.
+  const tab = parseIssueTab(query.tab);
 
   // An advanced filter tree: from a saved v2 view, or from `?filter=<json>`.
   let advancedFilter: unknown = query.filter || undefined;
@@ -88,6 +107,7 @@ export default async function IssuesPage({
     cycleId?: string;
     search?: string;
     assigneeId?: string;
+    projectId?: string;
     workflowStatusId?: string;
     labelGroup?: string;
   } = {
@@ -141,12 +161,21 @@ export default async function IssuesPage({
 
   if (query.assignee === "me") {
     filters.assigneeId = user.id;
+  } else if (query.assigneeId) {
+    filters.assigneeId = query.assigneeId;
   }
+  if (query.projectId) filters.projectId = query.projectId;
 
   const archivedView = query.archived === "true";
   // The archive is always a list: boards only show live issues.
   const isBoard = query.layout === "board" && !archivedView;
+  const isTable = query.layout === "table" && !archivedView;
+  const isTimeline = query.layout === "timeline" && !archivedView;
   const mine = query.assignee === "me";
+  const listStatus =
+    isBoard || archivedView
+      ? filters.status
+      : statusForTab(tab, filters.status);
 
   const [
     listResult,
@@ -169,6 +198,7 @@ export default async function IssuesPage({
           team.id,
           {
             ...filters,
+            status: listStatus,
             archived: archivedView,
             filter: advancedFilter,
             take: 100,
@@ -282,7 +312,10 @@ export default async function IssuesPage({
     query.workflowStatusId ||
     query.status ||
     query.labelGroup ||
-    query.view,
+    query.assigneeId ||
+    query.projectId ||
+    query.view ||
+    (!isBoard && !archivedView && tab !== "all"),
   );
   const clearFiltersHref = (() => {
     const params = new URLSearchParams();
@@ -327,6 +360,9 @@ export default async function IssuesPage({
             >
               <ArrowDownTrayIcon className="size-4" />
             </a>
+            {archivedView || isBoard ? null : (
+              <IssuesTabs teamSlug={teamSlug} />
+            )}
             {archivedView ? null : isBoard ? (
               <BoardDisplayMenu
                 groupBy={boardGroup}
@@ -334,11 +370,24 @@ export default async function IssuesPage({
                 teamId={team.id}
               />
             ) : (
-              <IssuesDisplayMenu groupBy={listGroup} sortBy={listSort} />
+              <IssuesDisplayMenu
+                groupBy={listGroup}
+                hiddenProps={listHide}
+                sortBy={listSort}
+                subGroupBy={listSub}
+              />
             )}
             {archivedView ? null : (
               <IssuesLayoutToggle
-                layout={isBoard ? "board" : "list"}
+                layout={
+                  isBoard
+                    ? "board"
+                    : isTable
+                      ? "table"
+                      : isTimeline
+                        ? "timeline"
+                        : "list"
+                }
                 mine={mine}
                 teamSlug={teamSlug}
               />
@@ -363,6 +412,7 @@ export default async function IssuesPage({
             />
             <IssueFiltersForm
               activeCycleId={activeCycle?.id}
+              assigneeId={query.assigneeId}
               clearHref={clearFiltersHref}
               cycleId={query.cycleId}
               cycles={cycles.map((c) => ({ id: c.id, name: c.name }))}
@@ -376,7 +426,16 @@ export default async function IssuesPage({
               }}
               labelGroup={filters.labelGroup}
               labelGroups={labelGroups}
+              memberOptions={members.map((m) => ({
+                id: m.user.id,
+                label: m.user.name ?? m.user.email,
+              }))}
               priority={query.priority}
+              projectId={query.projectId}
+              projectOptions={projectOpts.map((project) => ({
+                id: project.id,
+                label: project.name,
+              }))}
               search={query.search}
               workflowStatusId={query.workflowStatusId}
               workflows={workflows.map((workflow) => ({
@@ -581,6 +640,87 @@ export default async function IssuesPage({
             key: workflow.key,
           }))}
         />
+      ) : isTimeline ? (
+        <div className="px-4 py-4 md:px-6">
+          <TimelineChart
+            range={visibleRange("quarter")}
+            sections={[
+              {
+                key: "issues",
+                title: "Issues with dates",
+                rows: listResult.issues
+                  .filter((issue) => issue.dueDate || issue.startDate)
+                  .map((issue) => {
+                    const end = issue.dueDate ?? issue.startDate!;
+                    const start = issue.startDate ?? addDays(end, -7);
+                    const done =
+                      issue.status === "DONE" || issue.status === "CANCELLED";
+
+                    return {
+                      id: issue.id,
+                      label: issue.title,
+                      sublabel: `${issue.number != null ? `#${issue.number}` : ""}`,
+                      href: `/t/${teamSlug}/issues/${issue.number}`,
+                      start,
+                      end,
+                      tone: done
+                        ? ("done" as const)
+                        : issue.status === "IN_PROGRESS"
+                          ? ("active" as const)
+                          : end < new Date()
+                            ? ("off" as const)
+                            : ("planned" as const),
+                    };
+                  }),
+              },
+            ]}
+            teamSlug={teamSlug}
+            zoom="quarter"
+          />
+          {(() => {
+            const undated = listResult.issues.filter(
+              (issue) => !issue.dueDate && !issue.startDate,
+            ).length;
+
+            return undated > 0 ? (
+              <p className="mt-3 text-[12px] text-muted">
+                {undated} issue{undated === 1 ? " has" : "s have"} no start or
+                due date and {undated === 1 ? "is" : "are"} not on the timeline.
+                Set a due date on an issue to place it here.
+              </p>
+            ) : null;
+          })()}
+        </div>
+      ) : isTable ? (
+        <IssuesTableView
+          issues={listResult.issues.map((issue) => ({
+            id: issue.id,
+            assigneeId: issue.assigneeId,
+            number: issue.number,
+            title: issue.title,
+            status: issue.status,
+            priority: issue.priority,
+            estimate: issue.estimate,
+            dueDate: issue.dueDate ? issue.dueDate.toISOString() : null,
+            createdAt: issue.createdAt.toISOString(),
+            projectName: issue.project?.name ?? null,
+            cycleName: issue.cycle?.name ?? null,
+            assigneeName: issue.assignee
+              ? (issue.assignee.name ?? issue.assignee.email)
+              : null,
+            labels: issue.labels.map((row) => ({
+              id: row.label.id,
+              name: row.label.name,
+            })),
+          }))}
+          members={members.map((m) => ({
+            id: m.user.id,
+            label: m.user.name ?? m.user.email,
+          }))}
+          readOnly={isGuest}
+          teamId={team.id}
+          teamSlug={teamSlug}
+        />
       ) : (
         <IssuesListClient
           archived={archivedView}
@@ -590,13 +730,14 @@ export default async function IssuesPage({
           cycles={cycles.map((cycle) => ({ id: cycle.id, name: cycle.name }))}
           estimates={estimateOptions(normalizeScale(team.estimateScale))}
           filters={{
-            status: filters.status,
+            status: listStatus,
             priority: filters.priority,
             cycleId: filters.cycleId,
             search: filters.search,
             labelIds: groupLabelIds,
           }}
           groupBy={listGroup}
+          hiddenProps={listHide}
           initialCursor={listResult.nextCursor}
           initialIssues={listResult.issues.map((issue) => ({
             createdAt: issue.createdAt.toISOString(),
@@ -621,8 +762,16 @@ export default async function IssuesPage({
             })),
           }))}
           keepServerList={
-            activeFilter != null || Boolean(query.workflowStatusId)
+            activeFilter != null ||
+            Boolean(query.workflowStatusId) ||
+            Boolean(query.projectId) ||
+            Boolean(query.assigneeId) ||
+            Boolean(filters.labelGroup)
           }
+          labelOptions={labels.map((label) => ({
+            id: label.id,
+            name: label.name,
+          }))}
           members={memberOpts}
           projectNames={Object.fromEntries(
             projectOpts.map((project) => [project.id, project.name]),
@@ -637,6 +786,7 @@ export default async function IssuesPage({
             weekdays: team.slaWeekdays,
           }}
           sortBy={listSort}
+          subGroupBy={listSub}
           teamId={team.id}
           teamName={team.name}
           teamSlug={teamSlug}

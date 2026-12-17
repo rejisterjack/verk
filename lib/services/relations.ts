@@ -233,10 +233,16 @@ async function markDuplicate(
     });
   }
   if (duplicate.status !== "CANCELLED") {
-    const cancelled = await prisma.workflowStatus.findFirst({
-      where: { teamId, type: "canceled" },
-      orderBy: { position: "asc" },
-    });
+    // The team's "Duplicate" state when it has one (Linear's default), else its first
+    // canceled-type state. Both are of type canceled, so the coarse status is the same.
+    const cancelled =
+      (await prisma.workflowStatus.findFirst({
+        where: { teamId, type: "canceled", key: "duplicate" },
+      })) ??
+      (await prisma.workflowStatus.findFirst({
+        where: { teamId, type: "canceled" },
+        orderBy: { position: "asc" },
+      }));
 
     await prisma.issue.update({
       where: { id: duplicateId },

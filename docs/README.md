@@ -32,6 +32,14 @@ Start with the row that matches what you are doing. The [README](../README.md) s
 | [reference/error-codes.md](reference/error-codes.md) | Every machine error code and what to do about it |
 | [reference/rate-limits.md](reference/rate-limits.md) | Every request budget, keyed by surface |
 
+## Linear parity programme
+
+Verk is being aligned with Linear's terms, flows and API ([ADR 0017](decisions/0017-linear-drop-in-parity.md); workflow vocabulary in [ADR 0018](decisions/0018-workflow-state-at-the-boundary.md)). These three documents track it:
+
+- [linear-dropin-plan.md](linear-dropin-plan.md) — the implementation plan: decisions on every extra, the domain-model, API, navigation and UX workstreams, milestones M0 to M8, risks
+- [linear-parity-matrix.md](linear-parity-matrix.md) — the working tracker, one row per feature, with status, decision, milestone and test
+- [linear-parity-report.md](linear-parity-report.md) — the review that started it: what differs from Linear today, from code and a live pass
+
 ## Decisions
 
 [decisions/](decisions/README.md) holds the architecture decision records — the *why* behind the shape: Vercel+Neon only, with optional container packaging, object storage as a driver, PWA-only, additive migrations, domain events, workflow-vs-coarse status, optional collaboration, idempotent MCP writes, one services layer, offline supersession, and staged-rollout flags.

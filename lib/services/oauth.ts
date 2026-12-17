@@ -5,17 +5,30 @@ import { timingSafeEqual } from "node:crypto";
 import { type AuditEvent, recordAudit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import { logger } from "@/lib/logger";
 import {
+  ACCESS_TOKEN_TTL_SECONDS,
   CODE_TTL_MS,
+  clientRegistrationResponse,
   isValidChallenge,
   isValidRedirectUri,
   MAX_REDIRECT_URIS,
+  normalizeClientRegistration,
   redirectUriAllowed,
+  REFRESH_TOKEN_TTL_SECONDS,
   roleForScope,
+  scopeForRole,
   verifyPkce,
 } from "@/lib/oauth";
 import { assertRole } from "@/lib/roles";
 import { randomToken, sha256 } from "@/lib/utils";
+
+/**
+ * The OAuth server behind Verk's own REST, GraphQL and MCP surfaces: apps (pre-registered by a
+ * team admin, or registered by themselves), the consent screen's requests, codes, tokens and
+ * their revocation. An access token is an ordinary API key, so every existing check — role,
+ * the creator's current membership, team boundary — applies to it unchanged.
+ */
 
 export async function listOAuthApps(teamId: string, role: Role) {
   assertRole(role, "ADMIN");
@@ -73,6 +86,7 @@ export async function createOAuthApp(
       clientId,
       clientSecretHash: secret ? await sha256(secret) : null,
       redirectUris: uris,
+      tokenEndpointAuthMethod: secret ? "client_secret_post" : "none",
       createdById: userId,
     },
   });
@@ -113,6 +127,78 @@ export async function deleteOAuthApp(
   });
 }
 
+/** A client that registered itself is pruned after this many days if nobody ever approved it. */
+export const DYNAMIC_CLIENT_IDLE_DAYS = 30;
+
+/**
+ * Dynamic client registration (RFC 7591). An MCP host registers itself with no admin involved,
+ * which is what lets a person connect one with the URL alone. The client belongs to no team:
+ * the person chooses one on the consent screen. The secret of a confidential client is returned
+ * once and never stored in the clear.
+ */
+export async function registerDynamicClient(
+  raw: unknown,
+  context: { ip?: string | null } = {},
+) {
+  const checked = normalizeClientRegistration(raw);
+
+  if (!checked.ok) {
+    // The RFC 7591 error code travels in `code`, the reason in the message.
+    throw new AuthError(checked.description, checked.error, 400);
+  }
+  const clientId = `verk_app_${randomToken(12)}`;
+  const confidential = checked.client.tokenEndpointAuthMethod !== "none";
+  const secret = confidential ? `verk_secret_${randomToken(24)}` : null;
+  const app = await prisma.oAuthApp.create({
+    data: {
+      teamId: null,
+      isDynamic: true,
+      name: checked.client.name,
+      clientId,
+      clientSecretHash: secret ? await sha256(secret) : null,
+      redirectUris: checked.client.redirectUris,
+      grantTypes: checked.client.grantTypes,
+      responseTypes: checked.client.responseTypes,
+      tokenEndpointAuthMethod: checked.client.tokenEndpointAuthMethod,
+    },
+  });
+
+  logger.info("oauth.client.registered", {
+    clientId: app.clientId,
+    confidential,
+    grantTypes: app.grantTypes,
+    ip: context.ip ?? null,
+  });
+
+  return clientRegistrationResponse(app, secret);
+}
+
+/**
+ * Who is asking at the token or the revocation endpoint. A public client sends its id alone; a
+ * confidential one adds its secret. Anything else is `invalid_client`, with the same answer for
+ * an unknown id and a wrong secret, so neither can be probed for.
+ */
+export async function authenticateClient(params: {
+  clientId: string;
+  clientSecret?: string | null;
+}) {
+  const app = await prisma.oAuthApp.findUnique({
+    where: { clientId: params.clientId },
+  });
+
+  if (!app) throw new AuthError("invalid_client", "UNAUTHORIZED", 401);
+
+  if (app.clientSecretHash) {
+    const given = params.clientSecret ? await sha256(params.clientSecret) : "";
+
+    if (!given || !safeEqual(given, app.clientSecretHash)) {
+      throw new AuthError("invalid_client", "UNAUTHORIZED", 401);
+    }
+  }
+
+  return app;
+}
+
 /** What the consent screen needs, after checking the request is well formed. */
 export async function getAuthorizeRequest(params: {
   clientId: string;
@@ -143,22 +229,34 @@ export async function getAuthorizeRequest(params: {
   return app;
 }
 
-/** The signed-in user approved: issue a one-time code bound to this app, URI and challenge. */
+/**
+ * The signed-in user approved: issue a one-time code bound to this app, URI, challenge, scope
+ * and team. A registered app is bound to its team; a self-registered one takes the team the
+ * person chose, and they must be a member of it.
+ */
 export async function issueCode(params: {
   appId: string;
   userId: string;
+  teamId?: string | null;
   redirectUri: string;
   codeChallenge: string;
   scope: string;
 }) {
-  const member = await prisma.oAuthApp.findUnique({
+  const app = await prisma.oAuthApp.findUnique({
     where: { id: params.appId },
     select: { teamId: true },
   });
 
-  if (!member) throw new AuthError("Unknown app", "BAD_REQUEST", 400);
+  if (!app) throw new AuthError("Unknown app", "BAD_REQUEST", 400);
+
+  const teamId = app.teamId ?? params.teamId ?? null;
+
+  if (!teamId) {
+    throw new AuthError("Choose a team for this app", "BAD_REQUEST", 400);
+  }
   const membership = await prisma.membership.findFirst({
-    where: { teamId: member.teamId, userId: params.userId },
+    where: { teamId, userId: params.userId },
+    select: { id: true },
   });
 
   if (!membership) {
@@ -174,6 +272,7 @@ export async function issueCode(params: {
       redirectUri: params.redirectUri,
       codeChallenge: params.codeChallenge,
       scope: params.scope,
+      teamId,
       expiresAt: new Date(Date.now() + CODE_TTL_MS),
     },
   });
@@ -191,27 +290,19 @@ function safeEqual(a: string, b: string) {
 /**
  * Exchange a code for a token. The code is deleted first, so it works once even if two
  * requests race. The token is an ordinary API key (so every existing check applies), limited
- * to the role the scope allows and to the user's own current role.
+ * to the role the scope allows and to the user's own current role, and it expires.
  */
 export async function exchangeCode(params: {
   clientId: string;
-  clientSecret?: string;
+  clientSecret?: string | null;
   code: string;
   redirectUri: string;
   codeVerifier: string;
 }) {
-  const app = await prisma.oAuthApp.findUnique({
-    where: { clientId: params.clientId },
+  const app = await authenticateClient({
+    clientId: params.clientId,
+    clientSecret: params.clientSecret,
   });
-
-  if (!app) throw new AuthError("invalid_client", "UNAUTHORIZED", 401);
-  if (app.clientSecretHash) {
-    const given = params.clientSecret ? await sha256(params.clientSecret) : "";
-
-    if (!given || !safeEqual(given, app.clientSecretHash)) {
-      throw new AuthError("invalid_client", "UNAUTHORIZED", 401);
-    }
-  }
   const codeHash = await sha256(params.code);
   const row = await prisma.oAuthCode.findUnique({ where: { codeHash } });
   const consumed = row
@@ -228,30 +319,154 @@ export async function exchangeCode(params: {
   ) {
     throw new AuthError("invalid_grant", "BAD_REQUEST", 400);
   }
+  // The team is the one the person approved; a code from before the choice existed uses the app's.
+  const teamId = row.teamId ?? app.teamId;
+
+  if (!teamId) throw new AuthError("invalid_grant", "BAD_REQUEST", 400);
+
   const membership = await prisma.membership.findFirst({
-    where: { teamId: app.teamId, userId: row.userId },
+    where: { teamId, userId: row.userId },
+    select: { id: true },
   });
 
   if (!membership) throw new AuthError("invalid_grant", "BAD_REQUEST", 400);
-  const token = `verk_${randomToken(24)}`;
+
+  return issueTokens({ app, userId: row.userId, teamId, scope: row.scope });
+}
+
+/**
+ * A grant as a row and as a token response. One row stands for the whole connection: a refresh
+ * rewrites it in place (see `refreshAccessToken`), so revoking the row ends everything at once.
+ * The access token expires; the refresh credential that replaces it lasts longer and restarts
+ * its window on every use.
+ */
+async function issueTokens(params: {
+  app: { id: string; name: string; clientId: string; grantTypes: string[] };
+  userId: string;
+  teamId: string;
+  scope: string;
+}) {
+  const accessToken = `verk_${randomToken(24)}`;
+  const refresh = params.app.grantTypes.includes("refresh_token")
+    ? `vkr_${randomToken(32)}`
+    : null;
+  const now = Date.now();
 
   await prisma.apiKey.create({
     data: {
-      teamId: app.teamId,
-      name: `OAuth: ${app.name}`,
-      prefix: token.slice(0, 12),
-      keyHash: await sha256(token),
-      role: roleForScope(row.scope),
-      createdById: row.userId,
-      oauthAppId: app.id,
+      teamId: params.teamId,
+      name: `OAuth: ${params.app.name}`,
+      prefix: accessToken.slice(0, 12),
+      keyHash: await sha256(accessToken),
+      role: roleForScope(params.scope),
+      createdById: params.userId,
+      oauthAppId: params.app.id,
+      expiresAt: new Date(now + ACCESS_TOKEN_TTL_SECONDS * 1000),
+      ...(refresh
+        ? {
+            refreshTokenHash: await sha256(refresh),
+            refreshExpiresAt: new Date(now + REFRESH_TOKEN_TTL_SECONDS * 1000),
+          }
+        : {}),
     },
+  });
+  await prisma.oAuthApp.update({
+    where: { id: params.app.id },
+    data: { lastUsedAt: new Date(now) },
+  });
+  await recordAudit({
+    teamId: params.teamId,
+    actor: { id: params.userId },
+    action: "oauth_token.created",
+    targetType: "oauth_app",
+    targetId: params.app.id,
+    summary: `Authorized "${params.app.name}" (${params.scope})`,
+    metadata: { scope: params.scope, clientId: params.app.clientId },
   });
 
   return {
-    access_token: token,
+    access_token: accessToken,
     token_type: "Bearer",
-    scope: row.scope,
-    team_id: app.teamId,
+    expires_in: ACCESS_TOKEN_TTL_SECONDS,
+    ...(refresh ? { refresh_token: refresh } : {}),
+    scope: params.scope,
+    team_id: params.teamId,
+  };
+}
+
+/**
+ * The refresh grant (RFC 6749 §6): a new access token for a connection, and a new refresh
+ * credential in its place. The row is rewritten in place, so the old access token stops working
+ * at once; of two refreshes that race with the same credential exactly one wins, because the
+ * update is a compare-and-set. A scope may narrow to `read`, never widen.
+ */
+export async function refreshAccessToken(params: {
+  clientId: string;
+  clientSecret?: string | null;
+  refreshToken: string;
+  scope?: "read" | "write" | null;
+}) {
+  const app = await authenticateClient({
+    clientId: params.clientId,
+    clientSecret: params.clientSecret,
+  });
+
+  if (!app.grantTypes.includes("refresh_token")) {
+    throw new AuthError("unauthorized_client", "BAD_REQUEST", 400);
+  }
+  const row = await prisma.apiKey.findFirst({
+    where: {
+      refreshTokenHash: await sha256(params.refreshToken),
+      revokedAt: null,
+    },
+  });
+  const now = Date.now();
+
+  if (
+    !row ||
+    row.oauthAppId !== app.id ||
+    !row.refreshExpiresAt ||
+    row.refreshExpiresAt.getTime() <= now
+  ) {
+    throw new AuthError("invalid_grant", "BAD_REQUEST", 400);
+  }
+
+  const role = params.scope === "read" ? "GUEST" : row.role;
+
+  if (params.scope === "write" && row.role === "GUEST") {
+    throw new AuthError("invalid_scope", "BAD_REQUEST", 400);
+  }
+
+  const accessToken = `verk_${randomToken(24)}`;
+  const refreshToken = `vkr_${randomToken(32)}`;
+  const rotated = await prisma.apiKey.updateMany({
+    where: {
+      id: row.id,
+      refreshTokenHash: row.refreshTokenHash,
+      revokedAt: null,
+    },
+    data: {
+      prefix: accessToken.slice(0, 12),
+      keyHash: await sha256(accessToken),
+      role,
+      expiresAt: new Date(now + ACCESS_TOKEN_TTL_SECONDS * 1000),
+      refreshTokenHash: await sha256(refreshToken),
+      refreshExpiresAt: new Date(now + REFRESH_TOKEN_TTL_SECONDS * 1000),
+      lastUsedAt: new Date(now),
+    },
+  });
+
+  if (rotated.count !== 1) {
+    throw new AuthError("invalid_grant", "BAD_REQUEST", 400);
+  }
+
+  return {
+    access_token: accessToken,
+    token_type: "Bearer",
+    expires_in: ACCESS_TOKEN_TTL_SECONDS,
+    refresh_token: refreshToken,
+    scope: scopeForRole(role),
+    team_id: row.teamId,
   };
 }
 
@@ -262,4 +477,117 @@ export async function pruneOAuthCodes(): Promise<number> {
   });
 
   return result.count;
+}
+
+/**
+ * Drop self-registered clients that nobody ever approved after DYNAMIC_CLIENT_IDLE_DAYS, so
+ * open registration cannot grow the table without end. An approved client has issued a code.
+ */
+export async function pruneOAuthClients(): Promise<number> {
+  const idleSince = new Date(
+    Date.now() - DYNAMIC_CLIENT_IDLE_DAYS * 86_400_000,
+  );
+  const result = await prisma.oAuthApp.deleteMany({
+    where: {
+      isDynamic: true,
+      lastUsedAt: null,
+      createdAt: { lt: idleSince },
+      apiKeys: { none: {} },
+      codes: { none: {} },
+    },
+  });
+
+  return result.count;
+}
+
+/**
+ * Token revocation (RFC 7009). The credential ends the whole connection it belongs to: access
+ * and refresh together. The hint only picks which lookup runs first. A token that is unknown,
+ * already revoked or another client's answers the same way — 200 and nothing said — so the
+ * endpoint reveals nothing about what exists.
+ */
+export async function revokeToken(params: {
+  clientId: string;
+  clientSecret?: string | null;
+  token: string;
+  tokenTypeHint?: string | null;
+}) {
+  const app = await authenticateClient({
+    clientId: params.clientId,
+    clientSecret: params.clientSecret,
+  });
+  const hash = await sha256(params.token);
+  const asAccess = { keyHash: hash, oauthAppId: app.id };
+  const asRefresh = { refreshTokenHash: hash, oauthAppId: app.id };
+  const [first, second] =
+    params.tokenTypeHint === "refresh_token"
+      ? [asRefresh, asAccess]
+      : [asAccess, asRefresh];
+  const row =
+    (await prisma.apiKey.findFirst({ where: first })) ??
+    (await prisma.apiKey.findFirst({ where: second }));
+
+  if (!row || row.revokedAt) return;
+
+  await prisma.apiKey.update({
+    where: { id: row.id },
+    data: { revokedAt: new Date(), refreshTokenHash: null },
+  });
+  await recordAudit({
+    teamId: row.teamId,
+    actor: { id: row.createdById },
+    action: "oauth_token.revoked",
+    targetType: "api_key",
+    targetId: row.id,
+    summary: `Revoked OAuth access for "${app.name}"`,
+  });
+}
+
+/**
+ * The apps still able to act as this person through OAuth, one row per connection, newest
+ * first. These are what Account → Connected apps lists and lets the person revoke.
+ */
+export async function listConnectedApps(userId: string) {
+  return prisma.apiKey.findMany({
+    where: {
+      createdById: userId,
+      oauthAppId: { not: null },
+      revokedAt: null,
+    },
+    include: {
+      oauthApp: { select: { name: true, isDynamic: true } },
+      team: { select: { name: true, slug: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+}
+
+/** Revoke one of the person's own connections. Only the person it acts as can do this. */
+export async function revokeConnectedApp(userId: string, keyId: string) {
+  const key = await prisma.apiKey.findFirst({
+    where: {
+      id: keyId,
+      createdById: userId,
+      oauthAppId: { not: null },
+      revokedAt: null,
+    },
+    include: { oauthApp: { select: { name: true } } },
+  });
+
+  if (!key || !key.oauthApp) {
+    throw new AuthError("Connection not found", "NOT_FOUND", 404);
+  }
+  await prisma.apiKey.update({
+    where: { id: key.id },
+    data: { revokedAt: new Date(), refreshTokenHash: null },
+  });
+  await recordAudit({
+    teamId: key.teamId,
+    actor: { id: userId },
+    action: "oauth_token.revoked",
+    targetType: "api_key",
+    targetId: key.id,
+    summary: `Revoked OAuth access for "${key.oauthApp.name}"`,
+  });
 }

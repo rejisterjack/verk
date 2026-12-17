@@ -25,7 +25,7 @@ import * as labelsService from "@/lib/services/labels";
 import * as membersService from "@/lib/services/members";
 import * as statusRules from "@/lib/services/status-rules";
 import * as triageRules from "@/lib/services/triage-rules";
-import { issueKey } from "@/lib/utils";
+import { issueKeyFor } from "@/lib/team-key";
 
 const STATUS_OPTIONS: { id: IssueStatus; label: string }[] = [
   { id: "BACKLOG", label: "Backlog" },
@@ -202,7 +202,7 @@ export default async function TriagePage({
                             className="font-mono text-[11px] font-medium tabular-nums text-muted transition-colors hover:text-accent"
                             href={`/t/${teamSlug}/issues/${issue.number}`}
                           >
-                            {issueKey(teamSlug, issue.number)}
+                            {issueKeyFor(team, issue.number)}
                           </NextLink>
                           <NextLink
                             className="min-w-0 flex-1 truncate text-[14px] font-medium text-foreground transition-colors hover:text-accent"
@@ -336,10 +336,41 @@ export default async function TriagePage({
                             issue.id,
                             "snooze",
                           )}
+                          className="flex items-center gap-1"
                         >
+                          <select
+                            aria-label="Snooze until"
+                            className="h-7 rounded-md border border-separator bg-surface px-1.5 text-[12px]"
+                            defaultValue="1h"
+                            name="until"
+                          >
+                            <option value="1h">1 hour</option>
+                            <option value="1d">Tomorrow 9 AM</option>
+                            <option value="1w">Next week</option>
+                          </select>
                           <Button size="sm" type="submit" variant="secondary">
                             <ClockIcon className="mr-1 size-3.5" />
-                            Snooze 1h
+                            Snooze
+                          </Button>
+                        </form>
+                        <form
+                          action={triageIssueAction.bind(
+                            null,
+                            teamSlug,
+                            issue.id,
+                            "duplicate",
+                          )}
+                          className="flex items-center gap-1"
+                        >
+                          <input
+                            required
+                            aria-label="Duplicate of issue number"
+                            className="h-7 w-20 rounded-md border border-separator bg-surface px-2 text-[12px]"
+                            name="canonical"
+                            placeholder="ENG-12"
+                          />
+                          <Button size="sm" type="submit" variant="ghost">
+                            Duplicate
                           </Button>
                         </form>
                         <form

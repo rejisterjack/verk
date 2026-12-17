@@ -2,19 +2,22 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
-import { issueKey, teamKeyPrefix } from "@/lib/utils";
+import {
+  formatIssueKey,
+  resolveTeamKey,
+  type TeamKeyInfo,
+  teamKeyNames,
+} from "@/lib/team-key";
 
 export function matchIssueNumber(
   text: string,
-  teamSlug: string,
+  team: TeamKeyInfo,
 ): number | null {
-  const prefix = teamKeyPrefix(teamSlug);
   const escape = (value: string) =>
     value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const patterns = [
-    new RegExp(`(?:^|\\s)${escape(teamSlug)}-(\\d+)\\b`, "i"),
-    new RegExp(`(?:^|\\s)${escape(prefix)}-(\\d+)\\b`, "i"),
-  ];
+  const patterns = teamKeyNames(team).map(
+    (name) => new RegExp(`(?:^|\\s)${escape(name)}-(\\d+)\\b`, "i"),
+  );
 
   for (const pattern of patterns) {
     const match = text.match(pattern);
@@ -49,10 +52,10 @@ export function verifyGithubSignature(
 
 export function pullRequestComment(
   status: string,
-  teamSlug: string,
+  team: { slug: string; key?: string | null },
   number: number,
 ) {
-  return `Verk set ${issueKey(teamSlug, number)} to ${status}. ${verkIssueUrl(teamSlug, number)}`;
+  return `Verk set ${formatIssueKey(resolveTeamKey(team), number)} to ${status}. ${verkIssueUrl(team.slug, number)}`;
 }
 
 export async function commentOnLinkedPullRequest(
@@ -68,7 +71,7 @@ export async function commentOnLinkedPullRequest(
 
   const issue = await prisma.issue.findUnique({
     where: { id: issueId },
-    include: { team: { select: { slug: true } } },
+    include: { team: { select: { slug: true, key: true } } },
   });
 
   if (!issue) return;
@@ -87,7 +90,7 @@ export async function commentOnLinkedPullRequest(
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          body: pullRequestComment(status, issue.team.slug, issue.number),
+          body: pullRequestComment(status, issue.team, issue.number),
         }),
       },
     );

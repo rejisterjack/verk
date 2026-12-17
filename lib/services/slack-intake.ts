@@ -4,10 +4,15 @@ import { prisma } from "@/lib/db";
 import { fetchSlackUserEmail } from "@/lib/slack";
 import * as issuesService from "@/lib/services/issues";
 import { addCustomerRequest, createCustomer } from "@/lib/services/surface";
-import { teamKeyPrefix } from "@/lib/utils";
+import { formatIssueKey, resolveTeamKey } from "@/lib/team-key";
 
 export type SlackContext = {
-  team: { id: string; slug: string; slackChannelId: string | null };
+  team: {
+    id: string;
+    slug: string;
+    key: string | null;
+    slackChannelId: string | null;
+  };
   userId: string;
   role: Role;
   email: string;
@@ -99,6 +104,7 @@ export async function resolveSlackContext(
       team: {
         id: team.id,
         slug: team.slug,
+        key: team.key,
         slackChannelId: team.slackChannelId,
       },
       userId: membership.userId,
@@ -108,9 +114,12 @@ export async function resolveSlackContext(
   };
 }
 
-/** `ACM-12`-style key shown back to the Slack user. */
-export function slackIssueKey(teamSlug: string, number: number) {
-  return `${teamKeyPrefix(teamSlug)}-${number}`;
+/** `ENG-12`-style key shown back to the Slack user. */
+export function slackIssueKey(
+  team: { slug: string; key?: string | null },
+  number: number,
+) {
+  return formatIssueKey(resolveTeamKey(team), number);
 }
 
 /**
@@ -153,6 +162,6 @@ export async function createIssueFromSlack(
   return {
     ok: true as const,
     issue,
-    key: slackIssueKey(context.team.slug, issue.number),
+    key: slackIssueKey(context.team, issue.number),
   };
 }

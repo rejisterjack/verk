@@ -60,7 +60,7 @@ const STATUS_META: Record<
     badge: "border-success/30 bg-success-soft text-success-soft-foreground",
   },
   CANCELLED: {
-    label: "Cancelled",
+    label: "Canceled",
     dot: "bg-danger/70",
     badge: "border-danger/25 bg-danger-soft text-danger-soft-foreground",
   },
@@ -75,7 +75,7 @@ const STATUS_TABS: {
   { key: "PLANNED", label: "Planned" },
   { key: "BACKLOG", label: "Backlog" },
   { key: "COMPLETED", label: "Completed" },
-  { key: "CANCELLED", label: "Cancelled" },
+  { key: "CANCELLED", label: "Canceled" },
 ];
 
 const SORT_OPTIONS: ProjectFormOption[] = [

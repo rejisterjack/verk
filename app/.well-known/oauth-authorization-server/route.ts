@@ -5,9 +5,10 @@ import { authorizationServerResponse } from "@/lib/mcp/metadata-routes";
  *
  * OAuth 2.0 Authorization Server Metadata (RFC 8414) for Verk as its own
  * authorization server: the authorization-code + PKCE endpoints, the scopes,
- * and which client registration it offers (pre-registered apps only). An MCP
- * client reads it after the protected-resource document names this issuer.
- * Public and cacheable.
+ * dynamic client registration (RFC 7591), refresh and revocation. An MCP
+ * client reads it after the protected-resource document names this issuer, and
+ * with the registration endpoint it needs nothing else to connect. Public and
+ * cacheable.
  */
 export function GET(request: Request) {
   return authorizationServerResponse(request);

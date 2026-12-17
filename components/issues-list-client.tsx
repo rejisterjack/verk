@@ -25,7 +25,12 @@ import { PriorityIcon, StatusChip } from "@/components/status-chip";
 import { SelectField } from "@/components/ui/select-field";
 import { bulkIssuesAction } from "@/lib/actions/issues";
 import { ESTIMATE_LABELS } from "@/lib/labels";
-import { type GroupBy, orderForDisplay, type SortBy } from "@/lib/list-display";
+import {
+  type GroupBy,
+  type ListProperty,
+  orderForDisplay,
+  type SortBy,
+} from "@/lib/list-display";
 import { isOfflineEnabled } from "@/lib/offline/feature";
 import { LoadingBlock } from "@/components/ui/states";
 import {
@@ -39,7 +44,8 @@ import {
 } from "@/lib/offline/issue-repository";
 import { chord } from "@/lib/shortcuts/registry";
 import { slaBreached, type SlaWindow } from "@/lib/sla";
-import { issueKey } from "@/lib/utils";
+import { formatIssueKey } from "@/lib/team-key";
+import { useTeamKey } from "@/components/team-key-provider";
 
 type ListLabel = { id: string; name: string; color: string | null };
 
@@ -139,7 +145,7 @@ const BULK_STATUSES = [
   ["TODO", "Todo"],
   ["IN_PROGRESS", "In progress"],
   ["DONE", "Done"],
-  ["CANCELLED", "Cancelled"],
+  ["CANCELLED", "Canceled"],
 ] as const;
 const BULK_PRIORITIES = [
   ["URGENT", "Urgent"],
@@ -165,13 +171,18 @@ export function IssuesListClient({
   canBulkDelete = false,
   cycles = [],
   projects = [],
+  labelOptions = [],
   estimates = [],
   groupBy = "none",
+  subGroupBy = "none",
+  hiddenProps = [],
   sortBy = "manual",
   projectNames = {},
   keepServerList = false,
 }: {
   groupBy?: GroupBy;
+  subGroupBy?: GroupBy;
+  hiddenProps?: ListProperty[];
   sortBy?: SortBy;
   projectNames?: Record<string, string>;
   keepServerList?: boolean;
@@ -182,6 +193,8 @@ export function IssuesListClient({
   /** Bulk-edit targets. Each control only renders when the list is given it. */
   cycles?: { id: string; name: string }[];
   projects?: { id: string; name: string }[];
+  /** Labels the bulk bar can add to or take off the selected issues. */
+  labelOptions?: { id: string; name: string }[];
   estimates?: { id: string; label: string }[];
   teamId: string;
   teamSlug: string;
@@ -192,7 +205,7 @@ export function IssuesListClient({
   slaWindow?: SlaWindow;
   workflows?: { id: string; name: string; key?: string }[];
   filters?: {
-    status?: string;
+    status?: string | string[];
     priority?: string;
     cycleId?: string;
     search?: string;
@@ -200,6 +213,7 @@ export function IssuesListClient({
   };
 }) {
   const router = useRouter();
+  const teamKey = useTeamKey(teamSlug);
   const [rawIssues, setIssues] = useState(() => uniqueIssues(initialIssues));
   const serverMetaRef = useRef<Map<string, ListIssue>>(new Map());
 
@@ -213,27 +227,79 @@ export function IssuesListClient({
   }, [initialIssues]);
 
   const { rows: issues, groups } = useMemo(
-    () => orderForDisplay(rawIssues, groupBy, sortBy, projectNames),
-    [rawIssues, groupBy, sortBy, projectNames],
+    () => orderForDisplay(rawIssues, groupBy, sortBy, projectNames, subGroupBy),
+    [rawIssues, groupBy, subGroupBy, sortBy, projectNames],
   );
-  const groupAt = useMemo(
-    () => new Map(groups.map((group) => [group.start, group])),
-    [groups],
-  );
+  const groupAt = useMemo(() => {
+    const map = new Map<number, typeof groups>();
+
+    for (const group of groups) {
+      map.set(group.start, [...(map.get(group.start) ?? []), group]);
+    }
+
+    return map;
+  }, [groups]);
+
+  const hidden = useMemo(() => new Set<string>(hiddenProps), [hiddenProps]);
+
+  // Windowing: a long list without group headers renders only the rows near the viewport,
+  // between two spacers that keep the scroll height right. Rows are a fixed height, and the
+  // focused row always stays mounted so J/K and Enter keep working.
+  const WINDOW_AFTER = 150;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState({ top: 0, height: 800, rowH: 36 });
+
+  useEffect(() => {
+    const el = scrollRef.current;
+
+    if (!el) return;
+    let frame = 0;
+    const measure = () => {
+      const row = el.querySelector<HTMLElement>(".group.flex");
+
+      setViewport({
+        top: el.scrollTop,
+        height: el.clientHeight || 800,
+        rowH: row?.getBoundingClientRect().height || 36,
+      });
+    };
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+
+    measure();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      el.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, []);
+
+  const windowed = groups.length === 0 && issues.length > WINDOW_AFTER;
+  const firstVisible = Math.floor(viewport.top / viewport.rowH);
+  const rowsVisible = Math.ceil(viewport.height / viewport.rowH);
+  let windowFrom = windowed ? Math.max(0, firstVisible - 20) : 0;
+  let windowTo = windowed
+    ? Math.min(issues.length, firstVisible + rowsVisible + 20)
+    : issues.length;
 
   const { t } = useT();
 
-  function groupTitle(key: string): string {
+  function groupTitle(key: string, by: GroupBy = groupBy): string {
     if (key === "") {
-      return groupBy === "assignee"
+      return by === "assignee"
         ? t("group.unassigned")
-        : groupBy === "project"
+        : by === "project"
           ? t("group.noProject")
           : t("group.noCycle");
     }
-    if (groupBy === "status") return t(`status.${key as IssueStatus}`);
-    if (groupBy === "priority") return t(`priority.${key as Priority}`);
-    if (groupBy === "project") return projectNames[key] ?? key;
+    if (by === "status") return t(`status.${key as IssueStatus}`);
+    if (by === "priority") return t(`priority.${key as Priority}`);
+    if (by === "project") return projectNames[key] ?? key;
 
     return key;
   }
@@ -246,6 +312,15 @@ export function IssuesListClient({
   const focusIndex = focusId
     ? issues.findIndex((issue) => issue.id === focusId)
     : -1;
+
+  // The focused row stays mounted even when scrolled far away, so keyboard focus is never lost.
+  const focusAt = focusIndex;
+
+  if (windowed && focusAt >= 0) {
+    if (focusAt < windowFrom) windowFrom = Math.max(0, focusAt - 2);
+    if (focusAt >= windowTo) windowTo = Math.min(issues.length, focusAt + 3);
+  }
+
   const setFocusIndex = useCallback(
     (next: number | ((i: number) => number)) => {
       const base = typeof next === "function" ? next(focusIndex) : next;
@@ -872,6 +947,52 @@ export function IssuesListClient({
                   }}
                 />
               ) : null}
+              {labelOptions.length ? (
+                <>
+                  <SelectField
+                    hideLabel
+                    aria-label="Add label"
+                    className="w-32"
+                    fullWidth={false}
+                    isDisabled={bulkPending}
+                    label="Add label"
+                    name="bulk-add-label"
+                    options={labelOptions.map((label) => ({
+                      id: label.id,
+                      label: label.name,
+                    }))}
+                    placeholder="Add label…"
+                    size="sm"
+                    value={null}
+                    onChange={(key) => {
+                      if (key == null || key === "") return;
+                      void runBulk("update", { addLabelIds: [String(key)] });
+                    }}
+                  />
+                  <SelectField
+                    hideLabel
+                    aria-label="Remove label"
+                    className="w-36"
+                    fullWidth={false}
+                    isDisabled={bulkPending}
+                    label="Remove label"
+                    name="bulk-remove-label"
+                    options={labelOptions.map((label) => ({
+                      id: label.id,
+                      label: label.name,
+                    }))}
+                    placeholder="Remove label…"
+                    size="sm"
+                    value={null}
+                    onChange={(key) => {
+                      if (key == null || key === "") return;
+                      void runBulk("update", {
+                        removeLabelIds: [String(key)],
+                      });
+                    }}
+                  />
+                </>
+              ) : null}
               <Button
                 className="h-7 px-2 text-[12px]"
                 isDisabled={bulkPending}
@@ -976,9 +1097,19 @@ export function IssuesListClient({
         <span className="hidden w-32 shrink-0 lg:block">Assignee</span>
       </div>
 
-      <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto">
+      <div
+        ref={scrollRef}
+        className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto"
+      >
         <div className="divide-y divide-separator border-b border-separator">
+          {windowFrom > 0 ? (
+            <div aria-hidden style={{ height: windowFrom * viewport.rowH }} />
+          ) : null}
           {issues.map((issue, index) => {
+            if (windowed && (index < windowFrom || index >= windowTo)) {
+              return null;
+            }
+
             const href =
               issue.number != null
                 ? `/t/${teamSlug}/issues/${issue.number}`
@@ -999,27 +1130,35 @@ export function IssuesListClient({
               );
             const due = formatDueShort(issue.dueDate, settled);
             const estimateLabel =
-              issue.estimate && issue.estimate !== "NONE"
+              !hidden.has("estimate") &&
+              issue.estimate &&
+              issue.estimate !== "NONE"
                 ? (ESTIMATE_LABELS[
                     issue.estimate as keyof typeof ESTIMATE_LABELS
                   ] ?? issue.estimate)
                 : null;
-            const labels = issue.labels ?? [];
+            const labels = hidden.has("labels") ? [] : (issue.labels ?? []);
             const header = groupAt.get(index);
 
             return (
               <div key={issue.id} className="contents">
-                {header ? (
+                {header?.map((group) => (
                   <div
-                    className="flex items-center justify-between gap-2 border-y border-separator/80 bg-surface/75 px-4 py-1.5 text-[12px] font-semibold text-foreground"
+                    key={`${group.level}:${group.key}`}
+                    className={clsx(
+                      "flex items-center justify-between gap-2 border-y border-separator/80 py-1.5 text-[12px] font-semibold text-foreground",
+                      group.level === 0
+                        ? "bg-surface/75 px-4"
+                        : "bg-background pl-8 pr-4 font-medium",
+                    )}
                     role="presentation"
                   >
-                    <span>{groupTitle(header.key)}</span>
+                    <span>{groupTitle(group.key, group.by)}</span>
                     <span className="rounded-full border border-separator bg-background px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
-                      {header.count}
+                      {group.count}
                     </span>
                   </div>
-                ) : null}
+                ))}
                 {/* The row is a roving-focus power-user layer (j/k/x/s/p/a + Enter) that
                     mirrors the real link inside it; screen readers reach the title link
                     and the labelled checkbox directly, so the row stays a plain focusable
@@ -1028,6 +1167,9 @@ export function IssuesListClient({
                 <div
                   className={clsx(
                     "group flex h-[var(--row-h)] min-h-[var(--row-h)] cursor-default items-center gap-3 border-l-2 px-4 text-[13px] transition-colors",
+                    // Rows outside the viewport skip layout and paint: a long list stays cheap
+                    // without windowing, so keyboard focus and selection still see every row.
+                    "[contain-intrinsic-size:auto_var(--row-h)] [content-visibility:auto]",
                     focusedRow
                       ? "border-l-accent bg-accent/[0.06]"
                       : isSelected
@@ -1072,7 +1214,7 @@ export function IssuesListClient({
                       }}
                     >
                       <Checkbox
-                        aria-label={`Select ${issueKey(teamSlug, issue.number)}`}
+                        aria-label={`Select ${formatIssueKey(teamKey, issue.number)}`}
                         id={`select-issue-${issue.id}`}
                         isSelected={isSelected}
                         onChange={() => toggleSelect(index, shiftRef.current)}
@@ -1087,20 +1229,33 @@ export function IssuesListClient({
                   ) : null}
 
                   {/* Priority signal icon */}
-                  <div className="hidden w-5 shrink-0 items-center justify-center sm:flex">
+                  <div
+                    className={clsx(
+                      "w-5 shrink-0 items-center justify-center",
+                      hidden.has("priority") ? "hidden" : "hidden sm:flex",
+                    )}
+                  >
                     <PriorityIcon priority={issue.priority} />
                   </div>
 
                   {/* Mono key */}
                   <NextLink
-                    className="inline-flex min-h-6 w-16 shrink-0 items-center truncate font-mono text-[11px] tabular-nums text-muted transition-colors hover:text-accent"
+                    className={clsx(
+                      "min-h-6 w-16 shrink-0 items-center truncate font-mono text-[11px] tabular-nums text-muted transition-colors hover:text-accent",
+                      hidden.has("id") ? "hidden" : "inline-flex",
+                    )}
                     href={href}
                   >
-                    {issueKey(teamSlug, issue.number)}
+                    {formatIssueKey(teamKey, issue.number)}
                   </NextLink>
 
                   {/* Status */}
-                  <div className="hidden w-28 shrink-0 md:block">
+                  <div
+                    className={clsx(
+                      "w-28 shrink-0",
+                      hidden.has("status") ? "hidden" : "hidden md:block",
+                    )}
+                  >
                     <StatusChip quiet status={issue.status} />
                   </div>
 
@@ -1131,7 +1286,9 @@ export function IssuesListClient({
                     </div>
 
                     {labels.length > 0 ||
-                    (issue.projectName && groupBy !== "project") ||
+                    (issue.projectName &&
+                      groupBy !== "project" &&
+                      !hidden.has("project")) ||
                     breached ||
                     estimateLabel ? (
                       <div className="hidden shrink-0 items-center gap-1.5 lg:flex">
@@ -1161,7 +1318,9 @@ export function IssuesListClient({
                             +{labels.length - 2}
                           </span>
                         ) : null}
-                        {issue.projectName && groupBy !== "project" ? (
+                        {issue.projectName &&
+                        groupBy !== "project" &&
+                        !hidden.has("project") ? (
                           <span className="inline-flex max-w-[8.5rem] items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[11px] text-muted">
                             <FolderIcon className="size-3 shrink-0" />
                             <span
@@ -1190,7 +1349,12 @@ export function IssuesListClient({
                   </div>
 
                   {/* Due date */}
-                  <span className="hidden w-20 shrink-0 justify-end xl:flex">
+                  <span
+                    className={clsx(
+                      "w-20 shrink-0 justify-end",
+                      hidden.has("due") ? "hidden" : "hidden xl:flex",
+                    )}
+                  >
                     {due ? (
                       <span
                         className={clsx(
@@ -1211,7 +1375,12 @@ export function IssuesListClient({
                   </span>
 
                   {/* Cycle */}
-                  <span className="hidden w-24 shrink-0 truncate text-[12px] text-muted xl:block">
+                  <span
+                    className={clsx(
+                      "w-24 shrink-0 truncate text-[12px] text-muted",
+                      hidden.has("cycle") ? "hidden" : "hidden xl:block",
+                    )}
+                  >
                     {issue.cycle?.name ? (
                       <span className="inline-flex items-center rounded-md border border-separator/70 bg-surface px-1.5 py-0.5 text-[11px] font-medium text-foreground/80">
                         {issue.cycle.name}
@@ -1222,7 +1391,12 @@ export function IssuesListClient({
                   </span>
 
                   {/* Assignee */}
-                  <div className="hidden w-32 shrink-0 items-center gap-1.5 lg:flex">
+                  <div
+                    className={clsx(
+                      "w-32 shrink-0 items-center gap-1.5",
+                      hidden.has("assignee") ? "hidden" : "hidden lg:flex",
+                    )}
+                  >
                     {issue.assignee ? (
                       <>
                         <span
@@ -1249,6 +1423,12 @@ export function IssuesListClient({
               </div>
             );
           })}
+          {windowed && windowTo < issues.length ? (
+            <div
+              aria-hidden
+              style={{ height: (issues.length - windowTo) * viewport.rowH }}
+            />
+          ) : null}
         </div>
 
         {/* Footer quick-add & Load more */}
@@ -1279,7 +1459,9 @@ export function IssuesListClient({
                 setLoadingMore(true);
                 const params = new URLSearchParams();
 
-                if (filters?.status) params.set("status", filters.status);
+                for (const status of [filters?.status ?? []].flat()) {
+                  params.append("status", status);
+                }
                 if (filters?.priority) params.set("priority", filters.priority);
                 if (filters?.cycleId) params.set("cycleId", filters.cycleId);
                 if (filters?.search) params.set("search", filters.search);

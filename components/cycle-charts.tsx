@@ -244,7 +244,7 @@ export function ScopeSummary({ scope }: { scope: ScopeChange }) {
         <dd className="text-[16px] font-semibold">{scope.added}</dd>
       </div>
       <div>
-        <dt className="text-muted">Cancelled</dt>
+        <dt className="text-muted">Canceled</dt>
         <dd className="text-[16px] font-semibold">{scope.removed}</dd>
       </div>
       <div>

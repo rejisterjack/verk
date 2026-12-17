@@ -11,6 +11,7 @@
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
+import { withLinearFields } from "@/lib/priority";
 import * as issuesService from "@/lib/services/issues";
 
 export async function GET(
@@ -52,7 +53,10 @@ export async function GET(
       },
     );
 
-    return Response.json(result);
+    return Response.json({
+      ...result,
+      issues: result.issues.map(withLinearFields),
+    });
   } catch (error) {
     return jsonError(error);
   }
@@ -89,7 +93,7 @@ export async function POST(
       body,
     );
 
-    return Response.json(issue, { status: 201 });
+    return Response.json(withLinearFields(issue), { status: 201 });
   } catch (error) {
     return jsonError(error);
   }

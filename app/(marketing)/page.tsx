@@ -38,9 +38,9 @@ export default function HomePage() {
 
           {/* Primary Headline */}
           <h1 className="animate-verk-rise-delay-1 mx-auto mt-6 max-w-4xl font-display text-4xl font-semibold tracking-[-0.035em] text-foreground sm:text-6xl md:text-[4.25rem] md:leading-[1.08]">
-            Linear UX. Vercel deploy.
+            Fast issue tracking.
             <br />
-            Neon database. <span className="text-accent">Free forever.</span>
+            Your database. <span className="text-accent">Open source.</span>
           </h1>
 
           {/* Subheading */}

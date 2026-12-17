@@ -104,6 +104,21 @@ describe("resolveApiKey", () => {
     await expect(resolveApiKey(TOKEN)).resolves.toBeNull();
     expect(db.apiKey.update).not.toHaveBeenCalled();
   });
+
+  it("stops an OAuth token at its expiry, and lets a hand-made key run on", async () => {
+    db.apiKey.findFirst.mockResolvedValue(key("MEMBER"));
+    db.membership.findUnique.mockResolvedValue({ role: "OWNER" });
+
+    await resolveApiKey(TOKEN);
+
+    const { where } = db.apiKey.findFirst.mock.calls[0][0];
+
+    expect(where.revokedAt).toBeNull();
+    expect(where.OR).toEqual([
+      { expiresAt: null },
+      { expiresAt: { gt: expect.any(Date) } },
+    ]);
+  });
 });
 
 describe("authenticateRequest with API keys", () => {

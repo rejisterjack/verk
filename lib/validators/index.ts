@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+import { parseEstimate, parsePriority } from "@/lib/priority";
+import { parseIssueStatus } from "@/lib/workflow";
+
 export const roleSchema = z.enum(["OWNER", "ADMIN", "MEMBER", "GUEST"]);
 export const issueStatusSchema = z.enum([
   "BACKLOG",
@@ -35,6 +38,20 @@ export const passwordResetSchema = z.object({
   password: z.string().min(8).max(128),
 });
 
+/** An issue-key prefix: 1 to 7 letters or digits, starting with a letter, stored upper-case. */
+const teamKeySchema = z
+  .string()
+  .trim()
+  .transform((value) => value.toUpperCase())
+  .pipe(
+    z
+      .string()
+      .regex(
+        /^[A-Z][A-Z0-9]{0,6}$/,
+        "A team key is 1 to 7 letters or digits and starts with a letter",
+      ),
+  );
+
 export const createTeamSchema = z.object({
   name: z.string().min(1).max(80),
   slug: z
@@ -43,12 +60,16 @@ export const createTeamSchema = z.object({
     .max(48)
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     .optional(),
+  /** The issue-key prefix (`ENG`). Derived from the slug when omitted. */
+  key: teamKeySchema.optional(),
   /** When set, the team joins this workspace; otherwise one is created for it. */
   workspaceId: z.string().min(1).optional(),
 });
 
 export const updateTeamSchema = z.object({
   name: z.string().min(1).max(80).optional(),
+  /** Renaming a key keeps the old one resolving (see `TeamKeyAlias`). */
+  key: teamKeySchema.optional(),
   slug: z
     .string()
     .min(2)
@@ -56,6 +77,7 @@ export const updateTeamSchema = z.object({
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     .optional(),
   cycleDurationWeeks: z.number().int().min(1).max(8).optional(),
+  cyclesEnabled: z.boolean().optional(),
   githubRepo: z
     .string()
     .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)
@@ -119,12 +141,37 @@ export const estimateSchema = z.enum([
   "THIRTEEN",
 ]);
 
+/**
+ * A coarse status on a write: the stored name or Linear's spelling ("Canceled"). Filters keep
+ * using the plain enum above.
+ */
+export const issueStatusInputSchema = z.preprocess(
+  (value) => parseIssueStatus(value) ?? value,
+  issueStatusSchema,
+);
+
+/**
+ * What a client may send for a priority: the stored name, Linear's integer 0 to 4, or its
+ * label ("High"). Normalised to the stored name before the enum check, so a bad value still
+ * fails with the usual enum message. Use for writes; the enum schema above is for filters.
+ */
+export const priorityInputSchema = z.preprocess(
+  (value) => parsePriority(value) ?? value,
+  prioritySchema,
+);
+
+/** An estimate as the stored name (`THREE`, `XL`) or a number (`3`); `null` and `0` clear it. */
+export const estimateInputSchema = z.preprocess(
+  (value) => parseEstimate(value) ?? value,
+  estimateSchema,
+);
+
 export const createIssueSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().max(20000).optional().default(""),
-  status: issueStatusSchema.optional(),
-  priority: prioritySchema.optional(),
-  estimate: estimateSchema.optional(),
+  status: issueStatusInputSchema.optional(),
+  priority: priorityInputSchema.optional(),
+  estimate: estimateInputSchema.optional(),
   dueDate: z.coerce.date().nullable().optional(),
   startDate: z.coerce.date().nullable().optional(),
   visibility: z.enum(["TEAM", "RESTRICTED"]).optional(),
@@ -144,9 +191,9 @@ export const createIssueSchema = z.object({
 export const updateIssueSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().max(20000).optional(),
-  status: issueStatusSchema.optional(),
-  priority: prioritySchema.optional(),
-  estimate: estimateSchema.optional(),
+  status: issueStatusInputSchema.optional(),
+  priority: priorityInputSchema.optional(),
+  estimate: estimateInputSchema.optional(),
   dueDate: z.coerce.date().nullable().optional(),
   startDate: z.coerce.date().nullable().optional(),
   visibility: z.enum(["TEAM", "RESTRICTED"]).optional(),
@@ -259,9 +306,9 @@ export const BULK_ISSUE_LIMIT = 200;
 /** Fields a bulk edit may change on every selected issue. */
 export const bulkIssuePatchSchema = z
   .object({
-    status: issueStatusSchema.optional(),
-    priority: prioritySchema.optional(),
-    estimate: estimateSchema.optional(),
+    status: issueStatusInputSchema.optional(),
+    priority: priorityInputSchema.optional(),
+    estimate: estimateInputSchema.optional(),
     dueDate: z.coerce.date().nullable().optional(),
     startDate: z.coerce.date().nullable().optional(),
     assigneeId: z.string().cuid().nullable().optional(),

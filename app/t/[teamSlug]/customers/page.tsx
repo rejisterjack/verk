@@ -21,7 +21,7 @@ import {
   listCustomers,
   updateCustomerValue,
 } from "@/lib/services/surface";
-import { issueKey } from "@/lib/utils";
+import { issueKeyFor } from "@/lib/team-key";
 
 export default async function CustomersPage({
   params,
@@ -224,7 +224,7 @@ export default async function CustomersPage({
                                     className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent-soft-foreground hover:underline"
                                     href={`/t/${teamSlug}/issues/${linked.number}`}
                                   >
-                                    {issueKey(teamSlug, linked.number)}
+                                    {issueKeyFor(teamCtx.team, linked.number)}
                                   </NextLink>
                                 ) : null}
                                 <span

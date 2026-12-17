@@ -476,6 +476,10 @@ model Team {
   id                 String   @id @default(cuid())
   name               String
   slug               String   @unique
+  /// The issue-key prefix (`ENG` in `ENG-12`). Unique per workspace and editable; a former key
+  /// stays resolvable through `TeamKeyAlias`. Nullable only so the schema migration is
+  /// additive: the backfill migration gives every existing team one.
+  key                String?
   issueCounter       Int      @default(0)
   workspaceId        String
   cycleDurationWeeks Int      @default(2)
@@ -558,11 +562,28 @@ model Team {
   analyticsSnapshots     AnalyticsSnapshot[]
   integrationCredentials IntegrationCredential[]
   changeProposals        ChangeProposal[]
+  keyAliases             TeamKeyAlias[]
 
+  @@unique([workspaceId, key])
   @@unique([slackTeamId, slackChannelId])
   @@index([slackTeamId])
   @@index([parentId])
   @@index([workspaceId])
+}
+
+/// A former issue key of a team. Renaming a key keeps the old one resolving (links, commit
+/// messages, search). Unique per workspace, and never equal to a live team key there.
+model TeamKeyAlias {
+  id          String   @id @default(cuid())
+  teamId      String
+  workspaceId String
+  key         String
+  createdAt   DateTime @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, key])
+  @@index([teamId])
 }
 
 model Membership {
@@ -1072,6 +1093,13 @@ model ApiKey {
   lastUsedAt  DateTime?
   revokedAt   DateTime?
   oauthAppId  String?
+  /// Set on a token the OAuth server issued: when the access token stops working.
+  /// Null on a hand-made key and on tokens issued before refresh existed.
+  expiresAt        DateTime?
+  /// The hash of the refresh credential that replaces an expired access token. Rotates on every use.
+  refreshTokenHash String?   @unique
+  /// When the refresh credential stops working. Each refresh restarts the window.
+  refreshExpiresAt DateTime?
   createdAt   DateTime  @default(now())
 
   team      Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
@@ -1089,6 +1117,8 @@ model Webhook {
   url         String
   secret      String
   events      String[]
+  /// "verk" (the original `{ event, payload, teamId }` body) or "linear" (Linear's envelope).
+  format      String    @default("verk")
   createdById String
   disabledAt  DateTime?
   createdAt   DateTime  @default(now())
@@ -1979,19 +2009,26 @@ model TwoFactor {
 }
 
 /// An app that signs people in to Verk through OAuth (authorization code + PKCE). Registered by a
-/// team admin. `clientSecretHash` is null for public clients (native or browser apps) that rely on
-/// PKCE alone. Access tokens are ordinary API keys linked back here, so revoking the app revokes them.
+/// team admin, or by itself through dynamic client registration (RFC 7591, `isDynamic`), in which
+/// case it belongs to no team: the person chooses one on the consent screen. `clientSecretHash` is
+/// null for public clients (native or browser apps) that rely on PKCE alone. Access tokens are
+/// ordinary API keys linked back here, so revoking the app revokes them.
 model OAuthApp {
-  id               String   @id @default(cuid())
-  teamId           String
-  name             String
-  clientId         String   @unique
-  clientSecretHash String?
-  redirectUris     String[]
-  createdById      String?
-  createdAt        DateTime @default(now())
+  id                      String    @id @default(cuid())
+  teamId                  String?
+  isDynamic               Boolean   @default(false)
+  name                    String
+  clientId                String    @unique
+  clientSecretHash        String?
+  redirectUris            String[]
+  grantTypes              String[]  @default(["authorization_code", "refresh_token"])
+  responseTypes           String[]  @default(["code"])
+  tokenEndpointAuthMethod String    @default("none")
+  lastUsedAt              DateTime?
+  createdById             String?
+  createdAt               DateTime  @default(now())
 
-  team    Team        @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  team    Team?       @relation(fields: [teamId], references: [id], onDelete: Cascade)
   codes   OAuthCode[]
   apiKeys ApiKey[]
 
@@ -2006,6 +2043,8 @@ model OAuthCode {
   redirectUri   String
   codeChallenge String
   scope         String
+  /// The team the person chose. Null on a code from before the choice existed, which uses the app's.
+  teamId        String?
   expiresAt     DateTime
 
   app OAuthApp @relation(fields: [appId], references: [id], onDelete: Cascade)

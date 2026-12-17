@@ -25,6 +25,8 @@ old one and update its status line.
 | [0014](0014-optional-container-packaging.md) | Container packaging is optional and lives beside the Vercel deploy | Accepted; amended by 0016 as to seeding |
 | [0015](0015-object-storage-is-a-driver.md) | Object storage is a driver, not a vendor: Vercel Blob or any S3-compatible store, always private on S3 | Accepted |
 | [0016](0016-the-database-is-never-seeded.md) | The database is never seeded — every install starts empty | Accepted |
+| [0017](0017-linear-drop-in-parity.md) | Verk targets Linear drop-in parity; extras are flagged or hidden, migrations stay additive | Accepted; its single-state idea is narrowed by 0018 |
+| [0018](0018-workflow-state-at-the-boundary.md) | Linear's workflow vocabulary (Canceled, state type, Duplicate) is accepted and returned at the boundary; the stored two-field model stays | Accepted; refines 0005 |
 
 ## Adding a decision
 

@@ -2,6 +2,11 @@ import { Prisma, Role } from "@/lib/generated/prisma/client";
 import { type AuditEvent, recordAudit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { AuthError, assertRole, requireUser } from "@/lib/rbac";
+import {
+  allocateTeamKey,
+  changeTeamKey,
+  isTeamKeyFree,
+} from "@/lib/services/team-keys";
 import { slugify } from "@/lib/utils";
 import { createTeamSchema, updateTeamSchema } from "@/lib/validators";
 
@@ -37,8 +42,17 @@ export async function createTeam(input: unknown) {
         })
       ).id;
 
+    // An explicit key must be free in the workspace; otherwise one is derived from the slug.
+    if (data.key && !(await isTeamKeyFree(tx, workspaceId, data.key))) {
+      throw new AuthError(
+        `The key ${data.key} is already used in this workspace`,
+        "CONFLICT",
+        409,
+      );
+    }
+    const key = data.key ?? (await allocateTeamKey(tx, workspaceId, slug));
     const team = await tx.team.create({
-      data: { name: data.name, slug, workspaceId },
+      data: { name: data.name, slug, workspaceId, key },
     });
 
     await tx.membership.create({
@@ -68,23 +82,37 @@ export async function updateTeam(
     }
   }
 
-  const { slaHours, ...rest } = data;
+  const { slaHours, key, ...rest } = data;
 
-  const updated = await prisma.team.update({
-    where: { id: teamId },
-    data: {
-      ...rest,
-      ...(slaHours === null
-        ? { slaHours: Prisma.JsonNull }
-        : slaHours !== undefined
-          ? { slaHours }
-          : {}),
-    },
+  const updated = await prisma.$transaction(async (tx) => {
+    // The key changes through its own path: uniqueness, and the old key kept as an alias.
+    if (key !== undefined) {
+      const current = await tx.team.findUnique({
+        where: { id: teamId },
+        select: { id: true, workspaceId: true, key: true },
+      });
+
+      if (!current) throw new AuthError("Team not found", "NOT_FOUND", 404);
+      await changeTeamKey(tx, current, key);
+    }
+
+    return tx.team.update({
+      where: { id: teamId },
+      data: {
+        ...rest,
+        ...(slaHours === null
+          ? { slaHours: Prisma.JsonNull }
+          : slaHours !== undefined
+            ? { slaHours }
+            : {}),
+      },
+    });
   });
 
   // Name only the settings that were sent, never their values (some are tokens).
   const changed = [
     ...Object.keys(rest),
+    ...(key !== undefined ? ["key"] : []),
     ...(slaHours !== undefined ? ["slaHours"] : []),
   ];
 

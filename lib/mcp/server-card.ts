@@ -113,6 +113,7 @@ export function serverCard(origin: string) {
       type: "streamable-http",
       endpoints: {
         teamKey: `${base}/api/mcp`,
+        readOnly: `${base}/api/mcp/readonly`,
         teamScoped: `${base}/api/mcp/teams/{teamId}`,
       },
       protocolVersions: supportedVersions(),
@@ -122,9 +123,16 @@ export function serverCard(origin: string) {
     },
     authentication: {
       schemes: ["bearer"],
-      credentials: ["team API key (verk_…)", "service account (vksa_…)"],
+      // First the way a host connects on its own, then the credentials a person makes.
+      credentials: [
+        "OAuth access token (a host registers itself and the person signs in)",
+        "team API key (verk_…)",
+        "service account (vksa_…)",
+      ],
       protectedResourceMetadata: `${base}/.well-known/oauth-protected-resource`,
       authorizationServerMetadata: `${base}/.well-known/oauth-authorization-server`,
+      dynamicClientRegistration: `${base}/api/oauth/register`,
+      scopes: ["read", "write"],
     },
     capabilities: { tools: {}, resources: {}, prompts: {} },
     instructions: AGENT_INSTRUCTIONS,

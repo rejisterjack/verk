@@ -64,6 +64,19 @@ export const openApiComponents = {
           type: "string",
           enum: ["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"],
         },
+        priorityValue: {
+          type: "integer",
+          minimum: 0,
+          maximum: 4,
+          description:
+            "Linear's priority: 0 No priority, 1 Urgent, 2 High, 3 Medium, 4 Low.",
+        },
+        priorityLabel: { type: "string" },
+        estimate: { type: "string" },
+        estimateValue: {
+          type: ["integer", "null"],
+          description: "The estimate as a number; null when there is none.",
+        },
         revision: { type: "integer" },
         createdAt: { type: "string", format: "date-time" },
         updatedAt: { type: "string", format: "date-time" },
@@ -76,7 +89,19 @@ export const openApiComponents = {
         title: { type: "string", minLength: 1, maxLength: 200 },
         description: { type: "string", maxLength: 20_000 },
         status: { type: "string" },
-        priority: { type: "string" },
+        priority: {
+          description:
+            "A name (`HIGH`), Linear's integer 0 to 4, or a label (`High`, `No priority`).",
+          oneOf: [
+            { type: "string" },
+            { type: "integer", minimum: 0, maximum: 4 },
+          ],
+        },
+        estimate: {
+          description:
+            "A stored name (`THREE`, `XL`) or a number; null or 0 clears it.",
+          oneOf: [{ type: "string" }, { type: "integer" }, { type: "null" }],
+        },
         assigneeId: { type: ["string", "null"] },
         cycleId: { type: ["string", "null"] },
         projectId: { type: ["string", "null"] },

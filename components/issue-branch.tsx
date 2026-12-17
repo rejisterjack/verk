@@ -3,7 +3,9 @@
 import { Button } from "@heroui/react";
 import { useEffect, useState } from "react";
 
-import { issueKey, slugify } from "@/lib/utils";
+import { useTeamKey } from "@/components/team-key-provider";
+import { formatIssueKey } from "@/lib/team-key";
+import { slugify } from "@/lib/utils";
 
 export function IssueBranch({
   githubRepo,
@@ -18,14 +20,15 @@ export function IssueBranch({
   title: string;
   teamId?: string;
 }) {
+  const teamKey = useTeamKey(teamSlug);
   const [copied, setCopied] = useState(false);
   const [pulls, setPulls] = useState<
     { number: number; title: string; url: string; draft?: boolean }[]
   >([]);
   const slug = slugify(title).slice(0, 40);
   const name = slug
-    ? `${issueKey(teamSlug, number).toLowerCase()}-${slug}`
-    : issueKey(teamSlug, number).toLowerCase();
+    ? `${formatIssueKey(teamKey, number).toLowerCase()}-${slug}`
+    : formatIssueKey(teamKey, number).toLowerCase();
 
   useEffect(() => {
     if (!teamId) return;

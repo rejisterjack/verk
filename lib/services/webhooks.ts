@@ -9,7 +9,9 @@ import {
   MAX_ATTEMPTS,
   nextAttemptAt,
 } from "@/lib/webhook-delivery";
-import { signWebhookBody } from "@/lib/webhook-sign";
+import { webhookHeaders } from "@/lib/webhook-sign";
+import { bodyType, WEBHOOK_FORMATS } from "@/lib/webhook-envelope";
+import { linearBody } from "@/lib/services/webhook-body";
 import { AuthError } from "@/lib/errors";
 import { randomToken } from "@/lib/utils";
 
@@ -78,6 +80,8 @@ export const webhookSchema = z.object({
     .array(z.string())
     .min(1)
     .default([...DEFAULT_WEBHOOK_EVENTS]),
+  /** `verk` keeps the original body; `linear` sends Linear's envelope (see lib/webhook-envelope). */
+  format: z.enum(WEBHOOK_FORMATS).default("verk"),
 });
 
 export async function listWebhooks(teamId: string) {
@@ -87,6 +91,7 @@ export async function listWebhooks(teamId: string) {
       id: true,
       url: true,
       events: true,
+      format: true,
       disabledAt: true,
       createdAt: true,
     },
@@ -116,6 +121,7 @@ export async function createWebhook(
       createdById: userId,
       url: data.url,
       events: data.events,
+      format: data.format,
       secret,
     },
   });
@@ -272,12 +278,14 @@ async function attemptDelivery(deliveryId: string) {
       method: "POST",
       redirect: "manual", // a redirect could send us somewhere the URL check never saw
       signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Verk-Event": delivery.event,
-        "X-Verk-Delivery": delivery.id,
-        "X-Verk-Signature": signWebhookBody(hook.secret, delivery.body),
-      },
+      headers: webhookHeaders({
+        format: hook.format,
+        secret: hook.secret,
+        body: delivery.body,
+        event: delivery.event,
+        deliveryId: delivery.id,
+        linearType: bodyType(delivery.body),
+      }),
       body: delivery.body,
     });
 
@@ -330,10 +338,19 @@ export async function dispatchWebhooks(
   teamId: string,
   event: string,
   payload: unknown,
+  /** Only read for a Linear-compatible hook: `updatedFrom` is the previous values of an update. */
+  extra?: { updatedFrom?: Record<string, unknown> | null },
 ) {
   const hooks = await prisma.webhook.findMany({
     where: { teamId, disabledAt: null, events: { has: event } },
   });
+
+  const verkBody = JSON.stringify({ event, payload, teamId });
+  // Built once, and only if some hook asked for it. It falls back to the Verk body for an event
+  // Linear has no equivalent for, so a hook never silently misses an event.
+  const linear = hooks.some((hook) => hook.format === "linear")
+    ? await linearBody(teamId, event, payload, extra?.updatedFrom ?? null)
+    : null;
 
   await Promise.allSettled(
     hooks.map(async (hook) => {
@@ -342,7 +359,7 @@ export async function dispatchWebhooks(
           teamId,
           webhookId: hook.id,
           event,
-          body: JSON.stringify({ event, payload, teamId }),
+          body: hook.format === "linear" && linear ? linear(hook.id) : verkBody,
         },
       });
 

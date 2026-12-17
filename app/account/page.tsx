@@ -4,6 +4,7 @@ import NextLink from "next/link";
 import { redirect } from "next/navigation";
 
 import { ChangePasswordForm } from "@/components/change-password-form";
+import { ConnectedAppsSettings } from "@/components/connected-apps-settings";
 import { PasskeySettings } from "@/components/passkey-settings";
 import { PrivacySettings } from "@/components/privacy-settings";
 import { ProfileForm } from "@/components/profile-form";
@@ -26,6 +27,7 @@ const SECTIONS = [
   { id: "security", label: "Password & 2FA" },
   { id: "passkeys", label: "Passkeys" },
   { id: "sessions", label: "Sessions" },
+  { id: "connected-apps", label: "Connected apps" },
   { id: "teams", label: "Teams" },
   { id: "privacy", label: "Data & privacy" },
 ] as const;
@@ -226,6 +228,17 @@ export default async function AccountPage({
               Sessions
             </h2>
             <SessionSettings />
+          </section>
+
+          {/* Connected apps */}
+          <section
+            className="scroll-mt-20 space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
+            id="connected-apps"
+          >
+            <h2 className="text-[14px] font-semibold text-foreground">
+              Connected apps
+            </h2>
+            <ConnectedAppsSettings />
           </section>
 
           {/* Teams */}

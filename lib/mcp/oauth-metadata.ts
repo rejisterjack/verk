@@ -1,3 +1,9 @@
+import {
+  DEFAULT_SCOPE,
+  GRANT_TYPES,
+  TOKEN_ENDPOINT_AUTH_METHODS,
+} from "@/lib/oauth";
+
 /**
  * The OAuth documents an MCP client looks for before it can use Verk's
  * authorization server (revision 2026-07-28, Authorization): Protected
@@ -11,6 +17,9 @@
 
 /** The MCP endpoint the root documents describe. */
 export const MCP_RESOURCE_PATH = "/api/mcp";
+
+/** The endpoint that only ever offers tools that change nothing. */
+export const MCP_READONLY_RESOURCE_PATH = "/api/mcp/readonly";
 
 type HasHeaders = { headers: { get(name: string): string | null } };
 
@@ -58,23 +67,35 @@ export function protectedResourceMetadata(
     resource: `${origin}${resourcePath}`,
     authorization_servers: [origin],
     bearer_methods_supported: ["header"],
-    scopes_supported: ["read", "write"],
+    // The read-only endpoint offers read tools whatever the token's scope.
+    scopes_supported:
+      resourcePath === MCP_READONLY_RESOURCE_PATH
+        ? ["read"]
+        : ["read", "write"],
     resource_name: "Verk",
     resource_documentation: `${origin}/docs`,
   };
 }
 
-/** RFC 8414: what the authorization server accepts. No dynamic registration:
- * apps are pre-registered by a team admin, so there is no registration_endpoint. */
+/**
+ * RFC 8414: what the authorization server accepts. Clients register themselves
+ * (RFC 7591), so a person connects an MCP host with the URL alone, and the
+ * grant they approve can be refreshed and revoked.
+ */
 export function authorizationServerMetadata(origin: string) {
   return {
     issuer: origin,
     authorization_endpoint: `${origin}/oauth/authorize`,
     token_endpoint: `${origin}/api/oauth/token`,
+    registration_endpoint: `${origin}/api/oauth/register`,
+    revocation_endpoint: `${origin}/api/oauth/revoke`,
+    revocation_endpoint_auth_methods_supported: [
+      ...TOKEN_ENDPOINT_AUTH_METHODS,
+    ],
     response_types_supported: ["code"],
-    grant_types_supported: ["authorization_code"],
+    grant_types_supported: [...GRANT_TYPES],
     code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
+    token_endpoint_auth_methods_supported: [...TOKEN_ENDPOINT_AUTH_METHODS],
     scopes_supported: ["read", "write"],
     authorization_response_iss_parameter_supported: true,
     client_id_metadata_document_supported: false,
@@ -83,20 +104,24 @@ export function authorizationServerMetadata(origin: string) {
 }
 
 /**
- * The challenge on a 401 or 403: where the metadata is, and the least scope
- * the caller should ask for (`read` is a GUEST key, `write` a MEMBER key).
+ * The challenge on a 401 or 403: where the metadata is, and the scopes to ask
+ * for. A client sends the scope straight back in its authorization request, so
+ * it names both: `read` is a GUEST key, `write` a MEMBER key, and the person
+ * picks between them on the consent screen.
  */
 export function wwwAuthenticate(
   origin: string,
   options: {
-    scope?: "read" | "write";
+    scope?: string;
     error?: "invalid_token" | "insufficient_scope";
     description?: string;
   } = {},
 ): string {
-  const parts = [`resource_metadata="${protectedResourceMetadataUrl(origin)}"`];
+  const parts = [
+    `resource_metadata="${protectedResourceMetadataUrl(origin)}"`,
+    `scope="${options.scope ?? DEFAULT_SCOPE}"`,
+  ];
 
-  if (options.scope) parts.push(`scope="${options.scope}"`);
   if (options.error) parts.push(`error="${options.error}"`);
   if (options.description)
     parts.push(`error_description="${options.description.replace(/"/g, "'")}"`);

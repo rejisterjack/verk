@@ -8,7 +8,7 @@ import {
 import { verifyGithubSignature } from "@/lib/github";
 import { rateLimitShared } from "@/lib/rate-limit";
 import { addComment } from "@/lib/services/comments";
-import { issueKey } from "@/lib/utils";
+import { issueKeyFor } from "@/lib/team-key";
 
 /**
  * GitHub webhook (set the content type to JSON and send `pull_request` events).
@@ -103,13 +103,16 @@ export async function POST(request: Request) {
   if (action.kind === "ignore" || !repo) {
     return Response.json({ ok: true, skipped: true });
   }
-  const teams = await prisma.team.findMany({ where: { githubRepo: repo } });
+  const teams = await prisma.team.findMany({
+    where: { githubRepo: repo },
+    include: { keyAliases: { select: { key: true } } },
+  });
   const text = pullRequestText(event);
   const url = event.pull_request?.html_url;
   const touched: string[] = [];
 
   for (const team of teams) {
-    const mentions = findMentions(text, team.slug);
+    const mentions = findMentions(text, team);
 
     if (!mentions.length) continue;
     const owner = await prisma.membership.findFirst({
@@ -126,7 +129,7 @@ export async function POST(request: Request) {
       });
 
       if (!issue) continue;
-      const key = issueKey(team.slug, mention.number);
+      const key = issueKeyFor(team, mention.number);
 
       if (url) {
         const existing = await prisma.issueLink.findFirst({

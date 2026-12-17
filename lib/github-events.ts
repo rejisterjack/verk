@@ -1,10 +1,10 @@
-import { teamKeyPrefix } from "@/lib/utils";
+import { type TeamKeyInfo, teamKeyNames } from "@/lib/team-key";
 
 /**
  * Pure decisions for the GitHub integration: which issues a pull request mentions, whether it
  * says it closes them, and what each GitHub event should do. The route and the service do the I/O.
  *
- * Issue keys look like `ENG-12` (the first three letters of the team slug, or the whole slug).
+ * Issue keys look like `ENG-12` (the team's key, a key it used to have, or the whole slug).
  * "Closing" words follow GitHub's own list: close(s/d), fix(es/ed), resolve(s/d). They only count
  * directly before a key, so "this does not fix ENG-12" is still read as a close; people who want
  * a link without closing just leave the verb out.
@@ -19,8 +19,11 @@ function escapeRegExp(value: string) {
 export type MentionedIssue = { number: number; closes: boolean };
 
 /** Every distinct issue key in `text` for this team, with whether a closing word precedes it. */
-export function findMentions(text: string, teamSlug: string): MentionedIssue[] {
-  const prefixes = [...new Set([teamKeyPrefix(teamSlug), teamSlug])]
+export function findMentions(
+  text: string,
+  team: TeamKeyInfo,
+): MentionedIssue[] {
+  const prefixes = teamKeyNames(team)
     .filter(Boolean)
     .map(escapeRegExp)
     .join("|");

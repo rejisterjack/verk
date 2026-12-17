@@ -171,7 +171,8 @@ Copy [`.env.example`](.env.example). The four required variables run the hosted 
 | `AI_API_KEY`                               | Turns on the agent, AI suggestions and semantic embeddings; embedding endpoint/model are optional                        |
 | `CREDENTIAL_ENCRYPTION_KEY`                | Optional 32-byte base64 key for the workspace integration credential vault                                               |
 | `MCP_RATE_LIMIT_PER_KEY` / `MCP_RATE_LIMIT_PER_IP` | Optional. MCP request budgets per minute (defaults 240 per key, 600 per client IP) |
-| `VERK_KNOWLEDGE_WORKSPACE` / `VERK_PHASES` / `VERK_AGENT_CONTEXT` / `VERK_PUBLIC_SHARING` | Optional. Kill switches for the staged surfaces (ADR 0011): on unless set to `"0"`, which hides that surface's pages, REST routes, MCP tools and GraphQL fields |
+| `VERK_KNOWLEDGE_WORKSPACE` / `VERK_PHASES` | Optional. Opt-in surfaces that overlap Linear's Docs and project milestones (ADR 0017): **off** unless set to `"1"`. Off hides the surface's pages, REST routes, MCP tools and GraphQL fields |
+| `VERK_AGENT_CONTEXT` / `VERK_PUBLIC_SHARING` | Optional. Kill switches for the staged surfaces (ADR 0011): on unless set to `"0"` |
 | `VERK_COLLABORATION_URL` / `NEXT_PUBLIC_VERK_COLLABORATION_URL` / `VERK_COLLAB_PORT` | Optional. Realtime collaboration server; see [docs/knowledge-phases-agents.md](docs/knowledge-phases-agents.md) |
 
 Every runtime variable the code reads is listed in [`.env.example`](.env.example). Build-time and script-only inputs are documented where they are used: `SENTRY_AUTH_TOKEN` (Sentry sourcemap upload at build) and the `PERF_*` variables for `bun run perf:gate` (`scripts/performance-gate.mts`).

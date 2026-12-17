@@ -15,7 +15,7 @@ import {
   snippet,
   toTsQuery,
 } from "@/lib/search";
-import { teamKeyPrefix } from "@/lib/utils";
+import { resolveTeamKeys } from "@/lib/services/team-keys";
 
 export type SearchHit = {
   kind: SearchKind;
@@ -115,8 +115,8 @@ async function searchTeamLive(
     limit?: number;
   } = {},
 ): Promise<SearchResult> {
-  const key = teamKeyPrefix(teamSlug);
-  const parsed = parseQuery(rawQuery, key);
+  const { key, keys } = await resolveTeamKeys(teamId, teamSlug);
+  const parsed = parseQuery(rawQuery, keys);
   const applied: string[] = [];
 
   if (isEmptyQuery(parsed))
@@ -525,7 +525,7 @@ async function searchIndex(
     cursor?: string | null;
   },
 ): Promise<SearchResult> {
-  const key = teamKeyPrefix(teamSlug);
+  const { key } = await resolveTeamKeys(teamId, teamSlug);
   const me = opts.userId ?? "";
   const isAdmin = opts.role === "ADMIN" || opts.role === "OWNER" ? true : false;
   const limit = opts.limit ?? 20;
@@ -827,7 +827,10 @@ export async function searchTeam(
     cursor?: string | null;
   } = {},
 ): Promise<SearchResult> {
-  const parsed = parseQuery(rawQuery, teamKeyPrefix(teamSlug));
+  const parsed = parseQuery(
+    rawQuery,
+    (await resolveTeamKeys(teamId, teamSlug)).keys,
+  );
 
   if (isEmptyQuery(parsed)) {
     return { query: rawQuery, hits: [], applied: [], nextCursor: null };

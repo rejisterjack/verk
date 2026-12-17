@@ -20,6 +20,42 @@ export const SORT_OPTIONS = [
   "title",
 ] as const;
 
+/** Row properties the Display popover can hide. */
+export const LIST_PROPERTIES = [
+  "priority",
+  "id",
+  "status",
+  "labels",
+  "project",
+  "estimate",
+  "due",
+  "cycle",
+  "assignee",
+] as const;
+export type ListProperty = (typeof LIST_PROPERTIES)[number];
+export const PROPERTY_LABELS: Record<ListProperty, string> = {
+  priority: "Priority",
+  id: "ID",
+  status: "Status",
+  labels: "Labels",
+  project: "Project",
+  estimate: "Estimate",
+  due: "Due date",
+  cycle: "Cycle",
+  assignee: "Assignee",
+};
+
+/** `listHide=labels,cycle` -> the properties left off the rows; unknown names are ignored. */
+export function parseHiddenProperties(value: unknown): ListProperty[] {
+  const raw = Array.isArray(value) ? value.join(",") : String(value ?? "");
+
+  return raw
+    .split(",")
+    .filter((name): name is ListProperty =>
+      LIST_PROPERTIES.includes(name as ListProperty),
+    );
+}
+
 export type GroupBy = (typeof GROUP_OPTIONS)[number];
 export type SortBy = (typeof SORT_OPTIONS)[number];
 
@@ -96,19 +132,32 @@ export type DisplayGroup = {
   count: number;
   /** Index in `rows` where this group starts. */
   start: number;
+  /** 0 for a group, 1 for a sub-group nested in the group above it. */
+  level: 0 | 1;
+  /** Which field the key belongs to, so the header can name it. */
+  by: GroupBy;
 };
+
+export function parseSubGroup(value: unknown, groupBy: GroupBy): GroupBy {
+  const sub = parseGroupBy(value);
+
+  return groupBy === "none" || sub === groupBy ? "none" : sub;
+}
 
 export function orderForDisplay<T extends DisplayRow>(
   input: T[],
   groupBy: GroupBy,
   sortBy: SortBy,
-  /** Project id → name, so project groups sort by name instead of by id. */
+  /** Project id to name, so project groups sort by name instead of by id. */
   projectNames: Record<string, string> = {},
+  subGroupBy: GroupBy = "none",
 ): { rows: T[]; groups: DisplayGroup[] } {
   // Decorate with the original position so every comparison falls back to it: the sort is stable
   // and "Default order" leaves the server's order untouched.
   const indexed = input.map((row, index) => ({ row, index }));
-  const bySort = (a: (typeof indexed)[number], b: (typeof indexed)[number]) => {
+
+  type Entry = (typeof indexed)[number];
+  const bySort = (a: Entry, b: Entry) => {
     let diff = 0;
 
     if (sortBy === "priority") {
@@ -133,35 +182,56 @@ export function orderForDisplay<T extends DisplayRow>(
     return { rows: indexed.sort(bySort).map((entry) => entry.row), groups: [] };
   }
 
-  const buckets = new Map<string, typeof indexed>();
+  /** Buckets the entries by one field, in the order its headers should appear. */
+  const bucket = (entries: Entry[], by: GroupBy): [string, Entry[]][] => {
+    const buckets = new Map<string, Entry[]>();
 
-  for (const entry of indexed) {
-    const key = groupKey(entry.row, groupBy);
+    for (const entry of entries) {
+      const key = groupKey(entry.row, by);
 
-    buckets.set(key, [...(buckets.get(key) ?? []), entry]);
-  }
-  const nameOf = (key: string) =>
-    groupBy === "project" ? (projectNames[key] ?? key) : key;
-  const keys = [...buckets.keys()].sort((a, b) => {
-    // "Not set" always goes last.
-    if (a === "" || b === "") return a === "" ? (b === "" ? 0 : 1) : -1;
-    if (groupBy === "status")
-      return (STATUS_RANK[a] ?? 9) - (STATUS_RANK[b] ?? 9);
-    if (groupBy === "priority")
-      return (PRIORITY_RANK[a] ?? 9) - (PRIORITY_RANK[b] ?? 9);
+      buckets.set(key, [...(buckets.get(key) ?? []), entry]);
+    }
+    const nameOf = (key: string) =>
+      by === "project" ? (projectNames[key] ?? key) : key;
+    const keys = [...buckets.keys()].sort((a, b) => {
+      // "Not set" always goes last.
+      if (a === "" || b === "") return a === "" ? (b === "" ? 0 : 1) : -1;
+      if (by === "status") return (STATUS_RANK[a] ?? 9) - (STATUS_RANK[b] ?? 9);
+      if (by === "priority")
+        return (PRIORITY_RANK[a] ?? 9) - (PRIORITY_RANK[b] ?? 9);
 
-    return nameOf(a).localeCompare(nameOf(b), undefined, {
-      sensitivity: "base",
+      return nameOf(a).localeCompare(nameOf(b), undefined, {
+        sensitivity: "base",
+      });
     });
-  });
+
+    return keys.map((key) => [key, buckets.get(key)!]);
+  };
   const rows: T[] = [];
   const groups: DisplayGroup[] = [];
 
-  for (const key of keys) {
-    const members = buckets.get(key)!.sort(bySort);
-
-    groups.push({ key, count: members.length, start: rows.length });
-    rows.push(...members.map((entry) => entry.row));
+  for (const [key, members] of bucket(indexed, groupBy)) {
+    groups.push({
+      key,
+      count: members.length,
+      start: rows.length,
+      level: 0,
+      by: groupBy,
+    });
+    if (subGroupBy === "none" || subGroupBy === groupBy) {
+      rows.push(...members.sort(bySort).map((entry) => entry.row));
+      continue;
+    }
+    for (const [subKey, subMembers] of bucket(members, subGroupBy)) {
+      groups.push({
+        key: subKey,
+        count: subMembers.length,
+        start: rows.length,
+        level: 1,
+        by: subGroupBy,
+      });
+      rows.push(...subMembers.sort(bySort).map((entry) => entry.row));
+    }
   }
 
   return { rows, groups };

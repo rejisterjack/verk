@@ -1,7 +1,6 @@
 import { notFound } from "next/navigation";
 
 import { prisma } from "@/lib/db";
-import { agentContextEnabled } from "@/lib/feature-flags";
 import { canSeeIssue } from "@/lib/services/guest-scope";
 import { IssueEditor } from "@/components/issue-editor";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -35,10 +34,7 @@ export default async function IssueDetailPage({
 
   if (!issue || !(await canSeeIssue(team.id, user.id, issue))) notFound();
 
-  const [starred, readerIds] = await Promise.all([
-    favoriteIds(user.id, team.id, "issue"),
-    issuesService.listIssueReaderIds(issue.id),
-  ]);
+  const starred = await favoriteIds(user.id, team.id, "issue");
   const [cycles, members, projects, labels, workflows] = await Promise.all([
     cyclesService.listCycles(team.id),
     membersService.listMembers(team.id),
@@ -64,11 +60,6 @@ export default async function IssueDetailPage({
 
   return (
     <IssueEditor
-      agentBriefHref={
-        agentContextEnabled()
-          ? `/t/${teamSlug}/agent/brief?kind=issue&id=${issue.id}`
-          : null
-      }
       archived={Boolean(issue.archivedAt)}
       canDelete={canDelete}
       createdAt={issue.createdAt.toISOString()}
@@ -87,7 +78,6 @@ export default async function IssueDetailPage({
         estimate: issue.estimate,
         dueDate: issue.dueDate?.toISOString() ?? null,
         startDate: issue.startDate?.toISOString() ?? null,
-        visibility: issue.visibility,
         assigneeId: issue.assigneeId,
         cycleId: issue.cycleId,
         projectId: issue.projectId,
@@ -110,7 +100,6 @@ export default async function IssueDetailPage({
       phases={phases}
       projects={projects.map((p) => ({ id: p.id, name: p.name }))}
       readOnly={isGuest}
-      readerIds={readerIds}
       slaHours={team.slaHours}
       slaWindow={{
         timezone: team.timezone,

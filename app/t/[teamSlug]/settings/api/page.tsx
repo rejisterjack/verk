@@ -1,7 +1,10 @@
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 
+import { McpConnect } from "@/components/mcp-connect";
 import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { SettingsTabs } from "@/components/settings-tabs";
+import { requestOrigin } from "@/lib/mcp/oauth-metadata";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { WEBHOOK_EVENTS } from "@/lib/services/webhooks";
 
@@ -32,11 +35,13 @@ export default async function ApiSettingsPage({
   }
 
   const teamId = teamCtx.team.id;
+  // The origin this person is using, so the MCP URL pasted into a host is one that works for them.
+  const origin = requestOrigin({ headers: await headers() });
 
   return (
     <SettingsPage width="md">
       <SettingsHeader
-        description="REST groups live under /api/teams. Webhooks you create can subscribe to these events."
+        description="Connect an AI agent over MCP with a URL, and reach REST groups under /api/teams. Webhooks you create can subscribe to these events."
         title="API & keys"
       />
       <SettingsTabs
@@ -55,6 +60,8 @@ export default async function ApiSettingsPage({
       />
 
       <div className="space-y-5">
+        <McpConnect origin={origin} />
+
         <section className="rounded-xl border border-separator bg-overlay p-5 shadow-sm">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[14px] font-semibold text-foreground">

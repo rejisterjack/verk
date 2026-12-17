@@ -81,6 +81,7 @@ export function IssueReleaseField({
       <SelectField
         clearable
         label="Release"
+        layout="row"
         name="releaseId"
         options={releases.map((release) => ({
           id: release.id,
@@ -97,6 +98,7 @@ export function IssueReleaseField({
       {releaseId ? (
         <SelectField
           label="Pipeline stage"
+          layout="row"
           name="releaseStageId"
           options={stages.map((stage) => ({ id: stage.id, label: stage.name }))}
           placeholder="Stage"

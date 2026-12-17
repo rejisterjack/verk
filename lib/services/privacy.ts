@@ -5,7 +5,7 @@ import {
   DELETED_USER_NAME,
   erasureBlockers,
 } from "@/lib/privacy";
-import { teamKeyPrefix } from "@/lib/utils";
+import { issueKeyFor } from "@/lib/team-key";
 
 /**
  * Everything Verk holds about one person, as JSON they can keep: their profile, memberships,
@@ -54,7 +54,7 @@ export async function exportMyData(userId: string) {
         status: true,
         priority: true,
         createdAt: true,
-        team: { select: { slug: true } },
+        team: { select: { slug: true, key: true } },
       },
       orderBy: { createdAt: "desc" },
       take: 20_000,
@@ -64,7 +64,12 @@ export async function exportMyData(userId: string) {
       select: {
         body: true,
         createdAt: true,
-        issue: { select: { number: true, team: { select: { slug: true } } } },
+        issue: {
+          select: {
+            number: true,
+            team: { select: { slug: true, key: true } },
+          },
+        },
       },
       orderBy: { createdAt: "desc" },
       take: 20_000,
@@ -95,7 +100,7 @@ export async function exportMyData(userId: string) {
     })),
     apiKeys: user.apiKeys,
     issuesCreated: issues.map((i) => ({
-      key: `${teamKeyPrefix(i.team.slug)}-${i.number}`,
+      key: issueKeyFor(i.team, i.number),
       title: i.title,
       description: i.description,
       status: i.status,
@@ -103,7 +108,7 @@ export async function exportMyData(userId: string) {
       createdAt: i.createdAt,
     })),
     comments: comments.map((c) => ({
-      issue: `${teamKeyPrefix(c.issue.team.slug)}-${c.issue.number}`,
+      issue: issueKeyFor(c.issue.team, c.issue.number),
       body: c.body,
       createdAt: c.createdAt,
     })),

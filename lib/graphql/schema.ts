@@ -18,6 +18,15 @@ import {
   knowledgeWorkspaceEnabled,
   phasesEnabled,
 } from "@/lib/feature-flags";
+import {
+  estimateValue,
+  parseEstimate,
+  parsePriority,
+  priorityLabel,
+  priorityValue,
+  stateType,
+} from "@/lib/priority";
+import { parseIdentifier } from "@/lib/linear-urls";
 import { assertRole } from "@/lib/roles";
 import * as comments from "@/lib/services/comments";
 import * as cycles from "@/lib/services/cycles";
@@ -26,6 +35,7 @@ import * as labels from "@/lib/services/labels";
 import { canSeeIssue, guestIssueScope } from "@/lib/services/guest-scope";
 import * as projects from "@/lib/services/projects";
 import { getWorkflow } from "@/lib/services/workflow";
+import { formatIssueKey, resolveTeamKey } from "@/lib/team-key";
 
 /**
  * GraphQL over the same services the REST API and MCP use, so every permission check, validation
@@ -86,6 +96,36 @@ export const typeDefs = /* GraphQL */ `
     createdAt: String!
     author: User
   }
+  """
+  Linear's workflow state of an issue: name, type (backlog, unstarted, started, completed,
+  canceled) and colour.
+  """
+  type IssueState {
+    id: ID!
+    name: String!
+    type: String!
+    color: String!
+  }
+  type IssueTeam {
+    id: ID!
+    key: String!
+    name: String!
+  }
+  type IssuePayload {
+    success: Boolean!
+    issue: Issue
+  }
+  type CommentPayload {
+    success: Boolean!
+    comment: Comment
+  }
+  type SuccessPayload {
+    success: Boolean!
+  }
+  input CommentCreateInput {
+    issueId: ID!
+    body: String!
+  }
   type Issue {
     id: ID!
     number: Int!
@@ -93,7 +133,24 @@ export const typeDefs = /* GraphQL */ `
     description: String!
     status: IssueStatus!
     priority: Priority!
+    """
+    The issue key, such as ENG-123. \`issue(id:)\` accepts it too.
+    """
+    identifier: String!
+    """
+    Linear's priority: 0 No priority, 1 Urgent, 2 High, 3 Medium, 4 Low.
+    """
+    priorityValue: Int!
+    priorityLabel: String!
     estimate: String!
+    """
+    The estimate as a number; null when there is none.
+    """
+    estimateValue: Int
+    """
+    The state's type: backlog, unstarted, started, completed or canceled.
+    """
+    stateType: String!
     dueDate: String
     startDate: String
     revision: Int!
@@ -105,10 +162,34 @@ export const typeDefs = /* GraphQL */ `
     project: Project
     labels: [Label!]!
     comments: [Comment!]!
+    """
+    The workflow state (Linear's \`state\`): the issue's own status when it has one, else the
+    first state of its type.
+    """
+    state: IssueState
+    team: IssueTeam
+    parent: Issue
+    children: [Issue!]!
   }
   type IssuePage {
     issues: [Issue!]!
     nextCursor: String
+    """
+    The same page as a Relay connection: nodes, edges with a cursor each, and pageInfo.
+    """
+    nodes: [Issue!]!
+    edges: [IssueEdge!]!
+    pageInfo: PageInfo!
+  }
+  type IssueEdge {
+    node: Issue!
+    cursor: String!
+  }
+  type PageInfo {
+    hasNextPage: Boolean!
+    hasPreviousPage: Boolean!
+    startCursor: String
+    endCursor: String
   }
 
   type Initiative {
@@ -205,12 +286,25 @@ export const typeDefs = /* GraphQL */ `
     filter: String
     cursor: String
     take: Int
+    """
+    Relay names for take and cursor; they win when both are given.
+    """
+    first: Int
+    after: String
   }
   input CreateIssueInput {
     title: String!
     description: String
     status: IssueStatus
     priority: Priority
+    """
+    Linear's priority as an integer (0 to 4). Use this or priority, not both.
+    """
+    priorityValue: Int
+    """
+    The estimate as a number on the team's scale; 0 or null clears it.
+    """
+    estimateValue: Int
     assigneeId: ID
     cycleId: ID
     projectId: ID
@@ -221,6 +315,14 @@ export const typeDefs = /* GraphQL */ `
     description: String
     status: IssueStatus
     priority: Priority
+    """
+    Linear's priority as an integer (0 to 4). Use this or priority, not both.
+    """
+    priorityValue: Int
+    """
+    The estimate as a number on the team's scale; 0 or null clears it.
+    """
+    estimateValue: Int
     assigneeId: ID
     cycleId: ID
     projectId: ID
@@ -246,7 +348,7 @@ export const typeDefs = /* GraphQL */ `
 
   type Query {
     issue(id: ID, number: Int): Issue
-    issues(filter: IssueFilterInput): IssuePage!
+    issues(filter: IssueFilterInput, first: Int, after: String): IssuePage!
     projects: [Project!]!
     cycles: [Cycle!]!
     labels: [Label!]!
@@ -312,6 +414,14 @@ export const typeDefs = /* GraphQL */ `
   }
 
   type Mutation {
+    """
+    Linear-shaped twins of the mutations below: they answer { success, ... } instead of the row.
+    """
+    issueCreate(input: CreateIssueInput!): IssuePayload!
+    issueUpdate(id: ID!, input: UpdateIssueInput!): IssuePayload!
+    issueArchive(id: ID!): SuccessPayload!
+    issueUnarchive(id: ID!): SuccessPayload!
+    commentCreate(input: CommentCreateInput!): CommentPayload!
     createIssue(input: CreateIssueInput!): Issue!
     updateIssue(id: ID!, input: UpdateIssueInput!): Issue!
     addComment(issueId: ID!, body: String!): Comment!
@@ -449,6 +559,40 @@ export type GqlContext = {
 
 type Json = Record<string, unknown>;
 
+/**
+ * Linear's write inputs name the integer fields `priority` and `estimate`; here the enum already
+ * owns `priority`, so the integers arrive as `priorityValue` and `estimateValue` and are folded
+ * into the stored fields the services validate.
+ */
+function linearWriteInput(input: Json): Json {
+  const { priorityValue: value, estimateValue: estimate, ...rest } = input;
+  const out: Json = { ...rest };
+
+  if (value !== undefined) {
+    if (value === null || rest.priority !== undefined) {
+      throw new GraphQLError(
+        value === null
+          ? "priorityValue cannot be null; use 0 for no priority"
+          : "Send priority or priorityValue, not both",
+      );
+    }
+    const name = parsePriority(value);
+
+    if (!name) throw new GraphQLError("priorityValue must be 0 to 4");
+    out.priority = name;
+  }
+  if (estimate !== undefined) {
+    const name = parseEstimate(estimate);
+
+    if (!name) {
+      throw new GraphQLError("estimateValue is not on the team's scale");
+    }
+    out.estimate = name;
+  }
+
+  return out;
+}
+
 const iso = (value: unknown) =>
   value instanceof Date ? value.toISOString() : (value ?? null);
 
@@ -465,9 +609,38 @@ async function gqlWorkspaceId(ctx: GqlContext) {
   return team.workspaceId;
 }
 
-function shapeIssue(row: Json) {
+/** This endpoint's team: its key, and every key it answers to (the current one first). */
+async function teamKeysOf(ctx: GqlContext) {
+  const { prisma } = await import("@/lib/db");
+  const team = await prisma.team.findUnique({
+    where: { id: ctx.teamId },
+    select: { slug: true, key: true, keyAliases: { select: { key: true } } },
+  });
+
+  return team
+    ? {
+        key: resolveTeamKey(team),
+        keys: [
+          resolveTeamKey(team),
+          ...team.keyAliases.map((alias) => alias.key),
+        ],
+      }
+    : { key: "VRK", keys: ["VRK"] };
+}
+
+async function teamKeyOf(ctx: GqlContext) {
+  return (await teamKeysOf(ctx)).key;
+}
+
+function shapeIssue(row: Json, teamKey: string, ctx?: GqlContext) {
   return {
     ...row,
+    ...(ctx ? lazyIssueFields(row, teamKey, ctx) : {}),
+    identifier: formatIssueKey(teamKey, row.number as number | undefined),
+    priorityValue: priorityValue(row.priority as string | undefined),
+    priorityLabel: priorityLabel(row.priority as string | undefined),
+    estimateValue: estimateValue(row.estimate as string | undefined),
+    stateType: stateType(row.status as string | undefined),
     dueDate: iso(row.dueDate),
     startDate: iso(row.startDate),
     createdAt: iso(row.createdAt),
@@ -475,6 +648,55 @@ function shapeIssue(row: Json) {
     labels: ((row.labels as { label: Json }[] | undefined) ?? []).map(
       (entry) => entry.label,
     ),
+  };
+}
+
+/**
+ * Fields that need a lookup, as functions so they run only when a query asks for them
+ * (graphql-js calls a function-valued property of the source).
+ */
+function lazyIssueFields(row: Json, teamKey: string, ctx: GqlContext) {
+  return {
+    async state() {
+      const rows = await getWorkflow(ctx.teamId);
+      const type = stateType(row.status as string | undefined);
+      const own = rows.find((status) => status.id === row.workflowStatusId);
+
+      return own ?? rows.find((status) => status.type === type) ?? null;
+    },
+    async team() {
+      const { prisma } = await import("@/lib/db");
+      const team = await prisma.team.findUnique({
+        where: { id: ctx.teamId },
+        select: { id: true, name: true },
+      });
+
+      return team ? { id: team.id, key: teamKey, name: team.name } : null;
+    },
+    async parent() {
+      if (!row.parentId) return null;
+      const parent = await issues.getIssueById(
+        ctx.teamId,
+        row.parentId as string,
+      );
+
+      if (!parent || !(await canSeeIssue(ctx.teamId, ctx.userId, parent))) {
+        return null;
+      }
+
+      return shapeIssue(parent as unknown as Json, teamKey, ctx);
+    },
+    async children() {
+      const page = await issues.listIssues(
+        ctx.teamId,
+        { parentId: row.id },
+        { userId: ctx.userId },
+      );
+
+      return page.issues.map((child) =>
+        shapeIssue(child as unknown as Json, teamKey, ctx),
+      );
+    },
   };
 }
 
@@ -495,23 +717,60 @@ const resolvers = {
     if (args.id == null && args.number == null) {
       throw new AuthError("Pass an id or a number", "BAD_REQUEST", 400);
     }
+    // Linear accepts an identifier where an id goes: `issue(id: "ENG-123")`. A key of this
+    // team, current or old, finds the issue by number; another team's key finds nothing.
+    const identifier = args.id != null ? parseIdentifier(args.id) : null;
+    let number = args.number;
+
+    if (identifier) {
+      const { keys } = await teamKeysOf(ctx);
+
+      if (!keys.includes(identifier.key)) return null;
+      number = identifier.number;
+    }
     const row =
-      args.id != null
+      args.id != null && !identifier
         ? await issues.getIssueById(ctx.teamId, args.id)
-        : await issues.getIssueByNumber(ctx.teamId, args.number!);
+        : await issues.getIssueByNumber(ctx.teamId, number!);
 
     if (row && !(await canSeeIssue(ctx.teamId, ctx.userId, row))) return null;
 
-    return row ? shapeIssue(row as unknown as Json) : null;
+    return row
+      ? shapeIssue(row as unknown as Json, await teamKeyOf(ctx), ctx)
+      : null;
   },
-  async issues(args: { filter?: Json }, ctx: GqlContext) {
-    const result = await issues.listIssues(ctx.teamId, args.filter ?? {}, {
+  async issues(
+    args: { filter?: Json; first?: number | null; after?: string | null },
+    ctx: GqlContext,
+  ) {
+    const filter: Json = { ...(args.filter ?? {}) };
+    const first = args.first ?? (filter.first as number | undefined);
+    const after = args.after ?? (filter.after as string | undefined);
+
+    delete filter.first;
+    delete filter.after;
+    if (first != null) filter.take = first;
+    if (after) filter.cursor = after;
+    const result = await issues.listIssues(ctx.teamId, filter, {
       userId: ctx.userId,
     });
+    const key = await teamKeyOf(ctx);
+    const nodes = result.issues.map((row) =>
+      shapeIssue(row as unknown as Json, key, ctx),
+    );
+    const ids = result.issues.map((row) => String((row as Json).id));
 
     return {
-      issues: result.issues.map((row) => shapeIssue(row as unknown as Json)),
+      issues: nodes,
       nextCursor: result.nextCursor ?? null,
+      nodes,
+      edges: nodes.map((node, index) => ({ node, cursor: ids[index]! })),
+      pageInfo: {
+        hasNextPage: Boolean(result.nextCursor),
+        hasPreviousPage: Boolean(after),
+        startCursor: ids[0] ?? null,
+        endCursor: ids[ids.length - 1] ?? null,
+      },
     };
   },
   async projects(_args: unknown, ctx: GqlContext) {
@@ -854,21 +1113,45 @@ const resolvers = {
     const created = await issues.createIssue(
       ctx.teamId,
       ctx.userId,
-      args.input,
+      linearWriteInput(args.input),
     );
 
-    return shapeIssue(created as unknown as Json);
+    return shapeIssue(created as unknown as Json, await teamKeyOf(ctx), ctx);
   },
   async updateIssue(args: { id: string; input: Json }, ctx: GqlContext) {
     const updated = await issues.updateIssue(
       ctx.teamId,
       args.id,
-      args.input,
+      linearWriteInput(args.input),
       ctx.role,
       ctx.userId,
     );
 
-    return shapeIssue(updated as unknown as Json);
+    return shapeIssue(updated as unknown as Json, await teamKeyOf(ctx), ctx);
+  },
+  async issueCreate(args: { input: Json }, ctx: GqlContext) {
+    const issue = await resolvers.createIssue(args, ctx);
+
+    return { success: true, issue };
+  },
+  async issueUpdate(args: { id: string; input: Json }, ctx: GqlContext) {
+    const issue = await resolvers.updateIssue(args, ctx);
+
+    return { success: true, issue };
+  },
+  async issueArchive(args: { id: string }, ctx: GqlContext) {
+    return { success: await resolvers.archiveIssue(args, ctx) };
+  },
+  async issueUnarchive(args: { id: string }, ctx: GqlContext) {
+    return { success: await resolvers.restoreIssue(args, ctx) };
+  },
+  async commentCreate(
+    args: { input: { issueId: string; body: string } },
+    ctx: GqlContext,
+  ) {
+    const comment = await resolvers.addComment(args.input, ctx);
+
+    return { success: true, comment };
   },
   async addComment(args: { issueId: string; body: string }, ctx: GqlContext) {
     return comments.addComment(ctx.teamId, args.issueId, ctx.userId, {

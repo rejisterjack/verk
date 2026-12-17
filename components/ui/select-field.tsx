@@ -22,6 +22,11 @@ type SelectFieldProps = {
   className?: string;
   triggerClassName?: string;
   size?: "sm" | "md";
+  /**
+   * `row` lays the field out as a property row: the label on the left, a quiet value button on
+   * the right with no box until it is hovered. For side panels listing an issue's properties.
+   */
+  layout?: "stack" | "row";
   "aria-label"?: string;
 };
 
@@ -42,10 +47,12 @@ export function SelectField({
   className,
   triggerClassName,
   size = "md",
+  layout = "stack",
   "aria-label": ariaLabel,
 }: SelectFieldProps) {
   const controlled = value !== undefined;
   const compact = size === "sm";
+  const row = layout === "row";
 
   return (
     <Select
@@ -53,7 +60,12 @@ export function SelectField({
         ? { value: value ?? null }
         : { defaultValue: defaultValue ?? undefined })}
       aria-label={hideLabel ? (ariaLabel ?? label) : ariaLabel}
-      className={className}
+      className={[
+        row && "flex-row items-center justify-between gap-2",
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
       fullWidth={fullWidth}
       isDisabled={isDisabled}
       isRequired={isRequired}
@@ -70,7 +82,12 @@ export function SelectField({
       {hideLabel ? null : (
         <Label
           className={
-            compact ? "!text-[12px] !font-medium !text-muted" : undefined
+            [
+              compact && "!text-[12px] !font-medium !text-muted",
+              row && "w-16 shrink-0",
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined
           }
         >
           {label}
@@ -81,6 +98,8 @@ export function SelectField({
           "min-w-0",
           compact &&
             "!h-7 !min-h-7 !items-center !gap-1 !px-2.5 !py-0 !text-[12px] !leading-none [&_.select__value]:!flex [&_.select__value]:!h-full [&_.select__value]:!items-center [&_.select__value]:!text-[12px] [&_.select__value]:!leading-none [&>svg]:!static [&>svg]:!m-0 [&>svg]:!top-auto [&_.select__indicator]:!size-3.5 [&_.select__clear-button]:!size-4",
+          row &&
+            "!min-w-0 !flex-1 !border-transparent !bg-transparent !shadow-none hover:!bg-default",
           triggerClassName,
         ]
           .filter(Boolean)

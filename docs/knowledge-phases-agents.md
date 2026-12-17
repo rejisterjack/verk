@@ -5,18 +5,21 @@ permission matrices, MCP usage examples, and recovery procedures.
 
 ## Feature flags
 
-The four staged surfaces are GA and **on in every environment unless switched off**
-([ADR 0011](decisions/0011-staged-surfaces-ga-opt-out-flags.md)): set a flag to `0` to turn
-its surface off. Flags are read at request time — no migration is ever required to back
+Two of the four staged surfaces — **phases** and the **knowledge workspace** — are **off
+unless opted in** with `1` ([ADR 0017](decisions/0017-linear-drop-in-parity.md)): they
+overlap Linear's project milestones and Docs. The other two (agent context, public sharing)
+stay GA and **on unless switched off** with `0`
+([ADR 0011](decisions/0011-staged-surfaces-ga-opt-out-flags.md)). Flags are read at
+request time — no migration is ever required to back
 out. A switched-off surface disappears whole: its pages, its REST routes (404), its MCP
 tools and resources (not offered) and its GraphQL fields (`NOT_FOUND`).
 
 | Flag | Env var | Controls |
 | --- | --- | --- |
-| Knowledge workspace | `VERK_KNOWLEDGE_WORKSPACE` (`0` to switch off) | Spaces, pages, grants, share links, search |
-| Phases | `VERK_PHASES` (same) | Phase planning, gates, templates, roadmap, analytics |
-| Agent context | `VERK_AGENT_CONTEXT` (same) | Context snapshots, deltas, retrieval routes |
-| Public sharing | `VERK_PUBLIC_SHARING` (same) | Share-link creation/resolution (deployment-wide; the per-workspace admin toggle still applies) |
+| Knowledge workspace | `VERK_KNOWLEDGE_WORKSPACE` (`1` to switch on) | Spaces, pages, grants, share links, search |
+| Phases | `VERK_PHASES` (`1` to switch on) | Phase planning, gates, templates, roadmap, analytics |
+| Agent context | `VERK_AGENT_CONTEXT` (`0` to switch off) | Context snapshots, deltas, retrieval routes |
+| Public sharing | `VERK_PUBLIC_SHARING` (`0` to switch off) | Share-link creation/resolution (deployment-wide; the per-workspace admin toggle still applies) |
 | Realtime collaboration | `VERK_COLLABORATION_URL` (unset = off) | Hocuspocus/Yjs editing; clients fall back to autosave when unset |
 
 ## Deployment variables
@@ -151,4 +154,3 @@ pins each form:
 
 The completion and closure passes that built these surfaces are recorded in
 [process/knowledge-closure-history.md](process/knowledge-closure-history.md).
-

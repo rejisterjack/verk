@@ -208,6 +208,19 @@ export function OAuthSettings({
           . The access token is a bearer token for the REST, GraphQL and MCP
           APIs.
         </p>
+        <p>
+          AI agents and MCP hosts (Cline, Claude Code, Cursor, VS Code, Codex,
+          Windsurf) need nothing here: they register themselves at{" "}
+          <code className="break-all rounded bg-surface px-1 py-0.5 font-mono text-foreground">
+            {origin}/api/oauth/register
+          </code>
+          , each person approves the team and access level on the consent
+          screen, and people revoke them under{" "}
+          <strong className="font-medium text-foreground">
+            Account &rarr; Connected apps
+          </strong>
+          . This page is for your own apps.
+        </p>
       </section>
     </div>
   );

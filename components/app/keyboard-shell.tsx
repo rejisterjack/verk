@@ -33,11 +33,13 @@ export function useKeyboardShell() {
 export function KeyboardShell({
   teamSlug,
   teamId,
+  estimateScale,
   children,
   onRequestCreate,
 }: {
   teamSlug: string;
   teamId: string;
+  estimateScale?: string | null;
   children: React.ReactNode;
   onRequestCreate?: () => void;
 }) {
@@ -167,6 +169,7 @@ export function KeyboardShell({
     >
       {children}
       <CommandPalette
+        estimateScale={estimateScale}
         open={cmdOpen}
         teamId={teamId}
         teamSlug={teamSlug}

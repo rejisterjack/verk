@@ -20,7 +20,8 @@ import {
   STATUS_LABELS,
   statusToWorkflowKey,
 } from "@/lib/labels";
-import { issueKey } from "@/lib/utils";
+import { useTeamKey } from "@/components/team-key-provider";
+import { formatIssueKey } from "@/lib/team-key";
 
 export type PeekIssue = {
   id: string;
@@ -70,6 +71,7 @@ export function IssuePeek({
   positionLabel?: string;
 }) {
   const router = useRouter();
+  const teamKey = useTeamKey(teamSlug);
 
   if (!issue) return null;
 
@@ -130,7 +132,7 @@ export function IssuePeek({
         onClick={onClose}
       />
       <div
-        aria-label={`Peek ${issueKey(teamSlug, issue.number)}`}
+        aria-label={`Peek ${formatIssueKey(teamKey, issue.number)}`}
         className="relative z-10 flex h-full w-full max-w-2xl border-l border-separator bg-background shadow-2xl animate-in slide-in-from-right duration-150"
         role="dialog"
       >
@@ -141,7 +143,7 @@ export function IssuePeek({
                 className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[12px] font-medium text-muted transition-colors hover:bg-default hover:text-accent"
                 href={href}
               >
-                <span>{issueKey(teamSlug, issue.number)}</span>
+                <span>{formatIssueKey(teamKey, issue.number)}</span>
                 <ArrowTopRightOnSquareIcon className="size-3.5" />
               </NextLink>
               {positionLabel ? (

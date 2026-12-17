@@ -23,6 +23,7 @@ export async function updateTeamAction(teamSlug: string, formData: FormData) {
   const { team, membership, user } = await requireTeamBySlug(teamSlug, "ADMIN");
   const name = String(formData.get("name") ?? "") || undefined;
   const slug = String(formData.get("slug") ?? "") || undefined;
+  const key = String(formData.get("key") ?? "").trim() || undefined;
   const weeksRaw = String(formData.get("cycleDurationWeeks") ?? "");
   const cycleDurationWeeks = weeksRaw
     ? Number.parseInt(weeksRaw, 10)
@@ -56,6 +57,7 @@ export async function updateTeamAction(teamSlug: string, formData: FormData) {
       {
         name,
         slug,
+        ...(key ? { key } : {}),
         ...(cycleDurationWeeks != null && Number.isFinite(cycleDurationWeeks)
           ? { cycleDurationWeeks }
           : {}),
@@ -98,6 +100,11 @@ export async function updateTeamAction(teamSlug: string, formData: FormData) {
             }
           : {}),
         githubMergeCompletes: formData.get("githubMergeCompletes") === "true",
+        // The switch only posts when it is on, so a settings form that carries the cycle fields
+        // is the one that decides; any other caller leaves the flag alone.
+        ...(formData.has("cycleDurationWeeks")
+          ? { cyclesEnabled: formData.get("cyclesEnabled") === "true" }
+          : {}),
         isPrivate: formData.get("isPrivate") === "true",
         ...(formData.has("estimateScale")
           ? { estimateScale: String(formData.get("estimateScale")) as never }

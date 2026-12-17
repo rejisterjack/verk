@@ -7,6 +7,7 @@ import {
   type EventContext,
   registerEventHandlers,
 } from "@/lib/services/event-handlers";
+import { updatedFromOf } from "@/lib/webhook-envelope";
 
 /**
  * Consumers of issue and comment facts. Services only record the fact; what reacts to it
@@ -101,11 +102,19 @@ async function teamFor(context: EventContext): Promise<TeamRow | null> {
   return (context.cache.get("team") ?? null) as TeamRow | null;
 }
 
-async function dispatchWebhooks(event: string, teamId: string, body: unknown) {
+async function dispatchWebhooks(
+  event: string,
+  teamId: string,
+  body: unknown,
+  extra?: { updatedFrom?: Record<string, unknown> | null },
+) {
   const { dispatchWebhooks: dispatch } =
     await import("@/lib/services/webhooks");
 
-  await dispatch(teamId, event, body);
+  // The fourth argument is only for hooks that asked for Linear's envelope; the Verk body is
+  // unchanged. It is left out when absent so a caller that does not pass it sees no new argument.
+  if (extra?.updatedFrom) await dispatch(teamId, event, body, extra);
+  else await dispatch(teamId, event, body, undefined);
 }
 
 async function recordActivity(
@@ -385,9 +394,13 @@ registerEventHandlers("issue.updated", [
   {
     name: "webhooks",
     run: async ({ event, snapshot: raw }) => {
-      const { after } = snapshot<IssueUpdatedSnapshot>(raw);
+      const { before, after, changes } = snapshot<IssueUpdatedSnapshot>(raw);
 
-      if (after) await dispatchWebhooks("issue.updated", event.teamId, after);
+      if (after) {
+        await dispatchWebhooks("issue.updated", event.teamId, after, {
+          updatedFrom: updatedFromOf(before, changes),
+        });
+      }
     },
   },
   {

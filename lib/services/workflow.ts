@@ -34,6 +34,9 @@ const DEFAULTS = [
   },
   { key: "done", name: "Done", type: "completed", color: "#22c55e" },
   { key: "canceled", name: "Canceled", type: "canceled", color: "#ef4444" },
+  // Linear's sixth default. It is a second `canceled`-type state, so every rule that keys on
+  // the coarse status still sees "canceled"; marking a duplicate moves the issue here.
+  { key: "duplicate", name: "Duplicate", type: "canceled", color: "#94a3b8" },
 ] as const satisfies readonly {
   key: string;
   name: string;
@@ -41,7 +44,7 @@ const DEFAULTS = [
   color: string;
 }[];
 
-/** All of a team's statuses in board order. Creates the five defaults for a brand-new team. */
+/** All of a team's statuses in board order. Creates the six defaults for a brand-new team. */
 export async function getWorkflow(teamId: string) {
   let rows = await prisma.workflowStatus.findMany({
     where: { teamId },

@@ -79,10 +79,12 @@ export function agentManifest(origin: string) {
     description: "Issue tracker with a REST API, GraphQL, MCP and webhooks.",
     auth: {
       type: "bearer",
-      note: "Create an API key in Settings → API keys (or use OAuth). Keys are team-scoped and role-limited.",
+      note: "Connect an MCP host with the server URL alone: it registers itself (RFC 7591) and the person signs in and chooses the team and access level. For scripts, create an API key in Settings → API keys. Keys are team-scoped and role-limited.",
       oauth: {
         authorize: `${base}/oauth/authorize`,
         token: `${base}/api/oauth/token`,
+        register: `${base}/api/oauth/register`,
+        revoke: `${base}/api/oauth/revoke`,
         pkce: "S256",
         scopes: ["read", "write"],
       },
@@ -91,6 +93,7 @@ export function agentManifest(origin: string) {
       rest: `${base}/api/teams/{teamId}`,
       graphql: `${base}/api/teams/{teamId}/graphql`,
       mcp: `${base}/api/mcp`,
+      mcpReadOnly: `${base}/api/mcp/readonly`,
       mcpTeam: `${base}/api/mcp/teams/{teamId}`,
       agentPrompt: `${base}/api/agent`,
       nextWork: `${base}/api/teams/{teamId}/agent/next`,
@@ -110,12 +113,16 @@ export function agentManifest(origin: string) {
         serverCard: `${base}/.well-known/mcp/server-card.json`,
         auth: {
           schemes: ["bearer"],
-          credentials: ["team API key (verk_…)", "service account (vksa_…)"],
+          credentials: [
+            "OAuth access token",
+            "team API key (verk_…)",
+            "service account (vksa_…)",
+          ],
           oauth: {
             protectedResourceMetadata: `${base}/.well-known/oauth-protected-resource`,
             authorizationServerMetadata: `${base}/.well-known/oauth-authorization-server`,
             clientRegistration:
-              "pre-registered: a team admin adds the app under team settings",
+              "dynamic (RFC 7591) at /api/oauth/register: a host registers itself, no admin involved",
           },
         },
       },
