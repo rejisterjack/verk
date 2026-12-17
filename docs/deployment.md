@@ -3,9 +3,10 @@
 Running a private Verk: first deploy, upgrades, rollback, cron topology, and
 what to watch. Recovery from data loss is covered by the
 [backup and restore runbook](runbooks/backup-restore.md). To run the same
-application as a container instead — a laptop or a single VM — see
-[docker.md](docker.md); the notes below apply there too, with the cron sidecar
-in place of Vercel Cron.
+application locally in containers instead, see [docker.md](docker.md). The stock
+Compose configuration is not a public-VM deployment: do not expose its example
+credentials or backing services. A public deployment needs an HTTPS origin,
+restricted network access, rotated secrets, and a tested recovery procedure.
 
 ## First deploy
 
@@ -21,8 +22,14 @@ in place of Vercel Cron.
    features you want; each stays off until its variables are set. The full
    variable reference is the README env table.
 
-The database is never seeded — it starts empty. There are no preview
-deployments; `main` is the only build ref.
+The database is never seeded and there is no demo login. The four variables above
+cover a baseline install. Resend enables outbound mail; without it, register
+without provider verification and share copyable invite links manually. Configure
+storage separately for file features, and `CRON_SECRET` for scheduled maintenance.
+
+The checked-in Git policy builds `main` only (it also permits builds with no Git
+ref). Rehearse a release in a separate Vercel project and isolated Neon database;
+do not change the production project's branch policy just to test a candidate.
 
 ## Cron topology
 
@@ -33,17 +40,18 @@ Cron routes answer 404 unless sent `Authorization: Bearer $CRON_SECRET`.
 | `/api/cron/cycles` | daily 06:00 (`vercel.json`) | cycle rollover, daily snapshots, due background jobs |
 | `/api/cron/jobs` | **unscheduled by default** | due background jobs and webhook retries |
 
-`vercel.json` deliberately schedules only two routes — the Vercel Hobby plan's
-entire cron budget. Background jobs and webhook retries therefore have two
-drains. The fast one is **right after a write**: the proxy runs the queue for a
+`vercel.json` schedules only `/api/cron/cycles`, daily at 06:00 UTC. Set
+`CRON_SECRET` on the deployment for Vercel to authenticate this schedule. An
+unscheduled or unauthenticated deployment does not have a timed backstop. A
+separate fast drain runs **right after supported writes**: the proxy runs the queue for a
 few seconds after any request under `/api/teams`, `/api/workspaces` or
 `/api/mcp` that may have queued work, and a team's webhook retries also run when
 it fires another event. The daily cron (inside the cycles route) is the backstop
 for whatever nothing triggers — maintenance, snapshots, retries whose write
 happened while the queue was busy. To run the queue on a schedule as well:
 
-- on Vercel Pro, add a schedule for `/api/cron/jobs` (for example every 5
-  minutes), or
+- add a schedule for `/api/cron/jobs` if your Vercel plan permits the chosen
+  frequency, or
 - call it from any external scheduler with the same bearer header.
 
 ## Upgrading
@@ -65,18 +73,16 @@ migration; never edit a migration that has been applied anywhere.
 
 ## Rolling back
 
-- **Application**: roll back to the previous deployment in Vercel. Because
-  migrations are additive, the previous app version keeps working against the
-  newer schema (it ignores the added columns/tables).
+- **Application**: roll back to the known-good deployment in Vercel after proving
+  that exact version still works against the migrated schema. App rollback does
+  not restore database or object-storage contents.
 - **Data**: Neon point-in-time restore is the primary mechanism; the logical
   archive from `bun run db:backup` is the portable fallback when the project
   itself is unavailable. Procedure and the quarterly drill:
   [runbooks/backup-restore.md](runbooks/backup-restore.md).
-- **A staged surface** (knowledge, phases, agent context, public sharing) can
-  be turned off without a rollback: its `VERK_<FLAG>` is read at request time —
-  set it to `0` and the surface disappears whole (pages, REST routes, MCP tools,
-  GraphQL fields) on the next request. No migration is ever required to back
-  out.
+- **Feature containment**: set the applicable `VERK_<FLAG>` to `0` and verify the
+  resulting deployment. Check UI, direct REST, MCP, GraphQL and generic proposal
+  paths before relying on a flag to contain an incident.
 
 ## Observability
 

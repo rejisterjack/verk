@@ -62,7 +62,7 @@ export function ComparisonMatrix() {
                   className="border-l border-separator bg-accent-soft/35 py-4 px-6 font-mono font-bold text-success"
                   data-label="Verk"
                 >
-                  $0 (Vercel &amp; Neon free tier)
+                  Depends on hosting plans and usage
                 </td>
               </tr>
 
@@ -98,7 +98,7 @@ export function ComparisonMatrix() {
                   className="border-l border-separator bg-accent-soft/35 py-4 px-6 font-bold text-accent"
                   data-label="Verk"
                 >
-                  &lt; 5 minutes (1-Click button)
+                  Vercel template with four settings
                 </td>
               </tr>
 

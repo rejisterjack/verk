@@ -32,8 +32,9 @@ const db = vi.hoisted(() => {
         async ({ where }: { where: Record<string, unknown> }) =>
           state.phases.find(
             (p) =>
-              p.id === where.id &&
-              (where.projectId === undefined ||
+               p.id === where.id &&
+               (where.teamId === undefined || p.teamId === where.teamId) &&
+               (where.projectId === undefined ||
                 p.projectId === where.projectId),
           ) ?? null,
       ),
@@ -135,7 +136,10 @@ const db = vi.hoisted(() => {
   };
 });
 
-vi.mock("@/lib/db", () => ({ prisma: db }));
+vi.mock("@/lib/db", () => ({ prisma: {
+  ...db,
+  $transaction: (run: (tx: typeof db) => unknown) => run(db),
+} }));
 
 import {
   addPhaseRequirement,
@@ -463,4 +467,3 @@ describe("transitions stay gated", () => {
     expect(db.projectPhase.update).toHaveBeenCalled();
   });
 });
-

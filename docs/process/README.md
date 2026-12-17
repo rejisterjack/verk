@@ -1,10 +1,11 @@
 # Process records
 
-Historical artifacts — plans, acceptance checklists and status snapshots — kept for provenance. They are **not** current reference; where one disagrees with the README, `docs/architecture.md`, or the code, the code wins.
+Use the [GA candidate checklist](ga-checklist.md) for current release gates and evidence. The records below are historical; where one disagrees with the README, `docs/architecture.md`, or the code, the code wins.
 
 | File | What it is |
 | --- | --- |
 | [vision.md](vision.md) | The founding product thinking, and a note on how the scope grew |
+| [launch-readiness-2026-12-17.md](launch-readiness-2026-12-17.md) | December 17 scope assessment and the findings that motivated the GA checklist |
 | [roadmap-completion.md](roadmap-completion.md) | The twelve-month roadmap mapped to what was implemented (status as of 6 Dec 2026) |
 | [ship-plan.md](ship-plan.md) | The release-certification acceptance checklist; per-feature statuses stay "Not started" until their checks are executed |
 | [ship-report.md](ship-report.md) | An earlier static-read readiness report; its NOT STARTED rows predate the completion record above |

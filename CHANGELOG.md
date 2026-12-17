@@ -42,10 +42,10 @@ release, versions are anchored to `package.json`.
 - **Optional container stack** (ADR 0014): `docker/Dockerfile` builds two
   images from CI's commands — the Next.js standalone server (enabled by
   `VERK_OUTPUT=standalone`; no package manager, CLI or source) and a tools
-  image for migrations, the seed, the doctor and the collaboration server.
-  `compose.yaml` adds Postgres with pgvector, RustFS object storage, a one-shot
-  `init` that migrates, optionally seeds an empty database and creates the
-  bucket, and a cron sidecar. The Vercel + Neon deploy is unchanged
+   image for migrations, storage initialization, the doctor and the collaboration server.
+   `compose.yaml` adds Postgres with pgvector, RustFS object storage, a one-shot
+   `init` that migrates and creates the bucket without seeding, and a cron sidecar.
+   Stock Compose is for local use; the Vercel + Neon deploy is unchanged
   ([docs/docker.md](docs/docker.md)).
 - **S3-compatible object storage** (ADR 0015): attachments, document images
   and large exports go through `lib/object-storage`, to Vercel Blob as before

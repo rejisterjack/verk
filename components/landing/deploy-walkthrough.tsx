@@ -27,11 +27,11 @@ export function DeployWalkthrough() {
   const steps = [
     {
       step: "01",
-      badge: "60 Seconds",
+      badge: "Database",
       icon: CloudIcon,
       title: "Provision Serverless Neon",
       description:
-        "Create a free database in Neon with one click. Copy the connection string. Neon auto-scales to zero when idle so you never pay for dormant servers.",
+        "Create a Neon database. Copy the pooled connection as DATABASE_URL and the direct connection as DIRECT_URL.",
       callout: (
         <div className="mt-5 flex items-center justify-between gap-2 rounded-md border border-separator bg-surface px-3 py-1.5 text-xs font-mono">
           <span className="truncate text-muted" title={sampleConnectionString}>
@@ -60,11 +60,11 @@ export function DeployWalkthrough() {
     },
     {
       step: "02",
-      badge: "120 Seconds",
+      badge: "Hosting",
       icon: BoltIcon,
       title: "1-Click Deploy to Vercel",
       description:
-        "Click the Vercel Deploy button. Paste your Neon URL and an AUTH_SECRET. Vercel provisions the full Next.js App Router project and sets up edge caching.",
+        "Open the Vercel deploy template. Add both database URLs, a generated AUTH_SECRET, and your app’s HTTPS origin as AUTH_URL.",
       callout: (
         <div className="mt-5">
           <Link
@@ -84,15 +84,15 @@ export function DeployWalkthrough() {
     },
     {
       step: "03",
-      badge: "Instant Live",
+      badge: "Onboarding",
       icon: CubeTransparentIcon,
-      title: "Auto-Migration & Live",
+      title: "Create your first board",
       description:
-        "Prisma executes schema migrations automatically during the build phase. Invite team members by email or connect Cursor via MCP immediately.",
+        "After migrations and deployment complete, register, create a team, and add an issue. The database starts empty. Copy invite links or configure Resend for email.",
       callout: (
         <div className="mt-5 flex h-10 items-center gap-2 rounded-md border border-success/30 bg-success-soft px-3 text-xs font-mono text-success-soft-foreground">
           <CheckIcon className="h-4 w-4 shrink-0" />
-          <span>Migrations applied</span>
+          <span>No demo account or seeded data</span>
         </div>
       ),
     },
@@ -107,11 +107,11 @@ export function DeployWalkthrough() {
             Zero DevOps Headache
           </p>
           <h2 className="mt-3 font-display text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
-            From zero to a live board in 5 minutes
+            From a fresh database to your first board
           </h2>
           <p className="mt-3 text-base leading-relaxed text-muted sm:text-lg">
-            The Deploy button is the entire installation story. No Docker
-            daemon, no Linux VPS, no recurring cloud bill.
+            The Vercel template needs four settings and no Docker or VPS.
+            Hosting eligibility and charges depend on your provider plans.
           </p>
         </div>
 

@@ -13,9 +13,9 @@ import {
   recordGateApproval,
   removePhaseRequirement,
   satisfyRequirement,
-  setIssuePhase,
   transitionPhase,
   updatePhase,
+  updatePhaseScope,
 } from "@/lib/services/phases";
 
 /**
@@ -110,7 +110,7 @@ export default async function PhaseDetailPage({
     members.map((m) => [m.user.id, m.user.name ?? "Unknown"]),
   );
   const inPhase = projectIssues.filter((issue) => issue.phaseId === phaseId);
-  const outOfPhase = projectIssues.filter((issue) => issue.phaseId !== phaseId);
+  const outOfPhase = projectIssues.filter((issue) => issue.phaseId === null);
   const back = `/t/${teamSlug}/projects/${projectId}/phases/${phaseId}`;
 
   async function editAction(formData: FormData) {
@@ -217,15 +217,29 @@ export default async function PhaseDetailPage({
 
   async function scopeAddAction(formData: FormData) {
     "use server";
-    await requireTeamBySlug(teamSlug, "MEMBER");
-    await setIssuePhase(String(formData.get("issueId") ?? ""), phaseId);
+    const actor = await requireTeamBySlug(teamSlug, "MEMBER");
+
+    await updatePhaseScope({
+      workspaceId: actor.team.workspaceId,
+      teamId: actor.team.id,
+      phaseId,
+      addIssueIds: [String(formData.get("issueId") ?? "")],
+      removeIssueIds: [],
+    });
     redirect(back);
   }
 
   async function scopeRemoveAction(formData: FormData) {
     "use server";
-    await requireTeamBySlug(teamSlug, "MEMBER");
-    await setIssuePhase(String(formData.get("issueId") ?? ""), null);
+    const actor = await requireTeamBySlug(teamSlug, "MEMBER");
+
+    await updatePhaseScope({
+      workspaceId: actor.team.workspaceId,
+      teamId: actor.team.id,
+      phaseId,
+      addIssueIds: [],
+      removeIssueIds: [String(formData.get("issueId") ?? "")],
+    });
     redirect(back);
   }
 

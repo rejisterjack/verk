@@ -1,11 +1,13 @@
 import type {
   PhaseRequirementType,
   PhaseStatus,
+  Prisma,
   Role,
 } from "@/lib/generated/prisma/client";
 
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import { phasesEnabled } from "@/lib/feature-flags";
 import { slugifyPageSlug, uniquePageSlug } from "@/lib/knowledge/markdown";
 import { emitDomainEvent } from "@/lib/services/domain-events";
 
@@ -36,9 +38,10 @@ async function requireProjectInTeam(projectId: string, teamId: string) {
 }
 
 /** The phase must belong to a project of the authenticated team — 404 otherwise. */
-async function requirePhase(phaseId: string, teamId: string) {
-  const phase = await prisma.projectPhase.findUnique({
-    where: { id: phaseId },
+async function requirePhase(phaseId: string, teamId: string, db: Prisma.TransactionClient = prisma) {
+  if (!phasesEnabled()) throw new AuthError("Phase not found", "NOT_FOUND", 404);
+  const phase = await db.projectPhase.findFirst({
+    where: { id: phaseId, teamId, project: { teamId } },
     include: {
       project: {
         select: {
@@ -242,13 +245,14 @@ export type RequirementInput = {
   label?: string;
 };
 
-/** Adds a typed requirement; exactly one target must match the type and belong to the phase's project. */
-export async function addPhaseRequirement(
-  phaseId: string,
-  teamId: string,
+/** Resolve the typed target before any requirement is written. */
+async function requirementData(
+  phase: Awaited<ReturnType<typeof requirePhase>>,
   input: RequirementInput,
+  db: Prisma.TransactionClient,
 ) {
-  const phase = await requirePhase(phaseId, teamId);
+  const phaseId = phase.id;
+  let documentRevisionId: string | null = null;
   const targets = {
     ISSUE: input.issueId,
     FEATURE: input.issueId,
@@ -270,7 +274,7 @@ export async function addPhaseRequirement(
   // Every referenced entity must live in the phase's own project/team/workspace — a
   // cross-team or cross-project id never resolves, existence included.
   if (input.type === "ISSUE" || input.type === "FEATURE") {
-    const issue = await prisma.issue.findFirst({
+    const issue = await db.issue.findFirst({
       where: {
         id: input.issueId,
         teamId: phase.project.teamId,
@@ -292,7 +296,7 @@ export async function addPhaseRequirement(
     }
   }
   if (input.type === "MILESTONE") {
-    const milestone = await prisma.milestone.findFirst({
+    const milestone = await db.milestone.findFirst({
       where: { id: input.milestoneId, projectId: phase.projectId },
       select: { id: true },
     });
@@ -306,13 +310,14 @@ export async function addPhaseRequirement(
     }
   }
   if (input.type === "DOCUMENT") {
-    const doc = await prisma.document.findFirst({
+    const doc = await db.document.findFirst({
       where: {
         id: input.documentId,
         archivedAt: null,
         workspaceId: phase.project.team.workspaceId,
+        teamId: phase.teamId,
       },
-      select: { approvedRevisionId: true, lifecycle: true },
+      select: { approvedRevisionId: true },
     });
 
     if (!doc) throw new AuthError("Document not found", "NOT_FOUND", 404);
@@ -323,6 +328,10 @@ export async function addPhaseRequirement(
         400,
       );
     }
+    if (input.documentRevisionId && input.documentRevisionId !== doc.approvedRevisionId) {
+      throw new AuthError("Approved revision changed", "CONFLICT", 409);
+    }
+    documentRevisionId = doc.approvedRevisionId;
   }
   if (input.type === "DEPENDENCY") {
     if (input.dependsOnPhaseId === phaseId) {
@@ -332,8 +341,8 @@ export async function addPhaseRequirement(
         400,
       );
     }
-    const dependency = await prisma.projectPhase.findFirst({
-      where: { id: input.dependsOnPhaseId, projectId: phase.projectId },
+    const dependency = await db.projectPhase.findFirst({
+      where: { id: input.dependsOnPhaseId, teamId: phase.teamId, projectId: phase.projectId },
       select: { id: true },
     });
 
@@ -346,7 +355,7 @@ export async function addPhaseRequirement(
     }
   }
   if (input.type === "APPROVAL") {
-    const approver = await prisma.membership.findUnique({
+    const approver = await db.membership.findUnique({
       where: {
         userId_teamId: {
           userId: input.approverId!,
@@ -365,44 +374,68 @@ export async function addPhaseRequirement(
     }
   }
 
-  return prisma.phaseRequirement
-    .create({
-      data: {
-        phaseId,
-        type: input.type,
-        issueId:
-          input.type === "ISSUE" || input.type === "FEATURE"
-            ? input.issueId
-            : null,
-        milestoneId: input.type === "MILESTONE" ? input.milestoneId : null,
-        documentId: input.type === "DOCUMENT" ? input.documentId : null,
-        documentRevisionId:
-          input.type === "DOCUMENT"
-            ? (input.documentRevisionId ??
-              (
-                await prisma.document.findUnique({
-                  where: { id: input.documentId },
-                  select: { approvedRevisionId: true },
-                })
-              )?.approvedRevisionId ??
-              null)
-            : null,
-        dependsOnPhaseId:
-          input.type === "DEPENDENCY" ? input.dependsOnPhaseId : null,
-        approverId: input.type === "APPROVAL" ? input.approverId : null,
-        label: input.label ?? "",
-      },
-    })
-    .then(async (requirement) => {
-      await notePhaseEvent({
-        teamId,
-        type: "phase.requirement.added",
-        phaseId,
-        payload: { requirementId: requirement.id, requirementType: input.type },
+  return {
+    phaseId,
+    type: input.type,
+    issueId: input.type === "ISSUE" || input.type === "FEATURE" ? input.issueId : null,
+    milestoneId: input.type === "MILESTONE" ? input.milestoneId : null,
+    documentId: input.type === "DOCUMENT" ? input.documentId : null,
+    documentRevisionId,
+    dependsOnPhaseId: input.type === "DEPENDENCY" ? input.dependsOnPhaseId : null,
+    approverId: input.type === "APPROVAL" ? input.approverId : null,
+    label: input.label ?? "",
+  };
+}
+
+export async function addPhaseRequirement(phaseId: string, teamId: string, input: RequirementInput) {
+  const { added } = await editPhaseRequirements(phaseId, teamId, [input], []);
+
+  return added[0];
+}
+
+export async function validatePhaseRequirements(
+  phaseId: string,
+  teamId: string,
+  add: RequirementInput[],
+  removeIds: string[],
+  db: Prisma.TransactionClient = prisma,
+) {
+  const phase = await requirePhase(phaseId, teamId, db);
+  const ids = [...new Set(removeIds)];
+  const removed = phase.requirements.filter((row) => ids.includes(row.id));
+
+  if (removed.length !== ids.length) throw new AuthError("Requirement not found", "NOT_FOUND", 404);
+  const additions = await Promise.all(add.map((item) => requirementData(phase, item, db)));
+
+  return { removed, additions };
+}
+
+export async function editPhaseRequirements(phaseId: string, teamId: string, add: RequirementInput[], removeIds: string[]) {
+  const { removed, added } = await prisma.$transaction(async (tx) => {
+    const { removed, additions } = await validatePhaseRequirements(phaseId, teamId, add, removeIds, tx);
+
+    if (removed.length) {
+      const deleted = await tx.phaseRequirement.deleteMany({
+        where: { phaseId, id: { in: removed.map((row) => row.id) } },
       });
 
-      return requirement;
-    });
+      if (deleted.count !== removed.length) throw new AuthError("Requirements changed", "CONFLICT", 409);
+    }
+    const added = [];
+
+    for (const data of additions) added.push(await tx.phaseRequirement.create({ data }));
+
+    return { removed, added };
+  });
+
+  for (const row of removed) {
+    await notePhaseEvent({ teamId, phaseId, type: "phase.requirement.removed", payload: { requirementId: row.id, requirementType: row.type } });
+  }
+  for (const row of added) {
+    await notePhaseEvent({ teamId, phaseId, type: "phase.requirement.added", payload: { requirementId: row.id, requirementType: row.type } });
+  }
+
+  return { added };
 }
 
 export async function removePhaseRequirement(
@@ -410,25 +443,7 @@ export async function removePhaseRequirement(
   teamId: string,
   requirementId: string,
 ) {
-  await requirePhase(phaseId, teamId);
-  const requirement = await prisma.phaseRequirement.findFirst({
-    where: { id: requirementId, phaseId },
-  });
-
-  if (!requirement) {
-    throw new AuthError("Requirement not found", "NOT_FOUND", 404);
-  }
-
-  await prisma.phaseRequirement.delete({ where: { id: requirement.id } });
-  await notePhaseEvent({
-    teamId,
-    type: "phase.requirement.removed",
-    phaseId,
-    payload: {
-      requirementId: requirement.id,
-      requirementType: requirement.type,
-    },
-  });
+  await editPhaseRequirements(phaseId, teamId, [], [requirementId]);
 }
 
 /** Manual evidence / gate sign-off for EVIDENCE rows. */
@@ -839,29 +854,78 @@ export async function phaseReport(phaseId: string, teamId: string) {
   };
 }
 
-/** Assigns an issue to a phase (or clears it); validation keeps teams consistent. */
-export async function setIssuePhase(issueId: string, phaseId: string | null) {
-  const issue = await prisma.issue.findUnique({
-    where: { id: issueId },
-    select: { id: true, teamId: true },
+export type PhaseScopeChange = {
+  workspaceId: string;
+  teamId: string;
+  phaseId: string;
+  addIssueIds: string[];
+  removeIssueIds: string[];
+};
+
+export async function validatePhaseScope(
+  input: PhaseScopeChange,
+  db: Prisma.TransactionClient = prisma,
+) {
+  if (!phasesEnabled()) throw new AuthError("Phase not found", "NOT_FOUND", 404);
+  const { workspaceId, teamId, phaseId } = input;
+  const phase = await db.projectPhase.findFirst({
+    where: { id: phaseId, teamId, project: { teamId, team: { workspaceId } } },
+    select: { projectId: true },
   });
 
-  if (!issue) throw new AuthError("Issue not found", "NOT_FOUND", 404);
-  if (phaseId) {
-    const phase = await prisma.projectPhase.findUnique({
-      where: { id: phaseId },
-      select: { teamId: true },
-    });
+  if (!phase) throw new AuthError("Phase not found", "NOT_FOUND", 404);
+  const add = new Set(input.addIssueIds);
+  const remove = new Set(input.removeIssueIds);
 
-    if (!phase || phase.teamId !== issue.teamId) {
-      throw new AuthError("Phase not found", "NOT_FOUND", 404);
-    }
+  if ([...add].some((id) => remove.has(id))) {
+    throw new AuthError("An issue cannot be added and removed together", "BAD_REQUEST", 400);
+  }
+  const scope = { teamId, projectId: phase.projectId, team: { workspaceId }, archivedAt: null };
+  const issues = await db.issue.findMany({
+    where: { ...scope, id: { in: [...add, ...remove] } },
+    select: { id: true, phaseId: true },
+  });
+
+  if (issues.length !== add.size + remove.size) {
+    throw new AuthError("One or more issues were not found in the phase project", "NOT_FOUND", 404);
+  }
+  if (issues.some((issue) => remove.has(issue.id)
+    ? issue.phaseId !== phaseId
+    : issue.phaseId !== null && issue.phaseId !== phaseId)) {
+    throw new AuthError("Issue phase assignment changed", "CONFLICT", 409);
   }
 
-  return prisma.issue.update({
-    where: { id: issueId },
-    data: { phaseId },
-    select: { id: true, phaseId: true },
+  return { scope, add: [...add], remove: [...remove] };
+}
+
+/** Prevalidate the entire batch, then guard each write against a concurrent move. */
+export async function updatePhaseScope(input: PhaseScopeChange) {
+  return prisma.$transaction(async (tx) => {
+    const { scope, add, remove } = await validatePhaseScope(input, tx);
+    const { phaseId } = input;
+
+    if (add.length) {
+      const result = await tx.issue.updateMany({
+        where: { ...scope, id: { in: add }, OR: [{ phaseId: null }, { phaseId }] },
+        data: { phaseId },
+      });
+
+      if (result.count !== add.length) {
+        throw new AuthError("Issue phase assignment changed", "CONFLICT", 409);
+      }
+    }
+    if (remove.length) {
+      const result = await tx.issue.updateMany({
+        where: { ...scope, id: { in: remove }, phaseId },
+        data: { phaseId: null },
+      });
+
+      if (result.count !== remove.length) {
+        throw new AuthError("Issue phase assignment changed", "CONFLICT", 409);
+      }
+    }
+
+    return { ok: true as const };
   });
 }
 

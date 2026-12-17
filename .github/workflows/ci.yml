@@ -27,7 +27,7 @@ jobs:
       DATABASE_URL: postgresql://verk:verk@localhost:5432/verk_test
       DIRECT_URL: postgresql://verk:verk@localhost:5432/verk_test
       AUTH_SECRET: ci-only-secret-not-for-production
-      AUTH_URL: http://localhost:3000
+      AUTH_URL: http://localhost:23817
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

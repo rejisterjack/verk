@@ -6,7 +6,7 @@
 [![HeroUI](https://img.shields.io/badge/HeroUI-v3-0d9488.svg)](https://heroui.com)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-0d9488.svg)](CONTRIBUTING.md)
 
-**Linear UX, Vercel deploy, Neon database, free forever.**
+**Open-source issue tracking with a built-in MCP server. Deploy to Vercel with Neon, or run locally.**
 
 Minimal project management for solo developers and small teams — issues, cycles, board & list views, team RBAC, and a built-in MCP server so AI agents can work your backlog natively.
 
@@ -106,11 +106,11 @@ Minimal project management for solo developers and small teams — issues, cycle
 - Permission-aware semantic search and similar-issue discovery with pgvector, with lexical fallback when embeddings are off
 - Public OpenAPI at `/api/openapi`, a typed zero-dependency TypeScript SDK in `sdk/verk.ts`, and endpoint performance gates
 - Sentry application telemetry, admin deployment diagnostics, logical backup/restore commands and a recovery runbook
-- One-click Vercel + Neon deploy — **no Docker**
+- Vercel + Neon deployment does not require Docker; [Compose](docs/docker.md) is optional and configured for local use
 
 ## Walkthrough
 
-Demo clip: [docs/demo.gif](docs/demo.gif) — command palette search, create with labels and estimate, board drag, inbox snooze, Settings → Import.
+Product clip: [docs/demo.gif](docs/demo.gif) — command palette search, issue creation, board drag, inbox snooze and import. This is not a timed deployment. New databases are empty; register your own account to create the first team and issue. There is no seeded demo login.
 
 ## Quick start (local)
 
@@ -137,14 +137,14 @@ Prefer a container? `docker compose up -d` builds the images, starts Postgres wi
 3. `vercel-build` runs `prisma migrate deploy` then `next build --webpack`.
 4. Register your account, create a team, confirm issues/board, point your domain.
 5. `GET /api/health` should return 200 once the app and database are up.
-6. Cron routes are `GET /api/cron/cycles` and `GET /api/cron/jobs`. Send `Authorization: Bearer $CRON_SECRET`. Without the secret they stay off (404). `vercel.json` schedules only cycles (the Vercel Hobby plan allows two crons). Background jobs and webhook retries do not wait for that daily run: the queue is also drained for a few seconds right after any write that may have queued work, and the daily cron inside the cycles route is the backstop for whatever is left. To run the queue on a schedule as well, schedule `/api/cron/jobs` — on Vercel Pro, or from any external scheduler — with the same bearer header.
+6. `vercel.json` schedules `/api/cron/cycles` daily at 06:00 UTC. Both it and the unscheduled `/api/cron/jobs` require `Authorization: Bearer $CRON_SECRET`; without the secret they return 404. Supported API writes trigger a short queue drain, not a schedule on quiet deployments. For more frequent draining, use an eligible Vercel plan or an external scheduler. See the [operator guide](docs/deployment.md#cron-topology).
 7. A private host is a normal deployment: sign-in is required and data stays in your database.
 8. Turn on Slack with `SLACK_SIGNING_SECRET` and `SLACK_BOT_TOKEN`, SCIM with `SCIM_TOKEN`, AI summaries and triage with `AI_API_KEY`, and git status with `GITHUB_WEBHOOK_SECRET` plus `GITLAB_WEBHOOK_SECRET`. Missing `AI_API_KEY` is a supported setup: summaries fall back to a keyword extract.
 9. Microsoft Clarity records sessions only when `NEXT_PUBLIC_CLARITY_PROJECT_ID` is set on the production environment. Leave it empty for a private self-host. The value is read at build time, so a new production deployment is required after setting it. There is no preview deployment.
 
 ## Environment variables
 
-Copy [`.env.example`](.env.example). Core + integrations for full product surface:
+Copy [`.env.example`](.env.example). The four required variables run the hosted baseline. Mail, scheduled maintenance, storage, and other providers use separate settings. Free hosting is not guaranteed: consult [Vercel's plans](https://vercel.com/pricing) and [Neon's plans](https://neon.com/pricing) for current eligibility, quotas and charges.
 
 | Variable                                   | Notes                                                                                                                    |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
@@ -159,7 +159,7 @@ Copy [`.env.example`](.env.example). Core + integrations for full product surfac
 | `NEXT_PUBLIC_PWA_OFFLINE`                  | Offline outbox (`true` default; set `false` to disable)                                                                  |
 | `GITHUB_WEBHOOK_SECRET`                    | HMAC secret for `POST /api/github/webhook`                                                                               |
 | `GITHUB_TOKEN`                             | Comments on linked pull requests when issue status changes, and lists open pull requests for an issue's branch           |
-| `CRON_SECRET`                              | Bearer for the Vercel crons `/api/cron/cycles` and `/api/cron/jobs`. Without it they return 404                          |
+| `CRON_SECRET`                              | Bearer for `/api/cron/cycles` (scheduled) and `/api/cron/jobs` (unscheduled). Without it they return 404                  |
 | `LOG_LEVEL`                                | Optional. Structured log verbosity: `debug` (also traces every domain-event handler), `info` (default), `warn`, `error`  |
 | `INTAKE_TOKEN`                             | Bearer for `POST /api/teams/{teamId}/intake` (create an issue from an outside form)                                      |
 | `EMAIL_INTAKE_TOKEN`                       | Bearer for `POST /api/teams/{teamId}/email`. Turns inbound email into a triage issue. See [docs/integrations/email-intake.md](docs/integrations/email-intake.md)  |

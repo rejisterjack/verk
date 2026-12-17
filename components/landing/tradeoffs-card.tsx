@@ -11,13 +11,13 @@ export function TradeoffsCard() {
     {
       title: "Neon Free Tier Scale-to-Zero",
       tag: "Cold Start Tradeoff",
-      body: "Neon Postgres sleeps compute when idle to guarantee a $0 monthly invoice. The very first database query after prolonged inactivity takes ~1.5s to wake. For active teams, it stays hot and responds in under 15ms.",
+      body: "If scale-to-zero is enabled on your Neon plan, idle compute can suspend. The first query after suspension may take longer than later requests. Costs and limits depend on your provider plan and usage.",
       icon: CpuChipIcon,
     },
     {
       title: "Vercel Hobby License Boundaries",
       tag: "Licensing Transparency",
-      body: "Verk runs flawlessly on Vercel's free Hobby plan for personal, internal, and open-source teams. If you plan to charge your own clients or operate commercially, Vercel's terms require upgrading to their Pro tier.",
+      body: "Check Vercel's current plan terms and usage limits before deploying. Eligibility and pricing depend on how you use Verk and which services you connect.",
       icon: ShieldCheckIcon,
     },
     {

@@ -112,11 +112,7 @@ export function registerKnowledgeTools(
       },
     },
     async (args) => {
-      requireWrite(ctx, "MEMBER", [
-        "issues:write",
-        "plans:write",
-        "knowledge:write",
-      ]);
+      requireWrite(ctx, "MEMBER", ["proposals:write"]);
       try {
         const workspaceId = await resolveWorkspaceId(ctx);
 
@@ -141,7 +137,7 @@ export function registerKnowledgeTools(
               : {}),
           },
           proposedById: ctx.userId,
-          ...(serviceAccount ? { serviceAccount } : {}),
+          ...(serviceAccount ? { serviceAccount } : { credentialTeamId: ctx.teamId }),
           idempotencyKey: args.idempotencyKey ?? null,
           snapshotId: args.snapshotId ?? null,
         });
@@ -265,7 +261,7 @@ export function registerKnowledgeTools(
       },
     },
     async (args) => {
-      requireWrite(ctx, "MEMBER", ["knowledge:write"]);
+      requireWrite(ctx, "MEMBER", ["proposals:write"]);
       try {
         const workspaceId = await resolveWorkspaceId(ctx);
 
@@ -290,7 +286,7 @@ export function registerKnowledgeTools(
             reason: args.reason,
           },
           proposedById: ctx.userId,
-          ...(serviceAccount ? { serviceAccount } : {}),
+          ...(serviceAccount ? { serviceAccount } : { credentialTeamId: ctx.teamId }),
           idempotencyKey: args.idempotencyKey ?? null,
           snapshotId: null,
         });
