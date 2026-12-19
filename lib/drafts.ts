@@ -11,6 +11,13 @@ export const DRAFT_FIELDS = [
   "workflowStatusId",
   "priority",
   "estimate",
+  "startDate",
+  "parentIssue",
+  "repeatFrequency",
+  "repeatEvery",
+  "repeatAt",
+  "repeatEnd",
+  "repeatZone",
   "dueDate",
   "assigneeId",
   "cycleId",
@@ -78,6 +85,7 @@ export function draftToIssueInput(fields: DraftFields) {
         : {}),
     priority: fields.priority ?? "NONE",
     estimate: fields.estimate ?? "NONE",
+    ...(fields.startDate ? { startDate: new Date(fields.startDate) } : {}),
     dueDate: fields.dueDate ? new Date(fields.dueDate) : null,
     assigneeId: fields.assigneeId ?? null,
     cycleId: fields.cycleId ?? null,
@@ -85,4 +93,10 @@ export function draftToIssueInput(fields: DraftFields) {
     milestoneId: fields.milestoneId ?? null,
     labelIds: fields.labelIds ?? [],
   };
+}
+export function formToDraftFields(formData: FormData): DraftFields {
+  return sanitizeDraftFields({
+    ...Object.fromEntries(DRAFT_FIELDS.map((key) => [key, formData.get(key)])),
+    labelIds: formData.getAll("labelIds"),
+  });
 }

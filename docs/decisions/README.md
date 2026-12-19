@@ -27,6 +27,13 @@ old one and update its status line.
 | [0016](0016-the-database-is-never-seeded.md) | The database is never seeded — every install starts empty | Accepted |
 | [0017](0017-linear-drop-in-parity.md) | Verk targets Linear drop-in parity; extras are flagged or hidden, migrations stay additive | Accepted; its single-state idea is narrowed by 0018 |
 | [0018](0018-workflow-state-at-the-boundary.md) | Linear's workflow vocabulary (Canceled, state type, Duplicate) is accepted and returned at the boundary; the stored two-field model stays | Accepted; refines 0005 |
+| [0019](0019-mcp-oauth-dynamic-registration.md) | MCP hosts sign in with OAuth 2.1 and register themselves; grants expire, refresh and revoke | Accepted |
+| [0020](0020-linear-shaped-graphql-schema.md) | A Linear-shaped GraphQL schema lives beside Verk's and is served at `/api/graphql` | Accepted |
+| [0021](0021-workspace-credentials.md) | Workspace credentials; the raw `Authorization` header Linear's clients send | Accepted |
+| [0022](0022-imports-keep-source-identifiers.md) | Imports keep the source's identifiers, creators and dates, and raise no events | Accepted |
+| [0023](0023-linear-keymap-default.md) | The Linear keymap is the default; the classic one is a preference | Accepted |
+| [0024](0024-canonical-linear-urls.md) | Linear-shaped URLs become canonical; `/t/…` redirects | Accepted |
+| [0025](0025-virtualised-issue-list.md) | The issue list is virtualised with `@tanstack/react-virtual` | Accepted |
 
 ## Adding a decision
 

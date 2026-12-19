@@ -9,6 +9,7 @@ import {
   normalizeScale,
   SCALE_LABELS,
 } from "@/lib/estimate-points";
+import { LIFECYCLE_PERIOD_MONTHS, PERIOD_LABELS } from "@/lib/issue-lifecycle";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { TEAM_KEY_MAX_LENGTH } from "@/lib/team-key";
 
@@ -29,6 +30,7 @@ type TeamSettings = {
   slackWebhookUrl: string | null;
   slackTeamId?: string | null;
   slackChannelId?: string | null;
+  triageEnabled: boolean;
   triageOwnerId: string | null;
   timezone: string;
   slaWeekdays: string;
@@ -40,11 +42,25 @@ type TeamSettings = {
   autoCloseParent?: boolean;
   subIssueInherit?: boolean;
   estimateScale?: string;
+  autoArchivePeriod?: number | null;
+  autoClosePeriod?: number | null;
 };
 
 type TeamOption = { id: string; label: string };
 
 const SLA_KEYS = ["URGENT", "HIGH", "MEDIUM", "LOW", "NONE"] as const;
+
+/** A rule is off (`never`) or runs after one of the periods Linear offers. */
+const RULE_OFF = { id: "never", label: "Never" };
+const RULE_PERIODS = [
+  RULE_OFF,
+  ...LIFECYCLE_PERIOD_MONTHS.map((months) => ({
+    id: String(months),
+    label: PERIOD_LABELS[months],
+  })),
+];
+const ruleValue = (period: number | null | undefined) =>
+  period != null ? String(period) : RULE_OFF.id;
 
 export function TeamSettingsForm({
   action,
@@ -191,6 +207,43 @@ export function TeamSettingsForm({
 
       <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
         <div>
+          <h2 className="font-semibold text-foreground">Rules</h2>
+          <p className="text-sm text-muted">
+            What happens to issues nobody has touched for a while. The daily
+            maintenance run applies both rules.
+          </p>
+        </div>
+        <div className="space-y-3">
+          <SelectField
+            defaultValue={ruleValue(team.autoArchivePeriod)}
+            label="Archive closed issues after"
+            name="autoArchivePeriod"
+            options={RULE_PERIODS}
+            size="sm"
+          />
+          <p className="text-[11px] text-muted">
+            A closed issue moves to the archive, where it stays until somebody
+            deletes it. It waits while its parent or a sub-issue is open, or
+            until its cycle has been finished for as long.
+          </p>
+          <SelectField
+            defaultValue={ruleValue(team.autoClosePeriod)}
+            label="Close inactive issues after"
+            name="autoClosePeriod"
+            options={RULE_PERIODS}
+            size="sm"
+          />
+          <p className="text-[11px] text-muted">
+            An open issue moves to Canceled and its subscribers are told. It
+            waits while it is in an active cycle or an unfinished project, has a
+            due date still ahead, an SLA still running, or a sub-issue that is
+            not ready to close. Change its status to reopen it.
+          </p>
+        </div>
+      </section>
+
+      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <div>
           <h2 className="font-semibold text-foreground">Sprint Cycles</h2>
           <p className="text-xs text-muted">
             Configure default duration and cooldown period between cycles
@@ -329,6 +382,15 @@ export function TeamSettingsForm({
           </p>
         </div>
         <div className="space-y-3">
+          <input name="triageSetting" type="hidden" value="1" />
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              defaultChecked={team.triageEnabled}
+              name="triageEnabled"
+              type="checkbox"
+            />
+            Enable Triage and automatic routing
+          </label>
           <SelectField
             clearable
             defaultValue={team.triageOwnerId ?? undefined}

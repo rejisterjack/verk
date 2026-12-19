@@ -71,6 +71,8 @@ export function registerDiscoveryTools(
       const thread = await commentsService.listComments(
         ctx.teamId,
         args.issueId,
+        ctx.userId,
+        ctx.role,
       );
       const result = await summarizeIssue({
         title: issue.title,

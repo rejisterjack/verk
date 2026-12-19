@@ -61,6 +61,11 @@ flowchart LR
   creator, capped by that person's _current_ role. A workspace service account
   (`vksa_…`) is limited to named scopes, a team allowlist, an expiry, and — for
   knowledge — changes things through proposals rather than direct writes.
+- **An app signing a person in through OAuth** (`lib/services/oauth.ts`)
+  registers itself (RFC 7591) or is registered by a team admin, and the person
+  approves a team and an access level. Its access token is an API key that
+  expires (seven days) and carries a rotating refresh credential (thirty days);
+  see ADR 0019.
 
 One authorization model serves every surface: UI, REST, GraphQL, MCP, and the
 offline outbox all go through the same services, and the services enforce role,
@@ -87,7 +92,8 @@ access.
   same services. Routes stay thin; the OpenAPI document lives in `lib/openapi`.
 - **GraphQL** (`POST /api/teams/{id}/graphql`, schema in `lib/graphql/schema.ts`)
   resolves through the same services and authorization.
-- **MCP** (`POST /api/mcp`, `POST /api/mcp/teams/{teamId}`) exposes 73 tools
+- **MCP** (`POST /api/mcp`, `POST /api/mcp/readonly`, `POST /api/mcp/teams/{teamId}`)
+  exposes 78 tools
   registered by domain in `lib/mcp/tools/` and composed into `?tools=` toolsets
   by `lib/mcp/server.ts`. Writes take `idempotencyKey`; `begin_run` / `end_run`
   / `undo_run` journal a batch and reverse it; request budgets are 240/min per

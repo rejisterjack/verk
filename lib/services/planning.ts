@@ -1,3 +1,4 @@
+import { updateProject } from "./projects";
 import type { Role } from "@/lib/generated/prisma/client";
 
 import { prisma } from "@/lib/db";
@@ -93,7 +94,7 @@ export async function siblingTeams(teamId: string) {
     select: { workspaceId: true },
   });
 
-  if (!team) return [];
+  if (!team?.workspaceId) return [];
 
   return prisma.team.findMany({
     where: { workspaceId: team.workspaceId, id: { not: teamId } },
@@ -109,39 +110,37 @@ export async function linkProjectTeam(
   role: Role,
 ) {
   assertRole(role, "ADMIN");
-  const project = await prisma.project.findFirst({
-    where: { id: projectId, teamId: ownerTeamId },
-    include: { team: { select: { workspaceId: true } } },
-  });
-
-  if (!project) throw new AuthError("Project not found", "NOT_FOUND", 404);
-  if (otherTeamId === ownerTeamId) {
-    throw new AuthError(
-      "The owning team is already on this project",
-      "BAD_REQUEST",
-      400,
-    );
-  }
-  const other = await prisma.team.findFirst({
-    where: { id: otherTeamId, workspaceId: project.team.workspaceId },
-    select: { id: true },
-  });
-
-  if (!other) {
-    throw new AuthError(
-      "A project can only link a team in the same workspace",
-      "BAD_REQUEST",
-      400,
-    );
-  }
-
-  return prisma.projectTeam.upsert({
-    where: { projectId_teamId: { projectId, teamId: otherTeamId } },
-    create: { projectId, teamId: otherTeamId },
-    update: {},
-  });
+  return changeProjectTeam(ownerTeamId, projectId, otherTeamId, role, true);
 }
-
+export async function changeProjectTeam(
+  ownerTeamId: string,
+  projectId: string,
+  otherTeamId: string,
+  role: Role,
+  include: boolean,
+) {
+  assertRole(role, "ADMIN");
+  if (otherTeamId === ownerTeamId)
+    throw new AuthError("Cannot change the owning team", "BAD_REQUEST", 400);
+  const row = await prisma.project.findFirst({
+    where: { id: projectId, teamId: ownerTeamId },
+    select: { revision: true, contributors: { select: { teamId: true } } },
+  });
+  if (!row) throw new AuthError("Project not found", "NOT_FOUND", 404);
+  const ids = new Set([
+    ownerTeamId,
+    ...row.contributors.map((link) => link.teamId),
+  ]);
+  if (include) ids.add(otherTeamId);
+  else ids.delete(otherTeamId);
+  await updateProject(
+    ownerTeamId,
+    projectId,
+    { teamIds: [...ids], revision: row.revision },
+    role,
+  );
+  return { projectId, teamId: otherTeamId };
+}
 export async function createKeyResult(
   teamId: string,
   initiativeId: string,

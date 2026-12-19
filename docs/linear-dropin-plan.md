@@ -1,5 +1,9 @@
 # Verk as a Linear drop-in: implementation plan
 
+> **Sequencing superseded on 2026-12-18** by [linear-replacement-plan.md](linear-replacement-plan.md),
+> the final implementation plan built on a code-verified gap analysis. The decisions below (every
+> extra, the workstreams, the risks) remain in force.
+
 Status: **accepted** — see [ADR 0017](decisions/0017-linear-drop-in-parity.md). Scope is **full parity (option A)**; every extras decision in section 1 is confirmed; existing Verk data is disposable, but migrations stay additive (ADR 0003). Still open: a real Linear reference workspace for the M0 capture (until then rows stay `(unverified)`), API depth, brand/look and team capacity. Companion files: [linear-parity-report.md](linear-parity-report.md) (what differs today) and [linear-parity-matrix.md](linear-parity-matrix.md) (the working tracker).
 
 ## Honest framing

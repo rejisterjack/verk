@@ -6,7 +6,7 @@ import { firstTeamForUser } from "@/lib/services/linear-urls";
 
 /**
  * `/{workspace}/my-issues[/assigned|created|subscribed|activity]`: Linear's personal issue list.
- * Every tab opens the assigned list for now; Verk has no created/subscribed view yet.
+ * The team's layout provides navigation. Results span all accessible teams in the workspace.
  */
 export default async function LinearMyIssuesUrl({
   params,

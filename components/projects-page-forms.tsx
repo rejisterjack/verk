@@ -1,4 +1,5 @@
 "use client";
+import { ProjectInitiativePicker } from "@/components/project-initiative-picker";
 
 import { Input, Label, TextField } from "@heroui/react";
 
@@ -91,16 +92,7 @@ export function CreateProjectForm({
           />
         ) : null}
 
-        {initiatives.length > 0 ? (
-          <SelectField
-            clearable
-            label="Initiative"
-            name="initiativeId"
-            options={initiatives}
-            placeholder="No initiative"
-            size="sm"
-          />
-        ) : null}
+        <ProjectInitiativePicker options={initiatives} />
 
         <DateFieldControl
           className="w-full"

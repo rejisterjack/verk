@@ -14,10 +14,42 @@ export async function DELETE(
   try {
     const { teamId, releaseId } = await context.params;
 
-    await authenticateRequest(request, teamId);
-    await releases.deleteRelease(teamId, releaseId);
+    const auth = await authenticateRequest(request, teamId);
+    await releases.deleteRelease(teamId, releaseId, {
+      userId: auth.user.id!,
+      role: auth.role,
+    });
 
     return new Response(null, { status: 204 });
+  } catch (error) {
+    return jsonError(error);
+  }
+}
+type Context = { params: Promise<{ teamId: string; releaseId: string }> };
+export async function GET(request: NextRequest, context: Context) {
+  try {
+    const { teamId, releaseId } = await context.params;
+    const auth = await authenticateRequest(request, teamId);
+    return Response.json(
+      await releases.releaseDetail(teamId, releaseId, {
+        userId: auth.user.id!,
+        role: auth.role,
+      }),
+    );
+  } catch (error) {
+    return jsonError(error);
+  }
+}
+export async function PATCH(request: NextRequest, context: Context) {
+  try {
+    const { teamId, releaseId } = await context.params;
+    const auth = await authenticateRequest(request, teamId);
+    return Response.json(
+      await releases.updateRelease(teamId, releaseId, await request.json(), {
+        userId: auth.user.id!,
+        role: auth.role,
+      }),
+    );
   } catch (error) {
     return jsonError(error);
   }

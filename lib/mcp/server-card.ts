@@ -113,6 +113,7 @@ export function serverCard(origin: string) {
       type: "streamable-http",
       endpoints: {
         teamKey: `${base}/api/mcp`,
+        linear: `${base}/api/mcp?tools=linear`,
         readOnly: `${base}/api/mcp/readonly`,
         teamScoped: `${base}/api/mcp/teams/{teamId}`,
       },

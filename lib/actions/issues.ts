@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 
 import { ConflictError } from "@/lib/errors";
 import { requireTeamBySlug } from "@/lib/rbac";
+import { formToDraftFields } from "@/lib/drafts";
+import { finishComposer, resolveParent } from "@/lib/services/drafts";
 import * as issuesService from "@/lib/services/issues";
 import * as labelsService from "@/lib/services/labels";
 
@@ -22,7 +24,7 @@ function formLabelIds(formData: FormData): string[] {
 }
 
 export async function createIssueAction(teamSlug: string, formData: FormData) {
-  const { team, user } = await requireTeamBySlug(teamSlug);
+  const { team, user } = await requireTeamBySlug(teamSlug, "MEMBER");
   const title = String(formData.get("title") ?? "");
   const description = String(formData.get("description") ?? "");
   const status = String(formData.get("status") || "BACKLOG");
@@ -39,45 +41,37 @@ export async function createIssueAction(teamSlug: string, formData: FormData) {
   // "Parent issue" takes ENG-12, eng-12 or just 12; a number that matches nothing is an error
   // shown in the composer, before anything is created.
   const parentRaw = String(formData.get("parentIssue") ?? "").trim();
-  let parentId: string | null = null;
-
-  if (parentRaw) {
-    const number = Number(parentRaw.replace(/^.*?(\d+)$/, "$1"));
-    const parent = Number.isInteger(number)
-      ? await issuesService.getIssueByNumber(team.id, number)
-      : null;
-
-    if (!parent) return { error: `Parent issue "${parentRaw}" was not found` };
-    parentId = parent.id;
-  }
+  const draftId = formNullId(formData, "draftId");
 
   try {
-    const issue = await issuesService.createIssue(team.id, user.id, {
-      title,
-      description,
-      status,
-      priority,
-      estimate,
-      startDate: startRaw ? new Date(startRaw) : null,
-      dueDate: dueRaw ? new Date(dueRaw) : null,
-      assigneeId,
-      cycleId,
-      projectId,
-      milestoneId,
-      workflowStatusId,
-      labelIds,
-    });
+    const parentId = await resolveParent(team.id, user.id, parentRaw);
+    const issue = await issuesService.createIssue(
+      team.id,
+      user.id,
+      {
+        title,
+        description,
+        status,
+        priority,
+        estimate,
+        startDate: startRaw ? new Date(startRaw) : null,
+        dueDate: dueRaw ? new Date(dueRaw) : null,
+        assigneeId,
+        cycleId,
+        projectId,
+        milestoneId,
+        workflowStatusId,
+        labelIds,
+        parentId,
+      },
+      finishComposer(team.id, user.id, formToDraftFields(formData), draftId),
+    );
 
-    if (parentId) {
-      const { setParent } = await import("@/lib/services/sub-issues");
-
-      await setParent(team.id, issue.id, parentId, "MEMBER", user.id);
-    }
-
+    if (draftId) revalidatePath(`/t/${teamSlug}/drafts`);
     revalidatePath(`/t/${teamSlug}/issues`);
     revalidatePath(`/t/${teamSlug}/board`);
 
-    return { number: issue.number };
+    return { number: issue.number, id: issue.id };
   } catch (error) {
     if (error && typeof error === "object" && "digest" in error) throw error;
 

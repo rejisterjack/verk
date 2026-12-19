@@ -4,7 +4,7 @@ import { inboxPath } from "@/lib/linear-urls";
 import { requireUserOrRedirect } from "@/lib/rbac";
 import { firstTeamForUser } from "@/lib/services/linear-urls";
 
-/** `/{workspace}/inbox`: Linear's workspace inbox. Verk's inbox is per team, so this opens the first. */
+/** `/{workspace}/inbox`: Linear's workspace inbox. The team shell hosts the workspace-wide feed. */
 export default async function LinearInboxUrl({
   params,
 }: {
@@ -14,7 +14,7 @@ export default async function LinearInboxUrl({
   const user = await requireUserOrRedirect(
     `/login?callbackUrl=${encodeURIComponent(`/${workspaceSlug}/inbox`)}`,
   );
-  const team = await firstTeamForUser(workspaceSlug, user.id);
+  const team = await firstTeamForUser(workspaceSlug, user.id, true);
 
   if (!team) notFound();
   redirect(inboxPath(team.slug));

@@ -9,3 +9,6 @@
 *.ico binary
 *.woff binary
 *.woff2 binary
+
+# Pinned contract fixtures are checked by digest, so their bytes are never converted.
+tests/fixtures/linear/schema.graphql -text

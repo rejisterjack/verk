@@ -29,8 +29,7 @@ export function registerPlanningTools(
         "The team's initiatives with their parent, child count, target date, health and projects. Use when you need the goals above the projects. Don't use when you want the work inside one (list_projects, list_issues).",
       inputSchema: {},
     },
-    async () =>
-      json({ initiatives: await projectsService.listInitiatives(ctx.teamId) }),
+    async () =>{requireWrite(ctx,"MEMBER",["plans:read","plans:write"]);return json({ initiatives: await projectsService.listInitiatives(ctx.teamId) })},
   );
 
   server.registerTool(
@@ -63,6 +62,7 @@ export function registerPlanningTools(
         name: z.string().optional(),
         targetDate: z.string().nullable().optional(),
         health: z.enum(["ON_TRACK", "AT_RISK", "OFF_TRACK"]).optional(),
+        parentId: z.string().nullable().optional(),
       },
     },
     async (args) => {
@@ -87,7 +87,7 @@ export function registerPlanningTools(
       requireWrite(ctx, "MEMBER", ["plans:write"]);
       const { listReleases } = await import("@/lib/services/releases");
 
-      return json({ releases: await listReleases(ctx.teamId) });
+      return json({ releases: await listReleases(ctx.teamId, ctx) });
     },
   );
 
@@ -108,7 +108,7 @@ export function registerPlanningTools(
       requireWrite(ctx, "MEMBER", ["plans:write"]);
       const { createRelease } = await import("@/lib/services/releases");
 
-      return json(await createRelease(ctx.teamId, args));
+      return json(await createRelease(ctx.teamId, args, ctx));
     },
   );
 
@@ -125,7 +125,7 @@ export function registerPlanningTools(
       },
     },
     async (args) => {
-      requireWrite(ctx);
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
       const { setIssueRelease } = await import("@/lib/services/releases");
 
       return json({
@@ -134,6 +134,7 @@ export function registerPlanningTools(
           args.issueId,
           args.releaseId,
           args.stageId,
+          ctx,
         ),
       });
     },
@@ -213,13 +214,60 @@ export function registerPlanningTools(
       inputSchema: {},
     },
     async () => {
-      requireWrite(ctx, "MEMBER", ["plans:write"]);
+      requireWrite(ctx, "MEMBER", ["plans:read", "plans:write"]);
       const { listCustomers } = await import("@/lib/services/surface");
 
-      return json({ customers: await listCustomers(ctx.teamId) });
+      return json({ customers: await listCustomers(ctx.teamId, ctx) });
     },
   );
 
+  server.registerTool(
+    "get_customer",
+    {
+      title: "Get customer",
+      description:
+        "Read account details, contacts, visible requests and their update history.",
+      inputSchema: { id: z.string().min(1) },
+    },
+    async ({ id }) => {
+      requireWrite(ctx, "MEMBER", ["plans:read", "plans:write"]);
+      const { customerAccount } =
+        await import("@/lib/services/customer-requests");
+      return json(await customerAccount(ctx.teamId, id, ctx));
+    },
+  );
+  server.registerTool(
+    "update_customer_request",
+    {
+      title: "Update customer request",
+      description:
+        "Edit request status, links and priority or add an internal update using the latest revision. Archive to revoke any shared link.",
+      inputSchema: {
+        customerId: z.string(),
+        requestId: z.string(),
+        revision: z.number().int().nonnegative(),
+        status: z
+          .enum(["OPEN", "PLANNED", "IN_PROGRESS", "DELIVERED", "DECLINED"])
+          .optional(),
+        message: z.string().optional(),
+        archived: z.boolean().optional(),
+        priority: z
+          .enum(["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"])
+          .optional(),
+        projectId: z.string().nullish(),
+        issueId: z.string().nullish(),
+        contactId: z.string().nullish(),
+      },
+    },
+    async ({ customerId, requestId, ...data }) => {
+      requireWrite(ctx, "MEMBER", ["plans:write"]);
+      const { changeRequest } =
+        await import("@/lib/services/customer-requests");
+      return json(
+        await changeRequest(ctx.teamId, customerId, requestId, ctx, data),
+      );
+    },
+  );
   server.registerTool(
     "add_customer_request",
     {
@@ -229,6 +277,11 @@ export function registerPlanningTools(
       inputSchema: {
         customerId: z.string().optional(),
         customerName: z.string().optional(),
+        priority: z
+          .enum(["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"])
+          .optional(),
+        projectId: z.string().optional(),
+        contactId: z.string().optional(),
         body: z.string(),
         issueNumber: z.number().int().positive().optional(),
       },
@@ -253,7 +306,7 @@ export function registerPlanningTools(
             ],
           };
         }
-        const existing = (await listCustomers(ctx.teamId)).find(
+        const existing = (await listCustomers(ctx.teamId, ctx)).find(
           (customer) => customer.name.toLowerCase() === name.toLowerCase(),
         );
 
@@ -262,10 +315,18 @@ export function registerPlanningTools(
       }
 
       return json(
-        await addCustomerRequest(ctx.teamId, customerId, {
-          body: args.body,
-          issueNumber: args.issueNumber,
-        }),
+        await addCustomerRequest(
+          ctx.teamId,
+          customerId,
+          {
+            body: args.body,
+            issueNumber: args.issueNumber,
+            priority: args.priority,
+            projectId: args.projectId,
+            contactId: args.contactId,
+          },
+          ctx,
+        ),
       );
     },
   );
@@ -282,7 +343,7 @@ export function registerPlanningTools(
       requireWrite(ctx, "MEMBER");
       const { listViews } = await import("@/lib/services/views");
 
-      return json({ views: await listViews(ctx.teamId) });
+      return json({ views: await listViews(ctx.teamId, ctx.userId) });
     },
   );
   // ---- Project dependencies and customer value. ----

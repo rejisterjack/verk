@@ -1017,7 +1017,7 @@ export function IssuesListClient({
           {canBulkDelete ? (
             <ConfirmDelete
               isDisabled={bulkPending}
-              prompt={`Permanently delete ${selected.size} issue${selected.size === 1 ? "" : "s"}? This cannot be undone.`}
+              prompt={`Delete ${selected.size} issue${selected.size === 1 ? "" : "s"}? They move to Recently deleted, where they can be restored for 30 days.`}
               triggerClassName="h-7 px-2 text-[12px]"
               variant="danger-soft"
               onConfirm={() => void runBulk("delete")}

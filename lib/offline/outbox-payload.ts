@@ -2,6 +2,9 @@
 
 export type CreateIssueLocalInput = {
   title: string;
+  workflowStatusId?: string;
+  milestoneId?: string;
+  draftId?: string;
   description?: string;
   status?: string;
   priority?: string;
@@ -50,6 +53,14 @@ export function buildCreateOutboxPayload(
 
   return {
     title: input.title,
+    ...(input.startDate
+      ? { startDate: normalizeDueDate(input.startDate) }
+      : {}),
+    ...(input.workflowStatusId
+      ? { workflowStatusId: input.workflowStatusId }
+      : {}),
+    ...(input.milestoneId ? { milestoneId: input.milestoneId } : {}),
+    ...(input.draftId ? { draftId: input.draftId } : {}),
     description: input.description ?? "",
     status: input.status ?? "BACKLOG",
     priority: input.priority ?? "NONE",

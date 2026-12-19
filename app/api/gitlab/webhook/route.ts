@@ -43,6 +43,38 @@ export async function POST(request: Request) {
   }
   const gitlabEvent = request.headers.get("x-gitlab-event") ?? "";
 
+  if (gitlabEvent.toLowerCase().includes("deployment")) {
+    const data = event as unknown as {
+      deployment_id?: number;
+      environment?: string;
+      commit_url?: string;
+      short_sha?: string;
+      commit_sha?: string;
+      status?: string;
+      status_changed_at?: string;
+      deployable_url?: string;
+    };
+    const { receiveDeployment } = await import("@/lib/services/releases");
+    const repo = event.project?.path_with_namespace ?? "";
+    const status = data.status ?? "";
+    const sha =
+      data.commit_sha ??
+      data.commit_url?.match(/commit\/(\w+)(?:$|[?#])/i)?.[1] ??
+      data.short_sha ??
+      "";
+    if (data.deployment_id && status && typeof data.environment === "string") {
+      await receiveDeployment({
+        provider: "gitlab",
+        repo,
+        environment: data.environment,
+        sha,
+        status,
+        eventId: String(data.deployment_id) + ":" + status,
+        occurredAt: data.status_changed_at,
+      });
+    }
+    return Response.json({ ok: true });
+  }
   if (gitlabEvent.toLowerCase().includes("pipeline")) {
     const { recordGitStatus } = await import("@/lib/services/git-status");
     const pipeline = event as MergeRequestPayload & {

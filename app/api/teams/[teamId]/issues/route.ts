@@ -12,6 +12,7 @@ import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
 import { withLinearFields } from "@/lib/priority";
+import { consumeDraft } from "@/lib/services/drafts";
 import * as issuesService from "@/lib/services/issues";
 
 export async function GET(
@@ -87,10 +88,14 @@ export async function POST(
         { status: 400 },
       );
     }
+    const { draftId, ...input } = body;
     const issue = await issuesService.createIssue(
       teamId,
       authResult.user.id!,
-      body,
+      input,
+      ...(typeof draftId === "string" && draftId
+        ? [consumeDraft(teamId, authResult.user.id!, draftId)]
+        : []),
     );
 
     return Response.json(withLinearFields(issue), { status: 201 });

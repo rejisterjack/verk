@@ -3,7 +3,7 @@
 How to connect an AI agent to one team in Verk over MCP, and what it can do on
 the first day. For the wire-level facts, read `/llms.txt` on your Verk host.
 
-An agent gets 73 tools and a short guide that arrives when it connects. Reads
+An agent gets 78 tools and a short guide that arrives when it connects. Reads
 are safe to batch; writes are marked with annotations so a host can ask first.
 
 Before you have a key, `GET /.well-known/mcp/server-card.json` describes the server
@@ -11,10 +11,40 @@ without one: the endpoints, protocol versions, how many tools each `?tools=` par
 offers, and one line per tool with its safety hints. Its tool list is the full surface;
 `tools/list` on a connection is exact for that caller.
 
-## 1. Create a key
+## 1. Connect
 
-Team settings → **API keys** → create a key. It is shown once and starts with
-`verk_`. Pick the smallest role that fits the work:
+| Setting   | Value                                                                                            |
+| --------- | ------------------------------------------------------------------------------------------------ |
+| URL       | `https://<host>/api/mcp`                                                                         |
+| Transport | Streamable HTTP                                                                                  |
+| Sign-in   | OAuth 2.1: the host registers itself and you sign in, choosing the team and the access level     |
+
+In Cline, Claude Code, Cursor, VS Code, Codex and Windsurf the server URL is the
+whole setup: no key to create, nothing to register. Each host's exact steps are
+in [mcp.md](mcp.md). In an `mcpServers` block it looks like this:
+
+```json
+{
+  "mcpServers": {
+    "verk": {
+      "url": "https://verk.example.com/api/mcp"
+    }
+  }
+}
+```
+
+`tools/list` is about 95,000 characters (some 24,000 tokens) for all 78 tools, a little
+over a quarter of it output schemas. Some hosts have a small tool budget. `?tools=` on the URL offers one part of
+the surface instead of all of it: `issues` (33 tools, everything needed to work
+issues), `agent`, `planning`, `knowledge` or `admin`. Each part includes the
+issue tools. Without it, all 73 are offered. `/api/mcp/readonly` is the same
+server with only the tools that change nothing.
+
+## 2. A key for scripts and CI
+
+A scheduled job or a server with no browser cannot sign in. Team settings →
+**API keys** → create a key. It is shown once and starts with `verk_`. Pick the
+smallest role that fits the work:
 
 | Role   | Can                                                                                                  |
 | ------ | ---------------------------------------------------------------------------------------------------- |
@@ -27,22 +57,7 @@ A key can never do more than the person who created it. For a machine that
 should hold less, create a service account instead: its credential (`vksa_...`)
 is limited to named scopes, teams and an expiry.
 
-## 2. Connect
-
-| Setting   | Value                                                                                         |
-| --------- | --------------------------------------------------------------------------------------------- |
-| URL       | `https://<host>/api/mcp` with a team key, or `/api/mcp/teams/{teamId}` with a service account |
-| Transport | Streamable HTTP                                                                               |
-| Auth      | `Authorization: Bearer verk_...`                                                              |
-
-`tools/list` is about 95,000 characters (some 24,000 tokens) for all 73 tools, a little
-over a quarter of it output schemas. Some hosts have a small tool budget. `?tools=` on the URL offers one part of
-the surface instead of all of it: `issues` (28 tools, everything needed to work
-issues), `agent`, `planning`, `knowledge` or `admin`. Each part includes the
-issue tools. Without it, all 73 are offered.
-
-Hosts name these three values differently. In a `mcpServers` block it looks
-like this:
+Hosts that cannot sign in over OAuth take the key as a header:
 
 ```json
 {

@@ -232,7 +232,7 @@ async function undoOne(
   if (op.kind === "relation.create") {
     const { removeRelation } = await import("@/lib/services/relations");
 
-    await removeRelation(teamId, op.id);
+    await removeRelation(teamId, op.id, { userId, role });
 
     return "undone";
   }

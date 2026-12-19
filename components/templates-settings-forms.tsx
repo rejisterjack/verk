@@ -8,7 +8,41 @@ import { estimateOptions, normalizeScale } from "@/lib/estimate-points";
 import { SelectField } from "@/components/ui/select-field";
 import { SubmitButton as Button } from "@/components/submit-button";
 
+type Choice = { id: string; name: string };
+function TemplateLabels({
+  labels,
+  selected = [],
+}: {
+  labels: Choice[];
+  selected?: string[];
+}) {
+  if (!labels.length) return null;
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-xs font-medium text-muted">Labels</legend>
+      <div className="flex max-h-40 flex-wrap gap-2 overflow-auto">
+        {labels.map((label) => (
+          <label
+            key={label.id}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-separator px-2 py-1 text-xs text-foreground"
+          >
+            <input
+              type="checkbox"
+              className="accent-accent"
+              name="labelIds"
+              value={label.id}
+              defaultChecked={selected.includes(label.id)}
+            />
+            {label.name}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 type Template = {
+  labelIds?: string[];
   id: string;
   name: string;
   title: string;
@@ -20,7 +54,9 @@ type Template = {
 export function CreateTemplateForm({
   action,
   estimateScale,
+  labels = [],
 }: {
+  labels?: Choice[];
   action: (formData: FormData) => void | Promise<void>;
   estimateScale?: string;
 }) {
@@ -71,6 +107,7 @@ export function CreateTemplateForm({
           size="sm"
         />
       </div>
+      <TemplateLabels labels={labels} />
       <Button className="h-7 text-[12px]" size="sm" type="submit">
         Save template
       </Button>
@@ -82,7 +119,9 @@ export function UpdateTemplateForm({
   action,
   template,
   estimateScale,
+  labels = [],
 }: {
+  labels?: Choice[];
   action: (formData: FormData) => void | Promise<void>;
   template: Template;
   estimateScale?: string;
@@ -94,6 +133,7 @@ export function UpdateTemplateForm({
       className="space-y-2.5"
       successMessage="Template saved"
     >
+      <TemplateLabels labels={labels} selected={template.labelIds} />
       <TextField isRequired defaultValue={template.name} name="name">
         <Label className="!text-[12px] !font-medium !text-muted">
           Template name

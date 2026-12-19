@@ -80,8 +80,9 @@ release per issue). `Customer` (tier, ARR — user-entered planning values) with
   (blocks/related/duplicate…; self-relations and cycles rejected; marking a
   duplicate cancels it and moves watchers), `phaseId`, `milestoneId`.
 - Lifecycle timestamps: `startedAt`, `completedAt`, `canceledAt`,
-  `archivedAt` (archived issues are purged after 30 days by the daily cron;
-  `IssueDeletion` records it).
+  `archivedAt` (an archived issue stays until somebody deletes it).
+  `IssueDeletion` is the tombstone of a deleted issue, and keeps a snapshot
+  that can restore it for 30 days; then the daily cron drops the snapshot.
 - Around it: `Label`/`IssueLabel` (labels may carry a `group`),
   `IssueTemplate`, `IssueDraft` (private, ≤50 per author per team),
   `Comment` + `CommentReaction`, `Attachment` (Blob metadata; 10 MB, 25 per
@@ -127,7 +128,8 @@ the built-in set is static code in `lib/knowledge/templates.ts`.
   workspace policies.
 - `ServiceAccount` (workspace-scoped: team allowlist, scopes, expiry, hashed
   credential), `ApiKey` (team-scoped `verk_` keys with roles),
-  `OAuthApp`/`OAuthCode` (PKCE apps whose tokens are scoped API keys),
+  `OAuthApp`/`OAuthCode` (PKCE apps, registered by a team admin or by themselves;
+  tokens are scoped, expiring API keys with a refresh credential),
   `IntegrationCredential` (AES-256-GCM vault with rotation metadata).
 
 ### Operations
@@ -135,7 +137,9 @@ the built-in set is static code in `lib/knowledge/templates.ts`.
 `Webhook` (per team; events list; secret; payload format) + `WebhookDelivery` (every attempt,
 status, retry schedule; kept 14 days). `DomainEvent` (90-day fact log) +
 `EventHandlerRun` (per-handler outcomes). `BackgroundJob` (kind, payload, lease,
-`dedupeKey`, `nextAttemptAt`). `AuditLog` (retention per team, 30 days–2 years
+`dedupeKey`, `nextAttemptAt`). `ImportRun` (a Linear import: stage, cursor,
+counts, report, step lease) + `ImportMapping` (every source record and the
+row it became). `AuditLog` (retention per team, 30 days–2 years
 or forever). `RateLimitBucket` (shared counters). `SearchDocument` (lexical +
 vector index). `AskLink`/`AskForm` (the public ask form).
 

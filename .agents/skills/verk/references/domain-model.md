@@ -25,7 +25,7 @@ Always prefer the workflow status for column identity. Custom states such as “
 
 Priority is `NONE`, `LOW`, `MEDIUM`, `HIGH`, or `URGENT`. Estimate values are team-configurable strings, so reuse values already accepted by that team instead of assuming a numeric scale.
 
-Archived issues are excluded from normal views. They can be restored for 30 days before scheduled permanent deletion. `list_issues` with `archived: true` reads the archive.
+Archived issues are excluded from normal views and stay archived until somebody deletes them. `list_issues` with `archived: true` reads the archive. A deleted issue is gone from the team, but an admin or whoever deleted it can restore it as it was for 30 days.
 
 ## Relations and sub-issues
 

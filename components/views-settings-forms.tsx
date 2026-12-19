@@ -34,6 +34,7 @@ export type SavedViewItem = {
   layout: string;
   pinned: boolean;
   shared: boolean;
+  canShare?: boolean;
   filterJson: unknown;
 };
 
@@ -179,6 +180,25 @@ function ViewFormPanel({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-separator pt-3">
+        {(mode === "create" || view?.canShare) && (
+          <>
+            <input type="hidden" name="manageSharing" value="1" />
+            <Checkbox
+              name="shared"
+              value="on"
+              defaultSelected={mode === "create" || Boolean(view?.shared)}
+            >
+              <Checkbox.Content>
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+                <Label className="text-[13px] font-normal text-foreground">
+                  Share with team
+                </Label>
+              </Checkbox.Content>
+            </Checkbox>
+          </>
+        )}
         <Checkbox
           defaultSelected={mode === "create" ? true : Boolean(view?.pinned)}
           name="pinned"

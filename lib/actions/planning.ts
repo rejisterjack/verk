@@ -39,6 +39,22 @@ export async function linkProjectTeamAction(
   revalidatePath(`/t/${teamSlug}/projects/${projectId}`);
 }
 
+export async function unlinkProjectTeamAction(
+  teamSlug: string,
+  projectId: string,
+  data: FormData,
+) {
+  const { team, membership } = await requireTeamBySlug(teamSlug, "ADMIN");
+  await planning.changeProjectTeam(
+    team.id,
+    projectId,
+    String(data.get("teamId") ?? ""),
+    membership.role,
+    false,
+  );
+  revalidatePath("/t/" + teamSlug + "/projects/" + projectId);
+}
+
 export async function createKeyResultAction(
   teamSlug: string,
   initiativeId: string,

@@ -242,11 +242,21 @@ export const typeDefs = /* GraphQL */ `
     updatedAt: String!
   }
   type CustomerRequest {
+    priority: String!
+    status: String!
+    revision: Int!
+    projectId: ID
+    contactId: ID
     id: ID!
     body: String!
     issueId: ID
   }
   type Customer {
+    domains: [String!]!
+    externalIds: [String!]!
+    ownerId: ID
+    size: Int
+    status: String!
     id: ID!
     name: String!
     domain: String!
@@ -828,14 +838,14 @@ const resolvers = {
     assertRole(ctx.role, "MEMBER");
     const { listReleases } = await import("@/lib/services/releases");
 
-    return (await listReleases(ctx.teamId)).map((row) =>
+    return (await listReleases(ctx.teamId, ctx)).map((row) =>
       shapeRelease(row as unknown as Json),
     );
   },
   async views(_args: unknown, ctx: GqlContext) {
     assertRole(ctx.role, "MEMBER");
     const { listViews } = await import("@/lib/services/views");
-    const rows = await listViews(ctx.teamId);
+    const rows = await listViews(ctx.teamId, ctx.userId);
 
     return rows
       .filter((row) => row.shared || row.ownerId === ctx.userId)
@@ -993,7 +1003,7 @@ const resolvers = {
     assertRole(ctx.role, "MEMBER");
     const { listCustomers } = await import("@/lib/services/surface");
 
-    return listCustomers(ctx.teamId);
+    return listCustomers(ctx.teamId, ctx);
   },
   async projectDependencies(_args: unknown, ctx: GqlContext) {
     assertRole(ctx.role, "MEMBER");
@@ -1023,7 +1033,7 @@ const resolvers = {
       ctx.role,
     );
 
-    return (await listCustomers(ctx.teamId)).find(
+    return (await listCustomers(ctx.teamId, ctx)).find(
       (customer) => customer.id === args.customerId,
     );
   },
@@ -1079,7 +1089,7 @@ const resolvers = {
   async createRelease(args: { input: Json }, ctx: GqlContext) {
     assertRole(ctx.role, "MEMBER");
     const { createRelease } = await import("@/lib/services/releases");
-    const row = await createRelease(ctx.teamId, args.input);
+    const row = await createRelease(ctx.teamId, args.input, ctx);
 
     return shapeRelease({
       ...row,
@@ -1104,6 +1114,7 @@ const resolvers = {
       args.issueId,
       args.releaseId ?? null,
       args.stageId,
+      ctx,
     );
 
     return true;
@@ -1154,9 +1165,15 @@ const resolvers = {
     return { success: true, comment };
   },
   async addComment(args: { issueId: string; body: string }, ctx: GqlContext) {
-    return comments.addComment(ctx.teamId, args.issueId, ctx.userId, {
-      body: args.body,
-    });
+    return comments.addComment(
+      ctx.teamId,
+      args.issueId,
+      ctx.userId,
+      {
+        body: args.body,
+      },
+      ctx.role,
+    );
   },
   async createProject(args: { name: string }, ctx: GqlContext) {
     assertRole(ctx.role, "MEMBER");

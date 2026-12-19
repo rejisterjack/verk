@@ -96,6 +96,7 @@ export function IssueEditor({
   slaHours,
   slaWindow,
   createdAt,
+  createdBy,
   githubRepo = null,
 }: {
   teamId: string;
@@ -143,6 +144,7 @@ export function IssueEditor({
   slaHours?: unknown;
   slaWindow?: SlaWindow;
   createdAt?: string | null;
+  createdBy?: string | null;
   githubRepo?: string | null;
 }) {
   const router = useRouter();
@@ -486,7 +488,7 @@ export function IssueEditor({
           )
             ? " · SLA"
             : ""
-        }`}
+        }${createdBy ? ` · Created by ${createdBy}` : ""}`}
         title={issue.title}
       />
 
@@ -916,7 +918,7 @@ function IssueMoreMenu({
           </Button>
           {canDelete ? (
             <ConfirmDelete
-              prompt="Delete this issue? This cannot be undone."
+              prompt="Delete this issue? It moves to Recently deleted, where it can be restored for 30 days."
               size="sm"
               triggerClassName="h-7 w-full justify-start px-2 text-[12px] font-medium"
               variant="ghost"

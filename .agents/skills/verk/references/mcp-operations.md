@@ -18,26 +18,25 @@ Verk exposes a stateless Streamable HTTP endpoint at:
 https://<your-verk-host>/api/mcp
 ```
 
-Create a team-scoped key in **Settings → API keys** and send it as:
-
-```text
-Authorization: Bearer verk_...
-```
-
-A generic client configuration is:
+Give an interactive host the URL alone. Cline, Claude Code, Cursor, VS Code, Codex and Windsurf register themselves (OAuth 2.1 with dynamic client registration), open Verk for the person to sign in, and the person chooses the team and read-only or read-write access. Per-host steps: `docs/mcp.md`.
 
 ```json
 {
   "mcpServers": {
     "verk": {
-      "url": "https://<your-verk-host>/api/mcp",
-      "headers": {
-        "Authorization": "Bearer verk_..."
-      }
+      "url": "https://<your-verk-host>/api/mcp"
     }
   }
 }
 ```
+
+For an unattended agent, create a team-scoped key in **Settings → API keys** and send it as:
+
+```text
+Authorization: Bearer verk_...
+```
+
+A host that must never write uses `https://<your-verk-host>/api/mcp/readonly`.
 
 Use the client's secret or environment-variable facility instead of committing the key. Verk also publishes deployment-specific discovery at `/.well-known/verk-agent.json`.
 
@@ -72,7 +71,9 @@ Do not try another surface to bypass a role failure; REST, GraphQL, UI, and MCP 
 
 ## Tool routing
 
-Use `tools/list` before relying on this grouping. The current server has 73 tools and ten resources.
+Use `tools/list` before relying on this grouping. The current server has 78 tools and ten resources.
+
+- Personal member credentials support `list_notifications`, `update_notifications`, `get_issue_schedule`, `update_issue_schedule` and `list_issue_state_history` within one team.
 
 - **Orient in one call:** `get_team` returns the workflow statuses, labels, members, projects and cycles together. A host with a small tool budget can take one part of the surface with `?tools=` on the URL: `issues`, `agent`, `planning`, `knowledge` or `admin`.
 - **Find and read work:** `search`, `list_issues`, `get_issue`, `list_comments`, `list_sub_issues`, `find_similar_issues`, plus resources `verk://backlog` and `verk://cycles`.
@@ -106,7 +107,7 @@ Use `search` for natural terms, issue keys/numbers, phrases, exclusions, or cros
 
 Resolve the issue to its ID, read its current state, and send only the requested fields. Passing `null` clears supported optional relationships; omitting a field leaves it unchanged. `labelIds` on `update_issue` is the complete desired label set. The bulk tool accepts at most 200 issue IDs and may return mixed success/failure, which must be reported.
 
-Archiving hides an issue and schedules permanent removal after 30 days unless restored. Treat bulk `delete`, `delete_comment`, duplicate relations, and parent/dependency changes as destructive or structurally significant.
+Archiving hides an issue and keeps it in the archive until somebody deletes it. Deleting takes the issue out of the team; an admin or whoever deleted it can restore it as it was for 30 days. Treat bulk `delete`, `delete_comment`, duplicate relations, and parent/dependency changes as destructive or structurally significant.
 
 ### Relationships
 

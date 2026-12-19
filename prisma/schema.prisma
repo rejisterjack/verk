@@ -83,6 +83,7 @@ enum RelationType {
 }
 
 enum NotificationType {
+  REMINDER
   ASSIGNED
   COMMENTED
   STATUS_CHANGED
@@ -207,6 +208,18 @@ enum PhaseRequirementType {
 }
 
 model User {
+  ownedReleases Release[] @relation("ReleaseOwner")
+  createdReleases Release[] @relation("ReleaseCreator")
+  pipelineOwnership Pipeline[] @relation("DefaultOwner")
+  releaseNotes ReleaseNote[]
+  releaseEvents ReleaseHistory[]
+  initiativeUpdates InitiativeUpdate[]
+  customerAccounts Customer[]
+  authoredRequests CustomerRequest[]
+  requestUpdates CustomerRequestUpdate[]
+  resolvedThreads Comment[] @relation("ThreadResolver")
+  reminders Reminder[]
+  recurrences RecurringIssue[]
   id                String    @id @default(cuid())
   name              String?
   email             String    @unique
@@ -265,6 +278,7 @@ model User {
   approvalPoliciesCreated       ApprovalPolicy[]        @relation("ApprovalPolicyCreator")
   changeProposalsCreated        ChangeProposal[]        @relation("ProposalCreator")
   changeProposalsReviewed       ChangeProposal[]        @relation("ProposalReviewer")
+  importRunsRequested           ImportRun[]             @relation("ImportRequestedBy")
 }
 
 model Account {
@@ -332,6 +346,7 @@ model Workspace {
 }
 
 model WorkspaceMember {
+  credentials WorkspaceApiKey[]
   id          String   @id @default(cuid())
   workspaceId String
   userId      String
@@ -473,6 +488,7 @@ model ChangeProposal {
 }
 
 model Team {
+  triageEnabled Boolean @default(true)
   id                 String   @id @default(cuid())
   name               String
   slug               String   @unique
@@ -508,6 +524,12 @@ model Team {
   subIssueInherit      Boolean @default(true)
   estimateScale        String  @default("fibonacci")
   triageAutoApply      Boolean @default(false)
+  /// Months after which a closed issue is archived automatically: 1, 3, 6, 9 or 12, the
+  /// periods Linear offers. Null keeps every archive a decision somebody makes.
+  autoArchivePeriod    Float?
+  /// Months of inactivity after which an open issue is closed automatically: 1, 3, 6, 9 or 12.
+  /// Null never closes one.
+  autoClosePeriod      Float?
   /// Map of SCIM group display name to MEMBER or ADMIN. OWNER is never assigned here.
   scimGroupRoles       Json?
 
@@ -563,6 +585,7 @@ model Team {
   integrationCredentials IntegrationCredential[]
   changeProposals        ChangeProposal[]
   keyAliases             TeamKeyAlias[]
+  importRuns             ImportRun[]
 
   @@unique([workspaceId, key])
   @@unique([slackTeamId, slackChannelId])
@@ -587,6 +610,7 @@ model TeamKeyAlias {
 }
 
 model Membership {
+  planningSubscriptions PlanningSubscription[]
   id              String   @id @default(cuid())
   userId          String
   teamId          String
@@ -624,15 +648,20 @@ model Invite {
 }
 
 model Cycle {
-  id             String   @id @default(cuid())
+  archivedAt DateTime?
+  id             String    @id @default(cuid())
   teamId         String
   name           String
   startDate      DateTime
   endDate        DateTime
-  isActive       Boolean  @default(false)
+  isActive       Boolean   @default(false)
+  /// The cycle's number where it was imported from, kept so `Cycle 12` stays `Cycle 12`.
+  number         Int?
+  /// When the source completed the cycle; null while it runs or was never completed.
+  completedAt    DateTime?
   capacityPoints Int?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   team        Team            @relation(fields: [teamId], references: [id], onDelete: Cascade)
   issues      Issue[]
@@ -640,10 +669,12 @@ model Cycle {
   snapshots   CycleSnapshot[]
   capacities  CycleCapacity[]
 
+  @@unique([teamId, number])
   @@index([teamId])
 }
 
 model WorkflowStatus {
+  isDefault Boolean @default(false)
   id             String             @id @default(cuid())
   teamId         String
   key            String
@@ -664,7 +695,29 @@ model WorkflowStatus {
   @@index([statusRuleId])
 }
 
+model InitiativeUpdate {
+  projectSnapshot Json?
+  isDiffHidden Boolean @default(false)
+  id String @id @default(cuid())
+  initiativeId String
+  initiative Initiative @relation(fields:[initiativeId],references:[id],onDelete:Cascade)
+  authorId String
+  author User @relation(fields:[authorId],references:[id],onDelete:Cascade)
+  body String @db.Text
+  health InitiativeHealth
+  editedAt DateTime?
+  archivedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([authorId])
+  @@index([initiativeId,archivedAt,createdAt])
+}
 model Initiative {
+  planningSubscriptions PlanningSubscription[]
+  updates InitiativeUpdate[]
+  updatedAt DateTime @default(now()) @updatedAt
+  healthBeforeUpdates InitiativeHealth?
+  projectLinks ProjectInitiative[]
   id          String           @id @default(cuid())
   teamId      String
   /// Set when the initiative spans the whole workspace (portfolio-level goals);
@@ -691,6 +744,11 @@ model Initiative {
 }
 
 model Label {
+  retiredAt DateTime?
+  isGroup Boolean @default(false)
+  updatedAt DateTime @default(now()) @updatedAt
+  @@index([teamId,isGroup,retiredAt])
+  templateLabels IssueTemplateLabel[]
   id        String   @id @default(cuid())
   teamId    String
   name      String
@@ -721,6 +779,11 @@ model IssueLabel {
 }
 
 model Project {
+  planningSubscriptions PlanningSubscription[]
+  customerRequests CustomerRequest[]
+  archivedAt DateTime?
+  initiativeLinks ProjectInitiative[]
+  files ProjectFile[]
   id           String        @id @default(cuid())
   teamId       String
   workspaceId  String?
@@ -732,6 +795,8 @@ model Project {
   targetDate   DateTime?
   revision     Int           @default(0)
   initiativeId String?
+  icon         String?
+  color        String?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
@@ -774,6 +839,7 @@ model ProjectDependency {
 }
 
 model Milestone {
+  updatedAt DateTime @default(now()) @updatedAt
   id         String    @id @default(cuid())
   projectId  String
   name       String
@@ -793,39 +859,52 @@ model Milestone {
 }
 
 model Issue {
-  id               String          @id @default(cuid())
-  teamId           String
-  number           Int
-  title            String
-  description      String          @default("") @db.Text
-  status           IssueStatus     @default(BACKLOG)
-  priority         Priority        @default(NONE)
-  estimate         Estimate        @default(NONE)
-  dueDate          DateTime?
-  startDate        DateTime?
-  visibility       IssueVisibility @default(TEAM)
+  reminders Reminder[]
+  recurrence RecurringIssue?
+  stateHistory IssueStateHistory[]
+  id                      String            @id @default(cuid())
+  teamId                  String
+  number                  Int
+  title                   String
+  description             String            @default("") @db.Text
+  status                  IssueStatus       @default(BACKLOG)
+  priority                Priority          @default(NONE)
+  estimate                Estimate          @default(NONE)
+  dueDate                 DateTime?
+  startDate               DateTime?
+  visibility              IssueVisibility   @default(TEAM)
   /// A FEATURE is a parent issue with acceptance criteria and children — same backlog.
-  kind             IssueKind       @default(TASK)
-  phaseId          String?
-  summaryText      String?         @db.Text
-  summaryHash      String?
-  triageAt         DateTime?
-  order            Float           @default(0)
-  revision         Int             @default(0)
-  assigneeId       String?
-  cycleId          String?
-  projectId        String?
-  milestoneId      String?
-  workflowStatusId String?
-  creatorId        String
-  archivedAt       DateTime?
-  archivedById     String?
-  parentId         String?
-  startedAt        DateTime?
-  completedAt      DateTime?
-  canceledAt       DateTime?
-  createdAt        DateTime        @default(now())
-  updatedAt        DateTime        @updatedAt
+  kind                    IssueKind         @default(TASK)
+  phaseId                 String?
+  summaryText             String?           @db.Text
+  summaryHash             String?
+  triageAt                DateTime?
+  order                   Float             @default(0)
+  revision                Int               @default(0)
+  assigneeId              String?
+  cycleId                 String?
+  projectId               String?
+  milestoneId             String?
+  workflowStatusId        String?
+  creatorId               String
+  archivedAt              DateTime?
+  archivedById            String?
+  /// Who created it where it was imported from, when they are not a user here (ADR 0022).
+  externalCreator         String?
+  /// The identity that name belongs to, when the import recorded one.
+  externalCreatorId       String?
+  externalCreatorIdentity ExternalIdentity? @relation(fields: [externalCreatorId], references: [id], onDelete: SetNull)
+  parentId                String?
+  startedAt               DateTime?
+  completedAt             DateTime?
+  canceledAt              DateTime?
+  /// When a team rule archived the issue; null once it is restored (Linear: `autoArchivedAt`).
+  autoArchivedAt          DateTime?
+  /// When a team rule closed the issue after inactivity; null once its status has changed
+  /// since (Linear: `autoClosedAt`).
+  autoClosedAt            DateTime?
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime          @updatedAt
 
   team              Team                @relation(fields: [teamId], references: [id], onDelete: Cascade)
   assignee          User?               @relation("IssueAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
@@ -885,6 +964,21 @@ model IssueRelation {
 }
 
 model Comment {
+  editedAt DateTime?
+  resolvedAt DateTime?
+  resolvingUserId String?
+  resolvingUser User? @relation("ThreadResolver", fields:[resolvingUserId],references:[id],onDelete:SetNull)
+  resolvingCommentId String?
+  resolvingComment Comment? @relation("ThreadResolution", fields:[resolvingCommentId],references:[id],onDelete:SetNull)
+  resolvedThreads Comment[] @relation("ThreadResolution")
+  @@index([resolvingUserId])
+  @@index([resolvingCommentId])
+  /// Source attribution is independent of the local account that performed the import.
+  externalAuthorId String?
+  externalAuthor ExternalIdentity? @relation(fields:[externalAuthorId],references:[id],onDelete:SetNull)
+  sourceAuthorName String?
+  sourceReactions Json @default("[]")
+  @@index([externalAuthorId])
   id        String   @id @default(cuid())
   issueId   String
   authorId  String
@@ -915,6 +1009,8 @@ model CommentReaction {
 }
 
 model Attachment {
+  contentHash String?
+  inline Boolean @default(false)
   id          String   @id @default(cuid())
   issueId     String
   url         String
@@ -943,7 +1039,34 @@ model IssueSubscription {
   @@index([userId])
 }
 
+model PlanningSubscription {
+  id String @id @default(cuid())
+  teamId String
+  userId String
+  membership Membership @relation(fields:[userId,teamId],references:[userId,teamId],onDelete:Cascade)
+  projectId String?
+  project Project? @relation(fields:[projectId],references:[id],onDelete:Cascade)
+  initiativeId String?
+  initiative Initiative? @relation(fields:[initiativeId],references:[id],onDelete:Cascade)
+  following Boolean @default(false)
+  intervalWeeks Int?
+  nextAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([userId,projectId])
+  @@unique([userId,initiativeId])
+  @@index([nextAt,id])
+  @@index([projectId,following])
+  @@index([initiativeId,following])
+  @@index([userId,teamId])
+}
 model Notification {
+  planningPath String?
+  planningEventKey String? @unique
+  archivedAt DateTime?
+  unsnoozedAt DateTime?
+  updatedAt DateTime? @updatedAt
+  @@index([userId, archivedAt, issueId])
   id           String           @id @default(cuid())
   userId       String
   teamId       String
@@ -1072,10 +1195,20 @@ model AgentRun {
   @@index([teamId, userId, status])
 }
 
+/// The tombstone of a deleted issue. It keeps offline caches in step, and for
+/// `DELETED_RETENTION_DAYS` it holds everything a restore needs.
 model IssueDeletion {
-  issueId   String   @id
-  teamId    String
-  deletedAt DateTime @default(now())
+  issueId     String    @id
+  teamId      String
+  deletedAt   DateTime  @default(now())
+  /// Who deleted the issue; null when a job or an import did.
+  deletedById String?
+  /// The issue sat in the archive when it was deleted, so a restore returns it there.
+  wasArchived Boolean   @default(false)
+  /// The issue and its rows as they were, while it can still be restored.
+  snapshot    Json?
+  /// Set when the snapshot was dropped for good; null while the issue can be restored.
+  purgedAt    DateTime?
 
   team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
 
@@ -1083,16 +1216,16 @@ model IssueDeletion {
 }
 
 model ApiKey {
-  id          String    @id @default(cuid())
-  teamId      String
-  name        String
-  keyHash     String
-  prefix      String
-  role        Role      @default(MEMBER)
-  createdById String
-  lastUsedAt  DateTime?
-  revokedAt   DateTime?
-  oauthAppId  String?
+  id               String    @id @default(cuid())
+  teamId           String
+  name             String
+  keyHash          String
+  prefix           String
+  role             Role      @default(MEMBER)
+  createdById      String
+  lastUsedAt       DateTime?
+  revokedAt        DateTime?
+  oauthAppId       String?
   /// Set on a token the OAuth server issued: when the access token stops working.
   /// Null on a hand-made key and on tokens issued before refresh existed.
   expiresAt        DateTime?
@@ -1100,7 +1233,7 @@ model ApiKey {
   refreshTokenHash String?   @unique
   /// When the refresh credential stops working. Each refresh restarts the window.
   refreshExpiresAt DateTime?
-  createdAt   DateTime  @default(now())
+  createdAt        DateTime  @default(now())
 
   team      Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
   createdBy User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
@@ -1112,6 +1245,10 @@ model ApiKey {
 }
 
 model Webhook {
+  label String?
+  /// Empty for legacy subscriptions that select individual Verk events.
+  resourceTypes String[] @default([])
+  updatedAt DateTime? @updatedAt
   id          String    @id @default(cuid())
   teamId      String
   url         String
@@ -1131,6 +1268,10 @@ model Webhook {
 }
 
 model ProjectUpdate {
+  archivedAt DateTime?
+  @@index([projectId,archivedAt,createdAt])
+  editedAt DateTime?
+  updatedAt DateTime @default(now()) @updatedAt
   id        String           @id @default(cuid())
   projectId String
   authorId  String
@@ -1144,7 +1285,19 @@ model ProjectUpdate {
   @@index([projectId])
 }
 
+model IssueTemplateLabel {
+  templateId String
+  labelId String
+  position Int
+  template IssueTemplate @relation(fields:[templateId],references:[id],onDelete:Cascade)
+  label Label @relation(fields:[labelId],references:[id],onDelete:Cascade)
+  @@id([templateId,labelId])
+  @@index([labelId])
+}
+
 model IssueTemplate {
+  templateLabels IssueTemplateLabel[]
+  updatedAt DateTime @default(now()) @updatedAt
   id          String   @id @default(cuid())
   teamId      String
   name        String
@@ -1328,6 +1481,18 @@ model DocumentShareLink {
 }
 
 model Customer {
+  archivedAt DateTime?
+  domains String[] @default([])
+  externalIds String[] @default([])
+  size Int?
+  logoUrl String?
+  status String @default("active")
+  ownerId String?
+  owner User? @relation(fields:[ownerId],references:[id],onDelete:SetNull)
+  @@index([ownerId])
+  @@index([teamId,archivedAt])
+  updatedAt DateTime @default(now()) @updatedAt
+  contacts CustomerContact[]
   id        String   @id @default(cuid())
   teamId    String
   name      String
@@ -1344,7 +1509,52 @@ model Customer {
   @@index([teamId])
 }
 
+model CustomerContact {
+  id String @id @default(cuid())
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id],onDelete:Cascade)
+  name String
+  email String
+  title String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  requests CustomerRequest[]
+  @@unique([customerId,email])
+}
+model CustomerRequestUpdate {
+  id String @id @default(cuid())
+  requestId String
+  request CustomerRequest @relation(fields:[requestId],references:[id],onDelete:Cascade)
+  authorId String?
+  author User? @relation(fields:[authorId],references:[id],onDelete:SetNull)
+  status String
+  body String @db.Text
+  published Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@index([authorId])
+  @@index([requestId,createdAt])
+}
 model CustomerRequest {
+  archivedAt DateTime?
+  creatorId String?
+  creator User? @relation(fields:[creatorId],references:[id],onDelete:SetNull)
+  @@index([creatorId])
+  detachedIssueId String?
+  @@index([detachedIssueId])
+  contactId String?
+  contact CustomerContact? @relation(fields:[contactId],references:[id],onDelete:SetNull)
+  projectId String?
+  project Project? @relation(fields:[projectId],references:[id],onDelete:SetNull)
+  priority Priority @default(NONE)
+  status String @default("OPEN")
+  updatedAt DateTime @default(now()) @updatedAt
+  revision Int @default(0)
+  updates CustomerRequestUpdate[]
+  shareDigest String? @unique
+  shareExpiresAt DateTime?
+  @@index([projectId])
+  @@index([issueId])
+  @@index([contactId])
   id         String   @id @default(cuid())
   customerId String
   issueId    String?
@@ -1377,7 +1587,31 @@ model IssueLink {
   @@index([issueId])
 }
 
+enum DeliveryMode {
+  continuous
+  scheduled
+}
+enum DeliveryStage {
+  planned
+  started
+  completed
+  canceled
+}
 model Pipeline {
+  type DeliveryMode @default(scheduled)
+  updatedAt DateTime @default(now()) @updatedAt
+  defaultOwnerId String?
+  defaultOwner User? @relation("DefaultOwner", fields:[defaultOwnerId],references:[id],onDelete:SetNull)
+  intervalDays Int?
+  nextReleaseAt DateTime?
+  environment String?
+  production Boolean @default(false)
+  autoNotes Boolean @default(false)
+  rollover Boolean @default(false)
+  notes ReleaseNote[]
+  @@index([nextReleaseAt])
+  @@index([defaultOwnerId])
+  @@unique([teamId,environment])
   id        String   @id @default(cuid())
   teamId    String
   name      String
@@ -1392,6 +1626,27 @@ model Pipeline {
 }
 
 model Release {
+  ownerId String?
+  owner User? @relation("ReleaseOwner",fields:[ownerId],references:[id],onDelete:SetNull)
+  creatorId String?
+  creator User? @relation("ReleaseCreator",fields:[creatorId],references:[id],onDelete:SetNull)
+  description String @default("") @db.Text
+  version String?
+  commitSha String?
+  startDate DateTime?
+  startedAt DateTime?
+  completedAt DateTime?
+  canceledAt DateTime?
+  archivedAt DateTime?
+  updatedAt DateTime @default(now()) @updatedAt
+  revision Int @default(0)
+  deliveryKey String?
+  history ReleaseHistory[]
+  notes ReleaseNoteEntry[]
+  @@unique([pipelineId,deliveryKey])
+  @@index([ownerId])
+  @@index([creatorId])
+  @@index([pipelineId,commitSha])
   id         String    @id @default(cuid())
   teamId     String
   pipelineId String?
@@ -1410,7 +1665,49 @@ model Release {
   @@index([stageId])
 }
 
+model ReleaseNote {
+  id String @id @default(cuid())
+  title String
+  content String @db.Text
+  pipelineId String
+  pipeline Pipeline @relation(fields:[pipelineId],references:[id],onDelete:Cascade)
+  authorId String?
+  author User? @relation(fields:[authorId],references:[id],onDelete:SetNull)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  archivedAt DateTime?
+  revision Int @default(0)
+  releases ReleaseNoteEntry[]
+  @@index([pipelineId,createdAt])
+  @@index([authorId])
+}
+model ReleaseNoteEntry {
+  releaseId String
+  release Release @relation(fields:[releaseId],references:[id],onDelete:Cascade)
+  noteId String
+  note ReleaseNote @relation(fields:[noteId],references:[id],onDelete:Cascade)
+  position Int
+  @@id([releaseId,noteId])
+  @@index([noteId,position])
+}
+model ReleaseHistory {
+  id String @id @default(cuid())
+  releaseId String
+  release Release @relation(fields:[releaseId],references:[id],onDelete:Cascade)
+  actorId String?
+  actor User? @relation(fields:[actorId],references:[id],onDelete:SetNull)
+  action String
+  entries Json
+  deliveryId String?
+  createdAt DateTime @default(now())
+  @@index([actorId])
+  @@index([releaseId,createdAt])
+  @@unique([releaseId,deliveryId])
+}
 model PipelineStage {
+  type DeliveryStage @default(planned)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
   id         String  @id @default(cuid())
   teamId     String
   pipelineId String?
@@ -2394,4 +2691,308 @@ model BackgroundJob {
   @@index([lockedAt])
   @@index([teamId, createdAt])
   @@index([workspaceId, createdAt])
+}
+
+/// One run of an import into a team (Linear's API, a Linear CSV export, any CSV): where it
+/// is, what it created, and the report it produced. The job runner advances `stage` and
+/// `cursor`; a re-run of a finished run changes nothing (see `ImportMapping`).
+model ImportRun {
+  id            String    @id @default(cuid())
+  teamId        String
+  /// The workspace the team belonged to when the run started.
+  workspaceId   String?
+  /// `linear-api`, `linear-csv` or `csv`.
+  source        String    @default("csv")
+  /// queued, running, paused, completed, partial (the report says what was left out), failed or cancelled.
+  status        String    @default("queued")
+  /// The stage in progress (plan, states, labels, cycles, projects, users, issues, links, reconcile, done).
+  stage         String    @default("plan")
+  /// Where the current stage resumes after an interruption.
+  cursor        String?
+  /// Per-entity counts: created, skipped, preserved identifiers.
+  counts        Json?
+  /// The mapping report: unmapped states, unknown emails, dropped relations.
+  report        Json?
+  error         String?
+  requestedById String
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  /// The step lease: held while a step runs, and held into the future to hold off a retry.
+  lockedAt      DateTime?
+  lockedBy      String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  team        Team            @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  requestedBy User            @relation("ImportRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  mappings    ImportMapping[]
+  exceptions  ImportException[]
+
+  @@index([teamId, createdAt])
+  @@index([status])
+}
+
+/// A record of the source (a Linear issue UUID, `ENG-12`, a label name) mapped onto the row an
+/// import created for it, so a re-run is a no-op and old links can be rewritten.
+model ImportMapping {
+  id         String   @id @default(cuid())
+  runId      String
+  sourceId   String
+  /// issue, user, label, cycle, project, state, document, comment.
+  targetType String
+  targetId   String
+  createdAt  DateTime @default(now())
+
+  run ImportRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, sourceId])
+  @@index([targetType, targetId])
+}
+
+/// What a record from another system became here, kept across import runs: a repeat import
+/// finds it instead of making a second copy, and it does not depend on a run being kept.
+model SourceMapping {
+  id              String    @id @default(cuid())
+  /// The workspace the record was imported into.
+  workspaceId     String
+  /// `linear-api`, `linear-csv` or `csv`: the system the record came from.
+  source          String
+  /// issue, project, cycle, label, state, milestone: what kind of record it is there.
+  resourceType    String
+  /// Its id in that system.
+  sourceId        String
+  /// What it became here.
+  targetId        String
+  /// When the source record last changed, as the import read it.
+  sourceUpdatedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([workspaceId, source, resourceType, sourceId])
+  @@index([resourceType, targetId])
+}
+
+/// A person an import named who has no account here. Nothing is invented for them: no account,
+/// no invite, no grant (ADR 0022). The issues they created point at this row, so an admin can
+/// see who the import named and invite them deliberately.
+model ExternalIdentity {
+  id          String   @id @default(cuid())
+  /// The workspace whose import named them.
+  workspaceId String
+  /// `linear-api`, `linear-csv` or `csv`.
+  source      String
+  /// How the source names them: a user id, `email:` and the address, or `unknown`.
+  sourceId    String
+  name        String?
+  email       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  issues Issue[]
+  comments Comment[]
+
+  @@unique([workspaceId, source, sourceId])
+  @@index([workspaceId, email])
+}
+
+/// A point at which a team was checked against the system it came from and nothing was
+/// missing, out of date or gone: what a cutover is judged against, and what a later import is
+/// measured from.
+model ImportCheckpoint {
+  decisions ImportCutoverDecision[]
+  id           String   @id @default(cuid())
+  teamId       String
+  /// The workspace the team belonged to.
+  workspaceId  String?
+  /// The run whose final check was clean.
+  runId        String
+  /// When the source was read for that check.
+  checkedAt    DateTime
+  /// What the source had for the team, and how much of it was here.
+  sourceIssues Int
+  imported     Int
+  createdAt    DateTime @default(now())
+
+  @@index([teamId, checkedAt])
+}
+
+/// The primary initiative stays in Project.initiativeId for older clients.
+model ProjectInitiative {
+  id String @unique @default(dbgenerated("(gen_random_uuid())::text"))
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  sortOrder Float @default(0)
+  projectId String
+  initiativeId String
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  initiative Initiative @relation(fields: [initiativeId], references: [id], onDelete: Cascade)
+  @@id([projectId, initiativeId])
+  @@index([initiativeId])
+}
+
+/// A credential is automatically removed if its workspace membership ends.
+model WorkspaceApiKey {
+  id String @id @default(cuid())
+  membershipId String
+  membership WorkspaceMember @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  name String
+  prefix String
+  keyHash String @unique
+  readOnly Boolean @default(true)
+  createdAt DateTime @default(now())
+  lastUsedAt DateTime?
+  revokedAt DateTime?
+  @@index([membershipId])
+}
+
+/// Historical status names and types survive later workflow changes.
+model IssueStateHistory {
+  id String @id @default(cuid())
+  issueId String
+  issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  stateId String?
+  name String
+  type String
+  startedAt DateTime
+  endedAt DateTime?
+  sourceId String
+  @@unique([issueId, sourceId])
+  @@index([issueId, startedAt])
+}
+
+model ProjectFile {
+  id String @id @default(cuid())
+  projectId String
+  sourceId String
+  name String
+  url String
+  contentHash String?
+  size Int?
+  contentType String?
+  createdAt DateTime @default(now())
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  @@unique([projectId, sourceId])
+}
+
+/// Actionable migration notes, including failures beyond the short run summary.
+model ImportException {
+  revision Int @default(0)
+  resolvedAt DateTime?
+  reviews ImportExceptionReview[]
+  id String @id @default(cuid())
+  runId String
+  run ImportRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  stage String
+  fingerprint String
+  message String @db.Text
+  createdAt DateTime @default(now())
+  @@unique([runId, fingerprint])
+  @@index([runId, createdAt])
+}
+
+/// Review history is append-only. A decision never upgrades the original import result.
+model ImportExceptionReview {
+  id String @id @default(cuid())
+  exceptionId String
+  exception ImportException @relation(fields:[exceptionId],references:[id],onDelete:Cascade)
+  revision Int
+  reviewerId String
+  resolved Boolean
+  note String @db.Text
+  createdAt DateTime @default(now())
+  @@unique([exceptionId,revision])
+}
+
+/// Personal to the user. Revisioned jobs make rescheduling and cancellation safe.
+model Reminder {
+  id String @id @default(cuid())
+  userId String
+  issueId String
+  note String @default("")
+  remindAt DateTime
+  revision Int @default(0)
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  @@index([userId, remindAt])
+  @@index([issueId])
+}
+
+enum RepeatFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+  YEARLY
+}
+
+/// One schedule per source issue. The anchor preserves the original calendar day.
+model RecurringIssue {
+  id String @id @default(cuid())
+  issueId String @unique
+  userId String
+  frequency RepeatFrequency
+  every Int @default(1)
+  anchor DateTime
+  timeZone String
+  nextAt DateTime
+  endsAt DateTime?
+  paused Boolean @default(false)
+  revision Int @default(0)
+  lastIssueId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, nextAt])
+}
+
+/// A private, short-lived export. Retain cleanup pointers even if the requester or team is deleted.
+model LinearExportRun {
+  id String @id @default(cuid())
+  teamId String
+  workspaceId String?
+  userId String
+  status String @default("queued")
+  includeArchived Boolean @default(false)
+  phase String @default("issues")
+  afterNumber Int @default(0)
+  afterId String?
+  nextPart Int @default(1)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  finishedAt DateTime?
+  error String?
+  parts LinearExportPart[]
+  @@index([teamId, userId, createdAt])
+  @@index([expiresAt])
+}
+
+model LinearExportPart {
+  id String @id @default(cuid())
+  runId String
+  run LinearExportRun @relation(fields:[runId], references:[id], onDelete:Cascade)
+  number Int
+  phase String
+  url String
+  sha256 String
+  size Int
+  issueIds String[]
+  documentIds String[]
+  projectIds String[]
+  summary Json
+  @@unique([runId, number])
+}
+
+model ImportCutoverDecision {
+  id String @id @default(cuid())
+  checkpointId String
+  checkpoint ImportCheckpoint @relation(fields:[checkpointId],references:[id],onDelete:Cascade)
+  revision Int
+  approved Boolean
+  reviewerId String
+  note String @db.Text
+  createdAt DateTime @default(now())
+  @@unique([checkpointId,revision])
 }

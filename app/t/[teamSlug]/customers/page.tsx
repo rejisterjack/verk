@@ -1,3 +1,5 @@
+import { roleAtLeast } from "@/lib/roles";
+import { discussionScope } from "@/lib/services/guest-scope";
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ChevronRightIcon } from "@heroicons/react/24/outline";
@@ -25,7 +27,9 @@ import { issueKeyFor } from "@/lib/team-key";
 
 export default async function CustomersPage({
   params,
+  searchParams,
 }: {
+  searchParams: Promise<{ archived?: string }>;
   params: Promise<{ teamSlug: string }>;
 }) {
   const { teamSlug } = await params;
@@ -37,15 +41,27 @@ export default async function CustomersPage({
     notFound();
   }
   const teamId = teamCtx.team.id;
-  const [customers, issues] = await Promise.all([
-    listCustomers(teamId),
+  const actor = { userId: teamCtx.user.id, role: teamCtx.membership.role };
+  async function current() {
+    const session = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (session.team.id !== teamId) notFound();
+    return { userId: session.user.id, role: session.membership.role };
+  }
+  const archived = (await searchParams).archived === "1";
+  const [allCustomers, issues] = await Promise.all([
+    listCustomers(teamId, actor, archived),
     prisma.issue.findMany({
-      where: { teamId, archivedAt: null },
+      where: {
+        ...(await discussionScope(teamId, actor.userId, actor.role)),
+        teamId,
+        archivedAt: null,
+      },
       select: { id: true, number: true, title: true },
       orderBy: { number: "desc" },
       take: 200,
     }),
   ]);
+  const customers = allCustomers.filter((c) => !!c.archivedAt === archived);
   const issueById = new Map(issues.map((issue) => [issue.id, issue]));
   const totalArr = customers.reduce((sum, c) => sum + (c.arr || 0), 0);
   const totalRequests = customers.reduce(
@@ -55,6 +71,7 @@ export default async function CustomersPage({
 
   async function create(formData: FormData) {
     "use server";
+    await current();
     await createCustomer(teamId, {
       name: String(formData.get("name") ?? ""),
       domain: String(formData.get("domain") ?? ""),
@@ -68,15 +85,28 @@ export default async function CustomersPage({
     <div className="flex flex-col">
       <ViewToolbar
         actions={
-          <NextLink
-            className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
-            href={`/t/${teamSlug}/customers/demand`}
-          >
-            Demand by issue →
-          </NextLink>
+          <div className="flex items-center gap-3">
+            <NextLink
+              className="text-xs text-muted hover:underline"
+              href={
+                "/t/" +
+                teamSlug +
+                "/customers" +
+                (archived ? "" : "?archived=1")
+              }
+            >
+              {archived ? "Active accounts" : "Archived accounts"}
+            </NextLink>
+            <NextLink
+              className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+              href={`/t/${teamSlug}/customers/demand`}
+            >
+              Demand by issue →
+            </NextLink>
+          </div>
         }
         description="Track customer accounts, ARR, and feature requests linked to issues."
-        title="Customers"
+        title={archived ? "Archived customers" : "Customers"}
         titleAdornment={
           customers.length > 0 ? (
             <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
@@ -146,7 +176,12 @@ export default async function CustomersPage({
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-[16px] font-semibold text-foreground">
-                        {customer.name}
+                        <NextLink
+                          className="hover:underline"
+                          href={`/t/${teamSlug}/customers/${customer.id}`}
+                        >
+                          {customer.name}
+                        </NextLink>
                       </h2>
                       {customer.domain ? (
                         <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] text-muted">
@@ -172,22 +207,29 @@ export default async function CustomersPage({
                     </div>
                   </div>
 
-                  <form
-                    action={async () => {
-                      "use server";
-                      await deleteCustomer(teamId, customer.id);
-                      redirect(`/t/${teamSlug}/customers`);
-                    }}
-                  >
-                    <Button
-                      className="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
-                      size="sm"
-                      type="submit"
-                      variant="ghost"
+                  {roleAtLeast(teamCtx.membership.role, "ADMIN") && (
+                    <form
+                      action={async () => {
+                        "use server";
+                        const session = await requireTeamBySlug(
+                          teamSlug,
+                          "ADMIN",
+                        );
+                        if (session.team.id !== teamId) notFound();
+                        await deleteCustomer(teamId, customer.id);
+                        redirect(`/t/${teamSlug}/customers`);
+                      }}
                     >
-                      Delete customer
-                    </Button>
-                  </form>
+                      <Button
+                        className="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
+                        size="sm"
+                        type="submit"
+                        variant="ghost"
+                      >
+                        Delete customer
+                      </Button>
+                    </form>
+                  )}
                 </div>
 
                 <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
@@ -240,6 +282,7 @@ export default async function CustomersPage({
                                   await deleteCustomerRequest(
                                     teamId,
                                     request.id,
+                                    await current(),
                                   );
                                   redirect(`/t/${teamSlug}/customers`);
                                 }}
@@ -267,12 +310,18 @@ export default async function CustomersPage({
                             formData.get("issueNumber"),
                           );
 
-                          await addCustomerRequest(teamId, customer.id, {
-                            body: String(formData.get("body") ?? ""),
-                            ...(Number.isFinite(issueNumber) && issueNumber > 0
-                              ? { issueNumber }
-                              : {}),
-                          });
+                          await addCustomerRequest(
+                            teamId,
+                            customer.id,
+                            {
+                              body: String(formData.get("body") ?? ""),
+                              ...(Number.isFinite(issueNumber) &&
+                              issueNumber > 0
+                                ? { issueNumber }
+                                : {}),
+                            },
+                            await current(),
+                          );
                           redirect(`/t/${teamSlug}/customers`);
                         }}
                         issues={issues}
@@ -295,7 +344,7 @@ export default async function CustomersPage({
                             tier: String(formData.get("tier") ?? ""),
                             arr: String(formData.get("arr") ?? "").trim() || 0,
                           },
-                          teamCtx.membership.role,
+                          (await current()).role,
                         );
                         redirect(`/t/${teamSlug}/customers`);
                       }}

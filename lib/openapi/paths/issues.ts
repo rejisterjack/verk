@@ -159,13 +159,86 @@ export const issuePaths = {
     parameters: [teamIdRef, issueIdRef],
     post: {
       operationId: "archiveIssue",
-      summary: "Archive (restorable for 30 days, then purged)",
+      summary:
+        "Archive an issue (kept until somebody deletes it; restorable any time)",
       responses: { "200": { description: "Archived issue" } },
     },
     delete: {
       operationId: "restoreIssue",
       summary: "Restore an archived issue",
       responses: { "200": { description: "Restored issue" } },
+    },
+  },
+  "/api/teams/{teamId}/issues/deleted": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "listDeletedIssues",
+      summary:
+        "Recently deleted issues: the ones still inside their 30-day recovery window, with the days left to restore each (members and above)",
+      responses: { "200": { description: "Deleted issues" } },
+    },
+  },
+  "/api/teams/{teamId}/issues/deleted/{issueId}/restore": {
+    parameters: [teamIdRef, issueIdRef],
+    post: {
+      operationId: "restoreDeletedIssue",
+      summary:
+        "Restore a deleted issue as it was, with its comments, files, links, relations, subscribers and sub-issues (admins, or whoever deleted it)",
+      responses: { "200": { description: "Restored issue" } },
+    },
+  },
+  "/api/teams/{teamId}/issues/{issueId}/schedule": {
+    parameters: [teamIdRef, issueIdRef],
+    get: {
+      operationId: "getIssueSchedule",
+      summary: "My reminders and the shared recurrence rule",
+      responses: { "200": { description: "Schedule with revision numbers" } },
+    },
+    post: {
+      operationId: "changeIssueSchedule",
+      summary:
+        "Manage personal reminders or the issue’s shared repeating schedule",
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["action"],
+              properties: {
+                action: {
+                  type: "string",
+                  enum: [
+                    "remind",
+                    "reschedule",
+                    "cancel",
+                    "repeat",
+                    "pause",
+                    "resume",
+                    "stop",
+                  ],
+                },
+                id: { type: "string" },
+                revision: { type: "integer", minimum: 0 },
+                note: { type: "string", maxLength: 500 },
+                at: { type: "string", format: "date-time" },
+                endsAt: { type: "string", format: "date-time" },
+                frequency: {
+                  type: "string",
+                  enum: ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"],
+                },
+                every: { type: "integer", minimum: 1, maximum: 365 },
+                timeZone: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        "200": { description: "Updated schedule" },
+        "400": { description: "Invalid schedule" },
+        "409": { description: "Revision changed" },
+      },
     },
   },
   "/api/teams/{teamId}/issues/{issueId}/attachments": {
@@ -211,23 +284,60 @@ export const issuePaths = {
       requestBody: jsonBody({
         type: "object",
         required: ["body"],
-        properties: { body: { type: "string" } },
+        properties: { body: { type: "string" }, parentId: { type: "string" } },
       }),
       responses: { "201": { description: "Comment" } },
+    },
+    patch: {
+      operationId: "changeComment",
+      summary: "Edit a comment or resolve or reopen a thread",
+      requestBody: jsonBody({
+        type: "object",
+        required: ["action", "commentId"],
+        properties: {
+          action: { type: "string", enum: ["edit", "resolve", "reopen"] },
+          commentId: { type: "string" },
+          body: { type: "string" },
+          resolvingCommentId: { type: "string" },
+          expectedUpdatedAt: { type: "string", format: "date-time" },
+        },
+      }),
+      responses: {
+        "200": { description: "Updated comment" },
+        "409": { description: "Comment changed since it was loaded" },
+      },
     },
     delete: {
       operationId: "deleteComment",
       summary: "Delete a comment (author or admin)",
-      responses: { "204": { description: "Deleted" } },
+      requestBody: jsonBody({
+        type: "object",
+        required: ["commentId"],
+        properties: { commentId: { type: "string" } },
+      }),
+      responses: { "200": { description: "Deleted" } },
     },
   },
   "/api/teams/{teamId}/issues/{issueId}/labels": {
     parameters: [teamIdRef, issueIdRef],
+    patch: {
+      operationId: "changeIssueLabels",
+      summary: "Add or remove issue labels atomically",
+      requestBody: jsonBody({
+        type: "object",
+        properties: {
+          addedLabelIds: { type: "array", items: { type: "string" } },
+          removedLabelIds: { type: "array", items: { type: "string" } },
+        },
+      }),
+      responses: { "200": { description: "Saved labels" } },
+    },
     put: {
       operationId: "setIssueLabels",
       summary: "Replace the issue's label set (the complete desired set)",
       requestBody: jsonBody({
         type: "object",
+        required: ["labelIds"],
         properties: { labelIds: { type: "array", items: { type: "string" } } },
       }),
       responses: { "200": { description: "Issue labels" } },

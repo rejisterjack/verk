@@ -11,7 +11,11 @@
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
-import { addProjectUpdate, listProjectUpdates } from "@/lib/services/surface";
+import {
+  addProjectUpdate,
+  changeProjectUpdate,
+  listProjectUpdates,
+} from "@/lib/services/surface";
 
 export async function GET(
   request: NextRequest,
@@ -20,10 +24,21 @@ export async function GET(
   try {
     const { teamId, projectId } = await context.params;
 
-    await authenticateRequest(request, teamId, "GUEST");
+    const auth = await authenticateRequest(request, teamId, "GUEST");
+    if (
+      auth.role === "GUEST" &&
+      auth.guestProjectIds.length &&
+      !auth.guestProjectIds.includes(projectId)
+    )
+      return Response.json({ error: "Project not found" }, { status: 404 });
 
     return Response.json({
-      updates: await listProjectUpdates(teamId, projectId),
+      updates: await listProjectUpdates(
+        teamId,
+        projectId,
+        auth.role !== "GUEST" &&
+          request.nextUrl.searchParams.get("includeArchived") === "true",
+      ),
     });
   } catch (error) {
     return jsonError(error);
@@ -46,6 +61,30 @@ export async function POST(
     );
 
     return Response.json(update, { status: 201 });
+  } catch (error) {
+    return jsonError(error);
+  }
+}
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ teamId: string; projectId: string }> },
+) {
+  try {
+    const { teamId, projectId } = await context.params;
+    const actor = await authenticateRequest(request, teamId, "MEMBER");
+    const body = await request.json().catch(() => null);
+    if (typeof body?.id !== "string")
+      return Response.json({ error: "Update id required" }, { status: 400 });
+    return Response.json(
+      await changeProjectUpdate(
+        teamId,
+        projectId,
+        body.id,
+        actor.user.id!,
+        actor.role,
+        body,
+      ),
+    );
   } catch (error) {
     return jsonError(error);
   }

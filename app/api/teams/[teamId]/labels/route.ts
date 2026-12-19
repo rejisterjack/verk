@@ -26,7 +26,13 @@ export async function GET(
 
     await authenticateRequest(request, teamId);
 
-    return Response.json({ labels: await labelsService.listLabels(teamId) });
+    return Response.json({
+      labels: await labelsService.listLabels(teamId, {
+        groups: request.nextUrl.searchParams.get("groups") === "true",
+        includeRetired:
+          request.nextUrl.searchParams.get("includeArchived") === "true",
+      }),
+    });
   } catch (error) {
     return jsonError(error);
   }
@@ -56,16 +62,27 @@ export async function PATCH(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId, "ADMIN");
+    const actor = await authenticateRequest(request, teamId, "ADMIN");
     const body = (await request.json()) as {
       id?: string;
       name?: string;
       color?: string;
+      retired?: boolean;
     };
 
     if (!body.id) {
       return Response.json({ error: "id required" }, { status: 400 });
     }
+    if (typeof body.retired === "boolean")
+      return Response.json(
+        await labelsService.setLabelRetired(
+          teamId,
+          body.id,
+          body.retired,
+          actor.user.id!,
+          actor.role,
+        ),
+      );
     const label = await labelsService.updateLabel(teamId, body.id, body);
 
     return Response.json(label);

@@ -45,7 +45,7 @@ Minimal project management for solo developers and small teams — issues, cycle
 - Board (drag-and-drop) and list views with J/K focus, Space peek, Enter open
 - ⌘K command menu with issue search and status/priority/assignee actions
 - Inbox (read + snooze), Triage, Projects, milestones, comments, relations, attachments
-- Archive and restore issues (Issues → Archive); archived issues are deleted for good after 30 days by the daily cron
+- Archive and restore issues (Issues → Archive). An archived issue stays until somebody deletes it; a deleted issue can be brought back as it was for 30 days (`GET /api/teams/{id}/issues/deleted`), after which the daily cron drops what is needed to restore it
 - Bulk edit: tick rows (shift-click for a range, `x` on the focused row) to set status, priority or assignee, archive, restore or delete up to 200 issues at once
 - Sub-issues: an issue has one parent (`Issue.parentId`), up to 8 levels deep, with a progress bar on the parent. Team settings can copy the parent's project, cycle and labels onto new sub-issues, and finish the parent when its last sub-issue is done
 - Duplicates: mark an issue as a duplicate of another (it is cancelled and its watchers move to the original); "Similar issues" shows while you type a new title; blocking loops are rejected
@@ -59,7 +59,7 @@ Minimal project management for solo developers and small teams — issues, cycle
 - Keyboard-first editing on the issue list: `J`/`K` move, `X` selects, and `S` (status), `P` (priority) and `A` (assignee) open a type-to-filter picker that applies to the selected issues, or to the focused one when nothing is selected. `G` then a letter still navigates (`G then S` is Settings), and `?` lists every shortcut
 - Appearance (Settings → Appearance): light, dark or match-system theme, seven accent colors, comfortable or compact density, and a higher-contrast option. They are personal and saved in the browser, applied before first paint so nothing flashes, and the ⌘K palette can switch the theme
 - Timeline (`G then L`, More → Timeline): a Gantt-style chart of projects (start → target date), cycles, releases and initiative targets, with a today marker, month/quarter/year zoom, and earlier/later paging in the URL (`?zoom=quarter&from=2026-01-01`). Projects now have an optional start date, and a start after the target is rejected
-- Export (Settings → Export, `GET /api/teams/{id}/export?format=csv|json&archived=1`): every issue with its status, estimate, people, project, cycle, labels, parent and timestamps. Members and above; capped at 20,000 rows; spreadsheet-formula titles are neutralized and the CSV opens cleanly in Excel
+- Export (Settings → Export, `GET /api/teams/{id}/export?format=csv|json&archived=1`): every issue with its status, estimate, people, project, cycle, labels, parent and timestamps. Members and above; capped at 20,000 rows; spreadsheet-formula titles are neutralized and the CSV opens cleanly in Excel. A Linear-shaped ZIP (`GET /api/teams/{id}/export/linear?archived=1`, linked from Settings → Import) adds project documents as Markdown, attached files and `attachments.csv`
 - Audit log (Settings → Audit log, admins only; `GET /api/teams/{id}/audit`): records who changed a member's role, removed a member, sent or revoked an invite, created or revoked an API key, created, deleted or toggled a webhook, changed team settings, or downloaded an export. Filter by action and date, page back in time. Entries keep the person's name as it was, never store secrets (only a key's prefix), and the daily cron deletes entries older than a year. Writing the log never blocks the action itself
 - Notification preferences (Settings → Notifications): turn off assigned, mentions, comments, status changes or subscription notifications for yourself. Muted types are never created, on any team
 - Issue drafts: "Save draft" in the New issue form keeps an unfinished issue (title, description, status, priority, estimate, due date, assignee, cycle, project, milestone, labels) in Drafts, in the sidebar. Resume reopens the form pre-filled, Create issue publishes it through the normal validation, and a published draft is removed. Drafts are private to their author, up to 50 per person per team. Offline, "Save draft" is queued and saved when you reconnect (`GET`/`POST /api/teams/{id}/drafts`). Projects can be created with a start and target date in the form, the API (`startDate`, `targetDate`) and MCP `create_project`
@@ -79,7 +79,7 @@ Minimal project management for solo developers and small teams — issues, cycle
 - **More views and rules**: a Calendar (issues and key dates on a month grid, `More → Calendar`), Dashboards (saved insight cards on one page), Inbox **Pulse** (a digest of recent activity, updates and comments), Triage rules (match a title, priority or label to route an issue automatically), Status rules (when an issue enters a status: set assignee, label, priority or cycle, or post a comment), Issue templates (Settings → Templates; applied from the new-issue form), and label groups (a `group` keeps long label lists readable)
 - GraphQL API (`POST /api/teams/{id}/graphql`) with the same API-key auth and role checks as REST. Queries: `issue`, `issues`, `projects`, `cycles`, `labels`, `members`, `workflowStatuses`, plus `initiatives`, `releases`, `views`, `documents`, `customers` and `projectDependencies`, the phase and knowledge fields (`projectPhases`, `evaluatePhase`, `knowledgeSpaces`, `knowledgePage`, `pageTree`, `documentRevisions`, `documentReviews`) and the agent fields (`contextSnapshot`, `changeProposals`) (these need a `MEMBER` key). Mutations: `createIssue`, `updateIssue`, `addComment`, `archiveIssue`, `restoreIssue`, `createProject`, `createCycle`, `createLabel`, `createInitiative`, `updateInitiative`, `createRelease`, `setIssueRelease`, `setCustomerValue`, `addProjectDependency`, `removeProjectDependency`, and the phase (`createPhase`, `deletePhase`, `addPhaseRequirement`, `recordPhaseApproval`, `transitionPhase`) and knowledge-page mutations (`createKnowledgePage`, `updateKnowledgePage`, `requestPageReview`, `decidePageReview`). Automations and the audit log are REST and MCP only;
   query depth and size are limited
-- OAuth apps (Settings → OAuth apps): authorization-code flow with PKCE (`/oauth/authorize`, `POST /api/oauth/token`). Issued tokens are ordinary scoped API keys tied to the app, so revoking the app revokes them
+- OAuth apps and MCP hosts: authorization-code flow with PKCE (`/oauth/authorize`, `POST /api/oauth/token`). MCP hosts such as Cline, Claude Code and Cursor register themselves (`POST /api/oauth/register`, RFC 7591); the person chooses the team and read-only or read-write access on the consent screen, and tokens expire, refresh and revoke (`POST /api/oauth/revoke`). People manage their connections under Account → Connected apps. Admins can still pre-register their own apps (Settings → OAuth apps); issued tokens are scoped API keys tied to the app, so revoking the app revokes them
 - Guest access: a guest can be limited to specific projects (Settings → Members). Every issue read path (lists, search, live updates, export, demand) is filtered by that scope
 - Generic CSV import (Settings → Import → CSV): upload any CSV, map columns to fields, preview, then import
 - AI assist: summaries on issues and triage suggestions (status, priority, labels, assignee). Set `AI_API_KEY` (and optionally `AI_API_URL`, `AI_MODEL`) for an OpenAI-compatible model; without it a keyword/extractive fallback is used. Also in MCP (`summarize_issue`, `suggest_triage`)
@@ -98,7 +98,7 @@ Minimal project management for solo developers and small teams — issues, cycle
 - Performance: composite indexes on the hot issue queries (team + assignee/project + status), and comment and activity timelines
 - Saved views (create/edit/delete/pin) and webhooks (secret shown once)
 - Installable PWA with offline issue CRUD plus queued comments and label updates
-- Import from Linear (CSV or API, up to 2,000 issues) under Settings → Import
+- Import from Linear under Settings → Import: CSV, or the API as a background run with no issue cap (a dry run first; cancel and retry from the same page; it keeps identifiers, workflow states, labels, cycles, projects and threaded comments)
 - Built-in MCP server at `/api/mcp`
 - Historical flow analytics with daily snapshots, business-hour SLA reporting and NDJSON/CSV export
 - Workspace portfolio rollups with cross-team initiatives, project risk, capacity and forecasts
@@ -187,23 +187,26 @@ See [Docs → Offline](/docs#offline). Production builds register a Serwist serv
 
 ## MCP
 
-1. Open **Settings → API keys** and create a key (`verk_…`).
-2. Point your agent at `{AUTH_URL}/api/mcp` with header `Authorization: Bearer verk_…`.
+Point your agent at `{AUTH_URL}/api/mcp`. That is the whole setup: Cline, Claude
+Code, Cursor, VS Code, Codex and Windsurf register themselves, open Verk for you
+to sign in, and you choose the team and whether the agent may change anything.
+`{AUTH_URL}/api/mcp/readonly` is the same server for a host that must never
+write. Steps for each host: [docs/mcp.md](docs/mcp.md).
 
-Example Cursor / Claude config:
+Example Cursor / Claude config — a URL, nothing else:
 
 ```json
 {
   "mcpServers": {
     "verk": {
-      "url": "https://your-app.vercel.app/api/mcp",
-      "headers": {
-        "Authorization": "Bearer verk_your_key"
-      }
+      "url": "https://your-app.vercel.app/api/mcp"
     }
   }
 }
 ```
+
+For an unattended agent or CI, create a key instead (**Settings → API keys**,
+`verk_…`) and send it as `Authorization: Bearer verk_…`.
 
 ### Agent skill (Codex and Cursor)
 
@@ -227,9 +230,11 @@ codex mcp add verk \
 
 The skill and MCP connection are complementary: installing the skill does not grant access, and connecting MCP does not install the workflow guidance. Create a separate team-scoped key for each agent or trust boundary.
 
-A host with a small tool budget can take one part of the surface with `?tools=` on the MCP URL: `issues` (28 tools: issues, comments, search, bulk edits and the team's ids), `agent`, `planning`, `knowledge` or `admin`. Each part includes the issue tools, because the rest refer to them. Without it every tool is offered.
+A host with a small tool budget can take one part of the surface with `?tools=` on the MCP URL: `issues` (33 tools: issues, comments, search, bulk edits and the team's ids), `agent`, `planning`, `knowledge` or `admin`. Each part includes the issue tools, because the rest refer to them. Without it every tool is offered.
 
-Tools (73):
+Tools (78):
+
+- Personal member tools include `list_notifications`, `update_notifications`, `get_issue_schedule`, `update_issue_schedule` and `list_issue_state_history`. Service accounts cannot act on a person’s inbox or schedules.
 
 - Issues, read: `list_issues` (typed filters, `cursor` from `nextCursor`, `updatedSince` to catch up, `withTotal` for a count, `archived: true` for the archive), `get_issue` (`include: ["comments", "subIssues", "relations"]`), `list_comments`, `list_sub_issues`, `search`, `find_similar_issues`
 - Issues, write: `create_issue`, `bulk_create_issues` (up to 50 in one call), `update_issue` (`expectedRevision` to refuse overwriting a change, `dryRun` with a `previewToken`, and a `changes` list on every update), `archive_issue`, `restore_issue`, `bulk_update_issues` (`dryRun` with a `previewToken`), `add_comment`, `delete_comment`, `add_relation`, `create_sub_issue`, `set_parent_issue`
@@ -303,7 +308,7 @@ Verk has no Electron, iOS, or Android shell to build, sign, and publish separate
 - Neon free tier sleeps after inactivity — the first load after a quiet period is slow.
 - Vercel Hobby does not allow commercial use; upgrade if you charge customers.
 - Workflow settings can add statuses beyond the five defaults. Extra keys map onto the nearest built-in status type.
-- Linear API import pages results and stops at 2,000 issues.
+- The Linear API import does not bring files attached to a project (a project has no files in Verk yet), or custom views, templates and automations yet; archived projects and cycles arrive active, and a parent or duplicate across teams is reported, not linked.
 - Offline outbox covers issue CRUD, comments, labels, reactions, relations, subscriptions,
   sub-issues and document saves. State-changing operations supersede older queued state for
   the same target, while additive activity remains ordered.

@@ -38,6 +38,7 @@ async function resolveTarget(
   teamSlug: string,
   kind: FavoriteKind,
   targetId: string,
+  userId: string,
 ): Promise<{ label: string; href: string } | null> {
   const base = `/t/${teamSlug}`;
 
@@ -89,7 +90,11 @@ async function resolveTarget(
     }
     case "view": {
       const row = await prisma.savedView.findFirst({
-        where: { id: targetId, teamId },
+        where: {
+          id: targetId,
+          teamId,
+          OR: [{ shared: true }, { ownerId: userId }],
+        },
         select: { name: true },
       });
 
@@ -142,7 +147,11 @@ export async function listFavorites(
         select: { id: true, title: true },
       }),
       prisma.savedView.findMany({
-        where: { teamId, id: { in: ids("view") } },
+        where: {
+          teamId,
+          id: { in: ids("view") },
+          OR: [{ shared: true }, { ownerId: userId }],
+        },
         select: { id: true, name: true, shared: true, ownerId: true },
       }),
       prisma.initiative.findMany({
@@ -246,7 +255,9 @@ export async function toggleFavorite(
 
     return { on: false };
   }
-  if (!(await resolveTarget(teamId, teamSlug, data.kind, data.targetId))) {
+  if (
+    !(await resolveTarget(teamId, teamSlug, data.kind, data.targetId, userId))
+  ) {
     throw new AuthError("Nothing to favorite there", "NOT_FOUND", 404);
   }
   const count = await prisma.favorite.count({ where: { userId, teamId } });

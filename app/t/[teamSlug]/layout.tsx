@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 
+import { inboxUnreadCount } from "@/lib/services/notifications";
 import { AppSidebar } from "@/components/app-sidebar";
 import { ClarityIdentify } from "@/components/clarity-identify";
 import { LiveIssueRefresh } from "@/components/live-issue-refresh";
@@ -51,14 +52,7 @@ export default async function TeamLayout({
 
   const [favorites, inboxCount] = await Promise.all([
     listFavorites(session.user.id, team.id, teamSlug).catch(() => []),
-    prisma.notification.count({
-      where: {
-        userId: session.user.id,
-        teamId: team.id,
-        readAt: null,
-        OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: new Date() } }],
-      },
-    }),
+    inboxUnreadCount(session.user.id, team.workspaceId),
   ]);
 
   return (
@@ -100,6 +94,7 @@ export default async function TeamLayout({
                     slug: m.team.slug,
                     name: m.team.name,
                   }))}
+                  triageEnabled={team.triageEnabled}
                   workspaceSlug={workspace?.slug}
                 />
               </Suspense>

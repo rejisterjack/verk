@@ -19,14 +19,11 @@ export function parseIdentifier(
   return number > 0 ? { key: match[1]!.toUpperCase(), number } : null;
 }
 
-/**
- * Where Linear's team views live in Verk. `active` has no exact twin (Verk's list has no
- * saved "active" filter yet), so it opens the whole list.
- */
+/** Team views share the issue list tab model. */
 const TEAM_VIEWS: Record<string, string> = {
   all: "issues",
-  active: "issues",
-  backlog: "issues?status=BACKLOG",
+  active: "issues?tab=active",
+  backlog: "issues?tab=backlog",
   board: "issues?layout=board",
   triage: "triage",
   cycles: "cycles",
@@ -63,14 +60,17 @@ export function trailingId(segment: string): string | null {
   return null;
 }
 
-/** Linear's `my-issues` tabs onto the issue list. Verk has no created/subscribed/activity view yet. */
-export function myIssuesPath(
-  teamSlug: string,
-  tab: string | undefined,
-): string {
-  void tab;
-
-  return `/t/${teamSlug}/issues?assignee=me`;
+export const MY_TABS = [
+  "assigned",
+  "created",
+  "subscribed",
+  "activity",
+] as const;
+export function personalTab(tab?: string) {
+  return MY_TABS.find((value) => value === tab) ?? "assigned";
+}
+export function myIssuesPath(teamSlug: string, tab?: string) {
+  return `/t/${teamSlug}/my-issues/${personalTab(tab)}`;
 }
 
 export function projectPath(teamSlug: string, projectId: string): string {

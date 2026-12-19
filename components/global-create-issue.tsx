@@ -54,10 +54,12 @@ export async function GlobalCreateIssue({
         description: template.description,
         priority: template.priority,
         estimate: template.estimate,
+        labelIds: template.labelIds,
       }))}
       workflows={workflows.map((workflow) => ({
         id: workflow.id,
         name: workflow.name,
+        isDefault: workflow.isDefault,
       }))}
     />
   );

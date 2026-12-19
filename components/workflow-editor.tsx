@@ -17,6 +17,7 @@ import { useRef, useState, useTransition } from "react";
 import { SelectField } from "@/components/ui/select-field";
 import {
   addStatusAction,
+  setDefaultStatusAction,
   deleteStatusAction,
   reorderStatusesAction,
   updateStatusAction,
@@ -36,6 +37,7 @@ type Row = {
   id: string;
   name: string;
   key: string;
+  isDefault: boolean;
   type: (typeof WORKFLOW_TYPES)[number];
   color: string;
   count: number;
@@ -150,7 +152,9 @@ export function WorkflowEditor({
   }
 
   const sameTypeTargets = (row: Row) =>
-    statuses.filter((s) => s.type === row.type && s.id !== row.id);
+    statuses.filter(
+      (s) => s.type === row.type && s.id !== row.id && s.key !== "duplicate",
+    );
 
   return (
     <div className="space-y-6">
@@ -248,6 +252,7 @@ export function WorkflowEditor({
                 />
                 <TextField
                   className="min-w-40 flex-1"
+                  isReadOnly={row.key === "duplicate"}
                   defaultValue={row.name}
                   maxLength={40}
                 >
@@ -310,9 +315,34 @@ export function WorkflowEditor({
                       ↓
                     </Button>
                   ) : null}
+                  {["backlog", "unstarted", "started"].includes(row.type) && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      isDisabled={pending}
+                      aria-pressed={row.isDefault}
+                      aria-label={
+                        row.isDefault
+                          ? "Clear default " + row.name
+                          : "Make " + row.name + " the default"
+                      }
+                      onPress={() =>
+                        act(() =>
+                          setDefaultStatusAction(
+                            teamSlug,
+                            row.isDefault ? null : row.id,
+                          ),
+                        )
+                      }
+                    >
+                      {row.isDefault ? "Default" : "Set default"}
+                    </Button>
+                  )}
                   <Button
                     className="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
-                    isDisabled={pending || targets.length === 0}
+                    isDisabled={
+                      pending || targets.length === 0 || row.key === "duplicate"
+                    }
                     size="sm"
                     variant="ghost"
                     onPress={() => {

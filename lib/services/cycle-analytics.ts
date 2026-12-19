@@ -95,7 +95,7 @@ export async function teamVelocity(
   opts: { last?: number; now?: Date } = {},
 ) {
   const cycles = await prisma.cycle.findMany({
-    where: { teamId },
+    where: { teamId, archivedAt: null },
     orderBy: { endDate: "desc" },
     take: opts.last ?? 6,
     select: {
@@ -123,6 +123,7 @@ export async function snapshotActiveCycles(now = new Date()) {
   const day = startOfUtcDay(now);
   const cycles = await prisma.cycle.findMany({
     where: {
+      archivedAt: null,
       startDate: { lte: now },
       endDate: { gte: new Date(day.getTime() - 24 * 60 * 60 * 1000) },
     },

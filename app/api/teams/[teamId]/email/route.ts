@@ -109,10 +109,15 @@ export async function POST(
     });
 
     if (!already) {
-      await addCustomerRequest(teamId, customerId, {
-        body: fields.title,
-        issueId: issue.id,
-      });
+      await addCustomerRequest(
+        teamId,
+        customerId,
+        {
+          body: fields.title,
+          issueId: issue.id,
+        },
+        { userId: owner.userId, role: "MEMBER" },
+      );
     }
   }
 

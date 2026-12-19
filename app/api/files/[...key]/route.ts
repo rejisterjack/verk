@@ -43,7 +43,38 @@ export async function GET(request: NextRequest, context: Context) {
 
     // Guests may view attachments, so GUEST is the floor.
     const auth = await authenticateRequest(request, teamId, "GUEST");
+
     // The key's team is not proof of the issue's: the attachment row is.
+    if (segments[2] === "projects" && segments[3]) {
+      const projectId = segments[3];
+
+      if (
+        auth.role === "GUEST" &&
+        auth.guestProjectIds.length &&
+        !auth.guestProjectIds.includes(projectId)
+      )
+        return NOT_FOUND();
+      const file = await prisma.projectFile.findFirst({
+        where: {
+          projectId,
+          project: { teamId },
+          url: fileUrlForKey(key),
+          contentHash: { not: null },
+        },
+        select: { name: true, url: true },
+      });
+
+      if (!file) return NOT_FOUND();
+      const object = await openObject(file.url);
+
+      if (!object?.ok) return NOT_FOUND();
+
+      return streamedObjectResponse(object, {
+        fileName: file.name,
+        download: true,
+        cacheControl: "private, no-store",
+      });
+    }
     const attachment = await prisma.attachment.findFirst({
       where: { url: fileUrlForKey(key) },
       select: {

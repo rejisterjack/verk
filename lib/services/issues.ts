@@ -8,10 +8,17 @@ import {
   Role,
 } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import {
+  patchLabelsInTransaction,
+  type LabelPatch,
+} from "@/lib/services/labels";
 import { lifecycleStamps } from "@/lib/cycle-stats";
 import { assertStartNotAfterDue } from "@/lib/dates";
 import { missingRequiredFields } from "@/lib/required-fields";
-import { readableIssueScope } from "@/lib/services/guest-scope";
+import {
+  discussionScope,
+  readableIssueScope,
+} from "@/lib/services/guest-scope";
 import {
   emitDomainEvent,
   recordDomainEvent,
@@ -22,7 +29,7 @@ import {
   normalizeScale,
   SCALE_LABELS,
 } from "@/lib/estimate-points";
-import { TYPE_TO_STATUS } from "@/lib/workflow";
+import { STATUS_TO_TYPE, TYPE_TO_STATUS } from "@/lib/workflow";
 import { getWorkflow, resolveStatus } from "@/lib/services/workflow";
 import { nextTriageAt, snoozeTriage } from "@/lib/triage";
 import { AuthError, ConflictError } from "@/lib/errors";
@@ -116,17 +123,9 @@ export async function listIssues(
     where.AND = [
       ...(Array.isArray(where.AND) ? where.AND : []),
       {
-        OR: [
-          {
-            status: "BACKLOG",
-            assigneeId: null,
-            OR: [{ triageAt: null }, { triageAt: { lte: now } }],
-          },
-          {
-            triageAt: { lte: now },
-            status: { notIn: ["DONE", "CANCELLED"] },
-          },
-        ],
+        team: { triageEnabled: true },
+        triageAt: { lte: now },
+        status: { notIn: ["DONE", "CANCELLED"] },
       },
     ];
   }
@@ -160,9 +159,8 @@ export async function listIssues(
   let nextCursor: string | undefined;
 
   if (issues.length > q.take) {
-    const next = issues.pop();
-
-    nextCursor = next?.id;
+    issues.pop();
+    nextCursor = issues.at(-1)?.id;
   }
 
   // Opt-in: a count is one more round trip, and most callers only page.
@@ -228,6 +226,35 @@ export async function listIssueReaderIds(issueId: string) {
   return rows.map((row) => row.userId);
 }
 
+export async function issueNeighbors(
+  teamId: string,
+  userId: string,
+  access: IssueAccess,
+  number: number,
+  archived: boolean,
+) {
+  const scope = await readableIssueScope(teamId, userId, access);
+  const where: Prisma.IssueWhereInput = {
+    teamId,
+    archivedAt: archived ? { not: null } : null,
+    ...scope,
+  };
+  const [previous, next] = await Promise.all([
+    prisma.issue.findFirst({
+      where: { ...where, number: { lt: number } },
+      orderBy: { number: "desc" },
+      select: { number: true },
+    }),
+    prisma.issue.findFirst({
+      where: { ...where, number: { gt: number } },
+      orderBy: { number: "asc" },
+      select: { number: true },
+    }),
+  ]);
+
+  return { previous: previous?.number ?? null, next: next?.number ?? null };
+}
+
 export async function getIssueByNumber(teamId: string, number: number) {
   return prisma.issue.findUnique({
     where: { teamId_number: { teamId, number } },
@@ -252,10 +279,48 @@ export async function listIssuesByIds(teamId: string, ids: string[]) {
   });
 }
 
+async function checkIssueProject(
+  tx: Prisma.TransactionClient,
+  teamId: string,
+  projectId?: string | null,
+  milestoneId?: string | null,
+) {
+  if (!projectId) {
+    if (milestoneId)
+      throw new AuthError(
+        "Choose a project before setting a milestone",
+        "BAD_REQUEST",
+        400,
+      );
+    return;
+  }
+  // Serialize issue assignment with contributor removal. Check membership after acquiring the project lock.
+  await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${projectId} FOR SHARE`;
+  const row = await tx.project.findFirst({
+    where: {
+      id: projectId,
+      archivedAt: null,
+      OR: [{ teamId }, { contributors: { some: { teamId } } }],
+    },
+    select: { id: true },
+  });
+  if (!row)
+    throw new AuthError("Project unavailable to this team", "BAD_REQUEST", 400);
+  if (
+    milestoneId &&
+    !(await tx.milestone.count({ where: { id: milestoneId, projectId } }))
+  )
+    throw new AuthError(
+      "Select a milestone in this project",
+      "BAD_REQUEST",
+      400,
+    );
+}
 export async function createIssue(
   teamId: string,
   userId: string,
   input: unknown,
+  onCreated?: (tx: Prisma.TransactionClient, id: string) => Promise<void>,
 ) {
   const raw =
     typeof input === "object" && input
@@ -293,23 +358,29 @@ export async function createIssue(
 
   // A sub-issue starts from its parent: same project and cycle, and its labels when the
   // team wants that. Anything the caller set explicitly wins.
+  const parentScope = issueData.parentId
+    ? await discussionScope(teamId, userId)
+    : undefined;
   if (issueData.parentId) {
     const { assertValidParent } = await import("@/lib/services/sub-issues");
 
-    await assertValidParent(teamId, null, issueData.parentId);
+    await assertValidParent(teamId, null, issueData.parentId, parentScope);
     const [teamRow, parentRow] = await Promise.all([
       prisma.team.findUnique({
         where: { id: teamId },
         select: { subIssueInherit: true },
       }),
       prisma.issue.findFirst({
-        where: { id: issueData.parentId, teamId },
+        where: { id: issueData.parentId, ...parentScope },
         select: {
           projectId: true,
           cycleId: true,
           milestoneId: true,
           phaseId: true,
-          labels: { select: { labelId: true } },
+          labels: {
+            where: { label: { retiredAt: null, isGroup: false } },
+            select: { labelId: true },
+          },
         },
       }),
     ]);
@@ -326,7 +397,10 @@ export async function createIssue(
       }
       if (issueData.cycleId === undefined)
         issueData.cycleId = parentRow.cycleId;
-      if (issueData.milestoneId === undefined) {
+      if (
+        issueData.milestoneId === undefined &&
+        issueData.projectId === parentRow.projectId
+      ) {
         issueData.milestoneId = parentRow.milestoneId;
       }
       if (parsedLabels === undefined) {
@@ -364,7 +438,8 @@ export async function createIssue(
   // a new issue always has a valid pair, whichever one the caller gave.
   const resolved = await resolveStatus(teamId, {
     workflowStatusId: issueData.workflowStatusId,
-    status: issueData.status ?? "BACKLOG",
+    status: issueData.status,
+    creating: true,
   });
 
   if (resolved) {
@@ -380,6 +455,42 @@ export async function createIssue(
         data: { issueCounter: { increment: 1 } },
       });
 
+      if (labelIds.length) {
+        const requested = [...new Set(labelIds)];
+        const active = await tx.label.findMany({
+          where: {
+            teamId,
+            id: { in: requested },
+            retiredAt: null,
+            isGroup: false,
+          },
+          select: { id: true },
+        });
+        const allowed = new Set(active.map((row) => row.id));
+        if (parsedLabels?.some((id) => !allowed.has(id)))
+          throw new AuthError(
+            "Choose active labels in this team",
+            "BAD_REQUEST",
+            400,
+          );
+        labelIds = requested.filter((id) => allowed.has(id));
+      }
+      if (issueData.parentId) {
+        const { assertValidParent } = await import("@/lib/services/sub-issues");
+        await assertValidParent(
+          teamId,
+          null,
+          issueData.parentId,
+          parentScope,
+          tx,
+        );
+      }
+      await checkIssueProject(
+        tx,
+        teamId,
+        issueData.projectId,
+        issueData.milestoneId,
+      );
       const maxOrder = await tx.issue.aggregate({
         where: { teamId, status: issueData.status ?? "BACKLOG" },
         _max: { order: true },
@@ -416,9 +527,25 @@ export async function createIssue(
             { startedAt: null, completedAt: null, canceledAt: null },
             new Date(),
           ),
-          triageAt: issueData.status === "BACKLOG" ? new Date() : null,
+          triageAt:
+            team.triageEnabled &&
+            issueData.status === "BACKLOG" &&
+            !issueData.assigneeId
+              ? new Date()
+              : null,
           order: (maxOrder._max.order ?? 0) + 1,
           revision: 0,
+          stateHistory: resolved
+            ? {
+                create: {
+                  sourceId: "verk:initial",
+                  stateId: resolved.workflowStatusId,
+                  name: resolved.name,
+                  type: STATUS_TO_TYPE[resolved.status],
+                  startedAt: new Date(),
+                },
+              }
+            : undefined,
           labels: labelIds?.length
             ? { create: labelIds.map((labelId) => ({ labelId })) }
             : undefined,
@@ -469,6 +596,8 @@ export async function createIssue(
         });
       }
 
+      // Worker-owned schedule advancement must commit with the generated issue.
+      await onCreated?.(tx, created.id);
       createdEvent = await recordDomainEvent(
         {
           teamId,
@@ -548,6 +677,7 @@ export async function updateIssue(
   role: Role,
   userId: string,
   ifMatch?: string | null,
+  labels?: LabelPatch,
 ) {
   const existing = await prisma.issue.findFirst({
     where: { id: issueId, teamId },
@@ -585,27 +715,29 @@ export async function updateIssue(
     data.dueDate === undefined ? existing.dueDate : data.dueDate,
   );
 
-  if (data.parentId !== undefined && data.parentId !== existing.parentId) {
-    if (data.parentId) {
-      const { assertValidParent } = await import("@/lib/services/sub-issues");
+  const parentScope =
+    data.parentId !== undefined
+      ? await discussionScope(teamId, userId, role)
+      : undefined;
 
-      await assertValidParent(teamId, issueId, data.parentId);
-    }
-  }
-
-  if (data.assigneeId && data.assigneeId !== existing.assigneeId) {
-    // The assignee watches the issue from now on; the "Assigned" notice itself is a
-    // consumer of the issue.updated event.
-    const { ensureSubscribed } = await import("@/lib/services/notifications");
-
-    await ensureSubscribed(issueId, data.assigneeId);
-  }
-
-  const triageAt = nextTriageAt(existing, {
+  let triageAt = nextTriageAt(existing, {
     status: data.status,
     assigneeId: data.assigneeId,
   });
 
+  if (
+    triageAt &&
+    !(
+      await prisma.team.findUnique({
+        where: { id: teamId },
+        select: { triageEnabled: true },
+      })
+    )?.triageEnabled
+  )
+    triageAt = null;
+
+  let ruleComment: string | undefined;
+  let ruleLabel: string | undefined;
   let workflowRuleId: string | null = null;
 
   // The team's statuses are read once and reused for every check below. A
@@ -628,6 +760,19 @@ export async function updateIssue(
     workflowRuleId = hit.statusRuleId ?? null;
   }
 
+  if (
+    data.status &&
+    data.status !== existing.status &&
+    !data.workflowStatusId
+  ) {
+    const resolved = await resolveStatus(teamId, { status: data.status });
+    if (resolved) {
+      data.workflowStatusId = resolved.workflowStatusId;
+      workflowRuleId =
+        statuses.find((row) => row.id === data.workflowStatusId)
+          ?.statusRuleId ?? null;
+    }
+  }
   const nextWorkflowId =
     data.workflowStatusId === undefined
       ? existing.workflowStatusId
@@ -656,11 +801,6 @@ export async function updateIssue(
         400,
       );
     }
-  } else if (data.status && data.status !== existing.status) {
-    // A bare status change moves the issue to the first workflow status of that type.
-    const resolved = await resolveStatus(teamId, { status: data.status });
-
-    if (resolved) data.workflowStatusId = resolved.workflowStatusId;
   }
 
   if (data.status && data.status !== existing.status) {
@@ -680,24 +820,8 @@ export async function updateIssue(
     if (rule?.setCycleId && data.cycleId === undefined) {
       data.cycleId = rule.setCycleId;
     }
-    if (rule?.commentBody) {
-      await prisma.comment.create({
-        data: {
-          issueId,
-          authorId: userId,
-          body: rule.commentBody,
-        },
-      });
-    }
-    if (rule?.addLabelId) {
-      await prisma.issueLabel.upsert({
-        where: {
-          issueId_labelId: { issueId, labelId: rule.addLabelId },
-        },
-        create: { issueId, labelId: rule.addLabelId },
-        update: {},
-      });
-    }
+    ruleComment = rule?.commentBody ?? undefined;
+    ruleLabel = rule?.addLabelId ?? undefined;
   }
 
   if (expected != null && existing.revision !== expected) {
@@ -707,13 +831,55 @@ export async function updateIssue(
   }
 
   let updatedEvent: DomainEvent | undefined;
+  let labelEvent: DomainEvent | null = null;
   const { readerIds, ...columnData } = data;
   const updated = await prisma.$transaction(async (tx) => {
+    if (parentScope) {
+      await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${teamId} FOR UPDATE`;
+      const current = await tx.issue.findFirst({
+        where: { id: issueId, ...parentScope },
+        select: { parentId: true },
+      });
+      if (!current) throw new AuthError("Issue not found", "NOT_FOUND", 404);
+      if (current.parentId !== existing.parentId)
+        throw new AuthError(
+          "The parent changed. Refresh and try again.",
+          "CONFLICT",
+          409,
+        );
+      if (data.parentId && current.parentId !== data.parentId) {
+        const { assertValidParent } = await import("@/lib/services/sub-issues");
+        await assertValidParent(
+          teamId,
+          issueId,
+          data.parentId,
+          parentScope,
+          tx,
+        );
+      }
+    }
+    if (
+      data.projectId !== undefined &&
+      data.projectId !== existing.projectId &&
+      data.milestoneId === undefined
+    )
+      columnData.milestoneId = null;
+    if (data.projectId !== undefined || data.milestoneId) {
+      await checkIssueProject(
+        tx,
+        teamId,
+        data.projectId === undefined ? existing.projectId : data.projectId,
+        data.milestoneId,
+      );
+    }
     const result = await tx.issue.updateMany({
       where: {
         id: issueId,
         teamId,
         ...(expected != null ? { revision: expected } : {}),
+        ...(data.milestoneId && data.projectId === undefined
+          ? { projectId: existing.projectId }
+          : {}),
       },
       data: {
         ...columnData,
@@ -723,12 +889,62 @@ export async function updateIssue(
         ...(data.status
           ? lifecycleStamps(existing.status, data.status, existing, new Date())
           : {}),
+        // Somebody moved the issue: it is no longer one a rule closed after inactivity.
+        ...(data.status !== undefined && data.status !== existing.status
+          ? { autoClosedAt: null }
+          : {}),
         revision: { increment: 1 },
       },
     });
 
     if (result.count === 0) return result;
 
+    if (data.assigneeId && data.assigneeId !== existing.assigneeId) {
+      const assignee = await tx.membership.findFirst({
+        where: { teamId, userId: data.assigneeId, user: { disabled: false } },
+        select: { userId: true },
+      });
+      if (!assignee)
+        throw new AuthError(
+          "Assignee is not an active member of this team",
+          "BAD_REQUEST",
+          400,
+        );
+      const assignment = { issueId, userId: assignee.userId };
+      await tx.issueSubscription.upsert({
+        where: { issueId_userId: assignment },
+        create: assignment,
+        update: {},
+      });
+    }
+    if (ruleComment)
+      await tx.comment.create({
+        data: { issueId, authorId: userId, body: ruleComment },
+      });
+    if (
+      ruleLabel &&
+      (await tx.label.count({
+        where: { id: ruleLabel, teamId, retiredAt: null, isGroup: false },
+      }))
+    ) {
+      labels = labels?.labelIds
+        ? { labelIds: [...labels.labelIds, ruleLabel] }
+        : {
+            ...labels,
+            addedLabelIds: [...(labels?.addedLabelIds ?? []), ruleLabel],
+            removedLabelIds: labels?.removedLabelIds?.filter(
+              (id) => id !== ruleLabel,
+            ),
+          };
+    }
+    if (labels)
+      labelEvent = await patchLabelsInTransaction(
+        tx,
+        teamId,
+        issueId,
+        labels,
+        userId,
+      );
     if (readerIds) {
       await tx.issueReader.deleteMany({ where: { issueId } });
       if (readerIds.length) {
@@ -799,7 +1015,10 @@ export async function updateIssue(
       })
     : { automationsRan: 0 };
 
-  if (result.automationsRan > 0) {
+  const labelEffects = labelEvent
+    ? await dispatchDomainEvent({ event: labelEvent })
+    : null;
+  if (result.automationsRan > 0 || labelEffects?.automationsRan) {
     const fresh = await getIssueById(teamId, issueId);
 
     if (fresh) return fresh;
@@ -868,6 +1087,12 @@ export async function reorderIssue(
         existing,
         new Date(),
       ),
+      // A column change can keep the coarse status; the rule's stamp still goes.
+      ...(placed &&
+      (placed.workflowStatusId !== existing.workflowStatusId ||
+        placed.status !== existing.status)
+        ? { autoClosedAt: null }
+        : {}),
       revision: { increment: 1 },
     },
   });
@@ -879,6 +1104,83 @@ export async function reorderIssue(
   }
 
   return getIssueById(teamId, data.issueId);
+}
+
+/**
+ * The rows that leave with a deleted issue and come back with a restore. Anything not listed
+ * here is not restored: notifications, presence, read state and agent claims describe a moment
+ * that has passed. A relation on `Issue` that should survive deletion belongs here, and
+ * `tests/unit/deleted-issues.test.ts` pins the list.
+ */
+export const DELETED_ISSUE_INCLUDE = {
+  readers: true,
+  reminders: true,
+  recurrence: true,
+  labels: true,
+  comments: { include: { reactions: true } },
+  attachments: true,
+  links: true,
+  relationsFrom: true,
+  relationsTo: true,
+  subscriptions: true,
+  releases: true,
+  requests: { select: { id: true, customerId: true } },
+  documentLinks: true,
+  phaseRequirements: true,
+  activities: true,
+  stateHistory: true,
+  children: { select: { id: true } },
+} as const;
+
+/** What a deleted issue keeps so it can be restored: its own columns, and the rows above. */
+function deletionSnapshot(
+  row: Prisma.IssueGetPayload<{ include: typeof DELETED_ISSUE_INCLUDE }>,
+): Prisma.InputJsonValue {
+  const {
+    labels,
+    comments,
+    attachments,
+    links,
+    relationsFrom,
+    relationsTo,
+    subscriptions,
+    releases,
+    requests,
+    documentLinks,
+    phaseRequirements,
+    activities,
+    stateHistory,
+    readers,
+    reminders,
+    recurrence,
+    children,
+    ...issue
+  } = row;
+
+  // Plain JSON, so every date comes back as text a restore can write again.
+  return JSON.parse(
+    JSON.stringify({
+      version: 1,
+      issue,
+      labels,
+      comments,
+      attachments,
+      links,
+      relationsFrom,
+      relationsTo,
+      subscriptions,
+      releases,
+      requests,
+      documentLinks,
+      phaseRequirements,
+      activities,
+      stateHistory,
+      readers,
+      reminders,
+      recurrence,
+      children: children.map((child) => child.id),
+    }),
+  ) as Prisma.InputJsonValue;
 }
 
 export async function deleteIssue(
@@ -910,23 +1212,60 @@ export async function deleteIssue(
     throw new ConflictError("Issue revision conflict", existing);
   }
 
+  const deletedAt = new Date();
+
   await prisma.$transaction(async (tx) => {
-    const deleted = await tx.issue.deleteMany({
+    // Everything the issue owns is read before it goes, so a restore inside the recovery
+    // window brings the issue back as it was.
+    const snapshot = await tx.issue.findFirst({
       where: {
         id: issueId,
         teamId,
         ...(expected != null ? { revision: expected } : {}),
       },
+      include: DELETED_ISSUE_INCLUDE,
+    });
+
+    if (!snapshot) {
+      throw new ConflictError("Issue revision conflict", existing);
+    }
+    // Detached requests remain private and retain their timeline for undo.
+    await tx.customerRequest.updateMany({
+      where: { issueId, customer: { teamId } },
+      data: {
+        detachedIssueId: issueId,
+        shareDigest: null,
+        shareExpiresAt: null,
+        revision: { increment: 1 },
+      },
+    });
+    const deleted = await tx.issue.deleteMany({
+      where: { id: issueId, teamId },
     });
 
     if (deleted.count === 0) {
       throw new ConflictError("Issue revision conflict", existing);
     }
 
+    const wasArchived = snapshot.archivedAt !== null;
+
     await tx.issueDeletion.upsert({
       where: { issueId },
-      create: { issueId, teamId },
-      update: { deletedAt: new Date(), teamId },
+      create: {
+        issueId,
+        teamId,
+        deletedAt,
+        deletedById: userId,
+        wasArchived,
+        snapshot: deletionSnapshot(snapshot),
+      },
+      update: {
+        deletedAt,
+        deletedById: userId,
+        wasArchived,
+        snapshot: deletionSnapshot(snapshot),
+        purgedAt: null,
+      },
     });
   });
 
@@ -1061,9 +1400,6 @@ async function assertEstimateAllowed(teamId: string, estimate: string) {
   }
 }
 
-/** Archived issues are purged for good this many days after they were archived. */
-export const ARCHIVE_RETENTION_DAYS = 30;
-
 function canDelete(
   role: Role,
   issue: { creatorId: string },
@@ -1072,7 +1408,8 @@ function canDelete(
   return role === "ADMIN" || role === "OWNER" || issue.creatorId === userId;
 }
 
-/** Hide an issue from lists, boards, counts and sync. It keeps its number and history. */
+/** Hide an issue from lists, boards, counts and sync. It keeps its number and history, and
+ * stays in the archive until somebody deletes it. */
 export async function archiveIssue(
   teamId: string,
   issueId: string,
@@ -1128,7 +1465,13 @@ export async function restoreIssue(
 
   await prisma.issue.update({
     where: { id: issueId },
-    data: { archivedAt: null, archivedById: null, revision: { increment: 1 } },
+    data: {
+      archivedAt: null,
+      archivedById: null,
+      // Restored is restored: it was not a rule's archive any more, whoever archived it.
+      autoArchivedAt: null,
+      revision: { increment: 1 },
+    },
   });
   const saved = await getIssueById(teamId, issueId);
 
@@ -1147,29 +1490,321 @@ export async function restoreIssue(
   return saved;
 }
 
-/** Permanently delete issues that have sat in the archive past the retention window. */
-export async function purgeArchivedIssues(now = new Date()) {
-  const cutoff = new Date(
-    now.getTime() - ARCHIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000,
-  );
-  const old = await prisma.issue.findMany({
-    where: { archivedAt: { lt: cutoff } },
-    select: { id: true, teamId: true },
-    take: 500,
+/** A deleted issue can be restored for this many days; after that only its tombstone stays. */
+export const DELETED_RETENTION_DAYS = 30;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The instant before which a deletion can no longer be restored. */
+function restoreCutoff(now: Date): Date {
+  return new Date(now.getTime() - DELETED_RETENTION_DAYS * DAY_MS);
+}
+
+/** A deletion as it is stored while the issue can still be brought back. */
+export type DeletedIssueSnapshot = {
+  version: 1;
+  issue: Record<string, unknown>;
+  labels: Prisma.IssueLabelCreateManyInput[];
+  comments: Array<
+    Prisma.CommentCreateManyInput & {
+      reactions: Prisma.CommentReactionCreateManyInput[];
+    }
+  >;
+  attachments: Prisma.AttachmentCreateManyInput[];
+  links: Prisma.IssueLinkCreateManyInput[];
+  relationsFrom: Prisma.IssueRelationCreateManyInput[];
+  relationsTo: Prisma.IssueRelationCreateManyInput[];
+  subscriptions: Prisma.IssueSubscriptionCreateManyInput[];
+  releases: Prisma.IssueReleaseCreateManyInput[];
+  requests: { id: string; customerId: string }[];
+  documentLinks: Prisma.DocumentLinkCreateManyInput[];
+  phaseRequirements: Prisma.PhaseRequirementCreateManyInput[];
+  activities: Prisma.IssueActivityCreateManyInput[];
+  stateHistory?: Prisma.IssueStateHistoryCreateManyInput[];
+  readers?: Prisma.IssueReaderCreateManyInput[];
+  reminders?: Prisma.ReminderCreateManyInput[];
+  recurrence?: Prisma.RecurringIssueCreateManyInput | null;
+  /** The sub-issues that lost this issue as their parent. */
+  children: string[];
+};
+
+/** A tombstone that can still be restored, with its snapshot read back. */
+async function restorableDeletion(teamId: string, issueId: string, now: Date) {
+  const deletion = await prisma.issueDeletion.findUnique({
+    where: { issueId },
   });
 
-  if (!old.length) return 0;
-  await prisma.$transaction([
-    prisma.issueDeletion.createMany({
-      data: old.map((row) => ({ issueId: row.id, teamId: row.teamId })),
-      skipDuplicates: true,
-    }),
-    prisma.issue.deleteMany({
-      where: { id: { in: old.map((row) => row.id) } },
-    }),
-  ]);
+  if (!deletion || deletion.teamId !== teamId) {
+    throw new AuthError("Issue not found", "NOT_FOUND", 404);
+  }
 
-  return old.length;
+  // The window is enforced here and not only by the nightly purge, so nothing comes back
+  // after the team was told it is gone for good.
+  const expired =
+    now.getTime() - deletion.deletedAt.getTime() >=
+    DELETED_RETENTION_DAYS * DAY_MS;
+
+  if (!deletion.snapshot || deletion.purgedAt || expired) {
+    throw new AuthError(
+      "This issue was deleted too long ago to be restored",
+      "CONFLICT",
+      409,
+    );
+  }
+
+  return {
+    ...deletion,
+    snapshot: deletion.snapshot as unknown as DeletedIssueSnapshot,
+  };
+}
+
+export type DeletedIssue = {
+  id: string;
+  number: number | null;
+  title: string;
+  status: string | null;
+  deletedAt: Date;
+  deletedById: string | null;
+  /** Who deleted it, so the list can say so; null when a job or an import did. */
+  deletedBy: { id: string; name: string | null } | null;
+  /** Whole days left before the issue is gone for good. */
+  daysLeft: number;
+};
+
+/**
+ * The team's recently deleted issues, newest first: the ones that can still be restored.
+ * Nothing is listed that a restore would refuse.
+ */
+export async function listDeletedIssues(
+  teamId: string,
+  role: Role,
+  now = new Date(),
+  userId?: string,
+): Promise<DeletedIssue[]> {
+  assertRole(role, "MEMBER");
+  const cutoff = restoreCutoff(now);
+  const rows = await prisma.issueDeletion.findMany({
+    where: {
+      teamId,
+      purgedAt: null,
+      snapshot: { not: Prisma.DbNull },
+      deletedAt: { gt: cutoff },
+    },
+    orderBy: { deletedAt: "desc" },
+    take: 200,
+  });
+  const deleters = [
+    ...new Set(
+      rows.flatMap((row) => (row.deletedById ? [row.deletedById] : [])),
+    ),
+  ];
+  const users = deleters.length
+    ? await prisma.user.findMany({
+        where: { id: { in: deleters } },
+        select: { id: true, name: true },
+      })
+    : [];
+  const nameOf = new Map(users.map((user) => [user.id, user.name]));
+
+  // A row that reached the window's end while the list was being read is not offered.
+  return rows
+    .filter((row) => row.deletedAt.getTime() > cutoff.getTime())
+    .filter((row) => {
+      const snap = row.snapshot as unknown as DeletedIssueSnapshot | null;
+
+      if (
+        snap?.issue?.visibility !== "RESTRICTED" ||
+        role === "ADMIN" ||
+        role === "OWNER"
+      )
+        return true;
+
+      return (
+        !!userId &&
+        (snap.issue.creatorId === userId ||
+          snap.issue.assigneeId === userId ||
+          snap.readers?.some((r) => r.userId === userId))
+      );
+    })
+    .map((row) => {
+      const snapshot = row.snapshot as unknown as DeletedIssueSnapshot | null;
+      const elapsed = now.getTime() - row.deletedAt.getTime();
+      const text = (value: unknown) =>
+        typeof value === "string" ? value : null;
+
+      return {
+        id: row.issueId,
+        number:
+          typeof snapshot?.issue.number === "number"
+            ? snapshot.issue.number
+            : null,
+        title: text(snapshot?.issue.title) ?? "",
+        status: text(snapshot?.issue.status),
+        deletedAt: row.deletedAt,
+        deletedById: row.deletedById,
+        deletedBy: row.deletedById
+          ? { id: row.deletedById, name: nameOf.get(row.deletedById) ?? null }
+          : null,
+        daysLeft: Math.max(
+          0,
+          Math.ceil((DELETED_RETENTION_DAYS * DAY_MS - elapsed) / DAY_MS),
+        ),
+      };
+    });
+}
+
+/** The comments without their reactions, which are written once the comments exist. */
+function commentsOf(snapshot: DeletedIssueSnapshot) {
+  return snapshot.comments.map((comment) => {
+    const row: Record<string, unknown> = { ...comment };
+
+    delete row.reactions;
+
+    return row as Prisma.CommentCreateManyInput;
+  });
+}
+
+/**
+ * Brings a deleted issue back as it was, inside the recovery window: its own columns, its
+ * comments with their reactions, files, links, relations, subscribers and sub-issues. All of
+ * it or none of it. When something it refers to has since been deleted the restore is refused
+ * and the tombstone stays, so nothing ever comes back half-attached. On the window's last
+ * instant the answer is the same refusal the purge leaves behind.
+ */
+export async function restoreDeletedIssue(
+  teamId: string,
+  issueId: string,
+  role: Role,
+  userId: string,
+  now = new Date(),
+) {
+  const { snapshot, deletedById } = await restorableDeletion(
+    teamId,
+    issueId,
+    now,
+  );
+
+  if (role !== "ADMIN" && role !== "OWNER" && deletedById !== userId) {
+    throw new AuthError(
+      "Only admins or whoever deleted an issue can restore it",
+      "FORBIDDEN",
+      403,
+    );
+  }
+  const restoredAt = now;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.issue.create({
+      data: {
+        ...snapshot.issue,
+        revision: Number(snapshot.issue.revision ?? 0) + 1,
+        // The issue changed now, and that is what carries it back to every offline cache.
+        updatedAt: restoredAt,
+      } as Prisma.IssueUncheckedCreateInput,
+    });
+    if (snapshot.readers?.length) {
+      const members = await tx.membership.findMany({
+        where: {
+          teamId,
+          userId: { in: snapshot.readers.map((r) => r.userId) },
+        },
+        select: { userId: true },
+      });
+
+      if (members.length)
+        await tx.issueReader.createMany({
+          data: members.map(({ userId }) => ({ issueId, userId })),
+        });
+    }
+    if (snapshot.reminders?.length || snapshot.recurrence) {
+      const { restoreSchedules } =
+        await import("@/lib/services/issue-schedules");
+
+      await restoreSchedules(
+        tx,
+        teamId,
+        issueId,
+        snapshot.reminders ?? [],
+        snapshot.recurrence ?? null,
+        now,
+      );
+    }
+    await tx.issueLabel.createMany({ data: snapshot.labels });
+    await tx.comment.createMany({ data: commentsOf(snapshot) });
+    await tx.commentReaction.createMany({
+      data: snapshot.comments.flatMap((comment) => comment.reactions),
+    });
+    await tx.attachment.createMany({ data: snapshot.attachments });
+    await tx.issueLink.createMany({ data: snapshot.links });
+    await tx.issueRelation.createMany({
+      data: [...snapshot.relationsFrom, ...snapshot.relationsTo],
+    });
+    await tx.issueSubscription.createMany({ data: snapshot.subscriptions });
+    await tx.issueRelease.createMany({ data: snapshot.releases });
+    for (const request of snapshot.requests) {
+      await tx.customerRequest.updateMany({
+        where: {
+          id: request.id,
+          customerId: request.customerId,
+          customer: { teamId },
+          issueId: null,
+          OR: [
+            { detachedIssueId: issueId },
+            ...("body" in request
+              ? [{ detachedIssueId: null, revision: 0 }]
+              : []),
+          ],
+        },
+        data: { issueId, detachedIssueId: null, revision: { increment: 1 } },
+      });
+    }
+    await tx.documentLink.createMany({ data: snapshot.documentLinks });
+    await tx.phaseRequirement.createMany({ data: snapshot.phaseRequirements });
+    await tx.issueActivity.createMany({ data: snapshot.activities });
+    if (snapshot.stateHistory?.length)
+      await tx.issueStateHistory.createMany({ data: snapshot.stateHistory });
+    // The sub-issues lost their parent when it was deleted. They get it back, unless they
+    // were given another one meanwhile.
+    await tx.issue.updateMany({
+      where: { id: { in: snapshot.children }, teamId, parentId: null },
+      data: { parentId: issueId },
+    });
+    // The tombstone told every cache the issue is gone, so it must not say so again.
+    await tx.issueDeletion.delete({ where: { issueId } });
+  });
+
+  await emitDomainEvent(
+    {
+      teamId,
+      type: "issue.restored",
+      actorId: userId,
+      resourceType: "issue",
+      resourceId: issueId,
+      payload: { wasDeleted: true },
+    },
+    { bestEffort: true },
+  );
+
+  return getIssueById(teamId, issueId);
+}
+
+/**
+ * Drops what is needed to restore issues deleted past the recovery window. Their tombstones
+ * stay, so a client that was away still learns the issue is gone. An archived issue is never
+ * touched: an archive is kept until somebody deletes it.
+ */
+export async function purgeDeletedIssues(now = new Date()) {
+  const cutoff = new Date(now.getTime() - DELETED_RETENTION_DAYS * DAY_MS);
+  const purged = await prisma.issueDeletion.updateMany({
+    where: {
+      deletedAt: { lt: cutoff },
+      purgedAt: null,
+      snapshot: { not: Prisma.DbNull },
+    },
+    data: { snapshot: Prisma.DbNull, purgedAt: now },
+  });
+
+  return purged.count;
 }
 
 export type BulkResult = {
@@ -1237,26 +1872,20 @@ export async function bulkUpdateIssues(
         await deleteIssue(teamId, id, role, userId);
         break;
       default: {
-        if (Object.keys(fields).length) {
-          await updateIssue(teamId, id, fields, role, userId);
-        }
-        if (addLabelIds.length) {
-          await prisma.issueLabel.createMany({
-            data: addLabelIds.map((labelId) => ({ issueId: id, labelId })),
-            skipDuplicates: true,
-          });
-        }
-        if (removeLabelIds.length) {
-          await prisma.issueLabel.deleteMany({
-            where: { issueId: id, labelId: { in: removeLabelIds } },
-          });
-        }
-        if (addLabelIds.length || removeLabelIds.length) {
-          await prisma.issue.update({
-            where: { id },
-            data: { revision: { increment: 1 } },
-          });
-        }
+        const labels =
+          addLabelIds.length || removeLabelIds.length
+            ? { addedLabelIds: addLabelIds, removedLabelIds: removeLabelIds }
+            : undefined;
+        if (Object.keys(fields).length || labels)
+          await updateIssue(
+            teamId,
+            id,
+            fields,
+            role,
+            userId,
+            undefined,
+            labels,
+          );
       }
     }
   }

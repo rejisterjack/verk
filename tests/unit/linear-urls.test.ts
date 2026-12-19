@@ -48,7 +48,7 @@ describe("Linear identifiers", () => {
 describe("team view paths", () => {
   it("maps Linear's views onto Verk's pages", () => {
     expect(teamViewPath("acme", "board")).toBe("/t/acme/issues?layout=board");
-    expect(teamViewPath("acme", "backlog")).toBe("/t/acme/issues?status=BACKLOG");
+    expect(teamViewPath("acme", "backlog")).toBe("/t/acme/issues?tab=backlog");
     expect(teamViewPath("acme", "triage")).toBe("/t/acme/triage");
     expect(teamViewPath("acme", "cycles")).toBe("/t/acme/cycles");
     expect(teamViewPath("acme", "projects")).toBe("/t/acme/projects");
@@ -124,7 +124,7 @@ describe("workspace-level, project and cycle links", () => {
     expect(cyclePath("acme", id)).toBe(`/t/acme/cycles/${id}`);
     expect(inboxPath("acme")).toBe("/t/acme/inbox");
     for (const tab of [undefined, "assigned", "created", "subscribed", "activity"]) {
-      expect(myIssuesPath("acme", tab)).toBe("/t/acme/issues?assignee=me");
+      expect(myIssuesPath("acme", tab)).toBe(`/t/acme/my-issues/${tab??"assigned"}`);
     }
   });
 

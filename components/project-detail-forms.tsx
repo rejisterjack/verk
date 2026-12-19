@@ -1,4 +1,5 @@
 "use client";
+import { ProjectInitiativePicker } from "@/components/project-initiative-picker";
 
 import { Input, Label, TextArea, TextField } from "@heroui/react";
 
@@ -31,6 +32,8 @@ export function ProjectSettingsForm({
     status: string;
     leadId: string | null;
     initiativeId: string | null;
+    initiativeLinks: { initiativeId: string }[];
+    revision: number;
     startDate?: Date | null;
     targetDate: Date | null;
   };
@@ -74,14 +77,11 @@ export function ProjectSettingsForm({
         placeholder="No lead"
         size="sm"
       />
-      <SelectField
-        clearable
-        defaultValue={project.initiativeId ?? undefined}
-        label="Initiative"
-        name="initiativeId"
-        options={initiatives.map((item) => ({ id: item.id, label: item.name }))}
-        placeholder="No initiative"
-        size="sm"
+      <input type="hidden" name="revision" value={project.revision} />
+      <ProjectInitiativePicker
+        primary={project.initiativeId}
+        linked={project.initiativeLinks.map((l) => l.initiativeId)}
+        options={initiatives.map((i) => ({ id: i.id, label: i.name }))}
       />
       <DateFieldControl
         defaultValue={start}
@@ -146,7 +146,9 @@ export function AddMilestoneForm({
 
 export function PostProjectUpdateForm({
   action,
+  update,
 }: {
+  update?: { id: string; body: string; health: string; updatedAt: string };
   action: (formData: FormData) => void | Promise<void>;
 }) {
   return (
@@ -154,21 +156,31 @@ export function PostProjectUpdateForm({
       data-compact-form
       action={action}
       className="mt-2 space-y-2.5"
-      successMessage="Update posted"
+      successMessage={update ? "Changes saved" : "Update posted"}
     >
-      <TextField isRequired name="body">
+      {update && (
+        <>
+          <input type="hidden" name="id" value={update.id} />
+          <input
+            type="hidden"
+            name="expectedUpdatedAt"
+            value={update.updatedAt}
+          />
+        </>
+      )}
+      <TextField isRequired name="body" defaultValue={update?.body}>
         <Label className="!text-[12px] !font-medium !text-muted">Update</Label>
         <TextArea className="!text-[12px]" />
       </TextField>
       <SelectField
-        defaultValue="ON_TRACK"
+        defaultValue={update?.health ?? "ON_TRACK"}
         label="Health"
         name="health"
         options={INITIATIVE_HEALTH_OPTIONS}
         size="sm"
       />
       <Button className="h-7 text-[12px]" size="sm" type="submit">
-        Post update
+        {update ? "Save changes" : "Post update"}
       </Button>
     </ActionForm>
   );

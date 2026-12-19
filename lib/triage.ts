@@ -28,7 +28,7 @@ export async function snoozeTriage(
   const { prisma } = await import("@/lib/db");
   const { AuthError } = await import("@/lib/errors");
   const existing = await prisma.issue.findFirst({
-    where: { id: issueId, teamId },
+    where: { id: issueId, teamId, team: { triageEnabled: true } },
   });
 
   if (!existing) throw new AuthError("Issue not found", "NOT_FOUND", 404);

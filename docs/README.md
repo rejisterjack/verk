@@ -8,7 +8,7 @@ Start with the row that matches what you are doing. The [README](../README.md) s
 | **Self-hosting or operating** | [deployment.md](deployment.md) — first deploy, upgrades, rollback, cron — [docker.md](docker.md) to run it as a container, and the [runbooks/](runbooks/) |
 | **Contributing code** | [CONTRIBUTING.md](../CONTRIBUTING.md), then [architecture.md](architecture.md) and [testing.md](testing.md); migrations in [migrations.md](migrations.md); a local database in [local-database.md](local-database.md) |
 | **Integrating (REST, webhooks, SDK)** | the OpenAPI document at `GET /api/openapi` on your host, [webhooks.md](webhooks.md), and the SDK guide at [`sdk/README.md`](../sdk/README.md) |
-| **Connecting an AI agent** | [agent-quickstart.md](agent-quickstart.md), `/llms.txt` on your host, and the portable skill at [`.agents/skills/verk`](../.agents/skills/verk/SKILL.md) |
+| **Connecting an AI agent** | [mcp.md](mcp.md) to connect a host, [agent-quickstart.md](agent-quickstart.md) for the first session, `/llms.txt` on your host, and the portable skill at [`.agents/skills/verk`](../.agents/skills/verk/SKILL.md) |
 | **Working on Verk with an AI agent** | [AGENTS.md](../AGENTS.md) — invariants, traps and gates |
 | **Running a specific integration** | [integrations/](integrations/): Slack, SAML/SCIM, email intake, Sentry, GitHub/GitLab |
 
@@ -25,6 +25,7 @@ Start with the row that matches what you are doing. The [README](../README.md) s
 | [docker.md](docker.md) | The optional container image and compose stack: Postgres with pgvector, the app, the cron sidecar |
 | [knowledge-phases-agents.md](knowledge-phases-agents.md) | Rollout flags, deployment variables, permission matrices, MCP resources, recovery |
 | [agent-quickstart.md](agent-quickstart.md) | Connect an agent over MCP in one sitting |
+| [mcp.md](mcp.md) | The MCP server: connect a host with a URL (OAuth), setup per host, the read-only endpoint, API keys for scripts, FAQ |
 | [i18n.md](i18n.md) | How languages work, adding a translation, adding a language |
 | [performance.md](performance.md) | The perf gate, its env knobs, and what keeps hot paths fast |
 | [troubleshooting.md](troubleshooting.md) | The human FAQ: dev traps, 429s, passkeys, 2FA, sync, MCP refusals |
@@ -34,9 +35,12 @@ Start with the row that matches what you are doing. The [README](../README.md) s
 
 ## Linear parity programme
 
-Verk is being aligned with Linear's terms, flows and API ([ADR 0017](decisions/0017-linear-drop-in-parity.md); workflow vocabulary in [ADR 0018](decisions/0018-workflow-state-at-the-boundary.md)). These three documents track it:
+Verk is being aligned with Linear's terms, flows and API ([ADR 0017](decisions/0017-linear-drop-in-parity.md); workflow vocabulary in [ADR 0018](decisions/0018-workflow-state-at-the-boundary.md)). These documents track it:
 
-- [linear-dropin-plan.md](linear-dropin-plan.md) — the implementation plan: decisions on every extra, the domain-model, API, navigation and UX workstreams, milestones M0 to M8, risks
+- [linear-master-plan.md](linear-master-plan.md) — the programme's master plan (v1.0, 2026-12-18): full-product replacement in six releases, phases 0 to 11 with their exit gates, the test layers, the twenty acceptance scenarios, the performance budgets, the cutover and rollback sequence, and the first ten implementation packages. It widens the scope of the 24-week plan below: Asks, Reviews, installed clients and coding agents are in scope. The ADRs that supersede PWA-only ([0002](decisions/0002-pwa-only-no-native-shells.md)) and those exclusions are still to be written
+- [linear-task-list.md](linear-task-list.md) — the master plan as a tracked task list: every deliverable one row with its proof, owner and status, the first ten packages mapped to rows, and a progress summary that `tests/unit/task-list.test.ts` keeps true to the rows
+- [linear-replacement-plan.md](linear-replacement-plan.md) — the final implementation plan (2026-12-18): definition of done, locked decisions, work packages by phase, schema changes, cutover runbook
+- [linear-dropin-plan.md](linear-dropin-plan.md) — the first plan: decisions on every extra, the domain-model, API, navigation and UX workstreams, milestones M0 to M8, risks (its sequencing is superseded by the plan above)
 - [linear-parity-matrix.md](linear-parity-matrix.md) — the working tracker, one row per feature, with status, decision, milestone and test
 - [linear-parity-report.md](linear-parity-report.md) — the review that started it: what differs from Linear today, from code and a live pass
 

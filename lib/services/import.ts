@@ -1,14 +1,24 @@
-import { prisma } from "@/lib/db";
-import { normalizeScale, scaleValues } from "@/lib/estimate-points";
-import { parseLinearCsv, quoteCsvCell } from "@/lib/import/linear-csv";
-import { fetchLinearIssuePages } from "@/lib/import/linear-pages";
-import * as commentsService from "@/lib/services/comments";
-import * as issuesService from "@/lib/services/issues";
-import * as labelsService from "@/lib/services/labels";
-import * as projectsService from "@/lib/services/projects";
-import * as relationsService from "@/lib/services/relations";
+import type { Estimate } from "@/lib/generated/prisma/client";
 
-/** What a Linear API import carries that its CSV export does not: keyed by Linear identifier. */
+import { prisma } from "@/lib/db";
+import { getWorkflow } from "@/lib/services/workflow";
+import { defaultForType, TYPE_TO_STATUS, STATUS_TO_TYPE } from "@/lib/workflow";
+import { enqueueJob } from "@/lib/services/jobs";
+import { normalizeScale, scaleValues } from "@/lib/estimate-points";
+import { parseLinearCsv } from "@/lib/import/linear-csv";
+import { parseIdentifier } from "@/lib/linear-urls";
+import {
+  createImportedIssue,
+  createUnnumberedImport,
+} from "@/lib/services/import-write";
+import * as relationsService from "@/lib/services/relations";
+import { teamKeyNames } from "@/lib/team-key";
+
+/**
+ * What a Linear API import carries that its CSV export does not: keyed by Linear identifier.
+ * `issue` is what Linear recorded about the issue itself, so its number, creator and dates
+ * survive the import (ADR 0022).
+ */
 export type ImportExtras = Record<
   string,
   {
@@ -24,11 +34,21 @@ export type ImportExtras = Record<
       title?: string | null;
       subtitle?: string | null;
     }[];
+    issue?: {
+      createdAt?: string | null;
+      updatedAt?: string | null;
+      startedAt?: string | null;
+      completedAt?: string | null;
+      canceledAt?: string | null;
+      /** The creation time only for an issue that sat in Linear's Triage state. */
+      triageAt?: string | null;
+      creatorEmail?: string | null;
+    };
   }
 >;
 
 /** The link kind Verk shows for a URL; anything it does not recognise is a plain link. */
-function linkKind(url: string): "figma" | "sentry" | "github" | "link" {
+export function linkKind(url: string): "figma" | "sentry" | "github" | "link" {
   const host = (() => {
     try {
       return new URL(url).hostname;
@@ -44,9 +64,13 @@ function linkKind(url: string): "figma" | "sentry" | "github" | "link" {
   return "link";
 }
 
-/** Linear relation types onto Verk ones; "similar" has no Verk equivalent and is skipped. */
-const RELATION_TYPE: Record<string, "BLOCKS" | "RELATED" | "DUPLICATE"> = {
+/** Linear relation types onto Verk ones; "similar" is a suggestion, not a relation, and is skipped. */
+export const RELATION_TYPE: Record<
+  string,
+  "BLOCKS" | "BLOCKED_BY" | "RELATED" | "DUPLICATE"
+> = {
   blocks: "BLOCKS",
+  blockedby: "BLOCKED_BY",
   related: "RELATED",
   duplicate: "DUPLICATE",
 };
@@ -67,6 +91,8 @@ export async function importLinearCsv(
   );
 
   let created = 0;
+  // Issues that kept the number the source gave them (ADR 0022).
+  let preserved = 0;
   const errors: string[] = [];
   const labelIdsByName = new Map<string, string>();
   const projectIdsByName = new Map<string, string>();
@@ -81,9 +107,24 @@ export async function importLinearCsv(
   // An estimate off the team's scale is left empty and reported, never a failed row.
   const team = await prisma.team.findUnique({
     where: { id: teamId },
-    select: { estimateScale: true },
+    select: {
+      workspaceId: true,
+      estimateScale: true,
+      key: true,
+      slug: true,
+      keyAliases: { select: { key: true } },
+    },
   });
+  const workflow = rows.length ? await getWorkflow(teamId) : [];
   const allowedEstimates = scaleValues(normalizeScale(team?.estimateScale));
+  // An identifier that carries one of this team's keys, current or former, keeps its number.
+  const teamKeys = team?.slug
+    ? teamKeyNames({
+        key: team.key,
+        slug: team.slug,
+        keyAliases: team.keyAliases,
+      }).map((name) => name.toUpperCase())
+    : [];
 
   /** Cycles are matched by name or number text (case-insensitive); unknown ones are reported. */
   async function cycleIdFor(name: string) {
@@ -91,7 +132,13 @@ export async function importLinearCsv(
 
     if (cycleIdsByName.has(key)) return cycleIdsByName.get(key) ?? null;
     const cycle = await prisma.cycle.findFirst({
-      where: { teamId, name: { equals: name, mode: "insensitive" } },
+      where: {
+        teamId,
+        OR: [
+          { name: { equals: name, mode: "insensitive" } },
+          ...(/^\d{1,9}$/.test(name) ? [{ number: Number(name) }] : []),
+        ],
+      },
       select: { id: true },
     });
 
@@ -106,10 +153,10 @@ export async function importLinearCsv(
 
     if (cached) return cached;
     const existing = await prisma.label.findFirst({
-      where: { teamId, name },
+      where: { teamId, name: { equals: name, mode: "insensitive" } },
     });
     const label =
-      existing ?? (await labelsService.createLabel(teamId, { name }));
+      existing ?? (await prisma.label.create({ data: { teamId, name } }));
 
     labelIdsByName.set(key, label.id);
 
@@ -122,10 +169,10 @@ export async function importLinearCsv(
 
     if (cached) return cached;
     const existing = await prisma.project.findFirst({
-      where: { teamId, name },
+      where: { teamId, name: { equals: name, mode: "insensitive" } },
     });
     const project =
-      existing ?? (await projectsService.createProject(teamId, { name }));
+      existing ?? (await prisma.project.create({ data: { teamId, name } }));
 
     projectIdsByName.set(key, project.id);
 
@@ -134,12 +181,46 @@ export async function importLinearCsv(
 
   for (const row of rows) {
     try {
+      const identified = row.identifier
+        ? parseIdentifier(row.identifier)
+        : null;
+      if (
+        row.identifier &&
+        (!identified || !teamKeys.includes(identified.key))
+      ) {
+        errors.push(
+          `${row.identifier}: identifier does not match this team, skipped`,
+        );
+        continue;
+      }
+      if (
+        identified &&
+        (await prisma.issue.findUnique({
+          where: { teamId_number: { teamId, number: identified.number } },
+          select: { id: true },
+        }))
+      ) {
+        errors.push(`${row.identifier}: number already in use, skipped`);
+        continue;
+      }
       const labelIds = row.labels?.length
         ? await Promise.all(row.labels.map((name) => labelIdFor(name)))
         : undefined;
       const projectId = row.projectName
         ? await projectIdFor(row.projectName)
         : undefined;
+      let milestoneId: string | null = null;
+      if (row.milestone && projectId) {
+        const name = row.milestone.slice(0, 120);
+        const found = await prisma.milestone.findFirst({
+          where: { projectId, name: { equals: name, mode: "insensitive" } },
+        });
+        milestoneId = (
+          found ??
+          (await prisma.milestone.create({ data: { name, projectId } }))
+        ).id;
+      } else if (row.milestone)
+        errors.push(`${row.title}: milestone has no project`);
       const cycleId = row.cycle ? await cycleIdFor(row.cycle) : null;
       const estimateOk =
         row.estimate === "NONE" || allowedEstimates.includes(row.estimate);
@@ -154,23 +235,68 @@ export async function importLinearCsv(
           `${row.title}: estimate "${row.estimate}" is not on this team's scale, left empty`,
         );
       }
-      const issue = await issuesService.createIssue(teamId, userId, {
+      const toDate = (value: string | null | undefined) =>
+        value ? new Date(value) : null;
+      const source = row.identifier ? extras[row.identifier]?.issue : undefined;
+      const email = (source?.creatorEmail || row.creatorEmail)?.toLowerCase();
+      const creatorId = email ? byEmail.get(email) : undefined;
+      const name = row.stateName?.toLowerCase();
+      const state =
+        workflow.find((w) => w.name.toLowerCase() === name) ??
+        defaultForType(workflow, STATUS_TO_TYPE[row.status]);
+      if (name && name !== "triage" && state?.name.toLowerCase() !== name)
+        errors.push(
+          `${row.title}: mapped "${row.stateName}" to "${state?.name ?? row.status}"`,
+        );
+      const createdAt = toDate(source?.createdAt ?? row.createdAt);
+      const fields = {
+        milestoneId,
+        workflowStatusId: state?.id ?? null,
+        creatorId: creatorId ?? userId,
+        externalCreator: !creatorId && email ? email : null,
+        createdAt,
+        updatedAt: toDate(source?.updatedAt ?? row.updatedAt),
+        startedAt: toDate(source?.startedAt ?? row.startedAt),
+        completedAt: toDate(source?.completedAt ?? row.completedAt),
+        canceledAt: toDate(source?.canceledAt ?? row.canceledAt),
+        archivedAt: toDate(row.archivedAt),
+        triageAt:
+          source?.triageAt !== undefined
+            ? toDate(source.triageAt)
+            : name === "triage"
+              ? (createdAt ?? new Date())
+              : null,
         title: row.title,
         description: row.description,
-        status: row.status,
+        status: state ? TYPE_TO_STATUS[state.type] : row.status,
         priority: row.priority,
         ...(estimateOk && row.estimate !== "NONE"
-          ? { estimate: row.estimate }
+          ? { estimate: row.estimate as Estimate }
           : {}),
         ...(row.dueDate ? { dueDate: new Date(row.dueDate) } : {}),
         assigneeId: row.assigneeEmail
           ? (byEmail.get(row.assigneeEmail) ?? null)
           : null,
-        ...(labelIds ? { labelIds } : {}),
+        ...(labelIds ? { labelIds: [...new Set(labelIds)] } : {}),
         ...(projectId ? { projectId } : {}),
         ...(cycleId ? { cycleId } : {}),
-      });
-
+      };
+      const issue = identified
+        ? await createImportedIssue(teamId, {
+            ...fields,
+            number: identified.number,
+            ...(team?.workspaceId && row.identifier
+              ? {
+                  source: {
+                    workspaceId: team.workspaceId,
+                    source: "linear-csv",
+                    identifier: row.identifier,
+                  },
+                }
+              : {}),
+          })
+        : await createUnnumberedImport(teamId, fields);
+      if (identified) preserved++;
       created++;
       if (row.identifier) createdByIdentifier.set(row.identifier, issue.id);
       if (row.parentIdentifier) {
@@ -187,7 +313,7 @@ export async function importLinearCsv(
 
   // Parents are linked last: a child can come before its parent in the file.
   if (parentLinks.length) {
-    const { setParent } = await import("@/lib/services/sub-issues");
+    const { assertValidParent } = await import("@/lib/services/sub-issues");
 
     for (const link of parentLinks) {
       const parent = createdByIdentifier.get(link.parentIdentifier);
@@ -199,7 +325,15 @@ export async function importLinearCsv(
         continue;
       }
       try {
-        await setParent(teamId, link.child, parent, "MEMBER", userId);
+        await assertValidParent(teamId, link.child, parent);
+        const row = await prisma.issue.findFirstOrThrow({
+          where: { id: link.child, teamId },
+          select: { updatedAt: true, revision: true },
+        });
+        await prisma.issue.update({
+          where: { id: link.child, teamId, revision: row.revision },
+          data: { parentId: parent, updatedAt: row.updatedAt },
+        });
       } catch (e) {
         errors.push(
           `${link.title}: could not link parent ${link.parentIdentifier} (${e instanceof Error ? e.message : "failed"})`,
@@ -211,6 +345,8 @@ export async function importLinearCsv(
   let comments = 0;
   let relations = 0;
   let attachments = 0;
+  // Linear's "similar" suggestions, which are not relations and are not kept.
+  let similar = 0;
 
   for (const [identifier, extra] of Object.entries(extras)) {
     const issueId = createdByIdentifier.get(identifier);
@@ -221,23 +357,22 @@ export async function importLinearCsv(
         const author = comment.authorEmail
           ? byEmail.get(comment.authorEmail.toLowerCase())
           : undefined;
-        // A commenter who is not a member is credited in the text, so nothing reads as the importer's own words.
-        const credit = author
-          ? ""
-          : `*${comment.authorName ?? "Unknown"} on Linear${comment.createdAt ? `, ${comment.createdAt.slice(0, 10)}` : ""}:*\n\n`;
-        const created = await commentsService.addComment(
-          teamId,
-          issueId,
-          author ?? userId,
-          { body: `${credit}${comment.body}` },
-        );
-
-        if (comment.createdAt && created?.id) {
-          await prisma.comment.update({
-            where: { id: created.id },
-            data: { createdAt: new Date(comment.createdAt) },
-          });
-        }
+        await prisma.comment.create({
+          data: {
+            issueId,
+            authorId: author ?? userId,
+            sourceAuthorName: author
+              ? null
+              : comment.authorName?.trim() || "Unknown",
+            body: comment.body,
+            createdAt: comment.createdAt
+              ? new Date(comment.createdAt)
+              : undefined,
+            updatedAt: comment.createdAt
+              ? new Date(comment.createdAt)
+              : undefined,
+          },
+        });
         comments++;
       } catch (e) {
         errors.push(
@@ -248,6 +383,8 @@ export async function importLinearCsv(
     // Links are written as they are in Linear: no fetch per URL, Linear's own title is kept.
     for (const attachment of extra.attachments ?? []) {
       try {
+        if (!/^https?:\/\//i.test(attachment.url))
+          throw new Error("Unsupported URL");
         await prisma.issueLink.create({
           data: {
             issueId,
@@ -268,13 +405,24 @@ export async function importLinearCsv(
       const type = RELATION_TYPE[relation.type.toLowerCase()];
       const target = createdByIdentifier.get(relation.relatedIdentifier);
 
-      if (!type || !target) continue;
+      if (!type) {
+        if (relation.type.toLowerCase() === "similar") similar++;
+        else {
+          errors.push(
+            `${identifier}: relation "${relation.type}" to ${relation.relatedIdentifier} has no equivalent, skipped`,
+          );
+        }
+        continue;
+      }
+      if (!target) continue;
       try {
         await relationsService.addRelation(
           teamId,
           issueId,
           { toIssueId: target, type },
           userId,
+          undefined,
+          { replay: true },
         );
         relations++;
       } catch (e) {
@@ -285,6 +433,12 @@ export async function importLinearCsv(
     }
   }
 
+  if (created)
+    await enqueueJob({
+      kind: "search.reindex_team",
+      teamId,
+      payload: { teamId },
+    });
   return {
     created,
     total: rows.length,
@@ -292,103 +446,7 @@ export async function importLinearCsv(
     comments,
     relations,
     attachments,
+    preserved,
+    similar,
   };
-}
-
-/** Best-effort Linear GraphQL import using a personal API key. */
-export async function importFromLinearApi(
-  teamId: string,
-  userId: string,
-  apiKey: string,
-  teamKey?: string,
-) {
-  const { nodes, capped } = await fetchLinearIssuePages(apiKey);
-  const filtered = teamKey
-    ? nodes.filter((n) => n.team?.key?.toLowerCase() === teamKey.toLowerCase())
-    : nodes;
-
-  const priorityMap: Record<number, string> = {
-    0: "NONE",
-    1: "URGENT",
-    2: "HIGH",
-    3: "MEDIUM",
-    4: "LOW",
-  };
-
-  // The same columns as Linear's own CSV export, so one parser reads both. `quoteCsvCell`
-  // quotes a cell that holds a comma, a quote or a line break, which a description often does,
-  // and never rewrites the value (the export helper's formula guard would turn "-5" into "'-5").
-  const header = [
-    "ID",
-    "Title",
-    "Description",
-    "Status",
-    "Priority",
-    "Estimate",
-    "Due Date",
-    "Assignee",
-    "Labels",
-    "Project",
-    "Parent issue",
-    "Cycle",
-  ];
-  const csvLines = [
-    header.join(","),
-    ...filtered.map((n) =>
-      [
-        n.identifier ?? "",
-        n.title,
-        n.description ?? "",
-        n.state?.name ?? "Backlog",
-        priorityMap[n.priority] ?? "No priority",
-        n.estimate ?? "",
-        n.dueDate ?? "",
-        n.assignee?.email ?? "",
-        (n.labels?.nodes ?? []).map((label) => label.name).join(", "),
-        n.project?.name ?? "",
-        n.parent?.identifier ?? "",
-        n.cycle?.name ??
-          (n.cycle?.number != null ? `Cycle ${n.cycle.number}` : ""),
-      ]
-        .map(quoteCsvCell)
-        .join(","),
-    ),
-  ];
-
-  const extras: ImportExtras = {};
-
-  for (const n of filtered) {
-    if (!n.identifier) continue;
-    const comments = (n.comments?.nodes ?? []).map((comment) => ({
-      body: comment.body,
-      createdAt: comment.createdAt,
-      authorName: comment.user?.name,
-      authorEmail: comment.user?.email,
-    }));
-    const relations = (n.relations?.nodes ?? []).flatMap((relation) =>
-      relation.relatedIssue
-        ? [
-            {
-              type: relation.type,
-              relatedIdentifier: relation.relatedIssue.identifier,
-            },
-          ]
-        : [],
-    );
-
-    const attachments = (n.attachments?.nodes ?? []).filter((a) => a.url);
-
-    if (comments.length || relations.length || attachments.length) {
-      extras[n.identifier] = { comments, relations, attachments };
-    }
-  }
-
-  const result = await importLinearCsv(
-    teamId,
-    userId,
-    csvLines.join("\r\n"),
-    extras,
-  );
-
-  return { ...result, capped };
 }

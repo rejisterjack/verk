@@ -22,17 +22,55 @@ const EVENT_MAP: Record<string, { action: LinearAction; type: string }> = {
   "issue.restored": { action: "update", type: "Issue" },
   "issue.deleted": { action: "remove", type: "Issue" },
   "comment.created": { action: "create", type: "Comment" },
+  "comment.updated": { action: "update", type: "Comment" },
+  "comment.deleted": { action: "remove", type: "Comment" },
   "attachment.created": { action: "create", type: "Attachment" },
   "attachment.deleted": { action: "remove", type: "Attachment" },
+  "release.created": { action: "create", type: "Release" },
+  "release.updated": { action: "update", type: "Release" },
+  "release.deleted": { action: "remove", type: "Release" },
+  "releaseNote.created": { action: "create", type: "ReleaseNote" },
+  "releaseNote.updated": { action: "update", type: "ReleaseNote" },
+  "initiativeUpdate.created": { action: "create", type: "InitiativeUpdate" },
+  "initiativeUpdate.updated": { action: "update", type: "InitiativeUpdate" },
+  "projectUpdate.created": { action: "create", type: "ProjectUpdate" },
+  "projectUpdate.updated": { action: "update", type: "ProjectUpdate" },
   "project.updated": { action: "update", type: "Project" },
   "cycle.advanced": { action: "update", type: "Cycle" },
 };
+
+export const WEBHOOK_RESOURCES = [
+  "Issue",
+  "Comment",
+  "Attachment",
+  "Project",
+  "ProjectUpdate",
+  "Release",
+  "ReleaseNote",
+  "InitiativeUpdate",
+  "Cycle",
+] as const;
+export type WebhookResource = (typeof WEBHOOK_RESOURCES)[number];
+export function eventsForResources(resources: readonly WebhookResource[]) {
+  const selected = new Set<string>(resources);
+
+  return Object.entries(EVENT_MAP)
+    .filter(([, value]) => selected.has(value.type))
+    .map(([key]) => key);
+}
+
+/** Full event streams only. A legacy hook for issue.created alone does not receive all Issue events. */
+export function completeResources(events: readonly string[]) {
+  return WEBHOOK_RESOURCES.filter((type) =>
+    eventsForResources([type]).every((event) => events.includes(event)),
+  );
+}
 
 /** The event as Linear names it, or `null` when Linear has no equivalent. */
 export function linearEvent(
   event: string,
 ): { action: LinearAction; type: string } | null {
-  return EVENT_MAP[event] ?? null;
+  return Object.hasOwn(EVENT_MAP, event) ? (EVENT_MAP[event] ?? null) : null;
 }
 
 type Json = Record<string, unknown>;
@@ -132,6 +170,7 @@ export type LinearEnvelope = {
   organizationId: string | null;
   webhookTimestamp: number;
   webhookId: string;
+  actor?: Json | null;
   updatedFrom?: Json;
 };
 
@@ -147,6 +186,7 @@ export function buildLinearEnvelope(input: {
   organizationId: string | null;
   webhookId: string;
   now?: Date;
+  actor?: Json | null;
   updatedFrom?: Json;
 }): LinearEnvelope | null {
   const mapped = linearEvent(input.event);
@@ -163,6 +203,7 @@ export function buildLinearEnvelope(input: {
     organizationId: input.organizationId,
     webhookTimestamp: now.getTime(),
     webhookId: input.webhookId,
+    ...(input.actor !== undefined ? { actor: input.actor } : {}),
     ...(input.updatedFrom ? { updatedFrom: input.updatedFrom } : {}),
   };
 }

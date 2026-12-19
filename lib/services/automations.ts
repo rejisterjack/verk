@@ -214,6 +214,8 @@ async function applyActions(
         data,
         lifecycleStamps(current.status, resolved.status, current, new Date()),
       );
+      // Moved by an automation, not left as a rule closed it.
+      data.autoClosedAt = null;
     }
   }
   if (patch.priority) data.priority = patch.priority;
@@ -232,6 +234,17 @@ async function applyActions(
 
   for (const action of actions) {
     if (action.type === "add_label") {
+      if (
+        !(await prisma.label.count({
+          where: {
+            id: action.labelId,
+            teamId,
+            retiredAt: null,
+            isGroup: false,
+          },
+        }))
+      )
+        continue;
       await prisma.issueLabel.createMany({
         data: [{ issueId, labelId: action.labelId }],
         skipDuplicates: true,

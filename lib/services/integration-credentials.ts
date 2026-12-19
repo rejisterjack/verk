@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 import { z } from "zod";
 
-import { type Role } from "@/lib/generated/prisma/client";
+import { type Role, type Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
@@ -106,12 +106,13 @@ export async function putIntegrationCredential(
   actorId: string,
   actorRole: Role,
   input: unknown,
+  db: Pick<Prisma.TransactionClient, "team" | "integrationCredential"> = prisma,
 ) {
   assertRole(actorRole, "ADMIN");
   const data = credentialSchema.parse(input);
 
   if (data.teamId) {
-    const team = await prisma.team.findFirst({
+    const team = await db.team.findFirst({
       where: { id: data.teamId, workspaceId },
       select: { id: true },
     });
@@ -119,7 +120,7 @@ export async function putIntegrationCredential(
     if (!team) throw new AuthError("Team not found", "NOT_FOUND", 404);
   }
   const encrypted = encryptCredential(data.secret);
-  const existing = await prisma.integrationCredential.findUnique({
+  const existing = await db.integrationCredential.findUnique({
     where: {
       workspaceId_provider_name: {
         workspaceId,
@@ -131,7 +132,7 @@ export async function putIntegrationCredential(
   });
 
   if (existing) {
-    return prisma.integrationCredential.update({
+    return db.integrationCredential.update({
       where: { id: existing.id },
       data: {
         ...encrypted,
@@ -150,7 +151,7 @@ export async function putIntegrationCredential(
     });
   }
 
-  return prisma.integrationCredential.create({
+  return db.integrationCredential.create({
     data: {
       workspaceId,
       createdById: actorId,

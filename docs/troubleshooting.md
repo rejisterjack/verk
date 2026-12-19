@@ -54,11 +54,23 @@ self-heal working, not a bug.
 
 ## MCP refuses my calls
 
-`401` — missing or invalid key, or the creator was demoted or removed (a key
+`401` — missing or invalid key or OAuth token (expired, revoked, or the person
+behind it left the team), or the key's creator was demoted or removed (a key
 can never out-rank its creator). `403` — the key's role, or the service
 account's scopes, are not enough. `429` — a budget (see above). `404` on a
 known issue — list again; ids may have changed. Codes and remedies:
 [reference/error-codes.md](reference/error-codes.md).
+
+## An MCP host asks me to sign in again
+
+A connection's access token lasts a week and its refresh credential thirty
+days, restarted each time the host refreshes. A host that has been idle for a
+month, was revoked (Account → Connected apps), or lost its stored credentials
+asks again: that is the sign-in doing its job. If it asks every time, check
+that the URL you gave it matches `AUTH_URL` exactly — another host or scheme is
+another deployment to the client — and that `GET
+/.well-known/oauth-authorization-server` answers on that URL. Setup per host:
+[mcp.md](mcp.md).
 
 ## Import from Linear stopped
 

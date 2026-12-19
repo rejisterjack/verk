@@ -1,3 +1,4 @@
+import { PlanningArchiveButton } from "@/components/planning-archive-button";
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
 
@@ -54,12 +55,23 @@ export default async function CycleDetailPage({
     <div className="flex min-h-full flex-col">
       <ViewToolbar
         actions={
-          <FavoriteButton
-            initial={starred.has(cycleId)}
-            kind="cycle"
-            targetId={cycleId}
-            teamSlug={teamSlug}
-          />
+          <>
+            {(teamCtx.membership.role === "ADMIN" ||
+              teamCtx.membership.role === "OWNER") && (
+              <PlanningArchiveButton
+                teamId={teamCtx.team.id}
+                kind="cycle"
+                id={cycleId}
+                archived={Boolean(cycle.archivedAt)}
+              />
+            )}
+            <FavoriteButton
+              initial={starred.has(cycleId)}
+              kind="cycle"
+              targetId={cycleId}
+              teamSlug={teamSlug}
+            />
+          </>
         }
         description={`${cycle.startDate.toISOString().slice(0, 10)} → ${cycle.endDate.toISOString().slice(0, 10)} · ${done}/${total} done · ${points}${cycle.capacityPoints == null ? "" : `/${cycle.capacityPoints}`} pts`}
         title={cycle.name}

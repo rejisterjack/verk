@@ -17,6 +17,100 @@ type Attachment = {
   contentType: string;
 };
 
+function previewable(file: Attachment) {
+  return (
+    isImageType(file.contentType) ||
+    (file.url.startsWith("/api/files/") &&
+      file.size <= 256 * 1024 &&
+      ["text/plain", "text/markdown"].includes(file.contentType))
+  );
+}
+
+function AttachmentPreview({
+  file,
+  close,
+}: {
+  file: Attachment;
+  close: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [content, setContent] = useState("Loading preview…");
+
+  useEffect(() => {
+    const element = dialog.current;
+
+    element?.showModal();
+    const abort = new AbortController();
+
+    if (!isImageType(file.contentType)) {
+      void fetch(file.url, {
+        mode: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        signal: abort.signal,
+      })
+        .then((response) => {
+          if (!response.ok) throw new Error();
+
+          return response.text();
+        })
+        .then((text) => setContent(text || "Empty file"))
+        .catch(() => {
+          if (!abort.signal.aborted)
+            setContent("Preview unavailable. Open the file to try again.");
+        });
+    }
+
+    return () => {
+      abort.abort();
+      element?.close();
+    };
+  }, [file]);
+
+  return (
+    <dialog
+      ref={dialog}
+      aria-label={"Preview " + file.name}
+      className="m-auto max-h-[90dvh] w-[min(92vw,52rem)] overflow-auto rounded-xl border border-separator bg-overlay p-4 text-foreground shadow-lg backdrop:bg-foreground/30"
+      onClose={(e) => {
+        if (!e.currentTarget.open) close();
+      }}
+    >
+      <header className="mb-3 flex items-center gap-3 text-sm">
+        <strong className="mr-auto truncate">{file.name}</strong>
+        <a
+          className="text-accent hover:underline"
+          href={file.url}
+          rel="noreferrer"
+          target="_blank"
+        >
+          Open
+        </a>
+        <Button
+          size="sm"
+          type="button"
+          variant="secondary"
+          onPress={() => dialog.current?.close()}
+        >
+          Close
+        </Button>
+      </header>
+      {isImageType(file.contentType) ? (
+        // eslint-disable-next-line @next/next/no-img-element -- authorized attachment URL
+        <img
+          alt={file.name}
+          className="mx-auto max-h-[70dvh] max-w-full rounded-lg object-contain"
+          src={file.url}
+        />
+      ) : (
+        <pre className="max-h-[70dvh] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface p-3 text-xs">
+          {content}
+        </pre>
+      )}
+    </dialog>
+  );
+}
+
 const ACCEPT =
   "image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,text/markdown,application/zip";
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -36,6 +130,7 @@ export function IssueAttachments({
   /** Guests can see attachments but not add them. */
   readOnly?: boolean;
 }) {
+  const [preview, setPreview] = useState<Attachment | null>(null);
   const [items, setItems] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(0);
   const [errors, setErrors] = useState<string[]>([]);
@@ -152,7 +247,7 @@ export function IssueAttachments({
                 {/* eslint-disable-next-line @next/next/no-img-element -- remote blob URL, thumbnail only */}
                 <img
                   alt={a.name}
-                  className="h-12 w-12 rounded object-cover"
+                  className="h-12 w-12 rounded-md object-cover"
                   height={48}
                   loading="lazy"
                   src={a.url}
@@ -162,7 +257,7 @@ export function IssueAttachments({
             ) : (
               <span
                 aria-hidden
-                className="flex h-12 w-12 items-center justify-center rounded bg-default text-[11px] font-medium uppercase text-muted"
+                className="flex h-12 w-12 items-center justify-center rounded-md bg-default text-[11px] font-medium uppercase text-muted"
               >
                 {a.name.split(".").pop()?.slice(0, 4) ?? "file"}
               </span>
@@ -179,6 +274,17 @@ export function IssueAttachments({
               </a>
               <span className="text-xs text-muted">{formatBytes(a.size)}</span>
             </div>
+            {previewable(a) ? (
+              <Button
+                aria-label={"Preview " + a.name}
+                size="sm"
+                type="button"
+                variant="tertiary"
+                onPress={() => setPreview(a)}
+              >
+                Preview
+              </Button>
+            ) : null}
             {readOnly ? null : (
               <Button
                 className="h-5 px-1 text-xs text-danger"
@@ -229,6 +335,9 @@ export function IssueAttachments({
           />
         </div>
       )}
+      {preview ? (
+        <AttachmentPreview close={() => setPreview(null)} file={preview} />
+      ) : null}
       {errors.length ? (
         <ul aria-live="polite" className="mt-2 space-y-0.5 text-xs text-danger">
           {errors.map((message) => (

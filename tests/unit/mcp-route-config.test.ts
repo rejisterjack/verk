@@ -12,7 +12,11 @@ import { MCP_MAX_DURATION_SECONDS } from "@/lib/mcp/protocol";
  * in each MCP route, equal to the one named constant.
  */
 
-const ROUTES = ["app/api/mcp/route.ts", "app/api/mcp/teams/[teamId]/route.ts"];
+const ROUTES = [
+  "app/api/mcp/route.ts",
+  "app/api/mcp/readonly/route.ts",
+  "app/api/mcp/teams/[teamId]/route.ts",
+];
 
 describe("the MCP routes' segment config", () => {
   for (const route of ROUTES) {

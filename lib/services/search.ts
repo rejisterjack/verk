@@ -329,6 +329,7 @@ async function searchTeamLive(
         want("customer")
           ? prisma.customer.findMany({
               where: {
+                archivedAt: null,
                 teamId,
                 AND: allTermsIn(terms, ["name", "domain"]) as never,
               },
@@ -420,7 +421,7 @@ async function searchTeamLive(
         id: c.id,
         title: c.name,
         subtitle: c.domain ? `Customer · ${c.domain}` : "Customer",
-        href: `${base}/customers`,
+        href: `${base}/customers/${c.id}`,
         score: scoreMatch(
           { title: c.name, body: c.domain },
           terms,
@@ -727,7 +728,7 @@ async function searchIndex(
         id: row.resourceId,
         title: row.title,
         subtitle: row.body ? `Customer · ${row.body}` : "Customer",
-        href: `${base}/customers`,
+        href: `${base}/customers/${row.resourceId}`,
         score: rounded,
       });
     } else if (row.kind === "cycle") {

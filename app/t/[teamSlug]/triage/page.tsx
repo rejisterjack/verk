@@ -64,9 +64,15 @@ export default async function TriagePage({
   }
 
   const { team, membership } = teamCtx;
+
+  if (!team.triageEnabled) redirect(`/t/${teamSlug}/issues`);
   const [{ issues }, rules, statusRuleList, labels, members] =
     await Promise.all([
-      issuesService.listIssues(team.id, { triage: true, take: 100 }),
+      issuesService.listIssues(
+        team.id,
+        { triage: true, take: 100 },
+        { userId: membership.userId },
+      ),
       triageRules.listTriageRules(team.id),
       statusRules.listStatusRules(team.id),
       labelsService.listLabels(team.id),

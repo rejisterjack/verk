@@ -94,6 +94,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.4.3",
     "@eslint/compat": "1.4.1",
     "@eslint/eslintrc": "3.3.7",
     "@eslint/js": "9.39.5",

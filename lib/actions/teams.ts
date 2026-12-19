@@ -19,6 +19,19 @@ export async function createTeamAction(formData: FormData): Promise<void> {
   redirect(`/t/${team.slug}/issues`);
 }
 
+/**
+ * A Rules select posts `never` for a rule that is off, or a number of months. Anything else
+ * (a hand-made request) is left for the validator to refuse.
+ */
+function rulePeriod(value: FormDataEntryValue | null): number | null {
+  const text = String(value ?? "");
+  const months = Number(text);
+
+  return text !== "" && text !== "never" && Number.isFinite(months)
+    ? months
+    : null;
+}
+
 export async function updateTeamAction(teamSlug: string, formData: FormData) {
   const { team, membership, user } = await requireTeamBySlug(teamSlug, "ADMIN");
   const name = String(formData.get("name") ?? "") || undefined;
@@ -111,6 +124,13 @@ export async function updateTeamAction(teamSlug: string, formData: FormData) {
           : {}),
         autoCloseParent: formData.get("autoCloseParent") === "true",
         subIssueInherit: formData.get("subIssueInherit") === "true",
+        // Only a form that carries the Rules selects decides them.
+        ...(formData.has("autoArchivePeriod")
+          ? { autoArchivePeriod: rulePeriod(formData.get("autoArchivePeriod")) }
+          : {}),
+        ...(formData.has("autoClosePeriod")
+          ? { autoClosePeriod: rulePeriod(formData.get("autoClosePeriod")) }
+          : {}),
         ...(formData.has("parentId")
           ? {
               parentId: (() => {
@@ -121,6 +141,9 @@ export async function updateTeamAction(teamSlug: string, formData: FormData) {
                 return parentId;
               })(),
             }
+          : {}),
+        ...(formData.has("triageSetting")
+          ? { triageEnabled: formData.has("triageEnabled") }
           : {}),
         ...(formData.has("triageOwnerId")
           ? {

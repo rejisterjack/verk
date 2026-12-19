@@ -27,6 +27,7 @@ export async function linearBody(
   event: string,
   payload: unknown,
   updatedFrom: Record<string, unknown> | null = null,
+  actorId?: string | null,
 ): Promise<((webhookId: string) => string) | null> {
   if (!linearEvent(event)) return null;
   const team = await prisma.team.findUnique({
@@ -62,6 +63,12 @@ export async function linearBody(
         identifier,
       )
     : payload;
+  const actor = actorId
+    ? await prisma.user.findUnique({
+        where: { id: actorId },
+        select: { id: true, name: true, email: true },
+      })
+    : null;
   const now = new Date();
 
   return (webhookId) =>
@@ -72,6 +79,7 @@ export async function linearBody(
         url,
         organizationId: team.workspaceId,
         webhookId,
+        actor: actor ? { ...actor, type: "user" } : null,
         now,
         ...(updatedFrom ? { updatedFrom } : {}),
       }),

@@ -4,31 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as draftsService from "@/lib/services/drafts";
-
-function formToFields(formData: FormData) {
-  const fields: Record<string, unknown> = {};
-
-  for (const key of [
-    "title",
-    "description",
-    "status",
-    "workflowStatusId",
-    "priority",
-    "estimate",
-    "dueDate",
-    "assigneeId",
-    "cycleId",
-    "projectId",
-    "milestoneId",
-  ]) {
-    const value = formData.get(key);
-
-    if (value != null && String(value).length) fields[key] = String(value);
-  }
-  fields.labelIds = formData.getAll("labelIds").map(String).filter(Boolean);
-
-  return fields;
-}
+import { formToDraftFields } from "@/lib/drafts";
 
 /** Save the create form as a draft (or update `draftId`). Guests cannot draft. */
 export async function saveDraftAction(
@@ -42,7 +18,7 @@ export async function saveDraftAction(
     const draft = await draftsService.saveDraft(
       team.id,
       user.id,
-      formToFields(formData),
+      formToDraftFields(formData),
       draftId,
     );
 

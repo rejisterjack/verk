@@ -6,7 +6,7 @@ import { createCycleSchema, updateCycleSchema } from "@/lib/validators";
 
 export async function listCycles(teamId: string) {
   const cycles = await prisma.cycle.findMany({
-    where: { teamId },
+    where: { teamId, archivedAt: null },
     include: {
       _count: { select: { issues: { where: { archivedAt: null } } } },
       issues: { select: { status: true }, where: { archivedAt: null } },
@@ -56,7 +56,7 @@ export async function createCycle(teamId: string, input: unknown, role: Role) {
   const cycle = await prisma.$transaction(async (tx) => {
     if (data.isActive) {
       await tx.cycle.updateMany({
-        where: { teamId, isActive: true },
+        where: { teamId, archivedAt: null, isActive: true },
         data: { isActive: false },
       });
     }
@@ -100,16 +100,32 @@ export async function updateCycle(
   if (!existing) {
     throw new AuthError("Cycle not found", "NOT_FOUND", 404);
   }
+  if (existing.archivedAt)
+    throw new AuthError(
+      "Restore this cycle before editing it",
+      "CONFLICT",
+      409,
+    );
   const data = updateCycleSchema.parse(input);
 
   const cycle = await prisma.$transaction(async (tx) => {
     if (data.isActive === true) {
       const running = await tx.cycle.findFirst({
-        where: { teamId, isActive: true, NOT: { id: cycleId } },
+        where: {
+          teamId,
+          archivedAt: null,
+          isActive: true,
+          NOT: { id: cycleId },
+        },
       });
 
       await tx.cycle.updateMany({
-        where: { teamId, isActive: true, NOT: { id: cycleId } },
+        where: {
+          teamId,
+          archivedAt: null,
+          isActive: true,
+          NOT: { id: cycleId },
+        },
         data: { isActive: false },
       });
       // "Start cycle today": starting a cycle that is still ahead moves its start to now (and
@@ -139,7 +155,7 @@ export async function updateCycle(
     }
 
     return tx.cycle.update({
-      where: { id: cycleId },
+      where: { id: cycleId, teamId, archivedAt: null },
       data,
     });
   });
@@ -187,7 +203,7 @@ export async function deleteCycle(teamId: string, cycleId: string, role: Role) {
 /** Create next recurring cycle from team settings; optionally carry over unfinished issues. */
 export async function advanceDueCycles() {
   const due = await prisma.cycle.findMany({
-    where: { isActive: true, endDate: { lt: new Date() } },
+    where: { archivedAt: null, isActive: true, endDate: { lt: new Date() } },
     include: { team: { select: { cycleCooldownDays: true } } },
   });
   const advanced: string[] = [];
@@ -221,7 +237,11 @@ export async function advanceDueCycles() {
 
   for (const team of teams) {
     const upcoming = await prisma.cycle.count({
-      where: { teamId: team.id, startDate: { gt: new Date() } },
+      where: {
+        teamId: team.id,
+        archivedAt: null,
+        startDate: { gt: new Date() },
+      },
     });
 
     if (upcoming >= 1) continue;
@@ -241,7 +261,7 @@ export async function advanceCycle(
   const team = await prisma.team.findUniqueOrThrow({ where: { id: teamId } });
   const weeks = team.cycleDurationWeeks || 2;
   const active = await prisma.cycle.findFirst({
-    where: { teamId, isActive: true },
+    where: { teamId, archivedAt: null, isActive: true },
   });
 
   const start = active?.endDate ? new Date(active.endDate) : new Date();
@@ -297,7 +317,7 @@ export async function scheduleNextCycle(teamId: string, role: Role) {
   assertRole(role, "MEMBER");
   const team = await prisma.team.findUniqueOrThrow({ where: { id: teamId } });
   const latest = await prisma.cycle.findFirst({
-    where: { teamId },
+    where: { teamId, archivedAt: null },
     orderBy: { endDate: "desc" },
   });
   const start = latest ? new Date(latest.endDate) : new Date();

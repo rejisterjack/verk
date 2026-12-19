@@ -7,8 +7,114 @@ release, versions are anchored to `package.json`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Linear API import asks Linear only for fields that exist.** Four of its seven GraphQL
+  documents were refused by Linear's published schema (`Issue.milestone`, `IssueLabel.group`,
+  `Cycle.isCurrent` and `isCompleted`, and in the project query the `teams` filter, `initiative`
+  and `milestones`), so a real run stopped at the labels stage while the dry run and every
+  mocked test passed. The importer now reads `projectMilestone`, `isGroup` and `parent`,
+  `isActive`, and a team's projects through `teams(filter: …).projects` with `initiatives` and
+  `projectMilestones`. A label group is a group, not a label an issue can carry. Attachments
+  are read from `source` and `metadata` as the JSON objects Linear's schema returns.
+- **The Linear-shaped ZIP export builds.** The response takes the archive's bytes as they
+  are, a project document without a project is still exported rather than dropped, and
+  `GET /api/teams/{teamId}/export/linear` is in the OpenAPI document.
+- **The Linear import keeps an issue's real state and its real number.** A state is matched by
+  Linear's own id before its name; an existing state of the same name takes Linear's colour
+  and place; Linear's `Duplicate` state is imported as a canceled column, so a duplicate no
+  longer lands in Backlog or Triage. An issue whose number is already used in the team is left
+  out and reported, instead of being imported under a new number.
+- **The Linear import reads a whole issue.** An issue's comments, attachments and relations
+  are paged in full instead of stopping at 50, 25 and 25; comments keep their threads; and
+  whoever followed an issue in Linear follows it here when they are a member. The creator the
+  source names is kept on the issue (`externalCreator`) when they are not a user here, instead
+  of the importing account reading as the author. A run whose report left anything out ends as
+  `partial`, never as a clean import.
+- **The Linear import brings archived issues, and waits when Linear asks it to.** Archived
+  issues arrive archived instead of being left at the source. A 429 is answered by waiting as
+  long as Linear's `Retry-After` asks (by a backoff when it says nothing); the wait is not
+  counted as a failure and is not written into the report as something left out.
+- **What an import made is remembered across runs.** A `SourceMapping` crosswalk, keyed by the
+  source system, the workspace, the kind of record and its id there, holds what each Linear
+  issue, project and cycle became. It is asked before the per-run mapping, drops an entry whose
+  target was deleted, and does not depend on the run that made the record still being kept.
+- **An import can be paused and resumed, and resumes without losing anything.** Pausing keeps
+  the stage, the cursor and the key. A run that stopped between an issue and its comments,
+  files or links finishes them when it resumes: each comment and link is now recognised by
+  its Linear id, so a redone page adds nothing twice, and an issue is never skipped with its
+  children half done. Resuming refuses up front, with a clear message, when the import's key
+  was removed while it was paused.
+- **The people an import names are recorded, never invented.** Someone who created issues in
+  Linear and has no account here gets one `ExternalIdentity` row per workspace, linked from
+  the issues they created; no account, invite or grant is made for them. The plan lists who
+  they are, and the import panel no longer says their issues are the importer's.
+- **A relation between two teams survives the import.** When another run has imported the
+  other team into the same workspace, a relation that crossed teams in Linear is linked to
+  the issue it became here. The link is opt-in by workspace, so the API still keeps relations
+  inside a team; a parent, a sub-issue or a duplicate across teams is reported, not forced,
+  and the blocks loop check reads both teams' edges.
+- **A picture pasted into a description, a comment or a project document comes with it.**
+  Images Linear stores inside text are brought into object storage, apart from attachment
+  files, and the text is pointed at the stored copy, so it keeps reading after the move. A
+  picture hosted somewhere else is left where it is; without object storage the addresses
+  stay on Linear and the report says so once.
+- **An import checks itself before it says it is done.** The last stage of every run reads
+  the team's issues in Linear again and compares them with what the workspace imported:
+  which were never imported, which changed in Linear after they were read, and which are no
+  longer among the team's issues there. Each is written into the report with its identifiers
+  and into the errors, so a run with discrepancies ends `partial`, never `completed`.
+  Nothing is corrected by it: the check says what is true, and a person decides.
+- **Running an import again brings what changed in Linear.** An imported issue that changed
+  there is refreshed from Linear, keeping its number and who made it, for as long as nobody
+  here has edited it. An issue changed in both places is reported and left alone: a person
+  decides. A run whose final check is clean records a checkpoint, the point a cutover can be
+  judged against.
+- **Reactions come with their comments.** A reaction on an imported comment is brought for
+  the person who made it, when they have an account here and the emoji is one the picker
+  offers. A reaction by somebody without an account, or of a custom emoji of the old
+  workspace, stays in Linear and the report says so once: nobody is invented to hold it.
+- **A plan is no longer reported as an import.** A dry run ends as `planned`, not
+  `completed`, so the panel says "Planned" rather than "Imported"; and because it changed
+  nothing here, it no longer asks for the team's search index to be rebuilt.
+- **A checked import says so.** A run whose final check found nothing missing, out of date or
+  gone is marked "checked against Linear" in the panel, apart from one that was never checked.
+
+### Added
+
+- **The importer's GraphQL documents are a tested contract.** Linear's published schema is
+  pinned under `tests/fixtures/linear/` (MIT; the revision and SHA-256 are in its README),
+  every document lives in `lib/import/linear-documents.ts`, and
+  `tests/unit/linear-contract.test.ts` validates each one against that schema on every run.
+  A field Linear renames now fails CI instead of a migration.
+- **A Linear-shaped export** (`GET /api/teams/{teamId}/export/linear`, `?archived=1`, also
+  linked from Settings → Import): a ZIP with `issues.csv` in Linear's columns, project
+  documents as Markdown, attached files, `attachments.csv` and `export.json`. Members and
+  above, capped at 20,000 issues like the CSV export; `X-Truncated: 1` says when the cap
+  was hit.
+
 ### Changed
 
+- **An archive is kept, and a deletion can be undone.** Archived issues are no longer deleted
+  after 30 days: an archive stays until somebody deletes it. Deleting an issue keeps a snapshot
+  for 30 days. `GET /api/teams/{teamId}/issues/deleted` lists what can still be brought back,
+  with the days left, and `POST /api/teams/{teamId}/issues/deleted/{issueId}/restore` returns
+  an issue as it was, with its comments and reactions, files, links, relations, subscribers
+  and sub-issues (admins, or whoever deleted it). The tombstone that keeps offline caches in
+  step is unchanged.
+- **Imports keep the source's identifiers** ([ADR 0022](docs/decisions/0022-imports-keep-source-identifiers.md)):
+  a Linear issue whose identifier carries the team's key keeps its number, its creator (when they
+  are a member) and its dates, so old links and branch names open the same issue. The Linear API
+  import also asks for those dates and the creator, maps `blockedBy` relations, and counts
+  Linear's `similar` suggestions instead of dropping them silently. New tables `ImportRun` and
+  `ImportMapping` record an import's stage, counts and mapping report.
+- **The Linear API import runs in the background**, with no 2,000-issue cap
+  ([ADR 0022](docs/decisions/0022-imports-keep-source-identifiers.md)): a run plans (a dry run
+  stops there and writes nothing), creates the team's workflow states, pages the issues with
+  their threaded comments and links, then links parents and relations. It resumes from its
+  cursor, skips what an earlier run already imported, and can be cancelled or retried from the
+  Import settings page, which shows its progress. The Linear key is stored encrypted until the
+  run ends, then deleted. Starting a run is for team admins.
 - **Linear drop-in parity, first slice** ([ADR 0017](docs/decisions/0017-linear-drop-in-parity.md),
   tracker in `docs/linear-parity-matrix.md`):
   - The team key is a stored, editable field (`Team.key`, unique per workspace, set under
@@ -75,6 +181,18 @@ release, versions are anchored to `package.json`.
 
 ### Added
 
+- **Connect an MCP host with a URL alone** (ADR 0019): the authorization server now
+  supports dynamic client registration (RFC 7591, `POST /api/oauth/register`), so
+  Cline, Claude Code, Cursor, VS Code, Codex and Windsurf register themselves and
+  send the person to the consent screen — no admin, no copied secret. On that
+  screen the person chooses the team and read-only or read-write access. Tokens
+  expire after seven days and renew with a rotating refresh credential (thirty
+  days, restarted on every use); `POST /api/oauth/revoke` (RFC 7009) and
+  **Account → Connected apps** end a connection. The `401` challenge names both
+  scopes. `POST /api/mcp/readonly` offers only the tools that change nothing.
+  Team settings → API & keys gains a "Connect an agent" panel, and self-registered
+  clients nobody approves are pruned after thirty days. Setup per host:
+  [docs/mcp.md](docs/mcp.md).
 - **The agent surface is a contract** (ADR 0013): every MCP tool now declares an
   `outputSchema` (`lib/mcp/output-schemas.ts`), results are always objects (a bare
   list comes as `{ items }`), and `tests/unit/mcp-quality-gate.test.ts` fails when a

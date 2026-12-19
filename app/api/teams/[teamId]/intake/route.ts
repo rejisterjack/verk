@@ -56,10 +56,15 @@ export async function POST(
       name: body.customer.trim(),
     });
 
-    await addCustomerRequest(teamId, customer.id, {
-      body: body.detail || title,
-      issueId: issue.id,
-    });
+    await addCustomerRequest(
+      teamId,
+      customer.id,
+      {
+        body: body.detail || title,
+        issueId: issue.id,
+      },
+      { userId: owner.userId, role: "MEMBER" },
+    );
   }
 
   return Response.json({ number: issue.number, id: issue.id }, { status: 201 });

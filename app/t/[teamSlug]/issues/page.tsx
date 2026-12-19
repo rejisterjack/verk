@@ -1,3 +1,5 @@
+import { archivedPlanningRecords } from "@/lib/services/planning-archive";
+import { PlanningArchiveButton } from "@/components/planning-archive-button";
 import type { IssueStatus, Priority } from "@/lib/generated/prisma/client";
 
 import { ArchiveBoxIcon, ArrowDownTrayIcon } from "@heroicons/react/24/outline";
@@ -5,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import NextLink from "next/link";
 
+import { ArchiveTabs } from "@/components/archive-tabs";
 import { BoardDisplayMenu } from "@/components/board-display-menu";
 import { BoardView } from "@/components/board-view";
 import { CreateIssueForm } from "@/components/create-issue-form";
@@ -32,10 +35,11 @@ import {
 } from "@/lib/list-display";
 import { IssuesListClient } from "@/components/issues-list-client";
 import { IssuesTableView } from "@/components/issues-table-view";
+import { RecentlyDeletedList } from "@/components/recently-deleted-list";
 import { TimelineChart } from "@/components/timeline-chart";
 import { addDays, visibleRange } from "@/lib/timeline";
 import { ViewToolbar } from "@/components/page-header";
-import { auth } from "@/lib/auth";
+import { deletedAgo, parseArchiveView } from "@/lib/archives";
 import { prisma } from "@/lib/db";
 import { estimateOptions, normalizeScale } from "@/lib/estimate-points";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -90,11 +94,66 @@ export default async function IssuesPage({
   }
   const { team, user, membership } = teamCtx;
   const isGuest = membership.role === "GUEST";
+  const archiveView = parseArchiveView(query.archived);
+  if (archiveView === "projects" || archiveView === "cycles") {
+    if (isGuest) notFound();
+    const kind = archiveView === "cycles" ? "cycle" : "project";
+    const rows = await archivedPlanningRecords(team.id, kind, membership.role);
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <ViewToolbar
+          title={`Archived ${archiveView}`}
+          actions={<ArchiveTabs current={archiveView} teamSlug={teamSlug} />}
+        />
+        <div className="min-h-0 flex-1 overflow-auto p-4">
+          <p className="mb-4 text-[13px] text-muted">
+            Archived {archiveView} keep their linked issues.{" "}
+            {kind === "cycle" && "Restored cycles remain inactive."}
+          </p>
+          {!rows.length ? (
+            <p className="py-8 text-center text-[14px] text-muted">
+              No archived {archiveView}
+            </p>
+          ) : (
+            <ul className="divide-y divide-separator rounded-lg border border-separator bg-surface">
+              {rows.map((row) => (
+                <li
+                  key={row.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                >
+                  <div className="min-w-0">
+                    <NextLink
+                      href={`/t/${teamSlug}/${archiveView}/${row.id}`}
+                      className="break-words text-[14px] font-medium text-foreground hover:underline"
+                    >
+                      {row.name}
+                    </NextLink>
+                    <p className="text-[12px] text-muted">
+                      Archived {row.archivedAt?.toISOString().slice(0, 10)}
+                    </p>
+                  </div>
+                  {(membership.role === "ADMIN" ||
+                    membership.role === "OWNER") && (
+                    <PlanningArchiveButton
+                      teamId={team.id}
+                      kind={kind}
+                      id={row.id}
+                      archived
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    );
+  }
   let listGroup = parseGroupBy(query.listGroup);
   let listSort = parseSortBy(query.listSort);
-  const listSub = parseSubGroup(query.listSub, listGroup);
+  let listSub = parseSubGroup(query.listSub, listGroup);
   const listHide = parseHiddenProperties(query.listHide);
-  const boardGroup = parseBoardGroupBy(query.group);
+  let boardGroup = parseBoardGroupBy(query.group);
   const boardSort = parseBoardSortBy(query.boardSort);
   // The All / Active / Backlog tab narrows the list by status. The board shows every column.
   const tab = parseIssueTab(query.tab);
@@ -120,18 +179,22 @@ export default async function IssuesPage({
   };
 
   if (query.view) {
-    const views = await viewsService.listViews(team.id);
+    const views = await viewsService.listViews(team.id, user.id);
     const saved = views.find((v) => v.id === query.view);
 
-    if (saved && saved.filterJson && typeof saved.filterJson === "object") {
+    if (!saved) notFound();
+    if (saved.filterJson && typeof saved.filterJson === "object") {
       const {
         listGroup: savedGroup,
+        listSub: savedSub,
         listSort: savedSort,
         ...stored
       } = saved.filterJson as Record<string, unknown>;
 
       // A view remembers how its list was grouped and sorted; the URL still wins.
       if (!query.listGroup) listGroup = parseGroupBy(savedGroup);
+      if (!query.listSub) listSub = parseSubGroup(savedSub, listGroup);
+      if (!query.group) boardGroup = parseBoardGroupBy(savedGroup);
       if (!query.listSort) listSort = parseSortBy(savedSort);
       if (stored.version === 2) {
         // Advanced view: the filter tree runs through the filter engine.
@@ -166,11 +229,14 @@ export default async function IssuesPage({
   }
   if (query.projectId) filters.projectId = query.projectId;
 
-  const archivedView = query.archived === "true";
-  // The archive is always a list: boards only show live issues.
-  const isBoard = query.layout === "board" && !archivedView;
-  const isTable = query.layout === "table" && !archivedView;
-  const isTimeline = query.layout === "timeline" && !archivedView;
+  // The team's archives hold two views (G01): the issues it archived, which stay until somebody
+  // deletes them, and the ones it deleted and can still take back for a while. Both are plain
+  // lists: boards only show live issues.
+  const archivedView = archiveView === "archived";
+  const deletedView = archiveView === "deleted";
+  const isBoard = query.layout === "board" && !archiveView;
+  const isTable = query.layout === "table" && !archiveView;
+  const isTimeline = query.layout === "timeline" && !archiveView;
   const mine = query.assignee === "me";
   const listStatus =
     isBoard || archivedView
@@ -187,7 +253,7 @@ export default async function IssuesPage({
     workflows,
     templates,
   ] = await Promise.all([
-    isBoard
+    isBoard || deletedView
       ? Promise.resolve({
           issues: [] as Awaited<
             ReturnType<typeof issuesService.listIssues>
@@ -225,6 +291,24 @@ export default async function IssuesPage({
     getWorkflow(team.id),
     listTemplates(team.id),
   ]);
+
+  // Deleted issues are read here once, with the date already put into words so the browser
+  // renders the same sentence the server did. A restore goes through the API and refreshes.
+  const deletedIssues =
+    deletedView && !isGuest
+      ? (
+          await issuesService.listDeletedIssues(
+            team.id,
+            membership.role,
+            new Date(),
+            user.id,
+          )
+        ).map((item) => ({
+          ...item,
+          deletedAt: item.deletedAt.toISOString(),
+          deletedAgo: deletedAgo(item.deletedAt),
+        }))
+      : [];
 
   const workflowById = new Map(workflows.map((w) => [w.id, w.key]));
 
@@ -297,13 +381,15 @@ export default async function IssuesPage({
         Math.ceil((activeCycle.endDate.getTime() - Date.now()) / 86_400_000),
       )
     : null;
-  const title = archivedView
-    ? "Archive"
-    : mine
-      ? "My issues"
-      : isBoard
-        ? "Board"
-        : "Issues";
+  const title = deletedView
+    ? "Recently deleted"
+    : archivedView
+      ? "Archive"
+      : mine
+        ? "My issues"
+        : isBoard
+          ? "Board"
+          : "Issues";
   const hasActiveFilters = Boolean(
     activeFilter ||
     query.search ||
@@ -332,7 +418,7 @@ export default async function IssuesPage({
   return (
     <div
       className={
-        isBoard || issues.length > 0
+        isBoard || deletedView || issues.length > 0
           ? "flex h-full min-h-0 flex-col overflow-hidden"
           : "flex min-h-full flex-col"
       }
@@ -341,25 +427,34 @@ export default async function IssuesPage({
         actions={
           <>
             <NextLink
-              aria-label={archivedView ? "Back to issues" : "Archive"}
+              aria-label={archiveView ? "Back to issues" : "Archive"}
               className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
               href={
-                archivedView
+                archiveView
                   ? `/t/${teamSlug}/issues`
                   : `/t/${teamSlug}/issues?archived=true`
               }
-              title={archivedView ? "Back to issues" : "Archive"}
+              title={archiveView ? "Back to issues" : "Archive"}
             >
               <ArchiveBoxIcon className="size-4" />
             </NextLink>
-            <a
-              aria-label="Export CSV"
-              className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
-              href={`/api/teams/${team.id}/export`}
-              title="Export CSV"
-            >
-              <ArrowDownTrayIcon className="size-4" />
-            </a>
+            {archiveView ? (
+              <ArchiveTabs
+                current={archiveView}
+                teamSlug={teamSlug}
+                planning={!isGuest}
+              />
+            ) : null}
+            {deletedView ? null : (
+              <a
+                aria-label="Export CSV"
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
+                href={`/api/teams/${team.id}/export`}
+                title="Export CSV"
+              >
+                <ArrowDownTrayIcon className="size-4" />
+              </a>
+            )}
             {archivedView || isBoard ? null : (
               <IssuesTabs teamSlug={teamSlug} />
             )}
@@ -395,74 +490,76 @@ export default async function IssuesPage({
           </>
         }
         filters={
-          <>
-            <FilterBuilder
-              canSave={!isGuest}
-              error={filterError}
-              initial={activeFilter}
-              options={{
-                members: memberOpts,
-                projects: projectOpts,
-                cycles: cycleOpts,
-                milestones: milestoneOpts,
-                workflows: workflows.map((w) => ({ id: w.id, name: w.name })),
-                labels: labelOpts,
-              }}
-              teamSlug={teamSlug}
-            />
-            <IssueFiltersForm
-              activeCycleId={activeCycle?.id}
-              assigneeId={query.assigneeId}
-              clearHref={clearFiltersHref}
-              cycleId={query.cycleId}
-              cycles={cycles.map((c) => ({ id: c.id, name: c.name }))}
-              hasActiveFilters={hasActiveFilters}
-              hidden={{
-                assignee: mine ? "me" : undefined,
-                layout: isBoard ? "board" : undefined,
-                view: query.view,
-                group: query.group,
-                boardSort: query.boardSort,
-              }}
-              labelGroup={filters.labelGroup}
-              labelGroups={labelGroups}
-              memberOptions={members.map((m) => ({
-                id: m.user.id,
-                label: m.user.name ?? m.user.email,
-              }))}
-              priority={query.priority}
-              projectId={query.projectId}
-              projectOptions={projectOpts.map((project) => ({
-                id: project.id,
-                label: project.name,
-              }))}
-              search={query.search}
-              workflowStatusId={query.workflowStatusId}
-              workflows={workflows.map((workflow) => ({
-                id: workflow.id,
-                name: workflow.name,
-              }))}
-            />
-            {!isGuest ? (
-              <SaveViewButton
-                advancedFilter={activeFilter}
-                filters={{
-                  status: query.status,
-                  priority: query.priority,
-                  cycleId: query.cycleId,
-                  search: query.search,
-                  workflowStatusId: query.workflowStatusId,
-                  labelGroup: filters.labelGroup,
-                  assigneeId: mine ? user.id : undefined,
-                  listGroup: listGroup === "none" ? undefined : listGroup,
-                  listSort: listSort === "manual" ? undefined : listSort,
+          deletedView ? undefined : (
+            <>
+              <FilterBuilder
+                canSave={!isGuest}
+                error={filterError}
+                initial={activeFilter}
+                options={{
+                  members: memberOpts,
+                  projects: projectOpts,
+                  cycles: cycleOpts,
+                  milestones: milestoneOpts,
+                  workflows: workflows.map((w) => ({ id: w.id, name: w.name })),
+                  labels: labelOpts,
                 }}
-                layout={isBoard ? "BOARD" : "LIST"}
-                teamId={team.id}
                 teamSlug={teamSlug}
               />
-            ) : null}
-          </>
+              <IssueFiltersForm
+                activeCycleId={activeCycle?.id}
+                assigneeId={query.assigneeId}
+                clearHref={clearFiltersHref}
+                cycleId={query.cycleId}
+                cycles={cycles.map((c) => ({ id: c.id, name: c.name }))}
+                hasActiveFilters={hasActiveFilters}
+                hidden={{
+                  assignee: mine ? "me" : undefined,
+                  layout: isBoard ? "board" : undefined,
+                  view: query.view,
+                  group: query.group,
+                  boardSort: query.boardSort,
+                }}
+                labelGroup={filters.labelGroup}
+                labelGroups={labelGroups}
+                memberOptions={members.map((m) => ({
+                  id: m.user.id,
+                  label: m.user.name ?? m.user.email,
+                }))}
+                priority={query.priority}
+                projectId={query.projectId}
+                projectOptions={projectOpts.map((project) => ({
+                  id: project.id,
+                  label: project.name,
+                }))}
+                search={query.search}
+                workflowStatusId={query.workflowStatusId}
+                workflows={workflows.map((workflow) => ({
+                  id: workflow.id,
+                  name: workflow.name,
+                }))}
+              />
+              {!isGuest ? (
+                <SaveViewButton
+                  advancedFilter={activeFilter}
+                  filters={{
+                    status: query.status,
+                    priority: query.priority,
+                    cycleId: query.cycleId,
+                    search: query.search,
+                    workflowStatusId: query.workflowStatusId,
+                    labelGroup: filters.labelGroup,
+                    assigneeId: mine ? user.id : undefined,
+                    listGroup: listGroup === "none" ? undefined : listGroup,
+                    listSort: listSort === "manual" ? undefined : listSort,
+                  }}
+                  layout={isBoard ? "BOARD" : "LIST"}
+                  teamId={team.id}
+                  teamSlug={teamSlug}
+                />
+              ) : null}
+            </>
+          )
         }
         title={title}
         titleAdornment={
@@ -505,9 +602,30 @@ export default async function IssuesPage({
         }
       />
 
-      {issues.length === 0 && archivedView ? (
+      {deletedView ? (
+        isGuest ? (
+          <div className="p-4">
+            <EmptyState
+              description="Guests do not see the issues this team deleted."
+              title="Nothing to show"
+            />
+          </div>
+        ) : (
+          <RecentlyDeletedList
+            canRestoreAll={
+              membership.role === "ADMIN" || membership.role === "OWNER"
+            }
+            initialItems={deletedIssues}
+            recoveryDays={issuesService.DELETED_RETENTION_DAYS}
+            teamId={team.id}
+            teamKey={team.key}
+            teamSlug={teamSlug}
+            userId={user.id}
+          />
+        )
+      ) : issues.length === 0 && archivedView ? (
         <EmptyState
-          description="Archived issues stay here for 30 days, then are deleted for good. Restore one to bring it back."
+          description="An archived issue is kept here, with its number and its history, until somebody deletes it. Restore one to bring it back to your issues."
           title="Nothing archived"
         />
       ) : issues.length === 0 && !(isBoard && hasActiveFilters) ? (
@@ -549,10 +667,12 @@ export default async function IssuesPage({
                     description: template.description,
                     priority: template.priority,
                     estimate: template.estimate,
+                    labelIds: template.labelIds,
                   }))}
                   workflows={workflows.map((workflow) => ({
                     id: workflow.id,
                     name: workflow.name,
+                    isDefault: workflow.isDefault,
                   }))}
                 />
               ) : undefined
@@ -828,16 +948,20 @@ function SaveViewButton({
         if (v) filterJson[k] = v;
       }
     }
-    const session = await auth();
+    const actor = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (actor.team.id !== teamId) notFound();
 
-    await viewsService.createView(teamId, {
-      name,
-      filterJson,
-      layout,
-      pinned: true,
-      shared: formData.get("shared") === "on",
-      ownerId: session?.user?.id ?? null,
-    });
+    await viewsService.createView(
+      teamId,
+      {
+        name,
+        filterJson,
+        layout,
+        pinned: true,
+        shared: formData.get("shared") === "on",
+      },
+      actor.user.id,
+    );
     revalidatePath(`/t/${teamSlug}`, "layout");
   }
 

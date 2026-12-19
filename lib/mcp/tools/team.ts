@@ -75,13 +75,20 @@ export function registerTeamTools(server: McpServer, ctx: McpContext): void {
       inputSchema: {
         name: z.string(),
         summary: z.string().optional(),
+        initiativeId: z.string().nullish(),
+        initiativeIds: z.array(z.string()).max(100).optional(),
+        teamIds: z.array(z.string()).min(1).max(100).optional(),
         startDate: z.string().nullable().optional(),
         targetDate: z.string().nullable().optional(),
       },
     },
     async (args) => {
       requireWrite(ctx, "MEMBER", ["plans:write"]);
-      const project = await projectsService.createProject(ctx.teamId, args);
+      const project = await projectsService.createProject(
+        ctx.teamId,
+        args,
+        ctx.role,
+      );
 
       return {
         content: [{ type: "text", text: JSON.stringify(project, null, 2) }],
@@ -94,11 +101,17 @@ export function registerTeamTools(server: McpServer, ctx: McpContext): void {
     {
       title: "Update project",
       description:
-        "Change a project, by id, and return it: name, summary or status (BACKLOG, PLANNED, IN_PROGRESS, COMPLETED, CANCELLED). Send only the fields to change. Use when a project has to be renamed, described or moved along. Don't use when you are changing its issues (update_issue) or its dates: this tool has no date fields.",
+        "Edit a project by id. Send initiativeIds to replace all initiative links and initiativeId to set the primary. Use revision to reject stale edits.",
       inputSchema: {
         id: z.string(),
         name: z.string().optional(),
         summary: z.string().optional(),
+        initiativeId: z.string().nullish(),
+        initiativeIds: z.array(z.string()).max(100).optional(),
+        teamIds: z.array(z.string()).min(1).max(100).optional(),
+        revision: z.number().int().nonnegative().optional(),
+        startDate: z.string().nullish(),
+        targetDate: z.string().nullish(),
         status: z
           .enum(["BACKLOG", "PLANNED", "IN_PROGRESS", "COMPLETED", "CANCELLED"])
           .optional(),
@@ -111,6 +124,7 @@ export function registerTeamTools(server: McpServer, ctx: McpContext): void {
         ctx.teamId,
         id,
         patch,
+        ctx.role,
       );
 
       return {

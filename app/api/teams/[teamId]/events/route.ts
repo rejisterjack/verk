@@ -74,7 +74,7 @@ export async function GET(
             prisma.projectUpdate.count({
               where: {
                 project: { teamId },
-                createdAt: { gt: new Date(since) },
+                updatedAt: { gt: new Date(since) },
               },
             }),
             // Canonical knowledge saves from agents/API/MCP: live collaboration

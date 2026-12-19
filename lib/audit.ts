@@ -11,6 +11,8 @@ export const AUDIT_ACTIONS = {
   "invite.revoked": "Revoked an invite",
   "api_key.created": "Created an API key",
   "api_key.revoked": "Revoked an API key",
+  "webhook.updated": "Updated a webhook",
+  "webhook.rotated": "Rotated a webhook signing secret",
   "webhook.created": "Created a webhook",
   "webhook.deleted": "Deleted a webhook",
   "webhook.disabled": "Disabled a webhook",

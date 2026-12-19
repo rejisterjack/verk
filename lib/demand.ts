@@ -5,6 +5,7 @@
  */
 
 export type DemandRequest = {
+  count?:number;
   customerId: string;
   customerName: string;
   issueId: string | null;
@@ -17,10 +18,10 @@ export type DemandRequest = {
 
 export type DemandIssue = {
   id: string;
-  number: number;
+  number: number|null;
   title: string;
   status: string;
-  priority: string;
+  priority?: string;
 };
 
 export type DemandRow = {
@@ -56,7 +57,7 @@ function trim(value: number): string {
   return (Math.round(value * 10) / 10).toString();
 }
 
-const CLOSED = new Set(["DONE", "CANCELLED"]);
+const CLOSED = new Set(["DONE","COMPLETED", "CANCELLED"]);
 
 export function rankDemand(
   requests: DemandRequest[],
@@ -68,10 +69,8 @@ export function rankDemand(
 
   for (const request of requests) {
     if (!request.issueId || !byId.has(request.issueId)) continue;
-    grouped.set(request.issueId, [
-      ...(grouped.get(request.issueId) ?? []),
-      request,
-    ]);
+    const group=grouped.get(request.issueId);
+    if(group)group.push(request);else grouped.set(request.issueId,[request]);
   }
   const rows: DemandRow[] = [];
 
@@ -93,7 +92,7 @@ export function rankDemand(
         tier: ask.customerTier ?? "",
       };
 
-      entry.asks += 1;
+      entry.asks += ask.count??1;
       perCustomer.set(ask.customerId, entry);
     }
     rows.push({
@@ -102,9 +101,9 @@ export function rankDemand(
         (a, b) => b.asks - a.asks || a.name.localeCompare(b.name),
       ),
       customerCount: perCustomer.size,
-      requestCount: asks.length,
+      requestCount: asks.reduce((sum,ask)=>sum+(ask.count??1),0),
       oldestAsk: new Date(
-        Math.min(...asks.map((ask) => ask.createdAt.getTime())),
+        asks.reduce((min,ask)=>Math.min(min,ask.createdAt.getTime()),Infinity),
       ),
       totalArr: [...perCustomer.values()].reduce((sum, c) => sum + c.arr, 0),
     });

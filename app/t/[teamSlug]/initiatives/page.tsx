@@ -54,12 +54,29 @@ export default async function InitiativesPage({
   const teamId = teamCtx.team.id;
   const isGuest = teamCtx.membership.role === "GUEST";
   const [initiatives, documents] = await Promise.all([
-    projectsService.listInitiatives(teamId),
+    projectsService.listInitiatives(teamId,teamCtx.membership),
     listDocuments(teamId),
   ]);
 
+  const ancestors = new Map(initiatives.map((row) => [row.id, row.parentId]));
+  function eligibleParents(id: string) {
+    return initiatives
+      .filter((row) => {
+        const seen = new Set<string>();
+        let current: string | null = row.id;
+        while (current) {
+          if (current === id || seen.has(current)) return false;
+          seen.add(current);
+          current = ancestors.get(current) ?? null;
+        }
+        return true;
+      })
+      .map((row) => ({ id: row.id, label: row.name }));
+  }
   async function createInitiative(formData: FormData) {
     "use server";
+    const session = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (session.team.id !== teamId) notFound();
     const name = String(formData.get("name") ?? "").trim();
     const targetRaw = String(formData.get("targetDate") ?? "");
 
@@ -76,6 +93,8 @@ export default async function InitiativesPage({
 
   async function updateInitiative(formData: FormData) {
     "use server";
+    const session = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (session.team.id !== teamId) notFound();
     const initiativeId = String(formData.get("initiativeId") ?? "");
     const name = String(formData.get("name") ?? "").trim();
     const targetRaw = String(formData.get("targetDate") ?? "");
@@ -83,6 +102,7 @@ export default async function InitiativesPage({
     if (!initiativeId || !name) return;
     await projectsService.updateInitiative(teamId, initiativeId, {
       name,
+      parentId: String(formData.get("parentId") ?? "") || null,
       health: String(formData.get("health") ?? "ON_TRACK"),
       targetDate: targetRaw ? new Date(targetRaw) : null,
     });
@@ -91,6 +111,8 @@ export default async function InitiativesPage({
 
   async function deleteInitiative(formData: FormData) {
     "use server";
+    const session = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (session.team.id !== teamId) notFound();
     const initiativeId = String(formData.get("initiativeId") ?? "");
 
     if (!initiativeId) return;
@@ -176,6 +198,20 @@ export default async function InitiativesPage({
                           <h2 className="text-[16px] font-semibold text-foreground">
                             {initiative.name}
                           </h2>
+                          {!isGuest && (
+                            <NextLink
+                              className="text-xs text-accent hover:underline"
+                              href={
+                                "/t/" +
+                                teamSlug +
+                                "/initiatives/" +
+                                initiative.id +
+                                "/updates"
+                              }
+                            >
+                              Status updates
+                            </NextLink>
+                          )}
                           <span
                             className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${healthStyle.className}`}
                           >
@@ -433,6 +469,8 @@ export default async function InitiativesPage({
                           action={updateInitiative}
                           health={initiative.health}
                           initiativeId={initiative.id}
+                          parentId={initiative.parentId}
+                          parents={eligibleParents(initiative.id)}
                           name={initiative.name}
                           targetDate={initiative.targetDate}
                         />

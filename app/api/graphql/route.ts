@@ -2,25 +2,48 @@
 
 import { POST as teamGraphql } from "../teams/[teamId]/graphql/route";
 
-import { jsonError } from "@/lib/api-auth";
+import { executeLinear } from "@/lib/graphql/linear/execute";
+import {
+  authenticateWorkspaceKey,
+  workspacePrefix,
+} from "@/lib/services/workspace-api-keys";
+import { authenticateRequest, jsonError } from "@/lib/api-auth";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import { sha256 } from "@/lib/utils";
 
-/**
- * The workspace-level endpoint Linear clients expect: one URL, the team comes from the
- * credential. An API key belongs to one team, so the key decides. A signed-in session names its
- * team in `x-verk-team` (an id or a slug) and falls back to the user's first team. Everything
- * after that is the per-team endpoint, so the schema, the roles and the gating are the same.
- */
+/** Linear workspace endpoint. Existing team credentials stay confined to one team. */
 export async function POST(request: NextRequest) {
   try {
     const header = request.headers.get("authorization");
+    const native =
+      request.headers.get("x-verk-schema") === "verk" ||
+      process.env.VERK_LINEAR_GRAPHQL === "0";
+    const raw = header?.replace(/^Bearer\s+/i, "").trim();
+
+    if (raw?.startsWith(workspacePrefix)) {
+      if (native)
+        throw new AuthError(
+          "Use a team credential for the native schema",
+          "FORBIDDEN",
+          403,
+        );
+
+      return await executeLinear(request, await authenticateWorkspaceKey(raw));
+    }
+    if (header && !raw?.startsWith("verk_"))
+      throw new AuthError("Invalid API key", "UNAUTHORIZED", 401);
+    if (raw && header !== "Bearer " + raw) {
+      const headers = new Headers(request.headers);
+
+      headers.set("authorization", "Bearer " + raw);
+      request = new NextRequest(request, { headers });
+    }
     let teamId: string | undefined;
 
-    if (header?.startsWith("Bearer ")) {
-      const token = header.slice("Bearer ".length).trim();
+    if (raw) {
+      const token = raw;
 
       if (!token.startsWith("verk_")) {
         throw new AuthError("Invalid API key", "UNAUTHORIZED", 401);
@@ -58,7 +81,16 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return teamGraphql(request, { params: Promise.resolve({ teamId }) });
+    if (native)
+      return teamGraphql(request, { params: Promise.resolve({ teamId }) });
+    const identity = await authenticateRequest(request, teamId, "GUEST");
+
+    return await executeLinear(request, {
+      userId: identity.user.id!,
+      workspaceId: identity.team.workspaceId,
+      readOnly: identity.type === "apiKey" && identity.role === "GUEST",
+      ...(identity.type === "apiKey" ? { teamId, roleCap: identity.role } : {}),
+    });
   } catch (error) {
     return jsonError(error);
   }

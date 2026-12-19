@@ -26,14 +26,17 @@ export async function saveFilterViewAction(
     const cleaned = cleanFilter(parseFilter(input.filter));
 
     if (!cleaned) return { error: "Add at least one filter first" };
-    const view = await viewsService.createView(team.id, {
-      name,
-      filterJson: { version: 2, filter: cleaned },
-      layout: input.layout === "BOARD" ? "BOARD" : "LIST",
-      pinned: true,
-      shared: input.shared !== false,
-      ownerId: user.id,
-    });
+    const view = await viewsService.createView(
+      team.id,
+      {
+        name,
+        filterJson: { version: 2, filter: cleaned },
+        layout: input.layout === "BOARD" ? "BOARD" : "LIST",
+        pinned: true,
+        shared: input.shared !== false,
+      },
+      user.id,
+    );
 
     revalidatePath(`/t/${teamSlug}`, "layout");
 

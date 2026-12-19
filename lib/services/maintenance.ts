@@ -1,3 +1,5 @@
+import {sendPlanningReminders} from "./planning-subscriptions";
+import { scheduleReleases } from "./releases";
 import { pruneDomainEvents } from "@/lib/services/domain-events";
 import { enqueueJob, pruneJobs } from "@/lib/services/jobs";
 import { pruneAuditLog } from "@/lib/services/audit";
@@ -7,11 +9,17 @@ import { reindexEmptyTeams } from "@/lib/services/search-index";
 import { pruneDeliveries, retryDueDeliveries } from "@/lib/services/webhooks";
 import { snapshotActiveCycles } from "@/lib/services/cycle-analytics";
 import { advanceDueCycles } from "@/lib/services/cycles";
-import { purgeArchivedIssues } from "@/lib/services/issues";
+import { purgeDeletedIssues } from "@/lib/services/issues";
+import { applyIssueLifecycleRules } from "@/lib/services/issue-lifecycle";
 
 export async function runDailyMaintenance() {
+  const planningReminders=await sendPlanningReminders();
+  const releasesCreated = await scheduleReleases();
   const advanced = await advanceDueCycles();
-  const purged = await purgeArchivedIssues();
+  // The team rules go first: an issue they archive is kept, and only a deleted one is ever
+  // purged below. (G01: an archive is never a deletion.)
+  const lifecycle = await applyIssueLifecycleRules();
+  const purged = await purgeDeletedIssues();
   const snapshots = await snapshotActiveCycles();
   const auditPruned = await pruneAuditLog();
   const oauthCodesPruned = await pruneOAuthCodes();
@@ -46,6 +54,9 @@ export async function runDailyMaintenance() {
 
   return {
     advanced,
+    releasesCreated,planningReminders,
+    autoClosed: lifecycle.autoClosed,
+    autoArchived: lifecycle.autoArchived,
     purged,
     snapshots,
     auditPruned,

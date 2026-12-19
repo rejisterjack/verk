@@ -23,11 +23,13 @@ import {
   annotationsFor,
   withToolStandards,
 } from "@/lib/mcp/verk-tool";
+import { registerLinearTools } from "@/lib/mcp/tools/linear";
 import { registerAdminTools } from "@/lib/mcp/tools/admin";
 import { registerAgentTools } from "@/lib/mcp/tools/agent";
 import { registerBulkTools } from "@/lib/mcp/tools/bulk";
 import { registerCommentTools } from "@/lib/mcp/tools/comments";
 import { registerDiscoveryTools } from "@/lib/mcp/tools/discovery";
+import { registerPersonalTools } from "@/lib/mcp/tools/personal";
 import { registerIssueTools } from "@/lib/mcp/tools/issues";
 import { registerKnowledgeTools } from "@/lib/mcp/tools/knowledge";
 import { registerOperationsTools } from "@/lib/mcp/tools/operations";
@@ -107,6 +109,7 @@ function stagedSurfaceOff(
 /** What an agent needs to work issues. Every other set starts from here. */
 const ISSUE_TOOLS: readonly RegisterTools[] = [
   registerIssueTools,
+  registerPersonalTools,
   registerBulkTools,
   registerCommentTools,
   registerDiscoveryTools,
@@ -159,6 +162,7 @@ const TOOLSETS: Record<Toolset, readonly RegisterTools[]> = {
   knowledge: [...ISSUE_TOOLS, registerKnowledgeTools, registerResources],
   admin: [...ISSUE_TOOLS, registerAdminTools, registerOperationsTools],
   core: ISSUE_TOOLS,
+  linear: [registerLinearTools],
   readonly: [
     ...ISSUE_TOOLS,
     registerPlanningTools,
@@ -235,14 +239,34 @@ export function createVerkMcpServer(
     withRegistry(
       new McpServer(
         { name: SERVER_INFO.name, version: SERVER_INFO.version },
-        { instructions: AGENT_INSTRUCTIONS },
+        {
+          instructions:
+            toolset === "linear"
+              ? "This connection is limited to the authenticated team. Use whoami, list_teams and list_issue_statuses for discovery. Issue references accept an id or team key and number. Use save_issue to create or update and save_comment for discussion. Write retries accept idempotencyKey."
+              : AGENT_INSTRUCTIONS,
+        },
       ),
       registry,
     ),
     {
       // Idempotency keys belong to the team: the same key in another team is
       // another call.
-      scope: ctx.teamId,
+      scope:
+        toolset === "linear"
+          ? JSON.stringify([
+              "linear",
+              ctx.teamId,
+              ctx.userId,
+              ctx.role,
+              ctx.serviceAccount?.id,
+              ctx.serviceAccount?.scopes,
+            ])
+          : ctx.teamId,
+      personalScope: JSON.stringify([
+        ctx.userId,
+        ctx.role,
+        ctx.serviceAccount?.id ?? null,
+      ]),
       onWrite: () => {
         ctx.wrote = true;
       },
@@ -287,7 +311,7 @@ export function createVerkMcpServer(
     register(server, ctx);
   }
 
-  registerPrompts(server, ctx);
+  if (toolset !== "linear") registerPrompts(server, ctx);
   registries.set(server, registry);
 
   return server;

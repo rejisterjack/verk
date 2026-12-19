@@ -53,8 +53,10 @@ export async function POST(request: Request) {
         html_url?: string;
         pull_requests?: { html_url?: string }[];
       };
-      deployment?: { environment?: string; description?: string };
+      deployment?: { sha?: string; environment?: string; description?: string };
       deployment_status?: {
+        id?: number;
+        created_at?: string;
         state?: string;
         environment?: string;
         target_url?: string;
@@ -63,6 +65,31 @@ export async function POST(request: Request) {
     };
     const repo = payload.repository?.full_name ?? "";
     const pull = payload.check_run?.pull_requests?.[0]?.html_url;
+    if (
+      githubEvent === "deployment_status" &&
+      payload.deployment_status?.id &&
+      payload.deployment?.sha
+    ) {
+      const { receiveDeployment } = await import("@/lib/services/releases");
+      await receiveDeployment({
+        provider: "github",
+        repo,
+        environment:
+          payload.deployment_status.environment ??
+          payload.deployment.environment ??
+          "",
+        sha: payload.deployment.sha,
+        status: payload.deployment_status.state ?? "",
+        eventId: String(payload.deployment_status.id),
+        text: [
+          payload.deployment.description,
+          payload.deployment_status.description,
+        ]
+          .filter(Boolean)
+          .join(" "),
+        occurredAt: payload.deployment_status.created_at,
+      });
+    }
 
     await recordGitStatus({
       provider: "github",

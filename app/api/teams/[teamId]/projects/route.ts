@@ -8,6 +8,7 @@
  * Part of the surface documented in lib/openapi (served at /api/openapi).
  */
 
+import { archivedPlanningRecords } from "@/lib/services/planning-archive";
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
@@ -19,6 +20,12 @@ export async function GET(
 ) {
   try {
     const { teamId } = await context.params;
+    if (request.nextUrl.searchParams.get("archived") === "1") {
+      const actor = await authenticateRequest(request, teamId, "MEMBER");
+      return Response.json({
+        projects: await archivedPlanningRecords(teamId, "project", actor.role),
+      });
+    }
 
     const auth = await authenticateRequest(request, teamId);
 
@@ -37,9 +44,13 @@ export async function POST(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId, "MEMBER");
+    const actor = await authenticateRequest(request, teamId, "MEMBER");
     const body = await request.json();
-    const project = await projectsService.createProject(teamId, body);
+    const project = await projectsService.createProject(
+      teamId,
+      body,
+      actor.role,
+    );
 
     return Response.json(project, { status: 201 });
   } catch (error) {

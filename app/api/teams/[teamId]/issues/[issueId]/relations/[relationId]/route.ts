@@ -18,10 +18,19 @@ export async function DELETE(
   },
 ) {
   try {
-    const { teamId, relationId } = await context.params;
+    const { teamId, issueId, relationId } = await context.params;
 
-    await authenticateRequest(request, teamId);
-    await relationsService.removeRelation(teamId, relationId);
+    const auth = await authenticateRequest(request, teamId);
+    await relationsService.removeRelation(
+      teamId,
+      relationId,
+      {
+        userId: auth.user.id!,
+        role: auth.role,
+        session: auth.type === "session",
+      },
+      issueId,
+    );
 
     return new Response(null, { status: 204 });
   } catch (error) {

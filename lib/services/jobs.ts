@@ -12,6 +12,8 @@ import { getJobHandler, registerJobHandler } from "@/lib/services/job-handlers";
  * built-in kinds typed for producers that import them from here.
  */
 export const JOB_KINDS = [
+  "issue.remind",
+  "issue.repeat",
   "maintenance.daily",
   "webhook.retry_due",
   "search.reindex_team",
@@ -23,6 +25,9 @@ export const JOB_KINDS = [
   "knowledge.stale_detect",
   "knowledge.compact_revisions",
   "knowledge.export_space",
+  "import.run",
+  "export.linear",
+  "export.linear.cleanup",
 ] as const;
 
 export type JobKind = (typeof JOB_KINDS)[number];
@@ -113,20 +118,54 @@ registerJobHandler("knowledge.export_space", async ({ id, payload }) => {
   });
 });
 
+registerJobHandler("export.linear", async (context) => {
+  const { processExportPart } =
+    await import("@/lib/services/linear-export-jobs");
+  await processExportPart(context);
+});
+registerJobHandler("export.linear.cleanup", async ({ payload }) => {
+  const { cleanLinearExport } =
+    await import("@/lib/services/linear-export-jobs");
+  if (typeof payload.runId === "string") await cleanLinearExport(payload.runId);
+});
+
+// One step of an import. The handler returns after a few seconds of work; the step queues its
+// own continuation, so the run advances one job at a time even when nobody is watching it.
+registerJobHandler("import.run", async ({ payload, teamId }) => {
+  const { runImportStep } = await import("@/lib/services/import-run");
+
+  await runImportStep({
+    runId: String(payload.runId),
+    teamId: teamId ?? undefined,
+    viaJob: true,
+  });
+});
+
+for (const kind of ["issue.remind", "issue.repeat"] as const) {
+  registerJobHandler(kind, async (ctx) => {
+    const { runSchedule } = await import("@/lib/services/issue-schedules");
+
+    await runSchedule(kind, ctx);
+  });
+}
+
 function jsonPayload(value: JobPayload): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 }
 
-export async function enqueueJob(input: {
-  kind: JobKind;
-  payload?: JobPayload;
-  teamId?: string | null;
-  /** Carried onto the row for workspace-scoped queue views; resolved from the team. */
-  workspaceId?: string | null;
-  runAt?: Date;
-  maxAttempts?: number;
-  dedupeKey?: string | null;
-}) {
+export async function enqueueJob(
+  input: {
+    kind: JobKind;
+    payload?: JobPayload;
+    teamId?: string | null;
+    /** Carried onto the row for workspace-scoped queue views; resolved from the team. */
+    workspaceId?: string | null;
+    runAt?: Date;
+    maxAttempts?: number;
+    dedupeKey?: string | null;
+  },
+  db: Pick<Prisma.TransactionClient, "backgroundJob" | "team"> = prisma,
+) {
   // Fail fast on a kind no module registered: a queued row nobody can run would only
   // surface as a permanently failing job.
   if (!getJobHandler(input.kind)) {
@@ -136,7 +175,7 @@ export async function enqueueJob(input: {
 
   if (input.workspaceId === undefined && input.teamId) {
     try {
-      const team = await prisma.team.findUnique({
+      const team = await db.team.findUnique({
         where: { id: input.teamId },
         select: { workspaceId: true },
       });
@@ -156,9 +195,9 @@ export async function enqueueJob(input: {
     dedupeKey: input.dedupeKey ?? null,
   };
 
-  if (!data.dedupeKey) return prisma.backgroundJob.create({ data });
+  if (!data.dedupeKey) return db.backgroundJob.create({ data });
 
-  return prisma.backgroundJob.upsert({
+  return db.backgroundJob.upsert({
     where: { dedupeKey: data.dedupeKey },
     create: data,
     // A duplicate producer may make a queued job eligible sooner, but it must

@@ -72,9 +72,17 @@ export async function getWorkflow(teamId: string) {
  */
 export async function resolveStatus(
   teamId: string,
-  input: { workflowStatusId?: string | null; status?: IssueStatus | null },
-): Promise<{ workflowStatusId: string; status: IssueStatus } | null> {
-  if (!input.workflowStatusId && !input.status) return null;
+  input: {
+    workflowStatusId?: string | null;
+    status?: IssueStatus | null;
+    creating?: boolean;
+  },
+): Promise<{
+  workflowStatusId: string;
+  status: IssueStatus;
+  name: string;
+} | null> {
+  if (!input.workflowStatusId && !input.status && !input.creating) return null;
   const rows = await getWorkflow(teamId);
 
   if (input.workflowStatusId) {
@@ -84,16 +92,36 @@ export async function resolveStatus(
       throw new AuthError("Unknown status for this team", "BAD_REQUEST", 400);
     }
 
-    return { workflowStatusId: hit.id, status: TYPE_TO_STATUS[hit.type] };
+    return {
+      workflowStatusId: hit.id,
+      name: hit.name,
+      status: TYPE_TO_STATUS[hit.type],
+    };
   }
-  const type = STATUS_TO_TYPE[input.status!];
+  if (!input.status && input.creating) {
+    const configured = rows.find(
+      (row) => row.isDefault && row.key !== "duplicate",
+    );
+    if (configured)
+      return {
+        status: TYPE_TO_STATUS[configured.type],
+        name: configured.name,
+        workflowStatusId: configured.id,
+      };
+  }
+  const status = input.status ?? "BACKLOG";
+  const type = STATUS_TO_TYPE[status];
   const fallback = defaultForType(rows, type);
 
   if (!fallback) {
     throw new AuthError(`This team has no ${type} status`, "BAD_REQUEST", 400);
   }
 
-  return { workflowStatusId: fallback.id, status: input.status! };
+  return {
+    workflowStatusId: fallback.id,
+    name: fallback.name,
+    status,
+  };
 }
 
 const createSchema = z.object({
@@ -129,6 +157,12 @@ export async function createWorkflowStatus(
   if (data.color !== undefined && !isValidColor(data.color)) {
     throw new AuthError("Color must look like #1a2b3c", "BAD_REQUEST", 400);
   }
+  if (data.key === "duplicate" || slugifyKey(data.name) === "duplicate")
+    throw new AuthError(
+      "Duplicate is reserved for duplicate issues",
+      "BAD_REQUEST",
+      400,
+    );
   const key = uniqueKey(
     /^[a-z0-9_]+$/.test(data.key ?? "") ? data.key! : slugifyKey(data.name),
     rows.map((row) => row.key),
@@ -190,6 +224,16 @@ export async function updateWorkflowStatus(
   const existing = rows.find((row) => row.id === statusId);
 
   if (!existing) throw new AuthError("Status not found", "NOT_FOUND", 404);
+  if (
+    data.name !== undefined &&
+    data.name !== existing.name &&
+    (existing.key === "duplicate" || slugifyKey(data.name) === "duplicate")
+  )
+    throw new AuthError(
+      "Duplicate is a reserved workflow status",
+      "BAD_REQUEST",
+      400,
+    );
   if (data.name !== undefined && nameTaken(rows, data.name, statusId)) {
     throw new AuthError(
       "A status with that name already exists",
@@ -273,7 +317,10 @@ export async function deleteWorkflowStatus(
   if (blocker) throw new AuthError(blocker, "BAD_REQUEST", 400);
   const target = rows.find((row) => row.id === statusId)!;
   const candidates = rows.filter(
-    (row) => row.id !== statusId && row.type === target.type,
+    (row) =>
+      row.id !== statusId &&
+      row.type === target.type &&
+      row.key !== "duplicate",
   );
   const destination = moveToId
     ? candidates.find((row) => row.id === moveToId)
@@ -297,7 +344,14 @@ export async function deleteWorkflowStatus(
       },
     });
 
-    await tx.workflowStatus.delete({ where: { id: statusId } });
+    const removed = await tx.workflowStatus.delete({
+      where: { id: statusId, teamId },
+    });
+    if (removed.isDefault)
+      await tx.workflowStatus.update({
+        where: { id: destination.id, teamId },
+        data: { isDefault: true },
+      });
     // Close the gap so positions stay dense.
     await tx.workflowStatus.updateMany({
       where: { teamId, position: { gt: target.position } },
@@ -325,4 +379,42 @@ export async function statusIssueCounts(teamId: string) {
         : [],
     ),
   );
+}
+
+export async function setDefaultIssueState(
+  teamId: string,
+  statusId: string | null,
+  role: Role,
+) {
+  assertRole(role, "ADMIN");
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${teamId} FOR UPDATE`;
+    if (statusId !== null) {
+      const row = await tx.workflowStatus.findFirst({
+        where: {
+          id: statusId,
+          teamId,
+          key: { not: "duplicate" },
+          type: { in: ["backlog", "unstarted", "started"] },
+        },
+        select: { isDefault: true },
+      });
+      if (!row)
+        throw new AuthError(
+          "Choose a backlog, unstarted or started status",
+          "BAD_REQUEST",
+          400,
+        );
+      if (row.isDefault) return;
+    }
+    await tx.workflowStatus.updateMany({
+      where: { teamId, isDefault: true },
+      data: { isDefault: false },
+    });
+    if (statusId)
+      await tx.workflowStatus.update({
+        where: { teamId, id: statusId },
+        data: { isDefault: true },
+      });
+  });
 }

@@ -58,6 +58,16 @@ export const adminPaths = {
         properties: {
           url: { type: "string" },
           events: { type: "array", items: { type: "string" } },
+          resourceTypes: {
+            type: "array",
+            items: {
+              type: "string",
+              enum: ["Issue", "Comment", "Project", "Attachment", "Cycle"],
+            },
+          },
+          enabled: { type: "boolean" },
+          label: { type: "string" },
+          format: { type: "string", enum: ["verk", "linear"] },
         },
       }),
       responses: {
@@ -69,11 +79,23 @@ export const adminPaths = {
     parameters: [teamIdRef, idRef("webhookId")],
     patch: {
       operationId: "setWebhookDisabled",
-      summary: "Enable or disable a webhook (ADMIN)",
+      summary:
+        "Enable delivery, edit a label or replace the subscription (ADMIN)",
       requestBody: jsonBody({
         type: "object",
-        required: ["disabled"],
-        properties: { disabled: { type: "boolean" } },
+        properties: {
+          disabled: { type: "boolean" },
+          enabled: { type: "boolean" },
+          label: { type: ["string", "null"] },
+          events: { type: "array", items: { type: "string" } },
+          resourceTypes: {
+            type: "array",
+            items: {
+              type: "string",
+              enum: ["Issue", "Comment", "Project", "Attachment", "Cycle"],
+            },
+          },
+        },
       }),
       responses: { "200": { description: "Updated webhook" } },
     },

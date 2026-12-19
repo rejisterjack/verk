@@ -37,6 +37,15 @@ describe("the MCP server card", () => {
     expect(card.authentication.protectedResourceMetadata).toBe(
       "https://verk.example.com/.well-known/oauth-protected-resource",
     );
+    // What a host needs to connect with the URL alone.
+    expect(card.transport.endpoints.readOnly).toBe(
+      "https://verk.example.com/api/mcp/readonly",
+    );
+    expect(card.authentication.dynamicClientRegistration).toBe(
+      "https://verk.example.com/api/oauth/register",
+    );
+    expect(card.authentication.credentials[0]).toContain("OAuth");
+    expect(card.authentication.scopes).toEqual(["read", "write"]);
   });
 
   it("lists every tool with a summary and its safety hints", async () => {

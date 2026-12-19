@@ -75,7 +75,7 @@ export async function matchTriageRule(
   issue: { title: string; priority: Priority; labelIds: string[] },
 ) {
   const rules = await prisma.triageRule.findMany({
-    where: { teamId },
+    where: { teamId, team: { triageEnabled: true } },
     orderBy: [{ position: "asc" }, { createdAt: "asc" }],
   });
   const title = issue.title.toLowerCase();

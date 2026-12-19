@@ -8,7 +8,7 @@ export async function POST(
   context: { params: Promise<{ teamId: string; issueId: string }> },
 ) {
   try {
-    const { teamId } = await context.params;
+    const { teamId, issueId } = await context.params;
     const authResult = await authenticateRequest(request, teamId, "GUEST");
     const body = (await request.json()) as {
       commentId?: string;
@@ -30,6 +30,8 @@ export async function POST(
             body.commentId,
             authResult.user.id!,
             body.emoji,
+            issueId,
+            authResult.role,
           )
         : await setReaction(
             teamId,
@@ -37,6 +39,8 @@ export async function POST(
             authResult.user.id!,
             body.emoji,
             body.active,
+            issueId,
+            authResult.role,
           );
 
     return Response.json(result);

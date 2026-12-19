@@ -20,9 +20,11 @@ export async function GET(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId);
+    const actor = await authenticateRequest(request, teamId, "MEMBER");
 
-    return Response.json({ views: await viewsService.listViews(teamId) });
+    return Response.json({
+      views: await viewsService.listViews(teamId, actor.user.id),
+    });
   } catch (error) {
     return jsonError(error);
   }
@@ -35,9 +37,9 @@ export async function POST(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId);
+    const actor = await authenticateRequest(request, teamId, "MEMBER");
     const body = await request.json();
-    const view = await viewsService.createView(teamId, body);
+    const view = await viewsService.createView(teamId, body, actor.user.id!);
 
     return Response.json(view, { status: 201 });
   } catch (error) {

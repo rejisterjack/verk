@@ -19,9 +19,12 @@ Agents: read this first. It describes what the product is and how to talk to its
 
 ## API
 - REST: \`/api/teams/{teamId}/...\` with \`Authorization: Bearer <key>\`. Errors are JSON: \`{ "error": "message", "code": "CODE" }\`.
+- MCP, OAuth (the way a host connects on its own): give the client \`https://<your-verk-host>/api/mcp\` and nothing else. It reads \`/.well-known/oauth-authorization-server\`, registers itself at \`/api/oauth/register\` (RFC 7591), and the person signs in and picks the team and access level (\`read\` or \`write\`). The access token is a \`verk_...\` bearer that also works on REST and GraphQL; it expires after a week and is renewed with its refresh credential for thirty days.
+- MCP, read only: \`POST /api/mcp/readonly\` offers only the tools that change nothing, whatever the credential.
 - MCP, team key: \`POST /api/mcp\` with a team API key (\`verk_...\`).
 - MCP, team scoped: \`POST /api/mcp/teams/{teamId}\` with a team API key or a service-account credential (\`vksa_...\`). Service accounts are limited to their scopes, team allow-list, expiry and revocation.
 - MCP tools are \`snake_case\` and cover issues, comments, projects, cycles, releases, initiatives, labels, statuses, documents, customers, automations, the audit log, and the agent protocol (\`claim_issue\`, \`agent_heartbeat\`, \`report_result\`, \`release_issue\`).
+- Personal member credentials can call \`list_notifications\`, \`update_notifications\`, \`get_issue_schedule\`, \`update_issue_schedule\` and \`list_issue_state_history\` in their team. Use an ISO timestamp with offset for reminders and an IANA time zone for repeating issues.
 - MCP resources: \`verk://issue/{id}\`, \`verk://context/{snapshotId}\`, \`verk://knowledge/{pageId}\`, \`verk://phase/{id}\`.
 
 ## Conventions

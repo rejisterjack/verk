@@ -16,6 +16,7 @@ type StatusPatch = {
 
 /** Store the latest check or deployment on the issue link a webhook already knows about. */
 export async function recordGitStatus(input: StatusPatch) {
+  if (!input.repo) return 0;
   const teams = await prisma.team.findMany({
     where:
       input.provider === "github"
@@ -49,7 +50,7 @@ export async function recordGitStatus(input: StatusPatch) {
 
     if (!or.length) continue;
     const links = await prisma.issueLink.findMany({
-      where: { kind: input.provider, OR: or },
+      where: { kind: input.provider, issue: { teamId: team.id }, OR: or },
     });
 
     for (const link of links) {

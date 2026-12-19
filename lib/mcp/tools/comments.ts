@@ -29,6 +29,7 @@ export function registerCommentTools(server: McpServer, ctx: McpContext): void {
         args.issueId,
         ctx.userId,
         { body: args.body },
+        ctx.role,
       );
 
       if (comment?.id) {
@@ -56,6 +57,8 @@ export function registerCommentTools(server: McpServer, ctx: McpContext): void {
       const comments = await commentsService.listComments(
         ctx.teamId,
         args.issueId,
+        ctx.userId,
+        ctx.role,
       );
 
       return {

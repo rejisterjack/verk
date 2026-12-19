@@ -153,10 +153,15 @@ export async function createIssueFromSlack(
       name: input.customer.trim(),
     });
 
-    await addCustomerRequest(context.team.id, customer.id, {
-      body: input.description || input.title,
-      issueId: issue.id,
-    });
+    await addCustomerRequest(
+      context.team.id,
+      customer.id,
+      {
+        body: input.description || input.title,
+        issueId: issue.id,
+      },
+      context,
+    );
   }
 
   return {

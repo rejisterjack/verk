@@ -1,3 +1,6 @@
+import {z} from "zod";
+import {REQUEST_STATUSES,customerScope} from "@/lib/services/customer-requests";
+import type {DemandIssue} from "@/lib/demand";
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
 
@@ -6,7 +9,7 @@ import { ViewToolbar } from "@/components/page-header";
 import { formatArr, rankDemand } from "@/lib/demand";
 import { prisma } from "@/lib/db";
 import { requireTeamBySlug } from "@/lib/rbac";
-import { guestIssueScope } from "@/lib/services/guest-scope";
+
 import { issueKeyFor } from "@/lib/team-key";
 
 export default async function DemandPage({
@@ -14,7 +17,7 @@ export default async function DemandPage({
   searchParams,
 }: {
   params: Promise<{ teamSlug: string }>;
-  searchParams: Promise<{ closed?: string; sort?: string }>;
+  searchParams:Promise<Record<string,string|undefined>>;
 }) {
   const { teamSlug } = await params;
   const query = await searchParams;
@@ -26,54 +29,39 @@ export default async function DemandPage({
     notFound();
   }
   const teamId = teamCtx.team.id;
-  const scope = await guestIssueScope(teamId, teamCtx.user.id);
-  const requests = await prisma.customerRequest.findMany({
-    where: {
-      customer: { teamId },
-      issueId: { not: null },
-      ...(scope ? { issue: scope } : {}),
-    },
-    select: {
-      createdAt: true,
-      issueId: true,
-      customer: {
-        select: { id: true, name: true, arr: true, tier: true },
-      },
-      issue: {
-        select: {
-          id: true,
-          number: true,
-          title: true,
-          status: true,
-          priority: true,
-        },
-      },
-    },
-    take: 5000,
-  });
-  const issues = new Map(
-    requests.flatMap((request) =>
-      request.issue ? [[request.issue.id, request.issue] as const] : [],
-    ),
-  );
-  const rows = rankDemand(
-    requests.map((request) => ({
-      customerId: request.customer.id,
-      customerName: request.customer.name,
-      issueId: request.issueId,
-      createdAt: request.createdAt,
-      customerArr: request.customer.arr,
-      customerTier: request.customer.tier,
-    })),
-    [...issues.values()],
-    {
-      includeClosed: query.closed === "1",
-      sort: query.sort === "revenue" ? "revenue" : "customers",
-    },
-  );
+  const actor={userId:teamCtx.user.id,role:teamCtx.membership.role};
+  const scope=await customerScope(teamId,actor);
+  const projects=query.group==="projects";
+  const priorities=["NONE","URGENT","HIGH","MEDIUM","LOW"] as const;
+  const filters=z.object({
+    customer:z.string().max(160).catch(""),tier:z.string().max(60).catch(""),
+    priority:z.enum(priorities).optional().catch(undefined),status:z.enum(REQUEST_STATUSES).optional().catch(undefined),
+    minArr:z.coerce.number().int().min(0).max(2147483647).catch(0),minCustomers:z.coerce.number().int().min(1).catch(1),
+  }).parse(query);
+  const [customers,groups]=await Promise.all([
+    prisma.customer.findMany({where:{teamId,archivedAt:null},select:{id:true,name:true,tier:true,arr:true},orderBy:{name:"asc"}}),
+    prisma.customerRequest.groupBy({by:["customerId","issueId","projectId"],
+    where:{...scope,archivedAt:null,priority:filters.priority,status:filters.status,
+      customer:{teamId,archivedAt:null,id:filters.customer||undefined,tier:filters.tier||undefined,arr:{gte:filters.minArr}},
+      ...(projects?{OR:[{projectId:{not:null}},{issue:{projectId:{not:null}}}]}:{issueId:{not:null}})},
+      _min:{createdAt:true},_count:{_all:true}})
+  ]);
+  const accounts=new Map(customers.map(c=>[c.id,c]));
+  const tiers=[...new Set(customers.map(c=>c.tier).filter(Boolean))].sort();
+  const issues=await prisma.issue.findMany({where:{teamId,archivedAt:null,requests:{some:{...scope,archivedAt:null}}},select:{id:true,number:true,title:true,status:true,priority:true,projectId:true}});
+  const issueById=new Map(issues.map(i=>[i.id,i]));
+  const items:DemandIssue[]=projects?(await prisma.project.findMany({where:{archivedAt:null,OR:[{teamId},{contributors:{some:{teamId}}}]},select:{id:true,name:true,status:true}})).map(p=>({id:p.id,title:p.name,status:p.status,number:null})):issues;
+  const rows=rankDemand(groups.flatMap(g=>{
+   const c=accounts.get(g.customerId);
+   const issue=g.issueId?issueById.get(g.issueId):null;
+   if(!c||!g._min.createdAt||(g.issueId&&!issue))return [];
+   return [{customerId:c.id,customerName:c.name,customerArr:c.arr,customerTier:c.tier,issueId:projects?g.projectId??issue?.projectId??null:g.issueId,createdAt:g._min.createdAt,count:g._count._all}]
+  }),items,{includeClosed:query.closed==="1",sort:query.sort==="revenue"?"revenue":"customers"}).filter(row=>row.customerCount>=filters.minCustomers);
+  const field="block w-full rounded-md border border-separator bg-background px-2 py-1.5 text-sm text-foreground";
   const byRevenue = query.sort === "revenue";
   const link = (toggle: "sort" | "closed") => {
     const params = new URLSearchParams();
+    for(const key of ["group","customer","tier","priority","status","minArr","minCustomers"]){const v=query[key];if(typeof v==="string"&&v)params.set(key,v)}
     const closed =
       toggle === "closed" ? query.closed !== "1" : query.closed === "1";
     const revenue = toggle === "sort" ? !byRevenue : byRevenue;
@@ -107,19 +95,27 @@ export default async function DemandPage({
               href={link("closed")}
             >
               {query.closed === "1"
-                ? "Hide finished issues"
-                : "Include finished issues"}
+                ? "Hide finished work"
+                : "Include finished work"}
             </NextLink>
           </div>
         }
-        description={
-          byRevenue
-            ? "Issues ranked by the annual revenue of the customers asking (each customer counted once)."
-            : "Issues ranked by how many different customers asked for them."
-        }
+        description={(projects?"Projects":"Issues")+" ranked by "+(byRevenue?"annual revenue":"distinct customers")+". Each customer counts once per row."}
         title="Customer demand"
       />
       <div className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 md:px-6">
+        <form method="get" className="mb-4 grid grid-cols-2 items-end gap-3 rounded-lg border border-separator bg-surface p-3 text-xs md:grid-cols-4">
+        {byRevenue&&<input type="hidden" name="sort" value="revenue"/>}
+        {query.closed==="1"&&<input type="hidden" name="closed" value="1"/>}
+        <label>Group by<select name="group" defaultValue={projects?"projects":"issues"} className={field}><option value="issues">Issue</option><option value="projects">Project</option></select></label>
+        <label>Customer<select name="customer" defaultValue={filters.customer} className={field}><option value="">All customers</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+        <label>Tier<select name="tier" defaultValue={filters.tier} className={field}><option value="">All tiers</option>{tiers.map(t=><option key={t}>{t}</option>)}</select></label>
+        <label>Request priority<select name="priority" defaultValue={filters.priority??""} className={field}><option value="">Any priority</option>{priorities.map(p=><option key={p} value={p}>{p.toLowerCase()}</option>)}</select></label>
+        <label>Request status<select name="status" defaultValue={filters.status??""} className={field}><option value="">Any status</option>{REQUEST_STATUSES.map(p=><option key={p} value={p}>{p.toLowerCase().replaceAll("_"," ")}</option>)}</select></label>
+        <label>Minimum account ARR<input className={field} type="number" name="minArr" min={0} max={2147483647} defaultValue={filters.minArr}/></label>
+        <label>Minimum customers<input className={field} type="number" min={1} name="minCustomers" defaultValue={filters.minCustomers}/></label>
+        <div className="flex items-center gap-3"><button className="rounded-md bg-accent px-3 py-2 text-accent-foreground">Apply</button><NextLink className="text-muted hover:underline" href={"/t/"+teamSlug+"/customers/demand"}>Reset</NextLink></div>
+        </form>
         {rows.length === 0 ? (
           <EmptyState
             action={
@@ -130,8 +126,8 @@ export default async function DemandPage({
                 Go to Customers
               </NextLink>
             }
-            description="No customer requests are linked to issues yet. Link a request to an issue on the Customers page."
-            title="No customer demand yet"
+            description="Change the filters or link a request to an issue or project."
+            title="No matching demand"
           />
         ) : (
           <ul className="divide-y divide-separator rounded-xl border border-separator bg-overlay text-[13px] shadow-sm">
@@ -151,10 +147,10 @@ export default async function DemandPage({
                 <div className="min-w-0 flex-1">
                   <NextLink
                     className="font-medium hover:text-accent"
-                    href={`/t/${teamSlug}/issues/${row.issue.number}`}
+                    href={projects?"/t/"+teamSlug+"/projects/"+row.issue.id:`/t/${teamSlug}/issues/${row.issue.number}`}
                   >
                     <span className="font-mono text-[11px] text-muted">
-                      {issueKeyFor(teamCtx.team, row.issue.number)}
+                      {row.issue.number===null?"Project":issueKeyFor(teamCtx.team, row.issue.number)}
                     </span>{" "}
                     {row.issue.title}
                   </NextLink>

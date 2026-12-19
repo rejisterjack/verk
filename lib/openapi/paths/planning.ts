@@ -17,11 +17,336 @@ const phaseIdRef = {
   schema: { type: "string" },
 } as const;
 
+const param = (name: string) => ({
+  name,
+  in: "path",
+  required: true,
+  schema: { type: "string" },
+});
+const str = { type: "string" },
+  flag = { type: "boolean" },
+  int = { type: "integer" },
+  ids = { type: "array", items: str };
+const nullableId = { type: ["string", "null"] };
+const projectProperties = {
+  name: str,
+  summary: str,
+  leadId: nullableId,
+  startDate: nullableId,
+  targetDate: nullableId,
+  status: str,
+  initiativeId: nullableId,
+  initiativeIds: ids,
+  teamIds: ids,
+};
+const releaseFields = {
+  name: str,
+  stageId: str,
+  pipelineId: str,
+  ownerId: nullableId,
+  version: nullableId,
+  description: str,
+  commitSha: nullableId,
+  startDate: nullableId,
+  targetDate: nullableId,
+  archived: flag,
+  revision: int,
+};
+const noteFields = {
+  title: str,
+  content: str,
+  releaseIds: ids,
+  rangeFromReleaseId: str,
+  rangeToReleaseId: str,
+  revision: int,
+  archived: flag,
+};
+const accountFields = {
+  name: str,
+  domains: ids,
+  externalIds: ids,
+  size: int,
+  logoUrl: str,
+  status: { type: "string", enum: ["active", "inactive"] },
+  ownerId: nullableId,
+  arr: int,
+  tier: str,
+};
+const contactFields = {
+  name: str,
+  email: { type: "string", format: "email" },
+  title: nullableId,
+};
+const requestFields = {
+  body: str,
+  issueNumber: int,
+  issueId: nullableId,
+  projectId: nullableId,
+  contactId: nullableId,
+  priority: {
+    type: "string",
+    enum: ["NONE", "LOW", "MEDIUM", "HIGH", "URGENT"],
+  },
+};
+const updateFields = {
+  body: str,
+  health: { type: "string", enum: ["ON_TRACK", "AT_RISK", "OFF_TRACK"] },
+};
+const customerParams = [teamIdRef, param("customerId")];
+const requestParams = [...customerParams, param("requestId")];
+const archivedQuery = { name: "includeArchived", in: "query", schema: flag };
+function operation(
+  operationId: string,
+  summary: string,
+  properties?: Record<string, unknown>,
+  required: string[] = [],
+  code = 200,
+) {
+  return {
+    operationId,
+    summary,
+    ...(properties
+      ? {
+          requestBody: jsonBody({
+            type: "object",
+            properties,
+            ...(required.length ? { required } : {}),
+          }),
+        }
+      : {}),
+    responses: { [code]: { description: summary } },
+  };
+}
 export const planningPaths = {
+  "/api/teams/{teamId}/projects/{projectId}": {
+    parameters: [teamIdRef, projectIdRef],
+    get: operation("getProject", "Read a project and its visible issues"),
+    patch: operation(
+      "updateProject",
+      "Edit the project and replace its initiative or team links",
+      { ...projectProperties, revision: int },
+    ),
+  },
+  "/api/teams/{teamId}/initiatives/{initiativeId}/updates": {
+    parameters: [teamIdRef, param("initiativeId")],
+    get: {
+      ...operation("listInitiativeUpdates", "List initiative updates"),
+      parameters: [archivedQuery],
+    },
+    post: operation(
+      "createInitiativeUpdate",
+      "Publish initiative health and capture project status",
+      updateFields,
+      ["body"],
+      201,
+    ),
+    patch: operation(
+      "updateInitiativeUpdate",
+      "Edit, archive or restore a health update",
+      { ...updateFields, id: str, expectedUpdatedAt: str, archived: flag },
+      ["id"],
+    ),
+  },
+  "/api/teams/{teamId}/customers": {
+    parameters: [teamIdRef],
+    get: {
+      ...operation(
+        "listCustomers",
+        "List customer accounts and their visible requests",
+      ),
+      parameters: [archivedQuery],
+    },
+    post: operation(
+      "createCustomer",
+      "Create a customer account",
+      accountFields,
+      ["name"],
+      201,
+    ),
+  },
+  "/api/teams/{teamId}/customers/{customerId}": {
+    parameters: customerParams,
+    get: operation("getCustomer", "Read contacts and request history"),
+    patch: operation("updateCustomer", "Edit or archive a customer account", {
+      ...accountFields,
+      archived: flag,
+    }),
+  },
+  "/api/teams/{teamId}/customers/{customerId}/contacts": {
+    parameters: customerParams,
+    post: operation("createCustomerContact", "Add a contact", contactFields, [
+      "name",
+      "email",
+    ]),
+  },
+  "/api/teams/{teamId}/customers/{customerId}/contacts/{contactId}": {
+    parameters: [...customerParams, param("contactId")],
+    patch: operation("updateCustomerContact", "Edit a contact", contactFields, [
+      "name",
+      "email",
+    ]),
+    delete: operation(
+      "deleteCustomerContact",
+      "Remove a contact",
+      undefined,
+      [],
+      204,
+    ),
+  },
+  "/api/teams/{teamId}/customers/{customerId}/requests": {
+    parameters: customerParams,
+    post: operation(
+      "createCustomerRequest",
+      "Add a customer request",
+      requestFields,
+      ["body"],
+    ),
+  },
+  "/api/teams/{teamId}/customers/{customerId}/requests/{requestId}": {
+    parameters: requestParams,
+    patch: operation(
+      "updateCustomerRequest",
+      "Edit a request or publish a progress update",
+      {
+        ...requestFields,
+        revision: int,
+        archived: flag,
+        message: str,
+        publish: flag,
+        status: {
+          type: "string",
+          enum: ["OPEN", "PLANNED", "IN_PROGRESS", "DELIVERED", "DECLINED"],
+        },
+      },
+      ["revision"],
+    ),
+    delete: operation(
+      "deleteCustomerRequest",
+      "Remove a customer request",
+      undefined,
+      [],
+      204,
+    ),
+  },
+  "/api/teams/{teamId}/customers/{customerId}/requests/{requestId}/share": {
+    parameters: requestParams,
+    post: operation(
+      "shareCustomerProgress",
+      "Rotate a progress link for 1 to 90 days or pass null to revoke it",
+      { days: { type: ["integer", "null"], minimum: 1, maximum: 90 } },
+      ["days"],
+    ),
+  },
+  "/api/customer-progress": {
+    post: {
+      ...operation(
+        "readPublishedProgress",
+        "Read published messages with a progress link token",
+        { token: str },
+        ["token"],
+      ),
+      security: [],
+    },
+  },
+  "/api/teams/{teamId}/releases/pipelines/{pipelineId}": {
+    parameters: [teamIdRef, param("pipelineId")],
+    patch: operation(
+      "configureReleasePipeline",
+      "Configure delivery schedules, deployment events and rollover",
+      {
+        name: str,
+        type: { type: "string", enum: ["continuous", "scheduled"] },
+        environment: nullableId,
+        defaultOwnerId: nullableId,
+        intervalDays: { type: ["integer", "null"] },
+        nextReleaseAt: nullableId,
+        autoNotes: flag,
+        production: flag,
+        rollover: flag,
+      },
+    ),
+  },
+  "/api/teams/{teamId}/releases/pipelines/{pipelineId}/notes": {
+    parameters: [teamIdRef, param("pipelineId")],
+    post: operation(
+      "createReleaseNote",
+      "Write notes for a release or a continuous delivery range",
+      noteFields,
+      ["content"],
+      201,
+    ),
+    patch: operation(
+      "updateReleaseNote",
+      "Edit a release note with replacement content or unique text matches",
+      {
+        ...noteFields,
+        id: str,
+        patch: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["find", "replace"],
+            properties: { find: str, replace: str },
+          },
+        },
+      },
+      ["id"],
+    ),
+  },
+  "/api/teams/{teamId}/cycles/{cycleId}/archive": {
+    parameters: [
+      teamIdRef,
+      {
+        name: "cycleId",
+        in: "path",
+        required: true,
+        schema: { type: "string" },
+      },
+    ],
+    post: {
+      operationId: "archiveCycle",
+      summary: "Archive a cycle without unlinking issues (admin)",
+      responses: { "200": { description: "Archived cycle" } },
+    },
+    delete: {
+      operationId: "restoreCycle",
+      summary: "Restore an archived cycle (admin)",
+      responses: { "200": { description: "Restored cycle" } },
+    },
+  },
+  "/api/teams/{teamId}/projects/{projectId}/archive": {
+    parameters: [
+      teamIdRef,
+      {
+        name: "projectId",
+        in: "path",
+        required: true,
+        schema: { type: "string" },
+      },
+    ],
+    post: {
+      operationId: "archiveProject",
+      summary: "Archive a project without unlinking issues (admin)",
+      responses: { "200": { description: "Archived project" } },
+    },
+    delete: {
+      operationId: "restoreProject",
+      summary: "Restore an archived project (admin)",
+      responses: { "200": { description: "Restored project" } },
+    },
+  },
+
   "/api/teams/{teamId}/cycles": {
     parameters: [teamIdRef],
     get: {
       operationId: "listCycles",
+      parameters: [
+        {
+          name: "archived",
+          in: "query",
+          schema: { type: "string", enum: ["1"] },
+        },
+      ],
       summary: "The team's cycles",
       responses: { "200": { description: "Cycles" } },
     },
@@ -44,6 +369,13 @@ export const planningPaths = {
     parameters: [teamIdRef],
     get: {
       operationId: "listProjects",
+      parameters: [
+        {
+          name: "archived",
+          in: "query",
+          schema: { type: "string", enum: ["1"] },
+        },
+      ],
       summary: "The team's projects (with rolled-up progress and health)",
       responses: { "200": { description: "Projects" } },
     },
@@ -54,11 +386,7 @@ export const planningPaths = {
       requestBody: jsonBody({
         type: "object",
         required: ["name"],
-        properties: {
-          name: { type: "string" },
-          startDate: { type: "string", format: "date-time" },
-          targetDate: { type: "string", format: "date-time" },
-        },
+        properties: projectProperties,
       }),
       responses: { "201": { description: "Created project" } },
     },
@@ -67,8 +395,30 @@ export const planningPaths = {
     parameters: [teamIdRef, projectIdRef],
     get: {
       operationId: "listProjectUpdates",
+      parameters: [
+        { in: "query", name: "includeArchived", schema: { type: "boolean" } },
+      ],
       summary: "The project's status updates",
       responses: { "200": { description: "Updates" } },
+    },
+    patch: {
+      operationId: "changeProjectUpdate",
+      summary: "Edit, archive or restore a project update",
+      requestBody: jsonBody({
+        type: "object",
+        required: ["id"],
+        properties: {
+          id: { type: "string" },
+          body: { type: "string" },
+          health: { type: "string" },
+          archived: { type: "boolean" },
+          expectedUpdatedAt: { type: "string", format: "date-time" },
+        },
+      }),
+      responses: {
+        "200": { description: "Saved project update" },
+        "409": { description: "Stale update" },
+      },
     },
     post: {
       operationId: "addProjectUpdate",
@@ -180,6 +530,10 @@ export const planningPaths = {
     parameters: [teamIdRef],
     get: {
       operationId: "listReleases",
+      parameters: [
+        archivedQuery,
+        { name: "issueId", in: "query", schema: str },
+      ],
       summary: "The team's pipelines, ordered stages and releases",
       responses: { "200": { description: "Releases" } },
     },
@@ -189,17 +543,22 @@ export const planningPaths = {
       requestBody: jsonBody({
         type: "object",
         required: ["name"],
-        properties: {
-          name: { type: "string" },
-          pipelineStageId: { type: "string" },
-        },
+        properties: releaseFields,
       }),
       responses: { "201": { description: "Created release" } },
     },
     put: {
       operationId: "updateReleaseCollection",
-      summary: "Collection update (reorder stages or rename a pipeline)",
-      requestBody: jsonBody({ type: "object", additionalProperties: true }),
+      summary: "Assign or clear an issue release",
+      requestBody: jsonBody({
+        type: "object",
+        required: ["issueId", "releaseId"],
+        properties: {
+          issueId: str,
+          releaseId: nullableId,
+          stageId: nullableId,
+        },
+      }),
       responses: { "200": { description: "Updated" } },
     },
   },
@@ -213,6 +572,12 @@ export const planningPaths = {
         schema: { type: "string" },
       },
     ],
+    get: operation("getRelease", "Read release history and visible issues"),
+    patch: operation(
+      "updateRelease",
+      "Change a release or archive it",
+      releaseFields,
+    ),
     delete: {
       operationId: "deleteRelease",
       summary:
@@ -258,6 +623,10 @@ export const planningPaths = {
     get: {
       operationId: "listLabels",
       summary: "The team's labels (with optional groups)",
+      parameters: [
+        { in: "query", name: "groups", schema: { type: "boolean" } },
+        { in: "query", name: "includeArchived", schema: { type: "boolean" } },
+      ],
       responses: { "200": { description: "Labels" } },
     },
     post: {
@@ -270,14 +639,26 @@ export const planningPaths = {
           name: { type: "string" },
           color: { type: "string" },
           group: { type: "string" },
+          isGroup: { type: "boolean" },
         },
       }),
       responses: { "201": { description: "Created label" } },
     },
     patch: {
       operationId: "updateLabel",
-      summary: "Rename, recolor or regroup a label (?id=)",
-      requestBody: jsonBody({ type: "object", additionalProperties: true }),
+      summary:
+        "Edit a label or retire or restore a label and its group members",
+      requestBody: jsonBody({
+        type: "object",
+        required: ["id"],
+        properties: {
+          id: { type: "string" },
+          name: { type: "string" },
+          group: { type: "string" },
+          color: { type: "string" },
+          retired: { type: "boolean" },
+        },
+      }),
       responses: { "200": { description: "Updated label" } },
     },
     delete: {
@@ -353,7 +734,7 @@ export const planningPaths = {
     parameters: [teamIdRef],
     get: {
       operationId: "listViews",
-      summary: "Saved views (layout + filter)",
+      summary: "Shared team views and the caller’s private views",
       responses: { "200": { description: "Views" } },
     },
     post: {
@@ -361,11 +742,13 @@ export const planningPaths = {
       summary: "Save a view (members and above)",
       requestBody: jsonBody({
         type: "object",
-        required: ["name"],
+        required: ["name", "filterJson"],
         properties: {
-          name: { type: "string" },
-          filter: { type: "string" },
-          layout: { type: "object", additionalProperties: true },
+          name: { type: "string", maxLength: 80 },
+          filterJson: { type: "object", additionalProperties: true },
+          shared: { type: "boolean" },
+          pinned: { type: "boolean" },
+          layout: { type: "string", enum: ["LIST", "BOARD"] },
         },
       }),
       responses: { "201": { description: "Created view" } },

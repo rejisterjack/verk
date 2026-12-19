@@ -195,14 +195,15 @@ describe("webhook headers", () => {
     ]);
   });
 
-  it("adds Linear's three headers for a linear hook, signed over the raw body", async () => {
+  it("adds Linear's delivery headers for a linear hook, signed over the raw body", async () => {
     const { createHmac } = await import("node:crypto");
     const { webhookHeaders } = await import("@/lib/webhook-sign");
     const headers = webhookHeaders({
       ...input,
       format: "linear",
-      linearType: "Issue",
+      linearType: "Issue",timestamp:123456,
     });
+    expect(headers["Linear-Timestamp"]).toBe("123456");
     const hex = createHmac("sha256", input.secret).update(input.body).digest("hex");
 
     expect(headers["Linear-Signature"]).toBe(hex);

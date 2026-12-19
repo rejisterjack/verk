@@ -25,6 +25,11 @@ export const NOTIFICATION_TYPES = [
     hint: "An issue you follow changes status",
   },
   {
+    id: "REMINDER",
+    label: "Reminders",
+    hint: "Personal reminders you scheduled on issues",
+  },
+  {
     id: "SUBSCRIBED",
     label: "Subscriptions",
     hint: "Other activity on issues you follow",

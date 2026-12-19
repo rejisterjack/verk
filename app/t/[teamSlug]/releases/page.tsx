@@ -13,6 +13,7 @@ import {
 import { SelectField } from "@/components/ui/select-field";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as releases from "@/lib/services/releases";
+import { listMembers } from "@/lib/services/members";
 import { issueKeyFor } from "@/lib/team-key";
 
 const compactInput = "!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none";
@@ -32,56 +33,118 @@ export default async function ReleasesPage({
   }
   const teamId = teamCtx.team.id;
   const canEdit = teamCtx.membership.role !== "GUEST";
-  // Ensure pipelines before listing: `listReleases` also ensures, so running both in
-  // parallel can race and create the same default pipeline twice.
-  const pipelines = await releases.ensurePipelines(teamId);
-  const list = await releases.listReleases(teamId);
+  const canConfigure =
+    teamCtx.membership.role === "OWNER" || teamCtx.membership.role === "ADMIN";
+  const actor = { userId: teamCtx.user.id, role: teamCtx.membership.role };
+  const pipelines = canEdit
+    ? await releases.ensurePipelines(teamId)
+    : await releases.listPipelines(teamId);
+  const [all, members] = await Promise.all([
+    releases.listReleases(teamId, actor, canEdit),
+    canEdit ? listMembers(teamId) : Promise.resolve([]),
+  ]);
+  const list = all.filter((r) => !r.archivedAt);
+  const archived = all.filter((r) => r.archivedAt);
+  const memberOptions = [
+    { id: "none", label: "Unassigned" },
+    ...members.map((m) => ({
+      id: m.userId,
+      label: m.user.name ?? m.user.email,
+    })),
+  ];
+  async function principal(admin = false) {
+    const active = await requireTeamBySlug(
+      teamSlug,
+      admin ? "ADMIN" : "MEMBER",
+    );
+    if (active.team.id !== teamId) notFound();
+    return { role: active.membership.role, userId: active.user.id };
+  }
   const back = `/t/${teamSlug}/releases`;
 
   async function createPipeline(formData: FormData) {
     "use server";
-    await requireTeamBySlug(teamSlug);
+    await principal();
     await releases.createPipeline(teamId, String(formData.get("name") ?? ""));
     redirect(back);
   }
 
   async function create(formData: FormData) {
     "use server";
-    await requireTeamBySlug(teamSlug);
+    const current = await principal();
     const name = String(formData.get("name") ?? "").trim();
     const date = String(formData.get("targetDate") ?? "");
 
     if (!name) return;
-    await releases.createRelease(teamId, {
-      name,
-      targetDate: date || null,
-      pipelineId: String(formData.get("pipelineId") ?? "") || undefined,
-    });
+    await releases.createRelease(
+      teamId,
+      {
+        name,
+        targetDate: date || null,
+        pipelineId: String(formData.get("pipelineId") ?? "") || undefined,
+        ownerId:
+          formData.get("ownerId") === "default"
+            ? undefined
+            : formData.get("ownerId") === "none"
+              ? null
+              : formData.get("ownerId"),
+      },
+      current,
+    );
     redirect(back);
   }
 
   async function setStage(formData: FormData) {
     "use server";
-    await requireTeamBySlug(teamSlug);
-    await releases.updateRelease(teamId, String(formData.get("releaseId")), {
-      stageId: String(formData.get("stageId") ?? ""),
-    });
+    const current = await principal();
+    await releases.updateRelease(
+      teamId,
+      String(formData.get("releaseId")),
+      {
+        stageId: String(formData.get("stageId") ?? ""),
+        revision: Number(formData.get("revision")),
+      },
+      current,
+    );
     redirect(back);
   }
 
   async function remove(formData: FormData) {
     "use server";
-    await requireTeamBySlug(teamSlug);
-    await releases.deleteRelease(
+    await releases.updateRelease(
       teamId,
-      String(formData.get("releaseId") ?? ""),
+      String(formData.get("releaseId")),
+      { archived: true },
+      await principal(),
     );
     redirect(back);
   }
 
+  async function configure(data: FormData) {
+    "use server";
+    await releases.configurePipeline(
+      teamId,
+      String(data.get("pipelineId")),
+      {
+        name: String(data.get("name")),
+        type: data.get("type"),
+        defaultOwnerId: data.get("owner") === "none" ? null : data.get("owner"),
+        intervalDays: data.get("interval")
+          ? Number(data.get("interval"))
+          : null,
+        nextReleaseAt: data.get("next") || null,
+        environment: String(data.get("environment") ?? "").trim() || null,
+        production: data.has("production"),
+        autoNotes: data.has("autoNotes"),
+        rollover: data.has("rollover"),
+      },
+      await principal(true),
+    );
+    redirect(back);
+  }
   async function addStage(formData: FormData) {
     "use server";
-    await requireTeamBySlug(teamSlug);
+    await principal();
     await releases.addPipelineStage(
       teamId,
       String(formData.get("pipelineId") ?? ""),
@@ -92,18 +155,19 @@ export default async function ReleasesPage({
 
   async function renameStage(formData: FormData) {
     "use server";
-    await requireTeamBySlug(teamSlug);
+    await principal();
     await releases.renamePipelineStage(
       teamId,
       String(formData.get("stageId") ?? ""),
       String(formData.get("name") ?? ""),
+      String(formData.get("type")),
     );
     redirect(back);
   }
 
   async function removeStage(formData: FormData) {
     "use server";
-    await requireTeamBySlug(teamSlug);
+    await principal();
     await releases.deletePipelineStage(
       teamId,
       String(formData.get("stageId") ?? ""),
@@ -113,7 +177,7 @@ export default async function ReleasesPage({
 
   async function moveStage(formData: FormData) {
     "use server";
-    await requireTeamBySlug(teamSlug);
+    await principal();
     await releases.movePipelineStage(
       teamId,
       String(formData.get("stageId") ?? ""),
@@ -137,6 +201,22 @@ export default async function ReleasesPage({
       />
 
       <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 md:px-6">
+        {!!archived.length && (
+          <details className="rounded-lg border border-separator bg-surface p-3 text-[13px]">
+            <summary className="cursor-pointer">
+              Archived releases ({archived.length})
+            </summary>
+            {archived.map((row) => (
+              <NextLink
+                key={row.id}
+                href={back + "/" + row.id}
+                className="mt-2 block text-accent hover:underline"
+              >
+                {row.name}
+              </NextLink>
+            ))}
+          </details>
+        )}
         {/* Creation row: New release + New pipeline */}
         {canEdit ? (
           <section className="grid gap-4 lg:grid-cols-[1.6fr_1fr]">
@@ -152,7 +232,7 @@ export default async function ReleasesPage({
               <form
                 data-compact-form
                 action={create}
-                className="grid items-end gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_8.75rem_10.625rem_auto]"
+                className="grid items-end gap-2.5 sm:grid-cols-2 xl:grid-cols-3"
               >
                 <TextField isRequired name="name">
                   <Label className="text-[12px] font-medium text-muted">
@@ -160,6 +240,16 @@ export default async function ReleasesPage({
                   </Label>
                   <Input className={compactInput} placeholder="e.g. v2.4.0" />
                 </TextField>
+                <SelectField
+                  defaultValue="default"
+                  name="ownerId"
+                  label="Owner"
+                  options={[
+                    { id: "default", label: "Pipeline default" },
+                    ...memberOptions,
+                  ]}
+                  size="sm"
+                />
                 <TextField name="targetDate">
                   <Label className="text-[12px] font-medium text-muted">
                     Target
@@ -262,7 +352,16 @@ export default async function ReleasesPage({
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-[16px] font-semibold text-foreground">
-                            {release.name}
+                            {canEdit ? (
+                              <NextLink
+                                className="hover:underline"
+                                href={back + "/" + release.id}
+                              >
+                                {release.name}
+                              </NextLink>
+                            ) : (
+                              release.name
+                            )}
                           </p>
                           <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium text-muted">
                             {release.issues.length}{" "}
@@ -276,6 +375,9 @@ export default async function ReleasesPage({
                           ) : null}
                         </div>
                         <p className="text-[12px] text-muted">
+                          {release.owner && (
+                            <>{release.owner.name ?? release.owner.email} · </>
+                          )}
                           {release.pipeline?.name ?? "No pipeline"}
                           {release.stage ? ` · ${release.stage.name}` : ""}
                         </p>
@@ -291,6 +393,11 @@ export default async function ReleasesPage({
                             name="releaseId"
                             type="hidden"
                             value={release.id}
+                          />
+                          <input
+                            type="hidden"
+                            name="revision"
+                            value={release.revision}
                           />
                           <SelectField
                             hideLabel
@@ -325,7 +432,7 @@ export default async function ReleasesPage({
                             value={release.id}
                           />
                           <HeroUIButton
-                            aria-label={`Delete release ${release.name}`}
+                            aria-label={`Archive release ${release.name}`}
                             className="h-7 px-2 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
                             size="sm"
                             type="submit"
@@ -459,9 +566,107 @@ export default async function ReleasesPage({
                 className="flex flex-col justify-between space-y-3 rounded-xl border border-separator bg-overlay p-4 shadow-sm"
               >
                 <div className="space-y-3">
+                  {canConfigure && (
+                    <details className="text-xs">
+                      <summary className="cursor-pointer text-muted">
+                        Configure schedule and deployments
+                      </summary>
+                      <form
+                        action={configure}
+                        className="mt-3 grid gap-3 sm:grid-cols-2"
+                      >
+                        <input
+                          type="hidden"
+                          name="pipelineId"
+                          value={pipeline.id}
+                        />
+                        <TextField
+                          isRequired
+                          name="name"
+                          defaultValue={pipeline.name}
+                        >
+                          <Label>Pipeline</Label>
+                          <Input />
+                        </TextField>
+                        <SelectField
+                          name="type"
+                          defaultValue={pipeline.type}
+                          label="Delivery"
+                          options={[
+                            { id: "scheduled", label: "Scheduled" },
+                            { id: "continuous", label: "Continuous" },
+                          ]}
+                        />
+                        <SelectField
+                          name="owner"
+                          defaultValue={pipeline.defaultOwnerId ?? "none"}
+                          label="Default owner"
+                          options={memberOptions}
+                        />
+                        <TextField
+                          name="environment"
+                          defaultValue={pipeline.environment ?? ""}
+                        >
+                          <Label>Deployment environment</Label>
+                          <Input placeholder="production" />
+                        </TextField>
+                        <TextField
+                          name="next"
+                          defaultValue={
+                            pipeline.nextReleaseAt
+                              ?.toISOString()
+                              .slice(0, 10) ?? ""
+                          }
+                        >
+                          <Label>First release date (UTC)</Label>
+                          <Input type="date" />
+                        </TextField>
+                        <TextField
+                          name="interval"
+                          defaultValue={pipeline.intervalDays?.toString() ?? ""}
+                        >
+                          <Label>Interval in days</Label>
+                          <Input type="number" min={1} max={365} />
+                        </TextField>
+                        <p className="sm:col-span-2 text-muted">
+                          Scheduled releases repeat from the chosen date. Clear
+                          both dates and interval to pause. Continuous delivery
+                          creates releases from deployments to the named
+                          environment.
+                        </p>
+                        <label>
+                          <input
+                            type="checkbox"
+                            name="production"
+                            defaultChecked={pipeline.production}
+                          />{" "}
+                          Production
+                        </label>
+                        <label>
+                          <input
+                            type="checkbox"
+                            name="autoNotes"
+                            defaultChecked={pipeline.autoNotes}
+                          />{" "}
+                          Draft notes on completion
+                        </label>
+                        <label className="sm:col-span-2">
+                          <input
+                            type="checkbox"
+                            name="rollover"
+                            defaultChecked={pipeline.rollover}
+                          />{" "}
+                          Move unfinished work to the next planned release
+                        </label>
+                        <Button size="sm" type="submit">
+                          Save pipeline
+                        </Button>
+                      </form>
+                    </details>
+                  )}
                   <div className="flex items-center justify-between gap-2 border-b border-separator pb-2.5">
                     <p className="text-[14px] font-semibold text-foreground">
-                      {pipeline.name}
+                      {pipeline.name} · {pipeline.type}
                     </p>
                     <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] tabular-nums text-muted">
                       {pipeline.stages.length}{" "}
@@ -489,6 +694,23 @@ export default async function ReleasesPage({
                               type="hidden"
                               value={stage.id}
                             />
+                            <select
+                              aria-label={"Stage type for " + stage.name}
+                              className="rounded-md border border-separator bg-surface px-1 py-1 text-xs"
+                              name="type"
+                              defaultValue={stage.type}
+                            >
+                              {[
+                                "planned",
+                                "started",
+                                "completed",
+                                "canceled",
+                              ].map((t) => (
+                                <option key={t} value={t}>
+                                  {t}
+                                </option>
+                              ))}
+                            </select>
                             <TextField
                               aria-label={`Rename ${stage.name}`}
                               className="min-w-0 flex-1"

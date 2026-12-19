@@ -7,6 +7,7 @@ import {
   UpdateTemplateForm,
 } from "@/components/templates-settings-forms";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { listLabels } from "@/lib/services/labels";
 import { requireTeamBySlug } from "@/lib/rbac";
 import {
   createTemplate,
@@ -28,17 +29,23 @@ export default async function TemplatesPage({
   } catch {
     notFound();
   }
-  const templates = await listTemplates(teamCtx.team.id);
+  const [templates, labels] = await Promise.all([
+    listTemplates(teamCtx.team.id),
+    listLabels(teamCtx.team.id),
+  ]);
   const teamId = teamCtx.team.id;
 
   async function create(formData: FormData) {
     "use server";
+    const actor = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (actor.team.id !== teamId) notFound();
     await createTemplate(teamId, {
       name: String(formData.get("name") ?? ""),
       title: String(formData.get("title") ?? ""),
       description: String(formData.get("description") ?? ""),
       priority: String(formData.get("priority") ?? "NONE"),
       estimate: String(formData.get("estimate") ?? "NONE"),
+      labelIds: formData.getAll("labelIds").map(String),
     });
     redirect(`/t/${teamSlug}/settings/templates`);
   }
@@ -53,6 +60,7 @@ export default async function TemplatesPage({
         <CreateTemplateForm
           action={create}
           estimateScale={teamCtx.team.estimateScale}
+          labels={labels}
         />
       </div>
       {templates.length === 0 ? (
@@ -70,21 +78,27 @@ export default async function TemplatesPage({
               <UpdateTemplateForm
                 action={async (formData) => {
                   "use server";
+                  const actor = await requireTeamBySlug(teamSlug, "MEMBER");
+                  if (actor.team.id !== teamId) notFound();
                   await updateTemplate(teamId, template.id, {
                     name: String(formData.get("name") ?? ""),
                     title: String(formData.get("title") ?? ""),
                     description: String(formData.get("description") ?? ""),
                     priority: String(formData.get("priority") ?? "NONE"),
                     estimate: String(formData.get("estimate") ?? "NONE"),
+                    labelIds: formData.getAll("labelIds").map(String),
                   });
                   redirect(`/t/${teamSlug}/settings/templates`);
                 }}
                 estimateScale={teamCtx.team.estimateScale}
+                labels={labels}
                 template={template}
               />
               <form
                 action={async () => {
                   "use server";
+                  const actor = await requireTeamBySlug(teamSlug, "MEMBER");
+                  if (actor.team.id !== teamId) notFound();
                   await deleteTemplate(teamId, template.id);
                   redirect(`/t/${teamSlug}/settings/templates`);
                 }}

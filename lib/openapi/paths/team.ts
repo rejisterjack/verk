@@ -55,6 +55,55 @@ export const teamPaths = {
       responses: { "200": { description: "Attachment download" } },
     },
   },
+  "/api/teams/{teamId}/export/linear": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "exportLinearArchive",
+      summary:
+        "Download a ZIP in Linear's export shape: issues.csv in Linear's columns, project documents as Markdown, attached files, attachments.csv and export.json (members and above; guests cannot export; capped at 20,000 issues, X-Truncated: 1 says when)",
+      parameters: [
+        { name: "archived", in: "query", schema: { type: "string" } },
+        { name: "runs", in: "query", schema: { type: "string" } },
+      ],
+      responses: {
+        "200": {
+          description: "ZIP archive download or personal run list with runs=1",
+        },
+      },
+    },
+    post: {
+      operationId: "startLinearExport",
+      summary: "Queue a private multipart export for the signed-in member",
+      parameters: [
+        { name: "archived", in: "query", schema: { type: "string" } },
+      ],
+      responses: { "202": { description: "Queued or already active export" } },
+    },
+  },
+  "/api/teams/{teamId}/export/linear/{runId}": {
+    parameters: [
+      teamIdRef,
+      { name: "runId", in: "path", required: true, schema: { type: "string" } },
+    ],
+    get: {
+      operationId: "readLinearExport",
+      summary: "Get personal export progress or download a ZIP part",
+      parameters: [
+        {
+          name: "manifest",
+          in: "query",
+          schema: { type: "string", enum: ["1"] },
+        },
+        { name: "part", in: "query", schema: { type: "integer", minimum: 1 } },
+      ],
+      responses: { "200": { description: "Export status or ZIP download" } },
+    },
+    delete: {
+      operationId: "cancelLinearExport",
+      summary: "Cancel or remove a personal export",
+      responses: { "204": { description: "Export removed" } },
+    },
+  },
   "/api/teams/{teamId}/insights": {
     parameters: [teamIdRef],
     get: {
@@ -104,6 +153,23 @@ export const teamPaths = {
       operationId: "graphql",
       summary:
         "GraphQL over the same services and authorization as REST; reads need a guest or above, mutations member or above; depth and size limited",
+      requestBody: jsonBody({
+        type: "object",
+        required: ["query"],
+        properties: {
+          query: { type: "string" },
+          variables: { type: "object" },
+          operationName: { type: "string" },
+        },
+      }),
+      responses: { "200": { description: "GraphQL response" } },
+    },
+  },
+  "/api/graphql": {
+    post: {
+      operationId: "workspaceGraphql",
+      summary:
+        "GraphQL at one workspace-level URL: a verk_ API key picks its team, a session names one in x-verk-team (else its first); the same schema, roles and limits as the per-team endpoint",
       requestBody: jsonBody({
         type: "object",
         required: ["query"],

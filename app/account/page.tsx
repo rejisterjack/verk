@@ -98,6 +98,9 @@ export default async function AccountPage({
           </div>
 
           <div className="flex items-center gap-2">
+            <NextLink className="text-xs text-accent" href="/account/api">
+              API keys
+            </NextLink>
             <ThemeSwitch />
             <form action={logoutAction}>
               <Button

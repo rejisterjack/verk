@@ -20,8 +20,12 @@ export async function GET(
   try {
     const { teamId, issueId } = await context.params;
 
-    await authenticateRequest(request, teamId);
-    const relations = await relationsService.listRelations(teamId, issueId);
+    const auth = await authenticateRequest(request, teamId, "GUEST");
+    const relations = await relationsService.listRelations(teamId, issueId, {
+      userId: auth.user.id!,
+      role: auth.role,
+      session: auth.type === "session",
+    });
 
     return Response.json({ relations });
   } catch (error) {
@@ -43,6 +47,8 @@ export async function POST(
       issueId,
       body,
       auth.user.id!,
+      undefined,
+      { role: auth.role },
     );
 
     return Response.json(relation, { status: 201 });

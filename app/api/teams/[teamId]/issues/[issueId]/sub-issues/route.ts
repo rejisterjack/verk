@@ -11,9 +11,11 @@ export async function GET(request: NextRequest, context: Ctx) {
   try {
     const { teamId, issueId } = await context.params;
 
-    await authenticateRequest(request, teamId, "GUEST");
+    const auth = await authenticateRequest(request, teamId, "GUEST");
 
-    return Response.json(await subIssues.listSubIssues(teamId, issueId));
+    return Response.json(
+      await subIssues.listSubIssues(teamId, issueId, auth.user.id!, auth.role),
+    );
   } catch (error) {
     return jsonError(error);
   }
@@ -36,6 +38,7 @@ export async function POST(request: NextRequest, context: Ctx) {
       issueId,
       auth.user.id!,
       typeof body === "object" && body ? (body as Record<string, unknown>) : {},
+      auth.role,
     );
 
     return Response.json(issue, { status: 201 });

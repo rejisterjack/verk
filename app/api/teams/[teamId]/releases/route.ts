@@ -5,7 +5,7 @@
  *
  * POST — Create a release (members and above)
  *
- * PUT — Collection update (reorder stages or rename a pipeline)
+ * PUT — Assign or clear the release on an issue
  *
  * Part of the surface documented in lib/openapi (served at /api/openapi).
  */
@@ -22,14 +22,19 @@ export async function GET(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId, "GUEST");
+    const auth = await authenticateRequest(request, teamId, "GUEST");
+    const actor = { userId: auth.user.id!, role: auth.role };
     const issueId = new URL(request.url).searchParams.get("issueId");
-    // Ensure pipelines before listing: `listReleases` also ensures, so running both in
-    // parallel can race and create the same default pipeline twice.
-    const pipelines = await releases.ensurePipelines(teamId);
+    const pipelines = await releases.listPipelines(teamId);
     const [list, selected] = await Promise.all([
-      releases.listReleases(teamId),
-      issueId ? releases.listIssueRelease(issueId) : Promise.resolve(null),
+      releases.listReleases(
+        teamId,
+        actor,
+        request.nextUrl.searchParams.get("includeArchived") === "true",
+      ),
+      issueId
+        ? releases.listIssueRelease(teamId, issueId, actor)
+        : Promise.resolve(null),
     ]);
 
     return Response.json({
@@ -38,10 +43,19 @@ export async function GET(
         name: release.name,
         pipelineId: release.pipelineId,
         stageId: release.stageId,
+        owner: release.owner,
+        description: release.description,
+        targetDate: release.targetDate,
+        completedAt: release.completedAt,
+        version: release.version,
+        revision: release.revision,
+        archivedAt: release.archivedAt,
+        issueCount: release.issues.length,
       })),
       pipelines: pipelines.map((pipeline) => ({
         id: pipeline.id,
         name: pipeline.name,
+        type: pipeline.type,
         stages: pipeline.stages.map((stage) => ({
           id: stage.id,
           name: stage.name,
@@ -62,9 +76,12 @@ export async function POST(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId);
+    const auth = await authenticateRequest(request, teamId);
     const body = await request.json();
-    const release = await releases.createRelease(teamId, body);
+    const release = await releases.createRelease(teamId, body, {
+      userId: auth.user.id!,
+      role: auth.role,
+    });
 
     return Response.json(release, { status: 201 });
   } catch (error) {
@@ -79,13 +96,18 @@ export async function PUT(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId);
+    const auth = await authenticateRequest(request, teamId);
     const body = (await request.json()) as {
       issueId?: string;
       releaseId?: string | null;
       stageId?: string | null;
     };
 
+    if (!("releaseId" in body))
+      return Response.json(
+        { error: "Supply a release id or null to clear" },
+        { status: 400 },
+      );
     if (!body.issueId) {
       return Response.json({ error: "issueId required" }, { status: 400 });
     }
@@ -94,6 +116,7 @@ export async function PUT(
       body.issueId,
       body.releaseId ?? null,
       body.stageId,
+      { userId: auth.user.id!, role: auth.role },
     );
 
     return Response.json({ selected });

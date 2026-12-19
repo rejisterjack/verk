@@ -186,14 +186,17 @@ export default async function AuthorizePage({
               <div className="space-y-1.5">
                 <div className="flex cursor-pointer items-start gap-2.5 rounded-md border border-separator bg-surface px-3 py-2 text-[13px] text-foreground">
                   <input
-                    className="mt-0.5 accent-accent"
                     defaultChecked
+                    className="mt-0.5 accent-accent"
                     id="authorize-scope-write"
                     name="scope"
                     type="radio"
                     value="write"
                   />
-                  <label className="cursor-pointer" htmlFor="authorize-scope-write">
+                  <label
+                    className="cursor-pointer"
+                    htmlFor="authorize-scope-write"
+                  >
                     <span className="block font-medium">Read and write</span>
                     <span className="block text-[12px] text-muted">
                       {SCOPES.write}
@@ -208,7 +211,10 @@ export default async function AuthorizePage({
                     type="radio"
                     value="read"
                   />
-                  <label className="cursor-pointer" htmlFor="authorize-scope-read">
+                  <label
+                    className="cursor-pointer"
+                    htmlFor="authorize-scope-read"
+                  >
                     <span className="block font-medium">Read only</span>
                     <span className="block text-[12px] text-muted">
                       {READ_ONLY_COPY}

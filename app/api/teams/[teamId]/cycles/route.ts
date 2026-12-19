@@ -8,6 +8,7 @@
  * Part of the surface documented in lib/openapi (served at /api/openapi).
  */
 
+import { archivedPlanningRecords } from "@/lib/services/planning-archive";
 import { NextRequest } from "next/server";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
@@ -19,6 +20,12 @@ export async function GET(
 ) {
   try {
     const { teamId } = await context.params;
+    if (request.nextUrl.searchParams.get("archived") === "1") {
+      const actor = await authenticateRequest(request, teamId, "MEMBER");
+      return Response.json({
+        cycles: await archivedPlanningRecords(teamId, "cycle", actor.role),
+      });
+    }
 
     await authenticateRequest(request, teamId);
     const cycles = await cyclesService.listCycles(teamId);

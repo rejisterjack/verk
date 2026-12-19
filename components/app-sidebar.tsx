@@ -539,6 +539,7 @@ function FavoritesSection({
 }
 
 export function AppSidebar({
+  triageEnabled = true,
   teamSlug,
   teams,
   role,
@@ -548,6 +549,7 @@ export function AppSidebar({
   workspaceSlug,
   teamName,
 }: {
+  triageEnabled?: boolean;
   teamSlug: string;
   teams: TeamOption[];
   role: string;
@@ -612,12 +614,13 @@ export function AppSidebar({
         ]
       : []),
     {
-      href: `${base}/issues?assignee=me`,
+      href: `${base}/my-issues/assigned`,
       label: "My issues",
       icon: UserIcon,
       match: () =>
-        pathname.startsWith(`${base}/issues`) &&
-        search.get("assignee") === "me",
+        pathname.startsWith(`${base}/my-issues/`) ||
+        (pathname.startsWith(`${base}/issues`) &&
+          search.get("assignee") === "me"),
     },
   ];
 
@@ -660,11 +663,9 @@ export function AppSidebar({
             label: "Projects",
             icon: FolderIcon,
           },
-          {
-            href: `${base}/triage`,
-            label: "Triage",
-            icon: FunnelIcon,
-          },
+          ...(triageEnabled
+            ? [{ href: `${base}/triage`, label: "Triage", icon: FunnelIcon }]
+            : []),
           {
             href: `${base}/drafts`,
             label: "Drafts",

@@ -24,36 +24,22 @@ const loose = z.looseObject;
 
 /** An issue row, as every issue tool returns it. */
 const issue = loose({
-  id: z
-    .string()
-    .optional()
-    .describe("Pass this to tools that take an issue id"),
-  number: z
-    .number()
-    .optional()
-    .describe("The team's issue number, such as 12 in ACM-12"),
+  id: z.string().optional(),
+  number: z.number().optional(),
   title: z.string().optional(),
   status: z.string().optional(),
   priority: z.string().optional(),
   priorityValue: z
     .number()
     .optional()
-    .describe("Linear's priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low"),
+    .describe("0 none, 1 urgent, 2 high, 3 medium, 4 low"),
   priorityLabel: z.string().optional(),
-  estimateValue: z
-    .number()
-    .nullish()
-    .describe("The estimate as a number; null when there is none"),
+  estimateValue: z.number().nullish(),
   stateType: z
     .string()
     .optional()
     .describe("backlog, unstarted, started, completed or canceled"),
-  revision: z
-    .number()
-    .optional()
-    .describe(
-      "Send back as expectedRevision to avoid overwriting a newer change",
-    ),
+  revision: z.number().optional().describe("Use as expectedRevision"),
   workflowStatusId: z.string().nullish(),
   assigneeId: z.string().nullish(),
   projectId: z.string().nullish(),
@@ -80,10 +66,7 @@ const listOf = (key: string, description: string) =>
 /** A row with an id, plus whatever else a tool says about it. */
 const row = (extra: Record<string, z.ZodType> = {}) =>
   loose({
-    id: z
-      .string()
-      .optional()
-      .describe("Pass this to tools that take this record's id"),
+    id: z.string().optional(),
     ...extra,
   });
 
@@ -100,9 +83,67 @@ const proposal = loose({
 /** The open object: every tool's floor. A tool left on it fails the quality gate. */
 export const OPEN_OUTPUT = loose({});
 
+const personalSchedule = loose({
+  canRepeat: z.boolean(),
+  reminders: z.array(
+    loose({
+      id: z.string(),
+      note: z.string(),
+      revision: z.number(),
+      remindAt: z.string(),
+    }),
+  ),
+  repeat: loose({
+    id: z.string(),
+    userId: z.string(),
+    canManage: z.boolean(),
+    revision: z.number(),
+    frequency: z.string(),
+    every: z.number(),
+    timeZone: z.string(),
+    nextAt: z.string(),
+    endsAt: z.string().nullable(),
+    paused: z.boolean(),
+  }).nullable(),
+});
+
 /** Specific shapes, by tool name. */
 export const OUTPUT_SCHEMAS: Record<string, z.ZodType> = {
   // ---- Issues ----
+  get_issue_schedule: personalSchedule,
+  update_issue_schedule: loose({ schedule: personalSchedule.nullable() }),
+  list_notifications: loose({
+    more: z.boolean(),
+    unread: z.number(),
+    items: z.array(
+      loose({
+        id: z.string(),
+        teamId: z.string(),
+        type: z.string(),
+        title: z.string(),
+        body: z.string(),
+        issueId: z.string().nullable(),
+        readAt: z.string().nullable(),
+        snoozedUntil: z.string().nullable(),
+        createdAt: z.string(),
+      }),
+    ),
+  }),
+  update_notifications: loose({ count: z.number() }),
+  list_issue_state_history: loose({
+    more: z.boolean(),
+    intervals: z.array(
+      loose({
+        id: z.string(),
+        issueId: z.string(),
+        name: z.string(),
+        type: z.string(),
+        stateId: z.string().nullable(),
+        startedAt: z.string(),
+        endedAt: z.string().nullable(),
+      }),
+    ),
+  }),
   list_issues: loose({
     issues: z.array(issue),
     nextCursor: z

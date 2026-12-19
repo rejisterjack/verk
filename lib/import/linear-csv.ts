@@ -8,6 +8,15 @@ export type LinearCsvRow = {
   title: string;
   description: string;
   status: IssueStatus;
+  stateName?: string;
+  milestone?: string;
+  creatorEmail?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  startedAt?: string;
+  completedAt?: string;
+  canceledAt?: string;
+  archivedAt?: string;
   priority: Priority;
   /** A Verk estimate value (`THREE`, `NONE`), from Linear's numeric Estimate column. */
   estimate: string;
@@ -95,6 +104,20 @@ export function parseLinearCsv(text: string): LinearCsvRow[] {
   ]);
   const labelsIdx = headerIndex(headers, ["labels", "label"]);
   const projectIdx = headerIndex(headers, ["project", "project name"]);
+  const milestoneIdx = headerIndex(headers, ["milestone", "project milestone"]);
+  const creatorIdx = headerIndex(headers, [
+    "creator email",
+    "creator",
+    "created by",
+  ]);
+  const times = {
+    createdAt: headerIndex(headers, ["created at", "created"]),
+    updatedAt: headerIndex(headers, ["updated at", "updated"]),
+    startedAt: headerIndex(headers, ["started at"]),
+    completedAt: headerIndex(headers, ["completed at", "completed"]),
+    canceledAt: headerIndex(headers, ["canceled at", "cancelled at"]),
+    archivedAt: headerIndex(headers, ["archived at"]),
+  };
   const dueIdx = headerIndex(headers, ["due date", "due"]);
   const parentIdx = headerIndex(headers, [
     "parent issue",
@@ -133,7 +156,22 @@ export function parseLinearCsv(text: string): LinearCsvRow[] {
     const cycle = cell(cells, cycleIdx);
     const identifier = cell(cells, idIdx);
 
+    const dates: Partial<Record<keyof typeof times, string>> = {};
+    for (const name of Object.keys(times) as (keyof typeof times)[]) {
+      const raw = cell(cells, times[name]);
+      if (!raw) continue;
+      const stamp = new Date(raw);
+      if (!Number.isFinite(stamp.getTime()))
+        throw new Error(`Invalid ${name} on ${identifier || title}`);
+      dates[name] = stamp.toISOString();
+    }
+    const creator = cell(cells, creatorIdx).toLowerCase();
+    const milestone = cell(cells, milestoneIdx);
     rows.push({
+      ...dates,
+      ...(milestone ? { milestone } : {}),
+      ...(creator.includes("@") ? { creatorEmail: creator } : {}),
+      ...(cell(cells, statusIdx) ? { stateName: statusRaw } : {}),
       ...(identifier ? { identifier } : {}),
       title: title.slice(0, 200),
       // Keep the description's own line breaks and spacing (as `\n`, whatever the file used);

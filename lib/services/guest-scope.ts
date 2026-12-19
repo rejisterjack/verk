@@ -3,7 +3,7 @@ import type { Role } from "@/lib/generated/prisma/client";
 
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
-import { assertRole } from "@/lib/roles";
+import { assertRole, lowerRole } from "@/lib/roles";
 import { type AuditEvent, recordAudit } from "@/lib/audit";
 
 export type IssueAccess = {
@@ -169,4 +169,28 @@ export async function setGuestProjects(
       : `Gave guest ${membership.user.name ?? membership.user.email} access to the whole team`,
     metadata: { projects: ids.length },
   });
+}
+
+/** Derive access from active membership and cap it at the calling credential's role. */
+export async function discussionScope(
+  teamId: string,
+  userId: string,
+  role?: Role,
+) {
+  if (!userId) throw new AuthError("Issue not found", "NOT_FOUND", 404);
+  const member = await prisma.membership.findUnique({
+    where: { userId_teamId: { userId, teamId } },
+    select: {
+      role: true,
+      guestProjectIds: true,
+      user: { select: { disabled: true } },
+    },
+  });
+  if (!member || member.user.disabled)
+    throw new AuthError("Issue not found", "NOT_FOUND", 404);
+  const scope = await readableIssueScope(teamId, userId, {
+    role: role ? lowerRole(member.role, role) : member.role,
+    guestProjectIds: member.guestProjectIds,
+  });
+  return { teamId, ...(scope ? { AND: [scope] } : {}) };
 }

@@ -8,7 +8,12 @@ const db = vi.hoisted(() => ({
     updateMany: vi.fn(),
     deleteMany: vi.fn(),
   },
-  issueDeletion: { createMany: vi.fn(), upsert: vi.fn(), findMany: vi.fn() },
+  issueDeletion: {
+    createMany: vi.fn(),
+    upsert: vi.fn(),
+    findMany: vi.fn(),
+    updateMany: vi.fn(),
+  },
   issueLabel: { createMany: vi.fn(), deleteMany: vi.fn() },
   label: { count: vi.fn() },
   $transaction: vi.fn(),
@@ -23,11 +28,11 @@ vi.mock("@/lib/services/webhooks", () => ({
 }));
 
 import {
-  ARCHIVE_RETENTION_DAYS,
+  DELETED_RETENTION_DAYS,
   archiveIssue,
   bulkUpdateIssues,
   listIssues,
-  purgeArchivedIssues,
+  purgeDeletedIssues,
   restoreIssue,
   syncIssues,
 } from "@/lib/services/issues";
@@ -117,24 +122,28 @@ describe("archiveIssue / restoreIssue", () => {
   });
 });
 
-describe("purgeArchivedIssues", () => {
-  it("deletes only issues archived longer than the retention window", async () => {
+describe("purgeDeletedIssues", () => {
+  it("drops only what is needed to restore issues deleted past the recovery window", async () => {
     const now = new Date("2026-12-01T00:00:00Z");
 
-    db.issue.findMany.mockResolvedValue([{ id: "a", teamId: "t1" }]);
-    const purged = await purgeArchivedIssues(now);
-    const cutoff = db.issue.findMany.mock.calls[0]![0].where.archivedAt.lt;
+    db.issueDeletion.updateMany.mockResolvedValue({ count: 2 });
+    const purged = await purgeDeletedIssues(now);
+    const { where, data } = db.issueDeletion.updateMany.mock.calls[0]![0];
 
-    expect(purged).toBe(1);
-    expect(now.getTime() - cutoff.getTime()).toBe(
-      ARCHIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+    expect(purged).toBe(2);
+    expect(now.getTime() - where.deletedAt.lt.getTime()).toBe(
+      DELETED_RETENTION_DAYS * 24 * 60 * 60 * 1000,
     );
-    // tombstones keep offline clients in sync
-    expect(db.issueDeletion.createMany).toHaveBeenCalled();
+    // A tombstone is only touched once, and it stays: offline caches still need it.
+    expect(where.purgedAt).toBeNull();
+    expect(data.purgedAt).toBe(now);
   });
 
-  it("does nothing when nothing is old enough", async () => {
-    expect(await purgeArchivedIssues()).toBe(0);
+  it("never deletes an archived issue, however long it has sat in the archive", async () => {
+    await purgeDeletedIssues();
+
+    expect(db.issue.findMany).not.toHaveBeenCalled();
+    expect(db.issue.deleteMany).not.toHaveBeenCalled();
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 });

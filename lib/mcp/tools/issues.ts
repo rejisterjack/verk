@@ -161,17 +161,27 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
       if (wanted.includes("comments")) {
         const { listComments } = await import("@/lib/services/comments");
 
-        sections.comments = await listComments(ctx.teamId, issue.id);
+        sections.comments = await listComments(
+          ctx.teamId,
+          issue.id,
+          ctx.userId,
+          ctx.role,
+        );
       }
       if (wanted.includes("subIssues")) {
         const { listSubIssues } = await import("@/lib/services/sub-issues");
 
-        sections.subIssues = await listSubIssues(ctx.teamId, issue.id);
+        sections.subIssues = await listSubIssues(
+          ctx.teamId,
+          issue.id,
+          ctx.userId,
+          ctx.role,
+        );
       }
       if (wanted.includes("relations")) {
         const { listRelations } = await import("@/lib/services/relations");
 
-        sections.relations = await listRelations(ctx.teamId, issue.id);
+        sections.relations = await listRelations(ctx.teamId, issue.id, ctx);
       }
 
       return json({
@@ -445,7 +455,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
     {
       title: "Archive issue",
       description:
-        "Archive an issue, by id, and return it. It leaves lists and boards and is deleted for good after 30 days unless restored. Use when work should be kept but hidden. Don't use when the work is simply finished (update_issue with status DONE). restore_issue undoes this within 30 days.",
+        "Archive an issue, by id, and return it. It leaves lists, boards and counts, and stays in the archive until somebody deletes it. Use when work should be kept but hidden. Don't use when the work is simply finished (update_issue with status DONE). restore_issue brings it back any time.",
       inputSchema: { id: z.string() },
     },
     async (args) => {
@@ -507,7 +517,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
     {
       title: "Bulk update issues",
       description:
-        "Apply one change to 1 to 200 issues by id and report, per id, which succeeded and which failed. action is update (the default), archive, restore or delete; patch holds the fields and labels to change. dryRun lists the issues as they are now and returns a previewToken; send it back to apply the change only if they are all still as shown. Use when the same change fits many issues. Don't use when it is one issue (update_issue) or when each issue needs a different change. delete is permanent, so prefer archive unless told otherwise.",
+        "Apply one change to 1 to 200 issues by id and report, per id, which succeeded and which failed. action is update (the default), archive, restore or delete; patch holds the fields and labels to change. dryRun lists the issues as they are now and returns a previewToken; send it back to apply the change only if they are all still as shown. Use when the same change fits many issues. Don't use when it is one issue (update_issue) or when each issue needs a different change. delete can be undone for 30 days.",
       inputSchema: {
         ids: z.array(z.string()).min(1).max(200),
         action: z.enum(["update", "archive", "restore", "delete"]).optional(),
@@ -601,12 +611,12 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
 
           if (action === "delete") {
             warnings.push(
-              "delete is permanent: nothing brings these issues back. archive can be undone for 30 days",
+              "delete moves these issues to Recently deleted, where they can be restored for 30 days",
             );
           }
           if (action === "archive") {
             warnings.push(
-              "archived issues are deleted after 30 days unless restored",
+              "archived issues stay in the archive until somebody deletes them",
             );
           }
           const archived = targets.filter(
@@ -744,6 +754,8 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         args.issueId,
         { toIssueId: args.toIssueId, type: args.type },
         ctx.userId,
+        undefined,
+        { role: ctx.role },
       );
 
       if (relation?.id) {
@@ -769,7 +781,12 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
     },
     async (args) => {
       const { listSubIssues } = await import("@/lib/services/sub-issues");
-      const result = await listSubIssues(ctx.teamId, args.id);
+      const result = await listSubIssues(
+        ctx.teamId,
+        args.id,
+        ctx.userId,
+        ctx.role,
+      );
 
       return {
         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -800,6 +817,7 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
         parentId,
         ctx.userId,
         normalizeLinearWrite(rest),
+        ctx.role,
       );
 
       if (issue) {

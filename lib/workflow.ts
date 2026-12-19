@@ -77,7 +77,7 @@ export function defaultForType<T extends StatusRow>(
   type: WorkflowStatusType,
 ): T | undefined {
   return rows
-    .filter((row) => row.type === type)
+    .filter((row) => row.type === type && row.key !== "duplicate")
     .sort((a, b) => a.position - b.position)[0];
 }
 
@@ -113,7 +113,11 @@ export function deletionBlocker(rows: StatusRow[], id: string): string | null {
   const target = rows.find((row) => row.id === id);
 
   if (!target) return "Status not found";
-  const sameType = rows.filter((row) => row.type === target.type);
+  if (target.key === "duplicate")
+    return "Duplicate is a reserved workflow status";
+  const sameType = rows.filter(
+    (row) => row.type === target.type && row.key !== "duplicate",
+  );
 
   if (sameType.length <= 1) {
     return `A team needs at least one ${TYPE_LABELS[target.type].toLowerCase()} status`;

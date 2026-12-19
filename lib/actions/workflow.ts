@@ -66,3 +66,12 @@ export async function deleteStatusAction(
     workflow.deleteWorkflowStatus(teamId, statusId, moveToId, role),
   );
 }
+
+export async function setDefaultStatusAction(
+  teamSlug: string,
+  statusId: string | null,
+) {
+  return run(teamSlug, ({ teamId, role }) =>
+    workflow.setDefaultIssueState(teamId, statusId, role),
+  );
+}

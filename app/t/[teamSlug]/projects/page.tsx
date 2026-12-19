@@ -1,3 +1,4 @@
+import { discussionScope } from "@/lib/services/guest-scope";
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 
@@ -30,11 +31,19 @@ export default async function ProjectsPage({
 
   const [projects, initiatives, members, issueStats] = await Promise.all([
     projectsService.listProjects(teamId, teamCtx.user.id),
-    projectsService.listInitiatives(teamId),
+    projectsService.listInitiatives(teamId,teamCtx.membership),
     membersService.listMembers(teamId),
     prisma.issue.groupBy({
       by: ["projectId", "status"],
-      where: { teamId, projectId: { not: null }, archivedAt: null },
+      where: {
+        ...(await discussionScope(
+          teamId,
+          teamCtx.user.id,
+          teamCtx.membership.role,
+        )),
+        projectId: { not: null },
+        archivedAt: null,
+      },
       _count: { _all: true },
     }),
   ]);
@@ -54,7 +63,8 @@ export default async function ProjectsPage({
 
   async function createProject(formData: FormData) {
     "use server";
-    const ctx = await requireTeamBySlug(teamSlug);
+    const ctx = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (ctx.team.id !== teamId) notFound();
     const name = String(formData.get("name") ?? "").trim();
 
     if (!name) return;
@@ -70,6 +80,7 @@ export default async function ProjectsPage({
       ...(statusRaw ? { status: statusRaw } : {}),
       leadId: leadId || null,
       initiativeId: initiativeId || null,
+      initiativeIds: formData.getAll("initiativeIds").map(String),
       startDate: startRaw ? new Date(startRaw) : null,
       targetDate: targetRaw ? new Date(targetRaw) : null,
     });

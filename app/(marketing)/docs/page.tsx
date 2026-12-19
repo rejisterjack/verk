@@ -1,4 +1,5 @@
 import { Metadata } from "next";
+import NextLink from "next/link";
 
 import { DocsCodeBlock } from "@/components/docs/code-block";
 import { siteConfig } from "@/config/site";
@@ -150,9 +151,12 @@ bun run dev`}
             title="MCP for AI agents"
           >
             <p>
-              Create an API key in Team Settings → API keys, then point your
-              agent at <InlineCode>{"{AUTH_URL}/api/mcp"}</InlineCode> with{" "}
-              <InlineCode>Authorization: Bearer verk_…</InlineCode>.
+              Point your agent at{" "}
+              <InlineCode>{"{AUTH_URL}/api/mcp"}</InlineCode>. That is the whole
+              setup: the host registers itself, opens Verk for you to sign in,
+              and you choose the team and the access level. For a host that must
+              never write, use{" "}
+              <InlineCode>{"{AUTH_URL}/api/mcp/readonly"}</InlineCode>.
             </p>
             <p>
               For reliable workflows, install the portable Verk Agent Skill from{" "}
@@ -175,28 +179,37 @@ bun run dev`}
               code={`{
   "mcpServers": {
     "verk": {
-      "url": "https://your-app.vercel.app/api/mcp",
-      "headers": {
-        "Authorization": "Bearer verk_your_key"
-      }
+      "url": "https://your-app.vercel.app/api/mcp"
     }
   }
 }`}
               label="mcp.json"
             />
             <p>
-              Codex CLI can keep the key outside project files and register the
-              deployment directly:
+              Claude Code and Codex CLI connect from the terminal and sign in
+              when they first need to:
             </p>
             <DocsCodeBlock
-              code={`export VERK_API_KEY="verk_..."
-codex mcp add verk \\
-  --url "https://your-app.vercel.app/api/mcp" \\
-  --bearer-token-env-var VERK_API_KEY`}
-              label="codex cli"
+              code={`claude mcp add --transport http verk https://your-app.vercel.app/api/mcp
+codex mcp add verk --url https://your-app.vercel.app/api/mcp`}
+              label="terminal"
             />
             <p>
-              73 tools in five parts: issues, planning, knowledge, agent and
+              For an unattended agent, create a key in Team Settings → API keys
+              and send <InlineCode>Authorization: Bearer verk_…</InlineCode>{" "}
+              instead. Every host&apos;s steps are in{" "}
+              <a
+                className="font-medium text-accent hover:underline"
+                href={`${siteConfig.links.github}/blob/main/docs/mcp.md`}
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                docs/mcp.md
+              </a>
+              .
+            </p>
+            <p>
+              78 tools in five parts: issues, planning, knowledge, agent and
               admin. A host with a small tool budget can take one part with{" "}
               <InlineCode>{"?tools="}</InlineCode> on the MCP URL; without it
               every tool is offered. The <InlineCode>tools/list</InlineCode>{" "}
@@ -238,12 +251,13 @@ codex mcp add verk \\
               routes under <InlineCode>/api/workspaces</InlineCode>,
               authenticated with the same <InlineCode>Bearer</InlineCode> key.
               The machine-readable catalog is{" "}
-              <a
+              <NextLink
                 className="font-medium text-accent hover:underline"
                 href="/api/openapi"
+                prefetch={false}
               >
                 /api/openapi
-              </a>
+              </NextLink>
               .
             </p>
             <ul className="list-disc space-y-2 pl-5">

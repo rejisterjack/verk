@@ -37,8 +37,8 @@ export default async function TeamDocsPage({
   }
   const [docs, projects, initiatives] = await Promise.all([
     listDocuments(teamCtx.team.id),
-    projectsService.listProjects(teamCtx.team.id),
-    projectsService.listInitiatives(teamCtx.team.id),
+    projectsService.listProjects(teamCtx.team.id,teamCtx.user.id),
+    projectsService.listInitiatives(teamCtx.team.id,teamCtx.membership),
   ]);
   const projectName = new Map(
     projects.map((project) => [project.id, project.name]),

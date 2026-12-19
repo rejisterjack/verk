@@ -58,6 +58,7 @@ export const TOOLSET_NAMES = [
   "knowledge",
   "admin",
   "core",
+  "linear",
   "readonly",
 ] as const;
 

@@ -5,8 +5,8 @@ import { ZodError } from "zod";
 import { AuthError } from "@/lib/errors";
 import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { SubmitButton as Button } from "@/components/submit-button";
-import { CreateWebhookForm } from "@/components/webhooks-form";
-import { parseWebhookFormat } from "@/lib/webhook-envelope";
+import { CreateWebhookForm, ResourceChoices } from "@/components/webhooks-form";
+import { parseWebhookFormat, completeResources } from "@/lib/webhook-envelope";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as webhooksService from "@/lib/services/webhooks";
 
@@ -15,7 +15,7 @@ export default async function WebhooksPage({
   searchParams,
 }: {
   params: Promise<{ teamSlug: string }>;
-  searchParams: Promise<{ secret?: string; created?: string; error?: string }>;
+  searchParams: Promise<{ error?: string }>;
 }) {
   const { teamSlug } = await params;
   const query = await searchParams;
@@ -28,7 +28,14 @@ export default async function WebhooksPage({
   }
 
   const teamId = teamCtx.team.id;
-  const userId = teamCtx.user.id!;
+
+  async function currentAdmin() {
+    const fresh = await requireTeamBySlug(teamSlug, "ADMIN");
+
+    if (fresh.team.id !== teamId) notFound();
+
+    return fresh.user.id;
+  }
   const [hooks, deliveries] = await Promise.all([
     webhooksService.listWebhooks(teamId),
     webhooksService.listDeliveries(teamId, 25),
@@ -39,9 +46,9 @@ export default async function WebhooksPage({
     let hook;
 
     try {
-      hook = await webhooksService.createWebhook(teamId, userId, {
+      hook = await webhooksService.createWebhook(teamId, await currentAdmin(), {
         url: String(formData.get("url") ?? ""),
-        events: ["issue.created", "issue.updated", "comment.created"],
+        resourceTypes: formData.getAll("resourceTypes"),
         format: parseWebhookFormat(formData.get("format")),
       });
     } catch (error) {
@@ -49,41 +56,26 @@ export default async function WebhooksPage({
         error instanceof AuthError
           ? error.message
           : error instanceof ZodError
-            ? "Enter a valid webhook URL."
+            ? "Enter a valid webhook URL and select at least one resource."
             : "Could not add that webhook.";
 
-      redirect(
-        `/t/${teamSlug}/settings/webhooks?error=${encodeURIComponent(message)}`,
-      );
+      return { error: message };
     }
-
     revalidatePath(`/t/${teamSlug}/settings/webhooks`);
-    redirect(
-      `/t/${teamSlug}/settings/webhooks?created=${hook.id}&secret=${encodeURIComponent(hook.secret)}`,
-    );
+
+    return { secret: hook.secret };
   }
 
   return (
     <SettingsPage width="md">
       <SettingsHeader
-        description="POST JSON to your endpoint on issue and comment events"
+        description="Choose which resources send signed updates to your endpoint"
         title="Webhooks"
       />
       {query.error ? (
         <p className="mb-4 rounded-xl border border-danger/40 bg-danger-soft p-3 text-sm text-danger-soft-foreground">
           {query.error}
         </p>
-      ) : null}
-      {query.secret ? (
-        <div className="mb-4 rounded-xl border border-warning/40 bg-warning-soft p-3.5 text-sm">
-          <p className="font-medium text-warning-soft-foreground">
-            Copy your signing secret now
-          </p>
-          <p className="mt-1 break-all font-mono text-xs text-foreground">
-            {query.secret}
-          </p>
-          <p className="mt-2 text-xs text-muted">It will not be shown again.</p>
-        </div>
       ) : null}
       <CreateWebhookForm action={create} />
       {hooks.length > 0 ? (
@@ -101,6 +93,46 @@ export default async function WebhooksPage({
                   {h.events.join(", ")}
                 </p>
               </div>
+              <details className="order-last basis-full text-xs">
+                <summary className="cursor-pointer text-accent">
+                  Edit subscriptions
+                </summary>
+                <form
+                  action={async (data) => {
+                    "use server";
+                    const actor = { id: await currentAdmin() };
+                    const resourceTypes = data.getAll("resourceTypes");
+
+                    if (!resourceTypes.length)
+                      redirect(
+                        `/t/${teamSlug}/settings/webhooks?error=Select%20a%20resource`,
+                      );
+                    await webhooksService.updateWebhook(
+                      teamId,
+                      h.id,
+                      { resourceTypes },
+                      actor,
+                    );
+                    revalidatePath(`/t/${teamSlug}/settings/webhooks`);
+                  }}
+                  className="mt-2 space-y-3"
+                >
+                  <ResourceChoices
+                    selected={
+                      h.resourceTypes.length
+                        ? h.resourceTypes
+                        : completeResources(h.events)
+                    }
+                  />
+                  <p className="text-muted">
+                    Saving replaces every event selection, including individual
+                    events and custom subscriptions.
+                  </p>
+                  <Button size="sm" type="submit" variant="secondary">
+                    Save subscriptions
+                  </Button>
+                </form>
+              </details>
               <div className="flex gap-1">
                 <form
                   action={async () => {
@@ -109,7 +141,7 @@ export default async function WebhooksPage({
                       teamId,
                       h.id,
                       !h.disabledAt,
-                      { id: userId },
+                      { id: await currentAdmin() },
                     );
                     revalidatePath(`/t/${teamSlug}/settings/webhooks`);
                     redirect(`/t/${teamSlug}/settings/webhooks`);
@@ -123,7 +155,7 @@ export default async function WebhooksPage({
                   action={async () => {
                     "use server";
                     await webhooksService.deleteWebhook(teamId, h.id, {
-                      id: userId,
+                      id: await currentAdmin(),
                     });
                     revalidatePath(`/t/${teamSlug}/settings/webhooks`);
                     redirect(`/t/${teamSlug}/settings/webhooks`);
@@ -181,6 +213,7 @@ export default async function WebhooksPage({
                   <form
                     action={async () => {
                       "use server";
+                      await currentAdmin();
                       await webhooksService.retryDelivery(teamId, d.id);
                       revalidatePath(`/t/${teamSlug}/settings/webhooks`);
                     }}

@@ -29,9 +29,9 @@ export async function GET(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId, "GUEST");
+    const actor=await authenticateRequest(request, teamId, "GUEST");
 
-    return Response.json({ initiatives: await listInitiatives(teamId) });
+    return Response.json({ initiatives: await listInitiatives(teamId,{role:actor.role,guestProjectIds:actor.guestProjectIds??[]}) });
   } catch (error) {
     return jsonError(error);
   }

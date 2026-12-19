@@ -481,7 +481,9 @@ export async function pruneOAuthCodes(): Promise<number> {
 
 /**
  * Drop self-registered clients that nobody ever approved after DYNAMIC_CLIENT_IDLE_DAYS, so
- * open registration cannot grow the table without end. An approved client has issued a code.
+ * open registration cannot grow the table without end: a client nobody approved, or one
+ * whose connections were all revoked, goes once it has been idle for DYNAMIC_CLIENT_IDLE_DAYS.
+ * A client still in use keeps at least one unrevoked connection.
  */
 export async function pruneOAuthClients(): Promise<number> {
   const idleSince = new Date(
@@ -490,9 +492,9 @@ export async function pruneOAuthClients(): Promise<number> {
   const result = await prisma.oAuthApp.deleteMany({
     where: {
       isDynamic: true,
-      lastUsedAt: null,
       createdAt: { lt: idleSince },
-      apiKeys: { none: {} },
+      OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: idleSince } }],
+      apiKeys: { none: { revokedAt: null } },
       codes: { none: {} },
     },
   });

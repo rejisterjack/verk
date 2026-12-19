@@ -35,8 +35,10 @@ type IssueRow = {
 };
 
 type TeamRow = {
+  slug: string;
   id: string;
   name: string;
+  triageEnabled: boolean;
   triageAutoApply: boolean | null;
   triageOwnerId: string | null;
   slackChannelId: string | null;
@@ -103,18 +105,18 @@ async function teamFor(context: EventContext): Promise<TeamRow | null> {
 }
 
 async function dispatchWebhooks(
-  event: string,
-  teamId: string,
+  type: string,
+  event: DomainEvent,
   body: unknown,
   extra?: { updatedFrom?: Record<string, unknown> | null },
 ) {
   const { dispatchWebhooks: dispatch } =
     await import("@/lib/services/webhooks");
 
-  // The fourth argument is only for hooks that asked for Linear's envelope; the Verk body is
-  // unchanged. It is left out when absent so a caller that does not pass it sees no new argument.
-  if (extra?.updatedFrom) await dispatch(teamId, event, body, extra);
-  else await dispatch(teamId, event, body, undefined);
+  await dispatch(event.teamId, type, body, {
+    ...extra,
+    actorId: event.actorId,
+  });
 }
 
 async function recordActivity(
@@ -160,7 +162,7 @@ registerEventHandlers("issue.created", [
     run: async ({ event, snapshot: raw }) => {
       const { issue } = snapshot<IssueCreatedSnapshot>(raw);
 
-      await dispatchWebhooks("issue.created", event.teamId, issue);
+      await dispatchWebhooks("issue.created", event, issue);
     },
   },
   {
@@ -169,7 +171,7 @@ registerEventHandlers("issue.created", [
       const { issue } = snapshot<IssueCreatedSnapshot>(context.snapshot);
       const team = await teamFor(context);
 
-      if (!team?.triageAutoApply) return;
+      if (!team?.triageAutoApply || team.triageEnabled === false) return;
       const { suggestTriage } = await import("@/lib/ai");
       const labels = await prisma.label.findMany({
         where: { teamId: context.event.teamId },
@@ -207,7 +209,12 @@ registerEventHandlers("issue.created", [
       const { issue } = snapshot<IssueCreatedSnapshot>(context.snapshot);
       const team = await teamFor(context);
 
-      if (issue.assigneeId || !team?.triageOwnerId) return;
+      if (
+        issue.assigneeId ||
+        !team?.triageOwnerId ||
+        team.triageEnabled === false
+      )
+        return;
       if (team.triageOwnerId === context.event.actorId) return;
       const { emailInboxNotices, filterUnmuted } =
         await import("@/lib/services/notifications");
@@ -300,7 +307,8 @@ registerEventHandlers("issue.updated", [
       const { before, after, changes } = snapshot<IssueUpdatedSnapshot>(raw);
       const actor = actorId(event);
 
-      if (!after || !actor || !event.resourceId) return;
+      // A team rule closing an issue has no actor, and still tells the subscribers.
+      if (!after || !event.resourceId) return;
       if (!changes.status || changes.status === before.status) return;
       const { notifyIssueSubscribers } =
         await import("@/lib/services/notifications");
@@ -308,7 +316,7 @@ registerEventHandlers("issue.updated", [
       await notifyIssueSubscribers({
         teamId: event.teamId,
         issueId: event.resourceId,
-        actorId: actor,
+        actorId: actor ?? null,
         type: "STATUS_CHANGED",
         title: `Status changed: ${after.title}`,
       });
@@ -397,7 +405,7 @@ registerEventHandlers("issue.updated", [
       const { before, after, changes } = snapshot<IssueUpdatedSnapshot>(raw);
 
       if (after) {
-        await dispatchWebhooks("issue.updated", event.teamId, after, {
+        await dispatchWebhooks("issue.updated", event, after, {
           updatedFrom: updatedFromOf(before, changes),
         });
       }
@@ -436,7 +444,7 @@ registerEventHandlers("issue.deleted", [
   {
     name: "webhooks",
     run: async ({ event }) => {
-      await dispatchWebhooks("issue.deleted", event.teamId, {
+      await dispatchWebhooks("issue.deleted", event, {
         id: event.resourceId,
       });
     },
@@ -467,12 +475,65 @@ for (const type of ["issue.archived", "issue.restored"] as const) {
       run: async ({ event, snapshot: raw }) => {
         const { issue } = snapshot<IssueSnapshot>(raw);
 
-        await dispatchWebhooks(type, event.teamId, issue);
+        await dispatchWebhooks(type, event, issue);
+      },
+    },
+  ]);
+}
+for(const type of ["projectUpdate.created","initiativeUpdate.created"]){
+ registerEventHandlers(type,[{name:"planning-subscribers",run:async({event})=>{
+ const {distributeUpdate}=await import("./planning-subscriptions");
+ await distributeUpdate(event)
+ }}])
+}
+for (const type of [
+  "release.created",
+  "release.updated",
+  "release.deleted",
+  "releaseNote.created",
+  "releaseNote.updated",
+  "initiativeUpdate.created",
+  "initiativeUpdate.updated",
+]) {
+  registerEventHandlers(type, [
+    {
+      name: "webhooks",
+      run: async ({ event, snapshot: raw }) => {
+        const body = { ...snapshot<Record<string, unknown>>(raw) };
+        delete body.deliveryKey;
+        delete body.projectSnapshot;
+        await dispatchWebhooks(type, event, body);
       },
     },
   ]);
 }
 
+registerEventHandlers("comment.updated", [
+  {
+    name: "webhooks",
+    run: async ({ event, snapshot: raw }) => {
+      const { comment, previous } = snapshot<{
+        comment: unknown;
+        previous: Record<string, unknown>;
+      }>(raw);
+      await dispatchWebhooks("comment.updated", event, comment, {
+        updatedFrom: previous,
+      });
+    },
+  },
+]);
+registerEventHandlers("comment.deleted", [
+  {
+    name: "webhooks",
+    run: async ({ event }) => {
+      const { issueId, ids } = payload<{ issueId: string; ids: string[] }>(
+        event,
+      );
+      for (const id of ids)
+        await dispatchWebhooks("comment.deleted", event, { id, issueId });
+    },
+  },
+]);
 registerEventHandlers("comment.created", [
   {
     name: "subscribers",
@@ -511,7 +572,7 @@ registerEventHandlers("comment.created", [
     run: async ({ event, snapshot: raw }) => {
       const { comment } = snapshot<CommentSnapshot>(raw);
 
-      await dispatchWebhooks("comment.created", event.teamId, comment);
+      await dispatchWebhooks("comment.created", event, comment);
     },
   },
   {
@@ -546,7 +607,11 @@ for (const type of ["attachment.created", "attachment.deleted"] as const) {
       run: async ({ event }) => {
         const { issueId, name } = payload<AttachmentPayload>(event);
 
-        await dispatchWebhooks(type, event.teamId, { issueId, name });
+        await dispatchWebhooks(type, event, {
+          id: event.resourceId,
+          issueId,
+          name,
+        });
       },
     },
   ]);
@@ -556,7 +621,7 @@ registerEventHandlers("cycle.advanced", [
   {
     name: "webhooks",
     run: async ({ event }) => {
-      await dispatchWebhooks("cycle.advanced", event.teamId, {
+      await dispatchWebhooks("cycle.advanced", event, {
         cycleId: payload<{ cycleId: string }>(event).cycleId,
       });
     },
@@ -592,7 +657,7 @@ registerEventHandlers("issue.parent_changed", [
   {
     name: "webhooks",
     run: async ({ event }) => {
-      await dispatchWebhooks("issue.updated", event.teamId, {
+      await dispatchWebhooks("issue.updated", event, {
         id: event.resourceId,
         parentId: payload<ParentChangedPayload>(event).parentId,
       });
@@ -679,4 +744,42 @@ async function notifyMentions(
     body: body.slice(0, 200),
     issueId,
   });
+}
+type ProjectUpdateSnapshot = {
+  update: { id: string; projectId: string; health: string };
+  projectName?: string;
+  previous?: Record<string, unknown>;
+};
+for (const type of ["projectUpdate.created", "projectUpdate.updated"]) {
+  registerEventHandlers(type, [
+    {
+      name: "webhooks",
+      run: async ({ event, snapshot: raw }) => {
+        const { update, previous } = snapshot<ProjectUpdateSnapshot>(raw);
+        await dispatchWebhooks(type, event, update, { updatedFrom: previous });
+      },
+    },
+    {
+      name: "legacy-project-webhook",
+      run: async ({ event, snapshot: raw }) => {
+        if (type !== "projectUpdate.created") return;
+        const { update } = snapshot<ProjectUpdateSnapshot>(raw);
+        await dispatchWebhooks("project.updated", event, update);
+      },
+    },
+    {
+      name: "slack",
+      run: async (ctx) => {
+        if (type !== "projectUpdate.created") return;
+        const { update, projectName } = snapshot<ProjectUpdateSnapshot>(
+          ctx.snapshot,
+        );
+        const team = await teamFor(ctx);
+        await notifySlack(
+          team,
+          `Project update on ${projectName}: ${update.health}. ${process.env.AUTH_URL ?? ""}/t/${team?.slug ?? ""}/projects/${update.projectId}`,
+        );
+      },
+    },
+  ]);
 }

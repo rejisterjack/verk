@@ -84,16 +84,18 @@ describe("a person's own connections", () => {
 });
 
 describe("pruneOAuthClients", () => {
-  it("drops only self-registered clients that nobody ever approved", async () => {
+  it("drops only self-registered clients that can no longer act, once idle", async () => {
     db.oAuthApp.deleteMany.mockResolvedValue({ count: 2 });
 
     await expect(pruneOAuthClients()).resolves.toBe(2);
     expect(db.oAuthApp.deleteMany).toHaveBeenCalledWith({
       where: {
         isDynamic: true,
-        lastUsedAt: null,
         createdAt: { lt: expect.any(Date) },
-        apiKeys: { none: {} },
+        // Never approved, or not used for as long.
+        OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: expect.any(Date) } }],
+        // No connection of this client is still live.
+        apiKeys: { none: { revokedAt: null } },
         codes: { none: {} },
       },
     });

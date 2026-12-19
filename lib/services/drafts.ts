@@ -1,3 +1,5 @@
+import { parseDateTime, toZoned } from "@internationalized/date";
+
 import { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import {
@@ -9,7 +11,102 @@ import {
   sanitizeDraftFields,
 } from "@/lib/drafts";
 import { AuthError } from "@/lib/errors";
+import { readableIssueScope } from "@/lib/services/guest-scope";
 import { createIssue } from "@/lib/services/issues";
+
+export async function resolveParent(
+  teamId: string,
+  userId: string,
+  raw?: string,
+) {
+  if (!raw?.trim()) return undefined;
+  const match = /^(?:([a-z0-9_-]+)-)?([1-9]\d*)$/i.exec(raw.trim());
+  const key = match?.[1]?.toUpperCase();
+  const number = Number(match?.[2]);
+  const issue =
+    number > 0 && number <= 2147483647
+      ? await prisma.issue.findFirst({
+          where: {
+            teamId,
+            number,
+            archivedAt: null,
+            ...(await readableIssueScope(teamId, userId)),
+            ...(key
+              ? { team: { OR: [{ key }, { keyAliases: { some: { key } } }] } }
+              : {}),
+          },
+          select: { id: true },
+        })
+      : null;
+
+  if (!issue)
+    throw new AuthError(
+      "Parent issue was not found in this team",
+      "BAD_REQUEST",
+      400,
+    );
+
+  return issue.id;
+}
+
+export function consumeDraft(teamId: string, userId: string, id: string) {
+  return async (tx: Prisma.TransactionClient) => {
+    const deleted = await tx.issueDraft.deleteMany({
+      where: { id, userId, teamId },
+    });
+
+    if (!deleted.count)
+      throw new AuthError(
+        "Draft has already been published or removed",
+        "CONFLICT",
+        409,
+      );
+  };
+}
+
+export function finishComposer(
+  teamId: string,
+  userId: string,
+  fields: DraftFields,
+  draftId?: string | null,
+) {
+  if (!fields.repeatFrequency)
+    return draftId ? consumeDraft(teamId, userId, draftId) : undefined;
+  const zone = fields.repeatZone;
+
+  function instant(local?: string) {
+    if (!local || !zone)
+      throw new AuthError(
+        "Choose a time for the next issue",
+        "BAD_REQUEST",
+        400,
+      );
+    try {
+      return toZoned(parseDateTime(local), zone, "reject").toDate();
+    } catch {
+      throw new AuthError(
+        "Choose a valid, unambiguous local time for this series",
+        "BAD_REQUEST",
+        400,
+      );
+    }
+  }
+  const repeat = {
+    action: "repeat",
+    frequency: fields.repeatFrequency,
+    every: Number(fields.repeatEvery),
+    timeZone: zone,
+    at: instant(fields.repeatAt),
+    endsAt: fields.repeatEnd ? instant(fields.repeatEnd) : null,
+  };
+
+  return async (tx: Prisma.TransactionClient, id: string) => {
+    const { changeSchedule } = await import("@/lib/services/issue-schedules");
+
+    await changeSchedule(teamId, userId, id, repeat, new Date(), undefined, tx);
+    if (draftId) await consumeDraft(teamId, userId, draftId)(tx);
+  };
+}
 
 /** Every query is scoped to the author: a draft is private even from team admins. */
 export async function listDrafts(teamId: string, userId: string) {
@@ -102,9 +199,12 @@ export async function publishDraft(
 
   if (!draft) throw new AuthError("Draft not found", "NOT_FOUND", 404);
   const fields: DraftFields = sanitizeDraftFields(draft.fields);
-  const issue = await createIssue(teamId, userId, draftToIssueInput(fields));
+  const parentId = await resolveParent(teamId, userId, fields.parentIssue);
 
-  await prisma.issueDraft.deleteMany({ where: { id: draftId, userId } });
-
-  return issue;
+  return createIssue(
+    teamId,
+    userId,
+    { ...draftToIssueInput(fields), parentId },
+    finishComposer(teamId, userId, fields, draftId),
+  );
 }

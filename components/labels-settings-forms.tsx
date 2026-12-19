@@ -37,7 +37,11 @@ export function CreateLabelForm({
         <Label className="text-[12px] text-muted">Group</Label>
         <Input className={compactInput} placeholder="group" />
       </TextField>
-      <TextField defaultValue="#0f766e" name="color" type="color">
+      <label className="inline-flex items-center gap-2 py-1 text-xs text-muted">
+        <input type="checkbox" name="isGroup" className="accent-accent" />
+        Create a group
+      </label>
+      <TextField name="color" type="color">
         <Label className="text-[12px] text-muted">Color</Label>
         <Input className="!h-7 !min-h-7 !w-12 !p-0.5" />
       </TextField>

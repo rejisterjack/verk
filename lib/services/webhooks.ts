@@ -10,7 +10,12 @@ import {
   nextAttemptAt,
 } from "@/lib/webhook-delivery";
 import { webhookHeaders } from "@/lib/webhook-sign";
-import { bodyType, WEBHOOK_FORMATS } from "@/lib/webhook-envelope";
+import {
+  bodyType,
+  WEBHOOK_FORMATS,
+  WEBHOOK_RESOURCES,
+  eventsForResources,
+} from "@/lib/webhook-envelope";
 import { linearBody } from "@/lib/services/webhook-body";
 import { AuthError } from "@/lib/errors";
 import { randomToken } from "@/lib/utils";
@@ -22,9 +27,20 @@ export const WEBHOOK_EVENTS = [
   "issue.archived",
   "issue.restored",
   "comment.created",
+  "comment.updated",
+  "comment.deleted",
   "attachment.created",
   "attachment.deleted",
   "project.updated",
+  "release.created",
+  "release.updated",
+  "release.deleted",
+  "releaseNote.created",
+  "releaseNote.updated",
+  "initiativeUpdate.created",
+  "initiativeUpdate.updated",
+  "projectUpdate.created",
+  "projectUpdate.updated",
   "cycle.advanced",
   // Knowledge workspace. Payloads carry ids and metadata only — never page
   // bodies, passcodes, or storage URLs.
@@ -74,27 +90,68 @@ export const DEFAULT_WEBHOOK_EVENTS = [
   "cycle.advanced",
 ] as const;
 
+const subscriptionFields = {
+  events: z.array(z.string()).min(1).max(WEBHOOK_EVENTS.length).optional(),
+  resourceTypes: z
+    .array(z.enum(WEBHOOK_RESOURCES))
+    .min(1)
+    .max(WEBHOOK_RESOURCES.length)
+    .optional(),
+  label: z.string().trim().max(128).nullable().optional(),
+  enabled: z.boolean().optional(),
+};
+
 export const webhookSchema = z.object({
   url: z.string().url(),
-  events: z
-    .array(z.string())
-    .min(1)
-    .default([...DEFAULT_WEBHOOK_EVENTS]),
-  /** `verk` keeps the original body; `linear` sends Linear's envelope (see lib/webhook-envelope). */
+  ...subscriptionFields,
   format: z.enum(WEBHOOK_FORMATS).default("verk"),
 });
+const webhookUpdateSchema = z.object(subscriptionFields).strict();
+
+export const webhookView = {
+  id: true,
+  teamId: true,
+  createdById: true,
+  createdAt: true,
+  updatedAt: true,
+  url: true,
+  label: true,
+  events: true,
+  resourceTypes: true,
+  format: true,
+  disabledAt: true,
+} as const;
+
+function subscriptions(input: z.infer<typeof webhookUpdateSchema>) {
+  if (input.resourceTypes && input.events)
+    throw new AuthError(
+      "Choose resource types or events, not both",
+      "BAD_REQUEST",
+      400,
+    );
+  if (input.resourceTypes) {
+    const resourceTypes = [...new Set(input.resourceTypes)];
+
+    return { resourceTypes, events: eventsForResources(resourceTypes) };
+  }
+  if (input.events) {
+    if (
+      input.events.some(
+        (event) => !(WEBHOOK_EVENTS as readonly string[]).includes(event),
+      )
+    )
+      throw new AuthError("Unknown event", "BAD_REQUEST", 400);
+
+    return { events: [...new Set(input.events)], resourceTypes: [] };
+  }
+
+  return undefined;
+}
 
 export async function listWebhooks(teamId: string) {
   return prisma.webhook.findMany({
     where: { teamId },
-    select: {
-      id: true,
-      url: true,
-      events: true,
-      format: true,
-      disabledAt: true,
-      createdAt: true,
-    },
+    select: webhookView,
     orderBy: { createdAt: "desc" },
   });
 }
@@ -113,6 +170,10 @@ export async function createWebhook(
       400,
     );
   }
+  const streams = subscriptions(data) ?? {
+    events: [...DEFAULT_WEBHOOK_EVENTS],
+    resourceTypes: [],
+  };
   const secret = randomToken(24);
 
   const created = await prisma.webhook.create({
@@ -120,7 +181,9 @@ export async function createWebhook(
       teamId,
       createdById: userId,
       url: data.url,
-      events: data.events,
+      ...streams,
+      label: data.label || null,
+      disabledAt: data.enabled === false ? new Date() : null,
       format: data.format,
       secret,
     },
@@ -133,7 +196,10 @@ export async function createWebhook(
     targetType: "webhook",
     targetId: created.id,
     summary: `Created a webhook to ${new URL(data.url).host}`,
-    metadata: { host: new URL(data.url).host, events: data.events.join(",") },
+    metadata: {
+      host: new URL(data.url).host,
+      events: streams.events.join(","),
+    },
   });
 
   return created;
@@ -169,33 +235,88 @@ function safeHost(url: string): string {
   }
 }
 
+export async function updateWebhook(
+  teamId: string,
+  webhookId: string,
+  input: unknown,
+  actor?: AuditEvent["actor"],
+) {
+  const data = webhookUpdateSchema.parse(input);
+  const streams = subscriptions(data);
+
+  if (!streams && data.label === undefined && data.enabled === undefined)
+    throw new AuthError("Nothing to update", "BAD_REQUEST", 400);
+  const existing = await prisma.webhook.findFirst({
+    where: { id: webhookId, teamId },
+    select: { url: true },
+  });
+
+  if (!existing) throw new AuthError("Webhook not found", "NOT_FOUND", 404);
+  const updated = await prisma.webhook.update({
+    where: { id: webhookId, teamId },
+    select: webhookView,
+    data: {
+      ...streams,
+      ...(data.label !== undefined ? { label: data.label || null } : {}),
+      ...(data.enabled !== undefined
+        ? { disabledAt: data.enabled ? null : new Date() }
+        : {}),
+    },
+  });
+
+  await recordAudit({
+    teamId,
+    actor,
+    action:
+      streams || data.label !== undefined
+        ? "webhook.updated"
+        : data.enabled
+          ? "webhook.enabled"
+          : "webhook.disabled",
+    targetType: "webhook",
+    targetId: webhookId,
+    summary: "Updated webhook for " + safeHost(existing.url),
+    metadata: {
+      events: updated.events.join(","),
+      enabled: !updated.disabledAt,
+    },
+  });
+
+  return updated;
+}
+
+export async function rotateWebhookSecret(
+  teamId: string,
+  webhookId: string,
+  actor: AuditEvent["actor"],
+) {
+  const secret = randomToken(24);
+  const updated = await prisma.webhook.updateMany({
+    where: { id: webhookId, teamId },
+    data: { secret },
+  });
+
+  if (!updated.count)
+    throw new AuthError("Webhook not found", "NOT_FOUND", 404);
+  await recordAudit({
+    teamId,
+    actor,
+    action: "webhook.rotated",
+    targetType: "webhook",
+    targetId: webhookId,
+    summary: "Rotated webhook signing secret",
+  });
+
+  return { secret };
+}
+
 export async function setWebhookDisabled(
   teamId: string,
   webhookId: string,
   disabled: boolean,
   actor?: AuditEvent["actor"],
 ) {
-  const existing = await prisma.webhook.findFirst({
-    where: { id: webhookId, teamId },
-  });
-
-  if (!existing) throw new AuthError("Webhook not found", "NOT_FOUND", 404);
-
-  const updated = await prisma.webhook.update({
-    where: { id: webhookId },
-    data: { disabledAt: disabled ? new Date() : null },
-  });
-
-  await recordAudit({
-    teamId,
-    actor,
-    action: disabled ? "webhook.disabled" : "webhook.enabled",
-    targetType: "webhook",
-    targetId: webhookId,
-    summary: `${disabled ? "Disabled" : "Enabled"} the webhook to ${safeHost(existing.url)}`,
-  });
-
-  return updated;
+  return updateWebhook(teamId, webhookId, { enabled: !disabled }, actor);
 }
 
 export { signWebhookBody } from "@/lib/webhook-sign";
@@ -271,6 +392,15 @@ async function attemptDelivery(deliveryId: string) {
     });
   }
   const controller = new AbortController();
+  const type = hook.format === "linear" ? bodyType(delivery.body) : null;
+  const timestamp = type ? Date.now() : undefined;
+  // Keep event creation and the delivery id stable. Sign the exact bytes of this attempt.
+  const body = type
+    ? JSON.stringify({
+        ...JSON.parse(delivery.body),
+        webhookTimestamp: timestamp,
+      })
+    : delivery.body;
   const timer = setTimeout(() => controller.abort(), DELIVERY_TIMEOUT_MS);
 
   try {
@@ -281,12 +411,13 @@ async function attemptDelivery(deliveryId: string) {
       headers: webhookHeaders({
         format: hook.format,
         secret: hook.secret,
-        body: delivery.body,
+        body,
         event: delivery.event,
         deliveryId: delivery.id,
-        linearType: bodyType(delivery.body),
+        linearType: type,
+        timestamp,
       }),
-      body: delivery.body,
+      body,
     });
 
     code = response.status;
@@ -302,6 +433,7 @@ async function attemptDelivery(deliveryId: string) {
     return prisma.webhookDelivery.update({
       where: { id: deliveryId },
       data: {
+        body,
         status: "delivered",
         attempts,
         lastCode: code,
@@ -316,6 +448,7 @@ async function attemptDelivery(deliveryId: string) {
   const updated = await prisma.webhookDelivery.update({
     where: { id: deliveryId },
     data: {
+      body,
       status: next ? "pending" : "failed",
       attempts,
       lastCode: code,
@@ -339,7 +472,10 @@ export async function dispatchWebhooks(
   event: string,
   payload: unknown,
   /** Only read for a Linear-compatible hook: `updatedFrom` is the previous values of an update. */
-  extra?: { updatedFrom?: Record<string, unknown> | null },
+  extra?: {
+    actorId?: string | null;
+    updatedFrom?: Record<string, unknown> | null;
+  },
 ) {
   const hooks = await prisma.webhook.findMany({
     where: { teamId, disabledAt: null, events: { has: event } },
@@ -349,7 +485,13 @@ export async function dispatchWebhooks(
   // Built once, and only if some hook asked for it. It falls back to the Verk body for an event
   // Linear has no equivalent for, so a hook never silently misses an event.
   const linear = hooks.some((hook) => hook.format === "linear")
-    ? await linearBody(teamId, event, payload, extra?.updatedFrom ?? null)
+    ? await linearBody(
+        teamId,
+        event,
+        payload,
+        extra?.updatedFrom ?? null,
+        extra?.actorId,
+      )
     : null;
 
   await Promise.allSettled(

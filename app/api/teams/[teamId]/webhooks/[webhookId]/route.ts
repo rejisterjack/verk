@@ -21,20 +21,31 @@ export async function PATCH(
     const { teamId, webhookId } = await context.params;
 
     const auth = await authenticateRequest(request, teamId, "ADMIN");
-    const body = (await request.json()) as { disabled?: boolean };
+    const body = await request.json().catch(() => null);
 
-    if (typeof body.disabled === "boolean") {
-      const hook = await webhooksService.setWebhookDisabled(
-        teamId,
-        webhookId,
-        body.disabled,
-        { id: auth.user.id!, name: auth.user.name, email: auth.user.email },
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return Response.json(
+        { error: "Invalid webhook update" },
+        { status: 400 },
       );
+    const { disabled, ...input } = body;
 
-      return Response.json(hook);
+    if (disabled !== undefined) {
+      if (typeof disabled !== "boolean" || input.enabled !== undefined)
+        return Response.json(
+          { error: "Invalid delivery state" },
+          { status: 400 },
+        );
+      input.enabled = !disabled;
     }
 
-    return Response.json({ error: "Nothing to update" }, { status: 400 });
+    return Response.json(
+      await webhooksService.updateWebhook(teamId, webhookId, input, {
+        id: auth.user.id!,
+        name: auth.user.name,
+        email: auth.user.email,
+      }),
+    );
   } catch (error) {
     return jsonError(error);
   }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { parseEstimate, parsePriority } from "@/lib/priority";
+import { isLifecyclePeriod } from "@/lib/issue-lifecycle";
 import { parseIssueStatus } from "@/lib/workflow";
 
 export const roleSchema = z.enum(["OWNER", "ADMIN", "MEMBER", "GUEST"]);
@@ -95,6 +96,7 @@ export const updateTeamSchema = z.object({
     .nullable()
     .optional(),
   cycleCooldownDays: z.number().int().min(0).max(30).optional(),
+  triageEnabled: z.boolean().optional(),
   triageOwnerId: z.string().cuid().nullable().optional(),
   slackWebhookUrl: z.string().url().nullable().optional(),
   /** Slack workspace id, e.g. T01234567. */
@@ -118,6 +120,18 @@ export const updateTeamSchema = z.object({
   parentId: z.string().cuid().nullable().optional(),
   autoCloseParent: z.boolean().optional(),
   subIssueInherit: z.boolean().optional(),
+  /** Months after which a closed issue is archived automatically; null leaves that to people. */
+  autoArchivePeriod: z
+    .number()
+    .refine(isLifecyclePeriod, "Choose 1, 3, 6, 9 or 12 months")
+    .nullable()
+    .optional(),
+  /** Months of inactivity after which an open issue is closed automatically; null never does. */
+  autoClosePeriod: z
+    .number()
+    .refine(isLifecyclePeriod, "Choose 1, 3, 6, 9 or 12 months")
+    .nullable()
+    .optional(),
   estimateScale: z
     .enum(["off", "linear", "exponential", "fibonacci", "tshirt"])
     .optional(),

@@ -30,9 +30,14 @@ export async function resolveTeamForUser(
 export async function firstTeamForUser(
   workspaceSlug: string,
   userId: string,
+  membersOnly = false,
 ): Promise<{ id: string; slug: string } | null> {
   const membership = await prisma.membership.findFirst({
-    where: { userId, team: { workspace: { slug: workspaceSlug } } },
+    where: {
+      userId,
+      ...(membersOnly ? { role: { not: "GUEST" as const } } : {}),
+      team: { workspace: { slug: workspaceSlug } },
+    },
     orderBy: { createdAt: "asc" },
     select: { team: { select: { id: true, slug: true } } },
   });
@@ -101,7 +106,11 @@ export async function resolveSavedViewForUser(
   userId: string,
 ): Promise<{ teamSlug: string } | null> {
   const view = await prisma.savedView.findFirst({
-    where: { id: viewId, team: { workspace: { slug: workspaceSlug } } },
+    where: {
+      id: viewId,
+      OR: [{ shared: true }, { ownerId: userId }],
+      team: { workspace: { slug: workspaceSlug } },
+    },
     select: { team: { select: { id: true, slug: true } } },
   });
 

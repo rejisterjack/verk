@@ -1,4 +1,4 @@
-import type { Role } from "@/lib/generated/prisma/client";
+import type { Role, Prisma } from "@/lib/generated/prisma/client";
 
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
@@ -8,7 +8,9 @@ import {
   MAX_SUBISSUE_DEPTH,
   subIssueProgress,
 } from "@/lib/sub-issues";
-import { emitDomainEvent } from "@/lib/services/domain-events";
+import { recordDomainEvent } from "@/lib/services/domain-events";
+import { dispatchDomainEvent } from "@/lib/services/event-handlers";
+import { discussionScope } from "@/lib/services/guest-scope";
 
 const personSelect = {
   id: true,
@@ -21,6 +23,7 @@ const personSelect = {
 export async function loadAncestors(
   teamId: string,
   parentId: string,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<string[]> {
   const chain: string[] = [];
   const seen = new Set<string>();
@@ -29,11 +32,10 @@ export async function loadAncestors(
   while (current && !seen.has(current) && chain.length <= MAX_SUBISSUE_DEPTH) {
     seen.add(current);
     chain.push(current);
-    const row: { parentId: string | null } | null =
-      await prisma.issue.findFirst({
-        where: { id: current, teamId },
-        select: { parentId: true },
-      });
+    const row: { parentId: string | null } | null = await db.issue.findFirst({
+      where: { id: current, teamId },
+      select: { parentId: true },
+    });
 
     current = row?.parentId ?? null;
   }
@@ -49,9 +51,11 @@ export async function assertValidParent(
   teamId: string,
   issueId: string | null,
   parentId: string,
+  scope: Prisma.IssueWhereInput = {},
+  db: Prisma.TransactionClient = prisma,
 ) {
-  const parent = await prisma.issue.findFirst({
-    where: { id: parentId, teamId, archivedAt: null },
+  const parent = await db.issue.findFirst({
+    where: { id: parentId, teamId, AND: [scope], archivedAt: null },
     select: { id: true, number: true, projectId: true, cycleId: true },
   });
 
@@ -63,13 +67,27 @@ export async function assertValidParent(
       400,
     );
   }
-  const problem = checkParentChain(
-    await loadAncestors(teamId, parent.id),
-    issueId,
-  );
+  const ancestors = await loadAncestors(teamId, parent.id, db);
+  const problem = checkParentChain(ancestors, issueId);
 
   if (problem) throw new AuthError(problem, "BAD_REQUEST", 400);
 
+  // Moving a whole branch must also leave room for the deepest descendant.
+  if (issueId) {
+    const [deep] = await db.$queryRaw<{ depth: number }[]>`
+      WITH RECURSIVE branch AS (
+        SELECT id, 1 AS depth FROM "Issue" WHERE "teamId"=${teamId} AND id=${issueId}
+        UNION ALL
+        SELECT c.id, b.depth+1 FROM "Issue" c JOIN branch b ON c."parentId"=b.id
+        WHERE c."teamId"=${teamId} AND b.depth <= ${MAX_SUBISSUE_DEPTH}
+      ) SELECT MAX(depth) AS depth FROM branch`;
+    if ((deep?.depth ?? 1) + ancestors.length > MAX_SUBISSUE_DEPTH)
+      throw new AuthError(
+        `This branch would exceed ${MAX_SUBISSUE_DEPTH} levels`,
+        "BAD_REQUEST",
+        400,
+      );
+  }
   return parent;
 }
 
@@ -80,57 +98,67 @@ export async function setParent(
   parentId: string | null,
   role: Role,
   userId: string,
+  expectedParentId?: string | null,
 ) {
   assertRole(role, "MEMBER");
-  const issue = await prisma.issue.findFirst({
-    where: { id: issueId, teamId },
-    select: { id: true, parentId: true },
-  });
-
-  if (!issue) throw new AuthError("Issue not found", "NOT_FOUND", 404);
-  if (issue.parentId === parentId) return getIssue(teamId, issueId);
-  if (parentId) await assertValidParent(teamId, issueId, parentId);
-
-  await prisma.issue.update({
-    where: { id: issueId },
-    data: { parentId, revision: { increment: 1 } },
-  });
-
-  // The activity entry and the webhook both describe the stored event.
-  await emitDomainEvent(
-    {
-      teamId,
-      type: "issue.parent_changed",
-      actorId: userId,
-      resourceType: "issue",
-      resourceId: issueId,
-      payload: { parentId },
-    },
-    { snapshot: { previousParentId: issue.parentId }, bestEffort: true },
-  );
-
-  return getIssue(teamId, issueId);
-}
-
-function getIssue(teamId: string, issueId: string) {
-  return prisma.issue.findFirst({ where: { id: issueId, teamId } });
-}
-
-/** The parent, the live sub-issues and how many are finished. */
-export async function listSubIssues(teamId: string, issueId: string) {
-  const issue = await prisma.issue.findFirst({
-    where: { id: issueId, teamId },
-    select: {
-      id: true,
-      parent: {
-        select: { id: true, number: true, title: true, status: true },
+  const scope = await discussionScope(teamId, userId, role);
+  const change = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${teamId} FOR UPDATE`;
+    const issue = await tx.issue.findFirst({
+      where: { id: issueId, ...scope },
+      select: { parentId: true },
+    });
+    if (!issue) throw new AuthError("Issue not found", "NOT_FOUND", 404);
+    if (expectedParentId !== undefined && issue.parentId !== expectedParentId)
+      throw new AuthError(
+        "The parent changed. Refresh and try again.",
+        "CONFLICT",
+        409,
+      );
+    if (issue.parentId === parentId) return null;
+    if (parentId) await assertValidParent(teamId, issueId, parentId, scope, tx);
+    await tx.issue.update({
+      where: { id: issueId },
+      data: { parentId, revision: { increment: 1 } },
+    });
+    const event = await recordDomainEvent(
+      {
+        teamId,
+        type: "issue.parent_changed",
+        actorId: userId,
+        resourceType: "issue",
+        resourceId: issueId,
+        payload: { parentId },
       },
-    },
+      tx,
+    );
+    return { event, snapshot: { previousParentId: issue.parentId } };
   });
+  if (change) await dispatchDomainEvent(change);
+  return prisma.issue.findFirst({ where: { id: issueId, ...scope } });
+}
 
+/** Only readable children contribute to the progress shown to this principal. */
+export async function listSubIssues(
+  teamId: string,
+  issueId: string,
+  userId: string,
+  role: Role,
+) {
+  const scope = await discussionScope(teamId, userId, role);
+  const issue = await prisma.issue.findFirst({
+    where: { id: issueId, ...scope },
+    select: { parentId: true },
+  });
   if (!issue) throw new AuthError("Issue not found", "NOT_FOUND", 404);
+  const parent = issue.parentId
+    ? await prisma.issue.findFirst({
+        where: { id: issue.parentId, ...scope },
+        select: { id: true, number: true, title: true, status: true },
+      })
+    : null;
   const children = await prisma.issue.findMany({
-    where: { parentId: issueId, teamId, archivedAt: null },
+    where: { parentId: issueId, ...scope, archivedAt: null },
     select: {
       id: true,
       number: true,
@@ -143,7 +171,7 @@ export async function listSubIssues(teamId: string, issueId: string) {
   });
 
   return {
-    parent: issue.parent,
+    parent,
     children,
     progress: subIssueProgress(children),
   };
@@ -155,9 +183,14 @@ export async function createSubIssue(
   parentId: string,
   userId: string,
   input: Record<string, unknown>,
+  role?: Role,
 ) {
   const parent = await prisma.issue.findFirst({
-    where: { id: parentId, teamId, archivedAt: null },
+    where: {
+      id: parentId,
+      ...(await discussionScope(teamId, userId, role)),
+      archivedAt: null,
+    },
     select: { id: true },
   });
 

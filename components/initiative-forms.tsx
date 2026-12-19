@@ -112,7 +112,11 @@ export function EditInitiativeForm({
   targetDate,
   className,
   initiativeId,
+  parentId,
+  parents,
 }: {
+  parentId?: string | null;
+  parents?: { id: string; label: string }[];
   action: (formData: FormData) => void | Promise<void>;
   name: string;
   health: string;
@@ -128,6 +132,17 @@ export function EditInitiativeForm({
       action={action}
       className={className ?? "flex flex-wrap items-center gap-2 text-xs"}
     >
+      {parents && (
+        <SelectField
+          label="Parent initiative"
+          name="parentId"
+          options={parents}
+          defaultValue={parentId ?? undefined}
+          clearable
+          placeholder="No parent"
+          size="sm"
+        />
+      )}
       {initiativeId ? (
         <input name="initiativeId" type="hidden" value={initiativeId} />
       ) : null}

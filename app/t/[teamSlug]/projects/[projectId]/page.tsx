@@ -1,3 +1,5 @@
+import {PlanningUpdatePreferences} from "@/components/planning-update-preferences";
+import { PlanningArchiveButton } from "@/components/planning-archive-button";
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 
@@ -19,7 +21,10 @@ import { StatusChip } from "@/components/status-chip";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { SelectField } from "@/components/ui/select-field";
 import { deleteDocumentAction } from "@/lib/actions/documents";
-import { linkProjectTeamAction } from "@/lib/actions/planning";
+import {
+  linkProjectTeamAction,
+  unlinkProjectTeamAction,
+} from "@/lib/actions/planning";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { siblingTeams } from "@/lib/services/planning";
 import { favoriteIds } from "@/lib/services/favorites";
@@ -28,6 +33,7 @@ import * as projectsService from "@/lib/services/projects";
 import * as dependencyService from "@/lib/services/project-dependencies";
 import {
   addProjectUpdate,
+  changeProjectUpdate,
   listDocuments,
   listProjectUpdates,
 } from "@/lib/services/surface";
@@ -48,7 +54,20 @@ export default async function ProjectDetailPage({
   }
 
   const teamId = teamCtx.team.id;
-  const project = await projectsService.getProject(teamId, projectId);
+  const { role, guestProjectIds } = teamCtx.membership;
+
+  if (
+    role === "GUEST" &&
+    guestProjectIds.length &&
+    !guestProjectIds.includes(projectId)
+  )
+    notFound();
+  const project = await projectsService.getProject(
+    teamId,
+    projectId,
+    teamCtx.user.id,
+  );
+  const resources = await projectsService.projectResources(teamId, projectId);
 
   if (!project) notFound();
 
@@ -57,7 +76,7 @@ export default async function ProjectDetailPage({
     teamCtx.membership.role === "ADMIN" || teamCtx.membership.role === "OWNER";
 
   const [
-    updates,
+    allUpdates,
     members,
     initiatives,
     documents,
@@ -67,9 +86,9 @@ export default async function ProjectDetailPage({
     report,
     siblings,
   ] = await Promise.all([
-    listProjectUpdates(teamId, projectId),
+    listProjectUpdates(teamId, projectId, role !== "GUEST"),
     membersService.listMembers(teamId),
-    projectsService.listInitiatives(teamId),
+    projectsService.listInitiatives(teamId,teamCtx.membership),
     listDocuments(teamId),
     favoriteIds(teamCtx.user.id, teamId, "project"),
     projectsService.listProjects(teamId, teamCtx.user.id),
@@ -77,6 +96,13 @@ export default async function ProjectDetailPage({
     dependencyService.dependencyReport(teamId, teamCtx.user.id),
     siblingTeams(teamId),
   ]);
+  const candidates = siblings.filter(
+    (team) => !project.contributors.some((link) => link.team.id === team.id),
+  );
+  const updates = allUpdates.filter((row) => !row.archivedAt);
+  const archivedUpdates = allUpdates.filter(
+    (row) => row.archivedAt && (canAdmin || row.authorId === teamCtx.user.id),
+  );
   const projectDocs = documents.filter((doc) => doc.projectId === projectId);
   const waitsOn = dependencies.filter((dep) => dep.projectId === projectId);
   const blocks = dependencies.filter((dep) => dep.dependsOnId === projectId);
@@ -94,15 +120,35 @@ export default async function ProjectDetailPage({
 
   async function postUpdate(formData: FormData) {
     "use server";
-    await addProjectUpdate(teamId, projectId, teamCtx.user.id, {
+    const actor = await requireTeamBySlug(teamSlug);
+    if (actor.team.id !== teamId || actor.membership.role === "GUEST")
+      notFound();
+    const id = String(formData.get("id") ?? "");
+    const data = {
       body: String(formData.get("body") ?? ""),
       health: String(formData.get("health") ?? "ON_TRACK"),
-    });
+    };
+    if (id) {
+      const archive = formData.get("archive");
+      await changeProjectUpdate(
+        teamId,
+        projectId,
+        id,
+        actor.user.id,
+        actor.membership.role,
+        {
+          ...(archive === null ? data : { archived: archive === "true" }),
+          expectedUpdatedAt: formData.get("expectedUpdatedAt"),
+        },
+      );
+    } else await addProjectUpdate(teamId, projectId, actor.user.id, data);
     redirect(`/t/${teamSlug}/projects/${projectId}`);
   }
 
   async function addDependency(formData: FormData) {
     "use server";
+    const currentMember = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (currentMember.team.id !== teamId) notFound();
     const dependsOnId = String(formData.get("dependsOnId") ?? "");
 
     if (!dependsOnId) return;
@@ -111,7 +157,7 @@ export default async function ProjectDetailPage({
         teamId,
         projectId,
         dependsOnId,
-        teamCtx.membership.role,
+        currentMember.membership.role,
       );
     } catch {
       // A loop, duplicate or unknown project: the list below simply stays as it was.
@@ -121,23 +167,29 @@ export default async function ProjectDetailPage({
 
   async function removeDependency(formData: FormData) {
     "use server";
+    const currentMember = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (currentMember.team.id !== teamId) notFound();
     await dependencyService.removeDependency(
       teamId,
       projectId,
       String(formData.get("dependsOnId") ?? ""),
-      teamCtx.membership.role,
+      currentMember.membership.role,
     );
     redirect(`/t/${teamSlug}/projects/${projectId}`);
   }
 
   async function removeProject() {
     "use server";
+    const currentMember = await requireTeamBySlug(teamSlug, "ADMIN");
+    if (currentMember.team.id !== teamId) notFound();
     await projectsService.deleteProject(teamId, projectId);
     redirect(`/t/${teamSlug}/projects`);
   }
 
   async function addMilestone(formData: FormData) {
     "use server";
+    const currentMember = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (currentMember.team.id !== teamId) notFound();
     const name = String(formData.get("name") ?? "").trim();
 
     if (!name) return;
@@ -152,6 +204,8 @@ export default async function ProjectDetailPage({
 
   async function removeMilestone(formData: FormData) {
     "use server";
+    const currentMember = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (currentMember.team.id !== teamId) notFound();
     await projectsService.deleteMilestone(
       teamId,
       projectId,
@@ -162,6 +216,8 @@ export default async function ProjectDetailPage({
 
   async function saveProject(formData: FormData) {
     "use server";
+    const currentMember = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (currentMember.team.id !== teamId) notFound();
     const targetRaw = String(formData.get("targetDate") ?? "");
     const startRaw = String(formData.get("startDate") ?? "");
     const leadId = String(formData.get("leadId") ?? "");
@@ -173,6 +229,8 @@ export default async function ProjectDetailPage({
       status: String(formData.get("status") ?? "BACKLOG"),
       leadId: leadId || null,
       initiativeId: initiativeId || null,
+      initiativeIds: formData.getAll("initiativeIds").map(String),
+      revision: Number(formData.get("revision")),
       startDate: startRaw ? new Date(startRaw) : null,
       targetDate: targetRaw ? new Date(targetRaw) : null,
     });
@@ -183,18 +241,67 @@ export default async function ProjectDetailPage({
     <div className="flex min-h-full flex-col">
       <ViewToolbar
         actions={
-          <FavoriteButton
-            initial={starred.has(projectId)}
-            kind="project"
-            targetId={projectId}
-            teamSlug={teamSlug}
-          />
+          <>
+            {canAdmin && project.teamId === teamId && (
+              <PlanningArchiveButton
+                teamId={teamCtx.team.id}
+                kind="project"
+                id={projectId}
+                archived={Boolean(project.archivedAt)}
+              />
+            )}
+            <FavoriteButton
+              initial={starred.has(projectId)}
+              kind="project"
+              targetId={projectId}
+              teamSlug={teamSlug}
+            />
+          </>
         }
         description={`${project.status.replaceAll("_", " ")} · ${percent}% · ${project.issues.length} issues`}
         title={project.name}
       />
       <div className="flex flex-1 flex-col lg:flex-row">
         <div className="min-w-0 flex-1 border-b border-separator lg:border-b-0 lg:border-r">
+          {resources && resources.initiativeLinks.length > 0 && (
+            <section className="border-b border-separator px-4 py-3">
+              <h2 className="text-[12px] font-medium text-muted">
+                Initiatives
+              </h2>
+              <ul>
+                {resources.initiativeLinks.map(({ initiative }) => (
+                  <li key={initiative.id} className="text-[13px]">
+                    {initiative.name}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {resources && resources.files.length > 0 && (
+            <section className="border-b border-separator px-4 py-3">
+              <h2 className="mb-2 text-[12px] font-medium text-muted">
+                Files and links
+              </h2>
+              <ul className="space-y-2">
+                {resources.files.map((file) => (
+                  <li key={file.id}>
+                    <a
+                      className="text-[13px] text-accent hover:underline"
+                      href={file.url}
+                      rel="noopener noreferrer"
+                    >
+                      {file.name}
+                    </a>
+                    {file.size !== null && (
+                      <span className="ml-2 text-[12px] text-muted">
+                        {Math.ceil(file.size / 1024)} KB
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <section className="border-b border-separator px-4 py-3">
             <h2 className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted">
               Documents
@@ -330,18 +437,91 @@ export default async function ProjectDetailPage({
             </div>
           </section>
           <section className="border-b border-separator px-4 py-3">
-            <h2 className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted">
+            <h2 id="updates" className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted">
               Updates
             </h2>
-            <PostProjectUpdateForm action={postUpdate} />
-            <ul className="mt-2 space-y-1 text-[13px]">
+ {canEdit&&project.teamId===teamId&&!project.archivedAt&&<PlanningUpdatePreferences teamId={teamId} teamSlug={teamSlug} resource={{kind:"project",id:projectId}}/>}
+            {canEdit &&project.teamId===teamId&& <PostProjectUpdateForm action={postUpdate} />}
+            <ul className="mt-3 divide-y divide-separator text-[13px]">
               {updates.map((update) => (
-                <li key={update.id} className="text-muted">
-                  <span className="text-foreground">{update.health}</span>:{" "}
-                  {update.body}
+                <li key={update.id} className="space-y-2 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-foreground">
+                      {
+                        {
+                          ON_TRACK: "On track",
+                          AT_RISK: "At risk",
+                          OFF_TRACK: "Off track",
+                        }[update.health]
+                      }
+                    </span>
+                    <span className="text-xs text-muted">
+                      {update.author.name ?? update.author.email} ·{" "}
+                      {update.createdAt.toLocaleDateString()}
+                      {update.editedAt ? " · edited" : ""}
+                    </span>
+                  </div>
+                  <p className="whitespace-pre-wrap break-words">
+                    {update.body}
+                  </p>
+                  {canEdit &&
+                    (canAdmin || update.authorId === teamCtx.user.id) && (
+                      <details>
+                        <summary className="cursor-pointer text-xs text-muted">
+                          Edit or archive
+                        </summary>
+                        <PostProjectUpdateForm
+                          action={postUpdate}
+                          update={{
+                            id: update.id,
+                            body: update.body,
+                            health: update.health,
+                            updatedAt: update.updatedAt.toISOString(),
+                          }}
+                        />
+                        <form action={postUpdate} className="mt-2">
+                          <input type="hidden" name="id" value={update.id} />
+                          <input type="hidden" name="archive" value="true" />
+                          <input
+                            type="hidden"
+                            name="expectedUpdatedAt"
+                            value={update.updatedAt.toISOString()}
+                          />
+                          <Button type="submit" variant="ghost" size="sm">
+                            Archive update
+                          </Button>
+                        </form>
+                      </details>
+                    )}
                 </li>
               ))}
             </ul>
+            {!!archivedUpdates.length && (
+              <details className="mt-3 text-[13px]">
+                <summary className="cursor-pointer text-muted">
+                  Archived updates ({archivedUpdates.length})
+                </summary>
+                {archivedUpdates.map((update) => (
+                  <form
+                    key={update.id}
+                    action={postUpdate}
+                    className="flex items-center justify-between gap-3 border-b border-separator py-2"
+                  >
+                    <p className="min-w-0 break-words">{update.body}</p>
+                    <input type="hidden" name="id" value={update.id} />
+                    <input type="hidden" name="archive" value="false" />
+                    <input
+                      type="hidden"
+                      name="expectedUpdatedAt"
+                      value={update.updatedAt.toISOString()}
+                    />
+                    <Button type="submit" size="sm" variant="ghost">
+                      Restore
+                    </Button>
+                  </form>
+                ))}
+              </details>
+            )}
           </section>
           <section className="border-b border-separator px-4 py-3">
             <h2 className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted">
@@ -449,12 +629,20 @@ export default async function ProjectDetailPage({
           <p className="mb-3 text-[11px] font-medium uppercase tracking-wide text-muted">
             Properties
           </p>
-          <ProjectSettingsForm
-            action={saveProject}
-            initiatives={initiatives}
-            members={members}
-            project={project}
-          />
+          {canEdit && project.teamId === teamId ? (
+            <ProjectSettingsForm
+              key={project.revision}
+              action={saveProject}
+              initiatives={initiatives}
+              members={members}
+              project={project}
+            />
+          ) : (
+            <p className="text-sm text-muted">
+              {project.status.toLowerCase().replaceAll("_", " ")} ·{" "}
+              {project.lead?.name || "No lead"}
+            </p>
+          )}
           <p className="mt-4 mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
             Teams
           </p>
@@ -468,10 +656,29 @@ export default async function ProjectDetailPage({
             {project.contributors.map((entry) => (
               <li key={entry.team.id} className="text-foreground">
                 {entry.team.name}
+                {canAdmin && project.teamId === teamId && (
+                  <form
+                    className="inline"
+                    action={unlinkProjectTeamAction.bind(
+                      null,
+                      teamSlug,
+                      projectId,
+                    )}
+                  >
+                    <button
+                      name="teamId"
+                      value={entry.team.id}
+                      className="ml-2 text-xs text-muted hover:underline"
+                      aria-label={"Unlink " + entry.team.name}
+                    >
+                      Unlink
+                    </button>
+                  </form>
+                )}
               </li>
             ))}
           </ul>
-          {canAdmin && siblings.length ? (
+          {canAdmin && project.teamId === teamId && candidates.length ? (
             <form
               action={linkProjectTeamAction.bind(null, teamSlug, projectId)}
               className="mt-4 space-y-2 text-sm"
@@ -482,7 +689,7 @@ export default async function ProjectDetailPage({
                 className="w-full"
                 label="Contributing team"
                 name="teamId"
-                options={siblings.map((team) => ({
+                options={candidates.map((team) => ({
                   id: team.id,
                   label: team.name,
                 }))}
@@ -498,7 +705,7 @@ export default async function ProjectDetailPage({
               </Button>
             </form>
           ) : null}
-          {canAdmin ? (
+          {canAdmin && project.teamId === teamId ? (
             <form action={removeProject} className="mt-4">
               <ConfirmDelete
                 submit

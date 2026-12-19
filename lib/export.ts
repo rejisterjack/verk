@@ -80,3 +80,56 @@ export function toCsv<T extends Record<string, unknown>>(
 export function isoOrEmpty(date: Date | null | undefined): string {
   return date ? date.toISOString() : "";
 }
+
+/**
+ * The columns of Linear's CSV export, under the names this app's own CSV importer reads
+ * (`lib/import/linear-csv.ts`), so what goes out can come back in. The header set is to be
+ * confirmed against a real Linear export when the reference capture (plan 0.1) lands.
+ */
+export const LINEAR_EXPORT_COLUMNS = [
+  "ID",
+  "Title",
+  "Description",
+  "Priority",
+  "Status",
+  "Assignee",
+  "Labels",
+  "Project",
+  "Cycle",
+  "Milestone",
+  "Parent issue",
+  "Creator Email",
+  "Created At",
+  "Updated At",
+  "Started At",
+  "Completed At",
+  "Canceled At",
+  "Archived At",
+  "Due Date",
+  "Estimate",
+  "Attachment Names",
+  "Attachment URLs",
+  "Link",
+] as const;
+
+export type LinearExportColumn = (typeof LINEAR_EXPORT_COLUMNS)[number];
+
+export type LinearExportIssue = Record<LinearExportColumn, string>;
+
+const LINEAR_PRIORITY: Record<string, string> = {
+  NONE: "No priority",
+  URGENT: "Urgent",
+  HIGH: "High",
+  MEDIUM: "Medium",
+  LOW: "Low",
+};
+
+/** Priority as Linear writes it in its CSV. */
+export function linearPriority(priority: string): string {
+  return LINEAR_PRIORITY[priority] ?? priority;
+}
+
+/** `YYYY-MM-DD`, the one date form the CSV importer reads. */
+export function csvDate(date: Date | null | undefined): string {
+  return date ? date.toISOString().slice(0, 10) : "";
+}

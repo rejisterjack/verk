@@ -6,8 +6,20 @@ import type {
 } from "@/lib/generated/prisma/client";
 
 import { z } from "zod";
+import { priorityInputSchema, estimateInputSchema } from "@/lib/validators";
+import { isAllowedEstimate, normalizeScale } from "@/lib/estimate-points";
+import {
+  templateInclude,
+  templateFields,
+  templateLabels,
+} from "./issue-template-labels";
+
+import { readableIssueScope, discussionScope } from "./guest-scope";
 
 import { prisma } from "@/lib/db";
+import { recordDomainEvent } from "@/lib/services/domain-events";
+import { dispatchDomainEvent } from "@/lib/services/event-handlers";
+import { roleAtLeast } from "@/lib/roles";
 import { AuthError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import {
@@ -26,12 +38,18 @@ export async function toggleReaction(
   commentId: string,
   userId: string,
   symbol: string,
+  issueId?: string,
+  role?: Role,
 ) {
   if (!isValidEmoji(symbol)) {
     throw new AuthError("That is not an emoji", "BAD_REQUEST", 400);
   }
   const comment = await prisma.comment.findFirst({
-    where: { id: commentId, issue: { teamId } },
+    where: {
+      id: commentId,
+      issueId,
+      issue: await discussionScope(teamId, userId, role),
+    },
   });
 
   if (!comment) throw new AuthError("Comment not found", "NOT_FOUND", 404);
@@ -79,12 +97,18 @@ export async function setReaction(
   userId: string,
   symbol: string,
   active: boolean,
+  issueId?: string,
+  role?: Role,
 ) {
   if (!isValidEmoji(symbol)) {
     throw new AuthError("That is not an emoji", "BAD_REQUEST", 400);
   }
   const comment = await prisma.comment.findFirst({
-    where: { id: commentId, issue: { teamId } },
+    where: {
+      id: commentId,
+      issueId,
+      issue: await discussionScope(teamId, userId, role),
+    },
   });
 
   if (!comment) throw new AuthError("Comment not found", "NOT_FOUND", 404);
@@ -124,9 +148,17 @@ export async function setReaction(
   return { on: true };
 }
 
-export async function listProjectUpdates(teamId: string, projectId: string) {
+export async function listProjectUpdates(
+  teamId: string,
+  projectId: string,
+  includeArchived = false,
+) {
   return prisma.projectUpdate.findMany({
-    where: { projectId, project: { teamId } },
+    where: {
+      projectId,
+      archivedAt: includeArchived ? undefined : null,
+      project: { teamId },
+    },
     include: { author: { select: { id: true, name: true, email: true } } },
     orderBy: { createdAt: "desc" },
   });
@@ -149,89 +181,218 @@ export async function addProjectUpdate(
       health: z.enum(["ON_TRACK", "AT_RISK", "OFF_TRACK"]).optional(),
     })
     .parse(input);
-  const update = await prisma.projectUpdate.create({
-    data: {
-      projectId,
-      authorId,
-      body: data.body,
-      health: data.health ?? "ON_TRACK",
-    },
+  const result = await prisma.$transaction(async (tx) => {
+    const update = await tx.projectUpdate.create({
+      data: {
+        projectId,
+        authorId,
+        body: data.body,
+        health: data.health ?? "ON_TRACK",
+      },
+    });
+    const event = await recordDomainEvent(
+      {
+        teamId,
+        actorId: authorId,
+        resourceType: "projectUpdate",
+        resourceId: update.id,
+        type: "projectUpdate.created",
+        payload: { projectId, health: update.health },
+      },
+      tx,
+    );
+    return { event, snapshot: { update, projectName: project.name } };
   });
-  const { dispatchWebhooks } = await import("@/lib/services/webhooks");
+  await dispatchDomainEvent(result);
+  return result.snapshot.update;
+}
 
-  await dispatchWebhooks(teamId, "project.updated", update);
-  const team = await prisma.team.findUnique({ where: { id: teamId } });
-
-  await notifyTeamSlack(
-    team,
-    `Project update on ${project.name}: ${update.health}. ${process.env.AUTH_URL ?? ""}/t/${team?.slug ?? ""}/projects/${project.id}`,
+const statusEdit = z
+  .object({
+    body: z.string().trim().min(1).max(5000).optional(),
+    health: z.enum(["ON_TRACK", "AT_RISK", "OFF_TRACK"]).optional(),
+    archived: z.boolean().optional(),
+    expectedUpdatedAt: z.coerce.date().optional(),
+  })
+  .refine(
+    (data) =>
+      data.body !== undefined ||
+      data.health !== undefined ||
+      data.archived !== undefined,
+    "Supply a status change",
   );
 
-  return update;
+export async function changeProjectUpdate(
+  teamId: string,
+  projectId: string,
+  id: string,
+  userId: string,
+  role: Role,
+  input: unknown,
+) {
+  assertRole(role, "MEMBER");
+  const data = statusEdit.parse(input);
+  const result = await prisma.$transaction(async (tx) => {
+    const row = await tx.projectUpdate.findFirst({
+      where: { id, projectId, project: { teamId } },
+    });
+    if (!row) throw new AuthError("Update not found", "NOT_FOUND", 404);
+    if (
+      data.expectedUpdatedAt &&
+      data.expectedUpdatedAt.getTime() !== row.updatedAt.getTime()
+    )
+      throw new AuthError(
+        "This update has changed. Refresh before editing.",
+        "CONFLICT",
+        409,
+      );
+    if (row.authorId !== userId && !roleAtLeast(role, "ADMIN"))
+      throw new AuthError(
+        "Only the author or an admin can change this update",
+        "FORBIDDEN",
+        403,
+      );
+    if (
+      data.archived !== undefined &&
+      (data.body !== undefined || data.health !== undefined)
+    )
+      throw new AuthError(
+        "Archive separately from editing",
+        "BAD_REQUEST",
+        400,
+      );
+    if (row.archivedAt && data.archived === undefined)
+      throw new AuthError(
+        "Restore this update before editing",
+        "CONFLICT",
+        409,
+      );
+    if (data.archived !== undefined && !!row.archivedAt === data.archived)
+      return { snapshot: { update: row } };
+    const saved = await tx.projectUpdate.updateMany({
+      where: { id, updatedAt: row.updatedAt },
+      data: {
+        body: data.body,
+        health: data.health,
+        editedAt: data.archived === undefined ? new Date() : undefined,
+        archivedAt:
+          data.archived === undefined
+            ? undefined
+            : data.archived
+              ? new Date()
+              : null,
+      },
+    });
+    if (!saved.count)
+      throw new AuthError("This update has changed", "CONFLICT", 409);
+    const update = await tx.projectUpdate.findUniqueOrThrow({ where: { id } });
+    const previous = {
+      body: row.body,
+      health: row.health,
+      archivedAt: row.archivedAt,
+    };
+    const event = await recordDomainEvent(
+      {
+        teamId,
+        actorId: userId,
+        resourceType: "projectUpdate",
+        resourceId: id,
+        type: "projectUpdate.updated",
+        payload: {
+          projectId,
+          health: update.health,
+          archivedAt: update.archivedAt,
+        },
+      },
+      tx,
+    );
+    return { event, snapshot: { update, previous } };
+  });
+  if (result.event)
+    await dispatchDomainEvent({
+      event: result.event,
+      snapshot: result.snapshot,
+    });
+  return result.snapshot.update;
 }
 
 export async function listTemplates(teamId: string) {
-  return prisma.issueTemplate.findMany({
-    where: { teamId },
-    orderBy: { name: "asc" },
-  });
-}
-
-export async function createTemplate(teamId: string, input: unknown) {
-  const data = z
-    .object({
-      name: z.string().min(1).max(80),
-      title: z.string().min(1).max(200),
-      description: z.string().max(20000).optional().default(""),
-      priority: z.string().optional(),
-      estimate: z.string().optional(),
-      labelId: z.string().cuid().nullable().optional(),
+  return (
+    await prisma.issueTemplate.findMany({
+      where: { teamId },
+      include: templateInclude,
+      orderBy: [{ name: "asc" }, { id: "asc" }],
     })
-    .parse(input);
-
-  return prisma.issueTemplate.create({
-    data: {
-      teamId,
-      name: data.name,
-      title: data.title,
-      description: data.description,
-      priority: (data.priority as "NONE") || "NONE",
-      estimate: (data.estimate as "NONE") || "NONE",
-      labelId: data.labelId ?? null,
-    },
-  });
+  ).map(templateFields);
 }
-
 const templateSchema = z.object({
-  name: z.string().min(1).max(80),
-  title: z.string().min(1).max(200),
+  name: z.string().trim().min(1).max(80),
+  title: z.string().trim().min(1).max(200),
   description: z.string().max(20000).optional().default(""),
-  priority: z.string().optional(),
-  estimate: z.string().optional(),
+  priority: priorityInputSchema.optional(),
+  estimate: estimateInputSchema.optional(),
+  labelId: z.string().cuid().nullable().optional(),
+  labelIds: z.array(z.string().cuid()).max(100).optional(),
 });
-
+async function templateData(teamId: string, input: unknown) {
+  const { labelId, labelIds, ...base } = templateSchema.parse(input);
+  const ids =
+    labelIds ?? (labelId === undefined ? undefined : labelId ? [labelId] : []);
+  const team = await prisma.team.findUniqueOrThrow({
+    where: { id: teamId },
+    select: { estimateScale: true },
+  });
+  if (!isAllowedEstimate(normalizeScale(team.estimateScale), base.estimate))
+    throw new AuthError(
+      "Choose an estimate on the team's scale",
+      "BAD_REQUEST",
+      400,
+    );
+  if (
+    ids?.length &&
+    (await prisma.label.count({
+      where: { teamId, isGroup: false, retiredAt: null, id: { in: ids } },
+    })) !== new Set(ids).size
+  )
+    throw new AuthError("Unknown template label", "BAD_REQUEST", 400);
+  return { base, ids };
+}
+export async function createTemplate(teamId: string, input: unknown) {
+  const { base, ids } = await templateData(teamId, input);
+  return templateFields(
+    await prisma.issueTemplate.create({
+      data: { teamId, ...base, ...templateLabels(ids ?? []) },
+      include: templateInclude,
+    }),
+  );
+}
 export async function updateTemplate(
   teamId: string,
   templateId: string,
   input: unknown,
 ) {
+  const { base, ids } = await templateData(teamId, input);
   const existing = await prisma.issueTemplate.findFirst({
     where: { id: templateId, teamId },
+    select: { id: true },
   });
-
   if (!existing) throw new AuthError("Template not found", "NOT_FOUND", 404);
-  const data = templateSchema.parse(input);
-
-  return prisma.issueTemplate.update({
-    where: { id: templateId },
-    data: {
-      name: data.name,
-      title: data.title,
-      description: data.description,
-      priority: (data.priority as "NONE") || "NONE",
-      estimate: (data.estimate as "NONE") || "NONE",
-    },
-  });
+  const replacement = ids ? templateLabels(ids) : null;
+  return templateFields(
+    await prisma.issueTemplate.update({
+      where: { id: templateId, teamId },
+      data: {
+        ...base,
+        ...(replacement
+          ? {
+              labelId: replacement.labelId,
+              templateLabels: { deleteMany: {}, ...replacement.templateLabels },
+            }
+          : {}),
+      },
+      include: templateInclude,
+    }),
+  );
 }
 
 export async function deleteTemplate(teamId: string, templateId: string) {
@@ -771,21 +932,16 @@ export async function deleteDocument(teamId: string, documentId: string) {
   await removeSearchDocument(teamId, "doc", documentId);
 }
 
-export async function listCustomers(teamId: string) {
-  return prisma.customer.findMany({
-    where: { teamId },
-    include: {
-      _count: { select: { requests: true } },
-      requests: { select: { id: true, body: true, issueId: true } },
-    },
-    orderBy: [{ arr: "desc" }, { name: "asc" }],
-  });
-}
+export {
+  listCustomers,
+  addCustomerRequest,
+  deleteCustomerRequest,
+} from "./customer-requests";
 
 const customerValueSchema = {
   tier: z.string().trim().max(60).optional(),
   /** Whole currency units per year. Accepts "50000" from a form. */
-  arr: z.coerce.number().int().min(0).max(1_000_000_000_000).optional(),
+  arr: z.coerce.number().int().min(0).max(2_147_483_647).optional(),
 };
 
 export async function createCustomer(teamId: string, input: unknown) {
@@ -802,6 +958,7 @@ export async function createCustomer(teamId: string, input: unknown) {
       teamId,
       name: data.name,
       domain: data.domain,
+      domains: data.domain ? [data.domain] : [],
       tier: data.tier ?? "",
       arr: data.arr ?? 0,
     },
@@ -852,43 +1009,6 @@ export async function updateCustomerValue(
   return updated;
 }
 
-export async function addCustomerRequest(
-  teamId: string,
-  customerId: string,
-  input: unknown,
-) {
-  const customer = await prisma.customer.findFirst({
-    where: { id: customerId, teamId },
-  });
-
-  if (!customer) throw new AuthError("Customer not found", "NOT_FOUND", 404);
-  const data = z
-    .object({
-      body: z.string().min(1).max(5000),
-      issueId: z.string().optional(),
-      issueNumber: z.coerce.number().int().positive().optional(),
-    })
-    .parse(input);
-  let issueId = data.issueId || null;
-
-  if (data.issueNumber) {
-    const issue = await prisma.issue.findFirst({
-      where: { teamId, number: data.issueNumber },
-    });
-
-    if (!issue) throw new AuthError("Issue not found", "NOT_FOUND", 404);
-    issueId = issue.id;
-  }
-
-  return prisma.customerRequest.create({
-    data: {
-      customerId,
-      body: data.body,
-      issueId,
-    },
-  });
-}
-
 export async function deleteCustomer(teamId: string, customerId: string) {
   const existing = await prisma.customer.findFirst({
     where: { id: customerId, teamId },
@@ -896,15 +1016,7 @@ export async function deleteCustomer(teamId: string, customerId: string) {
 
   if (!existing) throw new AuthError("Customer not found", "NOT_FOUND", 404);
   await prisma.customer.delete({ where: { id: customerId } });
-}
-
-export async function deleteCustomerRequest(teamId: string, requestId: string) {
-  const existing = await prisma.customerRequest.findFirst({
-    where: { id: requestId, customer: { teamId } },
-  });
-
-  if (!existing) throw new AuthError("Request not found", "NOT_FOUND", 404);
-  await prisma.customerRequest.delete({ where: { id: requestId } });
+  await removeSearchDocument(teamId, "customer", customerId);
 }
 
 export async function listIssueLinks(teamId: string, issueId: string) {
@@ -1160,10 +1272,11 @@ export async function addDocumentComment(
   });
 }
 
-export async function listPulse(teamId: string) {
+export async function listPulse(teamId: string, userId: string) {
+  const issue = { teamId, ...(await readableIssueScope(teamId, userId)) };
   const [activity, updates, comments] = await Promise.all([
     prisma.issueActivity.findMany({
-      where: { issue: { teamId } },
+      where: { issue },
       include: {
         actor: { select: { name: true, email: true } },
         issue: { select: { number: true, title: true } },
@@ -1172,7 +1285,7 @@ export async function listPulse(teamId: string) {
       take: 20,
     }),
     prisma.projectUpdate.findMany({
-      where: { project: { teamId } },
+      where: { archivedAt: null, project: { teamId } },
       include: {
         author: { select: { name: true, email: true } },
         project: { select: { id: true, name: true } },
@@ -1181,7 +1294,7 @@ export async function listPulse(teamId: string) {
       take: 10,
     }),
     prisma.comment.findMany({
-      where: { issue: { teamId } },
+      where: { issue },
       include: {
         author: { select: { name: true, email: true } },
         issue: { select: { number: true, title: true } },

@@ -30,11 +30,13 @@ export default async function IntakePage({
     listLabels(teamCtx.team.id),
   ]);
   const teamId = teamCtx.team.id;
-  const userId = teamCtx.user.id;
 
   async function submit(formData: FormData) {
     "use server";
-    const template = templates.find(
+    const actor = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (actor.team.id !== teamId) notFound();
+    const userId = actor.user.id;
+    const template = (await listTemplates(teamId)).find(
       (item) => item.id === String(formData.get("templateId") ?? ""),
     );
     const detail = String(formData.get("detail") ?? "").trim();
@@ -49,16 +51,21 @@ export default async function IntakePage({
         formData.get("estimate") || template?.estimate || "NONE",
       ),
       status: "BACKLOG",
-      labelIds: template?.labelId ? [template.labelId] : undefined,
+      labelIds: template?.labelIds,
     });
 
     if (customerName) {
       const customer = await createCustomer(teamId, { name: customerName });
 
-      await addCustomerRequest(teamId, customer.id, {
-        body: detail || template?.title || "Request",
-        issueId: issue.id,
-      });
+      await addCustomerRequest(
+        teamId,
+        customer.id,
+        {
+          body: detail || template?.title || "Request",
+          issueId: issue.id,
+        },
+        { userId, role: actor.membership.role },
+      );
     }
     redirect(`/t/${teamSlug}/issues/${issue.number}`);
   }
@@ -87,8 +94,10 @@ export default async function IntakePage({
             estimate: template.estimate,
             labelId: template.labelId,
             labelName:
-              labels.find((label) => label.id === template.labelId)?.name ??
-              null,
+              labels
+                .filter((label) => template.labelIds.includes(label.id))
+                .map((label) => label.name)
+                .join(", ") || null,
           }))}
         />
       </div>

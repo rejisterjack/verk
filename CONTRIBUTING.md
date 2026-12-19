@@ -50,6 +50,7 @@ Docs drift is treated like a bug. When a change touches any of the rows below, u
 | Change | Update |
 | --- | --- |
 | An MCP tool added, removed, or renamed | the README MCP inventory, `.agents/skills/verk/references/mcp-operations.md`, and `tests/unit/mcp-tools.test.ts` |
+| How an MCP host or another OAuth client connects, signs in, refreshes or revokes | [docs/mcp.md](docs/mcp.md), the README MCP section, the in-app docs page and `/llms.txt` |
 | An environment variable added | `.env.example` (with a comment) and the README env table |
 | A database migration | the rules in [docs/migrations.md](docs/migrations.md); backfills get their own restart-safe migration |
 | A REST route added or changed | `lib/openapi` (the public OpenAPI document served at `/api/openapi`) |

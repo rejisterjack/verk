@@ -37,6 +37,7 @@ const READ_TOOLS = [
 ];
 
 const WRITE_TOOLS = [
+  "update_issue_schedule","update_notifications",
   "create_issue",
   "update_issue",
   "archive_issue",
@@ -66,6 +67,7 @@ const WRITE_TOOLS = [
 
 /** Reads that can show customer, release or document detail: MEMBER and above only. */
 const MEMBER_READ_TOOLS = [
+  "get_issue_schedule","list_notifications","list_issue_state_history",
   "list_releases",
   "list_documents",
   "list_customers",
@@ -94,8 +96,8 @@ const ADMIN_TOOLS = [
 describe("MCP tool surface", () => {
   const registered = tools("MEMBER");
 
-  it("registers 73 tools", () => {
-    expect(Object.keys(registered)).toHaveLength(73);
+  it("registers 78 tools", () => {
+    expect(Object.keys(registered)).toHaveLength(78);
     // Stage 3 surface: phases, knowledge retrieval, and proposal lifecycle.
     expect(Object.keys(registered)).toEqual(
       expect.arrayContaining([

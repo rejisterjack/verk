@@ -9,7 +9,8 @@ gate before any source change is done: `bunx tsc --noEmit && bunx eslint
 | Layer | Runner | What it proves | Where |
 | --- | --- | --- | --- |
 | Unit | vitest (122 files) | Services, pure logic, route contracts, MCP tool surface, migrations | `tests/unit/` |
-| Browser (e2e) | Playwright, chromium | Sign-in, board, keyboard, offline, releases, phases, system health | `tests/e2e/` |
+| Contract | vitest (`linear-contract.test.ts`) | Every GraphQL document the Linear importer sends validates against Linear's published schema, pinned by digest, and none is written where the check cannot see it | `tests/unit/`, `tests/fixtures/linear/` |
+| Browser (e2e) | Playwright, chromium | Sign-in, board, keyboard, offline, releases, phases, system health, an MCP host signing in over OAuth end to end | `tests/e2e/` |
 | MCP smoke / acceptance | `bun run mcp:smoke`, `bun run mcp:acceptance` | The live MCP endpoint speaks the protocol end to end | `scripts/mcp-*.ts` |
 | SCIM smoke | `bun run scim:smoke` | A live SCIM deployment answers RFC 7644 | `scripts/scim-smoke.ts` |
 | Performance gate | `bun run perf:gate` | Hot endpoints stay under p95 thresholds | `scripts/performance-gate.mts` |
@@ -44,8 +45,14 @@ Suites with a special job:
   SDK sends bearer auth and `If-Match` revisions.
 - `openapi-coverage.test.ts` — every public `app/api/**/route.ts` appears in
   the OpenAPI document or sits on the justified internal allowlist.
+- `linear-contract.test.ts` — Linear's published schema is pinned under
+  `tests/fixtures/linear/` (its README has the revision, the SHA-256 and the way to
+  re-pin). The suite checks that digest and validates every document in
+  `lib/import/linear-documents.ts` against the schema. That proves names and types
+  only: the deployed API can differ from the published schema, so a read-only run
+  against the real workspace is still needed before a migration.
 - `mcp-tools.test.ts` / `mcp-tool-contract.test.ts` — pin the MCP tool surface
-  (73 tools), annotations, error shape, and role boundaries. Update these when
+  (78 tools), annotations, error shape, and role boundaries. Update these when
   the surface changes, together with the README inventory and the skill
   reference (see the docs policy in [CONTRIBUTING](../CONTRIBUTING.md)).
 
@@ -103,6 +110,9 @@ check fails.
   count assertion must change in the same PR as the tool.
 - A new REST route → add it to `lib/openapi` (the coverage test fails
   otherwise).
+- A GraphQL document sent to Linear → `lib/import/linear-documents.ts`, never
+  inline in a caller: the contract test validates it there and fails on one
+  written anywhere else.
 - A user-visible flow (sign-in, board, keyboard, offline) → a Playwright spec;
   keep it deterministic: create what it needs, or rely on the rows
   `global-setup.ts` already made.

@@ -73,8 +73,10 @@ export function registerOperationsTools(
         args.id,
         !args.enabled,
       );
-      // The row carries the signing secret; the switch does not need to show it.
-      const { secret, ...webhook } = updated;
+      // Keep the transport response free of signing secrets even with a legacy service.
+      const { secret, ...webhook } = updated as typeof updated & {
+        secret?: string;
+      };
 
       void secret;
 

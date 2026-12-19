@@ -36,6 +36,7 @@ export default async function WorkflowSettingsPage({
           id: status.id,
           name: status.name,
           key: status.key,
+          isDefault: status.isDefault,
           type: status.type,
           color: status.color,
           count: counts.get(status.id) ?? 0,

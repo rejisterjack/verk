@@ -19,10 +19,35 @@ type Comment = {
   id: string;
   body: string;
   createdAt: string;
+  updatedAt?: string;
+  editedAt?: string | null;
+  resolvedAt?: string | null;
+  resolvingCommentId?: string | null;
   parentId?: string | null;
   author: { id: string; name: string | null; email: string };
+  sourceAuthorName?: string | null;
+  sourceReactions?: { id: string; emoji: string; name: string }[];
   reactions?: { userId: string; emoji: string }[];
 };
+
+function HistoricalReactions({ comment }: { comment: Comment }) {
+  if (!comment.sourceReactions?.length) return null;
+  return (
+    <ul
+      aria-label="Imported reactions"
+      className="mt-1 flex flex-wrap gap-1 text-[12px] text-muted"
+    >
+      {comment.sourceReactions.map((reaction) => (
+        <li
+          key={reaction.id}
+          className="max-w-full break-words rounded-md border border-separator px-2 py-1"
+        >
+          {reaction.emoji} · {reaction.name} on Linear
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 type CommentsResponse = { comments: Comment[] };
 
@@ -191,7 +216,128 @@ export function IssueComments({
     }
   }
 
-  function renderReplies(parentId: string, depth: number) {
+  const [editing, setEditing] = useState<{
+    comment: Comment;
+    text: string;
+  } | null>(null);
+  const modify = useMutation({
+    mutationFn: ({
+      comment,
+      ...change
+    }: {
+      comment: Comment;
+      action: "edit" | "resolve" | "reopen";
+      body?: string;
+      resolvingCommentId?: string;
+    }) =>
+      apiFetch(path, {
+        method: "PATCH",
+        json: {
+          commentId: comment.id,
+          expectedUpdatedAt: comment.updatedAt,
+          ...change,
+        },
+      }),
+    onSuccess: async (_, change) => {
+      if (change.action === "edit") setEditing(null);
+      await queryClient.invalidateQueries({ queryKey: key });
+    },
+    onError: (error) =>
+      toast.danger("Comment wasn't updated", {
+        description: describeError(error),
+      }),
+  });
+  function renderText(comment: Comment, root: Comment) {
+    if (editing?.comment.id === comment.id)
+      return (
+        <div className="mt-2 space-y-2">
+          <TextField
+            name="edit-comment"
+            value={editing.text}
+            onChange={(text) => setEditing({ ...editing, text })}
+          >
+            <Label>Edit comment</Label>
+            <TextArea rows={3} maxLength={20000} />
+          </TextField>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              isDisabled={modify.isPending || !editing.text.trim()}
+              onPress={() =>
+                modify.mutate({
+                  comment: editing.comment,
+                  action: "edit",
+                  body: editing.text,
+                })
+              }
+            >
+              Save
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              isDisabled={modify.isPending}
+              onPress={() => setEditing(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      );
+    return (
+      <>
+        <p className="mt-1 whitespace-pre-wrap break-words">{comment.body}</p>
+        {!comment.id.startsWith("tmp-") && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            {comment.editedAt && (
+              <span title={new Date(comment.editedAt).toLocaleString()}>
+                Edited
+              </span>
+            )}
+            {comment.resolvedAt && (
+              <span className="text-success">Resolved</span>
+            )}
+            {root.resolvingCommentId === comment.id && (
+              <span className="text-success">Resolution</span>
+            )}
+            {currentUserId === comment.author.id &&
+              !comment.sourceAuthorName && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={!!editing || modify.isPending}
+                  onPress={() => setEditing({ comment, text: comment.body })}
+                >
+                  Edit
+                </Button>
+              )}
+            {currentUserId && (!root.resolvedAt || comment.id === root.id) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                isDisabled={modify.isPending}
+                onPress={() =>
+                  modify.mutate({
+                    comment: root,
+                    action: root.resolvedAt ? "reopen" : "resolve",
+                    resolvingCommentId:
+                      root.id === comment.id ? undefined : comment.id,
+                  })
+                }
+              >
+                {root.resolvedAt
+                  ? "Reopen thread"
+                  : root.id === comment.id
+                    ? "Resolve thread"
+                    : "Resolve with this reply"}
+              </Button>
+            )}
+          </div>
+        )}
+      </>
+    );
+  }
+  function renderReplies(parentId: string, depth: number, root: Comment) {
     const replies = comments.filter((reply) => reply.parentId === parentId);
 
     if (!replies.length) return null;
@@ -202,8 +348,16 @@ export function IssueComments({
           <li key={reply.id}>
             <p className="text-xs text-muted">
               {reply.author.name ?? reply.author.email}
+              {reply.sourceAuthorName && " on Linear"}
             </p>
-            <p className="whitespace-pre-wrap">{reply.body}</p>
+            {renderText(reply, root)}
+            <HistoricalReactions comment={reply} />
+            <ReactionBar
+              currentUserId={currentUserId}
+              disabled={reply.id.startsWith("tmp-")}
+              reactions={reply.reactions ?? []}
+              onToggle={(emoji) => void toggleReaction(reply, emoji)}
+            />
             {!reply.id.startsWith("tmp-") && depth < MAX_COMMENT_DEPTH ? (
               <Button
                 className="mt-1 h-5 px-1 text-xs text-muted hover:text-foreground"
@@ -240,7 +394,7 @@ export function IssueComments({
                 </Button>
               </div>
             ) : null}
-            {renderReplies(reply.id, depth + 1)}
+            {renderReplies(reply.id, depth + 1, root)}
           </li>
         ))}
       </ul>
@@ -266,10 +420,12 @@ export function IssueComments({
                   className="rounded-lg border border-separator p-3 text-sm"
                 >
                   <p className="text-xs text-muted">
-                    {c.author.name ?? c.author.email} ·{" "}
+                    {c.author.name ?? c.author.email}
+                    {c.sourceAuthorName && " on Linear"} ·{" "}
                     {new Date(c.createdAt).toLocaleString()}
                   </p>
-                  <p className="mt-1 whitespace-pre-wrap">{c.body}</p>
+                  {renderText(c, c)}
+                  <HistoricalReactions comment={c} />
                   <ReactionBar
                     currentUserId={currentUserId}
                     disabled={c.id.startsWith("tmp-")}
@@ -303,7 +459,7 @@ export function IssueComments({
                       </Button>
                     </div>
                   ) : null}
-                  {renderReplies(c.id, 2)}
+                  {renderReplies(c.id, 2, c)}
                   {replyTo === c.id ? (
                     <div className="mt-3 flex flex-col gap-2">
                       <TextField

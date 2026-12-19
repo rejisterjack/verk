@@ -47,8 +47,14 @@ export default async function ViewsSettingsPage({
   }
 
   const teamId = teamCtx.team.id;
+  const viewerId = teamCtx.user.id;
+  async function currentMember() {
+    const actor = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (actor.team.id !== teamId) notFound();
+    return actor.user.id;
+  }
   const [views, workflows, cycles, members, projects] = await Promise.all([
-    viewsService.listViews(teamId),
+    viewsService.listViews(teamId, viewerId),
     getWorkflow(teamId),
     cyclesService.listCycles(teamId),
     membersService.listMembers(teamId),
@@ -69,12 +75,17 @@ export default async function ViewsSettingsPage({
     const layout = String(formData.get("layout") ?? "LIST") as "LIST" | "BOARD";
 
     if (!name) return;
-    await viewsService.createView(teamId, {
-      name,
-      layout,
-      filterJson: collectFilters(formData),
-      pinned: formData.get("pinned") === "on",
-    });
+    await viewsService.createView(
+      teamId,
+      {
+        name,
+        layout,
+        filterJson: collectFilters(formData),
+        pinned: formData.get("pinned") === "on",
+        shared: formData.get("shared") === "on",
+      },
+      await currentMember(),
+    );
     revalidateViews(teamSlug);
   }
 
@@ -82,24 +93,37 @@ export default async function ViewsSettingsPage({
     "use server";
     const preserveFilter = formData.get("preserveFilter") === "1";
 
-    await viewsService.updateView(teamId, viewId, {
-      name: String(formData.get("name") ?? "").trim() || undefined,
-      layout: String(formData.get("layout") ?? "LIST") as "LIST" | "BOARD",
-      pinned: formData.get("pinned") === "on",
-      ...(preserveFilter ? {} : { filterJson: collectFilters(formData) }),
-    });
+    await viewsService.updateView(
+      teamId,
+      viewId,
+      {
+        name: String(formData.get("name") ?? "").trim() || undefined,
+        layout: String(formData.get("layout") ?? "LIST") as "LIST" | "BOARD",
+        pinned: formData.get("pinned") === "on",
+        ...(preserveFilter ? {} : { filterJson: collectFilters(formData) }),
+        ...(formData.has("manageSharing")
+          ? { shared: formData.get("shared") === "on" }
+          : {}),
+      },
+      await currentMember(),
+    );
     revalidateViews(teamSlug);
   }
 
   async function togglePinAction(viewId: string, nextPinned: boolean) {
     "use server";
-    await viewsService.updateView(teamId, viewId, { pinned: nextPinned });
+    await viewsService.updateView(
+      teamId,
+      viewId,
+      { pinned: nextPinned },
+      await currentMember(),
+    );
     revalidateViews(teamSlug);
   }
 
   async function deleteViewAction(viewId: string) {
     "use server";
-    await viewsService.deleteView(teamId, viewId);
+    await viewsService.deleteView(teamId, viewId, await currentMember());
     revalidateViews(teamSlug);
   }
 
@@ -116,6 +140,7 @@ export default async function ViewsSettingsPage({
           layout: v.layout,
           pinned: v.pinned,
           shared: v.shared,
+          canShare: v.ownerId === viewerId,
           filterJson: v.filterJson,
         }))}
         workflows={workflowOpts}

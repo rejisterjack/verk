@@ -17,22 +17,19 @@ const configSnippets = {
   cursor: `{
   "mcpServers": {
     "verk": {
-      "url": "https://your-verk.vercel.app/api/mcp",
-      "headers": {
-        "Authorization": "Bearer verk_live_..."
-      }
+      "url": "https://your-verk.vercel.app/api/mcp"
     }
   }
 }`,
   claude: `# Add Verk to Claude Code CLI
-claude mcp add verk \\
-  https://your-verk.vercel.app/api/mcp \\
-  --header "Authorization: Bearer verk_live_..."`,
+claude mcp add --transport http verk \\
+  https://your-verk.vercel.app/api/mcp
+
+# Claude opens Verk to sign in the first time it connects`,
   windsurf: `{
   "mcpServers": {
     "verk": {
-      "serverUrl": "https://your-verk.vercel.app/api/mcp",
-      "apiKey": "verk_live_..."
+      "serverUrl": "https://your-verk.vercel.app/api/mcp"
     }
   }
 }`,
@@ -90,13 +87,14 @@ export function McpShowcase() {
             </h2>
 
             <p className="text-base leading-relaxed text-muted sm:text-lg">
-              Verk includes a built-in MCP server exposed as a standard Next.js
-              API route. Point{" "}
+              Verk includes a built-in MCP server. Point{" "}
               <span className="text-foreground font-medium">Claude Code</span>,{" "}
               <span className="text-foreground font-medium">Cursor</span>, or{" "}
               <span className="text-foreground font-medium">Windsurf</span> at
-              your deployment URL. Your agents can inspect backlogs, assign
-              sprint tickets, and mark bugs done without custom plugins.
+              your deployment URL: the host signs in through Verk, you choose
+              the team and what it may change, and there is no API key to copy.
+              Your agents can inspect backlogs, assign sprint tickets, and mark
+              bugs done without custom plugins.
             </p>
 
             {/* Config Snippet Switcher */}

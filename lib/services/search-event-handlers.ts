@@ -117,39 +117,52 @@ registerEventHandlers("issue.deleted", [
 type CommentPayload = { issueId?: string; body?: string };
 type CommentSnapshot = { comment?: { id: string } };
 
-registerEventHandlers(
-  "comment.created",
-  [
-    {
-      name: "search-index",
-      run: async ({ event, snapshot }) => {
-        const { comment } = (snapshot ?? {}) as CommentSnapshot;
-        const { issueId, body } = (event.payload ?? {}) as CommentPayload;
-
-        if (!comment || !issueId) return;
-        const issue = await prisma.issue.findUnique({ where: { id: issueId } });
-
-        if (!issue) return;
-        await indexSearchDocument({
-          teamId: event.teamId,
-          kind: "comment",
-          resourceId: comment.id,
-          issueId: issue.id,
-          issueNumber: issue.number,
-          projectId: issue.projectId,
-          creatorId: issue.creatorId,
-          assigneeId: issue.assigneeId,
-          isRestricted: issue.visibility === "RESTRICTED",
-          // The comment row presents as its issue: title for display, body for the text.
-          title: issue.title,
-          body: body ?? "",
-          archivedAt: issue.archivedAt,
-        });
-      },
+registerEventHandlers("comment.deleted", [
+  {
+    name: "search-index",
+    run: async ({ event }) => {
+      for (const id of (event.payload as { ids: string[] }).ids)
+        await removeSearchDocument(event.teamId, "comment", id);
     },
-  ],
-  { before: "automations" },
-);
+  },
+]);
+
+for (const type of ["comment.created", "comment.updated"])
+  registerEventHandlers(
+    type,
+    [
+      {
+        name: "search-index",
+        run: async ({ event, snapshot }) => {
+          const { comment } = (snapshot ?? {}) as CommentSnapshot;
+          const { issueId, body } = (event.payload ?? {}) as CommentPayload;
+
+          if (!comment || !issueId) return;
+          const issue = await prisma.issue.findUnique({
+            where: { id: issueId },
+          });
+
+          if (!issue) return;
+          await indexSearchDocument({
+            teamId: event.teamId,
+            kind: "comment",
+            resourceId: comment.id,
+            issueId: issue.id,
+            issueNumber: issue.number,
+            projectId: issue.projectId,
+            creatorId: issue.creatorId,
+            assigneeId: issue.assigneeId,
+            isRestricted: issue.visibility === "RESTRICTED",
+            // The comment row presents as its issue: title for display, body for the text.
+            title: issue.title,
+            body: body ?? "",
+            archivedAt: issue.archivedAt,
+          });
+        },
+      },
+    ],
+    { before: "automations" },
+  );
 
 /** Planning resources carry thin payloads; one indexed read keeps their docs complete. */
 async function reindexResource(

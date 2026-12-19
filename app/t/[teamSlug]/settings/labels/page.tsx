@@ -27,7 +27,13 @@ export default async function LabelsSettingsPage({
   }
 
   const teamId = teamCtx.team.id;
-  const labels = (await labelsService.listLabels(teamId)).sort((a, b) => {
+  const canManage = ["ADMIN", "OWNER"].includes(teamCtx.membership.role);
+  const labels = (
+    await labelsService.listLabels(teamId, {
+      groups: true,
+      includeRetired: true,
+    })
+  ).sort((a, b) => {
     const group = (a.group ?? "").localeCompare(b.group ?? "");
 
     if (group !== 0) return group;
@@ -37,9 +43,25 @@ export default async function LabelsSettingsPage({
 
   const labelsPath = `/t/${teamSlug}/settings/labels`;
 
+  async function retire(formData: FormData) {
+    "use server";
+    const actor = await requireTeamBySlug(teamSlug, "ADMIN");
+    if (actor.team.id !== teamId) notFound();
+    await labelsService.setLabelRetired(
+      teamId,
+      String(formData.get("id")),
+      formData.get("retire") === "true",
+      actor.user.id,
+      actor.membership.role,
+    );
+    revalidatePath(labelsPath);
+  }
+
   async function rename(formData: FormData) {
     "use server";
     try {
+      const actor = await requireTeamBySlug(teamSlug, "ADMIN");
+      if (actor.team.id !== teamId) notFound();
       const group = String(formData.get("group") ?? "").trim();
       const color = String(formData.get("color") ?? "").trim();
 
@@ -60,6 +82,8 @@ export default async function LabelsSettingsPage({
 
   async function remove(formData: FormData) {
     "use server";
+    const actor = await requireTeamBySlug(teamSlug, "ADMIN");
+    if (actor.team.id !== teamId) notFound();
     await labelsService.deleteLabel(teamId, String(formData.get("id")));
     revalidatePath(labelsPath);
     redirect(labelsPath);
@@ -68,9 +92,12 @@ export default async function LabelsSettingsPage({
   async function create(formData: FormData) {
     "use server";
     try {
+      const actor = await requireTeamBySlug(teamSlug, "MEMBER");
+      if (actor.team.id !== teamId) notFound();
       await labelsService.createLabel(teamId, {
+        isGroup: formData.has("isGroup"),
         name: String(formData.get("name") ?? ""),
-        color: String(formData.get("color") ?? "#0f766e"),
+        color: String(formData.get("color") || "") || undefined,
         group: String(formData.get("group") ?? "") || undefined,
       });
       revalidatePath(labelsPath);
@@ -99,25 +126,52 @@ export default async function LabelsSettingsPage({
           {labels.map((l) => (
             <li
               key={l.id}
-              className="flex items-center gap-3 px-4 py-2 text-sm"
+              className="flex flex-wrap items-center gap-3 px-4 py-2 text-sm"
             >
               <span
                 className="size-3 rounded-full"
                 style={{ background: l.color }}
               />
-              <RenameLabelForm
-                action={rename}
-                color={l.color}
-                group={l.group}
-                id={l.id}
-                name={l.name}
-              />
-              <form action={remove}>
-                <input name="id" type="hidden" value={l.id} />
-                <Button size="sm" type="submit" variant="danger">
-                  Delete
-                </Button>
-              </form>
+              {l.isGroup && <span className="text-xs text-muted">Group</span>}
+              {l.retiredAt && (
+                <span className="text-xs text-muted">Retired</span>
+              )}
+              {canManage && !l.retiredAt ? (
+                <RenameLabelForm
+                  action={rename}
+                  color={l.color}
+                  group={l.group}
+                  id={l.id}
+                  name={l.name}
+                />
+              ) : (
+                <span className="flex-1">
+                  {l.group ? l.group + " / " : ""}
+                  {l.name}
+                </span>
+              )}
+              {canManage && (
+                <form action={retire}>
+                  <input name="id" type="hidden" value={l.id} />
+                  <input
+                    name="retire"
+                    type="hidden"
+                    value={String(!l.retiredAt)}
+                  />
+                  <Button size="sm" type="submit" variant="ghost">
+                    {l.retiredAt ? "Restore" : "Retire"}
+                    {l.isGroup ? " group" : ""}
+                  </Button>
+                </form>
+              )}
+              {canManage && !l.isGroup && (
+                <form action={remove}>
+                  <input name="id" type="hidden" value={l.id} />
+                  <Button size="sm" type="submit" variant="danger">
+                    Delete
+                  </Button>
+                </form>
+              )}
             </li>
           ))}
         </ul>

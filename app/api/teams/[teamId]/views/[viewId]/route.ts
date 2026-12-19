@@ -20,9 +20,14 @@ export async function PATCH(
   try {
     const { teamId, viewId } = await context.params;
 
-    await authenticateRequest(request, teamId);
+    const actor = await authenticateRequest(request, teamId, "MEMBER");
     const body = await request.json();
-    const view = await viewsService.updateView(teamId, viewId, body);
+    const view = await viewsService.updateView(
+      teamId,
+      viewId,
+      body,
+      actor.user.id!,
+    );
 
     return Response.json(view);
   } catch (error) {
@@ -37,8 +42,8 @@ export async function DELETE(
   try {
     const { teamId, viewId } = await context.params;
 
-    await authenticateRequest(request, teamId);
-    await viewsService.deleteView(teamId, viewId);
+    const actor = await authenticateRequest(request, teamId, "MEMBER");
+    await viewsService.deleteView(teamId, viewId, actor.user.id!);
 
     return new Response(null, { status: 204 });
   } catch (error) {

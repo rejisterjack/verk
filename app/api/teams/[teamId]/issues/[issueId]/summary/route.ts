@@ -48,7 +48,12 @@ export async function GET(
         source: "cache",
       });
     }
-    const thread = await comments.listComments(teamId, issueId);
+    const thread = await comments.listComments(
+      teamId,
+      issueId,
+      auth.user.id!,
+      auth.role,
+    );
     const result = await summarizeIssue({
       title: issue.title,
       description: issue.description,

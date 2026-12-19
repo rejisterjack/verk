@@ -1,5 +1,8 @@
 import type { RelationType, Role } from "@/lib/generated/prisma/client";
 
+import { lifecycleStamps } from "@/lib/cycle-stats";
+import { recordDomainEvent } from "@/lib/services/domain-events";
+import { dispatchDomainEvent } from "@/lib/services/event-handlers";
 import { z } from "zod";
 
 import { Prisma } from "@/lib/generated/prisma/client";
@@ -12,7 +15,10 @@ import {
 } from "@/lib/relation-pairs";
 import { rankSimilar } from "@/lib/similar-issues";
 import { embed, embeddingsConfigured } from "@/lib/ai";
-import { readableIssueScope } from "@/lib/services/guest-scope";
+import {
+  discussionScope,
+  readableIssueScope,
+} from "@/lib/services/guest-scope";
 
 export const RELATION_TYPES = [
   "BLOCKS",
@@ -29,9 +35,54 @@ const relationSchema = z.object({
   type: z.enum(RELATION_TYPES),
 });
 
-export async function listRelations(teamId: string, issueId: string) {
+type RelationActor = {
+  userId: string;
+  role: Role;
+  session?: boolean;
+  teamOnly?: boolean;
+};
+
+async function relationScope(teamId: string, actor: RelationActor) {
+  const local = await discussionScope(teamId, actor.userId, actor.role);
+  if (actor.teamOnly) {
+    const scope = { ...local, visibility: "TEAM" as const };
+    return { local: scope, visible: scope };
+  }
+  if (!actor.session) return { local, visible: local };
+  const team = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: { workspaceId: true },
+  });
+  if (!team?.workspaceId) return { local, visible: local };
+  const others = await prisma.membership.findMany({
+    where: {
+      userId: actor.userId,
+      teamId: { not: teamId },
+      team: { workspaceId: team.workspaceId },
+    },
+    select: { teamId: true, role: true, guestProjectIds: true },
+  });
+  const scopes = await Promise.all(
+    others.map(async (member) => {
+      const scope = await readableIssueScope(
+        member.teamId,
+        actor.userId,
+        member,
+      );
+      return { teamId: member.teamId, ...(scope ? { AND: [scope] } : {}) };
+    }),
+  );
+  return { local, visible: { OR: [local, ...scopes] } };
+}
+
+export async function listRelations(
+  teamId: string,
+  issueId: string,
+  actor: RelationActor,
+) {
+  const { local, visible } = await relationScope(teamId, actor);
   const issue = await prisma.issue.findFirst({
-    where: { id: issueId, teamId },
+    where: { id: issueId, ...local },
   });
 
   if (!issue) throw new AuthError("Issue not found", "NOT_FOUND", 404);
@@ -39,17 +90,22 @@ export async function listRelations(teamId: string, issueId: string) {
 
   const [rows, parent, children] = await Promise.all([
     prisma.issueRelation.findMany({
-      where: { OR: [{ fromIssueId: issueId }, { toIssueId: issueId }] },
+      where: {
+        OR: [
+          { fromIssueId: issueId, toIssue: visible },
+          { toIssueId: issueId, fromIssue: visible },
+        ],
+      },
       include: { fromIssue: { select }, toIssue: { select } },
     }),
     issue.parentId
       ? prisma.issue.findFirst({
-          where: { id: issue.parentId, teamId },
+          where: { id: issue.parentId, ...local },
           select,
         })
       : Promise.resolve(null),
     prisma.issue.findMany({
-      where: { parentId: issueId, teamId, archivedAt: null },
+      where: { parentId: issueId, ...local, archivedAt: null },
       select,
       orderBy: { number: "asc" },
     }),
@@ -106,11 +162,29 @@ export async function addRelation(
   fromIssueId: string,
   input: unknown,
   actorId?: string,
+  /**
+   * Named by a caller that may relate an issue of another team of the same workspace, as an
+   * import does for a relation Linear had. The API never names it: for it, a relation stays
+   * inside the team.
+   */
+  workspaceId?: string,
+  options?: { replay?: boolean; role?: Role },
 ) {
   const data = relationSchema.parse(input);
+  const local =
+    actorId && !options?.replay
+      ? await discussionScope(teamId, actorId, options?.role)
+      : { teamId };
   const [from, to] = await Promise.all([
-    prisma.issue.findFirst({ where: { id: fromIssueId, teamId } }),
-    prisma.issue.findFirst({ where: { id: data.toIssueId, teamId } }),
+    prisma.issue.findFirst({ where: { id: fromIssueId, ...local } }),
+    workspaceId && options?.replay
+      ? prisma.issue.findFirst({
+          where: {
+            id: data.toIssueId,
+            OR: [{ teamId }, { team: { workspaceId } }],
+          },
+        })
+      : prisma.issue.findFirst({ where: { id: data.toIssueId, ...local } }),
   ]);
 
   if (!from || !to) throw new AuthError("Issue not found", "NOT_FOUND", 404);
@@ -119,6 +193,22 @@ export async function addRelation(
   }
 
   const type = data.type as RelationType;
+
+  // A relation to another team's issue is kept as the source had it. A parent, a sub-issue or
+  // a duplicate changes that other issue itself, so those stay inside one team.
+  if (
+    to.teamId !== teamId &&
+    (type === "CHILD" ||
+      type === "PARENT" ||
+      type === "DUPLICATE" ||
+      type === "DUPLICATED_BY")
+  ) {
+    throw new AuthError(
+      "A parent, a sub-issue or a duplicate must be in the same team",
+      "BAD_REQUEST",
+      400,
+    );
+  }
 
   // Parent and child live on the issue itself (`Issue.parentId`), not in relation rows.
   // Setting a new parent replaces the old one; loops and over-deep nesting are rejected.
@@ -131,7 +221,7 @@ export async function addRelation(
       teamId,
       childId,
       parentId,
-      "MEMBER",
+      options?.role ?? "MEMBER",
       actorId ?? from.creatorId,
     );
 
@@ -148,7 +238,14 @@ export async function addRelation(
 
   // A blocks B blocks A can never resolve.
   if (forward) {
-    const edges = await loadEdges(teamId);
+    // Blocks across teams can close a loop through the other team, so its edges are read too.
+    const edges = (
+      await Promise.all(
+        to.teamId === teamId
+          ? [loadEdges(teamId)]
+          : [loadEdges(teamId), loadEdges(to.teamId)],
+      )
+    ).flat();
 
     if (wouldCreateCycle(edges, forward.edge.from, forward.edge.to)) {
       throw new AuthError(
@@ -159,16 +256,40 @@ export async function addRelation(
     }
   }
 
+  const isDuplicate = type === "DUPLICATE" || type === "DUPLICATED_BY";
+  const duplicateId = type === "DUPLICATE" ? from.id : to.id;
+  const canonicalId = type === "DUPLICATE" ? to.id : from.id;
   const created = await prisma.$transaction(async (tx) => {
+    if (isDuplicate) {
+      // Both directions use the same lock order. Two simultaneous marks must agree.
+      await tx.$queryRaw`SELECT id FROM "Issue" WHERE "teamId"=${teamId} AND id IN (${duplicateId},${canonicalId}) ORDER BY id FOR UPDATE`;
+      const conflict = await tx.issueRelation.findFirst({
+        where: {
+          type: "DUPLICATE",
+          OR: [
+            { fromIssueId: duplicateId, toIssueId: { not: canonicalId } },
+            { fromIssueId: canonicalId },
+            { toIssueId: duplicateId },
+          ],
+        },
+        select: { id: true },
+      });
+      if (conflict)
+        throw new AuthError(
+          "Choose a single canonical issue. Remove any conflicting duplicate links first.",
+          "CONFLICT",
+          409,
+        );
+    }
     const existing = await tx.issueRelation.findFirst({
       where: { fromIssueId, toIssueId: data.toIssueId, type },
     });
 
-    if (existing) return existing;
-
-    const row = await tx.issueRelation.create({
-      data: { fromIssueId, toIssueId: data.toIssueId, type },
-    });
+    const row =
+      existing ??
+      (await tx.issueRelation.create({
+        data: { fromIssueId, toIssueId: data.toIssueId, type },
+      }));
 
     if (inverse) {
       await tx.issueRelation.upsert({
@@ -188,83 +309,124 @@ export async function addRelation(
       });
     }
 
-    return row;
+    const change =
+      isDuplicate && !options?.replay && !existing
+        ? await markDuplicate(tx, teamId, duplicateId, canonicalId, actorId)
+        : null;
+    return { row, change };
   });
-
-  // "A duplicates B" closes A: it is the same work, tracked on B.
-  if (type === "DUPLICATE" || type === "DUPLICATED_BY") {
-    const duplicate = type === "DUPLICATE" ? from : to;
-    const canonical = type === "DUPLICATE" ? to : from;
-
-    await markDuplicate(teamId, duplicate.id, canonical.id, actorId);
-  }
-
-  return created;
+  if (created.change) await dispatchDomainEvent(created.change);
+  return created.row;
 }
 
-/**
- * Close `duplicateId` as cancelled and move everyone watching it onto the canonical issue,
- * so nobody loses track of the work.
- */
 async function markDuplicate(
+  tx: Prisma.TransactionClient,
   teamId: string,
   duplicateId: string,
   canonicalId: string,
   actorId?: string,
 ) {
-  const duplicate = await prisma.issue.findFirst({
+  const before = await tx.issue.findFirstOrThrow({
     where: { id: duplicateId, teamId },
-    select: { status: true },
   });
-
-  if (!duplicate) return;
-  const subscribers = await prisma.issueSubscription.findMany({
+  const target = await tx.issue.findFirstOrThrow({
+    where: { id: canonicalId, teamId },
+    select: {
+      visibility: true,
+      creatorId: true,
+      assigneeId: true,
+      projectId: true,
+      readers: { select: { userId: true } },
+    },
+  });
+  const subscribers = await tx.issueSubscription.findMany({
     where: { issueId: duplicateId },
     select: { userId: true },
   });
-
   if (subscribers.length) {
-    await prisma.issueSubscription.createMany({
-      data: subscribers.map((row) => ({
-        issueId: canonicalId,
-        userId: row.userId,
-      })),
-      skipDuplicates: true,
+    const members = await tx.membership.findMany({
+      where: { teamId, userId: { in: subscribers.map((s) => s.userId) } },
+      select: { role: true, userId: true, guestProjectIds: true },
     });
+    const readers = new Set([
+      target.creatorId,
+      target.assigneeId,
+      ...target.readers.map((r) => r.userId),
+    ]);
+    const allowed = members.filter((member) => {
+      if (
+        member.role === "GUEST" &&
+        member.guestProjectIds.length &&
+        (!target.projectId ||
+          !member.guestProjectIds.includes(target.projectId))
+      )
+        return false;
+      return (
+        target.visibility === "TEAM" ||
+        member.role === "ADMIN" ||
+        member.role === "OWNER" ||
+        readers.has(member.userId)
+      );
+    });
+    if (allowed.length)
+      await tx.issueSubscription.createMany({
+        data: allowed.map(({ userId }) => ({ issueId: canonicalId, userId })),
+        skipDuplicates: true,
+      });
   }
-  if (duplicate.status !== "CANCELLED") {
-    // The team's "Duplicate" state when it has one (Linear's default), else its first
-    // canceled-type state. Both are of type canceled, so the coarse status is the same.
-    const cancelled =
-      (await prisma.workflowStatus.findFirst({
-        where: { teamId, type: "canceled", key: "duplicate" },
-      })) ??
-      (await prisma.workflowStatus.findFirst({
-        where: { teamId, type: "canceled" },
-        orderBy: { position: "asc" },
-      }));
-
-    await prisma.issue.update({
-      where: { id: duplicateId },
+  const duplicateState =
+    (await tx.workflowStatus.findFirst({
+      where: { teamId, key: "duplicate", type: "canceled" },
+    })) ??
+    (await tx.workflowStatus.findFirst({
+      where: { teamId, type: "canceled" },
+      orderBy: { position: "asc" },
+    }));
+  const changes = {
+    status: "CANCELLED" as const,
+    workflowStatusId: duplicateState?.id ?? null,
+    triageAt: null,
+    autoClosedAt: null,
+  };
+  const after = await tx.issue.update({
+    where: { id: duplicateId, teamId, revision: before.revision },
+    data: {
+      ...changes,
+      ...lifecycleStamps(before.status, "CANCELLED", before, new Date()),
+      revision: { increment: 1 },
+    },
+  });
+  if (actorId)
+    await tx.issueActivity.create({
       data: {
-        status: "CANCELLED",
-        ...(cancelled ? { workflowStatusId: cancelled.id } : {}),
-        revision: { increment: 1 },
+        issueId: duplicateId,
+        actorId,
+        field: "duplicate",
+        fromValue: "",
+        toValue: canonicalId,
       },
     });
-    if (actorId) {
-      const { recordActivity } = await import("@/lib/services/surface");
-
-      await recordActivity(
-        duplicateId,
-        actorId,
-        "status",
-        duplicate.status,
-        "CANCELLED",
-      );
-      await recordActivity(duplicateId, actorId, "duplicate", "", canonicalId);
-    }
-  }
+  const event = await recordDomainEvent(
+    {
+      teamId,
+      type: "issue.updated",
+      actorId,
+      resourceType: "issue",
+      resourceId: duplicateId,
+      payload: {
+        previousRevision: before.revision,
+        revision: after.revision,
+        changes,
+        canonicalId,
+        before: {
+          status: before.status,
+          workflowStatusId: before.workflowStatusId,
+        },
+      },
+    },
+    tx,
+  );
+  return { event, snapshot: { before, after, changes } };
 }
 
 /** Convenience used by the "Mark as duplicate" action. */
@@ -284,30 +446,54 @@ export async function markIssueAsDuplicate(
     duplicateId,
     { toIssueId: canonicalId, type: "DUPLICATE" },
     actorId,
+    undefined,
+    { role },
   );
 }
 
-export async function removeRelation(teamId: string, relationId: string) {
+export async function removeRelation(
+  teamId: string,
+  relationId: string,
+  actor: RelationActor,
+  issueId?: string,
+) {
+  const { local, visible } = await relationScope(teamId, actor);
   // Synthetic parent/child rows: `parent:<childId>` clears that issue's parent.
   if (relationId.startsWith("parent:")) {
     const childId = relationId.slice("parent:".length);
     const { setParent } = await import("@/lib/services/sub-issues");
     const child = await prisma.issue.findFirst({
-      where: { id: childId, teamId },
-      select: { creatorId: true },
+      where: { id: childId, ...local, parent: { is: local } },
+      select: { parentId: true },
     });
 
-    if (!child) throw new AuthError("Relation not found", "NOT_FOUND", 404);
-    await setParent(teamId, childId, null, "MEMBER", child.creatorId);
+    if (
+      !child ||
+      (issueId && childId !== issueId && child.parentId !== issueId)
+    )
+      throw new AuthError("Relation not found", "NOT_FOUND", 404);
+    await setParent(
+      teamId,
+      childId,
+      null,
+      actor.role,
+      actor.userId,
+      child.parentId,
+    );
 
     return;
   }
   const rel = await prisma.issueRelation.findFirst({
-    where: { id: relationId },
-    include: { fromIssue: true },
+    where: {
+      id: relationId,
+      OR: [
+        { fromIssueId: issueId, fromIssue: local, toIssue: visible },
+        { toIssueId: issueId, toIssue: local, fromIssue: visible },
+      ],
+    },
   });
 
-  if (!rel || rel.fromIssue.teamId !== teamId) {
+  if (!rel) {
     throw new AuthError("Relation not found", "NOT_FOUND", 404);
   }
   const inverse = inverseRelation(rel.type);
