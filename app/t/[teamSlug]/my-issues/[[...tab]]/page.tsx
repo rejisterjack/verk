@@ -2,7 +2,9 @@ import NextLink from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { PriorityIcon, StatusChip } from "@/components/status-chip";
+import { EmptyState } from "@/components/empty-state";
+import { ViewToolbar } from "@/components/page-header";
+import { PriorityIcon, StatusIcon } from "@/components/status-chip";
 import {
   MY_TABS,
   personalTab,
@@ -18,21 +20,26 @@ export default async function PersonalIssues({
   searchParams,
 }: {
   params: Promise<{ teamSlug: string; tab?: string[] }>;
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string; toggle?: string }>;
 }) {
   const { teamSlug, tab: segments } = await params;
+  const query = await searchParams;
   const tab = personalTab(segments?.[0]);
   const { team, user } = await requireTeamBySlug(teamSlug, "GUEST");
   const path = myIssuesPath(teamSlug, tab);
   const pref = "my-issues-" + team.workspaceId + "-" + user.id + "-" + tab;
-  const options = new Set((await cookies()).get(pref)?.value.split(","));
+  const options = new Set(
+    (await cookies()).get(pref)?.value.split(",").filter(Boolean),
+  );
   const page = Math.min(
     10000,
-    Math.max(0, Math.floor(Number((await searchParams).page) || 0)),
+    Math.max(0, Math.floor(Number(query.page) || 0)),
   );
+
   const open = options.has("open"),
     unread = options.has("unread"),
-    cards = options.has("cards");
+    cards = options.has("cards"),
+    showDate = options.has("date");
   const { workspace, issues, more } = await myIssues(
     team.workspaceId,
     user.id,
@@ -40,20 +47,22 @@ export default async function PersonalIssues({
     { open, unread, page },
   );
 
-  async function save(form: FormData) {
+  async function toggleOption(key: "open" | "unread" | "cards" | "date") {
     "use server";
     const current = await requireTeamBySlug(teamSlug, "GUEST");
 
     if (
       current.user.id !== user.id ||
       current.team.workspaceId !== team.workspaceId
-    )
+    ) {
       redirect(path);
-    const value = ["open", "unread", "cards", "date"]
-      .filter((k) => form.has(k))
-      .join(",");
+    }
+    const jar = await cookies();
+    const next = new Set(jar.get(pref)?.value.split(",").filter(Boolean));
 
-    (await cookies()).set(pref, value, {
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    jar.set(pref, [...next].join(","), {
       path: "/t",
       httpOnly: true,
       sameSite: "lax",
@@ -62,105 +71,155 @@ export default async function PersonalIssues({
     redirect(path);
   }
 
+  const toggleClass = (active: boolean) =>
+    `inline-flex h-7 items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors ${
+      active
+        ? "border-separator bg-default text-foreground shadow-sm"
+        : "border-separator/70 text-muted hover:bg-default/60 hover:text-foreground"
+    }`;
+
   return (
-    <section className="space-y-4 p-4 text-sm md:p-6">
-      <div>
-        <p className="text-xs text-muted">{workspace}</p>
-        <h1 className="text-lg font-semibold">My issues</h1>
-      </div>
-      <nav
-        aria-label="My issues"
-        className="flex flex-wrap gap-1 border-b border-separator pb-2"
-      >
-        {MY_TABS.map((key) => (
-          <NextLink
-            key={key}
-            aria-current={key === tab ? "page" : undefined}
-            className={`rounded-md px-3 py-1.5 capitalize hover:bg-default ${key === tab ? "bg-default font-medium" : "text-muted"}`}
-            href={myIssuesPath(teamSlug, key)}
-          >
-            {key}
-          </NextLink>
-        ))}
-      </nav>
-      <form action={save} className="flex flex-wrap items-center gap-3 text-xs">
-        {Object.entries({
-          open: "Open only",
-          unread: "Unread",
-          cards: "Cards",
-          date: "Show updated date",
-        }).map(([name, label]) => (
-          <label key={name} className="flex items-center gap-1.5">
-            <input
-              defaultChecked={options.has(name)}
-              name={name}
-              type="checkbox"
-            />
-            {label}
-          </label>
-        ))}
-        <button
-          className="rounded-md border border-separator bg-surface px-3 py-1 hover:bg-default"
-          type="submit"
-        >
-          Apply
-        </button>
-      </form>
-      {tab === "activity" && (
-        <p className="text-xs text-muted">
-          Issues you changed or commented on, sorted by last update.
-        </p>
-      )}
-      {!issues.length && (
-        <p className="py-10 text-center text-muted">
-          No issues match this view.
-        </p>
-      )}
-      <ul
-        className={
-          cards
-            ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
-            : "divide-y divide-separator"
+    <div className="flex h-full min-h-0 flex-col">
+      <ViewToolbar
+        description={
+          tab === "activity"
+            ? `${workspace} · Issues you changed or commented on, sorted by last update.`
+            : workspace
         }
-      >
-        {issues.map((i) => (
-          <li key={i.id}>
-            <NextLink
-              className={`flex gap-2 hover:bg-default ${cards ? "h-full flex-col rounded-lg border border-separator bg-surface p-3" : "flex-wrap items-center px-2 py-2.5"}`}
-              href={issuePath(i.team.slug, i.number)}
+        filters={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <nav
+              aria-label="My issues"
+              className="flex flex-wrap items-center gap-1"
             >
-              <div className="flex items-center gap-2">
-                <PriorityIcon priority={i.priority} />
-                <span className="text-xs text-muted" title={i.team.name}>
-                  {issueKeyFor(i.team, i.number)}
-                </span>
-              </div>
-              <span className="min-w-0 flex-1 truncate">{i.title}</span>
-              <div className="flex items-center gap-2">
-                {i.workflowStatus ? (
-                  <span className="text-xs">{i.workflowStatus.name}</span>
-                ) : (
-                  <StatusChip status={i.status} />
-                )}
-                {options.has("date") && (
-                  <time
-                    className="text-xs text-muted"
-                    dateTime={i.updatedAt.toISOString()}
+              {MY_TABS.map((key) => {
+                const active = key === tab;
+
+                return (
+                  <NextLink
+                    key={key}
+                    aria-current={active ? "page" : undefined}
+                    className={toggleClass(active) + " capitalize"}
+                    href={myIssuesPath(teamSlug, key)}
                   >
-                    {i.updatedAt.toISOString().slice(0, 10)}
-                  </time>
-                )}
-              </div>
-            </NextLink>
-          </li>
-        ))}
-      </ul>
-      <nav aria-label="Issue pages" className="flex gap-4 text-accent">
-        {page > 0 && (
-          <NextLink href={path + "?page=" + (page - 1)}>Previous</NextLink>
+                    {key}
+                  </NextLink>
+                );
+              })}
+            </nav>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ["open", "Open only", open],
+                  ["unread", "Unread", unread],
+                  ["date", "Dates", showDate],
+                  ["cards", cards ? "Cards" : "List", cards],
+                ] as const
+              ).map(([key, label, active]) => (
+                <form key={key} action={toggleOption.bind(null, key)}>
+                  <button
+                    aria-pressed={active}
+                    className={toggleClass(active)}
+                    type="submit"
+                  >
+                    {label}
+                  </button>
+                </form>
+              ))}
+            </div>
+          </div>
+        }
+        title="My issues"
+      />
+
+      <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto">
+        {!issues.length ? (
+          <div className="p-4">
+            <EmptyState
+              description={
+                open || unread
+                  ? "Try turning off one of the active filters above."
+                  : "Issues assigned to, created by, or followed by you will appear here."
+              }
+              title="No issues match this view"
+            />
+          </div>
+        ) : (
+          <ul
+            className={
+              cards
+                ? "grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3"
+                : "divide-y divide-separator/60 border-b border-separator/60"
+            }
+          >
+            {issues.map((i) => (
+              <li key={i.id}>
+                <NextLink
+                  className={
+                    cards
+                      ? "flex h-full flex-col gap-2 rounded-lg border border-separator/80 bg-overlay p-3 transition-colors hover:border-separator hover:bg-default/35"
+                      : "flex h-[var(--row-h)] items-center gap-2.5 px-4 text-[13px] transition-colors hover:bg-default/55"
+                  }
+                  href={issuePath(i.team.slug, i.number)}
+                >
+                  <div className="flex shrink-0 items-center gap-2">
+                    <PriorityIcon priority={i.priority} />
+                    <span
+                      className="w-16 truncate font-mono text-[12px] tabular-nums text-muted"
+                      title={i.team.name}
+                    >
+                      {issueKeyFor(i.team, i.number)}
+                    </span>
+                    <StatusIcon status={i.status} />
+                  </div>
+                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                    {i.title}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-2 text-[12px] text-muted">
+                    {i.workflowStatus ? (
+                      <span className="hidden rounded-full border border-separator bg-background px-2 py-px text-[11px] sm:inline">
+                        {i.workflowStatus.name}
+                      </span>
+                    ) : null}
+                    {showDate ? (
+                      <time
+                        className="tabular-nums text-[11px] text-muted"
+                        dateTime={i.updatedAt.toISOString()}
+                      >
+                        {i.updatedAt.toISOString().slice(0, 10)}
+                      </time>
+                    ) : null}
+                  </div>
+                </NextLink>
+              </li>
+            ))}
+          </ul>
         )}
-        {more && <NextLink href={path + "?page=" + (page + 1)}>Next</NextLink>}
-      </nav>
-    </section>
+        {page > 0 || more ? (
+          <nav
+            aria-label="Issue pages"
+            className="flex items-center gap-4 px-4 py-3 text-[12px] text-accent"
+          >
+            {page > 0 ? (
+              <NextLink
+                className="hover:underline"
+                href={path + "?page=" + (page - 1)}
+              >
+                Previous
+              </NextLink>
+            ) : null}
+            {more ? (
+              <NextLink
+                className="hover:underline"
+                href={path + "?page=" + (page + 1)}
+              >
+                Next
+              </NextLink>
+            ) : null}
+          </nav>
+        ) : null}
+      </div>
+    </div>
   );
 }

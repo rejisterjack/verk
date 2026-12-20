@@ -31,10 +31,7 @@ export function IssuesTabs({ teamSlug }: { teamSlug: string }) {
   }
 
   return (
-    <nav
-      aria-label="Issue views"
-      className="flex shrink-0 items-center gap-0.5 rounded-md border border-separator bg-surface p-0.5"
-    >
+    <nav aria-label="Issue views" className="flex shrink-0 items-center gap-1">
       {ISSUE_TABS.map((tab) => {
         const active = tab === current;
 
@@ -42,10 +39,10 @@ export function IssuesTabs({ teamSlug }: { teamSlug: string }) {
           <NextLink
             key={tab}
             aria-current={active ? "page" : undefined}
-            className={`inline-flex h-6 items-center rounded px-2.5 text-[12px] font-medium transition-colors ${
+            className={`inline-flex h-7 items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors ${
               active
-                ? "bg-default text-foreground shadow-sm"
-                : "text-muted hover:bg-default/50 hover:text-foreground"
+                ? "border-separator bg-default text-foreground shadow-sm"
+                : "border-separator/70 bg-transparent text-muted hover:bg-default/60 hover:text-foreground"
             }`}
             href={hrefFor(tab)}
           >

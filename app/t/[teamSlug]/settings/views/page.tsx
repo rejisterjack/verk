@@ -32,6 +32,14 @@ function revalidateViews(teamSlug: string) {
   revalidatePath(`/t/${teamSlug}/settings/views`);
 }
 
+async function currentMember(teamSlug: string, teamId: string) {
+  const actor = await requireTeamBySlug(teamSlug, "MEMBER");
+
+  if (actor.team.id !== teamId) notFound();
+
+  return actor.user.id;
+}
+
 export default async function ViewsSettingsPage({
   params,
 }: {
@@ -48,11 +56,6 @@ export default async function ViewsSettingsPage({
 
   const teamId = teamCtx.team.id;
   const viewerId = teamCtx.user.id;
-  async function currentMember() {
-    const actor = await requireTeamBySlug(teamSlug, "MEMBER");
-    if (actor.team.id !== teamId) notFound();
-    return actor.user.id;
-  }
   const [views, workflows, cycles, members, projects] = await Promise.all([
     viewsService.listViews(teamId, viewerId),
     getWorkflow(teamId),
@@ -84,7 +87,7 @@ export default async function ViewsSettingsPage({
         pinned: formData.get("pinned") === "on",
         shared: formData.get("shared") === "on",
       },
-      await currentMember(),
+      await currentMember(teamSlug, teamId),
     );
     revalidateViews(teamSlug);
   }
@@ -105,7 +108,7 @@ export default async function ViewsSettingsPage({
           ? { shared: formData.get("shared") === "on" }
           : {}),
       },
-      await currentMember(),
+      await currentMember(teamSlug, teamId),
     );
     revalidateViews(teamSlug);
   }
@@ -116,14 +119,18 @@ export default async function ViewsSettingsPage({
       teamId,
       viewId,
       { pinned: nextPinned },
-      await currentMember(),
+      await currentMember(teamSlug, teamId),
     );
     revalidateViews(teamSlug);
   }
 
   async function deleteViewAction(viewId: string) {
     "use server";
-    await viewsService.deleteView(teamId, viewId, await currentMember());
+    await viewsService.deleteView(
+      teamId,
+      viewId,
+      await currentMember(teamSlug, teamId),
+    );
     revalidateViews(teamSlug);
   }
 

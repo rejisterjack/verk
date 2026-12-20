@@ -49,7 +49,7 @@ import {
   type QuickPickerOption,
 } from "@/components/app/quick-picker";
 import { ConflictModal } from "@/components/pwa/conflict-modal";
-import { PriorityIcon } from "@/components/status-chip";
+import { PriorityIcon, StatusIcon } from "@/components/status-chip";
 import { type BoardCardFields, useBoardPrefs } from "@/lib/board-prefs";
 import {
   BOARD_COLUMNS,
@@ -500,13 +500,13 @@ function BoardCardContent({
   const showSubIssues = fields.counts && (issue.subIssueTotal ?? 0) > 0;
   const showComments = fields.counts && (issue.commentCount ?? 0) > 0;
   const hasFooter =
+    fields.priority ||
     showProject ||
     Boolean(estimateLabel) ||
     Boolean(due) ||
     showSubIssues ||
     showComments ||
-    labels.length > 0 ||
-    (fields.assignee && issue.assignee !== null);
+    labels.length > 0;
 
   return (
     <>
@@ -540,7 +540,7 @@ function BoardCardContent({
             </span>
           ) : null}
           <NextLink
-            className="inline-flex min-h-6 items-center truncate font-mono text-[11px] font-medium tracking-wide text-muted transition-colors hover:text-accent"
+            className="inline-flex min-h-6 items-center truncate font-mono text-[12px] font-normal tracking-wide text-muted transition-colors hover:text-foreground"
             data-card-interactive=""
             href={href}
             onClick={(e) => e.stopPropagation()}
@@ -575,17 +575,25 @@ function BoardCardContent({
               </Button>
             </span>
           ) : null}
-          {fields.priority ? <PriorityIcon priority={issue.priority} /> : null}
+          {fields.assignee && issue.assignee ? (
+            <AssigneeAvatar
+              email={issue.assignee.email}
+              image={issue.assignee.image}
+              name={issue.assignee.name}
+            />
+          ) : fields.assignee ? (
+            <span
+              aria-hidden
+              className="inline-flex size-5 shrink-0 rounded-full border border-dashed border-separator"
+            />
+          ) : null}
         </div>
       </div>
 
-      <div className="mt-1.5 flex items-start gap-1.5">
-        {issue.status === "DONE" ? (
-          <CheckCircleIcon
-            aria-hidden="true"
-            className="mt-0.5 size-3.5 shrink-0 text-success"
-          />
-        ) : null}
+      <div className="mt-1.5 flex items-start gap-2">
+        <span className="mt-0.5 shrink-0">
+          <StatusIcon status={issue.status} />
+        </span>
         <p
           className={clsx(
             "line-clamp-2 text-[13px] font-medium leading-[1.35]",
@@ -600,17 +608,24 @@ function BoardCardContent({
       {hasFooter ? (
         <div className="mt-2.5 flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-muted">
+            {fields.priority ? (
+              <span className="inline-flex h-5 items-center justify-center rounded-md border border-separator bg-background px-1.5">
+                <PriorityIcon priority={issue.priority} />
+              </span>
+            ) : null}
+            {showProject ? (
+              <span className="inline-flex max-w-[9rem] items-center gap-1 rounded-full border border-separator bg-background px-2 py-px text-muted">
+                <FolderIcon className="size-3 shrink-0" />
+                <span className="truncate">{issue.projectName}</span>
+              </span>
+            ) : null}
             {labels.slice(0, 2).map((label) => {
               const color = label.color ?? "var(--muted)";
 
               return (
                 <span
                   key={label.id}
-                  className="inline-flex max-w-[7.5rem] items-center gap-1 rounded-full border px-1.5 py-px text-[11px] font-medium leading-4 text-foreground/85"
-                  style={{
-                    backgroundColor: `color-mix(in oklch, ${color} 12%, transparent)`,
-                    borderColor: `color-mix(in oklch, ${color} 30%, var(--separator))`,
-                  }}
+                  className="inline-flex max-w-[7.5rem] items-center gap-1.5 rounded-full border border-separator bg-background px-2 py-px text-[11px] font-medium leading-4 text-muted"
                 >
                   <span
                     aria-hidden
@@ -623,7 +638,7 @@ function BoardCardContent({
             })}
             {labels.length > 2 ? (
               <span
-                className="shrink-0 rounded-full bg-default px-1.5 py-px text-[11px] font-medium text-muted"
+                className="shrink-0 rounded-full border border-separator bg-surface px-1.5 py-px text-[11px] font-medium text-muted"
                 title={labels
                   .slice(2)
                   .map((l) => l.name)
@@ -632,14 +647,8 @@ function BoardCardContent({
                 +{labels.length - 2}
               </span>
             ) : null}
-            {showProject ? (
-              <span className="inline-flex max-w-[8.5rem] items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-foreground/80">
-                <FolderIcon className="size-3 shrink-0 text-muted" />
-                <span className="truncate">{issue.projectName}</span>
-              </span>
-            ) : null}
             {estimateLabel ? (
-              <span className="rounded-md border border-separator/70 bg-surface px-1.5 py-px font-mono text-[11px] font-medium text-foreground/80">
+              <span className="rounded-md border border-separator bg-background px-1.5 py-px font-mono text-[11px] font-medium text-muted">
                 {estimateLabel}
               </span>
             ) : null}
@@ -679,13 +688,6 @@ function BoardCardContent({
               </span>
             ) : null}
           </div>
-          {fields.assignee && issue.assignee ? (
-            <AssigneeAvatar
-              email={issue.assignee.email}
-              image={issue.assignee.image}
-              name={issue.assignee.name}
-            />
-          ) : null}
         </div>
       ) : null}
     </>
@@ -979,6 +981,13 @@ function Column({
       >
         {groupBy === "priority" ? (
           <PriorityIcon priority={status as Priority} />
+        ) : groupBy === "status" &&
+          (status === "BACKLOG" ||
+            status === "TODO" ||
+            status === "IN_PROGRESS" ||
+            status === "DONE" ||
+            status === "CANCELLED") ? (
+          <StatusIcon status={status as IssueStatus} />
         ) : avatar ? (
           <AssigneeAvatar
             email={avatar.email}
@@ -992,7 +1001,7 @@ function Column({
             style={{ background: color ?? "var(--muted)" }}
           />
         )}
-        <span className="rounded-full bg-default px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-foreground/80">
+        <span className="text-[11px] font-medium tabular-nums text-muted">
           {issues.length}
         </span>
         <span
@@ -1013,9 +1022,16 @@ function Column({
         isOver && "border-accent/50 bg-accent/[0.04] ring-1 ring-accent/25",
       )}
     >
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-separator/55 px-3">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-separator/50 px-3">
         {groupBy === "priority" ? (
           <PriorityIcon priority={status as Priority} />
+        ) : groupBy === "status" &&
+          (status === "BACKLOG" ||
+            status === "TODO" ||
+            status === "IN_PROGRESS" ||
+            status === "DONE" ||
+            status === "CANCELLED") ? (
+          <StatusIcon status={status as IssueStatus} />
         ) : avatar ? (
           <AssigneeAvatar
             email={avatar.email}
@@ -1030,12 +1046,12 @@ function Column({
           />
         )}
         <h2
-          className="min-w-0 truncate text-[13px] font-semibold leading-none text-foreground"
+          className="min-w-0 truncate text-[13px] font-medium leading-none text-foreground"
           title={label}
         >
           {label}
         </h2>
-        <span className="rounded-full border border-separator/70 bg-background/90 px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-foreground/80">
+        <span className="text-[12px] font-normal leading-none tabular-nums text-muted">
           {issues.length}
         </span>
         <div className="ml-auto flex items-center gap-0.5">

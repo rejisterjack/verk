@@ -2,12 +2,7 @@
 
 import type { IssueStatus, Priority } from "@/lib/generated/prisma/client";
 
-import {
-  CalendarIcon,
-  CheckCircleIcon,
-  FolderIcon,
-  PlusIcon,
-} from "@heroicons/react/24/outline";
+import { FolderIcon, PlusIcon } from "@heroicons/react/24/outline";
 import { Button, Checkbox, toast } from "@heroui/react";
 import clsx from "clsx";
 import NextLink from "next/link";
@@ -21,7 +16,7 @@ import {
 } from "@/components/app/quick-picker";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { useT } from "@/components/locale-provider";
-import { PriorityIcon, StatusChip } from "@/components/status-chip";
+import { PriorityIcon, StatusIcon } from "@/components/status-chip";
 import { SelectField } from "@/components/ui/select-field";
 import { bulkIssuesAction } from "@/lib/actions/issues";
 import { ESTIMATE_LABELS } from "@/lib/labels";
@@ -1063,45 +1058,11 @@ export function IssuesListClient({
         </div>
       ) : null}
 
-      {/* Minimal column header bar with Select-all & matching column slots */}
-      <div className="hidden h-8 shrink-0 items-center gap-3 border-b border-separator bg-surface/50 px-4 text-[11px] font-medium uppercase tracking-wider text-muted sm:flex">
-        {!readOnly ? (
-          <div className="flex w-5 shrink-0 items-center justify-center">
-            <Checkbox
-              aria-label="Select all visible issues"
-              isSelected={allSelected}
-              onChange={() => {
-                setSelected(
-                  allSelected
-                    ? new Set()
-                    : new Set(issues.map((row) => row.id)),
-                );
-              }}
-            >
-              <Checkbox.Content>
-                <Checkbox.Control>
-                  <Checkbox.Indicator />
-                </Checkbox.Control>
-              </Checkbox.Content>
-            </Checkbox>
-          </div>
-        ) : null}
-        <span className="w-5 shrink-0 text-center" title="Priority">
-          P
-        </span>
-        <span className="w-16 shrink-0">ID</span>
-        <span className="hidden w-28 shrink-0 md:block">Status</span>
-        <span className="min-w-0 flex-1">Issue</span>
-        <span className="hidden w-20 shrink-0 text-right xl:block">Due</span>
-        <span className="hidden w-24 shrink-0 xl:block">Cycle</span>
-        <span className="hidden w-32 shrink-0 lg:block">Assignee</span>
-      </div>
-
       <div
         ref={scrollRef}
         className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto"
       >
-        <div className="divide-y divide-separator border-b border-separator">
+        <div className="divide-y divide-separator/60 border-b border-separator/60">
           {windowFrom > 0 ? (
             <div aria-hidden style={{ height: windowFrom * viewport.rowH }} />
           ) : null}
@@ -1146,17 +1107,40 @@ export function IssuesListClient({
                   <div
                     key={`${group.level}:${group.key}`}
                     className={clsx(
-                      "flex items-center justify-between gap-2 border-y border-separator/80 py-1.5 text-[12px] font-semibold text-foreground",
+                      "flex h-9 items-center justify-between gap-2 border-y border-separator/70 text-[13px] font-medium text-foreground",
                       group.level === 0
-                        ? "bg-surface/75 px-4"
-                        : "bg-background pl-8 pr-4 font-medium",
+                        ? "bg-surface/80 px-4"
+                        : "bg-background pl-8 pr-4",
                     )}
                     role="presentation"
                   >
-                    <span>{groupTitle(group.key, group.by)}</span>
-                    <span className="rounded-full border border-separator bg-background px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
-                      {group.count}
-                    </span>
+                    <div className="flex min-w-0 items-center gap-2">
+                      {group.by === "status" ? (
+                        <StatusIcon status={group.key as IssueStatus} />
+                      ) : group.by === "priority" ? (
+                        <PriorityIcon priority={group.key as Priority} />
+                      ) : null}
+                      <span className="truncate">
+                        {groupTitle(group.key, group.by)}
+                      </span>
+                      <span className="text-[12px] font-normal tabular-nums text-muted">
+                        {group.count}
+                      </span>
+                    </div>
+                    {!readOnly && !archived ? (
+                      <button
+                        aria-label={`New issue in ${groupTitle(group.key, group.by)}`}
+                        className="inline-flex size-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
+                        type="button"
+                        onClick={() =>
+                          window.dispatchEvent(
+                            new CustomEvent("verk:create-issue"),
+                          )
+                        }
+                      >
+                        <PlusIcon className="size-3.5" />
+                      </button>
+                    ) : null}
                   </div>
                 ))}
                 {/* The row is a roving-focus power-user layer (j/k/x/s/p/a + Enter) that
@@ -1166,7 +1150,7 @@ export function IssuesListClient({
                 {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
                 <div
                   className={clsx(
-                    "group flex h-[var(--row-h)] min-h-[var(--row-h)] cursor-default items-center gap-3 border-l-2 px-4 text-[13px] transition-colors",
+                    "group flex h-[var(--row-h)] min-h-[var(--row-h)] cursor-default items-center gap-2.5 border-l-2 px-4 text-[13px] transition-colors",
                     // Rows outside the viewport skip layout and paint: a long list stays cheap
                     // without windowing, so keyboard focus and selection still see every row.
                     "[contain-intrinsic-size:auto_var(--row-h)] [content-visibility:auto]",
@@ -1174,7 +1158,7 @@ export function IssuesListClient({
                       ? "border-l-accent bg-accent/[0.06]"
                       : isSelected
                         ? "border-l-accent/50 bg-accent/[0.03]"
-                        : "border-l-transparent hover:bg-default/50",
+                        : "border-l-transparent hover:bg-default/55",
                   )}
                   data-focused={focusedRow || undefined}
                   data-selected={isSelected || undefined}
@@ -1231,7 +1215,7 @@ export function IssuesListClient({
                   {/* Priority signal icon */}
                   <div
                     className={clsx(
-                      "w-5 shrink-0 items-center justify-center",
+                      "w-4 shrink-0 items-center justify-center",
                       hidden.has("priority") ? "hidden" : "hidden sm:flex",
                     )}
                   >
@@ -1241,7 +1225,7 @@ export function IssuesListClient({
                   {/* Mono key */}
                   <NextLink
                     className={clsx(
-                      "min-h-6 w-16 shrink-0 items-center truncate font-mono text-[11px] tabular-nums text-muted transition-colors hover:text-accent",
+                      "min-h-6 w-16 shrink-0 items-center truncate font-mono text-[12px] tabular-nums text-muted transition-colors hover:text-foreground",
                       hidden.has("id") ? "hidden" : "inline-flex",
                     )}
                     href={href}
@@ -1249,25 +1233,19 @@ export function IssuesListClient({
                     {formatIssueKey(teamKey, issue.number)}
                   </NextLink>
 
-                  {/* Status */}
+                  {/* Linear-style status ring directly before title */}
                   <div
                     className={clsx(
-                      "w-28 shrink-0",
-                      hidden.has("status") ? "hidden" : "hidden md:block",
+                      "shrink-0",
+                      hidden.has("status") ? "hidden" : "flex items-center",
                     )}
                   >
-                    <StatusChip quiet status={issue.status} />
+                    <StatusIcon status={issue.status} />
                   </div>
 
                   {/* Title + right-aligned labels / project */}
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <div className="flex min-w-0 flex-1 items-center gap-2">
-                      {issue.status === "DONE" ? (
-                        <CheckCircleIcon
-                          aria-hidden
-                          className="size-3.5 shrink-0 text-success md:hidden"
-                        />
-                      ) : null}
                       <NextLink
                         className={clsx(
                           "inline-flex min-h-6 min-w-0 items-center truncate font-medium transition-colors hover:text-accent",
@@ -1298,11 +1276,7 @@ export function IssuesListClient({
                           return (
                             <span
                               key={label.id}
-                              className="inline-flex max-w-[7rem] items-center gap-1 rounded-full border px-1.5 py-px text-[11px] font-medium leading-4 text-foreground/85"
-                              style={{
-                                backgroundColor: `color-mix(in oklch, ${color} 12%, transparent)`,
-                                borderColor: `color-mix(in oklch, ${color} 30%, var(--separator))`,
-                              }}
+                              className="inline-flex max-w-[7.5rem] items-center gap-1.5 rounded-full border border-separator bg-background px-2 py-px text-[11px] font-medium leading-4 text-muted"
                             >
                               <span
                                 aria-hidden
@@ -1321,7 +1295,7 @@ export function IssuesListClient({
                         {issue.projectName &&
                         groupBy !== "project" &&
                         !hidden.has("project") ? (
-                          <span className="inline-flex max-w-[8.5rem] items-center gap-1 rounded-md border border-separator/70 bg-surface px-1.5 py-px text-[11px] text-muted">
+                          <span className="inline-flex max-w-[10rem] items-center gap-1.5 rounded-full border border-separator bg-background px-2 py-px text-[11px] font-medium text-muted">
                             <FolderIcon className="size-3 shrink-0" />
                             <span
                               className="truncate"
@@ -1338,7 +1312,7 @@ export function IssuesListClient({
                         ) : null}
                         {estimateLabel ? (
                           <span
-                            className="hidden shrink-0 rounded border border-separator bg-surface px-1.5 py-px font-mono text-[11px] font-medium text-muted xl:inline-flex"
+                            className="hidden shrink-0 rounded-full border border-separator bg-surface px-1.5 py-px font-mono text-[11px] font-medium text-muted xl:inline-flex"
                             title="Estimate"
                           >
                             {estimateLabel}
@@ -1348,17 +1322,58 @@ export function IssuesListClient({
                     ) : null}
                   </div>
 
-                  {/* Due date */}
+                  {/* Cycle */}
                   <span
                     className={clsx(
-                      "w-20 shrink-0 justify-end",
+                      "w-20 shrink-0 truncate text-[12px] text-muted",
+                      hidden.has("cycle") ? "hidden" : "hidden xl:block",
+                    )}
+                  >
+                    {issue.cycle?.name ? (
+                      <span className="inline-flex items-center rounded-full border border-separator bg-surface px-2 py-px text-[11px] font-medium text-muted">
+                        {issue.cycle.name}
+                      </span>
+                    ) : null}
+                  </span>
+
+                  {/* Assignee avatar (compact Linear style) */}
+                  <div
+                    className={clsx(
+                      "shrink-0 items-center justify-center",
+                      hidden.has("assignee") ? "hidden" : "hidden lg:flex",
+                    )}
+                    title={
+                      issue.assignee
+                        ? (issue.assignee.name ?? issue.assignee.email)
+                        : "Unassigned"
+                    }
+                  >
+                    {issue.assignee ? (
+                      <span
+                        aria-hidden
+                        className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[9.5px] font-semibold text-accent-soft-foreground ring-1 ring-accent/25"
+                      >
+                        {initialsFor(issue.assignee.name, issue.assignee.email)}
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden
+                        className="inline-flex size-5 shrink-0 rounded-full border border-dashed border-separator"
+                      />
+                    )}
+                  </div>
+
+                  {/* Due date / short trailing metadata */}
+                  <span
+                    className={clsx(
+                      "w-14 shrink-0 justify-end",
                       hidden.has("due") ? "hidden" : "hidden xl:flex",
                     )}
                   >
                     {due ? (
                       <span
                         className={clsx(
-                          "inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-medium tabular-nums",
+                          "inline-flex items-center gap-1 rounded px-1 py-px text-[11px] font-medium tabular-nums",
                           due.tone === "danger"
                             ? "bg-danger-soft text-danger-soft-foreground"
                             : due.tone === "warning"
@@ -1366,59 +1381,10 @@ export function IssuesListClient({
                               : "text-muted",
                         )}
                       >
-                        <CalendarIcon className="size-3 shrink-0" />
                         {due.label}
                       </span>
-                    ) : (
-                      <span className="text-[11px] text-muted">—</span>
-                    )}
+                    ) : null}
                   </span>
-
-                  {/* Cycle */}
-                  <span
-                    className={clsx(
-                      "w-24 shrink-0 truncate text-[12px] text-muted",
-                      hidden.has("cycle") ? "hidden" : "hidden xl:block",
-                    )}
-                  >
-                    {issue.cycle?.name ? (
-                      <span className="inline-flex items-center rounded-md border border-separator/70 bg-surface px-1.5 py-0.5 text-[11px] font-medium text-foreground/80">
-                        {issue.cycle.name}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-muted">—</span>
-                    )}
-                  </span>
-
-                  {/* Assignee */}
-                  <div
-                    className={clsx(
-                      "w-32 shrink-0 items-center gap-1.5",
-                      hidden.has("assignee") ? "hidden" : "hidden lg:flex",
-                    )}
-                  >
-                    {issue.assignee ? (
-                      <>
-                        <span
-                          aria-hidden
-                          className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[9.5px] font-semibold text-accent-soft-foreground ring-1 ring-accent/25"
-                        >
-                          {initialsFor(
-                            issue.assignee.name,
-                            issue.assignee.email,
-                          )}
-                        </span>
-                        <span
-                          className="truncate text-[12px] text-foreground/85"
-                          title={issue.assignee.name ?? issue.assignee.email}
-                        >
-                          {issue.assignee.name ?? issue.assignee.email}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-[11px] text-muted">—</span>
-                    )}
-                  </div>
                 </div>
               </div>
             );

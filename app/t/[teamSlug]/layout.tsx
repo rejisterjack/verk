@@ -76,7 +76,7 @@ export default async function TeamLayout({
         <ClarityIdentify userId={session.user.id} />
         <SidebarDrawerProvider>
           <div
-            className="flex min-h-0 flex-1 flex-col overflow-hidden"
+            className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface"
             data-team-shell=""
           >
             <MobileTopBar
@@ -86,7 +86,7 @@ export default async function TeamLayout({
             <div className="flex min-h-0 flex-1 overflow-hidden">
               <Suspense
                 fallback={
-                  <aside className="hidden h-full w-[var(--sidebar-w)] shrink-0 border-r border-separator lg:flex" />
+                  <aside className="hidden h-full w-[var(--sidebar-w)] shrink-0 lg:flex" />
                 }
               >
                 <AppSidebar
@@ -109,7 +109,7 @@ export default async function TeamLayout({
                   workspaceSlug={workspace?.slug}
                 />
               </Suspense>
-              <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+              <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background lg:my-2 lg:mr-2 lg:h-[calc(100%-1rem)] lg:overflow-hidden lg:rounded-lg lg:border lg:border-separator/80 lg:shadow-sm">
                 <LiveIssueRefresh teamId={team.id} />
                 {children}
               </main>

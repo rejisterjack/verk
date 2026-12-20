@@ -2268,19 +2268,21 @@ async function issuesStage(
     let work = labelIds.get(key);
 
     if (!work) {
-      const workspaceId = await teamWorkspaceId(run.teamId);
-
       work = prisma.label
         .findFirst({
           where: { teamId: run.teamId, name },
           select: { id: true },
         })
-        .then(
-          async (row) =>
-            row?.id ??
-            (await prisma.label.create({ data: { workspaceId, teamId: run.teamId, name } }))
-              .id,
-        );
+        .then(async (row) => {
+          if (row?.id) return row.id;
+          const workspaceId = await teamWorkspaceId(run.teamId);
+
+          return (
+            await prisma.label.create({
+              data: { workspaceId, teamId: run.teamId, name },
+            })
+          ).id;
+        });
       labelIds.set(key, work);
     }
 

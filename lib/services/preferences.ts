@@ -1,8 +1,8 @@
 import { cache } from "react";
 
+import { parseAppearance } from "@/lib/appearance";
 import {
   differencesFromDefault,
-  parseAppearance,
   parsePreferences,
   type PreferencePatch,
   type Preferences,

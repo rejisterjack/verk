@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import {
   DisplayChoice,
+  DisplayLayoutSwitch,
   DisplayPopover,
   DisplaySection,
   DisplayToggles,
@@ -87,7 +88,9 @@ export function BoardDisplayMenu({
       open={open}
       onOpenChange={setOpen}
     >
-      <DisplaySection first title="Group columns by">
+      <DisplayLayoutSwitch current="board" />
+
+      <DisplaySection title="Group columns by">
         <DisplayChoice
           options={BOARD_GROUP_OPTIONS.map((id) => ({
             id,

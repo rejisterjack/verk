@@ -462,23 +462,6 @@ export default async function IssuesPage({
                 <ArrowDownTrayIcon className="size-4" />
               </a>
             )}
-            {archivedView || isBoard ? null : (
-              <IssuesTabs teamSlug={teamSlug} />
-            )}
-            {archivedView ? null : isBoard ? (
-              <BoardDisplayMenu
-                groupBy={boardGroup}
-                sortBy={boardSort}
-                teamId={team.id}
-              />
-            ) : (
-              <IssuesDisplayMenu
-                groupBy={listGroup}
-                hiddenProps={listHide}
-                sortBy={listSort}
-                subGroupBy={listSub}
-              />
-            )}
             {archivedView ? null : (
               <IssuesLayoutToggle
                 layout={
@@ -499,72 +482,94 @@ export default async function IssuesPage({
         filters={
           deletedView ? undefined : (
             <>
-              <FilterBuilder
-                canSave={!isGuest}
-                error={filterError}
-                initial={activeFilter}
-                options={{
-                  members: memberOpts,
-                  projects: projectOpts,
-                  cycles: cycleOpts,
-                  milestones: milestoneOpts,
-                  workflows: workflows.map((w) => ({ id: w.id, name: w.name })),
-                  labels: labelOpts,
-                }}
-                teamSlug={teamSlug}
-              />
-              <IssueFiltersForm
-                activeCycleId={activeCycle?.id}
-                assigneeId={query.assigneeId}
-                clearHref={clearFiltersHref}
-                cycleId={query.cycleId}
-                cycles={cycles.map((c) => ({ id: c.id, name: c.name }))}
-                hasActiveFilters={hasActiveFilters}
-                hidden={{
-                  assignee: mine ? "me" : undefined,
-                  layout: isBoard ? "board" : undefined,
-                  view: query.view,
-                  group: query.group,
-                  boardSort: query.boardSort,
-                }}
-                labelGroup={filters.labelGroup}
-                labelGroups={labelGroups}
-                memberOptions={members.map((m) => ({
-                  id: m.user.id,
-                  label: m.user.name ?? m.user.email,
-                }))}
-                priority={query.priority}
-                projectId={query.projectId}
-                projectOptions={projectOpts.map((project) => ({
-                  id: project.id,
-                  label: project.name,
-                }))}
-                search={query.search}
-                workflowStatusId={query.workflowStatusId}
-                workflows={workflows.map((workflow) => ({
-                  id: workflow.id,
-                  name: workflow.name,
-                }))}
-              />
-              {!isGuest ? (
-                <SaveViewButton
-                  advancedFilter={activeFilter}
-                  filters={{
-                    status: query.status,
-                    priority: query.priority,
-                    cycleId: query.cycleId,
-                    search: query.search,
-                    workflowStatusId: query.workflowStatusId,
-                    labelGroup: filters.labelGroup,
-                    assigneeId: mine ? user.id : undefined,
-                    listGroup: listGroup === "none" ? undefined : listGroup,
-                    listSort: listSort === "manual" ? undefined : listSort,
+              {archivedView || isBoard ? null : (
+                <IssuesTabs teamSlug={teamSlug} />
+              )}
+              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5">
+                <IssueFiltersForm
+                  activeCycleId={activeCycle?.id}
+                  assigneeId={query.assigneeId}
+                  clearHref={clearFiltersHref}
+                  cycleId={query.cycleId}
+                  cycles={cycles.map((c) => ({ id: c.id, name: c.name }))}
+                  hasActiveFilters={hasActiveFilters}
+                  hidden={{
+                    assignee: mine ? "me" : undefined,
+                    layout: isBoard ? "board" : undefined,
+                    view: query.view,
+                    group: query.group,
+                    boardSort: query.boardSort,
                   }}
-                  layout={isBoard ? "BOARD" : "LIST"}
-                  teamId={team.id}
+                  labelGroup={filters.labelGroup}
+                  labelGroups={labelGroups}
+                  memberOptions={members.map((m) => ({
+                    id: m.user.id,
+                    label: m.user.name ?? m.user.email,
+                  }))}
+                  priority={query.priority}
+                  projectId={query.projectId}
+                  projectOptions={projectOpts.map((project) => ({
+                    id: project.id,
+                    label: project.name,
+                  }))}
+                  search={query.search}
+                  workflowStatusId={query.workflowStatusId}
+                  workflows={workflows.map((workflow) => ({
+                    id: workflow.id,
+                    name: workflow.name,
+                  }))}
+                />
+                <FilterBuilder
+                  canSave={!isGuest}
+                  error={filterError}
+                  initial={activeFilter}
+                  options={{
+                    members: memberOpts,
+                    projects: projectOpts,
+                    cycles: cycleOpts,
+                    milestones: milestoneOpts,
+                    workflows: workflows.map((w) => ({
+                      id: w.id,
+                      name: w.name,
+                    })),
+                    labels: labelOpts,
+                  }}
                   teamSlug={teamSlug}
                 />
-              ) : null}
+                {archivedView ? null : isBoard ? (
+                  <BoardDisplayMenu
+                    groupBy={boardGroup}
+                    sortBy={boardSort}
+                    teamId={team.id}
+                  />
+                ) : (
+                  <IssuesDisplayMenu
+                    groupBy={listGroup}
+                    hiddenProps={listHide}
+                    sortBy={listSort}
+                    subGroupBy={listSub}
+                  />
+                )}
+                {!isGuest ? (
+                  <SaveViewButton
+                    advancedFilter={activeFilter}
+                    filters={{
+                      status: query.status,
+                      priority: query.priority,
+                      cycleId: query.cycleId,
+                      search: query.search,
+                      workflowStatusId: query.workflowStatusId,
+                      labelGroup: filters.labelGroup,
+                      assigneeId: mine ? user.id : undefined,
+                      listGroup: listGroup === "none" ? undefined : listGroup,
+                      listSort: listSort === "manual" ? undefined : listSort,
+                    }}
+                    layout={isBoard ? "BOARD" : "LIST"}
+                    teamId={team.id}
+                    teamSlug={teamSlug}
+                  />
+                ) : null}
+              </div>
             </>
           )
         }

@@ -54,21 +54,24 @@ export default async function InitiativesPage({
   const teamId = teamCtx.team.id;
   const isGuest = teamCtx.membership.role === "GUEST";
   const [initiatives, documents] = await Promise.all([
-    projectsService.listInitiatives(teamId,teamCtx.membership),
+    projectsService.listInitiatives(teamId, teamCtx.membership),
     listDocuments(teamId),
   ]);
 
   const ancestors = new Map(initiatives.map((row) => [row.id, row.parentId]));
+
   function eligibleParents(id: string) {
     return initiatives
       .filter((row) => {
         const seen = new Set<string>();
         let current: string | null = row.id;
+
         while (current) {
           if (current === id || seen.has(current)) return false;
           seen.add(current);
           current = ancestors.get(current) ?? null;
         }
+
         return true;
       })
       .map((row) => ({ id: row.id, label: row.name }));
@@ -76,6 +79,7 @@ export default async function InitiativesPage({
   async function createInitiative(formData: FormData) {
     "use server";
     const session = await requireTeamBySlug(teamSlug, "MEMBER");
+
     if (session.team.id !== teamId) notFound();
     const name = String(formData.get("name") ?? "").trim();
     const targetRaw = String(formData.get("targetDate") ?? "");
@@ -94,6 +98,7 @@ export default async function InitiativesPage({
   async function updateInitiative(formData: FormData) {
     "use server";
     const session = await requireTeamBySlug(teamSlug, "MEMBER");
+
     if (session.team.id !== teamId) notFound();
     const initiativeId = String(formData.get("initiativeId") ?? "");
     const name = String(formData.get("name") ?? "").trim();
@@ -112,6 +117,7 @@ export default async function InitiativesPage({
   async function deleteInitiative(formData: FormData) {
     "use server";
     const session = await requireTeamBySlug(teamSlug, "MEMBER");
+
     if (session.team.id !== teamId) notFound();
     const initiativeId = String(formData.get("initiativeId") ?? "");
 
@@ -144,24 +150,27 @@ export default async function InitiativesPage({
 
       <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 md:px-6">
         {!isGuest ? (
-          <section className="rounded-xl border border-separator bg-overlay p-4 shadow-sm">
-            <div className="mb-3">
-              <h2 className="text-[13px] font-semibold text-foreground">
-                Create initiative
-              </h2>
-              <p className="text-[11px] text-muted">
-                Set an outcome, optional parent initiative, and target date.
-              </p>
+          <details className="group rounded-lg border border-separator/80 bg-surface/40 px-4 py-2.5">
+            <summary className="flex cursor-pointer select-none list-none items-center justify-between gap-2 text-[13px] font-medium text-foreground [&::-webkit-details-marker]:hidden">
+              <span className="inline-flex items-center gap-1.5">
+                <ChevronRightIcon className="size-3.5 shrink-0 text-muted transition-transform group-open:rotate-90" />
+                New initiative
+              </span>
+              <span className="text-[12px] font-normal text-muted">
+                Set an outcome, parent initiative, and target date
+              </span>
+            </summary>
+            <div className="mt-3 border-t border-separator/70 pt-3">
+              <CreateInitiativeForm
+                action={createInitiative}
+                parents={initiatives.map((item) => ({
+                  id: item.id,
+                  label: item.name,
+                }))}
+                submitLabel="Create initiative"
+              />
             </div>
-            <CreateInitiativeForm
-              action={createInitiative}
-              parents={initiatives.map((item) => ({
-                id: item.id,
-                label: item.name,
-              }))}
-              submitLabel="Create initiative"
-            />
-          </section>
+          </details>
         ) : null}
 
         <section>
@@ -346,7 +355,7 @@ export default async function InitiativesPage({
                           >
                             <TextField
                               isRequired
-                              className="min-w-0 flex-1 basis-full sm:basis-0 sm:min-w-36"
+                              className="min-w-[10rem] flex-1"
                               name="name"
                             >
                               <Label className="sr-only">Key result</Label>
@@ -355,7 +364,7 @@ export default async function InitiativesPage({
                                 placeholder="Add key result…"
                               />
                             </TextField>
-                            <TextField className="w-16" name="target">
+                            <TextField className="w-20" name="target">
                               <Label className="sr-only">Target</Label>
                               <Input
                                 className={keyResultInput}
@@ -371,7 +380,7 @@ export default async function InitiativesPage({
                                 type="number"
                               />
                             </TextField>
-                            <TextField className="w-16" name="unit">
+                            <TextField className="w-20" name="unit">
                               <Label className="sr-only">Unit</Label>
                               <Input
                                 className={keyResultInput}
@@ -462,34 +471,42 @@ export default async function InitiativesPage({
                       </div>
                     </div>
 
-                    {/* Edit & Delete Footer */}
+                    {/* Collapsible Edit & Delete Footer */}
                     {!isGuest ? (
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-separator pt-3">
-                        <EditInitiativeForm
-                          action={updateInitiative}
-                          health={initiative.health}
-                          initiativeId={initiative.id}
-                          parentId={initiative.parentId}
-                          parents={eligibleParents(initiative.id)}
-                          name={initiative.name}
-                          targetDate={initiative.targetDate}
-                        />
-                        <form action={deleteInitiative}>
-                          <input
-                            name="initiativeId"
-                            type="hidden"
-                            value={initiative.id}
+                      <details className="group border-t border-separator/70 pt-2.5">
+                        <summary className="flex cursor-pointer select-none list-none items-center justify-between gap-2 text-[12px] font-medium text-muted transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
+                          <span className="inline-flex items-center gap-1">
+                            <ChevronRightIcon className="size-3 shrink-0 transition-transform group-open:rotate-90" />
+                            Edit initiative
+                          </span>
+                        </summary>
+                        <div className="mt-3 flex flex-wrap items-end justify-between gap-3 rounded-lg border border-separator/70 bg-surface/40 p-3">
+                          <EditInitiativeForm
+                            action={updateInitiative}
+                            health={initiative.health}
+                            initiativeId={initiative.id}
+                            name={initiative.name}
+                            parentId={initiative.parentId}
+                            parents={eligibleParents(initiative.id)}
+                            targetDate={initiative.targetDate}
                           />
-                          <Button
-                            className="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
-                            size="sm"
-                            type="submit"
-                            variant="ghost"
-                          >
-                            Delete
-                          </Button>
-                        </form>
-                      </div>
+                          <form action={deleteInitiative}>
+                            <input
+                              name="initiativeId"
+                              type="hidden"
+                              value={initiative.id}
+                            />
+                            <Button
+                              className="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
+                              size="sm"
+                              type="submit"
+                              variant="ghost"
+                            >
+                              Delete
+                            </Button>
+                          </form>
+                        </div>
+                      </details>
                     ) : null}
                   </li>
                 );

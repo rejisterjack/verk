@@ -18,21 +18,120 @@ const statusColor: Record<
   CANCELLED: "danger",
 };
 
-const statusDot: Record<IssueStatus, string> = {
-  BACKLOG: "bg-muted/50",
-  TODO: "bg-accent",
-  IN_PROGRESS: "bg-warning",
-  DONE: "bg-success",
-  CANCELLED: "bg-danger",
-};
-
 const priorityTone: Record<Priority, string> = {
   URGENT: "text-danger",
-  HIGH: "text-danger/80",
+  HIGH: "text-foreground",
   MEDIUM: "text-warning",
   LOW: "text-muted",
   NONE: "text-muted",
 };
+
+/** Linear-style geometric workflow state icons using semantic tokens only. */
+export function StatusIcon({
+  status,
+  className,
+}: {
+  status: IssueStatus;
+  className?: string;
+}) {
+  const { t } = useT();
+  const label = t(`status.${status}`);
+  const size = clsx("size-3.5 shrink-0", className);
+
+  if (status === "BACKLOG") {
+    return (
+      <svg
+        aria-label={label}
+        className={clsx(size, "text-muted")}
+        fill="none"
+        role="img"
+        viewBox="0 0 16 16"
+      >
+        <title>{label}</title>
+        <circle
+          cx="8"
+          cy="8"
+          r="5.5"
+          stroke="currentColor"
+          strokeDasharray="2 2.2"
+          strokeWidth="1.4"
+        />
+      </svg>
+    );
+  }
+
+  if (status === "TODO") {
+    return (
+      <svg
+        aria-label={label}
+        className={clsx(size, "text-muted")}
+        fill="none"
+        role="img"
+        viewBox="0 0 16 16"
+      >
+        <title>{label}</title>
+        <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.4" />
+      </svg>
+    );
+  }
+
+  if (status === "IN_PROGRESS") {
+    return (
+      <svg
+        aria-label={label}
+        className={clsx(size, "text-warning")}
+        fill="none"
+        role="img"
+        viewBox="0 0 16 16"
+      >
+        <title>{label}</title>
+        <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M8 4.75a3.25 3.25 0 0 1 0 6.5V4.75Z" fill="currentColor" />
+      </svg>
+    );
+  }
+
+  if (status === "DONE") {
+    return (
+      <svg
+        aria-label={label}
+        className={clsx(size, "text-accent")}
+        fill="none"
+        role="img"
+        viewBox="0 0 16 16"
+      >
+        <title>{label}</title>
+        <circle cx="8" cy="8" fill="currentColor" r="6" />
+        <path
+          d="M5.5 8.1 7.2 9.8 10.6 6.4"
+          stroke="var(--background)"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="1.5"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      aria-label={label}
+      className={clsx(size, "text-muted")}
+      fill="none"
+      role="img"
+      viewBox="0 0 16 16"
+    >
+      <title>{label}</title>
+      <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.4" />
+      <path
+        d="M5.75 5.75 10.25 10.25M10.25 5.75 5.75 10.25"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.4"
+      />
+    </svg>
+  );
+}
 
 export function StatusChip({
   status,
@@ -47,10 +146,7 @@ export function StatusChip({
   if (quiet) {
     return (
       <span className="inline-flex items-center gap-1.5 text-[12px] text-muted">
-        <span
-          aria-hidden
-          className={clsx("size-1.5 shrink-0 rounded-full", statusDot[status])}
-        />
+        <StatusIcon status={status} />
         <span className="truncate">{label}</span>
       </span>
     );

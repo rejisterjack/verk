@@ -228,7 +228,7 @@ export default async function CyclesPage({
         }}
         createAction={createCycle}
         createLabel={isUpcomingView ? "Add upcoming cycle" : "New cycle"}
-        defaultOpen={!isCurrentView && cycles.length === 0}
+        defaultOpen={false}
         scope={activeScope}
         showCreateToggle={!isCurrentView}
         teamSlug={teamSlug}

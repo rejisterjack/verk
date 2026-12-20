@@ -1,10 +1,12 @@
 "use client";
 
+import type { IssueStatus } from "@/lib/generated/prisma/client";
+
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
-import { PriorityIcon } from "@/components/status-chip";
+import { PriorityIcon, StatusIcon } from "@/components/status-chip";
 import { useTeamKey } from "@/components/team-key-provider";
 import { PRIORITY_LABELS, STATUS_LABELS } from "@/lib/labels";
 import { formatIssueKey } from "@/lib/team-key";
@@ -241,21 +243,24 @@ export function IssuesTableView({
                   </NextLink>
                 </td>
                 <td className="px-2">
-                  <select
-                    aria-label={`Status of ${key}`}
-                    className={SELECT_CLASS}
-                    disabled={readOnly}
-                    value={issue.status}
-                    onChange={(event) =>
-                      void update(issue, "status", event.target.value)
-                    }
-                  >
-                    {Object.entries(STATUS_LABELS).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-center gap-1">
+                    <StatusIcon status={issue.status as IssueStatus} />
+                    <select
+                      aria-label={`Status of ${key}`}
+                      className={SELECT_CLASS}
+                      disabled={readOnly}
+                      value={issue.status}
+                      onChange={(event) =>
+                        void update(issue, "status", event.target.value)
+                      }
+                    >
+                      {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </td>
                 <td className="px-2">
                   <span className="inline-flex items-center gap-1">

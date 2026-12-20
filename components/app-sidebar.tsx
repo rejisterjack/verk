@@ -270,15 +270,15 @@ function NavLink({
       ref={ref}
       aria-current={active ? "page" : undefined}
       className={clsx(
-        "flex items-center gap-2 rounded-md py-1.5 transition-colors",
+        "flex h-7 items-center gap-2 rounded-md transition-colors",
         nested
-          ? "px-2 pl-8 text-[12px]"
+          ? "px-2 pl-7 text-[12px]"
           : indent
-            ? "px-2 pl-4 text-[13px]"
+            ? "px-2 pl-3 text-[13px]"
             : "px-2 text-[13px]",
         active
-          ? "bg-accent-soft font-medium text-accent-soft-foreground"
-          : "text-muted hover:bg-default hover:text-foreground",
+          ? "bg-default font-medium text-foreground"
+          : "text-muted hover:bg-default/60 hover:text-foreground",
       )}
       href={item.href}
     >
@@ -308,18 +308,18 @@ function Section({
     <div className="space-y-0.5 pt-1">
       <Button
         aria-expanded={open}
-        className="h-auto w-full justify-start gap-1 rounded-md px-1.5 py-1 text-left text-[11px] font-semibold uppercase tracking-wider text-muted hover:text-foreground"
+        className="h-6 w-full justify-start gap-1 rounded-md px-2 text-left text-[11px] font-medium text-muted hover:bg-default/40 hover:text-foreground"
         size="sm"
         variant="ghost"
         onPress={onToggle}
       >
+        <span className="truncate">{title}</span>
         <ChevronDownIcon
           className={clsx(
             "size-3 shrink-0 transition-transform",
             !open && "-rotate-90",
           )}
         />
-        <span className="truncate">{title}</span>
       </Button>
       {open ? <div className="space-y-0.5">{children}</div> : null}
     </div>
@@ -582,13 +582,14 @@ export function AppSidebar({
   const planningActive =
     pathname.startsWith(`${base}/initiatives`) ||
     pathname.startsWith(`${base}/roadmap`) ||
+    pathname.startsWith(`${base}/settings/views`) ||
+    pathname.startsWith(`${base}/settings/automations`);
+
+  const toolsActive =
     pathname.startsWith(`${base}/timeline`) ||
     pathname.startsWith(`${base}/dashboards`) ||
     pathname.startsWith(`${base}/insights`) ||
-    pathname.startsWith(`${base}/releases`);
-
-  const toolsActive =
-    pathname.startsWith(`${base}/docs`) ||
+    pathname.startsWith(`${base}/releases`) ||
     pathname.startsWith(`${base}/customers`);
 
   const [teamOpen, setTeamOpen] = useState(true);
@@ -622,6 +623,11 @@ export function AppSidebar({
         (pathname.startsWith(`${base}/issues`) &&
           search.get("assignee") === "me"),
     },
+    {
+      href: `${base}/docs`,
+      label: "Docs",
+      icon: BookOpenIcon,
+    },
   ];
 
   const teamLinks: NavItem[] = [
@@ -639,24 +645,7 @@ export function AppSidebar({
             href: `${base}/cycles`,
             label: "Cycles",
             icon: ArrowPathIcon,
-            match: () =>
-              pathname.startsWith(`${base}/cycles`) && !search.get("scope"),
-          },
-          {
-            href: `${base}/cycles?scope=current`,
-            label: "Current",
-            icon: ArrowPathIcon,
-            match: () =>
-              pathname.startsWith(`${base}/cycles`) &&
-              search.get("scope") === "current",
-          },
-          {
-            href: `${base}/cycles?scope=upcoming`,
-            label: "Upcoming",
-            icon: ArrowPathIcon,
-            match: () =>
-              pathname.startsWith(`${base}/cycles`) &&
-              search.get("scope") === "upcoming",
+            match: () => pathname.startsWith(`${base}/cycles`),
           },
           {
             href: `${base}/projects`,
@@ -684,6 +673,17 @@ export function AppSidebar({
             icon: FunnelIcon,
             match: () => pathname.startsWith(`${base}/settings/views`),
           },
+          ...(role === "ADMIN" || role === "OWNER"
+            ? ([
+                {
+                  href: `${base}/settings/automations`,
+                  label: "Automations",
+                  icon: ArrowPathIcon,
+                  match: () =>
+                    pathname.startsWith(`${base}/settings/automations`),
+                },
+              ] satisfies NavItem[])
+            : []),
         ] satisfies NavItem[])
       : []),
     {
@@ -696,6 +696,10 @@ export function AppSidebar({
       label: "Roadmap",
       icon: MapIcon,
     },
+  ];
+
+  // Secondary tools live under More (Linear style) so primary nav stays calm.
+  const toolLinks: NavItem[] = [
     {
       href: `${base}/timeline`,
       label: "Timeline",
@@ -715,16 +719,6 @@ export function AppSidebar({
       href: `${base}/releases`,
       label: "Releases",
       icon: RocketLaunchIcon,
-    },
-  ];
-
-  // Calendar and Intake are no longer in the sidebar (ADR 0017): Linear has neither. Their
-  // pages still answer at /calendar and /intake.
-  const toolLinks: NavItem[] = [
-    {
-      href: `${base}/docs`,
-      label: "Docs",
-      icon: BookOpenIcon,
     },
     ...(!isGuest
       ? ([
@@ -748,16 +742,16 @@ export function AppSidebar({
     <aside
       aria-label="Sidebar"
       className={clsx(
-        "fixed inset-y-0 left-0 z-50 flex h-full min-h-0 w-[17.5rem] max-w-[85vw] flex-col gap-2 overflow-hidden border-r border-separator bg-surface px-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pt-2.5 duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+        "fixed inset-y-0 left-0 z-50 flex h-full min-h-0 w-[17.5rem] max-w-[85vw] flex-col gap-1.5 overflow-hidden border-r border-separator bg-surface px-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pt-2.5 duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
         drawer.open
           ? "visible translate-x-0 transition-transform"
           : "invisible -translate-x-full transition-[transform,visibility] [transition-delay:0ms,200ms]",
-        "lg:visible lg:static lg:z-auto lg:w-[var(--sidebar-w)] lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:pb-2.5 lg:transition-none",
+        "lg:visible lg:static lg:z-auto lg:w-[var(--sidebar-w)] lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:border-r-0 lg:pb-2.5 lg:transition-none",
       )}
       id="verk-sidebar"
     >
-      {/* Team switcher + mobile drawer close */}
-      <div className="flex items-center gap-1.5">
+      {/* Linear-style single-row sidebar header: team switcher + Search + New issue */}
+      <div className="flex items-center gap-1">
         <div className="min-w-0 flex-1">
           <TeamSwitcher
             canManage={role === "ADMIN" || role === "OWNER"}
@@ -766,6 +760,28 @@ export function AppSidebar({
             workspaceSlug={workspaceSlug}
           />
         </div>
+        <Button
+          isIconOnly
+          aria-label="Search (⌘K)"
+          className="size-7 shrink-0 rounded-md text-muted hover:bg-default hover:text-foreground"
+          size="sm"
+          variant="ghost"
+          onPress={() => shell.openCommand()}
+        >
+          <MagnifyingGlassIcon className="size-3.5" />
+        </Button>
+        {!isGuest ? (
+          <Button
+            isIconOnly
+            aria-label="New issue (C)"
+            className="size-7 shrink-0 rounded-md border border-separator bg-background text-foreground shadow-sm hover:bg-default"
+            size="sm"
+            variant="secondary"
+            onPress={() => shell.openCreate()}
+          >
+            <PlusIcon className="size-3.5" />
+          </Button>
+        ) : null}
         <Button
           isIconOnly
           aria-label="Close navigation"
@@ -777,34 +793,6 @@ export function AppSidebar({
         >
           <XMarkIcon className="size-4" />
         </Button>
-      </div>
-
-      {/* Search + Quick create */}
-      <div className="flex items-center gap-1.5">
-        <Button
-          className="h-7 min-w-0 flex-1 justify-start rounded-md border border-separator bg-background px-2 text-[12px] text-muted shadow-sm hover:text-foreground"
-          size="sm"
-          variant="secondary"
-          onPress={() => shell.openCommand()}
-        >
-          <MagnifyingGlassIcon className="mr-1.5 size-3.5 shrink-0" />
-          <span className="truncate">Search</span>
-          <kbd className="ml-auto hidden rounded border border-separator bg-surface px-1 font-sans text-[11px] text-muted sm:inline">
-            ⌘K
-          </kbd>
-        </Button>
-        {!isGuest ? (
-          <Button
-            isIconOnly
-            aria-label="New issue"
-            className="size-7 shrink-0"
-            size="sm"
-            variant="primary"
-            onPress={() => shell.openCreate()}
-          >
-            <PlusIcon className="size-3.5" />
-          </Button>
-        ) : null}
       </div>
 
       {/* Main scrollable navigation */}
@@ -873,59 +861,50 @@ export function AppSidebar({
         </Section>
       </div>
 
-      {/* Utility & Account Footer */}
-      <div className="shrink-0 space-y-1 border-t border-separator pt-2">
-        {!isGuest ? <NavLink item={settingsItem} /> : null}
-
-        <div className="flex items-center gap-1">
-          {workspaceSlug ? (
+      {/* Compact Linear-style utility footer */}
+      <div className="shrink-0 border-t border-separator/60 pt-1.5">
+        <div className="flex items-center justify-between gap-1">
+          {!isGuest ? (
             <NextLink
-              prefetch
               className={clsx(
-                "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] transition-colors",
-                pathname.startsWith(`/w/${workspaceSlug}`)
-                  ? "bg-accent-soft font-medium text-accent-soft-foreground"
-                  : "text-muted hover:bg-default hover:text-foreground",
+                "flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] transition-colors",
+                pathname.startsWith(`${base}/settings`)
+                  ? "bg-default font-medium text-foreground"
+                  : "text-muted hover:bg-default/60 hover:text-foreground",
               )}
-              href={`/w/${workspaceSlug}?team=${teamSlug}`}
+              href={settingsItem.href}
             >
-              <BuildingOffice2Icon className="size-3.5 shrink-0" />
-              <span className="truncate">Workspace</span>
+              <Cog6ToothIcon className="size-3.5 shrink-0" />
+              <span>{t("nav.settings")}</span>
             </NextLink>
-          ) : null}
+          ) : (
+            <span />
+          )}
 
-          <NextLink
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-muted transition-colors hover:bg-default hover:text-foreground"
-            href={`/account?team=${teamSlug}`}
-          >
-            <UserCircleIcon className="size-3.5 shrink-0" />
-            <span className="truncate">Account</span>
-          </NextLink>
-        </div>
-
-        <div className="flex items-center justify-between gap-1 pt-0.5">
-          <Button
-            aria-label={t("shortcuts.title")}
-            className="h-7 justify-start gap-1.5 rounded-md px-2 text-[11px] font-normal text-muted hover:text-foreground"
-            size="sm"
-            variant="ghost"
-            onPress={() => shell.openHelp()}
-          >
-            <QuestionMarkCircleIcon className="size-3.5 shrink-0" />
-            <span>Shortcuts</span>
-          </Button>
-
-          <form action={logoutAction}>
+          <div className="flex items-center gap-0.5">
             <Button
-              className="h-7 gap-1.5 rounded-md px-2 text-[11px] font-normal text-muted hover:text-foreground"
+              isIconOnly
+              aria-label={t("shortcuts.title")}
+              className="size-7 rounded-md text-muted hover:bg-default/60 hover:text-foreground"
               size="sm"
-              type="submit"
               variant="ghost"
+              onPress={() => shell.openHelp()}
             >
-              <ArrowRightStartOnRectangleIcon className="size-3.5 shrink-0" />
-              <span>Sign out</span>
+              <QuestionMarkCircleIcon className="size-3.5 shrink-0" />
             </Button>
-          </form>
+            <form action={logoutAction}>
+              <Button
+                isIconOnly
+                aria-label="Sign out"
+                className="size-7 rounded-md text-muted hover:bg-default/60 hover:text-foreground"
+                size="sm"
+                type="submit"
+                variant="ghost"
+              >
+                <ArrowRightStartOnRectangleIcon className="size-3.5 shrink-0" />
+              </Button>
+            </form>
+          </div>
         </div>
       </div>
     </aside>

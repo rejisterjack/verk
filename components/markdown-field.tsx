@@ -1,7 +1,7 @@
 "use client";
 
 import { Label, TextArea, TextField } from "@heroui/react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { MarkdownBody } from "@/components/markdown-body";
 
@@ -58,6 +58,8 @@ export function MarkdownField({
   teamSlug?: string;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const generatedId = useId();
+  const fieldId = `${name}-${generatedId.replace(/:/g, "")}`;
   // Preview renders the text as it stands now; the textarea stays mounted (hidden) so the form
   // still submits it and the edit position is kept.
   const [mode, setMode] = useState<"write" | "preview">("write");
@@ -86,6 +88,7 @@ export function MarkdownField({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Label
           className="!text-[12px] !font-medium !text-muted"
+          htmlFor={fieldId}
           id={`${name}-label`}
         >
           {label}
@@ -146,7 +149,13 @@ export function MarkdownField({
           isReadOnly={readOnly}
           name={name}
         >
-          <TextArea ref={ref} fullWidth className="!text-[13px]" rows={rows} />
+          <TextArea
+            ref={ref}
+            fullWidth
+            className="!text-[13px]"
+            id={fieldId}
+            rows={rows}
+          />
         </TextField>
       </div>
     </div>

@@ -1,26 +1,23 @@
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronRightIcon } from "@heroicons/react/24/outline";
+import { DocumentTextIcon, FolderIcon } from "@heroicons/react/24/outline";
 
-import {
-  CreateDocumentForm,
-  UpdateDocumentForm,
-} from "@/components/docs-forms";
 import { ConfirmDelete } from "@/components/confirm-delete";
+import { DocsCreatePanel } from "@/components/docs-create-panel";
 import { EmptyState } from "@/components/empty-state";
-import { MarkdownBody } from "@/components/markdown-body";
 import { ViewToolbar } from "@/components/page-header";
-import { SubmitButton as Button } from "@/components/submit-button";
-import { Input, Label, TextField } from "@/components/ui/form-controls";
-import {
-  addDocumentCommentAction,
-  deleteDocumentAction,
-} from "@/lib/actions/documents";
+import { deleteDocumentAction } from "@/lib/actions/documents";
 import { prisma } from "@/lib/db";
 import { canonicalKnowledgePagePath } from "@/lib/knowledge/links";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as projectsService from "@/lib/services/projects";
 import { listDocuments } from "@/lib/services/surface";
+
+const SHORT_DATE = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
 
 export default async function TeamDocsPage({
   params,
@@ -37,8 +34,8 @@ export default async function TeamDocsPage({
   }
   const [docs, projects, initiatives] = await Promise.all([
     listDocuments(teamCtx.team.id),
-    projectsService.listProjects(teamCtx.team.id,teamCtx.user.id),
-    projectsService.listInitiatives(teamCtx.team.id,teamCtx.membership),
+    projectsService.listProjects(teamCtx.team.id, teamCtx.user.id),
+    projectsService.listInitiatives(teamCtx.team.id, teamCtx.membership),
   ]);
   const projectName = new Map(
     projects.map((project) => [project.id, project.name]),
@@ -52,214 +49,119 @@ export default async function TeamDocsPage({
     initiatives: initiatives.map((item) => ({ id: item.id, name: item.name })),
   };
   const canEdit = teamCtx.membership.role !== "GUEST";
-  // Migrated pages live at canonical workspace URLs; the team view links out to them.
   const workspace = teamCtx.team.workspaceId
     ? await prisma.workspace.findUnique({
         where: { id: teamCtx.team.workspaceId },
         select: { slug: true },
       })
     : null;
-  const canonicalHref = (doc: { id: string; spaceId: string | null }) =>
+  const docHref = (doc: { id: string; spaceId: string | null }) =>
     canonicalKnowledgePagePath({
       workspaceSlug: workspace?.slug,
       spaceId: doc.spaceId,
       pageId: doc.id,
-    });
+    }) ?? `/t/${teamSlug}/docs/${doc.id}`;
 
   return (
-    <div className="flex flex-col">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <ViewToolbar
+        actions={
+          canEdit ? (
+            <DocsCreatePanel
+              initiatives={linkOptions.initiatives}
+              projects={linkOptions.projects}
+              teamSlug={teamSlug}
+            />
+          ) : null
+        }
         description="Capture specs, architecture notes, and decisions for your team."
         title="Documents"
         titleAdornment={
           docs.length > 0 ? (
-            <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+            <span className="text-[12px] font-normal tabular-nums text-muted">
               {docs.length}
             </span>
           ) : null
         }
       />
 
-      <div className="mx-auto w-full max-w-4xl space-y-6 px-4 py-6 md:px-6">
-        {canEdit ? (
-          <section className="rounded-xl border border-separator bg-overlay p-5 shadow-sm">
-            <div className="mb-3">
-              <h2 className="text-[13px] font-semibold text-foreground">
-                New document
-              </h2>
-              <p className="text-[11px] text-muted">
-                Write in Markdown and optionally link to a project or
-                initiative.
-              </p>
-            </div>
-            <CreateDocumentForm
-              initiatives={linkOptions.initiatives}
-              projects={linkOptions.projects}
-              teamSlug={teamSlug}
+      <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6">
+        <div className="mx-auto w-full max-w-6xl">
+          {docs.length === 0 ? (
+            <EmptyState
+              description="Keep specs, architecture notes, and team decisions linked directly to projects and initiatives."
+              title="No documents yet"
             />
-          </section>
-        ) : null}
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-separator/80 bg-background">
+              <div className="hidden items-center gap-4 border-b border-separator/70 bg-surface/50 px-4 py-2 text-[11px] font-medium text-muted md:flex">
+                <span className="min-w-0 flex-1">Name</span>
+                <span className="w-48 shrink-0">Location</span>
+                <span className="w-28 shrink-0">Updated</span>
+                <span className="w-16 shrink-0 text-right">Actions</span>
+              </div>
+              <ul className="divide-y divide-separator/60">
+                {docs.map((doc) => {
+                  const location = doc.projectId
+                    ? (projectName.get(doc.projectId) ?? "Project")
+                    : doc.initiativeId
+                      ? (initiativeName.get(doc.initiativeId) ?? "Initiative")
+                      : null;
 
-        {docs.length === 0 ? (
-          <EmptyState
-            description="Capture specs, architecture notes, and decisions for your team."
-            title="No documents yet"
-          />
-        ) : (
-          <ul className="space-y-5">
-            {docs.map((doc) => (
-              <li
-                key={doc.id}
-                className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
-              >
-                {/* Header */}
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-separator pb-3">
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <h2 className="text-[16px] font-semibold tracking-tight text-foreground">
-                      {canonicalHref(doc) ? (
-                        <NextLink
-                          className="hover:text-accent hover:underline"
-                          href={canonicalHref(doc)!}
-                        >
-                          {doc.title}
-                        </NextLink>
-                      ) : (
-                        doc.title
-                      )}
-                    </h2>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                      {doc.projectId ? (
-                        <NextLink
-                          className="rounded-full border border-separator bg-surface px-2 py-0.5 font-medium text-muted hover:text-accent"
-                          href={`/t/${teamSlug}/projects/${doc.projectId}`}
-                        >
-                          Project: {projectName.get(doc.projectId) ?? "Project"}
-                        </NextLink>
-                      ) : null}
-                      {doc.initiativeId ? (
-                        <NextLink
-                          className="rounded-full border border-separator bg-surface px-2 py-0.5 font-medium text-muted hover:text-accent"
-                          href={`/t/${teamSlug}/initiatives`}
-                        >
-                          Initiative:{" "}
-                          {initiativeName.get(doc.initiativeId) ?? "Initiative"}
-                        </NextLink>
-                      ) : null}
-                      <span className="rounded-full border border-separator bg-surface px-2 py-0.5 tabular-nums text-muted">
-                        {doc.comments.length}{" "}
-                        {doc.comments.length === 1 ? "comment" : "comments"}
+                  return (
+                    <li
+                      key={doc.id}
+                      className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 text-[13px] transition-colors hover:bg-default/50 md:flex-nowrap"
+                    >
+                      <NextLink
+                        className="flex min-w-0 flex-1 basis-full items-center gap-2.5 font-medium text-foreground transition-colors hover:text-accent md:basis-0"
+                        href={docHref(doc)}
+                      >
+                        <DocumentTextIcon className="size-4 shrink-0 text-muted" />
+                        <span className="truncate">{doc.title}</span>
+                      </NextLink>
+                      <div className="w-48 shrink-0 truncate text-[12px] text-muted">
+                        {location ? (
+                          <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-separator bg-background px-2 py-px text-[11px]">
+                            <FolderIcon className="size-3 shrink-0" />
+                            <span className="truncate">{location}</span>
+                          </span>
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </div>
+                      <span className="w-28 shrink-0 text-[12px] tabular-nums text-muted">
+                        {SHORT_DATE.format(doc.updatedAt)}
                       </span>
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-2">
-                    <NextLink
-                      className="inline-flex h-7 items-center rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
-                      href={`/t/${teamSlug}/docs/${doc.id}/history`}
-                    >
-                      Version history
-                    </NextLink>
-                    {canEdit ? (
-                      <form action={deleteDocumentAction}>
-                        <input name="documentId" type="hidden" value={doc.id} />
-                        <input name="teamSlug" type="hidden" value={teamSlug} />
-                        <ConfirmDelete
-                          submit
-                          prompt="Delete document?"
-                          triggerClassName="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
-                          variant="ghost"
-                        />
-                      </form>
-                    ) : null}
-                  </div>
-                </div>
-
-                {/* Rendered markdown body */}
-                <div className="rounded-lg border border-separator/70 bg-background p-4 text-[13px] leading-relaxed">
-                  {doc.body ? (
-                    <MarkdownBody teamSlug={teamSlug} text={doc.body} />
-                  ) : (
-                    <p className="italic text-muted">No content yet.</p>
-                  )}
-                </div>
-
-                {/* Comments */}
-                <div className="space-y-2.5">
-                  {doc.comments.length > 0 ? (
-                    <ul className="space-y-2 text-[13px]">
-                      {doc.comments.map((comment) => (
-                        <li
-                          key={comment.id}
-                          className="rounded-lg border border-separator bg-surface/50 px-3 py-2"
-                        >
-                          <p className="text-[11px] font-medium text-muted">
-                            {comment.author.name ?? comment.author.email}
-                          </p>
-                          <p className="mt-0.5 whitespace-pre-wrap text-foreground">
-                            {comment.body}
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-
-                  {canEdit ? (
-                    <form
-                      data-compact-form
-                      action={addDocumentCommentAction}
-                      className="flex items-end gap-2"
-                    >
-                      <input name="teamSlug" type="hidden" value={teamSlug} />
-                      <input name="documentId" type="hidden" value={doc.id} />
-                      <TextField
-                        isRequired
-                        className="min-w-0 flex-1"
-                        name="body"
-                      >
-                        <Label className="sr-only">Comment</Label>
-                        <Input
-                          className="!h-7 !min-h-7 !px-2.5 !py-0 !text-[12px] leading-none"
-                          placeholder="Add a comment…"
-                        />
-                      </TextField>
-                      <Button
-                        className="h-7 px-2.5 text-[12px]"
-                        size="sm"
-                        type="submit"
-                        variant="secondary"
-                      >
-                        Comment
-                      </Button>
-                    </form>
-                  ) : null}
-                </div>
-
-                {/* Collapsible document editor */}
-                {canEdit ? (
-                  <details className="group border-t border-separator pt-3">
-                    <summary className="flex cursor-pointer select-none list-none items-center gap-1.5 text-[12px] font-medium text-muted transition-colors [&::-webkit-details-marker]:hidden hover:text-foreground">
-                      <ChevronRightIcon className="size-3 shrink-0 transition-transform group-open:rotate-90" />
-                      Edit document
-                    </summary>
-                    <div className="mt-3 rounded-lg border border-separator bg-surface/40 p-4">
-                      <UpdateDocumentForm
-                        body={doc.body}
-                        documentId={doc.id}
-                        initiativeId={doc.initiativeId}
-                        initiatives={linkOptions.initiatives}
-                        projectId={doc.projectId}
-                        projects={linkOptions.projects}
-                        teamId={teamCtx.team.id}
-                        teamSlug={teamSlug}
-                        title={doc.title}
-                      />
-                    </div>
-                  </details>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
+                      <div className="flex w-16 shrink-0 items-center justify-end">
+                        {canEdit ? (
+                          <form action={deleteDocumentAction}>
+                            <input
+                              name="documentId"
+                              type="hidden"
+                              value={doc.id}
+                            />
+                            <input
+                              name="teamSlug"
+                              type="hidden"
+                              value={teamSlug}
+                            />
+                            <ConfirmDelete
+                              submit
+                              prompt="Delete document?"
+                              triggerClassName="h-6 px-2 text-[11px] text-muted hover:bg-danger-soft hover:text-danger-soft-foreground"
+                              variant="ghost"
+                            />
+                          </form>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

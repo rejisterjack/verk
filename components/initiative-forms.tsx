@@ -130,15 +130,19 @@ export function EditInitiativeForm({
     <Form
       data-compact-form
       action={action}
-      className={className ?? "flex flex-wrap items-center gap-2 text-xs"}
+      className={
+        className ?? "flex flex-1 flex-wrap items-end gap-2.5 text-[12px]"
+      }
     >
       {parents && (
         <SelectField
-          label="Parent initiative"
+          clearable
+          className="w-44"
+          defaultValue={parentId ?? undefined}
+          fullWidth={false}
+          label="Parent"
           name="parentId"
           options={parents}
-          defaultValue={parentId ?? undefined}
-          clearable
           placeholder="No parent"
           size="sm"
         />
@@ -146,20 +150,15 @@ export function EditInitiativeForm({
       {initiativeId ? (
         <input name="initiativeId" type="hidden" value={initiativeId} />
       ) : null}
-      <TextField
-        isRequired
-        className="w-36 sm:w-44"
-        defaultValue={name}
-        name="name"
-      >
-        <Label className="sr-only">Name</Label>
+      <TextField isRequired className="w-44" defaultValue={name} name="name">
+        <Label className="!text-[12px] !font-medium !text-muted">Name</Label>
         <Input className={compactInput} />
       </TextField>
       <DateField
         defaultValue={target ? parseDate(target) : null}
         name="targetDate"
       >
-        <Label className="sr-only">Target date</Label>
+        <Label className="!text-[12px] !font-medium !text-muted">Target</Label>
         <DateField.Group className="!h-7 !min-h-7 !max-h-7 !overflow-hidden !px-2.5 !py-0 text-[12px]">
           <DateField.Input className="!h-7 !min-h-0 !py-0">
             {(segment) => <DateField.Segment segment={segment} />}
@@ -167,20 +166,21 @@ export function EditInitiativeForm({
         </DateField.Group>
       </DateField>
       <SelectField
-        hideLabel
+        className="w-28"
         defaultValue={health}
+        fullWidth={false}
         label="Health"
         name="health"
         options={INITIATIVE_HEALTH_OPTIONS}
         size="sm"
       />
       <Button
-        className="h-7 px-2 text-[12px]"
+        className="h-7 px-3 text-[12px]"
         size="sm"
         type="submit"
-        variant="ghost"
+        variant="secondary"
       >
-        Update
+        Save
       </Button>
     </Form>
   );

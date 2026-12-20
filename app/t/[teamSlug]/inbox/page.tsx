@@ -1,4 +1,8 @@
-import { FolderIcon, QueueListIcon } from "@heroicons/react/24/outline";
+import {
+  FolderIcon,
+  InboxIcon,
+  QueueListIcon,
+} from "@heroicons/react/24/outline";
 import { revalidatePath } from "next/cache";
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
@@ -117,15 +121,17 @@ export default async function InboxPage({
       />
       <nav
         aria-label="Inbox sections"
-        className="flex flex-wrap items-center gap-1 border-b border-separator px-4 py-2 text-xs"
+        className="flex flex-wrap items-center gap-1 border-b border-separator/70 px-4 py-1.5 text-[12px]"
       >
         {sections.map(([key, label]) => (
           <NextLink
             key={key}
             aria-current={key === view ? "page" : undefined}
             className={
-              "rounded-md px-2 py-1 hover:bg-default " +
-              (key === view ? "bg-default font-medium" : "text-muted")
+              "inline-flex h-7 items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors " +
+              (key === view
+                ? "border-separator bg-default text-foreground shadow-sm"
+                : "border-separator/70 text-muted hover:bg-default/60 hover:text-foreground")
             }
             href={link(key)}
           >
@@ -134,34 +140,39 @@ export default async function InboxPage({
         ))}
         {!showPulse && (
           <NextLink
-            className="ml-auto rounded-md border border-separator px-2 py-1"
+            className={
+              "ml-auto inline-flex h-7 items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors " +
+              (unreadOnly
+                ? "border-separator bg-default text-foreground shadow-sm"
+                : "border-separator/70 text-muted hover:bg-default/60 hover:text-foreground")
+            }
             href={link(view, !unreadOnly)}
           >
             {unreadOnly ? "Show all" : "Unread only"}
           </NextLink>
         )}
       </nav>
-      <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-6">
-        <div className="mx-auto w-full max-w-4xl">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="verk-scroll-thin min-h-0 w-full flex-1 overflow-y-auto px-4 py-4 lg:max-w-md lg:border-r lg:border-separator/70">
           {showPulse ? (
             pulse.length === 0 ? (
-              <div className="rounded-xl border border-separator bg-overlay shadow-sm">
+              <div className="rounded-lg border border-separator/80 bg-overlay">
                 <EmptyState
                   description="Issue edits, comments, and project health updates from teammates will appear here."
                   title="No recent team activity"
                 />
               </div>
             ) : (
-              <section className="overflow-hidden rounded-xl border border-separator bg-overlay shadow-sm">
-                <div className="flex items-center justify-between border-b border-separator bg-surface/60 px-4 py-2">
-                  <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted">
-                    Team Pulse
+              <section className="overflow-hidden rounded-lg border border-separator/80 bg-background">
+                <div className="flex items-center justify-between border-b border-separator/70 bg-surface/50 px-3 py-1.5">
+                  <h2 className="text-[11px] font-medium text-muted">
+                    Team pulse
                   </h2>
                   <span className="text-[11px] tabular-nums text-muted">
-                    Latest updates
+                    Latest
                   </span>
                 </div>
-                <ul className="divide-y divide-separator">
+                <ul className="divide-y divide-separator/60">
                   {pulse.map((item) => {
                     const href =
                       item.kind === "issue"
@@ -171,10 +182,10 @@ export default async function InboxPage({
                     return (
                       <li key={item.id}>
                         <NextLink
-                          className="group flex items-center gap-3 px-4 py-3 text-[13px] transition-colors hover:bg-default/40"
+                          className="group flex items-center gap-3 px-3 py-2.5 text-[13px] transition-colors hover:bg-default/50"
                           href={href}
                         >
-                          <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-separator bg-surface text-muted transition-colors group-hover:border-accent/40 group-hover:text-accent">
+                          <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-separator bg-surface text-muted transition-colors group-hover:text-foreground">
                             {item.kind === "issue" ? (
                               <QueueListIcon className="size-3.5" />
                             ) : (
@@ -213,17 +224,19 @@ export default async function InboxPage({
               snoozed={view === "snoozed"}
             />
           ) : (
-            <EmptyState
-              description="There are no updates matching this view."
-              title={
-                unreadOnly ? "No unread notifications" : "No notifications"
-              }
-            />
+            <div className="py-12 text-center">
+              <p className="text-[13px] font-medium text-foreground">
+                {unreadOnly ? "No unread notifications" : "No notifications"}
+              </p>
+              <p className="mt-1 text-[12px] text-muted">
+                There are no updates matching this view.
+              </p>
+            </div>
           )}
-          {!showPulse && (
+          {!showPulse && (page > 0 || more) && (
             <nav
               aria-label="Notification pages"
-              className="flex gap-4 py-4 text-sm text-accent"
+              className="flex gap-4 py-4 text-[12px] text-accent"
             >
               {page > 0 && (
                 <NextLink href={link(view, unreadOnly, page - 1)}>
@@ -237,6 +250,17 @@ export default async function InboxPage({
               )}
             </nav>
           )}
+        </div>
+        {/* Linear-style right reading pane */}
+        <div className="hidden min-h-0 flex-1 items-center justify-center bg-background p-8 lg:flex">
+          <div className="flex flex-col items-center gap-3 text-center text-muted">
+            <InboxIcon aria-hidden className="size-10 opacity-40" />
+            <p className="text-[13px]">
+              {items.length
+                ? "Select a notification to open it"
+                : "No notification selected"}
+            </p>
+          </div>
         </div>
       </div>
     </div>

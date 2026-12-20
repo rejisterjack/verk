@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import {
   DisplayChoice,
+  DisplayLayoutSwitch,
   DisplayPopover,
   DisplaySection,
   DisplayToggles,
@@ -88,7 +89,9 @@ export function IssuesDisplayMenu({
       open={open}
       onOpenChange={setOpen}
     >
-      <DisplaySection first title={t("display.group")}>
+      <DisplayLayoutSwitch current="list" />
+
+      <DisplaySection title={t("display.group")}>
         <DisplayChoice
           options={GROUP_OPTIONS.map((id) => ({
             id,

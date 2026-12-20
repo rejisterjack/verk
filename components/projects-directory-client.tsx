@@ -250,23 +250,16 @@ export function ProjectsDirectoryClient({
                 key={tab.key}
                 aria-pressed={active}
                 className={clsx(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
+                  "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition-colors",
                   active
-                    ? "bg-accent-soft text-accent-soft-foreground"
-                    : "text-muted hover:bg-default hover:text-foreground",
+                    ? "border-separator bg-default text-foreground shadow-sm"
+                    : "border-separator/70 bg-transparent text-muted hover:bg-default/60 hover:text-foreground",
                 )}
                 type="button"
                 onClick={() => setStatusFilter(tab.key)}
               >
                 <span>{tab.label}</span>
-                <span
-                  className={clsx(
-                    "rounded-full px-1.5 py-px text-[11px] tabular-nums",
-                    active
-                      ? "bg-accent-soft text-accent-soft-foreground"
-                      : "bg-surface text-muted",
-                  )}
-                >
+                <span className="text-[11px] font-normal tabular-nums text-muted">
                   {count}
                 </span>
               </button>
@@ -439,20 +432,22 @@ export function ProjectsDirectoryClient({
               ) : null}
             </div>
           ) : (
-            <div className="overflow-hidden rounded-xl border border-separator bg-overlay shadow-sm">
-              {/* Directory Header */}
-              <div className="hidden items-center gap-4 border-b border-separator bg-surface/60 px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-muted md:flex">
-                <span className="min-w-0 flex-1">Project</span>
-                <span className="w-24 shrink-0">Status</span>
-                <span className="w-36 shrink-0">Progress</span>
-                <span className="hidden w-36 shrink-0 lg:block">Target</span>
+            <div className="overflow-hidden rounded-lg border border-separator/80 bg-background">
+              {/* Linear-style quiet directory header */}
+              <div className="hidden items-center gap-4 border-b border-separator/70 bg-surface/50 px-4 py-2 text-[11px] font-medium text-muted md:flex">
+                <span className="min-w-0 flex-1">Name</span>
                 <span className="hidden w-36 shrink-0 xl:block">
                   Initiative
                 </span>
                 <span className="hidden w-32 shrink-0 lg:block">Lead</span>
+                <span className="hidden w-32 shrink-0 lg:block">
+                  Target date
+                </span>
+                <span className="w-28 shrink-0">Issues</span>
+                <span className="w-24 shrink-0">Status</span>
               </div>
 
-              <ul className="divide-y divide-separator">
+              <ul className="divide-y divide-separator/60">
                 {visibleProjects.map((project) => {
                   const statusMeta = STATUS_META[project.status];
                   const pct = project.issueCount
@@ -495,77 +490,11 @@ export function ProjectsDirectoryClient({
                           </div>
                         </div>
 
-                        {/* Status */}
-                        <div className="w-24 shrink-0">
-                          <span
-                            className={clsx(
-                              "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4",
-                              statusMeta.badge,
-                            )}
-                          >
-                            <span
-                              aria-hidden
-                              className={clsx(
-                                "size-1.5 shrink-0 rounded-full",
-                                statusMeta.dot,
-                              )}
-                            />
-                            {statusMeta.label}
-                          </span>
-                        </div>
-
-                        {/* Progress */}
-                        <div className="flex w-36 shrink-0 items-center gap-2">
-                          <div
-                            aria-hidden
-                            className="h-1.5 w-16 overflow-hidden rounded-full bg-default"
-                          >
-                            <div
-                              className={clsx(
-                                "h-full rounded-full transition-[width]",
-                                pct === 100 ? "bg-success" : "bg-accent",
-                              )}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                          <span className="text-[12px] tabular-nums text-muted">
-                            {project.issueCount > 0
-                              ? `${project.doneCount}/${project.issueCount}`
-                              : "0 issues"}
-                          </span>
-                        </div>
-
-                        {/* Dates */}
-                        <div className="hidden w-36 shrink-0 items-center gap-1.5 text-[12px] lg:flex">
-                          {targetLabel || startLabel ? (
-                            <span
-                              className={clsx(
-                                "inline-flex items-center gap-1 truncate tabular-nums",
-                                overdue
-                                  ? "font-medium text-danger"
-                                  : "text-muted",
-                              )}
-                              title={
-                                startLabel && targetLabel
-                                  ? `${startLabel} → ${targetLabel}`
-                                  : (targetLabel ?? startLabel ?? undefined)
-                              }
-                            >
-                              <CalendarIcon className="size-3.5 shrink-0" />
-                              <span className="truncate">
-                                {targetLabel ?? `Starts ${startLabel}`}
-                              </span>
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-muted">—</span>
-                          )}
-                        </div>
-
                         {/* Initiative */}
                         <div className="hidden w-36 shrink-0 xl:block">
                           {project.initiative ? (
                             <span
-                              className="inline-flex max-w-full items-center truncate rounded-md border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground/85"
+                              className="inline-flex max-w-full items-center truncate rounded-full border border-separator bg-background px-2 py-0.5 text-[11px] font-medium text-muted"
                               title={project.initiative.name}
                             >
                               {project.initiative.name}
@@ -598,6 +527,73 @@ export function ProjectsDirectoryClient({
                           ) : (
                             <span className="text-[11px] text-muted">—</span>
                           )}
+                        </div>
+
+                        {/* Target date */}
+                        <div className="hidden w-32 shrink-0 items-center gap-1.5 text-[12px] lg:flex">
+                          {targetLabel || startLabel ? (
+                            <span
+                              className={clsx(
+                                "inline-flex items-center gap-1 truncate tabular-nums",
+                                overdue
+                                  ? "font-medium text-danger"
+                                  : "text-muted",
+                              )}
+                              title={
+                                startLabel && targetLabel
+                                  ? `${startLabel} → ${targetLabel}`
+                                  : (targetLabel ?? startLabel ?? undefined)
+                              }
+                            >
+                              <CalendarIcon className="size-3.5 shrink-0" />
+                              <span className="truncate">
+                                {targetLabel ?? `Starts ${startLabel}`}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-muted">—</span>
+                          )}
+                        </div>
+
+                        {/* Issues & completion % */}
+                        <div className="flex w-28 shrink-0 items-center gap-2">
+                          <span className="text-[12px] tabular-nums text-muted">
+                            {project.issueCount}
+                          </span>
+                          <div
+                            aria-hidden
+                            className="h-1.5 w-12 overflow-hidden rounded-full bg-default"
+                          >
+                            <div
+                              className={clsx(
+                                "h-full rounded-full transition-[width]",
+                                pct === 100 ? "bg-success" : "bg-accent",
+                              )}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="text-[11px] tabular-nums text-muted">
+                            {pct}%
+                          </span>
+                        </div>
+
+                        {/* Status */}
+                        <div className="w-24 shrink-0">
+                          <span
+                            className={clsx(
+                              "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4",
+                              statusMeta.badge,
+                            )}
+                          >
+                            <span
+                              aria-hidden
+                              className={clsx(
+                                "size-1.5 shrink-0 rounded-full",
+                                statusMeta.dot,
+                              )}
+                            />
+                            {statusMeta.label}
+                          </span>
                         </div>
                       </NextLink>
                     </li>

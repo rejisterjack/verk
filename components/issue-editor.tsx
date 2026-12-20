@@ -17,7 +17,11 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { EllipsisHorizontalIcon } from "@heroicons/react/24/outline";
+import {
+  ClipboardDocumentIcon,
+  EllipsisHorizontalIcon,
+  LinkIcon,
+} from "@heroicons/react/24/outline";
 
 import { IssueActivityList } from "@/components/issue-activity";
 import { LabelChecklist } from "@/components/label-checklist";
@@ -434,17 +438,19 @@ export function IssueEditor({
     );
   })();
 
+  const issueKey = formatIssueKey(teamKey, issue.number);
+
   return (
     <div className="flex min-h-full flex-col">
       <ViewToolbar
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1">
             {readOnly ? (
-              <span className="text-[12px] text-muted">View only</span>
+              <span className="mr-1 text-[12px] text-muted">View only</span>
             ) : (
               <span
                 aria-live="polite"
-                className="text-[12px] text-muted"
+                className="mr-1 text-[12px] text-muted"
                 data-save-state={pending ? "saving" : saveState}
               >
                 {pending
@@ -456,6 +462,34 @@ export function IssueEditor({
                       : "Saved"}
               </span>
             )}
+            <Button
+              isIconOnly
+              aria-label="Copy issue link"
+              className="size-7 min-w-0 rounded-md text-muted hover:text-foreground"
+              size="sm"
+              type="button"
+              variant="ghost"
+              onPress={() => {
+                void navigator.clipboard?.writeText(window.location.href);
+              }}
+            >
+              <LinkIcon className="size-3.5" />
+            </Button>
+            {issue.number != null ? (
+              <Button
+                isIconOnly
+                aria-label={`Copy ${issueKey}`}
+                className="size-7 min-w-0 rounded-md text-muted hover:text-foreground"
+                size="sm"
+                type="button"
+                variant="ghost"
+                onPress={() => {
+                  void navigator.clipboard?.writeText(issueKey);
+                }}
+              >
+                <ClipboardDocumentIcon className="size-3.5" />
+              </Button>
+            ) : null}
             {issue.number != null ? (
               <FavoriteButton
                 className="size-7 min-w-0 rounded-md text-muted hover:text-foreground"
@@ -476,25 +510,41 @@ export function IssueEditor({
             ) : null}
           </div>
         }
-        description={`${formatIssueKey(teamKey, issue.number)}${
-          createdAt &&
-          slaBreached(
-            issue.priority,
-            issue.status,
-            new Date(createdAt),
-            slaHours,
-            new Date(),
-            slaWindow,
-          )
-            ? " · SLA"
-            : ""
-        }${createdBy ? ` · Created by ${createdBy}` : ""}`}
-        title={issue.title}
+        title={issueKey}
+        titleAdornment={
+          <div className="flex min-w-0 items-center gap-2 text-[13px] text-muted">
+            <span aria-hidden>›</span>
+            <span
+              className="truncate font-normal text-foreground"
+              title={issue.title}
+            >
+              {issue.title}
+            </span>
+            {createdAt &&
+            slaBreached(
+              issue.priority,
+              issue.status,
+              new Date(createdAt),
+              slaHours,
+              new Date(),
+              slaWindow,
+            ) ? (
+              <span className="shrink-0 rounded border border-danger/30 bg-danger-soft px-1.5 py-px text-[11px] font-semibold uppercase tracking-wide text-danger-soft-foreground">
+                SLA
+              </span>
+            ) : null}
+            {createdBy ? (
+              <span className="hidden shrink-0 text-[12px] text-muted xl:inline">
+                · {createdBy}
+              </span>
+            ) : null}
+          </div>
+        }
       />
 
       <form
         ref={formRef}
-        className="grid flex-1 gap-0 lg:grid-cols-[minmax(0,1fr)_16rem]"
+        className="grid flex-1 gap-0 lg:grid-cols-[minmax(0,1fr)_17rem]"
         onBlur={(e) => {
           if (readOnly) return;
           const related = e.relatedTarget as Node | null;
@@ -523,7 +573,7 @@ export function IssueEditor({
       >
         <input name="labelsTouched" type="hidden" value="1" />
         <input name="revision" type="hidden" value={issue.revision} />
-        <div className="flex flex-col gap-4 border-separator px-4 py-4 lg:border-r">
+        <div className="flex flex-col gap-5 border-separator px-6 py-6 lg:border-r">
           <TextField
             key={issue.title + issue.revision}
             fullWidth
@@ -534,7 +584,7 @@ export function IssueEditor({
           >
             <Label className="sr-only">Title</Label>
             <Input
-              className="border-0 bg-transparent px-0 text-[16px] font-semibold tracking-tight shadow-none"
+              className="border-0 bg-transparent px-0 text-[22px] font-semibold tracking-tight shadow-none"
               onKeyDown={(e) => {
                 // The title is a single line: Enter saves instead of doing nothing.
                 if (e.key === "Enter") {
@@ -596,13 +646,11 @@ export function IssueEditor({
 
         <aside
           data-compact-form
-          className={`flex flex-col gap-2.5 border-t border-separator bg-surface/40 px-4 py-4 text-[12px] lg:border-t-0 lg:px-3.5 ${
+          className={`flex flex-col gap-2 border-t border-separator bg-surface/25 px-4 py-5 text-[12px] lg:border-t-0 lg:px-4 ${
             readOnly ? "pointer-events-none opacity-80" : ""
           }`}
         >
-          <h2 className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-            Properties
-          </h2>
+          <h2 className="text-[11px] font-medium text-muted">Properties</h2>
           <SelectField
             key={"s" + statusDefault}
             defaultValue={statusDefault}
