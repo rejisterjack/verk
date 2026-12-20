@@ -129,11 +129,17 @@ export function parsePreferenceValue(
     case "highContrast":
       return typeof value === "boolean" ? value : undefined;
     case "issueLayout":
-      return ISSUE_LAYOUTS.includes(value as IssueLayout) ? value : undefined;
+      return ISSUE_LAYOUTS.includes(value as IssueLayout)
+        ? (value as IssueLayout)
+        : undefined;
     case "issueGroup":
-      return GROUP_OPTIONS.includes(value as GroupBy) ? value : undefined;
+      return GROUP_OPTIONS.includes(value as GroupBy)
+        ? (value as GroupBy)
+        : undefined;
     case "issueSort":
-      return SORT_OPTIONS.includes(value as SortBy) ? value : undefined;
+      return SORT_OPTIONS.includes(value as SortBy)
+        ? (value as SortBy)
+        : undefined;
     default:
       return undefined;
   }

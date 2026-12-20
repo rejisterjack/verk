@@ -50,7 +50,9 @@ describe("Linear's spelling of a status", () => {
 describe("state type", () => {
   it("is the workflow type of every stored status", () => {
     for (const [type, status] of Object.entries(TYPE_TO_STATUS)) {
-      expect(stateType(status)).toBe(type);
+      if (type === "triage") expect(stateType(status)).toBe("backlog");
+      else if (type === "duplicate") expect(stateType(status)).toBe("canceled");
+      else expect(stateType(status)).toBe(type);
     }
     expect(stateType(undefined)).toBe("backlog");
   });

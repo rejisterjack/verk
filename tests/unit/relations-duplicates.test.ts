@@ -119,7 +119,14 @@ describe("similar issues", () => {
 });
 
 const db = vi.hoisted(() => ({
-  issue: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+  $queryRaw: vi.fn(async () => []),
+  membership: {
+    findUnique: vi.fn(async () => ({ role: "MEMBER", guestProjectIds: [], user: { disabled: false } })),
+    findMany: vi.fn(async () => []),
+  },
+  issueActivity: { create: vi.fn() },
+  domainEvent: { create: vi.fn(async ({ data }) => ({ id: "ev-1", ...data, createdAt: new Date() })) },
+  issue: { findFirst: vi.fn(), findFirstOrThrow: vi.fn(async ({ where }) => ({ id: where.id, teamId: "t1", status: "TODO", revision: 1, readers: [] })), findMany: vi.fn(), update: vi.fn(async ({ where, data }) => ({ id: where.id, teamId: "t1", status: "CANCELLED", revision: 2, ...data })) },
   issueRelation: {
     findFirst: vi.fn(),
     findMany: vi.fn(),

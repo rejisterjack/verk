@@ -323,7 +323,9 @@ export async function updateCycle(
     );
   const data = updateCycleSchema.parse(input);
   const now = new Date();
-  let rollover: { id: string; carriedIssueIds: string[] } | null = null;
+  const rolloverRef: {
+    value: { id: string; carriedIssueIds: string[] } | null;
+  } = { value: null };
 
   const cycle = await prisma.$transaction(async (tx) => {
     await lockTeamRow(tx, teamId);
@@ -372,7 +374,7 @@ export async function updateCycle(
           data: { completedAt: now, pausedAt: null },
         });
         // A start by hand always carries open work across, whatever the team's policy.
-        rollover = await rollOver(tx, {
+        rolloverRef.value = await rollOver(tx, {
           teamId,
           source: running,
           target: { id: cycleId },
@@ -399,8 +401,11 @@ export async function updateCycle(
       payload: {
         name: cycle.name,
         isActive: cycle.isActive,
-        ...(rollover
-          ? { advanceId: rollover.id, carried: rollover.carriedIssueIds.length }
+        ...(rolloverRef.value
+          ? {
+              advanceId: rolloverRef.value.id,
+              carried: rolloverRef.value.carriedIssueIds.length,
+            }
           : {}),
       },
     },

@@ -226,7 +226,7 @@ export function registerPlanningTools(
     {
       title: "Get customer",
       description:
-        "Read account details, contacts, visible requests and their update history.",
+        "Read account details, contacts, visible requests and their update history. Use when inspecting a single customer by id. Don't use when searching or listing all customers (use list_customers).",
       inputSchema: { id: z.string().min(1) },
     },
     async ({ id }) => {
@@ -241,7 +241,7 @@ export function registerPlanningTools(
     {
       title: "Update customer request",
       description:
-        "Edit request status, links and priority or add an internal update using the latest revision. Archive to revoke any shared link.",
+        "Edit request status, links and priority or add an internal update using the latest revision. Archive to revoke any shared link. Use when updating an existing customer request. Don't use when creating a new request.",
       inputSchema: {
         customerId: z.string(),
         requestId: z.string(),

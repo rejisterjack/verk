@@ -10,6 +10,7 @@ import {
 
 const db = vi.hoisted(() => ({
   membership: { findMany: vi.fn() },
+  team: { findMany: vi.fn(async () => [{ id: "t", name: "T", slug: "t", key: "T" }, { id: "other", name: "Other", slug: "other", key: "OTH" }]) },
   webhook: {
     findFirst: vi.fn(),
     findMany: vi.fn(),

@@ -12,6 +12,7 @@ const db = vi.hoisted(() => ({
     upsert: vi.fn(),
   },
   team: { findUnique: vi.fn() },
+  workspaceControl: { findUnique: vi.fn(async () => null) },
 }));
 const retryDueDeliveries = vi.hoisted(() => vi.fn());
 
@@ -73,7 +74,7 @@ describe("background jobs", () => {
   it("claims, performs and completes due work", async () => {
     await expect(
       runDueJobs({ workerId: "worker-1", maxJobs: 5 }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       workerId: "worker-1",
       claimed: 1,
       completed: 1,

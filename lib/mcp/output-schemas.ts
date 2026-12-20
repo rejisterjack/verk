@@ -281,6 +281,17 @@ export const OUTPUT_SCHEMAS: Record<string, z.ZodType> = {
     name: z.string().optional(),
     status: z.string().optional(),
   }),
+  get_customer: loose({
+    id: z.string(),
+    name: z.string().optional(),
+    contacts: z.array(z.unknown()).optional(),
+    requests: z.array(z.unknown()).optional(),
+  }),
+  update_customer_request: row({
+    status: z.string().optional(),
+    priority: z.string().optional(),
+    revision: z.number().optional(),
+  }),
   create_status: row({
     name: z.string().optional(),
     type: z.string().optional(),

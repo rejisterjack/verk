@@ -465,7 +465,10 @@ export async function listDocuments(teamId: string, userId?: string | null) {
       ...(limited
         ? {
             OR: [
-              { projectId: limited.projectId },
+              {
+                projectId:
+                  limited.projectId as unknown as Prisma.StringNullableFilter<"Document">,
+              },
               { spaceId: { not: null } },
             ],
           }

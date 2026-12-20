@@ -13,6 +13,7 @@ const db = vi.hoisted(() => ({
   issue: { aggregate: vi.fn() },
   project: { findMany: vi.fn() },
   team: { findFirst: vi.fn() },
+  membership: { findMany: vi.fn(async () => []) },
 }));
 const emitDomainEvent = vi.hoisted(() => vi.fn());
 const visibleWorkspaceTeams = vi.hoisted(() => vi.fn());

@@ -188,10 +188,18 @@ describe("createIssueFromSlack", () => {
     });
 
     expect(surface.createCustomer).toHaveBeenCalledWith("t1", { name: "Acme" });
-    expect(surface.addCustomerRequest).toHaveBeenCalledWith("t1", "c1", {
-      body: "details",
-      issueId: "i1",
-    });
+    expect(surface.addCustomerRequest).toHaveBeenCalledWith(
+      "t1",
+      "c1",
+      {
+        body: "details",
+        issueId: "i1",
+      },
+      expect.objectContaining({
+        userId: "u-ada",
+        role: "MEMBER",
+      }),
+    );
   });
 
   it("truncates a long title to 200 characters", async () => {

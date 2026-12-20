@@ -329,7 +329,7 @@ export function legacyRoute(
   );
 
   if (deep) {
-    const [, teamSlug, section, last] = deep as [
+    const [, teamSlug, section, last] = deep as unknown as [
       string,
       string,
       string,
@@ -402,7 +402,7 @@ export function canonicalUrlFor(
     case "document":
       return linearDocumentUrl(found.workspaceSlug, {
         id: route.id,
-        name: found.name,
+        title: found.name,
       });
     case "view":
       return linearViewUrl(found.workspaceSlug, {

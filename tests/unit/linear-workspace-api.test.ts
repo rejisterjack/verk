@@ -6,6 +6,7 @@ import { nextLinearCursor } from "@/lib/import/linear-cursor";
 
 const db = vi.hoisted(() => ({
   membership: { findMany: vi.fn() },
+  team: { findMany: vi.fn(async () => [team]) },
   issue: { findMany: vi.fn(), findFirst: vi.fn() },
   notification:{findMany:vi.fn(),findFirst:vi.fn(),updateManyAndReturn:vi.fn()},
   issueSubscription:{upsert:vi.fn(),deleteMany:vi.fn()},

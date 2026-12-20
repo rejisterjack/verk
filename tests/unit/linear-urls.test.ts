@@ -143,7 +143,7 @@ describe("workspace-level, project and cycle links", () => {
     vi.clearAllMocks();
     const team = { id: "t1", slug: "acme-eng" };
 
-    db.project.findFirst.mockResolvedValue({ team });
+    db.project.findFirst.mockResolvedValue({ team, contributors: [] });
     db.cycle.findFirst.mockResolvedValue({ team });
     db.membership.findUnique.mockResolvedValue({ role: "MEMBER", team });
     await expect(resolveProjectForUser("acme", id, "u1")).resolves.toEqual({

@@ -44,6 +44,7 @@ describe("Linear CSV import", () => {
       title: "Epic",
       description: "",
       status: "IN_PROGRESS",
+      stateName: "In Progress",
       priority: "HIGH",
       estimate: "NONE",
       dueDate: "2026-12-31",
@@ -55,6 +56,8 @@ describe("Linear CSV import", () => {
     expect(rows[1]).toMatchObject({
       identifier: "ENG-2",
       status: "IN_PROGRESS",
+      stateName: "In Review",
+      stateName: "In Progress",
       priority: "LOW",
       estimate: "FIVE",
       dueDate: "2026-03-04",

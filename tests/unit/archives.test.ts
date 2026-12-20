@@ -23,6 +23,8 @@ describe("archive views", () => {
   it("names every view", () => {
     expect(ARCHIVE_VIEWS.map((view) => ARCHIVE_VIEW_LABELS[view])).toEqual([
       "Archived",
+      "Projects",
+      "Cycles",
       "Recently deleted",
     ]);
   });

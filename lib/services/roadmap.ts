@@ -48,6 +48,9 @@ export async function getRoadmap(teamId: string, userId?: string | null) {
         id: true,
         name: true,
         status: true,
+        customStatus: {
+          select: { id: true, name: true, color: true, type: true },
+        },
         startDate: true,
         targetDate: true,
         initiativeId: true,
@@ -88,6 +91,7 @@ export async function getRoadmap(teamId: string, userId?: string | null) {
     id: project.id,
     name: project.name,
     status: project.status,
+    customStatus: project.customStatus,
     startDate: project.startDate,
     targetDate: project.targetDate,
     issues: byProject.get(project.id) ?? { total: 0, done: 0, started: 0 },

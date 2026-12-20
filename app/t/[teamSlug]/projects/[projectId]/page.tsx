@@ -29,6 +29,7 @@ import { requireTeamBySlug } from "@/lib/rbac";
 import { siblingTeams } from "@/lib/services/planning";
 import { favoriteIds } from "@/lib/services/favorites";
 import * as membersService from "@/lib/services/members";
+import { listProjectStates } from "@/lib/services/project-states";
 import * as projectsService from "@/lib/services/projects";
 import * as dependencyService from "@/lib/services/project-dependencies";
 import {
@@ -85,6 +86,7 @@ export default async function ProjectDetailPage({
     dependencies,
     report,
     siblings,
+    projectStates,
   ] = await Promise.all([
     listProjectUpdates(teamId, projectId, role !== "GUEST"),
     membersService.listMembers(teamId),
@@ -95,6 +97,7 @@ export default async function ProjectDetailPage({
     dependencyService.listDependencies(teamId, teamCtx.user.id),
     dependencyService.dependencyReport(teamId, teamCtx.user.id),
     siblingTeams(teamId, teamCtx.user.id),
+    listProjectStates(teamId),
   ]);
   const candidates = siblings.filter(
     (team) => !project.contributors.some((link) => link.team.id === team.id),
@@ -223,10 +226,15 @@ export default async function ProjectDetailPage({
     const leadId = String(formData.get("leadId") ?? "");
     const initiativeId = String(formData.get("initiativeId") ?? "");
 
+    const statusIdRaw = String(formData.get("statusId") ?? "").trim();
+    const statusRaw = String(formData.get("status") ?? "").trim();
+
     await projectsService.updateProject(teamId, projectId, {
       name: String(formData.get("name") ?? ""),
       summary: String(formData.get("summary") ?? ""),
-      status: String(formData.get("status") ?? "BACKLOG"),
+      ...(statusIdRaw
+        ? { statusId: statusIdRaw }
+        : { status: statusRaw || "BACKLOG" }),
       leadId: leadId || null,
       initiativeId: initiativeId || null,
       initiativeIds: formData.getAll("initiativeIds").map(String),
@@ -633,6 +641,10 @@ export default async function ProjectDetailPage({
             <ProjectSettingsForm
               key={project.revision}
               action={saveProject}
+              projectStates={projectStates.map((s) => ({
+                id: s.id,
+                label: s.name,
+              }))}
               initiatives={initiatives}
               members={members}
               project={project}

@@ -25,6 +25,7 @@ export type ProjectDirectoryItem = {
   name: string;
   summary: string;
   status: "BACKLOG" | "PLANNED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+  customStatus?: { id: string; name: string; color: string; type: string } | null;
   startDate: string | null;
   targetDate: string | null;
   updatedAt: string;
@@ -122,6 +123,7 @@ export function ProjectsDirectoryClient({
   projects,
   members,
   initiatives,
+  projectStates = [],
   canCreate,
   todayIso,
   createAction,
@@ -130,6 +132,7 @@ export function ProjectsDirectoryClient({
   projects: ProjectDirectoryItem[];
   members: ProjectFormOption[];
   initiatives: ProjectFormOption[];
+  projectStates?: ProjectFormOption[];
   canCreate: boolean;
   todayIso: string;
   createAction: (formData: FormData) => void | Promise<void>;
@@ -137,6 +140,8 @@ export function ProjectsDirectoryClient({
   const [statusFilter, setStatusFilter] = useState<
     "ALL" | ProjectDirectoryItem["status"]
   >("ALL");
+  const [customStatusFilter, setCustomStatusFilter] =
+    useState<string>("__all__");
   const [initiativeFilter, setInitiativeFilter] = useState<string>("__all__");
   const [sortBy, setSortBy] = useState<string>("updated");
   const [query, setQuery] = useState("");
@@ -180,6 +185,16 @@ export function ProjectsDirectoryClient({
       if (statusFilter !== "ALL" && project.status !== statusFilter) {
         return false;
       }
+      if (customStatusFilter === "__none__" && project.customStatus) {
+        return false;
+      }
+      if (
+        customStatusFilter !== "__all__" &&
+        customStatusFilter !== "__none__" &&
+        project.customStatus?.id !== customStatusFilter
+      ) {
+        return false;
+      }
       if (initiativeFilter === "__none__" && project.initiative) {
         return false;
       }
@@ -220,10 +235,18 @@ export function ProjectsDirectoryClient({
 
       return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     });
-  }, [projects, statusFilter, initiativeFilter, query, sortBy]);
+  }, [
+    projects,
+    statusFilter,
+    customStatusFilter,
+    initiativeFilter,
+    query,
+    sortBy,
+  ]);
 
   const hasFilters =
     statusFilter !== "ALL" ||
+    customStatusFilter !== "__all__" ||
     initiativeFilter !== "__all__" ||
     query.trim().length > 0;
 
@@ -290,6 +313,26 @@ export function ProjectsDirectoryClient({
             ) : null}
           </div>
 
+          {projectStates.length > 0 ? (
+            <div className="w-40">
+              <SelectField
+                hideLabel
+                aria-label="Filter by project status"
+                label="Project status"
+                options={[
+                  { id: "__all__", label: "All statuses" },
+                  { id: "__none__", label: "Default status" },
+                  ...projectStates,
+                ]}
+                size="sm"
+                value={customStatusFilter}
+                onChange={(k) =>
+                  setCustomStatusFilter(k ? String(k) : "__all__")
+                }
+              />
+            </div>
+          ) : null}
+
           {initiativeOptions.length > 0 ? (
             <div className="w-40">
               <SelectField
@@ -342,6 +385,7 @@ export function ProjectsDirectoryClient({
               action={createAction}
               initiatives={initiatives}
               members={members}
+              projectStates={projectStates}
               onCancel={
                 projects.length > 0 ? () => setShowCreate(false) : undefined
               }
@@ -423,6 +467,7 @@ export function ProjectsDirectoryClient({
                   variant="secondary"
                   onPress={() => {
                     setStatusFilter("ALL");
+                    setCustomStatusFilter("__all__");
                     setInitiativeFilter("__all__");
                     setQuery("");
                   }}
@@ -444,7 +489,7 @@ export function ProjectsDirectoryClient({
                   Target date
                 </span>
                 <span className="w-28 shrink-0">Issues</span>
-                <span className="w-24 shrink-0">Status</span>
+                <span className="w-28 shrink-0">Status</span>
               </div>
 
               <ul className="divide-y divide-separator/60">
@@ -578,22 +623,37 @@ export function ProjectsDirectoryClient({
                         </div>
 
                         {/* Status */}
-                        <div className="w-24 shrink-0">
-                          <span
-                            className={clsx(
-                              "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4",
-                              statusMeta.badge,
-                            )}
-                          >
+                        <div className="w-28 shrink-0">
+                          {project.customStatus ? (
+                            <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-separator bg-background px-2 py-0.5 text-[11px] font-medium leading-4 text-foreground">
+                              <span
+                                aria-hidden
+                                className="size-1.5 shrink-0 rounded-full"
+                                style={{
+                                  backgroundColor: project.customStatus.color,
+                                }}
+                              />
+                              <span className="truncate">
+                                {project.customStatus.name}
+                              </span>
+                            </span>
+                          ) : (
                             <span
-                              aria-hidden
                               className={clsx(
-                                "size-1.5 shrink-0 rounded-full",
-                                statusMeta.dot,
+                                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4",
+                                statusMeta.badge,
                               )}
-                            />
-                            {statusMeta.label}
-                          </span>
+                            >
+                              <span
+                                aria-hidden
+                                className={clsx(
+                                  "size-1.5 shrink-0 rounded-full",
+                                  statusMeta.dot,
+                                )}
+                              />
+                              {statusMeta.label}
+                            </span>
+                          )}
                         </div>
                       </NextLink>
                     </li>

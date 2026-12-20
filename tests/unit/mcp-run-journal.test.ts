@@ -96,7 +96,7 @@ describe("what the write tools remember for a run", () => {
     runs.openRun.mockResolvedValue({ id: "r1", ops: [] });
     await setParent.handler({ id: "i1", parentId: "p1" });
 
-    expect(issues.getIssueById).toHaveBeenCalledWith("t1", "i1");
+    expect(issues.getIssueById).toHaveBeenCalledWith("t1", "i1", { userId: "u1" });
     expect(runs.journal).toHaveBeenCalledWith("t1", "u1", {
       kind: "issue.parent",
       id: "i1",

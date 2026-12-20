@@ -24,12 +24,14 @@ export function ProjectSettingsForm({
   project,
   members,
   initiatives,
+  projectStates = [],
 }: {
   action: (formData: FormData) => void | Promise<void>;
   project: {
     name: string;
     summary: string;
     status: string;
+    statusId?: string | null;
     leadId: string | null;
     initiativeId: string | null;
     initiativeLinks: { initiativeId: string }[];
@@ -39,6 +41,7 @@ export function ProjectSettingsForm({
   };
   members: Member[];
   initiatives: Initiative[];
+  projectStates?: { id: string; label: string }[];
 }) {
   const target = isoDateOnly(project.targetDate);
   const start = isoDateOnly(project.startDate ?? null);
@@ -58,13 +61,24 @@ export function ProjectSettingsForm({
         <Label className="!text-[12px] !font-medium !text-muted">Summary</Label>
         <TextArea className="!text-[12px]" />
       </TextField>
-      <SelectField
-        defaultValue={project.status}
-        label="Status"
-        name="status"
-        options={PROJECT_STATUS_OPTIONS}
-        size="sm"
-      />
+      {projectStates.length > 0 ? (
+        <SelectField
+          defaultValue={project.statusId ?? undefined}
+          label="Status"
+          name="statusId"
+          options={projectStates}
+          placeholder="Choose status"
+          size="sm"
+        />
+      ) : (
+        <SelectField
+          defaultValue={project.status}
+          label="Status"
+          name="status"
+          options={PROJECT_STATUS_OPTIONS}
+          size="sm"
+        />
+      )}
       <SelectField
         clearable
         defaultValue={project.leadId ?? undefined}

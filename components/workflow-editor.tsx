@@ -38,7 +38,7 @@ type Row = {
   name: string;
   key: string;
   isDefault: boolean;
-  type: (typeof WORKFLOW_TYPES)[number];
+  type: (typeof WORKFLOW_TYPES)[number] | "triage" | "duplicate";
   color: string;
   count: number;
   requiredFields: string[];

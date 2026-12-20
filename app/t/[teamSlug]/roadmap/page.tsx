@@ -142,6 +142,16 @@ function RoadmapProjectRows({
                 >
                   {project.name}
                 </NextLink>
+                {project.customStatus ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-separator bg-background px-2 py-0.5 text-[11px] font-medium text-foreground">
+                    <span
+                      aria-hidden
+                      className="size-1.5 rounded-full"
+                      style={{ backgroundColor: project.customStatus.color }}
+                    />
+                    {project.customStatus.name}
+                  </span>
+                ) : null}
                 <HealthBadge health={project.health} />
                 <span className="whitespace-nowrap text-[12px] tabular-nums text-muted">
                   {day(project.start)} → {day(project.target)}

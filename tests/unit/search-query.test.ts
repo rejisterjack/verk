@@ -20,6 +20,7 @@ vi.mock("@/lib/services/jobs", () => ({ enqueueJob }));
 vi.mock("@/lib/services/guest-scope", () => ({
   guestIssueScope: vi.fn(async () => null),
   readableIssueScope: vi.fn(async () => null),
+  onTeam: vi.fn(async () => true),
 }));
 // The knowledge ACL is injected into the indexed query; the policy module pulls in
 // next-auth (server-only), so stub the id resolver the search path uses.

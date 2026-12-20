@@ -185,13 +185,15 @@ export function PropertySelector({
       isDisabled={isDisabled}
       isRequired={isRequired}
       name={name}
+      onChange={(next) => {
+        if (next == null) update([]);
+        else if (Array.isArray(next)) update(next.map(String));
+        else update([String(next)]);
+      }}
       onOpenChange={setOpen}
-      onSelectionChange={(keys) =>
-        update(keys === "all" ? [] : [...keys].map((key) => String(key)))
-      }
       placeholder={placeholder ?? `No ${label.toLowerCase()}`}
-      selectedKeys={new Set(selected)}
       selectionMode={multiple ? "multiple" : "single"}
+      value={multiple ? selected : (selected[0] ?? null)}
       variant="secondary"
     >
       <Autocomplete.Trigger

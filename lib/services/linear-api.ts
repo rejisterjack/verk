@@ -72,7 +72,7 @@ type Page<F> = PageArgs & {
   >;
 };
 type Issues = Page<typeof issueFilter> & {
-  orderBy?: "createdAt" | "updatedAt";
+  orderBy?: "createdAt" | "updatedAt" | null;
   term?: string;
   includeComments?: boolean;
 };
@@ -250,7 +250,7 @@ export function linearApi(ctx: WorkspaceAccess) {
       displayName: row.name,
       description: null,
       private: row.isPrivate,
-      timezone: row.timezone,
+      timezone: (row as { timezone?: string | null }).timezone ?? "UTC",
       organization,
       // A parent the caller cannot see is unknown to them, as Linear treats it.
       parent: () =>
@@ -349,7 +349,7 @@ export function linearApi(ctx: WorkspaceAccess) {
     return {
       ...dates(l),
       archivedAt: l.retiredAt?.toISOString() ?? null,
-      team: () => team(l.teamId),
+      team: () => (l.teamId ? team(l.teamId) : null),
       parent: async () => {
         if (!l.group) return null;
         const group = await prisma.label.findFirst({
@@ -666,6 +666,44 @@ export function linearApi(ctx: WorkspaceAccess) {
       projectUpdates: (a: ProjectArgs) => updates(a, p.id),
       lastUpdate: latest,
       health: async () => (await latest())?.health,
+      status: async () => {
+        if (p.statusId) {
+          const state = await prisma.projectState.findUnique({
+            where: { id: p.statusId },
+            select: {
+              id: true,
+              name: true,
+              type: true,
+              color: true,
+              description: true,
+              position: true,
+              indefinite: true,
+            },
+          });
+
+          if (state) return state;
+        }
+        const type =
+          p.status === "BACKLOG"
+            ? "backlog"
+            : p.status === "PLANNED"
+              ? "planned"
+              : p.status === "IN_PROGRESS"
+                ? "started"
+                : p.status === "COMPLETED"
+                  ? "completed"
+                  : "canceled";
+
+        return {
+          id: `${p.teamId}:${type}`,
+          name: p.status,
+          type,
+          color: "#64748b",
+          description: null,
+          position: 0,
+          indefinite: false,
+        };
+      },
       relations: (a: PageArgs) => dependencies(a, p.id),
       inverseRelations: (a: PageArgs) => dependencies(a, undefined, p.id),
     };

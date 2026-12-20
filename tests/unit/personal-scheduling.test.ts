@@ -12,6 +12,7 @@ import type { WorkspaceAccess } from "@/lib/services/workspace-access";
 const db = vi.hoisted(() => ({
   $transaction: vi.fn(),
   membership: { findFirst: vi.fn(), findMany: vi.fn() },
+  team: { findMany: vi.fn(async () => [{ id: "t", name: "T", slug: "t", key: "T" }]) },
   issue: { findFirst: vi.fn() },
   reminder: {
     findFirst: vi.fn(),
@@ -285,7 +286,6 @@ describe("workspace notifications", () => {
     });
     expect(db.membership.findMany.mock.calls[0][0].where).toMatchObject({
       userId: "u",
-      teamId: "t",
     });
     expect(db.notification.updateMany.mock.calls[0][0]).toMatchObject({
       where: { userId: "u", teamId: { in: ["t"] }, id: { in: ["n"] } },

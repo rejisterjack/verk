@@ -6,6 +6,7 @@ const db = vi.hoisted(() => ({
   auditLog: { create: vi.fn(async () => ({})) },
   user: { findUnique: vi.fn(async () => null) },
   team: { findUnique: vi.fn(async () => null) },
+  membership: { findUnique: vi.fn(async () => ({ role: "MEMBER", guestProjectIds: [], user: { disabled: false } })) },
 }));
 
 vi.mock("@/lib/db", () => ({ prisma: db }));

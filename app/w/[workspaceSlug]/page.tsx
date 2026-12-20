@@ -462,8 +462,8 @@ export default async function WorkspacePage({
             <WorkspaceCredentials
               grants={oauthGrants.map((grant) => ({
                 id: grant.id,
-                appName: grant.oauthApp.name,
-                selfRegistered: grant.oauthApp.isDynamic,
+                appName: grant.oauthApp?.name ?? "Unknown app",
+                selfRegistered: grant.oauthApp?.isDynamic ?? false,
                 holder:
                   grant.createdBy.name ??
                   grant.createdBy.email ??

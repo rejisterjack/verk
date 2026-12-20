@@ -185,9 +185,9 @@ export async function teamDiagnostics(teamId: string, now = new Date()) {
     workspaceId,
     knowledge,
     controls,
+    backup,
     deployment,
     metrics,
-    backup,
   ] = await Promise.all([
     databaseCheck(),
     lastMigration(),

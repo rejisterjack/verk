@@ -209,7 +209,7 @@ codex mcp add verk --url https://your-app.vercel.app/api/mcp`}
               .
             </p>
             <p>
-              78 tools in five parts: issues, planning, knowledge, agent and
+              80 tools in five parts: issues, planning, knowledge, agent and
               admin. A host with a small tool budget can take one part with{" "}
               <InlineCode>{"?tools="}</InlineCode> on the MCP URL; without it
               every tool is offered. The <InlineCode>tools/list</InlineCode>{" "}

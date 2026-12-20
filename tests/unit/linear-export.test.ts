@@ -6,6 +6,7 @@ const db = vi.hoisted(() => ({
   issue: { findMany: vi.fn() },
   document: { findMany: vi.fn() },
   attachment: { findMany: vi.fn() },
+  projectFile: { findMany: vi.fn(async () => []) },
   issueLink: { findMany: vi.fn() },
 }));
 const storage = vi.hoisted(() => ({

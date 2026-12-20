@@ -600,8 +600,12 @@ export default async function ImportPage({
                 <span className="text-muted">{item.disposition} · </span>
                 {item.sourceId}
                 {item.disposition === "moved" &&
-                  typeof item.detail?.toTeamKey === "string" &&
-                  ` → ${item.detail.toTeamKey}`}
+                  item.detail &&
+                  typeof item.detail === "object" &&
+                  !Array.isArray(item.detail) &&
+                  typeof (item.detail as Record<string, unknown>).toTeamKey ===
+                    "string" &&
+                  ` → ${(item.detail as Record<string, unknown>).toTeamKey}`}
                 <p className="mt-1 text-xs font-medium">
                   {item.decision === "take-source"
                     ? "Source's version chosen"

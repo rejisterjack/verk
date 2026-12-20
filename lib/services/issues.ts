@@ -2115,7 +2115,7 @@ export async function restoreDeletedIssue(
       issueRow.workflowStatusId =
         defaultForType(
           states as StatusRow[],
-          STATUS_TO_TYPE[issueRow.status],
+          STATUS_TO_TYPE[issueRow.status ?? "BACKLOG"],
         )?.id ?? null;
       if (snapshot.issue.workflowStatusId)
         conflicts.push("the status it was in, which no longer exists");

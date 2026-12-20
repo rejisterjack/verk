@@ -46,8 +46,8 @@ export default async function OAuthSettingsPage({
         }))}
         grants={grants.map((grant) => ({
           id: grant.id,
-          appName: grant.oauthApp.name,
-          selfRegistered: grant.oauthApp.isDynamic,
+          appName: grant.oauthApp?.name ?? "Unknown app",
+          selfRegistered: grant.oauthApp?.isDynamic ?? false,
           user: grant.createdBy.name ?? grant.createdBy.email,
           access: grant.role === "GUEST" ? "Read only" : "Read and write",
           createdAt: grant.createdAt,

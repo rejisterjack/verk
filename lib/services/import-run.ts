@@ -205,6 +205,7 @@ type Reconciliation = {
 };
 
 type Report = {
+  preflight?: Awaited<ReturnType<typeof preflightCollections>>;
   delta?: {
     checkpointId: string;
     since: string;
@@ -341,7 +342,7 @@ export async function listImportExceptions(
     ...row,
     // An exception can be replayed when its run can be attempted again and nothing has
     // resolved it. A replay is the next attempt reading the same record, not a new import.
-    replayable: !row.resolvedAt && settled.includes(status),
+    replayable: !row.resolvedAt && Boolean(status && settled.includes(status)),
   }));
 }
 
@@ -432,6 +433,18 @@ function pushError(
 const date = (value: string | null | undefined) =>
   value ? new Date(value) : null;
 
+export type ImportPhase =
+  | "planned"
+  | "running"
+  | "paused"
+  | "failed"
+  | "partial"
+  | "imported"
+  | "reconciled"
+  | "verified"
+  | "approved"
+  | "cancelled";
+
 const NEXT_OPERATION: Record<ImportPhase, (run: ImportRun) => string> = {
   planned: () =>
     "The plan is queued. It reads the source and checks what the key can reach before anything is imported.",
@@ -453,8 +466,6 @@ const NEXT_OPERATION: Record<ImportPhase, (run: ImportRun) => string> = {
     "An admin approved the cutover on a checkpoint of this run.",
   cancelled: () => "Start a new run, or restart this one.",
 };
-
-export type ImportPhase = keyof typeof NEXT_OPERATION;
 
 /**
  * Where a run stands beyond its status. A completed run is `imported` until the check against
@@ -773,7 +784,7 @@ export async function matchImportedAuthor(
     });
 
     if (!who) throw new AuthError("Author not found", "NOT_FOUND", 404);
-    let account: { id: true } | null = null;
+    let account: { id: string; name: string | null; email: string } | null = null;
 
     if (input.userId) {
       const found = await tx.user.findFirst({
@@ -1280,12 +1291,13 @@ export async function runImportStep(input: {
         renewAfter = Date.now() + LEASE_MS / 3;
       },
     };
-    const { value: outcome, suppressed } = await importBudget
+    const { value: outcomePromise, suppressed } = await importBudget
       .run(budget, () => runWithoutEffects(() => step(run, counts, report, deadline)))
       .finally(() => {
         counts.sourceRequests = (counts.sourceRequests ?? 0) + budget.requests;
         counts.complexity = (counts.complexity ?? 0) + budget.cost;
       });
+    const outcome = await outcomePromise;
     // What the replay held is kept on the run, so an operator can see what was not sent.
     counts.suppressedEffects = (counts.suppressedEffects ?? 0) + suppressed;
     const nextAttempt =
@@ -2108,7 +2120,7 @@ async function planStage(
       capabilities: Object.fromEntries(
         (report.preflight?.checks ?? []).map((check) => [
           check.collection,
-          check.ok ? check.detail : "denied",
+          check.ok ? (check.detail ?? "ok") : "denied",
         ]),
       ),
     },
@@ -2853,7 +2865,7 @@ async function importNode(
       canceledAt: date(node.canceledAt),
       archivedAt: date(node.archivedAt),
       triageAt:
-        stateType === "triage" ? (date(node.createdAt) ?? new Date()) : null,
+        state?.type === "triage" ? (date(node.createdAt) ?? new Date()) : null,
     });
     issue = existing;
     counts.updated = (counts.updated ?? 0) + 1;
@@ -2897,7 +2909,7 @@ async function importNode(
         archivedAt: date(node.archivedAt),
         // Only Linear's Triage state puts an issue in triage (ADR 0022).
         triageAt:
-          stateType === "triage" ? (date(node.createdAt) ?? new Date()) : null,
+          state?.type === "triage" ? (date(node.createdAt) ?? new Date()) : null,
       });
       counts.preserved = (counts.preserved ?? 0) + 1;
     } catch (error) {
@@ -4169,7 +4181,7 @@ async function parkEdge(
 
   await prisma.deferredEdge.upsert({
     where: {
-      DeferredEdge_edge_key: {
+      workspaceId_source_fromIdentifier_type_toIdentifier: {
         workspaceId: run.workspaceId,
         source: run.source,
         fromIdentifier: from,
@@ -4354,7 +4366,7 @@ async function linksStage(
               edge.to ? issueIdFor(edge.to) : null,
             ]);
 
-            if (fromId && toId) {
+            if (fromId && toId && edge.to) {
               await linkRelation(
                 run,
                 run.teamId,
@@ -4367,14 +4379,18 @@ async function linksStage(
                 edge.to,
                 toId,
               );
-            } else if (fromId && edge.from) {
+            } else if (fromId && edge.from && edge.to) {
               // The related issue's team has not been imported into this workspace yet.
               await parkEdge(run, linearType, edge.from, edge.to, counts);
             } else {
               pushError(
                 report,
                 `${edge.from}: relation to ${edge.to} is not among this workspace's imports, skipped`,
-                { kind: "missing-issue", issue: edge.from ?? null, to: edge.to },
+                {
+                  kind: "missing-issue",
+                  issue: edge.from ?? null,
+                  to: edge.to ?? null,
+                },
               );
             }
           }

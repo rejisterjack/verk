@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
+  $queryRaw: vi.fn(async () => []),
   $transaction:vi.fn(),
   importException:{createMany:vi.fn()},
   importRun: {
@@ -53,7 +54,8 @@ const credentials = vi.hoisted(() => ({
 }));
 const pages = vi.hoisted(() => ({
   discoverLinearTeam:vi.fn(async()=>({team:{id:"team-eng",key:"ENG"},organization:{id:"org"}})),
-  fetchLinearIssuePage: vi.fn(),
+  preflightCollections: vi.fn(async () => ({ checkedAt: new Date().toISOString(), missing: [], checks: [] })),
+  fetchLinearIssuePage: vi.fn(async () => ({ pageInfo: { hasNextPage: false }, nodes: [] })),
   fetchLinearIssueRefs: vi.fn(),
   fetchLinearWorkflowStates: vi.fn(),
 }));
@@ -86,7 +88,12 @@ vi.mock("@/lib/db", () => ({ prisma: db }));
 vi.mock("@/lib/auth", () => ({ auth: vi.fn(async () => null) }));
 vi.mock("@/lib/services/jobs", () => jobs);
 vi.mock("@/lib/services/integration-credentials", () => credentials);
-vi.mock("@/lib/import/linear-pages", () => pages);
+vi.mock("@/lib/import/linear-pages", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/import/linear-pages")>(
+    "@/lib/import/linear-pages",
+  );
+  return { ...actual, ...pages };
+});
 vi.mock("@/lib/services/import-write", () => importWrite);
 vi.mock("@/lib/services/issues", () => issuesService);
 vi.mock("@/lib/services/labels", () => labelsService);
@@ -95,6 +102,9 @@ vi.mock("@/lib/services/relations", () => relationsService);
 vi.mock("@/lib/services/sub-issues", () => subIssues);
 vi.mock("@/lib/services/workflow", () => workflow);
 vi.mock("@/lib/services/domain-events", () => events);
+vi.mock("@/lib/services/import-preflight", () => ({
+  preflightCollections: pages.preflightCollections,
+}));
 vi.mock("@/lib/services/import-objects", () => objects);
 vi.mock("@/lib/object-storage", () => storage);
 vi.mock("@/lib/import/linear-files", async () => {
@@ -158,7 +168,12 @@ beforeEach(() => {
   RUN.report = {teamKey:"ENG",errors:[]};
   // A fresh report every time: steps append to its `errors` list.
   current = { ...RUN, report: { teamKey: "ENG", errors: [] } };
-  db.importRun.updateMany.mockResolvedValue({ count: 1 });
+  db.importRun.updateMany.mockImplementation(async ({ data }: { data?: Partial<typeof RUN> }) => {
+    if (data && "lockedBy" in data && data.lockedBy) {
+      current = { ...current, status: data.status ?? current.status, lockedBy: data.lockedBy, lockedAt: data.lockedAt ?? current.lockedAt };
+    }
+    return { count: 1 };
+  });
   db.importRun.findUnique.mockImplementation(async () => current);
   db.importRun.findFirst.mockImplementation(async () => current);
   db.importRun.create.mockResolvedValue({ id: "run-1" });
@@ -189,6 +204,7 @@ beforeEach(() => {
 
 describe("startImportRun", () => {
   it("is for admins: the key is stored encrypted and the first step is queued", async () => {
+    db.importRun.findFirst.mockResolvedValue(null);
     await startImportRun("t1", "u1", "ADMIN", {
       apiKey: " lin_api_x ",
       dryRun: true,
@@ -225,6 +241,7 @@ describe("startImportRun", () => {
   });
 
   it("fails the run, instead of leaving it queued, when the key cannot be stored", async () => {
+    db.importRun.findFirst.mockResolvedValue(null);
     credentials.putIntegrationCredential.mockRejectedValue(
       new Error("Credential encryption is not configured"),
     );

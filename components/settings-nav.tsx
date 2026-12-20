@@ -35,6 +35,7 @@ type SettingsLink = {
   path: string;
   matchPaths?: string[];
   label: MessageKey;
+  rawLabel?: string;
   icon: ComponentType<{ className?: string }>;
   adminOnly?: boolean;
 };
@@ -115,6 +116,14 @@ const NAV_GROUPS: SettingsGroup[] = [
         key: "workflow",
         path: "/workflow",
         label: "settings.workflow",
+        icon: SwatchIcon,
+        adminOnly: true,
+      },
+      {
+        key: "project-statuses",
+        path: "/project-statuses",
+        label: "settings.workflow",
+        rawLabel: "Project statuses",
         icon: SwatchIcon,
         adminOnly: true,
       },
@@ -255,9 +264,10 @@ export function SettingsNav({
             hideLabel
             aria-label="Settings section"
             label="Settings section"
+            name="settings-section"
             options={flatItems.map((item) => ({
               id: item.key,
-              label: `${item.groupLabel} — ${t(item.label)}`,
+              label: `${item.groupLabel} — ${item.rawLabel ?? t(item.label)}`,
             }))}
             size="sm"
             value={activeItem?.key ?? "general"}
@@ -306,7 +316,9 @@ export function SettingsNav({
                         href={href}
                       >
                         <Icon className="size-3.5 shrink-0" />
-                        <span className="truncate">{t(item.label)}</span>
+                        <span className="truncate">
+                          {item.rawLabel ?? t(item.label)}
+                        </span>
                       </NextLink>
                     </li>
                   );

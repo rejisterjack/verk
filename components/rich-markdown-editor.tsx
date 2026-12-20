@@ -279,7 +279,7 @@ export function RichMarkdownEditor({
           class: `tiptap-content ${minHeightClassName} ${contentClassName} text-foreground outline-none`,
           "aria-label": ariaLabel ?? labels.contentRich,
           role: "textbox",
-          ...(isReadOnly ? { "aria-readonly": true } : {}),
+          ...(isReadOnly ? { "aria-readonly": "true" } : {}),
         },
         // Escape closes the `/` menu first; the next one reaches the page.
         handleKeyDown: (_view, event) => {

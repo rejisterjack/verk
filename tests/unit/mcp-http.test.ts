@@ -5,6 +5,7 @@ const apiKey = vi.hoisted(() => ({ resolveApiKey: vi.fn() }));
 const db = vi.hoisted(() => ({
   serviceAccount: { findUnique: vi.fn(), update: vi.fn(async () => ({})) },
   team: { findUnique: vi.fn() },
+  membership: { findUnique: vi.fn(async () => ({ role: "ADMIN", guestProjectIds: [], user: { disabled: false } })) },
 }));
 const jobs = vi.hoisted(() => ({
   runDueJobs: vi.fn(async () => ({ ran: 0 })),

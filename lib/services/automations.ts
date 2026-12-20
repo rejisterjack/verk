@@ -346,12 +346,12 @@ async function applyPlan(
       });
       result.applied.push(`unlabel ${action.labelId}`);
     } else if (action.type === "add_comment") {
-      if (!workerRunning(controls, "notifications")) {
+      if (!workerRunning(controls, "notifications") || !actorId) {
         result.held.push("add_comment");
         continue;
       }
       await tx.comment.create({
-        data: { issueId, authorId: actorId, body: action.body },
+        data: { issueId, authorId: actorId, body: action.body ?? "" },
       });
       result.applied.push("comment");
     } else if (action.type === "notify") {
@@ -402,7 +402,7 @@ async function applyPlan(
 /** A redelivered event never runs a rule twice: the run row is the key. */
 async function ranForEvent(automationId: string, eventId: string) {
   return prisma.automationRun.findUnique({
-    where: { AutomationRun_event_key: { automationId, eventId } },
+    where: { automationId_eventId: { automationId, eventId } },
     select: { id: true },
   });
 }

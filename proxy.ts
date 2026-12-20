@@ -46,7 +46,9 @@ const canonicalUrls = canonicalUrlsEnabled();
  * the inline form it always was.
  */
 const gated: GatedAuth = canonicalUrls
-  ? (nextAuth(gatedMiddleware) as unknown as GatedAuth)
+  ? ((nextAuth as unknown as (fn: typeof gatedMiddleware) => GatedAuth)(
+      gatedMiddleware,
+    ))
   : async () => undefined;
 
 /** Where Auth.js sends a signed-out visitor: the sign-in page, back to the same URL. */
@@ -70,7 +72,7 @@ async function gatedMiddleware(request: NextAuthRequest) {
     auth: request.auth,
   });
 
-  if (verdict instanceof Response) return verdict;
+  if (verdict && typeof verdict === "object") return verdict as Response;
   if (verdict === false) return NextResponse.redirect(signInUrl(request));
 
   return canonicalUrlResponse(request, request.auth?.user?.id);

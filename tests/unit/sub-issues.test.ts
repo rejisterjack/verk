@@ -51,14 +51,28 @@ describe("subIssueProgress", () => {
   });
 });
 
-const db = vi.hoisted(() => ({
-  issue: {
-    findFirst: vi.fn(),
-    findMany: vi.fn(),
-    update: vi.fn(),
-  },
-  team: { findUnique: vi.fn() },
-}));
+const db = vi.hoisted(() => {
+  const mock: Record<string, unknown> = {
+    $queryRaw: vi.fn(async () => []),
+    issue: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      update: vi.fn(),
+    },
+    team: { findUnique: vi.fn() },
+    membership: { findUnique: vi.fn() },
+    domainEvent: { create: vi.fn(async ({ data }) => ({ id: "ev-1", ...data, createdAt: new Date() })) },
+  };
+  mock.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn(mock));
+  return mock as {
+    $queryRaw: ReturnType<typeof vi.fn>;
+    $transaction: ReturnType<typeof vi.fn>;
+    issue: { findFirst: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+    team: { findUnique: ReturnType<typeof vi.fn> };
+    membership: { findUnique: ReturnType<typeof vi.fn> };
+    domainEvent: { create: ReturnType<typeof vi.fn> };
+  };
+});
 
 vi.mock("@/lib/db", () => ({ prisma: db }));
 vi.mock("@/lib/auth", () => ({ auth: vi.fn(async () => null) }));
@@ -100,6 +114,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.issue.findMany.mockResolvedValue([]);
   db.issue.update.mockResolvedValue({});
+  db.membership.findUnique.mockResolvedValue({
+    role: "MEMBER",
+    guestProjectIds: [],
+    user: { disabled: false },
+  });
 });
 
 describe("loadAncestors", () => {
@@ -185,15 +204,14 @@ describe("setParent", () => {
 
 describe("listSubIssues", () => {
   it("returns the parent, children and progress", async () => {
-    db.issue.findFirst.mockResolvedValue({
-      id: "p",
-      parent: { id: "gp", number: 1, title: "Grand", status: "TODO" },
-    });
+    db.issue.findFirst
+      .mockResolvedValueOnce({ id: "p", parentId: "gp" })
+      .mockResolvedValueOnce({ id: "gp", number: 1, title: "Grand", status: "TODO" });
     db.issue.findMany.mockResolvedValue([
       { id: "c1", number: 2, title: "a", status: "DONE", priority: "NONE" },
       { id: "c2", number: 3, title: "b", status: "TODO", priority: "NONE" },
     ]);
-    const result = await listSubIssues("t1", "p");
+    const result = await listSubIssues("t1", "p", "u1", "MEMBER");
 
     expect(result.parent?.id).toBe("gp");
     expect(result.children).toHaveLength(2);

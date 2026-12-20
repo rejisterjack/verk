@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   membership: { findMany: vi.fn() },
   team: { findUnique: vi.fn() },
+  workflowStatus: { findMany: vi.fn(async () => []), createMany: vi.fn(async () => ({ count: 0 })) },
   label: { findFirst: vi.fn() },
   project: { findFirst: vi.fn() },
   cycle: { findFirst: vi.fn() },

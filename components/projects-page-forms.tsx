@@ -25,11 +25,13 @@ export function CreateProjectForm({
   action,
   members = [],
   initiatives = [],
+  projectStates = [],
   onCancel,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   members?: ProjectFormOption[];
   initiatives?: ProjectFormOption[];
+  projectStates?: ProjectFormOption[];
   onCancel?: () => void;
 }) {
   return (
@@ -73,13 +75,23 @@ export function CreateProjectForm({
           <Input placeholder="Short objective or scope for the team" />
         </TextField>
 
-        <SelectField
-          defaultValue="PLANNED"
-          label="Status"
-          name="status"
-          options={STATUS_OPTIONS}
-          size="sm"
-        />
+        {projectStates.length > 0 ? (
+          <SelectField
+            defaultValue={projectStates[0]?.id}
+            label="Status"
+            name="statusId"
+            options={projectStates}
+            size="sm"
+          />
+        ) : (
+          <SelectField
+            defaultValue="PLANNED"
+            label="Status"
+            name="status"
+            options={STATUS_OPTIONS}
+            size="sm"
+          />
+        )}
 
         {members.length > 0 ? (
           <SelectField

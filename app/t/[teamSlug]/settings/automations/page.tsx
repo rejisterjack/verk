@@ -57,7 +57,12 @@ export default async function AutomationsSettingsPage({
           try {
             const conditions = parseConditions(rule.conditions);
 
-            if (conditions) when = describeFilter(conditions);
+            if (conditions) {
+              when =
+                conditions.version === 1
+                  ? describeFilter(conditions.filter)
+                  : "(advanced conditions)";
+            }
           } catch {
             when = "(conditions could not be read)";
           }

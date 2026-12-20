@@ -14,6 +14,10 @@ const db = vi.hoisted(() => ({
   auditLog: { count: vi.fn() },
   contextSnapshot: { count: vi.fn() },
   changeProposal: { groupBy: vi.fn() },
+  backupRecord: { findFirst: vi.fn() },
+  deploymentRevision: { findMany: vi.fn() },
+  workspaceControl: { findUnique: vi.fn() },
+  team: { findUnique: vi.fn() },
 }));
 
 vi.mock("@/lib/db", () => ({ prisma: db }));
@@ -48,6 +52,10 @@ describe("team diagnostics", () => {
     db.auditLog.count.mockResolvedValue(0);
     db.contextSnapshot.count.mockResolvedValue(0);
     db.changeProposal.groupBy.mockResolvedValue([]);
+    db.backupRecord.findFirst.mockResolvedValue(null);
+    db.deploymentRevision.findMany.mockResolvedValue([]);
+    db.workspaceControl.findUnique.mockResolvedValue(null);
+    db.team.findUnique.mockResolvedValue({ workspaceId: "ws-1" });
   });
 
   afterEach(() => {

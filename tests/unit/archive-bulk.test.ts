@@ -16,6 +16,8 @@ const db = vi.hoisted(() => ({
   },
   issueLabel: { createMany: vi.fn(), deleteMany: vi.fn() },
   label: { count: vi.fn() },
+  team: { findUnique: vi.fn() },
+  membership: { findMany: vi.fn(), findUnique: vi.fn() },
   $transaction: vi.fn(),
 }));
 
@@ -51,6 +53,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.issue.findMany.mockResolvedValue([]);
   db.issue.update.mockResolvedValue({});
+  db.team.findUnique.mockResolvedValue({ workspaceId: "ws1" });
+  db.membership.findMany.mockResolvedValue([]);
+  db.membership.findUnique.mockResolvedValue({
+    role: "MEMBER",
+    guestProjectIds: [],
+    user: { disabled: false },
+  });
   db.$transaction.mockResolvedValue([]);
 });
 
@@ -213,6 +222,7 @@ describe("bulkUpdateIssues", () => {
       "u1",
     );
 
+    expect(result.failed).toEqual([]);
     expect(result.ok).toEqual([id(1)]);
   });
 
@@ -244,7 +254,11 @@ describe("bulkUpdateIssues", () => {
 
   it("adds and removes labels", async () => {
     db.issue.findMany.mockResolvedValue([issue(1)]);
+    db.issue.findFirst.mockResolvedValue(issue(1));
     db.label.count.mockResolvedValue(2);
+    db.$transaction.mockImplementation(async (ops: unknown) =>
+      typeof ops === "function" ? (ops as (tx: typeof db) => unknown)(db) : Promise.all(ops as Promise<unknown>[]),
+    );
     const result = await bulkUpdateIssues(
       "t1",
       { ids: [id(1)], patch: { addLabelIds: [id(5)], removeLabelIds: [id(6)] } },
@@ -252,6 +266,7 @@ describe("bulkUpdateIssues", () => {
       "u1",
     );
 
+    expect(result.failed).toEqual([]);
     expect(result.ok).toEqual([id(1)]);
     expect(db.issueLabel.createMany).toHaveBeenCalled();
     expect(db.issueLabel.deleteMany).toHaveBeenCalled();

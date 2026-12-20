@@ -23,7 +23,7 @@ const db = vi.hoisted(() => ({
     updateMany: vi.fn(),
     delete: vi.fn(),
   },
-  issue: { findFirst: vi.fn() },
+  issue: { findFirst: vi.fn(), count: vi.fn() },
   issueRelease: {
     deleteMany: vi.fn(),
     create: vi.fn(),
@@ -64,14 +64,29 @@ const storedEvent = (data: Record<string, unknown>) => ({
   ...data,
 });
 
+const actor = { userId: "u1", role: "MEMBER" as const };
+
 beforeEach(() => {
   vi.clearAllMocks();
   db.domainEvent.create.mockImplementation(async ({ data }: { data: never }) =>
     storedEvent(data),
   );
   db.$transaction.mockImplementation(async (ops: unknown) =>
-    Array.isArray(ops) ? Promise.all(ops) : (ops as () => unknown)(),
+    Array.isArray(ops) ? Promise.all(ops) : (ops as (tx: unknown) => unknown)(db),
   );
+  (db as Record<string, unknown>).$queryRaw = vi.fn(async () => []);
+  (db as Record<string, unknown>).releaseNoteEntry = { findMany: vi.fn(async () => []) };
+  (db as Record<string, unknown>).releaseNote = { updateMany: vi.fn(async () => ({ count: 0 })) };
+  (db as Record<string, unknown>).membership = { findUnique: vi.fn(async () => ({ role: "MEMBER", guestProjectIds: [], user: { disabled: false } })) };
+  (db as Record<string, unknown>).issueRelease = { ...db.issueRelease, findFirst: vi.fn(async () => null), upsert: vi.fn(async ({ create }) => create) };
+  db.issue.count.mockResolvedValue(1);
+  db.pipeline.findFirst.mockImplementation(async ({ where }: { where: { id?: string } }) => {
+    const list = [
+      { id: "pA", teamId: "t1", stages: [stage("a1", "pA"), stage("a2", "pA", 1)] },
+      { id: "pB", teamId: "t1", stages: [stage("b1", "pB"), stage("b2", "pB", 1)] },
+    ];
+    return list.find((p) => p.id === where.id) ?? null;
+  });
 });
 
 describe("reorderIds", () => {
@@ -96,33 +111,33 @@ describe("createRelease", () => {
   });
 
   it("defaults to the first pipeline and its first stage", async () => {
-    const release = await createRelease("t1", { name: "v1" });
+    const release = await createRelease("t1", { name: "v1" }, actor);
 
     expect(release).toMatchObject({ pipelineId: "pA", stageId: "a1" });
   });
 
   it("uses the chosen pipeline's first stage", async () => {
-    const release = await createRelease("t1", { name: "v2", pipelineId: "pB" });
+    const release = await createRelease("t1", { name: "v2", pipelineId: "pB" }, actor);
 
     expect(release).toMatchObject({ pipelineId: "pB", stageId: "b1" });
   });
 
   it("rejects a stage from another pipeline", async () => {
     await expect(
-      createRelease("t1", { name: "v3", pipelineId: "pB", stageId: "a1" }),
+      createRelease("t1", { name: "v3", pipelineId: "pB", stageId: "a1" }, actor),
     ).rejects.toMatchObject({ status: 400 });
   });
 
   it("rejects an unknown pipeline", async () => {
     await expect(
-      createRelease("t1", { name: "v4", pipelineId: "nope" }),
+      createRelease("t1", { name: "v4", pipelineId: "nope" }, actor),
     ).rejects.toMatchObject({ status: 404 });
   });
 
   it("records a versioned release.created fact", async () => {
     db.release.create.mockImplementation(async ({ data }) => data);
 
-    await createRelease("t1", { name: "v5" });
+    await createRelease("t1", { name: "v5" }, actor);
 
     expect(db.domainEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -139,7 +154,7 @@ describe("deleteRelease", () => {
   it("removes the release and records release.deleted", async () => {
     db.release.findFirst.mockResolvedValue({ id: "r1", name: "v1" });
 
-    await deleteRelease("t1", "r1");
+    await deleteRelease("t1", "r1", actor);
 
     expect(db.release.delete).toHaveBeenCalledWith({ where: { id: "r1" } });
     expect(db.domainEvent.create).toHaveBeenCalledWith({
@@ -154,7 +169,7 @@ describe("deleteRelease", () => {
   it("refuses a release from another team", async () => {
     db.release.findFirst.mockResolvedValue(null);
 
-    await expect(deleteRelease("t2", "r1")).rejects.toMatchObject({
+    await expect(deleteRelease("t2", "r1", actor)).rejects.toMatchObject({
       status: 404,
     });
     expect(db.release.delete).not.toHaveBeenCalled();
@@ -167,7 +182,7 @@ describe("updateRelease", () => {
     db.pipelineStage.findFirst.mockResolvedValue(null);
 
     await expect(
-      updateRelease("t1", "r1", { stageId: "b1" }),
+      updateRelease("t1", "r1", { stageId: "b1" }, actor),
     ).rejects.toMatchObject({ status: 400 });
     expect(db.pipelineStage.findFirst).toHaveBeenCalledWith({
       where: { id: "b1", teamId: "t1", pipelineId: "pA" },
@@ -179,7 +194,7 @@ describe("updateRelease", () => {
     db.pipelineStage.findFirst.mockResolvedValue(stage("a2", "pA", 1));
     db.release.update.mockResolvedValue({ id: "r1", stageId: "a2" });
 
-    await updateRelease("t1", "r1", { stageId: "a2" });
+    await updateRelease("t1", "r1", { stageId: "a2" }, actor);
     expect(db.release.update).toHaveBeenCalledWith({
       where: { id: "r1" },
       data: { stageId: "a2" },
@@ -198,14 +213,14 @@ describe("setIssueRelease", () => {
   });
 
   it("defaults to the release pipeline's first stage", async () => {
-    await expect(setIssueRelease("t1", "i1", "r1")).resolves.toEqual({
+    await expect(setIssueRelease("t1", "i1", "r1", undefined, actor)).resolves.toEqual({
       releaseId: "r1",
       stageId: "a1",
     });
   });
 
   it("moves an issue to another stage of the same pipeline", async () => {
-    await expect(setIssueRelease("t1", "i1", "r1", "a2")).resolves.toEqual({
+    await expect(setIssueRelease("t1", "i1", "r1", "a2", actor)).resolves.toEqual({
       releaseId: "r1",
       stageId: "a2",
     });
@@ -213,12 +228,12 @@ describe("setIssueRelease", () => {
 
   it("rejects a stage from a different pipeline", async () => {
     await expect(
-      setIssueRelease("t1", "i1", "r1", "b1"),
+      setIssueRelease("t1", "i1", "r1", "b1", actor),
     ).rejects.toMatchObject({ status: 400 });
   });
 
   it("clears the release", async () => {
-    await expect(setIssueRelease("t1", "i1", null)).resolves.toBeNull();
+    await expect(setIssueRelease("t1", "i1", null, undefined, actor)).resolves.toBeNull();
     expect(db.issueRelease.deleteMany).toHaveBeenCalledWith({
       where: { issueId: "i1" },
     });

@@ -10,6 +10,7 @@ import {
 import { prisma } from "@/lib/db";
 import { requireTeamBySlug, roleAtLeast } from "@/lib/rbac";
 import * as membersService from "@/lib/services/members";
+import { listProjectStates } from "@/lib/services/project-states";
 import * as projectsService from "@/lib/services/projects";
 
 export default async function ProjectsPage({
@@ -29,24 +30,26 @@ export default async function ProjectsPage({
   const teamId = teamCtx.team.id;
   const canCreate = roleAtLeast(teamCtx.membership.role, "MEMBER");
 
-  const [projects, initiatives, members, issueStats] = await Promise.all([
-    projectsService.listProjects(teamId, teamCtx.user.id),
-    projectsService.listInitiatives(teamId,teamCtx.membership),
-    membersService.listMembers(teamId),
-    prisma.issue.groupBy({
-      by: ["projectId", "status"],
-      where: {
-        ...(await discussionScope(
-          teamId,
-          teamCtx.user.id,
-          teamCtx.membership.role,
-        )),
-        projectId: { not: null },
-        archivedAt: null,
-      },
-      _count: { _all: true },
-    }),
-  ]);
+  const [projects, initiatives, members, issueStats, projectStates] =
+    await Promise.all([
+      projectsService.listProjects(teamId, teamCtx.user.id),
+      projectsService.listInitiatives(teamId, teamCtx.membership),
+      membersService.listMembers(teamId),
+      prisma.issue.groupBy({
+        by: ["projectId", "status"],
+        where: {
+          ...(await discussionScope(
+            teamId,
+            teamCtx.user.id,
+            teamCtx.membership.role,
+          )),
+          projectId: { not: null },
+          archivedAt: null,
+        },
+        _count: { _all: true },
+      }),
+      listProjectStates(teamId),
+    ]);
 
   const countsByProject = new Map<string, { total: number; done: number }>();
 
@@ -71,13 +74,18 @@ export default async function ProjectsPage({
     const startRaw = String(formData.get("startDate") ?? "");
     const targetRaw = String(formData.get("targetDate") ?? "");
     const statusRaw = String(formData.get("status") ?? "").trim();
+    const statusIdRaw = String(formData.get("statusId") ?? "").trim();
     const leadId = String(formData.get("leadId") ?? "").trim();
     const initiativeId = String(formData.get("initiativeId") ?? "").trim();
 
     const created = await projectsService.createProject(ctx.team.id, {
       name,
       summary: String(formData.get("summary") ?? ""),
-      ...(statusRaw ? { status: statusRaw } : {}),
+      ...(statusIdRaw
+        ? { statusId: statusIdRaw }
+        : statusRaw
+          ? { status: statusRaw }
+          : {}),
       leadId: leadId || null,
       initiativeId: initiativeId || null,
       initiativeIds: formData.getAll("initiativeIds").map(String),
@@ -96,6 +104,14 @@ export default async function ProjectsPage({
       name: project.name,
       summary: project.summary,
       status: project.status,
+      customStatus: project.customStatus
+        ? {
+            id: project.customStatus.id,
+            name: project.customStatus.name,
+            color: project.customStatus.color,
+            type: project.customStatus.type,
+          }
+        : null,
       startDate: project.startDate ? project.startDate.toISOString() : null,
       targetDate: project.targetDate ? project.targetDate.toISOString() : null,
       updatedAt: project.updatedAt.toISOString(),
@@ -152,6 +168,7 @@ export default async function ProjectsPage({
         createAction={createProject}
         initiatives={initiativeOptions}
         members={memberOptions}
+        projectStates={projectStates.map((s) => ({ id: s.id, label: s.name }))}
         projects={directoryItems}
         teamSlug={teamSlug}
         todayIso={new Date().toISOString().slice(0, 10)}

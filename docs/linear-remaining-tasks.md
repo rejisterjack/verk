@@ -167,7 +167,7 @@ Outcome: Project create, edit, list, directory filter, roadmap, analytics, REST,
 
 Work: Start with ProjectState and Project.statusId already in Prisma. Implement mapping, lifecycle services, selection, administration, import and adapters.
 
-- [ ] **5.31** Project lifecycle and custom statuses — `partial` · owner A · **Partially implemented** · proof unit at V03 · artifact: lib/project-states.ts, lib/services/project-states.ts (category map, transactional resolver, create/update/archive-with-replacement/restore/reorder), saveProject wired, list/get carry customStatus, REST project-states routes + OpenAPI, Linear import maps status ids durably, 41 unit tests. Remaining: directory filter, roadmap and analytics exposure, GraphQL Project.status, MCP, status picker and administration screen, workspace-level status collection import (D08)
+- [ ] **5.31** Project lifecycle and custom statuses — `partial` · owner A · **Partially implemented** · proof unit at V03 · artifact: lib/project-states.ts, lib/services/project-states.ts, saveProject, REST project-states + OpenAPI, Linear import status-id mapping, Projects create/edit/directory custom status display and filter, Roadmap customStatus exposure, /settings/project-statuses admin UI, and GraphQL Project.status wired; 26 project-states unit tests passing. Remaining: analytics exposure, MCP, workspace-level status collection import (D08)
 
 ## 02 · Migration, recovery and URLs
 

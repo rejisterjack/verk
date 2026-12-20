@@ -81,7 +81,9 @@ export async function timed<T>(
 /** Every counter of this instance, newest names first, with its percentiles. */
 export function metricsSnapshot(): Metric[] {
   return [...buckets.entries()].map(([key, bucket]) => {
-    const [kind, name] = key.split(/:(.*)/s) as [MetricKind, string];
+    const colon = key.indexOf(":");
+    const kind = (colon < 0 ? key : key.slice(0, colon)) as MetricKind;
+    const name = colon < 0 ? "" : key.slice(colon + 1);
 
     return {
       kind,

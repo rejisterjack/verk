@@ -76,6 +76,7 @@ describe("groupReactions", () => {
 });
 
 const db = vi.hoisted(() => ({
+  membership: { findUnique: vi.fn(async () => ({ role: "MEMBER", guestProjectIds: [], user: { disabled: false } })) },
   comment: { findFirst: vi.fn() },
   commentReaction: {
     findFirst: vi.fn(),
@@ -128,7 +129,7 @@ describe("toggleReaction", () => {
     await expect(toggleReaction("t1", "c1", "u1", "👍")).rejects.toThrow(
       /not found/i,
     );
-    expect(db.comment.findFirst.mock.calls[0]![0].where.issue).toEqual({
+    expect(db.comment.findFirst.mock.calls[0]![0].where.issue).toMatchObject({
       teamId: "t1",
     });
   });

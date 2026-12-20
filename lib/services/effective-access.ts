@@ -24,6 +24,8 @@ export type AccessCeiling = {
   roleCap?: Role;
   /** Teams the credential was issued for. Absent means every team the user belongs to. */
   teamIds?: readonly string[];
+  /** Present for a service account, which is its own principal and never its creator. */
+  serviceAccountId?: string;
 };
 
 export type TeamGrant = {

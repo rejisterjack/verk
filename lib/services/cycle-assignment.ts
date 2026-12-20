@@ -28,7 +28,7 @@ const rowSelect = {
 async function systemUpdate(
   teamId: string,
   issue: { id: string; revision: number },
-  changes: Prisma.IssueUpdateManyMutationInput,
+  changes: Prisma.IssueUncheckedUpdateManyInput,
   reason: string,
   extra: { subscriptionFor?: string } = {},
 ) {

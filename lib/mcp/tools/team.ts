@@ -101,7 +101,7 @@ export function registerTeamTools(server: McpServer, ctx: McpContext): void {
     {
       title: "Update project",
       description:
-        "Edit a project by id. Send initiativeIds to replace all initiative links and initiativeId to set the primary. Use revision to reject stale edits.",
+        "Edit a project by id. Use when changing a project's name, summary, dates, status, teams, or initiatives. Don't use when creating a new project (use create_project) or editing an issue. Send initiativeIds to replace all initiative links and initiativeId to set the primary. Use revision to reject stale edits.",
       inputSchema: {
         id: z.string(),
         name: z.string().optional(),

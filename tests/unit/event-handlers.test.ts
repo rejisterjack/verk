@@ -235,9 +235,9 @@ describe("domain event dispatch", () => {
     expect(registeredEventHandlers("issue.labeled").map((h) => h.name)).toEqual(
       ["activity", "automations"],
     );
-    // Planning resources index too, riding the events recorded in Month 2.
+    // Planning resources index too (and releases dispatch webhooks first).
     expect(registeredEventHandlers("release.created").map((h) => h.name)).toEqual(
-      ["search-index"],
+      ["webhooks", "search-index"],
     );
     expect(registeredEventHandlers("project.deleted").map((h) => h.name)).toEqual(
       ["search-index"],

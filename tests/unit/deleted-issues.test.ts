@@ -3,6 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   issue: { findFirst: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
   issueDeletion: { upsert: vi.fn() },
+  customerRequest: { updateMany: vi.fn(async () => ({ count: 0 })) },
+  team: { findUnique: vi.fn(async () => ({ workspaceId: "ws1" })) },
+  membership: {
+    findUnique: vi.fn(async () => ({ role: "MEMBER", guestProjectIds: [], user: { disabled: false } })),
+    findMany: vi.fn(async () => []),
+  },
   $transaction: vi.fn(),
 }));
 

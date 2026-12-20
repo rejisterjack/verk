@@ -1,21 +1,40 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({
-  sourceMapping:{findUnique:vi.fn(),upsert:vi.fn()},
-  projectInitiative:{createMany:vi.fn()},
-  // Every source record is remembered as inventory, in batches, before it is imported.
-  projectState: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
-  label: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
-  cycle: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
-  team: { update: vi.fn() },
-  project: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
-  initiative: { findFirst: vi.fn(), create: vi.fn() },
-  milestone: { findFirst: vi.fn(), create: vi.fn() },
-  document: { create: vi.fn() },
-  importMapping: { upsert: vi.fn(), findFirst: vi.fn(), createMany: vi.fn() },
-  membership: { findMany: vi.fn() },
-  invite: { findFirst: vi.fn() },
-}));
+const db = vi.hoisted(() => {
+  const mock: Record<string, unknown> = {
+    sourceMapping: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), create: vi.fn() },
+    projectInitiative: { createMany: vi.fn() },
+    // Every source record is remembered as inventory, in batches, before it is imported.
+    projectState: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
+    label: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
+    cycle: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
+    team: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    project: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
+    initiative: { findFirst: vi.fn(), create: vi.fn() },
+    milestone: { findFirst: vi.fn(), create: vi.fn() },
+    document: { create: vi.fn() },
+    importMapping: { upsert: vi.fn(), findFirst: vi.fn(), createMany: vi.fn() },
+    membership: { findMany: vi.fn() },
+    invite: { findFirst: vi.fn() },
+  };
+  mock.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn(mock));
+  return mock as unknown as {
+    $transaction: ReturnType<typeof vi.fn>;
+    sourceMapping: { findUnique: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn>; upsert: ReturnType<typeof vi.fn> };
+    projectInitiative: { createMany: ReturnType<typeof vi.fn> };
+    projectState: { findUnique: ReturnType<typeof vi.fn>; findFirst: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+    label: { findMany: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+    cycle: { findMany: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+    team: { findUnique: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn>; updateMany: ReturnType<typeof vi.fn> };
+    project: { findFirst: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+    initiative: { findFirst: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn> };
+    milestone: { findFirst: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn> };
+    document: { create: ReturnType<typeof vi.fn> };
+    importMapping: { upsert: ReturnType<typeof vi.fn>; findFirst: ReturnType<typeof vi.fn>; createMany: ReturnType<typeof vi.fn> };
+    membership: { findMany: ReturnType<typeof vi.fn> };
+    invite: { findFirst: ReturnType<typeof vi.fn> };
+  };
+});
 const pages = vi.hoisted(() => ({
   fetchLinearLabels: vi.fn(),
   fetchLinearCycles: vi.fn(),
@@ -39,6 +58,13 @@ import {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  db.team.findUnique.mockResolvedValue({ workspaceId: "ws-1" });
+  db.sourceMapping.findMany.mockResolvedValue([]);
+  db.sourceMapping.upsert.mockImplementation(async ({ create }) => ({
+    id: "sm-1",
+    targetId: create.targetId,
+    sourceUpdatedAt: null,
+  }));
   db.label.findMany.mockResolvedValue([]);
   db.cycle.findMany.mockResolvedValue([]);
   db.project.findFirst.mockResolvedValue(null);
@@ -87,33 +113,57 @@ describe("importLinearLabels", () => {
       { id: "x3", name: "Feature", color: "mystery" },
     ]);
     db.label.findMany.mockResolvedValue([
-      { id: "old", name: "bug", color: "#0f766e", group: null },
+      { id: "old", teamId: "t1", name: "bug", color: "#0f766e", group: null, isGroup: false, retiredAt: null },
     ]);
     db.label.update.mockImplementation(async ({ data }) => ({
       id: "old",
+      teamId: "t1",
+      isGroup: false,
       ...data,
     }));
 
     const result = await importLinearLabels("t1", "lin_api_x", "ENG", "run-1");
 
-    expect(db.label.create).toHaveBeenCalledTimes(2);
+    expect(db.label.create).toHaveBeenCalledTimes(3);
     expect(db.label.create).toHaveBeenNthCalledWith(1, {
       data: {
+        workspaceId: "ws-1",
         teamId: "t1",
         name: "In Progress",
         color: "#f59e0b",
         group: "Status",
+        isGroup: false,
+        retiredAt: null,
       },
     });
     expect(db.label.create).toHaveBeenNthCalledWith(2, {
-      data: { teamId: "t1", name: "Feature", color: "#0f766e", group: null },
+      data: {
+        workspaceId: "ws-1",
+        teamId: "t1",
+        name: "Status",
+        color: "#94a3b8",
+        group: null,
+        isGroup: true,
+        retiredAt: null,
+      },
+    });
+    expect(db.label.create).toHaveBeenNthCalledWith(3, {
+      data: {
+        workspaceId: "ws-1",
+        teamId: "t1",
+        name: "Feature",
+        color: "#0f766e",
+        group: null,
+        isGroup: false,
+        retiredAt: null,
+      },
     });
     // "bug" was here with another colour: it takes Linear's, not a second label.
     expect(db.label.update).toHaveBeenCalledWith({
       where: { id: "old" },
-      data: { name:"Bug", color: "#ff0000", group: null },
+      data: { name: "Bug", color: "#ff0000", group: null, retiredAt: null },
     });
-    expect(result).toEqual({ created: 2, updated: 1 });
+    expect(result).toEqual({ created: 3, updated: 1 });
     expect(db.importMapping.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         create: {
@@ -165,8 +215,8 @@ describe("importLinearCycles", () => {
       completedAt: null,
     });
     expect(result).toEqual({ created: 2 });
-    expect(db.team.update).toHaveBeenCalledWith({
-      where: { id: "t1" },
+    expect(db.team.updateMany).toHaveBeenCalledWith({
+      where: { id: "t1", cyclesEnabled: false },
       data: { cyclesEnabled: true },
     });
   });

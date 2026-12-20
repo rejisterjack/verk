@@ -15,6 +15,7 @@ import { LOCALES } from "@/lib/i18n";
 import {
   appearanceOf,
   differencesFromDefault,
+  parsePreferences,
   PREFERENCE_OPTIONS,
   resolvePreferences,
   type PreferencePatch,
@@ -79,7 +80,10 @@ export function AppearanceSettings({
   const effective = resolvePreferences(defaults, overrides);
 
   function save(patch: PreferencePatch, clear: string[] = []) {
-    const next = { ...overrides, ...patch };
+    const next: Partial<Preferences> = {
+      ...overrides,
+      ...parsePreferences(patch),
+    };
 
     for (const key of clear) delete next[key as keyof Preferences];
     setOverrides(next);

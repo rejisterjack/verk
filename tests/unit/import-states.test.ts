@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
-  importMapping: { upsert: vi.fn() },
-  workflowStatus: { update: vi.fn() },
+  importMapping: { upsert: vi.fn(), createMany: vi.fn() },
+  workflowStatus: { update: vi.fn(), create: vi.fn(async ({ data }) => ({ id: `ws-${data.key}`, ...data })) },
 }));
 const pages = vi.hoisted(() => ({ fetchLinearWorkflowStates: vi.fn() }));
 const workflow = vi.hoisted(() => ({
@@ -52,11 +52,11 @@ describe("state helpers", () => {
   it("maps Linear's state types and leaves Triage to the triage flag", () => {
     expect(stateTypeOf("unstarted")).toBe("unstarted");
     expect(stateTypeOf("Canceled")).toBe("canceled");
-    expect(stateTypeOf("triage")).toBeNull();
+    expect(stateTypeOf("triage")).toBe("triage");
     expect(stateTypeOf(undefined)).toBeNull();
-    // Duplicate is a canceled column here; Triage is still only a flag.
-    expect(importedStateType("duplicate")).toBe("canceled");
-    expect(importedStateType("triage")).toBeNull();
+    // Duplicate and Triage are now first-class state types.
+    expect(importedStateType("duplicate")).toBe("duplicate");
+    expect(importedStateType("triage")).toBe("triage");
     expect(importedStateType("mystery")).toBeNull();
   });
 });

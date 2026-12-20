@@ -12,6 +12,7 @@ import { teamWorkspaceId } from "@/lib/services/effective-access";
 import {
   RETENTION_CLASSES,
   type RetentionClass,
+  retentionPolicy,
 } from "@/lib/services/retention";
 
 /**

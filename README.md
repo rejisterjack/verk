@@ -232,7 +232,7 @@ The skill and MCP connection are complementary: installing the skill does not gr
 
 A host with a small tool budget can take one part of the surface with `?tools=` on the MCP URL: `issues` (33 tools: issues, comments, search, bulk edits and the team's ids), `agent`, `planning`, `knowledge` or `admin`. Each part includes the issue tools, because the rest refer to them. Without it every tool is offered.
 
-Tools (78):
+Tools (80):
 
 - Personal member tools include `list_notifications`, `update_notifications`, `get_issue_schedule`, `update_issue_schedule` and `list_issue_state_history`. Service accounts cannot act on a person’s inbox or schedules.
 

@@ -1,4 +1,5 @@
-﻿import { NextRequest } from "next/server";
+import type { Role } from "@/lib/generated/prisma/client";
+import { NextRequest } from "next/server";
 
 import { POST as teamGraphql } from "../teams/[teamId]/graphql/route";
 
@@ -51,7 +52,7 @@ export async function POST(request: NextRequest) {
         userId: key.userId,
         workspaceId: key.workspaceId,
         readOnly: key.readOnly,
-        ...(key.roleCap ? { roleCap: key.roleCap } : {}),
+        ...(key.roleCap ? { roleCap: key.roleCap as Role } : {}),
         ...(key.teamIds ? { teamIds: key.teamIds } : {}),
       };
 

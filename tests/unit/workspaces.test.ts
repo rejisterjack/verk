@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   team: { findUnique: vi.fn(), create: vi.fn() },
   workspace: { findUnique: vi.fn(), create: vi.fn() },
+  workspaceMember: { findUnique: vi.fn() },
   membership: { create: vi.fn() },
   $transaction: vi.fn(),
 }));
@@ -53,6 +54,7 @@ beforeEach(() => {
   authMock.mockResolvedValue({ user: { id: "user-1" } });
   db.team.findUnique.mockResolvedValue(null);
   db.workspace.findUnique.mockResolvedValue(null);
+  db.workspaceMember.findUnique.mockResolvedValue({ role: "MEMBER" });
 });
 
 describe("mandatory workspace tenancy: createTeam", () => {

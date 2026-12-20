@@ -211,5 +211,7 @@ export async function retryAllComposerOps(teamId: string): Promise<void> {
     )
     .primaryKeys();
 
-  for (const id of ids) await retryComposerOp(id);
+  for (const id of ids) {
+    if (id != null) await retryComposerOp(id);
+  }
 }

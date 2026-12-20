@@ -194,7 +194,12 @@ export default async function LabelsSettingsPage({
                   </span>
                 )}
                 {(shared ? canManage : canManageWorkspace) && !l.retiredAt && (
-                  <form action={move}>
+                  <form
+                    action={async (formData) => {
+                      "use server";
+                      await move(formData);
+                    }}
+                  >
                     <input name="id" type="hidden" value={l.id} />
                     <input
                       name="scope"

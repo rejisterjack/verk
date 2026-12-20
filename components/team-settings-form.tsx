@@ -316,7 +316,9 @@ export function TeamSettingsForm({
             size="sm"
           />
           <TextField
-            defaultValue={team.cycleStartHour ?? ""}
+            defaultValue={
+              team.cycleStartHour != null ? String(team.cycleStartHour) : ""
+            }
             name="cycleStartHour"
           >
             <Label className="!text-[12px] !font-medium !text-muted">

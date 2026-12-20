@@ -8,6 +8,7 @@ export type ProjectInput = {
   id: string;
   name: string;
   status: string;
+  customStatus?: { id: string; name: string; color: string; type: string } | null;
   startDate: Date | null;
   targetDate: Date | null;
   /** Issue counts by coarse status. */
@@ -131,6 +132,7 @@ export type RoadmapNode = {
     id: string;
     name: string;
     status: string;
+    customStatus?: { id: string; name: string; color: string; type: string } | null;
     start: Date | null;
     target: Date | null;
     rollup: Rollup;
@@ -165,6 +167,7 @@ export function buildRoadmap(
         id: project.id,
         name: project.name,
         status: project.status,
+        customStatus: project.customStatus ?? null,
         start: project.startDate,
         target: project.targetDate,
         rollup,

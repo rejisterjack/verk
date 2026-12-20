@@ -116,9 +116,9 @@ export async function backupFacts() {
   const counts: Record<string, number> = {};
 
   for (const table of COUNTED_TABLES) {
-    const rows = (await prisma.$queryRaw<{ count: number }>(
-      Prisma.sql`SELECT COUNT(*)::int AS count FROM ${Prisma.raw(`"${table}"`)}`,
-    )) as { count: number }[];
+    const rows = await prisma.$queryRaw<{ count: number }[]>`
+      SELECT COUNT(*)::int AS count FROM ${Prisma.raw(`"${table}"`)}
+    `;
 
     counts[table] = Number(rows[0]?.count ?? 0);
   }

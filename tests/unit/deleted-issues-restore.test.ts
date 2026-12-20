@@ -4,9 +4,18 @@ const db = vi.hoisted(() => {
   const rows = () => ({ createMany: vi.fn() });
 
   return {
-    issue: { findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
+    issue: { findFirst: vi.fn(), findMany: vi.fn(async () => []), create: vi.fn(), updateMany: vi.fn(async () => ({ count: 0 })) },
     issueDeletion: { findUnique: vi.fn(), delete: vi.fn() },
     issueReader:rows(), membership:{findMany:vi.fn()},
+    user: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id }))) },
+    workflowStatus: { findMany: vi.fn(async () => []) },
+    label: { findMany: vi.fn(async () => []) },
+    release: { findMany: vi.fn(async () => []) },
+    document: { findMany: vi.fn(async () => []) },
+    phase: { findMany: vi.fn(async () => []) },
+    projectPhase: { findMany: vi.fn(async () => []) },
+    cycle: { findFirst: vi.fn(async () => null) },
+    project: { findFirst: vi.fn(async () => null) },
     issueLabel: rows(),
     comment: rows(),
     commentReaction: rows(),

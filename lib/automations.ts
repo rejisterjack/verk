@@ -275,7 +275,7 @@ const FIELD_OF = {
  */
 export function resolvePriority(
   actions: AutomationAction[],
-  decided: Partial<Record<keyof typeof FIELD_OF, string>>,
+  decided: Partial<Record<(typeof FIELD_OF)[keyof typeof FIELD_OF], string>>,
 ): { actions: AutomationAction[]; superseded: { action: string; byRuleId: string }[] } {
   const superseded: { action: string; byRuleId: string }[] = [];
   const kept = actions.filter((action) => {
@@ -294,7 +294,7 @@ export function resolvePriority(
 export function noteDecisions(
   actions: AutomationAction[],
   ruleId: string,
-  decided: Partial<Record<keyof typeof FIELD_OF, string>>,
+  decided: Partial<Record<(typeof FIELD_OF)[keyof typeof FIELD_OF], string>>,
 ): void {
   for (const action of actions) {
     const field = FIELD_OF[action.type as keyof typeof FIELD_OF];

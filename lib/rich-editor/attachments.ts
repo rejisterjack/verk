@@ -63,7 +63,8 @@ export function uploadWithProgress(
     signal?: AbortSignal;
   } = {},
 ): Promise<UploadResult> {
-  if (!options.onProgress) return uploadWithFetch(url, file, options);
+  if (!options.onProgress || typeof XMLHttpRequest === "undefined")
+    return uploadWithFetch(url, file, options);
 
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();

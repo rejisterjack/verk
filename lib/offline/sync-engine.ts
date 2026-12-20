@@ -781,9 +781,10 @@ async function executeOp(op: OutboxOp): Promise<Response> {
       },
     );
 
-    if (result.status === 0) throw new Error(result.message || "network");
+    if (result.status === 0)
+      throw new Error((!result.ok && result.message) || "network");
 
-    return new Response(JSON.stringify(result.json ?? {}), {
+    return new Response(JSON.stringify(result.ok ? (result.json ?? {}) : {}), {
       status: result.status,
       statusText: result.ok ? "OK" : result.message,
     });

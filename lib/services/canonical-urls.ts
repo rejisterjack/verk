@@ -417,7 +417,7 @@ export async function canonicalUrlForLegacy(
       ? canonicalUrlFor(route, {
           kind: "issue",
           workspaceSlug: team.workspace.slug,
-          teamKey: resolveTeamKey(team),
+          teamKey: resolveTeamKey({ slug: route.teamSlug, key: team.key }),
         })
       : null;
   }
