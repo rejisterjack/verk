@@ -4,9 +4,14 @@ import type { Role } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { capacityOverflow } from "@/lib/capacity";
 import { monthRange } from "@/lib/dates";
+import { estimatePoints } from "@/lib/estimate-points";
 import { AuthError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
 import { readableIssueScope } from "@/lib/services/guest-scope";
+import {
+  accessForWorkspace,
+  discoverableTeamScope,
+} from "@/lib/services/effective-access";
 
 export async function listCycleCapacity(teamId: string, cycleId: string) {
   const cycle = await prisma.cycle.findFirst({
@@ -15,28 +20,57 @@ export async function listCycleCapacity(teamId: string, cycleId: string) {
   });
 
   if (!cycle) throw new AuthError("Cycle not found", "NOT_FOUND", 404);
-  const [members, rows] = await Promise.all([
+  const [members, rows, issues] = await Promise.all([
     prisma.membership.findMany({
       where: { teamId, role: { not: "GUEST" } },
       select: { user: { select: { id: true, name: true, email: true } } },
       orderBy: { createdAt: "asc" },
     }),
     prisma.cycleCapacity.findMany({ where: { cycleId } }),
+    prisma.issue.findMany({
+      where: { cycleId, archivedAt: null, canceledAt: null },
+      select: { assigneeId: true, estimate: true, completedAt: true },
+    }),
   ]);
+  // What each person actually holds in the cycle, next to what was planned for them.
+  const workload = new Map<string, { assigned: number; done: number; open: number }>();
+
+  for (const issue of issues) {
+    const key = issue.assigneeId ?? "";
+    const entry = workload.get(key) ?? { assigned: 0, done: 0, open: 0 };
+
+    entry.assigned += estimatePoints(issue.estimate);
+    if (issue.completedAt) entry.done += estimatePoints(issue.estimate);
+    else entry.open += 1;
+    workload.set(key, entry);
+  }
+  const memberRows = members.map((member) => {
+    const saved = rows.find((row) => row.userId === member.user.id);
+    const held = workload.get(member.user.id) ?? { assigned: 0, done: 0, open: 0 };
+
+    return {
+      userId: member.user.id,
+      name: member.user.name || member.user.email,
+      points: saved?.points ?? 0,
+      daysOff: saved?.daysOff ?? 0,
+      assigned: held.assigned,
+      done: held.done,
+      openIssues: held.open,
+      /** Planned minus held: how much room is left, negative when over plan. */
+      remaining: (saved?.points ?? 0) - held.assigned,
+    };
+  });
 
   return {
     teamCap: cycle.capacityPoints,
     overflow: capacityOverflow(cycle.capacityPoints, rows),
-    rows: members.map((member) => {
-      const saved = rows.find((row) => row.userId === member.user.id);
-
-      return {
-        userId: member.user.id,
-        name: member.user.name || member.user.email,
-        points: saved?.points ?? 0,
-        daysOff: saved?.daysOff ?? 0,
-      };
-    }),
+    rows: memberRows,
+    totals: {
+      planned: rows.reduce((sum, row) => sum + Math.max(0, row.points), 0),
+      assigned: [...workload.values()].reduce((sum, entry) => sum + entry.assigned, 0),
+      done: [...workload.values()].reduce((sum, entry) => sum + entry.done, 0),
+      unassigned: workload.get("")?.assigned ?? 0,
+    },
   };
 }
 
@@ -88,16 +122,27 @@ export async function saveCycleCapacity(
   });
 }
 
-export async function siblingTeams(teamId: string) {
+/** Other teams a project can be linked to: every team the requester may find, private ones only when they are on them. */
+export async function siblingTeams(teamId: string, userId?: string | null) {
   const team = await prisma.team.findUnique({
     where: { id: teamId },
     select: { workspaceId: true },
   });
 
   if (!team?.workspaceId) return [];
+  const access = userId
+    ? await accessForWorkspace(team.workspaceId, userId)
+    : null;
 
   return prisma.team.findMany({
-    where: { workspaceId: team.workspaceId, id: { not: teamId } },
+    where: {
+      workspaceId: team.workspaceId,
+      id: { not: teamId },
+      // With no actor to resolve, only public teams are offered.
+      ...(access
+        ? discoverableTeamScope(access)
+        : { isPrivate: false }),
+    },
     select: { id: true, name: true, slug: true },
     orderBy: { name: "asc" },
   });

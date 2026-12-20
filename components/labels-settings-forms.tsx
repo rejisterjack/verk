@@ -10,8 +10,11 @@ const compactInput = "!h-7 !min-h-7 !px-2.5 !py-0 text-[12px] leading-none";
 
 export function CreateLabelForm({
   action,
+  canShare = false,
 }: {
   action: (formData: FormData) => Promise<unknown>;
+  /** Offered to workspace admins: the label or group becomes usable from every team. */
+  canShare?: boolean;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -41,6 +44,17 @@ export function CreateLabelForm({
         <input type="checkbox" name="isGroup" className="accent-accent" />
         Create a group
       </label>
+      {canShare && (
+        <label className="inline-flex items-center gap-2 py-1 text-xs text-muted">
+          <input
+            type="checkbox"
+            name="scope"
+            value="workspace"
+            className="accent-accent"
+          />
+          Share with the workspace
+        </label>
+      )}
       <TextField name="color" type="color">
         <Label className="text-[12px] text-muted">Color</Label>
         <Input className="!h-7 !min-h-7 !w-12 !p-0.5" />

@@ -93,7 +93,10 @@ export function buildBoardColumns({
     image?: string | null;
   }[];
 }): BoardColumnMeta {
-  const visibleWorkflows = workflows.filter((w) => w.type !== "canceled");
+  // Triage reads as the first column; finished work, duplicates included, stays off the board.
+  const visibleWorkflows = workflows.filter(
+    (w) => w.type !== "canceled" && w.type !== "duplicate",
+  );
   const columnStatus = Object.fromEntries(
     visibleWorkflows.map((w) => [w.key, TYPE_TO_STATUS[w.type]]),
   ) as Record<string, IssueStatus>;

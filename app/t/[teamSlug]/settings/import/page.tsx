@@ -215,6 +215,7 @@ export default async function ImportPage({
           revision: Number(form.get("revision")),
           resolved: form.get("decision") === "resolve",
           note: String(form.get("note") ?? ""),
+          replay: form.has("replay"),
         },
       );
     } catch (error) {
@@ -227,6 +228,61 @@ export default async function ImportPage({
     }
     revalidatePath(importPath);
     redirect(importPath + "?" + search.toString() + "#exceptions");
+  }
+
+  // Links an imported author to an account that already holds a seat. It attributes
+  // history and grants nothing; the service refuses an account without a seat.
+  async function matchAuthor(form: FormData) {
+    "use server";
+    const actor = await currentUser(true);
+    const search = new URLSearchParams({ authors: String(form.get("authors") ?? "0") });
+
+    if (selected) search.set("run", selected.id);
+    try {
+      await importRun.matchImportedAuthor(teamId, actor.role, actor.id, {
+        id: String(form.get("id") ?? ""),
+        userId: String(form.get("userId") ?? "") || null,
+      });
+    } catch (error) {
+      search.set(
+        "errors",
+        error instanceof AuthError ? error.message : "Unable to match this author.",
+      );
+    }
+    revalidatePath(importPath);
+    redirect(importPath + "?" + search.toString() + "#import-authors");
+  }
+
+  // Records which version of a divergent record stands. The next import and the next
+  // check read it; nothing is overwritten until then.
+  async function decideItem(form: FormData) {
+    "use server";
+    const actor = await currentUser(true);
+    const decision = form.get("decision");
+    const search = new URLSearchParams({ run: String(form.get("runId") ?? "") });
+
+    try {
+      await importRun.decideReconciliationItem(
+        teamId,
+        String(form.get("runId") ?? ""),
+        { id: actor.id, role: actor.role },
+        {
+          sourceId: String(form.get("sourceId") ?? ""),
+          decision:
+            decision === "take-source" ? "take-source" : "keep-local",
+          note: String(form.get("note") ?? ""),
+        },
+      );
+    } catch (error) {
+      search.set(
+        "errors",
+        error instanceof AuthError
+          ? error.message
+          : "Unable to record this decision.",
+      );
+    }
+    revalidatePath(importPath);
+    redirect(importPath + "?" + search.toString() + "#reconciliation");
   }
 
   async function decideCutover(form: FormData) {
@@ -262,6 +318,13 @@ export default async function ImportPage({
     ? await importRun.listImportCheckpoints(teamId, 1)
     : [];
   const decision = checkpoints[0]?.decisions[0];
+  // What the imports of this workspace left behind them: manifests and parked relationships.
+  const [manifests, parked] = isAdmin
+    ? await Promise.all([
+        importRun.listImportManifests(teamId, 10),
+        importRun.listParkedEdges(teamId, role),
+      ])
+    : [[], null];
   const selected =
     isAdmin && query.run
       ? ((await importRun.getImportRun(teamId, query.run)) ?? runs[0] ?? null)
@@ -272,6 +335,7 @@ export default async function ImportPage({
   const unmatched = isAdmin
     ? await importRun.listImportedAuthors(teamId, role, authorPage)
     : null;
+  const accounts = isAdmin ? await importRun.listMatchableAccounts(teamId, role) : [];
   const authorLink = (page: number) =>
     importPath +
     "?authors=" +
@@ -285,6 +349,13 @@ export default async function ImportPage({
   const exceptions =
     isAdmin && selected
       ? await importRun.listImportExceptions(teamId, selected.id, role, notes)
+      : [];
+  // What the check of a finished run found diverging, for an admin to decide on.
+  const divergences =
+    isAdmin &&
+    selected &&
+    ["completed", "partial"].includes(selected.status)
+      ? await importRun.listReconciliationItems(teamId, selected.id, role)
       : [];
 
   return (
@@ -400,7 +471,11 @@ export default async function ImportPage({
           key={selected.id}
           control={controlRun}
           poll={pollRun}
-          run={importRun.importRunView(selected)}
+          run={importRun.importRunView(selected, {
+            approved:
+              checkpoints[0]?.runId === selected.id &&
+              Boolean(decision?.approved),
+          })}
         />
       ) : null}
 
@@ -424,6 +499,9 @@ export default async function ImportPage({
                 {row.message}
                 <p className="mt-1 text-xs font-medium">
                   {row.resolvedAt ? "Resolved" : "Open"}
+                  {row.replayRequestedAt && !row.resolvedAt
+                    ? " · marked for replay"
+                    : ""}
                 </p>
                 {row.reviews.map((entry) => (
                   <p className="mt-1 text-xs text-muted" key={entry.id}>
@@ -455,6 +533,17 @@ export default async function ImportPage({
                       aria-label="Review note"
                       placeholder="Describe the fix or reason to reopen"
                     />
+                    {row.replayable && (
+                      <label className="inline-flex items-center gap-1.5 text-xs text-muted">
+                        <input
+                          defaultChecked={Boolean(row.replayRequestedAt)}
+                          name="replay"
+                          type="checkbox"
+                          className="accent-accent"
+                        />
+                        Replay this record on the next attempt
+                      </label>
+                    )}
                     <Button type="submit" size="sm" variant="secondary">
                       {row.resolvedAt ? "Reopen" : "Resolve"}
                     </Button>
@@ -489,6 +578,89 @@ export default async function ImportPage({
         </details>
       ) : null}
 
+      {selected && divergences.length > 0 ? (
+        <details
+          className="mb-6 rounded-lg border border-separator bg-surface p-4 text-sm"
+          id="reconciliation"
+        >
+          <summary className="cursor-pointer font-medium">
+            Reconciliation decisions
+          </summary>
+          <p className="mt-2 text-xs text-muted">
+            Each record the check found diverging, with one disposition. For a
+            record changed at the source and edited here, decide which version
+            stands; the next import and the next check read that decision.
+          </p>
+          <ul className="mt-3 space-y-2">
+            {divergences.slice(0, 50).map((item) => (
+              <li
+                className="break-words"
+                key={item.id}
+              >
+                <span className="text-muted">{item.disposition} · </span>
+                {item.sourceId}
+                {item.disposition === "moved" &&
+                  typeof item.detail?.toTeamKey === "string" &&
+                  ` → ${item.detail.toTeamKey}`}
+                <p className="mt-1 text-xs font-medium">
+                  {item.decision === "take-source"
+                    ? "Source's version chosen"
+                    : item.decision === "keep-local"
+                      ? "Local version kept"
+                      : item.decision === "source-taken"
+                        ? "Source's version taken by a later import"
+                        : "Undecided"}
+                </p>
+                {item.note ? (
+                  <p className="mt-1 text-xs text-muted">{item.note}</p>
+                ) : null}
+                {!item.decision ||
+                (item.decision !== "source-taken" &&
+                  item.disposition === "conflict") ? (
+                  <form
+                    action={decideItem}
+                    className="my-2 flex flex-wrap items-center gap-2"
+                  >
+                    <input type="hidden" name="runId" value={selected.id} />
+                    <input
+                      type="hidden"
+                      name="sourceId"
+                      value={item.sourceId}
+                    />
+                    <input
+                      className="min-w-40 flex-1 rounded-md border border-separator bg-background px-2 py-1 text-sm"
+                      name="note"
+                      required
+                      maxLength={2000}
+                      aria-label="Decision note"
+                      placeholder="Why this version stands"
+                    />
+                    <Button
+                      name="decision"
+                      type="submit"
+                      size="sm"
+                      value="take-source"
+                      variant="secondary"
+                    >
+                      Take the source{"'"}s version
+                    </Button>
+                    <Button
+                      name="decision"
+                      type="submit"
+                      size="sm"
+                      value="keep-local"
+                      variant="secondary"
+                    >
+                      Keep the local version
+                    </Button>
+                  </form>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
       {unmatched && (unmatched.authors.length > 0 || authorPage > 0) ? (
         <details
           id="import-authors"
@@ -514,9 +686,41 @@ export default async function ImportPage({
                     {person.source} · {person.sourceId}
                   </p>
                 </div>
-                <span className="text-muted">
+                <span className="flex flex-wrap items-center gap-2 text-muted">
                   {person._count.issues} issues · {person._count.comments}{" "}
                   comments
+                  {person.account ? (
+                    <span className="text-success">
+                      Matched to {person.account.name ?? person.account.email}
+                    </span>
+                  ) : person.userId ? (
+                    <span className="text-muted">Matched to a removed account</span>
+                  ) : (
+                    <form action={matchAuthor} className="flex items-center gap-1">
+                      <input name="id" type="hidden" value={person.id} />
+                      <input
+                        name="authors"
+                        type="hidden"
+                        value={authorPage}
+                      />
+                      <select
+                        aria-label="Match to an account"
+                        className="h-7 rounded-md border border-separator bg-background px-2 text-[12px] text-foreground"
+                        defaultValue=""
+                        name="userId"
+                      >
+                        <option value="">Match to an account…</option>
+                        {accounts.map((seat) => (
+                          <option key={seat.user.id} value={seat.user.id}>
+                            {seat.user.name ?? seat.user.email}
+                          </option>
+                        ))}
+                      </select>
+                      <Button size="sm" variant="secondary">
+                        Match
+                      </Button>
+                    </form>
+                  )}
                 </span>
               </li>
             ))}
@@ -533,6 +737,50 @@ export default async function ImportPage({
             )}
           </nav>
         </details>
+      ) : null}
+      {parked && (parked.count > 0 || manifests.length > 0) ? (
+        <section
+          className="mb-6 space-y-2 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
+          id="migration-history"
+        >
+          <h2 className="text-[14px] font-semibold text-foreground">
+            Migration history
+          </h2>
+          {manifests.length > 0 ? (
+            <ul className="space-y-1 text-[12px]">
+              {manifests.slice(0, 6).map((entry) => (
+                <li key={`${entry.runId}:${entry.resourceType}:${entry.version}`}>
+                  <span className="text-muted">
+                    {new Date(entry.createdAt).toLocaleString()} · manifest{" "}
+                    {entry.resourceType} · version {entry.version}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[12px] text-muted">
+              No import of this workspace has ended with a clean check yet, so
+              there is no manifest.
+            </p>
+          )}
+          {parked.count > 0 ? (
+            <div className="text-[12px]">
+              <p className="text-foreground">
+                {parked.count} relationship{parked.count === 1 ? "" : "s"}{" "}
+                parked until the other team is imported
+                {parked.oldestAt
+                  ? ` (the oldest since ${new Date(parked.oldestAt).toLocaleDateString()})`
+                  : ""}
+                .
+              </p>
+              <ul className="mt-1 space-y-0.5 text-muted">
+                {parked.sample.map((edge) => (
+                  <li key={edge}>{edge}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </section>
       ) : null}
       {runs.length > 1 ? (
         <section className="mb-6 space-y-2 rounded-xl border border-separator bg-overlay p-5 shadow-sm">

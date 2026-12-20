@@ -19,6 +19,12 @@ import {
   discussionScope,
   readableIssueScope,
 } from "@/lib/services/guest-scope";
+import { onTeam, writeScope } from "@/lib/services/effective-access";
+import {
+  recordStateTransition,
+  settleTriage,
+  triageRefusal,
+} from "@/lib/services/issue-state";
 import {
   emitDomainEvent,
   recordDomainEvent,
@@ -29,11 +35,18 @@ import {
   normalizeScale,
   SCALE_LABELS,
 } from "@/lib/estimate-points";
-import { STATUS_TO_TYPE, TYPE_TO_STATUS } from "@/lib/workflow";
+import {
+  STATUS_TO_TYPE,
+  TYPE_TO_STATUS,
+  defaultForType,
+  triageStateOf,
+  type StatusRow,
+} from "@/lib/workflow";
 import { getWorkflow, resolveStatus } from "@/lib/services/workflow";
 import { nextTriageAt, snoozeTriage } from "@/lib/triage";
 import { AuthError, ConflictError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
+import { parseAttachmentIds } from "@/lib/services/pending-uploads";
 import {
   bulkIssuesSchema,
   createIssueSchema,
@@ -255,26 +268,50 @@ export async function issueNeighbors(
   return { previous: previous?.number ?? null, next: next?.number ?? null };
 }
 
-export async function getIssueByNumber(teamId: string, number: number) {
-  return prisma.issue.findUnique({
-    where: { teamId_number: { teamId, number } },
+type IssueActor = { userId: string; role?: Role };
+
+const actorScope = (teamId: string, actor?: IssueActor) =>
+  actor ? writeScope(teamId, actor.userId, actor.role) : { teamId };
+
+/** One issue by number. With an actor, null unless that actor can read it. */
+export async function getIssueByNumber(
+  teamId: string,
+  number: number,
+  actor?: IssueActor,
+) {
+  const where = await actorScope(teamId, actor);
+
+  return prisma.issue.findFirst({
+    where: { teamId, number, ...where },
     include: issueInclude,
   });
 }
 
-export async function getIssueById(teamId: string, issueId: string) {
+/** One issue by id. With an actor, null unless that actor can read it. */
+export async function getIssueById(
+  teamId: string,
+  issueId: string,
+  actor?: IssueActor,
+) {
+  const where = await actorScope(teamId, actor);
+
   return prisma.issue.findFirst({
-    where: { id: issueId, teamId },
+    where: { id: issueId, ...where },
     include: issueInclude,
   });
 }
 
 /** A batch of the team's issues by id, for callers that already hold the ids. */
-export async function listIssuesByIds(teamId: string, ids: string[]) {
+export async function listIssuesByIds(
+  teamId: string,
+  ids: string[],
+  actor?: IssueActor,
+) {
   if (ids.length === 0) return [];
+  const where = await actorScope(teamId, actor);
 
   return prisma.issue.findMany({
-    where: { teamId, id: { in: ids } },
+    where: { id: { in: ids }, ...where },
     include: issueInclude,
   });
 }
@@ -328,6 +365,8 @@ export async function createIssue(
       : {};
   const clientMutationId =
     typeof raw.clientMutationId === "string" ? raw.clientMutationId : undefined;
+  // Files uploaded from the composer before the issue existed (pasted pictures).
+  const attachmentIds = parseAttachmentIds(raw.attachmentIds);
 
   if (clientMutationId) {
     const receipt = await prisma.mutationReceipt.findUnique({
@@ -436,6 +475,7 @@ export async function createIssue(
 
   // The workflow status is the source of truth; `status` is its type. Resolve both together so
   // a new issue always has a valid pair, whichever one the caller gave.
+  const namedState = issueData.workflowStatusId ?? null;
   const resolved = await resolveStatus(teamId, {
     workflowStatusId: issueData.workflowStatusId,
     status: issueData.status,
@@ -446,6 +486,10 @@ export async function createIssue(
     issueData.status = resolved.status;
     issueData.workflowStatusId = resolved.workflowStatusId;
   }
+  // Triage is a state: a new unassigned backlog issue of a team with Triage on starts there.
+  const states = await getWorkflow(teamId);
+  const triageState = triageStateOf(states);
+  const backlogState = defaultForType(states, "backlog");
 
   let createdEvent: DomainEvent | undefined;
   const issue = await prisma.$transaction(
@@ -457,12 +501,17 @@ export async function createIssue(
 
       if (labelIds.length) {
         const requested = [...new Set(labelIds)];
+        // The team's own labels and the workspace's shared ones (the same rule as
+        // `patchLabelsInTransaction`); a label of another team is not found.
         const active = await tx.label.findMany({
           where: {
-            teamId,
             id: { in: requested },
             retiredAt: null,
             isGroup: false,
+            OR: [
+              { teamId },
+              { teamId: null, workspace: { teams: { some: { id: teamId } } } },
+            ],
           },
           select: { id: true },
         });
@@ -491,8 +540,39 @@ export async function createIssue(
         issueData.projectId,
         issueData.milestoneId,
       );
+      const queued =
+        team.triageEnabled &&
+        issueData.status === "BACKLOG" &&
+        !issueData.assigneeId
+          ? new Date()
+          : null;
+      const atCreate = {
+        status: issueData.status ?? ("BACKLOG" as const),
+        assigneeId: issueData.assigneeId ?? null,
+        triageAt: queued,
+        workflowStatusId: issueData.workflowStatusId ?? null,
+      };
+
+      if (issueData.workflowStatusId === triageState?.id) {
+        const refusal = triageRefusal(atCreate);
+
+        if (refusal) throw new AuthError(refusal, "BAD_REQUEST", 400);
+      }
+      const settled = settleTriage({
+        enabled: team.triageEnabled,
+        triageStateId: triageState?.id ?? null,
+        backlogStateId: backlogState?.id ?? null,
+        before: atCreate,
+        after: atCreate,
+        namedState:
+          namedState !== null &&
+          namedState !== triageState?.id &&
+          namedState !== backlogState?.id,
+      });
+      const initialState =
+        states.find((row) => row.id === settled.workflowStatusId) ?? null;
       const maxOrder = await tx.issue.aggregate({
-        where: { teamId, status: issueData.status ?? "BACKLOG" },
+        where: { teamId, status: atCreate.status },
         _max: { order: true },
       });
 
@@ -517,7 +597,7 @@ export async function createIssue(
           milestoneId: issueData.milestoneId ?? null,
           phaseId: issueData.phaseId ?? null,
           kind: issueData.kind ?? "TASK",
-          workflowStatusId: issueData.workflowStatusId ?? null,
+          workflowStatusId: settled.workflowStatusId,
           parentId: issueData.parentId ?? null,
           creatorId: userId,
           // An issue created already started or finished still gets its timestamps.
@@ -527,21 +607,16 @@ export async function createIssue(
             { startedAt: null, completedAt: null, canceledAt: null },
             new Date(),
           ),
-          triageAt:
-            team.triageEnabled &&
-            issueData.status === "BACKLOG" &&
-            !issueData.assigneeId
-              ? new Date()
-              : null,
+          triageAt: settled.triageAt,
           order: (maxOrder._max.order ?? 0) + 1,
           revision: 0,
-          stateHistory: resolved
+          stateHistory: initialState
             ? {
                 create: {
                   sourceId: "verk:initial",
-                  stateId: resolved.workflowStatusId,
-                  name: resolved.name,
-                  type: STATUS_TO_TYPE[resolved.status],
+                  stateId: initialState.id,
+                  name: initialState.name,
+                  type: initialState.type,
                   startedAt: new Date(),
                 },
               }
@@ -556,6 +631,20 @@ export async function createIssue(
       await tx.issueSubscription.create({
         data: { issueId: created.id, userId },
       });
+
+      if (attachmentIds.length) {
+        const { linkPendingUploads } = await import(
+          "@/lib/services/pending-uploads"
+        );
+
+        await linkPendingUploads(
+          tx,
+          teamId,
+          created.id,
+          userId,
+          attachmentIds,
+        );
+      }
 
       if (issueData.assigneeId && issueData.assigneeId !== userId) {
         await tx.issueSubscription.upsert({
@@ -680,14 +769,14 @@ export async function updateIssue(
   labels?: LabelPatch,
 ) {
   const existing = await prisma.issue.findFirst({
-    where: { id: issueId, teamId },
+    // What the actor may read is what the actor may change.
+    where: { id: issueId, ...(await writeScope(teamId, userId, role)) },
   });
 
   if (!existing) {
     throw new AuthError("Issue not found", "NOT_FOUND", 404);
   }
   assertRole(role, "MEMBER");
-  void userId;
 
   const expected = parseRevision(input, ifMatch);
   const parsed = updateIssueSchema.parse(input);
@@ -725,16 +814,12 @@ export async function updateIssue(
     assigneeId: data.assigneeId,
   });
 
-  if (
-    triageAt &&
-    !(
-      await prisma.team.findUnique({
-        where: { id: teamId },
-        select: { triageEnabled: true },
-      })
-    )?.triageEnabled
-  )
-    triageAt = null;
+  const team = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: { triageEnabled: true },
+  });
+
+  if (triageAt && !team?.triageEnabled) triageAt = null;
 
   let ruleComment: string | undefined;
   let ruleLabel: string | undefined;
@@ -743,10 +828,7 @@ export async function updateIssue(
   // The team's statuses are read once and reused for every check below. A
   // status change used to read the same row up to three times, and each read
   // is a database round trip.
-  const statuses =
-    data.workflowStatusId !== undefined || data.status
-      ? await getWorkflow(teamId)
-      : [];
+  const statuses = await getWorkflow(teamId);
 
   // Keep `status` and `workflowStatusId` a matching pair on every change.
   if (data.workflowStatusId) {
@@ -824,6 +906,52 @@ export async function updateIssue(
     ruleLabel = rule?.addLabelId ?? undefined;
   }
 
+  // Triage is a state: settle it against what this write leaves, with the rule's assignee too.
+  const triageState = triageStateOf(statuses);
+  const backlogState = defaultForType(statuses, "backlog");
+  const before = {
+    status: existing.status,
+    assigneeId: existing.assigneeId,
+    triageAt: existing.triageAt,
+    workflowStatusId: existing.workflowStatusId,
+  };
+  const triageAfter = {
+    status: data.status ?? existing.status,
+    assigneeId:
+      data.assigneeId === undefined ? existing.assigneeId : data.assigneeId,
+    triageAt: triageAt === undefined ? existing.triageAt : triageAt,
+    workflowStatusId:
+      data.workflowStatusId === undefined
+        ? existing.workflowStatusId
+        : data.workflowStatusId,
+  };
+  const namedState =
+    data.workflowStatusId !== undefined &&
+    data.workflowStatusId !== triageState?.id &&
+    data.workflowStatusId !== backlogState?.id;
+
+  if (data.workflowStatusId && data.workflowStatusId === triageState?.id) {
+    const refusal = triageRefusal(triageAfter);
+
+    if (refusal) throw new AuthError(refusal, "BAD_REQUEST", 400);
+  }
+  const settled = settleTriage({
+    enabled: team?.triageEnabled ?? false,
+    triageStateId: triageState?.id ?? null,
+    backlogStateId: backlogState?.id ?? null,
+    before,
+    after: triageAfter,
+    namedState,
+  });
+  const settledState =
+    statuses.find((row) => row.id === settled.workflowStatusId) ?? null;
+
+  if (settledState && settled.workflowStatusId !== triageAfter.workflowStatusId) {
+    data.workflowStatusId = settledState.id;
+    data.status = TYPE_TO_STATUS[settledState.type];
+  }
+  triageAt = settled.triageAt;
+
   if (expected != null && existing.revision !== expected) {
     const current = await getIssueById(teamId, issueId);
 
@@ -898,6 +1026,10 @@ export async function updateIssue(
     });
 
     if (result.count === 0) return result;
+
+    // A move to another state opens a new history interval, wherever the move came from.
+    if (settledState && settled.workflowStatusId !== existing.workflowStatusId)
+      await recordStateTransition(tx, issueId, settledState, new Date());
 
     if (data.assigneeId && data.assigneeId !== existing.assigneeId) {
       const assignee = await tx.membership.findFirst({
@@ -1048,10 +1180,15 @@ export async function reorderIssue(
   teamId: string,
   input: unknown,
   ifMatch?: string | null,
+  actor?: { role: Role; userId: string },
 ) {
   const data = reorderIssueSchema.parse(input);
+  // A caller that names its actor may only move an issue that actor can read.
+  const scope = actor
+    ? await writeScope(teamId, actor.userId, actor.role)
+    : { teamId };
   const existing = await prisma.issue.findFirst({
-    where: { id: data.issueId, teamId },
+    where: { id: data.issueId, ...scope },
   });
 
   if (!existing) {
@@ -1070,31 +1207,80 @@ export async function reorderIssue(
     workflowStatusId: data.workflowStatusId,
     status: data.status,
   });
+  // Triage is a state: a drop on its column puts the issue in the queue, and a drop on any
+  // other column takes it out, the backlog column included.
+  const states = await getWorkflow(teamId);
+  const triageState = triageStateOf(states);
+  const backlogState = defaultForType(states, "backlog");
+  const team = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: { triageEnabled: true },
+  });
+  const status = placed?.status ?? data.status;
+  const after = {
+    status,
+    assigneeId: existing.assigneeId,
+    triageAt: existing.triageAt,
+    workflowStatusId:
+      placed?.workflowStatusId ?? existing.workflowStatusId ?? null,
+  };
 
-  const updated = await prisma.issue.updateMany({
-    where: {
-      id: data.issueId,
-      teamId,
-      ...(expected != null ? { revision: expected } : {}),
+  if (after.workflowStatusId === triageState?.id) {
+    const refusal = triageRefusal(after);
+
+    if (refusal) throw new AuthError(refusal, "BAD_REQUEST", 400);
+  }
+  const settled = settleTriage({
+    enabled: team?.triageEnabled ?? false,
+    triageStateId: triageState?.id ?? null,
+    backlogStateId: backlogState?.id ?? null,
+    before: {
+      status: existing.status,
+      assigneeId: existing.assigneeId,
+      triageAt: existing.triageAt,
+      workflowStatusId: existing.workflowStatusId,
     },
-    data: {
-      status: placed?.status ?? data.status,
-      order: data.order,
-      ...(placed ? { workflowStatusId: placed.workflowStatusId } : {}),
-      ...lifecycleStamps(
-        existing.status,
-        placed?.status ?? data.status,
-        existing,
-        new Date(),
-      ),
-      // A column change can keep the coarse status; the rule's stamp still goes.
-      ...(placed &&
-      (placed.workflowStatusId !== existing.workflowStatusId ||
-        placed.status !== existing.status)
-        ? { autoClosedAt: null }
-        : {}),
-      revision: { increment: 1 },
-    },
+    after,
+    namedState: after.workflowStatusId !== triageState?.id,
+  });
+  const target =
+    states.find((row) => row.id === settled.workflowStatusId) ?? null;
+  const statusAfter = target ? TYPE_TO_STATUS[target.type] : status;
+  const now = new Date();
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const result = await tx.issue.updateMany({
+      where: {
+        id: data.issueId,
+        ...scope,
+        ...(expected != null ? { revision: expected } : {}),
+      },
+      data: {
+        status: statusAfter,
+        order: data.order,
+        ...(target
+          ? { workflowStatusId: target.id }
+          : placed
+            ? { workflowStatusId: placed.workflowStatusId }
+            : {}),
+        ...lifecycleStamps(existing.status, statusAfter, existing, now),
+        // A column change can keep the coarse status; the rule's stamp still goes.
+        ...(placed &&
+        (placed.workflowStatusId !== existing.workflowStatusId ||
+          placed.status !== existing.status)
+          ? { autoClosedAt: null }
+          : {}),
+        ...(settled.triageAt !== existing.triageAt
+          ? { triageAt: settled.triageAt }
+          : {}),
+        revision: { increment: 1 },
+      },
+    });
+
+    if (result.count === 0) return result;
+    if (target && target.id !== existing.workflowStatusId)
+      await recordStateTransition(tx, data.issueId, target, now);
+    return result;
   });
 
   if (updated.count === 0) {
@@ -1192,7 +1378,8 @@ export async function deleteIssue(
   ifMatch?: string | null,
 ) {
   const existing = await prisma.issue.findFirst({
-    where: { id: issueId, teamId },
+    // What the actor may read is what the actor may change.
+    where: { id: issueId, ...(await writeScope(teamId, userId, role)) },
   });
 
   if (!existing) {
@@ -1418,7 +1605,8 @@ export async function archiveIssue(
 ) {
   assertRole(role, "MEMBER");
   const existing = await prisma.issue.findFirst({
-    where: { id: issueId, teamId },
+    // What the actor may read is what the actor may change.
+    where: { id: issueId, ...(await writeScope(teamId, userId, role)) },
   });
 
   if (!existing) throw new AuthError("Issue not found", "NOT_FOUND", 404);
@@ -1457,7 +1645,8 @@ export async function restoreIssue(
 ) {
   assertRole(role, "MEMBER");
   const existing = await prisma.issue.findFirst({
-    where: { id: issueId, teamId },
+    // What the actor may read is what the actor may change.
+    where: { id: issueId, ...(await writeScope(teamId, userId, role)) },
   });
 
   if (!existing) throw new AuthError("Issue not found", "NOT_FOUND", 404);
@@ -1692,21 +1881,266 @@ export async function restoreDeletedIssue(
     );
   }
   const restoredAt = now;
+  // What could not come back, named for whoever restored the issue.
+  const conflicts: string[] = [];
+  const lost = (what: string, before: number, after: number) => {
+    if (before !== after) conflicts.push(`${before - after} ${what}`);
+  };
 
   await prisma.$transaction(async (tx) => {
-    await tx.issue.create({
-      data: {
-        ...snapshot.issue,
-        revision: Number(snapshot.issue.revision ?? 0) + 1,
-        // The issue changed now, and that is what carries it back to every offline cache.
-        updatedAt: restoredAt,
-      } as Prisma.IssueUncheckedCreateInput,
-    });
+    // A relationship comes back only when what it points to still exists and still belongs
+    // here. Everything else is left out and reported, never silently and never half-attached.
+    const comments = commentsOf(snapshot);
+    const reactions = snapshot.comments.flatMap((comment) => comment.reactions);
+    const users = new Set<string>();
+
+    for (const id of [
+      snapshot.issue.creatorId,
+      snapshot.issue.assigneeId,
+      snapshot.issue.archivedById,
+    ])
+      if (id) users.add(String(id));
+    for (const comment of comments)
+      for (const id of [comment.authorId, comment.resolvingUserId])
+        if (id) users.add(id);
+    for (const reaction of reactions) users.add(reaction.userId);
+    for (const row of snapshot.subscriptions) users.add(row.userId);
+    const others = [
+      ...new Set([
+        ...snapshot.relationsFrom.map((row) => row.toIssueId),
+        ...snapshot.relationsTo.map((row) => row.fromIssueId),
+      ]),
+    ];
+    const [aliveRows, seats, states, labels, releases, documents, phases, related, parent, cycle, project] =
+      await Promise.all([
+        tx.user.findMany({
+          where: { id: { in: [...users] } },
+          select: { id: true },
+        }),
+        tx.membership.findMany({
+          where: { teamId, user: { disabled: false } },
+          select: { userId: true },
+        }),
+        tx.workflowStatus.findMany({
+          where: { teamId },
+          select: { id: true, key: true, type: true, position: true },
+        }),
+        tx.label.findMany({
+          where: {
+            id: { in: snapshot.labels.map((row) => row.labelId) },
+            OR: [
+              { teamId },
+              { teamId: null, workspace: { teams: { some: { id: teamId } } } },
+            ],
+          },
+          select: { id: true },
+        }),
+        tx.release.findMany({
+          where: {
+            id: { in: snapshot.releases.map((row) => row.releaseId) },
+            teamId,
+          },
+          select: { id: true },
+        }),
+        tx.document.findMany({
+          where: {
+            id: { in: snapshot.documentLinks.map((row) => row.documentId) },
+          },
+          select: { id: true },
+        }),
+        tx.projectPhase.findMany({
+          where: {
+            id: { in: snapshot.phaseRequirements.map((row) => row.phaseId) },
+          },
+          select: { id: true },
+        }),
+        others.length
+          ? tx.issue.findMany({
+              where: { id: { in: others }, teamId },
+              select: { id: true },
+            })
+          : [],
+        snapshot.issue.parentId
+          ? tx.issue.findFirst({
+              where: { id: snapshot.issue.parentId, teamId },
+              select: { id: true },
+            })
+          : null,
+        snapshot.issue.cycleId
+          ? tx.cycle.findFirst({
+              where: { id: snapshot.issue.cycleId, teamId },
+              select: { id: true },
+            })
+          : null,
+        snapshot.issue.projectId
+          ? tx.project.findFirst({
+              where: {
+                id: snapshot.issue.projectId,
+                ...onTeam(teamId),
+              },
+              select: { id: true },
+            })
+          : null,
+      ]);
+
+    const alive = new Set(aliveRows.map((row) => row.id));
+    // A seat on the team today is what lets a subscription come back; access that was
+    // revoked while the issue was deleted is not reinstated by restoring it.
+    const seated = new Set(seats.map((row) => row.userId));
+
+    if (!alive.has(String(snapshot.issue.creatorId)))
+      throw new AuthError(
+        "The account that created this issue is gone, so it cannot be restored as it was",
+        "CONFLICT",
+        409,
+      );
+
+    const keptComments = comments.filter((comment) =>
+      alive.has(comment.authorId),
+    );
+
+    lost("comment(s) whose author is gone", comments.length, keptComments.length);
+    const commentIds = new Set(keptComments.map((row) => row.id));
+
+    for (const comment of keptComments) {
+      // A reply whose thread root is gone keeps its place as a top-level comment.
+      if (comment.parentId && !commentIds.has(comment.parentId))
+        comment.parentId = null;
+      if (comment.resolvingUserId && !alive.has(comment.resolvingUserId))
+        comment.resolvingUserId = null;
+    }
+    const keptReactions = reactions.filter(
+      (row) => alive.has(row.userId) && commentIds.has(row.commentId),
+    );
+
+    lost("reaction(s)", reactions.length, keptReactions.length);
+    const keptSubscriptions = snapshot.subscriptions.filter((row) =>
+      seated.has(row.userId),
+    );
+
+    lost(
+      "subscription(s) of people who left the team",
+      snapshot.subscriptions.length,
+      keptSubscriptions.length,
+    );
+    const keep = <T, K>(rows: T[], key: (row: T) => K, among: Set<K>, what: string) => {
+      const kept = rows.filter((row) => among.has(key(row)));
+
+      lost(what, rows.length, kept.length);
+      return kept;
+    };
+    const keptLabels = keep(
+      snapshot.labels,
+      (row) => row.labelId,
+      new Set(labels.map((row) => row.id)),
+      "label(s) that no longer exist",
+    );
+    const keptReleases = keep(
+      snapshot.releases,
+      (row) => row.releaseId,
+      new Set(releases.map((row) => row.id)),
+      "release(s) that no longer exist",
+    );
+    const keptLinks = keep(
+      snapshot.documentLinks,
+      (row) => row.documentId,
+      new Set(documents.map((row) => row.id)),
+      "document link(s) to documents that are gone",
+    );
+    const keptRequirements = keep(
+      snapshot.phaseRequirements,
+      (row) => row.phaseId,
+      new Set(phases.map((row) => row.id)),
+      "phase requirement(s) of phases that are gone",
+    );
+    const relatedIds = new Set(related.map((row) => row.id));
+    const keptRelations = [
+      ...snapshot.relationsFrom.filter((row) => relatedIds.has(row.toIssueId)),
+      ...snapshot.relationsTo.filter((row) => relatedIds.has(row.fromIssueId)),
+    ];
+
+    lost(
+      "relation(s) to issues that are gone",
+      snapshot.relationsFrom.length + snapshot.relationsTo.length,
+      keptRelations.length,
+    );
+
+    // A file whose object is gone comes back as no attachment at all rather than a dead link.
+    let keptAttachments = snapshot.attachments;
+
+    if (snapshot.attachments.length) {
+      const { objectStorageConfigured, openObject } = await import(
+        "@/lib/object-storage"
+      );
+
+      if (objectStorageConfigured()) {
+        const present = await Promise.all(
+          snapshot.attachments.map(async (row) => {
+            try {
+              const object = await openObject(row.url);
+
+              if (object?.body) await object.body.cancel();
+              return true;
+            } catch {
+              return false;
+            }
+          }),
+        );
+
+        keptAttachments = snapshot.attachments.filter(
+          (_, index) => present[index],
+        );
+      }
+    }
+    lost(
+      "attachment(s) whose file is gone",
+      snapshot.attachments.length,
+      keptAttachments.length,
+    );
+
+    const issueRow = {
+      ...snapshot.issue,
+      revision: Number(snapshot.issue.revision ?? 0) + 1,
+      // The issue changed now, and that is what carries it back to every offline cache.
+      updatedAt: restoredAt,
+    } as Prisma.IssueUncheckedCreateInput;
+
+    if (issueRow.assigneeId && !seated.has(issueRow.assigneeId)) {
+      issueRow.assigneeId = null;
+      conflicts.push("the assignee, who is no longer on the team");
+    }
+    if (issueRow.archivedById && !alive.has(issueRow.archivedById))
+      issueRow.archivedById = null;
+    if (!states.some((row) => row.id === issueRow.workflowStatusId)) {
+      issueRow.workflowStatusId =
+        defaultForType(
+          states as StatusRow[],
+          STATUS_TO_TYPE[issueRow.status],
+        )?.id ?? null;
+      if (snapshot.issue.workflowStatusId)
+        conflicts.push("the status it was in, which no longer exists");
+    }
+    if (issueRow.parentId && !parent) {
+      issueRow.parentId = null;
+      conflicts.push("the parent issue");
+    }
+    if (issueRow.cycleId && !cycle) {
+      issueRow.cycleId = null;
+      conflicts.push("the cycle");
+    }
+    if (issueRow.projectId && !project) {
+      issueRow.projectId = null;
+      issueRow.milestoneId = null;
+      conflicts.push("the project");
+    }
+
+    await tx.issue.create({ data: issueRow });
     if (snapshot.readers?.length) {
       const members = await tx.membership.findMany({
         where: {
           teamId,
           userId: { in: snapshot.readers.map((r) => r.userId) },
+          user: { disabled: false },
         },
         select: { userId: true },
       });
@@ -1729,18 +2163,14 @@ export async function restoreDeletedIssue(
         now,
       );
     }
-    await tx.issueLabel.createMany({ data: snapshot.labels });
-    await tx.comment.createMany({ data: commentsOf(snapshot) });
-    await tx.commentReaction.createMany({
-      data: snapshot.comments.flatMap((comment) => comment.reactions),
-    });
-    await tx.attachment.createMany({ data: snapshot.attachments });
+    await tx.issueLabel.createMany({ data: keptLabels });
+    await tx.comment.createMany({ data: keptComments });
+    await tx.commentReaction.createMany({ data: keptReactions });
+    await tx.attachment.createMany({ data: keptAttachments });
     await tx.issueLink.createMany({ data: snapshot.links });
-    await tx.issueRelation.createMany({
-      data: [...snapshot.relationsFrom, ...snapshot.relationsTo],
-    });
-    await tx.issueSubscription.createMany({ data: snapshot.subscriptions });
-    await tx.issueRelease.createMany({ data: snapshot.releases });
+    await tx.issueRelation.createMany({ data: keptRelations });
+    await tx.issueSubscription.createMany({ data: keptSubscriptions });
+    await tx.issueRelease.createMany({ data: keptReleases });
     for (const request of snapshot.requests) {
       await tx.customerRequest.updateMany({
         where: {
@@ -1758,17 +2188,27 @@ export async function restoreDeletedIssue(
         data: { issueId, detachedIssueId: null, revision: { increment: 1 } },
       });
     }
-    await tx.documentLink.createMany({ data: snapshot.documentLinks });
-    await tx.phaseRequirement.createMany({ data: snapshot.phaseRequirements });
+    await tx.documentLink.createMany({ data: keptLinks });
+    await tx.phaseRequirement.createMany({ data: keptRequirements });
     await tx.issueActivity.createMany({ data: snapshot.activities });
     if (snapshot.stateHistory?.length)
       await tx.issueStateHistory.createMany({ data: snapshot.stateHistory });
-    // The sub-issues lost their parent when it was deleted. They get it back, unless they
-    // were given another one meanwhile.
-    await tx.issue.updateMany({
-      where: { id: { in: snapshot.children }, teamId, parentId: null },
+    // The sub-issues lost their parent when it was deleted. They get it back unless they
+    // were given another one or moved to another team meanwhile: those are left as they are.
+    const reattached = await tx.issue.updateMany({
+      where: {
+        id: { in: snapshot.children },
+        teamId,
+        parentId: null,
+      },
       data: { parentId: issueId },
     });
+
+    lost(
+      "sub-issue(s) that were given another parent or left the team",
+      snapshot.children.length,
+      reattached.count,
+    );
     // The tombstone told every cache the issue is gone, so it must not say so again.
     await tx.issueDeletion.delete({ where: { issueId } });
   });
@@ -1780,7 +2220,8 @@ export async function restoreDeletedIssue(
       actorId: userId,
       resourceType: "issue",
       resourceId: issueId,
-      payload: { wasDeleted: true },
+      // What the restore left out, so the person who restored it can be told.
+      payload: { wasDeleted: true, conflicts },
     },
     { bestEffort: true },
   );
@@ -1831,7 +2272,7 @@ export async function bulkUpdateIssues(
   }
   const ids = [...new Set(data.ids)];
   const found = await prisma.issue.findMany({
-    where: { teamId, id: { in: ids } },
+    where: { id: { in: ids }, ...(await writeScope(teamId, userId, role)) },
     select: { id: true, creatorId: true },
   });
   const byId = new Map(found.map((row) => [row.id, row]));

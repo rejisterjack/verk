@@ -1,3 +1,5 @@
+import { cache } from "react";
+
 import { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
@@ -21,9 +23,13 @@ export const AUDIT_ACTIONS = {
   "team.deleted": "Deleted the team",
   "workflow.changed": "Changed the workflow",
   "oauth_app.created": "Registered an OAuth app",
+  "oauth_app.updated": "Changed an OAuth app's name, redirect URIs or secret",
   "oauth_app.deleted": "Deleted an OAuth app",
   "oauth_token.created": "Authorized an app to act as a member",
+  "oauth_token.rotated": "Refreshed an app's access token",
   "oauth_token.revoked": "Revoked an app's access",
+  "service_account.created": "Created a service account",
+  "service_account.revoked": "Revoked a service account",
   "automation.created": "Created an automation",
   "automation.toggled": "Enabled or disabled an automation",
   "automation.deleted": "Deleted an automation",
@@ -70,6 +76,43 @@ async function resolveWorkspaceId(teamId: string): Promise<string | null> {
     return team?.workspaceId ?? null;
   } catch {
     return null;
+  }
+}
+
+/** The oldest team of a workspace, which stands in for a workspace-level object in the team-keyed log. Resolved once per request. */
+const standInTeam = cache(async (workspaceId: string) =>
+  prisma.team.findFirst({
+    where: { workspaceId },
+    select: { id: true },
+    orderBy: { createdAt: "asc" },
+  }),
+);
+
+/**
+ * An audit row for a workspace-level object — a workspace key, a service account, an OAuth
+ * grant — that belongs to no team. The log hangs every row off a team, so one of the
+ * workspace's teams stands in: the team the caller names, else the oldest team of the
+ * workspace. Best effort like `recordAudit`.
+ */
+export async function recordWorkspaceAudit(
+  event: Omit<AuditEvent, "teamId"> & { workspaceId: string; teamId?: string },
+): Promise<void> {
+  try {
+    const teamId = event.teamId ?? (await standInTeam(event.workspaceId))?.id;
+
+    if (!teamId) return;
+
+    return await recordAudit({
+      ...event,
+      teamId,
+      workspaceId: event.workspaceId,
+    });
+  } catch (error) {
+    logger.error(
+      "audit.write_failed",
+      { action: event.action, scope: "workspace" },
+      error,
+    );
   }
 }
 

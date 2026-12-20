@@ -1,10 +1,16 @@
+import type { NextAuthRequest } from "next-auth";
 import type { NextFetchEvent, NextRequest } from "next/server";
 
 import NextAuth from "next-auth";
 import { NextResponse, after } from "next/server";
 
+import { renderableShape } from "@/lib/canonical-urls";
+import { canonicalUrlResponse } from "@/lib/canonical-redirects";
 import { authConfig } from "@/lib/auth.config";
-import { knowledgeWorkspaceEnabled } from "@/lib/feature-flags";
+import {
+  canonicalUrlsEnabled,
+  knowledgeWorkspaceEnabled,
+} from "@/lib/feature-flags";
 import {
   REQUEST_ID_HEADER,
   newRequestId,
@@ -23,7 +29,52 @@ type InlineAuth = (
   event: NextFetchEvent,
 ) => Promise<Response>;
 
-const auth = NextAuth(authConfig).auth as unknown as InlineAuth;
+/** The wrapped form: the gate, then the handler with `request.auth` set, which may decline. */
+type GatedAuth = (
+  request: NextRequest,
+  event: NextFetchEvent,
+) => Promise<Response | undefined>;
+
+const nextAuth = NextAuth(authConfig).auth;
+const auth = nextAuth as unknown as InlineAuth;
+
+const canonicalUrls = canonicalUrlsEnabled();
+
+/**
+ * With canonical URLs on (ADR 0024), the session gate doubles as the canonical-URL handler's
+ * session read: one token check serves the redirect decision and the page. Off, the gate is
+ * the inline form it always was.
+ */
+const gated: GatedAuth = canonicalUrls
+  ? (nextAuth(gatedMiddleware) as unknown as GatedAuth)
+  : async () => undefined;
+
+/** Where Auth.js sends a signed-out visitor: the sign-in page, back to the same URL. */
+function signInUrl(request: NextRequest) {
+  const url = request.nextUrl.clone();
+
+  url.pathname = authConfig.pages.signIn;
+  url.searchParams.set("callbackUrl", request.nextUrl.href);
+
+  return url;
+}
+
+/**
+ * Auth.js runs a wrapped handler even when `authorized` answered `false` — it expects the
+ * handler to look at `request.auth` itself — so the gate's own verdict is applied here, exactly
+ * as the inline form would have, before the canonical-URL handler gets a turn.
+ */
+async function gatedMiddleware(request: NextAuthRequest) {
+  const verdict = await authConfig.callbacks.authorized?.({
+    request,
+    auth: request.auth,
+  });
+
+  if (verdict instanceof Response) return verdict;
+  if (verdict === false) return NextResponse.redirect(signInUrl(request));
+
+  return canonicalUrlResponse(request, request.auth?.user?.id);
+}
 
 const isDev = process.env.NODE_ENV === "development";
 
@@ -97,6 +148,8 @@ function forwardRequestHeaders(response: Response, headers: Headers) {
  *   well-formed incoming `x-request-id` is kept, anything else gets a fresh one, and it
  *   is echoed back so a report from the browser can be matched to the logs that served it.
  * - A switched-off knowledge surface answers 404 on its REST routes, exactly like its pages.
+ * - With `VERK_CANONICAL_URLS=1`, the Linear-shaped deep links render under their own address
+ *   and their legacy `/t/…` twins redirect to them (lib/canonical-redirects.ts).
  * - After a write that may have queued work, the job queue is drained briefly, so
  *   deliveries and reindexing do not wait for the daily cron.
  */
@@ -133,8 +186,23 @@ export default async function proxy(
   let response: Response;
 
   if (isProtectedPage(pathname)) {
-    response = await auth(request, event);
-    if (contentSecurityPolicy) forwardRequestHeaders(response, request.headers);
+    // The gate answers with a redirect when the visitor is signed out, or with the canonical
+    // redirect (ADR 0024) when the path has one; otherwise it declines and the page renders.
+    response =
+      (await (canonicalUrls ? gated(request, event) : auth(request, event))) ??
+      NextResponse.next({ request: { headers: request.headers } });
+    // A response the gate built itself forwards the request headers already.
+    if (
+      contentSecurityPolicy &&
+      !response.headers.has("x-middleware-override-headers")
+    ) {
+      forwardRequestHeaders(response, request.headers);
+    }
+  } else if (canonicalUrls && renderableShape(pathname)) {
+    // A Linear-shaped URL is not a gated page; only the canonical handler wants a session.
+    response =
+      (await gated(request, event)) ??
+      NextResponse.next({ request: { headers: request.headers } });
   } else {
     response = isDocument
       ? NextResponse.next({ request: { headers: request.headers } })

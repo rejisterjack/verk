@@ -15,6 +15,7 @@ import type {
   SavedView,
   IssueTemplate,
   Attachment,
+  Role,
 } from "@/lib/generated/prisma/client";
 import type { WorkspaceAccess } from "./workspace-access";
 
@@ -28,6 +29,7 @@ import {
   notificationInstant,
 } from "./linear-notifications";
 import { canSeeIssue } from "./guest-scope";
+import { workspaceRoleOf } from "./effective-access";
 import { linearDelivery } from "./linear-delivery";
 import { linearWebhooks } from "./linear-webhooks";
 import { addProjectUpdate, changeProjectUpdate } from "./surface";
@@ -50,7 +52,11 @@ import {
   priorityLabel,
   estimateValue,
 } from "@/lib/priority";
-import { connection, type PageArgs } from "@/lib/graphql/linear/connection";
+import {
+  connection,
+  pageOrder,
+  type PageArgs,
+} from "@/lib/graphql/linear/connection";
 import {
   issueFilter,
   userFilter,
@@ -119,14 +125,73 @@ export function linearApi(ctx: WorkspaceAccess) {
   const origin = (process.env.AUTH_URL ?? "").replace(/\/$/, "");
   const userScope = { memberships: { some: { teamId: { in: teamIds } } } };
 
+  // The workspace seat of each user in a page, loaded once for the page: `admin`, `owner` and
+  // `guest` are the seat's role, which no team membership implies.
+  const seats = new Map<string, Promise<Role | null>>();
+  const seat = (id: string) => {
+    if (!seats.has(id)) seats.set(id, workspaceRoleOf(workspace.id, id));
+
+    return seats.get(id)!;
+  };
+  const seatsOf = async (ids: string[]) => {
+    const rows = await prisma.workspaceMember.findMany({
+      where: { workspaceId: workspace.id, userId: { in: ids } },
+      select: { userId: true, role: true },
+    });
+    const held = new Map(rows.map((row) => [row.userId, row.role]));
+
+    for (const id of ids) seats.set(id, Promise.resolve(held.get(id) ?? null));
+  };
   function userNode(u: Prisma.UserGetPayload<{ select: typeof userSelect }>) {
+    const displayName = u.name || u.email;
+
     return {
       ...dates(u),
-      name: u.name || u.email,
-      displayName: u.name || u.email,
+      name: displayName,
+      displayName,
       avatarUrl: u.image,
+      initials: displayName
+        .split(/\s+/)
+        .map((part) => part[0]?.toUpperCase() ?? "")
+        .join("")
+        .slice(0, 2),
       active: !u.disabled,
       isMe: u.id === userId,
+      isAssignable: !u.disabled,
+      isMentionable: !u.disabled,
+      admin: async () => {
+        const role = await seat(u.id);
+
+        return role === "ADMIN" || role === "OWNER";
+      },
+      owner: async () => (await seat(u.id)) === "OWNER",
+      guest: async () => (await seat(u.id)) === "GUEST",
+      organization,
+      createdIssueCount: () =>
+        prisma.issue.count({
+          where: { AND: [ctx.issues, { creatorId: u.id, archivedAt: null }] },
+        }),
+      assignedIssues: (a: Issues) => issues(a, { assigneeId: u.id }),
+      createdIssues: (a: Issues) => issues(a, { creatorId: u.id }),
+      teams: (a: Page<typeof teamFilter>) =>
+        connection(
+          "Team",
+          a,
+          (page) =>
+            prisma.team.findMany({
+              ...page,
+              where: {
+                id: { in: teamIds },
+                AND: [
+                  teamFilter(a.filter),
+                  { memberships: { some: { userId: u.id } } },
+                ],
+              },
+              orderBy: pageOrder(a),
+              select: { id: true },
+            }),
+          (row) => team(row.id),
+        ),
     };
   }
   const people = new Map<string, Promise<Node | null>>();
@@ -151,21 +216,53 @@ export function linearApi(ctx: WorkspaceAccess) {
       "User",
       args,
       (page) =>
-        prisma.user.findMany({
-          ...page,
-          where: { AND: [userScope, extra, userFilter(args.filter, userId)] },
-          orderBy: [...orderBy],
-          select: userSelect,
-        }),
+        prisma.user
+          .findMany({
+            ...page,
+            where: {
+              AND: [
+                userScope,
+                extra,
+                userFilter(args.filter, userId),
+                ...(args.includeDisabled ? [] : [{ disabled: false }]),
+              ],
+            },
+            orderBy: pageOrder(args),
+            select: userSelect,
+          })
+          .then(async (rows) => {
+            await seatsOf(rows.map((row) => row.id));
+
+            return rows;
+          }),
       userNode,
     );
   }
   function team(id: string): Node {
     const row = ctx.teams.get(id)?.team ?? fail();
+    const children = [...ctx.teams.values()].flatMap((entry) =>
+      entry.team.parentId === id ? [entry.team.id] : [],
+    );
 
     return {
       ...dates(row),
       key: resolveTeamKey(row),
+      displayName: row.name,
+      description: null,
+      private: row.isPrivate,
+      timezone: row.timezone,
+      organization,
+      // A parent the caller cannot see is unknown to them, as Linear treats it.
+      parent: () =>
+        row.parentId && ctx.teams.has(row.parentId) ? team(row.parentId) : null,
+      issueCount: ({ includeArchived }: { includeArchived?: boolean }) =>
+        prisma.issue.count({
+          where: {
+            teamId: id,
+            archivedAt: includeArchived ? undefined : null,
+            AND: [ctx.issues],
+          },
+        }),
       templates: (a: PageArgs) =>
         connection(
           "Template",
@@ -175,7 +272,7 @@ export function linearApi(ctx: WorkspaceAccess) {
               include: templateInclude,
               ...page,
               where: { teamId: id },
-              orderBy: [...orderBy],
+              orderBy: pageOrder(a),
             }),
           templateNode,
         ),
@@ -187,7 +284,10 @@ export function linearApi(ctx: WorkspaceAccess) {
       },
       members: (a: Page<typeof userFilter>) =>
         users(a, { memberships: { some: { teamId: id } } }),
-      issues: (a: Issues) => issues(a, { teamId: id }),
+      issues: (a: Issues & { includeSubTeams?: boolean }) =>
+        issues(a, {
+          teamId: a.includeSubTeams ? { in: [id, ...children] } : id,
+        }),
       states: (a: Page<typeof stateFilter>) => states(a, id),
       cycles: (a: Page<NamedFilter>) => cycles(a, id),
       labels: (a: Page<NamedFilter>) => labels(a, { teamId: id }),
@@ -201,11 +301,21 @@ export function linearApi(ctx: WorkspaceAccess) {
         prisma.team.findMany({
           ...page,
           where: { id: { in: teamIds }, AND: [teamFilter(args.filter)] },
-          orderBy: [...orderBy],
+          orderBy: pageOrder(args),
           select: { id: true },
         }),
       (row) => team(row.id),
     );
+  }
+  function organization() {
+    return {
+      ...dates(workspace),
+      urlKey: workspace.slug,
+      gitBranchFormat: null,
+      logoUrl: null,
+      teams,
+      users: (a: Page<typeof userFilter>) => users(a),
+    };
   }
   type NamedFilter = (
     f?: NonNullable<Parameters<typeof named>[0]> & {
@@ -215,8 +325,7 @@ export function linearApi(ctx: WorkspaceAccess) {
   function workflowNode(s: Prisma.WorkflowStatusGetPayload<object>) {
     return {
       ...s,
-      type:
-        s.key === "duplicate" && s.type === "canceled" ? "duplicate" : s.type,
+      type: s.type,
       team: () => team(s.teamId),
     };
   }
@@ -248,7 +357,7 @@ export function linearApi(ctx: WorkspaceAccess) {
         });
         return group ? labelNode(group) : null;
       },
-      children: (a: PageArgs) =>
+      children: (a: Page<NamedFilter>) =>
         labels(
           a,
           l.isGroup ? { teamId: l.teamId, group: l.name } : { id: { in: [] } },
@@ -309,7 +418,7 @@ export function linearApi(ctx: WorkspaceAccess) {
             retiredAt: a.includeArchived || extra.issues ? undefined : null,
             team: a.filter?.team ? teamFilter(a.filter.team) : undefined,
           },
-          orderBy: [...orderBy],
+          orderBy: pageOrder(a),
         }),
       labelNode,
     );
@@ -360,7 +469,10 @@ export function linearApi(ctx: WorkspaceAccess) {
             ...named(a.filter),
             project: { AND: [ctx.projects, named(a.filter?.project)] },
           },
-          orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+          // Milestones sit in their own order unless the client asks for Linear's.
+          orderBy: a.orderBy
+            ? pageOrder(a)
+            : [{ sortOrder: "asc" }, { id: "asc" }],
         }),
       milestoneNode,
     );
@@ -391,7 +503,7 @@ export function linearApi(ctx: WorkspaceAccess) {
             id: named(a.filter).id,
             project: { AND: [ctx.projects, named(a.filter?.project)] },
           },
-          orderBy: [...orderBy],
+          orderBy: pageOrder(a),
         }),
       updateNode,
     );
@@ -459,7 +571,7 @@ export function linearApi(ctx: WorkspaceAccess) {
         prisma.projectDependency.findMany({
           ...page,
           where: { ...dependencyScope, projectId, dependsOnId },
-          orderBy: [...orderBy],
+          orderBy: pageOrder(a),
         }),
       dependencyNode,
     );
@@ -524,7 +636,7 @@ export function linearApi(ctx: WorkspaceAccess) {
       ...dates(p),
       description: p.summary,
       lead: () => person(p.leadId),
-      teams: (a: PageArgs) =>
+      teams: (a: Page<typeof teamFilter>) =>
         connection(
           "Team",
           a,
@@ -533,13 +645,14 @@ export function linearApi(ctx: WorkspaceAccess) {
               ...page,
               where: {
                 id: { in: teamIds },
+                AND: [teamFilter(a.filter)],
                 OR: [
                   { id: p.teamId },
                   { projectContributions: { some: { projectId: p.id } } },
                 ],
               },
               select: { id: true },
-              orderBy: [...orderBy],
+              orderBy: pageOrder(a),
             }),
           (row) => team(row.id),
         ),
@@ -577,7 +690,7 @@ export function linearApi(ctx: WorkspaceAccess) {
             AND: [ctx.projects, named(a.filter)],
             archivedAt: a.includeArchived ? undefined : null,
           },
-          orderBy: [...orderBy],
+          orderBy: pageOrder(a),
         }),
       projectNode,
     );
@@ -622,7 +735,7 @@ export function linearApi(ctx: WorkspaceAccess) {
             team: a.filter?.team ? teamFilter(a.filter.team) : undefined,
             archivedAt: a.includeArchived ? undefined : null,
           },
-          orderBy: [...orderBy],
+          orderBy: pageOrder(a),
         }),
       cycleNode,
     );
@@ -718,7 +831,7 @@ export function linearApi(ctx: WorkspaceAccess) {
               archivedAt: issueId || a.includeArchived ? undefined : null,
             },
           },
-          orderBy: [...orderBy],
+          orderBy: pageOrder(a),
         }),
       commentNode,
     );
@@ -831,9 +944,9 @@ export function linearApi(ctx: WorkspaceAccess) {
           }),
         ),
       children: (a: Issues) => issues(a, { parentId: i.id }),
-      labels: (a: PageArgs) =>
+      labels: (a: Page<NamedFilter>) =>
         labels(a, { teamId: i.teamId, issues: { some: { issueId: i.id } } }),
-      subscribers: (a: PageArgs) =>
+      subscribers: (a: Page<typeof userFilter>) =>
         users(a, { issueSubscriptions: { some: { issueId: i.id } } }),
       comments: (a: PageArgs) => comments(a, i.id),
       attachments: (a: PageArgs) => attachments(a, i.id),
@@ -919,7 +1032,7 @@ export function linearApi(ctx: WorkspaceAccess) {
         prisma.issueRelation.findMany({
           ...page,
           where: { ...relationScope, fromIssueId, toIssueId },
-          orderBy: [...orderBy],
+          orderBy: pageOrder(a),
         }),
       relationNode,
     );
@@ -1208,16 +1321,12 @@ export function linearApi(ctx: WorkspaceAccess) {
               ...named(a.filter),
               team: teamFilter(a.filter?.team),
             },
-            orderBy: [...orderBy],
+            orderBy: pageOrder(a),
           }),
         viewNode,
       ),
     viewer: () => person(userId),
-    organization: () => ({
-      ...dates(workspace),
-      urlKey: workspace.slug,
-      teams,
-    }),
+    organization,
     user: ({ id }: { id: string }) => person(id),
     team: ({ id }: { id: string }) => team(id),
     teams,

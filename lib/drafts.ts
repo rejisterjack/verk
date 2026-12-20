@@ -13,6 +13,8 @@ export const DRAFT_FIELDS = [
   "estimate",
   "startDate",
   "parentIssue",
+  "parentId",
+  "templateId",
   "repeatFrequency",
   "repeatEvery",
   "repeatAt",
@@ -29,11 +31,23 @@ export type DraftField = (typeof DRAFT_FIELDS)[number];
 
 export type DraftFields = Partial<Record<DraftField, string>> & {
   labelIds?: string[];
+  /** Pictures uploaded from the composer; re-linked when the draft is published. */
+  attachmentIds?: string[];
 };
 
 export const MAX_DRAFTS_PER_USER = 50;
 const MAX_TEXT = 20_000;
 const MAX_LABELS = 50;
+const MAX_ATTACHMENT_IDS = 25;
+
+function idList(input: unknown, max: number): string[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  const ids = input
+    .filter((id): id is string => typeof id === "string" && id.length > 0)
+    .map((id) => id.slice(0, 60));
+
+  return ids.length ? [...new Set(ids)].slice(0, max) : undefined;
+}
 
 export function sanitizeDraftFields(input: unknown): DraftFields {
   if (!input || typeof input !== "object") return {};
@@ -47,13 +61,11 @@ export function sanitizeDraftFields(input: unknown): DraftFields {
       out[field] = value.slice(0, field === "description" ? MAX_TEXT : 300);
     }
   }
-  if (Array.isArray(raw.labelIds)) {
-    const ids = raw.labelIds
-      .filter((id): id is string => typeof id === "string" && id.length > 0)
-      .map((id) => id.slice(0, 60));
+  const labelIds = idList(raw.labelIds, MAX_LABELS);
+  const attachmentIds = idList(raw.attachmentIds, MAX_ATTACHMENT_IDS);
 
-    if (ids.length) out.labelIds = [...new Set(ids)].slice(0, MAX_LABELS);
-  }
+  if (labelIds) out.labelIds = labelIds;
+  if (attachmentIds) out.attachmentIds = attachmentIds;
 
   return out;
 }
@@ -92,11 +104,15 @@ export function draftToIssueInput(fields: DraftFields) {
     projectId: fields.projectId ?? null,
     milestoneId: fields.milestoneId ?? null,
     labelIds: fields.labelIds ?? [],
+    ...(fields.attachmentIds?.length
+      ? { attachmentIds: fields.attachmentIds }
+      : {}),
   };
 }
 export function formToDraftFields(formData: FormData): DraftFields {
   return sanitizeDraftFields({
     ...Object.fromEntries(DRAFT_FIELDS.map((key) => [key, formData.get(key)])),
     labelIds: formData.getAll("labelIds"),
+    attachmentIds: formData.getAll("attachmentIds"),
   });
 }

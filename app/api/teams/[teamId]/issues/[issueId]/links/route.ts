@@ -12,7 +12,7 @@
 
 import { NextRequest } from "next/server";
 
-import { authenticateRequest, jsonError } from "@/lib/api-auth";
+import { authenticateRequest, jsonError, readableIssue } from "@/lib/api-auth";
 import {
   addIssueLink,
   deleteIssueLink,
@@ -26,8 +26,9 @@ export async function GET(
   try {
     const { teamId, issueId } = await context.params;
 
-    await authenticateRequest(request, teamId, "GUEST");
+    const auth = await authenticateRequest(request, teamId, "GUEST");
 
+    await readableIssue(teamId, issueId, auth);
     return Response.json({ links: await listIssueLinks(teamId, issueId) });
   } catch (error) {
     return jsonError(error);
@@ -41,7 +42,9 @@ export async function POST(
   try {
     const { teamId, issueId } = await context.params;
 
-    await authenticateRequest(request, teamId, "MEMBER");
+    const auth = await authenticateRequest(request, teamId, "MEMBER");
+
+    await readableIssue(teamId, issueId, auth);
     const link = await addIssueLink(teamId, issueId, await request.json());
 
     return Response.json(link, { status: 201 });
@@ -57,12 +60,13 @@ export async function DELETE(
   try {
     const { teamId, issueId } = await context.params;
 
-    await authenticateRequest(request, teamId, "MEMBER");
+    const auth = await authenticateRequest(request, teamId, "MEMBER");
     const body = (await request.json()) as { id?: string };
 
     if (!body.id) {
       return Response.json({ error: "id required" }, { status: 400 });
     }
+    await readableIssue(teamId, issueId, auth);
     await deleteIssueLink(teamId, issueId, body.id);
 
     return Response.json({ ok: true });

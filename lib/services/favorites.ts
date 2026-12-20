@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import { onTeam } from "@/lib/services/effective-access";
 import { resolveTeamKeys } from "@/lib/services/team-keys";
 
 export const FAVORITE_KINDS = [
@@ -60,7 +61,7 @@ async function resolveTarget(
     }
     case "project": {
       const row = await prisma.project.findFirst({
-        where: { id: targetId, teamId },
+        where: { id: targetId, ...onTeam(teamId) },
         select: { name: true },
       });
 
@@ -135,7 +136,7 @@ export async function listFavorites(
         select: { id: true, number: true, title: true },
       }),
       prisma.project.findMany({
-        where: { teamId, id: { in: ids("project") } },
+        where: { ...onTeam(teamId), id: { in: ids("project") } },
         select: { id: true, name: true },
       }),
       prisma.cycle.findMany({

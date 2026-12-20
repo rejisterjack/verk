@@ -65,6 +65,8 @@ export const createTeamSchema = z.object({
   key: teamKeySchema.optional(),
   /** When set, the team joins this workspace; otherwise one is created for it. */
   workspaceId: z.string().min(1).optional(),
+  /** Nesting under another team of the workspace. It organizes teams; it grants no access. */
+  parentId: z.string().cuid().nullable().optional(),
 });
 
 export const updateTeamSchema = z.object({
@@ -96,6 +98,15 @@ export const updateTeamSchema = z.object({
     .nullable()
     .optional(),
   cycleCooldownDays: z.number().int().min(0).max(30).optional(),
+  /** ISO weekday a generated cycle starts on; null follows the previous cycle's end. */
+  cycleStartWeekday: z.number().int().min(1).max(7).nullable().optional(),
+  /** Hour of the day, in the team's timezone; null keeps the previous cycle's end time. */
+  cycleStartHour: z.number().int().min(0).max(23).nullable().optional(),
+  cycleRolloverPolicy: z.enum(["carry", "backlog", "close"]).optional(),
+  cycleCarryCompletedCycles: z.number().int().min(0).max(4).optional(),
+  cycleAutoAssignDueDate: z.boolean().optional(),
+  cycleDefaultAssigneeId: z.string().min(1).max(64).nullable().optional(),
+  upcomingCycles: z.number().int().min(1).max(6).optional(),
   triageEnabled: z.boolean().optional(),
   triageOwnerId: z.string().cuid().nullable().optional(),
   slackWebhookUrl: z.string().url().nullable().optional(),
@@ -241,6 +252,9 @@ export const createCycleSchema = z
     startDate: z.coerce.date(),
     endDate: z.coerce.date(),
     isActive: z.boolean().optional(),
+    capacityPoints: z.number().int().min(0).max(1000).nullable().optional(),
+    /** Holidays and other non-working days inside the window; the ideal line holds on them. */
+    exceptionDates: z.array(z.coerce.date()).max(60).optional(),
   })
   .refine((d) => d.endDate >= d.startDate, {
     message: "End date must be on or after start date",
@@ -254,6 +268,7 @@ export const updateCycleSchema = z
     endDate: z.coerce.date().optional(),
     isActive: z.boolean().optional(),
     capacityPoints: z.number().int().min(0).max(1000).nullable().optional(),
+    exceptionDates: z.array(z.coerce.date()).max(60).optional(),
   })
   .refine((d) => !d.startDate || !d.endDate || d.endDate >= d.startDate, {
     message: "End date must be on or after start date",

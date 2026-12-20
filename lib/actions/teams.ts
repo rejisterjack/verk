@@ -32,6 +32,17 @@ function rulePeriod(value: FormDataEntryValue | null): number | null {
     : null;
 }
 
+/** A cleared number field posts "", which is a setting switched off rather than zero. */
+function numberOrNull(
+  value: FormDataEntryValue | null,
+  empty: number | null,
+): number | null {
+  const text = String(value ?? "").trim();
+  const number = Number(text);
+
+  return text === "" ? empty : Number.isFinite(number) ? number : empty;
+}
+
 export async function updateTeamAction(teamSlug: string, formData: FormData) {
   const { team, membership, user } = await requireTeamBySlug(teamSlug, "ADMIN");
   const name = String(formData.get("name") ?? "") || undefined;
@@ -88,6 +99,42 @@ export async function updateTeamAction(teamSlug: string, formData: FormData) {
         ...(formData.has("cycleCooldownDays")
           ? {
               cycleCooldownDays: Number(formData.get("cycleCooldownDays") || 0),
+            }
+          : {}),
+        ...(formData.has("cycleStartWeekday")
+          ? {
+              cycleStartWeekday: numberOrNull(
+                formData.get("cycleStartWeekday"),
+                null,
+              ),
+            }
+          : {}),
+        ...(formData.has("cycleStartHour")
+          ? { cycleStartHour: numberOrNull(formData.get("cycleStartHour"), null) }
+          : {}),
+        ...(formData.has("upcomingCycles")
+          ? { upcomingCycles: Number(formData.get("upcomingCycles") || 1) }
+          : {}),
+        ...(formData.has("cycleRolloverPolicy")
+          ? { cycleRolloverPolicy: String(formData.get("cycleRolloverPolicy")) }
+          : {}),
+        ...(formData.has("cycleCarryCompletedCycles")
+          ? {
+              cycleCarryCompletedCycles: Number(
+                formData.get("cycleCarryCompletedCycles") || 0,
+              ),
+            }
+          : {}),
+        ...(formData.has("cycleAutoAssignDueDate")
+          ? {
+              cycleAutoAssignDueDate:
+                formData.get("cycleAutoAssignDueDate") === "true",
+            }
+          : {}),
+        ...(formData.has("cycleDefaultAssigneeId")
+          ? {
+              cycleDefaultAssigneeId:
+                String(formData.get("cycleDefaultAssigneeId") ?? "") || null,
             }
           : {}),
         ...(formData.has("slackWebhookUrl")

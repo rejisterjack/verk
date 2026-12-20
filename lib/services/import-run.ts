@@ -37,11 +37,16 @@ import {
   fetchLinearIssueChildren,
   fetchLinearIssueRefs,
   fetchLinearWorkflowStates,
+  LinearRateLimited,
+  lookupLinearIssues,
   type LinearIssueFilter,
   type LinearChildKind,
   type LinearNode,
 } from "@/lib/import/linear-pages";
-import { rewriteLinearLinks } from "@/lib/import/rewrite";
+import {
+  rewriteSourceLinks,
+  type SourceRecordKind,
+} from "@/lib/import/rewrite";
 import {
   fetchLinearFile,
   isLinearFile,
@@ -60,6 +65,12 @@ import {
   scaleValues,
 } from "@/lib/estimate-points";
 import { logger } from "@/lib/logger";
+import { recordAudit } from "@/lib/audit";
+import { runWithoutEffects } from "@/lib/services/event-handlers";
+import {
+  adapterVersions,
+  unmappableOperations,
+} from "@/lib/services/import-adapters";
 import { assertRole } from "@/lib/rbac";
 import {
   linearEmoji,
@@ -67,6 +78,12 @@ import {
 } from "@/lib/import/linear-reactions";
 import { MAX_DISTINCT_EMOJI } from "@/lib/reactions";
 import { emitDomainEvent } from "@/lib/services/domain-events";
+import { teamWorkspaceId } from "@/lib/services/effective-access";
+import { syncTriageState } from "@/lib/services/issue-state";
+import {
+  preflightCollections,
+  type Preflight,
+} from "@/lib/services/import-preflight";
 import { importLinearStates, stateTypeOf } from "@/lib/services/import-states";
 import {
   createImportedIssue,
@@ -142,6 +159,8 @@ type Plan = {
     generatedAt: string;
     destinationTeamId: string;
     version: number;
+    /** What the key could read of each collection when the plan was made. */
+    capabilities?: Record<string, string>;
   };
   issues: number;
   states: { name: string; type: string }[];
@@ -153,6 +172,8 @@ type Plan = {
   existingIssues: number;
   importedEarlier: number;
   freshTeam: boolean;
+  /** What the key could read of the source, checked before anything was brought over. */
+  preflight?: Preflight;
 };
 
 /** How many identifiers of each kind the report names; the totals are counted whatever the number. */
@@ -167,7 +188,14 @@ type Reconciliation = {
   imported: number;
   missing: number;
   changed: number;
+  /** Of the changed ones, those somebody also edited here: an admin decides each. */
+  conflicts: number;
   gone: number;
+  /** Of the gone ones, those the source moved to another team, and those it deleted. */
+  moved: number;
+  deleted: number;
+  /** Changed or gone issues an admin already decided to keep as they are here. */
+  acknowledged: number;
   /** Whether every issue was accounted for; never true when the check itself was cut short. */
   clean: boolean;
   /** The first identifiers of each kind, for a person to act on. */
@@ -204,6 +232,8 @@ type Report = {
   inlineMediaNeedStorage?: boolean;
   /** Said once: some reactions stayed in Linear, for an emoji or a person this workspace lacks. */
   reactionsLeftBehind?: boolean;
+  /** Which adapter versions carried the source's settings, templates, views and rules. */
+  adapters?: Record<string, number>;
   /** The run's check of its own work against the source, before it ended. */
   inventory?: Record<
     string,
@@ -243,7 +273,12 @@ function jsonObject<T extends object>(value: unknown): T {
     : ({} as T);
 }
 
-const pendingExceptions = new WeakMap<Report, string[]>();
+type PendingException = {
+  message: string;
+  detail?: Record<string, string | number | boolean | null>;
+};
+
+const pendingExceptions = new WeakMap<Report, PendingException[]>();
 
 async function saveExceptions(
   run: ImportRun,
@@ -255,12 +290,13 @@ async function saveExceptions(
 
   for (let i = 0; i < rows.length; i += 500) {
     await db.importException.createMany({
-      data: rows.slice(i, i + 500).map((message) => ({
+      data: rows.slice(i, i + 500).map((row) => ({
         runId: run.id,
         stage: run.stage,
-        message,
+        message: row.message,
+        detail: row.detail ?? undefined,
         fingerprint: createHash("sha256")
-          .update(run.stage + "\\n" + message)
+          .update(run.stage + "\\n" + row.message)
           .digest("hex"),
       })),
       skipDuplicates: true,
@@ -276,8 +312,14 @@ export async function listImportExceptions(
   page: number,
 ) {
   assertRole(role, "ADMIN");
+  const status = (
+    await prisma.importRun.findFirst({
+      where: { id: runId, teamId },
+      select: { status: true },
+    })
+  )?.status;
 
-  return prisma.importException.findMany({
+  const rows = await prisma.importException.findMany({
     where: { runId, run: { teamId } },
     select: {
       id: true,
@@ -285,12 +327,22 @@ export async function listImportExceptions(
       message: true,
       revision: true,
       resolvedAt: true,
+      replayRequestedAt: true,
+      detail: true,
       reviews: { orderBy: { revision: "desc" }, take: 5 },
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: 51,
     skip: page * 50,
   });
+  const settled = ["partial", "failed", "completed", "planned", "cancelled"];
+
+  return rows.map((row) => ({
+    ...row,
+    // An exception can be replayed when its run can be attempted again and nothing has
+    // resolved it. A replay is the next attempt reading the same record, not a new import.
+    replayable: !row.resolvedAt && settled.includes(status),
+  }));
 }
 
 export async function reviewImportException(
@@ -298,7 +350,14 @@ export async function reviewImportException(
   runId: string,
   role: Role,
   actorId: string,
-  input: { id: string; revision: number; resolved: boolean; note: string },
+  input: {
+    id: string;
+    revision: number;
+    resolved: boolean;
+    note: string;
+    /** Ask for the record behind this exception to be read again on the next attempt. */
+    replay?: boolean;
+  },
 ) {
   assertRole(role, "ADMIN");
   const note = input.note.trim();
@@ -331,6 +390,9 @@ export async function reviewImportException(
       data: {
         revision: { increment: 1 },
         resolvedAt: input.resolved ? new Date() : null,
+        ...(input.replay !== undefined
+          ? { replayRequestedAt: input.replay ? new Date() : null }
+          : {}),
       },
     });
     if (!change.count)
@@ -345,16 +407,23 @@ export async function reviewImportException(
         revision: input.revision + 1,
         reviewerId: actorId,
         resolved: input.resolved,
-        note,
+        // The review keeps the whole decision: why, whether to replay, and by whom.
+        note: [note, input.replay === undefined ? null : input.replay ? "Replay requested" : "Replay withdrawn"]
+          .filter(Boolean)
+          .join(" · "),
       },
     });
   });
 }
 
-function pushError(report: Report, message: string) {
+function pushError(
+  report: Report,
+  message: string,
+  detail?: Record<string, string | number | boolean | null>,
+) {
   const pending = pendingExceptions.get(report) ?? [];
 
-  pending.push(message);
+  pending.push(detail ? { message, detail } : { message });
   pendingExceptions.set(report, pending);
   report.errors ??= [];
   if (report.errors.length < MAX_REPORTED_ERRORS) report.errors.push(message);
@@ -363,11 +432,58 @@ function pushError(report: Report, message: string) {
 const date = (value: string | null | undefined) =>
   value ? new Date(value) : null;
 
-/** A run as the settings page shows it: dates as ISO text, JSON as plain objects. */
-export function importRunView(run: ImportRun) {
+const NEXT_OPERATION: Record<ImportPhase, (run: ImportRun) => string> = {
+  planned: () =>
+    "The plan is queued. It reads the source and checks what the key can reach before anything is imported.",
+  running: (run) =>
+    `Running the ${run.stage} stage${run.cursor ? " from its saved position" : ""}.`,
+  paused: (run) =>
+    `Resume to continue from the ${run.stage} stage, or cancel the run.`,
+  failed: (run) =>
+    `Retry from the ${run.stage} stage with the key, or cancel the run.`,
+  partial: () =>
+    "Review the open exceptions, mark the ones to replay, then restart the run to take what was left out, or cancel it.",
+  imported: () =>
+    "The content is here, but the check against the source did not run. Reconcile before any cutover is judged.",
+  reconciled: () =>
+    "The check against the source found differences. Resolve them before a cutover is judged.",
+  verified: () =>
+    "The check against the source is clean. Judge the cutover against the checkpoint: a finished run approves nothing by itself.",
+  approved: () =>
+    "An admin approved the cutover on a checkpoint of this run.",
+  cancelled: () => "Start a new run, or restart this one.",
+};
+
+export type ImportPhase = keyof typeof NEXT_OPERATION;
+
+/**
+ * Where a run stands beyond its status. A completed run is `imported` until the check against
+ * the source ran, `reconciled` when it ran with differences, and `verified` when it was clean.
+ * `approved` is a person's decision on a checkpoint, never something a run becomes by finishing.
+ */
+function importPhase(status: string, report: Report, approved: boolean): ImportPhase {
+  if (approved) return "approved";
+  if (status !== "completed")
+    return status === "queued" ? "planned" : (status as ImportPhase);
+  const check = report.reconciliation;
+
+  if (!check) return "imported";
+  return check.clean ? "verified" : "reconciled";
+}
+
+/** A run as the settings page shows it: dates as ISO text, JSON as plain objects, its phase and what to do next. */
+export function importRunView(
+  run: ImportRun,
+  options: { approved?: boolean } = {},
+) {
   const report = { ...jsonObject<Report>(run.report) };
   delete report.planDraft;
+  const phase = importPhase(run.status, report, Boolean(options.approved));
+
   return {
+    phase,
+    next: NEXT_OPERATION[phase](run),
+    requestedById: run.requestedById,
     id: run.id,
     status: run.status,
     stage: run.stage,
@@ -468,10 +584,15 @@ export async function startImportRun(
         "CONFLICT",
         409,
       );
-    // Overlap the previous run, including changes made while its pages were being copied.
+    // Overlap the issue stream's own watermark, including changes made while its pages were
+    // being copied; before checkpoints kept watermarks, the previous run's start stands in.
+    const streams = jsonObject<Record<string, string>>(checkpoint.streams);
+    const watermark = streams.issues
+      ? new Date(streams.issues).getTime()
+      : prior.createdAt.getTime();
     delta = {
       checkpointId: checkpoint.id,
-      since: new Date(prior.createdAt.getTime() - 5 * 60_000).toISOString(),
+      since: new Date(watermark - 5 * 60_000).toISOString(),
       teamId: manifest.team.id,
       organizationId: manifest.organization.id,
     };
@@ -583,6 +704,9 @@ export async function listImportedAuthors(
       email: true,
       source: true,
       sourceId: true,
+      userId: true,
+      matchedAt: true,
+      account: { select: { id: true, name: true, email: true } },
       _count: {
         select: {
           issues: { where: { teamId } },
@@ -592,6 +716,149 @@ export async function listImportedAuthors(
     },
   });
   return { authors: rows.slice(0, 25), more: rows.length > 25 };
+}
+
+/**
+ * The accounts an imported author can be matched to: active people who already hold a seat in
+ * the workspace. Matching never seats anybody, so the list holds only those who are seated.
+ */
+export async function listMatchableAccounts(teamId: string, role: Role) {
+  assertRole(role, "ADMIN");
+  const team = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: { workspaceId: true },
+  });
+
+  if (!team?.workspaceId) return [];
+  return prisma.workspaceMember.findMany({
+    where: { workspaceId: team.workspaceId, user: { disabled: false } },
+    select: { role: true, user: { select: { id: true, name: true, email: true } } },
+    orderBy: [{ user: { name: "asc" } }, { userId: "asc" }],
+    take: 500,
+  });
+}
+
+/**
+ * Links a person the import named to a local account, or unlinks them. An admin does this on
+ * purpose once they know who the person is. It attributes the person's imported history to
+ * that account and nothing else: no membership, invitation or grant is created, on this team
+ * or anywhere, and the account must already hold its own seat.
+ */
+export async function matchImportedAuthor(
+  teamId: string,
+  role: Role,
+  actorId: string,
+  input: { id: string; userId: string | null },
+) {
+  assertRole(role, "ADMIN");
+  const team = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: { workspaceId: true },
+  });
+
+  if (!team?.workspaceId)
+    throw new AuthError("Team not found", "NOT_FOUND", 404);
+  const workspaceId = team.workspaceId;
+  const result = await prisma.$transaction(async (tx) => {
+    const who = await tx.externalIdentity.findFirst({
+      where: {
+        id: input.id,
+        workspaceId,
+        OR: [
+          { issues: { some: { teamId } } },
+          { comments: { some: { issue: { teamId } } } },
+        ],
+      },
+      select: { id: true, name: true, email: true, userId: true },
+    });
+
+    if (!who) throw new AuthError("Author not found", "NOT_FOUND", 404);
+    let account: { id: true } | null = null;
+
+    if (input.userId) {
+      const found = await tx.user.findFirst({
+        where: { id: input.userId, disabled: false },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          workspaceMembers: {
+            where: { workspaceId },
+            select: { role: true },
+          },
+        },
+      });
+
+      if (!found)
+        throw new AuthError("Choose an active account", "BAD_REQUEST", 400);
+      if (!found.workspaceMembers.length)
+        throw new AuthError(
+          "That account holds no seat in this workspace. Invite them first: matching never seats anybody.",
+          "BAD_REQUEST",
+          400,
+        );
+      account = found;
+    }
+    const linked = await tx.externalIdentity.update({
+      where: { id: who.id },
+      data: account
+        ? { userId: account.id, matchedAt: new Date(), matchedById: actorId }
+        : { userId: null, matchedAt: null, matchedById: actorId },
+      select: { id: true, userId: true },
+    });
+
+    return { linked, name: who.name ?? who.email ?? "Unknown", account };
+  });
+  await recordAudit({
+    teamId,
+    actor: { id: actorId },
+    action: "import.author_matched",
+    targetType: "user",
+    targetId: result.linked.userId ?? input.id,
+    summary: result.account
+      ? `Matched imported author ${result.name} to an existing account`
+      : `Unmatched imported author ${result.name}`,
+    metadata: { identityId: result.linked.id, matched: Boolean(result.account) },
+  });
+  return result.linked;
+}
+
+/**
+ * The relationships still parked for this team's workspace, waiting for another team to be
+ * imported. They are retried after every import of the workspace ends.
+ */
+export async function listParkedEdges(teamId: string, role: Role) {
+  assertRole(role, "ADMIN");
+  const team = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: { workspaceId: true },
+  });
+
+  if (!team?.workspaceId) return { count: 0, oldestAt: null, sample: [] };
+  const [count, oldest, sample] = await Promise.all([
+    prisma.deferredEdge.count({
+      where: { workspaceId: team.workspaceId, resolvedAt: null },
+    }),
+    prisma.deferredEdge.findFirst({
+      where: { workspaceId: team.workspaceId, resolvedAt: null },
+      orderBy: { createdAt: "asc" },
+      select: { createdAt: true },
+    }),
+    prisma.deferredEdge.findMany({
+      where: { workspaceId: team.workspaceId, resolvedAt: null },
+      orderBy: { createdAt: "asc" },
+      take: 5,
+      select: { fromIdentifier: true, type: true, toIdentifier: true },
+    }),
+  ]);
+
+  return {
+    count,
+    oldestAt: oldest?.createdAt.toISOString() ?? null,
+    sample: sample.map(
+      (edge) => `${edge.fromIdentifier} → ${edge.toIdentifier} (${edge.type})`,
+    ),
+  };
 }
 
 export async function listImportCheckpoints(teamId: string, take = 5) {
@@ -1013,12 +1280,14 @@ export async function runImportStep(input: {
         renewAfter = Date.now() + LEASE_MS / 3;
       },
     };
-    const outcome = await importBudget
-      .run(budget, () => step(run, counts, report, deadline))
+    const { value: outcome, suppressed } = await importBudget
+      .run(budget, () => runWithoutEffects(() => step(run, counts, report, deadline)))
       .finally(() => {
         counts.sourceRequests = (counts.sourceRequests ?? 0) + budget.requests;
         counts.complexity = (counts.complexity ?? 0) + budget.cost;
       });
+    // What the replay held is kept on the run, so an operator can see what was not sent.
+    counts.suppressedEffects = (counts.suppressedEffects ?? 0) + suppressed;
     const nextAttempt =
       outcome.status === "running" && budget.waitUntil > Date.now()
         ? new Date(budget.waitUntil + 1000)
@@ -1109,10 +1378,138 @@ async function finalizeImport(
         checkedAt: new Date(check.checkedAt),
         sourceIssues: check.sourceIssues,
         imported: check.imported,
+        // When each stream was last read. A later delta starts a little before its own stream's
+        // mark, so a change made while a page was being copied is still seen.
+        streams: {
+          issues: (run.startedAt ?? new Date()).toISOString(),
+          projects: (run.startedAt ?? new Date()).toISOString(),
+          labels: (run.startedAt ?? new Date()).toISOString(),
+          cycles: (run.startedAt ?? new Date()).toISOString(),
+          documents: (run.startedAt ?? new Date()).toISOString(),
+        },
+      },
+      select: { id: true },
+    });
+    // The same clean end writes what it brought, as a manifest per kind of record.
+    await writeManifests(tx, run, report);
+  }
+
+  // What the source holds and no adapter carries is said once per operation. It is an open
+  // exception, so nobody approves a cutover over work that was left behind without reading it.
+  if (report.dryRun) return;
+  report.adapters = adapterVersions();
+  await tx.importRun.update({
+    where: { id: run.id },
+    data: { report },
+  });
+  const left = unmappableOperations();
+
+  if (left.length)
+    await tx.importException.createMany({
+      data: left.map((item) => ({
+        runId: run.id,
+        stage: "done",
+        message: item.message,
+        detail: {
+          kind: "unmappable",
+          adapter: item.adapter,
+          version: item.version,
+          operation: item.operation,
+        },
+        fingerprint: createHash("sha256")
+          .update("done\\n" + item.message)
+          .digest("hex"),
+      })),
+      skipDuplicates: true,
+    });
+}
+
+/**
+ * The manifest of what an import brought: one row for the import as a whole and one for each
+ * kind of record it checked, each one version higher than the last for the same source
+ * workspace, target team and kind. It holds counts and mappings only, never content.
+ */
+async function writeManifests(
+  tx: Prisma.TransactionClient,
+  run: ImportRun,
+  report: Report,
+) {
+  const base = report.plan?.manifest;
+
+  if (!base || !run.workspaceId) return;
+  const scope = {
+    workspaceId: run.workspaceId,
+    teamId: run.teamId,
+    source: run.source,
+    sourceWorkspaceId: base.organization.id,
+    sourceTeamId: base.team.id,
+    runId: run.id,
+  };
+  const inventory = report.inventory ?? {};
+  const check = report.reconciliation;
+
+  for (const resourceType of ["all", ...Object.keys(inventory).sort()]) {
+    const latest = await tx.importManifest.findFirst({
+      where: {
+        workspaceId: scope.workspaceId,
+        source: run.source,
+        sourceWorkspaceId: scope.sourceWorkspaceId,
+        sourceTeamId: scope.sourceTeamId,
+        resourceType,
+      },
+      orderBy: { version: "desc" },
+      select: { version: true },
+    });
+
+    await tx.importManifest.create({
+      data: {
+        ...scope,
+        resourceType,
+        version: (latest?.version ?? 0) + 1,
+        manifest: {
+          generatedAt: new Date().toISOString(),
+          organization: { id: base.organization.id, name: base.organization.name },
+          team: { id: base.team.id, key: base.team.key, name: base.team.name },
+          capabilities: base.capabilities ?? null,
+          inventory:
+            resourceType === "all"
+              ? inventory
+              : { [resourceType]: inventory[resourceType] ?? null },
+          ...(resourceType === "all" && check
+            ? {
+                reconciliation: {
+                  checkedAt: check.checkedAt,
+                  sourceIssues: check.sourceIssues,
+                  imported: check.imported,
+                  missing: check.missing,
+                  changed: check.changed,
+                  gone: check.gone,
+                },
+              }
+            : {}),
+        },
       },
       select: { id: true },
     });
   }
+}
+
+/** The newest manifest of each kind for a team, newest first. */
+export async function listImportManifests(teamId: string, take = 20) {
+  return prisma.importManifest.findMany({
+    where: { teamId },
+    orderBy: { createdAt: "desc" },
+    take: Math.min(100, Math.max(1, take)),
+    select: {
+      resourceType: true,
+      version: true,
+      source: true,
+      sourceTeamId: true,
+      runId: true,
+      manifest: true,
+      createdAt: true,
+    },
+  });
 }
 async function announceImport(run: ImportRun, counts: Counts, report: Report) {
   await emitDomainEvent(
@@ -1179,10 +1576,13 @@ async function failed(
     15_000 * 2 ** Math.max(counts.failures, 1),
   );
   const now = new Date();
+  // A little jitter, never before the moment Linear named, so many runs told to wait until
+  // the same second do not all knock at once.
+  const jitter = (spread: number) => Math.floor(Math.random() * (spread + 1));
   const resumeAt =
     retryAt !== null && retryAt > now.getTime()
-      ? new Date(retryAt)
-      : new Date(now.getTime() + backoffMs);
+      ? new Date(retryAt + jitter(30_000))
+      : new Date(now.getTime() + backoffMs + jitter(Math.floor(backoffMs / 5)));
 
   await prisma.$transaction(async (tx) => {
     const saved = await tx.importRun.updateMany({
@@ -1306,6 +1706,8 @@ async function step(
           cycleDurationWeeks: weeks,
         },
       });
+      // The team's Triage state follows its setting, as it does in the settings screen.
+      await syncTriageState(prisma, run.teamId);
       if (settings) {
         const mapped = settings.defaultIssueState?.id
           ? await crosswalkTarget(
@@ -1574,6 +1976,23 @@ async function planStage(
     throw new Error(
       "Checkpoint belongs to a different Linear team or organization",
     );
+  // Before any member or setting: can this key read every collection the import takes? A
+  // required one it cannot read stops the plan here; an optional one is recorded and skipped.
+  if (!draft) {
+    const checked = await preflightCollections(apiKey, teamKey);
+
+    report.preflight = checked;
+    if (checked.missing.length) {
+      const why = checked.checks
+        .filter((check) => check.required && !check.ok)
+        .map((check) => `${check.collection}: ${check.detail}`)
+        .join("; ");
+
+      throw new Error(
+        `The key cannot read ${checked.missing.join(", ")} (${why}). The plan stops before anything is imported.`,
+      );
+    }
+  }
   // Probe the full issue selection before importing any members or settings.
   if (!draft) await fetchLinearIssuePage(apiKey, { filter, first: 1 });
   if (run.workspaceId) {
@@ -1685,7 +2104,15 @@ async function planStage(
       generatedAt: new Date().toISOString(),
       destinationTeamId: run.teamId,
       version: 1,
+      // What the key can read, so a later delta knows which collections were ever taken.
+      capabilities: Object.fromEntries(
+        (report.preflight?.checks ?? []).map((check) => [
+          check.collection,
+          check.ok ? check.detail : "denied",
+        ]),
+      ),
     },
+    preflight: report.preflight,
     issues: total,
     states: linearStates.map((state) => ({
       name: state.name,
@@ -1774,6 +2201,11 @@ async function issuesStage(
     origin: (process.env.AUTH_URL ?? "").replace(/\/$/, ""),
     workspaceSlug: workspace?.slug ?? "",
     teamKeys: keys,
+    sourceUrl: sourceLinkUrl(
+      run,
+      (process.env.AUTH_URL ?? "").replace(/\/$/, ""),
+      workspace?.slug ?? "",
+    ),
   };
   const mapped = async (sourceId: string | undefined, type: string) => {
     if (!sourceId) return null;
@@ -1836,6 +2268,8 @@ async function issuesStage(
     let work = labelIds.get(key);
 
     if (!work) {
+      const workspaceId = await teamWorkspaceId(run.teamId);
+
       work = prisma.label
         .findFirst({
           where: { teamId: run.teamId, name },
@@ -1844,7 +2278,7 @@ async function issuesStage(
         .then(
           async (row) =>
             row?.id ??
-            (await prisma.label.create({ data: { teamId: run.teamId, name } }))
+            (await prisma.label.create({ data: { workspaceId, teamId: run.teamId, name } }))
               .id,
         );
       labelIds.set(key, work);
@@ -1976,8 +2410,16 @@ type NodeContext = {
     sourceId: string | undefined,
     type: string,
   ) => Promise<string | null>;
-  /** Where a Linear issue link in imported text should lead. */
-  links: { origin: string; workspaceSlug: string; teamKeys: readonly string[] };
+  /** Where a Linear record link in imported text should lead. */
+  links: {
+    origin: string;
+    workspaceSlug: string;
+    teamKeys: readonly string[];
+    sourceUrl: (
+      kind: SourceRecordKind,
+      sourceId: string,
+    ) => Promise<string | null>;
+  };
   /** Identities made this run for people the source named who are not users here. */
   externals: Map<string, Promise<string | null>>;
   /** The key for files Linear stores; it is only ever sent to Linear's upload host. */
@@ -2253,19 +2695,14 @@ async function importNode(
       }
     }
   }
-  const stateType = (node.state?.type ?? "").toLowerCase();
   // The column a Linear state became is found by Linear's own id first; its name is the
-  // fallback. Triage is a flag on a backlog issue. A type Verk does not store, such as
-  // `duplicate`, takes the type of that column, so the coarse status and the column can never
-  // disagree (G09).
+  // fallback. Triage and Duplicate are states here too, mapped onto the team's reserved ones,
+  // so the coarse status and the column can never disagree (G09).
   const stateId = await ctx.mapped(node.state?.id, "state");
   const column =
     ctx.states.find((row) => row.id === stateId) ??
     ctx.byName.get((node.state?.name ?? "").toLowerCase());
-  const type =
-    stateTypeOf(node.state?.type) ??
-    (stateType === "triage" ? "backlog" : column?.type) ??
-    "backlog";
+  const type = stateTypeOf(node.state?.type) ?? column?.type ?? "backlog";
   const status = TYPE_TO_STATUS[type];
   const state = column ?? defaultForType(ctx.states, type);
   const estimateName = mapEstimate(
@@ -2360,7 +2797,7 @@ async function importNode(
     title: node.title,
     description: await storeInlineMedia(
       run,
-      rewriteLinearLinks(node.description, ctx.links),
+      await rewriteSourceLinks(node.description, ctx.links),
       ctx,
       counts,
       report,
@@ -2389,8 +2826,23 @@ async function importNode(
   let issue: { id: string };
 
   if (existing) {
+    // A local edit is kept, unless an admin decided that the source's version stands.
+    const editedHere =
+      (
+        await prisma.issue.findUnique({
+          where: { id: existing.id },
+          select: { revision: true },
+        })
+      )?.revision !== 0;
+    const overwrite =
+      editedHere &&
+      node.id &&
+      (await decisionOnRecord(run, [identifier, node.id])) === "take-source";
+
+    if (overwrite) counts.overwritten = (counts.overwritten ?? 0) + 1;
     // The delta: refreshed from Linear as it is now, keeping its number and who made it.
     await updateImportedIssue(existing.id, {
+      ...(overwrite ? { overwriteLocallyEdited: true } : {}),
       ...fields,
       workflowStatusId: state?.id ?? null,
       updatedAt: date(node.updatedAt),
@@ -2403,6 +2855,18 @@ async function importNode(
     });
     issue = existing;
     counts.updated = (counts.updated ?? 0) + 1;
+    if (overwrite && node.id)
+      // The decision did its work once; a later local edit is a local edit again.
+      await prisma.reconciliationItem.updateMany({
+        where: {
+          workspaceId: run.workspaceId ?? undefined,
+          source: run.source,
+          decision: "take-source",
+          sourceId: { in: [identifier, node.id] },
+          run: { teamId: run.teamId, id: { not: run.id } },
+        },
+        data: { decision: "source-taken" },
+      });
   } else if (number) {
     try {
       issue = await createImportedIssue(run.teamId, {
@@ -2691,7 +3155,7 @@ async function importComments(
     const inline: ImportedMedia[] = [];
     const body = await storeInlineMedia(
       run,
-      rewriteLinearLinks(comment.body, ctx.links),
+      await rewriteSourceLinks(comment.body, ctx.links),
       ctx,
       counts,
       report,
@@ -2977,6 +3441,8 @@ async function importFile(
             contentType: file.contentType,
             size: file.bytes.length,
             contentHash: hash,
+            sourceId: attachment.id,
+            sourceUrl: attachment.url,
           },
         });
         return;
@@ -2990,6 +3456,8 @@ async function importFile(
           contentHash: createHash("sha256").update(file.bytes).digest("hex"),
           contentType: file.contentType,
           createdById: run.requestedById,
+          sourceId: attachment.id,
+          sourceUrl: attachment.url,
         },
         select: { id: true },
       });
@@ -3178,21 +3646,36 @@ async function reconcileStage(
   const goneUpstream = (await crosswalkSourceIds(run, "issue", `${teamKey}-`))
     .filter((identifier) => !seen.has(identifier))
     .sort();
+  // Each divergence gets one disposition on the run. What an admin decided about a record on
+  // an earlier run holds: a record kept as it is here is acknowledged, not out of date.
+  const judged = await judgeDivergences(run, teamKey, apiKey, {
+    missing: missingHere,
+    changed: changedUpstream,
+    gone: goneUpstream,
+  });
+  const outstanding = (ids: string[], acknowledged: Set<string>) =>
+    ids.filter((id) => !acknowledged.has(id));
+  const stillChanged = outstanding(changedUpstream, judged.acknowledged);
+  const stillGone = outstanding(goneUpstream, judged.acknowledged);
   const result: Reconciliation = {
     checkedAt: new Date().toISOString(),
     sourceIssues,
     imported,
     missing: missingHere.length,
-    changed,
-    gone: goneUpstream.length,
+    changed: stillChanged.length,
+    conflicts: judged.conflicts,
+    gone: stillGone.length,
+    moved: judged.moved,
+    deleted: judged.deleted,
+    acknowledged: judged.acknowledged.size,
     clean:
       !report.errors?.length &&
       !missingHere.length &&
-      !changed &&
-      !goneUpstream.length,
+      !stillChanged.length &&
+      !stillGone.length,
     missingHere: missingHere.slice(0, RECONCILE_EXAMPLES),
-    changedUpstream: changedUpstream.slice(0, RECONCILE_EXAMPLES),
-    goneUpstream: goneUpstream.slice(0, RECONCILE_EXAMPLES),
+    changedUpstream: stillChanged.slice(0, RECONCILE_EXAMPLES),
+    goneUpstream: stillGone.slice(0, RECONCILE_EXAMPLES),
   };
 
   report.reconciliation = result;
@@ -3205,20 +3688,584 @@ async function reconcileStage(
       `${result.missing} issues are in Linear and were never imported here (for example ${first(missingHere)})`,
     );
   }
-  if (result.changed) {
+  if (result.conflicts) {
     pushError(
       report,
-      `${result.changed} issues changed in Linear after they were imported, so what is here is out of date (for example ${first(changedUpstream)})`,
+      `${result.conflicts} issues changed in Linear after somebody edited them here. Decide for each whether the source's version or the local one stands (${first(stillChanged)})`,
+      { kind: "conflict", count: result.conflicts },
+    );
+  }
+  if (result.changed > result.conflicts) {
+    pushError(
+      report,
+      `${result.changed - result.conflicts} issues changed in Linear after they were imported, so what is here is out of date (for example ${first(stillChanged)})`,
     );
   }
   if (result.gone) {
     pushError(
       report,
-      `${result.gone} imported issues are no longer among this team's issues in Linear, moved or deleted there (for example ${first(goneUpstream)})`,
+      `${result.gone} imported issues are no longer among this team's issues in Linear: ${result.moved} moved to another team, ${result.deleted} deleted there, the rest no longer readable with this key (for example ${first(stillGone)})`,
     );
   }
 
   return finished(report);
+}
+
+/** How many gone issues one check asks the source about; the rest stay gone, unsaid. */
+const GONE_LOOKUP_LIMIT = 500;
+
+/**
+ * The latest decision an admin made about a source record on an earlier run of this team, or
+ * null. A decision that has done its work (`source-taken`) is no longer a decision.
+ */
+async function decisionOnRecord(run: ImportRun, ids: string[]) {
+  if (!run.workspaceId || !ids.length) return null;
+  const row = await prisma.reconciliationItem.findFirst({
+    where: {
+      workspaceId: run.workspaceId,
+      source: run.source,
+      decision: { in: ["take-source", "keep-local"] },
+      sourceId: { in: ids },
+      run: { teamId: run.teamId, id: { not: run.id } },
+    },
+    orderBy: { decidedAt: "desc" },
+    select: { decision: true },
+  });
+
+  return row?.decision ?? null;
+}
+
+type Divergence = {
+  sourceId: string;
+  disposition: string;
+  detail?: Record<string, string | null>;
+};
+
+/**
+ * Gives each divergence of a check one disposition and writes it on the run:
+ *
+ * - `missing`: in the source, never imported here.
+ * - `changed`: changed upstream, untouched here, so what is here is out of date.
+ * - `conflict`: changed upstream and edited here. An admin decides each of these.
+ * - `moved`: the source moved it to another team; `deleted`: the source no longer has it,
+ *   or no longer shows it to this key. `gone`: the source could not say.
+ *
+ * A record an admin decided to keep as it is here on an earlier run is acknowledged: it is not
+ * counted as out of date, so a check can come out clean over a decision somebody made on purpose.
+ */
+async function judgeDivergences(
+  run: ImportRun,
+  teamKey: string,
+  apiKey: string,
+  found: { missing: string[]; changed: string[]; gone: string[] },
+) {
+  const none = { conflicts: 0, moved: 0, deleted: 0, acknowledged: new Set<string>() };
+
+  if (
+    !run.workspaceId ||
+    (!found.missing.length && !found.changed.length && !found.gone.length)
+  )
+    return none;
+  const identifiers = [...new Set([...found.changed, ...found.gone])];
+  const entries = await crosswalkEntries(run, "issue", identifiers);
+  const localIds = [
+    ...new Set(
+      [...entries.values()].flatMap((entry) =>
+        entry.targetId ? [entry.targetId] : [],
+      ),
+    ),
+  ];
+  const uuidRows: { sourceId: string; targetId: string }[] = localIds.length
+    ? await prisma.sourceMapping.findMany({
+        where: {
+          workspaceId: run.workspaceId,
+          source: run.source,
+          resourceType: "issueUuid",
+          targetId: { in: localIds },
+        },
+        select: { sourceId: true, targetId: true },
+      })
+    : [];
+  const local: { id: string; revision: number }[] = localIds.length
+    ? await prisma.issue.findMany({
+        where: { id: { in: localIds } },
+        select: { id: true, revision: true },
+      })
+    : [];
+  const uuidOf = new Map(uuidRows.map((row) => [row.targetId, row.sourceId]));
+  const editedHere = new Set(
+    local.filter((row) => row.revision > 0).map((row) => row.id),
+  );
+  const uuidBehind = (identifier: string) => {
+    const localId = entries.get(identifier)?.targetId;
+
+    return localId ? uuidOf.get(localId) : undefined;
+  };
+  const kept = new Set(
+    (
+      await prisma.reconciliationItem.findMany({
+        where: {
+          workspaceId: run.workspaceId,
+          source: run.source,
+          decision: "keep-local",
+          sourceId: { in: [...identifiers, ...uuidOf.values()] },
+          run: { teamId: run.teamId, id: { not: run.id } },
+        },
+        select: { sourceId: true },
+      })
+    ).map((row) => row.sourceId),
+  );
+  const acknowledged = new Set(
+    identifiers.filter((identifier) => {
+      const uuid = uuidBehind(identifier);
+
+      return kept.has(identifier) || (uuid ? kept.has(uuid) : false);
+    }),
+  );
+
+  // Where a gone issue is now, for the first few hundred: the source answers only for the
+  // ones it still has and this key can see.
+  const whereNow = new Map<
+    string,
+    { identifier: string | null; teamKey: string | null }
+  >();
+  const toAsk = found.gone
+    .slice(0, GONE_LOOKUP_LIMIT)
+    .flatMap((identifier) => {
+      const uuid = uuidBehind(identifier);
+
+      return uuid ? [{ identifier, uuid }] : [];
+    });
+
+  for (let i = 0; i < toAsk.length; i += 50) {
+    try {
+      for (const node of await lookupLinearIssues(
+        apiKey,
+        toAsk.slice(i, i + 50).map((asked) => asked.uuid),
+      ))
+        whereNow.set(node.id, {
+          identifier: node.identifier,
+          teamKey: node.teamKey,
+        });
+    } catch (error) {
+      // A wait Linear asked for is honoured; anything else leaves the rest simply gone.
+      if (error instanceof LinearRateLimited) throw error;
+      break;
+    }
+  }
+
+  let conflicts = 0;
+  let moved = 0;
+  let deleted = 0;
+  const items: Divergence[] = [];
+
+  for (const identifier of found.missing)
+    items.push({ sourceId: identifier, disposition: "missing" });
+  for (const identifier of found.changed) {
+    const localId = entries.get(identifier)?.targetId;
+    const conflict = Boolean(localId && editedHere.has(localId));
+
+    if (conflict && !acknowledged.has(identifier)) conflicts += 1;
+    items.push({
+      sourceId: identifier,
+      disposition: conflict ? "conflict" : "changed",
+    });
+  }
+  for (const identifier of found.gone) {
+    const uuid = uuidBehind(identifier);
+    const at = uuid ? whereNow.get(uuid) : undefined;
+
+    if (at) {
+      if (!acknowledged.has(identifier)) moved += 1;
+      items.push({
+        sourceId: identifier,
+        disposition: "moved",
+        detail: { toTeamKey: at.teamKey, toIdentifier: at.identifier },
+      });
+    } else if (uuid) {
+      if (!acknowledged.has(identifier)) deleted += 1;
+      items.push({ sourceId: identifier, disposition: "deleted" });
+    } else items.push({ sourceId: identifier, disposition: "gone" });
+  }
+
+  for (const item of items)
+    await prisma.reconciliationItem.upsert({
+      where: {
+        runId_sourceId: { runId: run.id, sourceId: item.sourceId },
+      },
+      create: {
+        runId: run.id,
+        workspaceId: run.workspaceId,
+        teamId: run.teamId,
+        source: run.source,
+        sourceId: item.sourceId,
+        disposition: item.disposition,
+        detail: item.detail ?? undefined,
+      },
+      // A second check of the same run moves the item; a decision on it stays.
+      update: { disposition: item.disposition },
+    });
+  return { conflicts, moved, deleted, acknowledged };
+}
+
+/**
+ * The divergences a check of a run recorded, for an admin to decide on.
+ */
+export async function listReconciliationItems(
+  teamId: string,
+  runId: string,
+  role: Role,
+  take = 100,
+) {
+  assertRole(role, "ADMIN");
+
+  return prisma.reconciliationItem.findMany({
+    where: { runId, run: { teamId } },
+    orderBy: [{ disposition: "asc" }, { sourceId: "asc" }],
+    take: Math.min(500, Math.max(1, take)),
+    select: {
+      id: true,
+      sourceId: true,
+      disposition: true,
+      detail: true,
+      decision: true,
+      decidedAt: true,
+      note: true,
+    },
+  });
+}
+
+/**
+ * An admin's decision about one divergent record: the source's version (`take-source`) or
+ * the local one (`keep-local`). The next import of the record reads it. `take-source` lets
+ * the import overwrite a local edit, and keeps the row as it was here first. `keep-local`
+ * makes the next check count the record as acknowledged instead of out of date.
+ */
+export async function decideReconciliationItem(
+  teamId: string,
+  runId: string,
+  actor: { id: string; role: Role },
+  input: { sourceId: string; decision: "take-source" | "keep-local"; note: string },
+) {
+  assertRole(actor.role, "ADMIN");
+  const note = input.note.trim();
+
+  if (!note || note.length > 2000 || !input.sourceId)
+    throw new AuthError(
+      "Enter a decision note of up to 2,000 characters",
+      "BAD_REQUEST",
+      400,
+    );
+  if (input.decision !== "take-source" && input.decision !== "keep-local")
+    throw new AuthError("Unknown decision", "BAD_REQUEST", 400);
+  const item = await prisma.$transaction(async (tx) => {
+    const row = await tx.reconciliationItem.findUnique({
+      where: {
+        runId_sourceId: { runId, sourceId: input.sourceId },
+      },
+      include: { run: { select: { teamId: true, status: true } } },
+    });
+
+    if (!row || row.run.teamId !== teamId)
+      throw new AuthError("Reconciliation item not found", "NOT_FOUND", 404);
+    if (row.run.status !== "completed" && row.run.status !== "partial")
+      throw new AuthError(
+        "Decide once this import has finished",
+        "CONFLICT",
+        409,
+      );
+    let localSnapshot: Prisma.InputJsonValue | undefined;
+
+    if (input.decision === "take-source" && row.disposition === "conflict") {
+      // The local version is kept with the decision, so choosing the source's loses nothing.
+      const localId = await crosswalkTarget(
+        crosswalkKey(row, "issue", row.sourceId),
+      );
+      const local = localId
+        ? await tx.issue.findUnique({ where: { id: localId } })
+        : null;
+
+      if (local)
+        localSnapshot = JSON.parse(
+          JSON.stringify(local),
+        ) as Prisma.InputJsonValue;
+    }
+    return tx.reconciliationItem.update({
+      where: { id: row.id },
+      data: {
+        decision: input.decision,
+        decidedById: actor.id,
+        decidedAt: new Date(),
+        note,
+        ...(localSnapshot !== undefined ? { localSnapshot } : {}),
+      },
+      select: { id: true, sourceId: true, decision: true },
+    });
+  });
+  await recordAudit({
+    teamId,
+    actor: { id: actor.id },
+    action: "import.reconciliation_decided",
+    targetType: "issue",
+    targetId: input.sourceId,
+    summary: `Decided to ${input.decision === "take-source" ? "take the source's version" : "keep the local version"} for ${input.sourceId}`,
+    metadata: { runId, decision: input.decision },
+  });
+  return item;
+}
+
+/**
+ * Where a link to another source record leads once that record is here, or null when the
+ * crosswalk does not know it. Only a proven mapping rewrites a link.
+ */
+function sourceLinkUrl(run: ImportRun, origin: string, workspaceSlug: string) {
+  return async (
+    kind: SourceRecordKind,
+    sourceId: string,
+  ): Promise<string | null> => {
+    if (!origin || !workspaceSlug || !run.workspaceId) return null;
+    const base = `${origin}/${workspaceSlug}`;
+
+    if (kind === "issue") {
+      // An issue link leads to the issue's identifier, wherever its team lives in the workspace.
+      const id = await crosswalkTarget(crosswalkKey(run, "issueUuid", sourceId));
+      const issue = id
+        ? await prisma.issue.findUnique({
+            where: { id },
+            select: { number: true, team: { select: { key: true } } },
+          })
+        : null;
+
+      return issue?.team.key
+        ? `${base}/issue/${issue.team.key.toUpperCase()}-${issue.number}`
+        : null;
+    }
+    const id = await crosswalkTarget(crosswalkKey(run, kind, sourceId));
+
+    return id ? `${base}/${kind}/${id}` : null;
+  };
+}
+
+/** What an exception is about, so a person or a tool can act on it without parsing the text. */
+type ExceptionDetail = Record<string, string | number | boolean | null>;
+
+/** An error that carries the detail of what it is about, for the handler that records it. */
+type Fault = Error & { detail?: ExceptionDetail };
+
+/** A relationship the source has and the importer cannot carry, said with both ids. */
+function unsupported(
+  message: string,
+  detail: ExceptionDetail,
+): Fault {
+  const fault = new Error(message) as Fault;
+
+  fault.detail = detail;
+  return fault;
+}
+
+/**
+ * The local issue a source identifier became: this run's own mapping first, then the
+ * crosswalk, which knows what an earlier import of another team brought into the workspace.
+ */
+async function sourceIssueId(run: ImportRun, identifier: string) {
+  return (
+    (
+      await prisma.importMapping.findFirst({
+        where: { runId: run.id, sourceId: identifier, targetType: "issue" },
+        select: { targetId: true },
+      })
+    )?.targetId ?? (await crosswalkTarget(crosswalkKey(run, "issue", identifier)))
+  );
+}
+
+/**
+ * Links a sub-issue to its parent. A parent in another team is not linked — a sub-issue
+ * changes its parent's issue — and is reported with both ids. A child somebody has edited
+ * here is left as it is rather than changed under them.
+ */
+async function linkParent(
+  run: ImportRun,
+  teamId: string,
+  counts: Counts,
+  report: Report,
+  child: string,
+  childId: string,
+  parent: string,
+  parentId: string,
+) {
+  const parentTeam = (
+    await prisma.issue.findUnique({
+      where: { id: parentId },
+      select: { teamId: true },
+    })
+  )?.teamId;
+
+  if (parentTeam && parentTeam !== teamId) {
+    pushError(
+      report,
+      `${child}: parent ${parent} is in another team, left as a top-level issue`,
+      { kind: "unsupported-parent", from: child, to: parent },
+    );
+    return;
+  }
+  await assertValidParent(teamId, childId, parentId);
+  const row = await prisma.issue.findFirst({
+    where: { id: childId, teamId },
+    select: { parentId: true, updatedAt: true, revision: true },
+  });
+
+  if (!row) throw new Error("Child issue is missing");
+  if (row.parentId !== parentId) {
+    if (row.revision !== 0)
+      throw new Error("Parent left unchanged after a local edit");
+    // Importing a source edge is silent and preserves the source revision and clock.
+    await prisma.issue.update({
+      where: { id: childId, teamId, revision: 0 },
+      data: { parentId, updatedAt: row.updatedAt },
+    });
+  }
+  counts.parents = (counts.parents ?? 0) + 1;
+}
+
+/** Links one relation between two issues that are both here. */
+async function linkRelation(
+  run: ImportRun,
+  teamId: string,
+  counts: Counts,
+  report: Report,
+  from: string,
+  fromId: string,
+  linearType: string,
+  type: string,
+  to: string,
+  toId: string,
+) {
+  await relationsService.addRelation(
+    teamId,
+    fromId,
+    { toIssueId: toId, type: type as never },
+    run.requestedById,
+    run.workspaceId ?? undefined,
+    { replay: true },
+  );
+  counts.relations = (counts.relations ?? 0) + 1;
+}
+
+/**
+ * Parks a relationship whose other end is not in this workspace yet. The other issue's team
+ * may be imported later; the edge is retried after every import of the workspace ends and
+ * linked once both ends exist here. The same edge parked twice is one row.
+ */
+async function parkEdge(
+  run: ImportRun,
+  type: string,
+  from: string,
+  to: string,
+  counts: Counts,
+) {
+  if (!run.workspaceId) return;
+
+  await prisma.deferredEdge.upsert({
+    where: {
+      DeferredEdge_edge_key: {
+        workspaceId: run.workspaceId,
+        source: run.source,
+        fromIdentifier: from,
+        type,
+        toIdentifier: to,
+      },
+    },
+    create: {
+      workspaceId: run.workspaceId,
+      source: run.source,
+      fromIdentifier: from,
+      type,
+      toIdentifier: to,
+      teamId: run.teamId,
+      runId: run.id,
+    },
+    update: {},
+  });
+  counts.deferredEdges = (counts.deferredEdges ?? 0) + 1;
+}
+
+/**
+ * Links the edges parked by earlier imports of this workspace, now that this import may have
+ * brought the other end. An edge is settled when both ends exist, linked or reported; one
+ * that still lacks an end stays parked for the next import.
+ */
+async function resolveDeferredEdges(
+  run: ImportRun,
+  counts: Counts,
+  report: Report,
+) {
+  if (!run.workspaceId) return;
+  const parked = await prisma.deferredEdge.findMany({
+    where: { workspaceId: run.workspaceId, resolvedAt: null },
+    orderBy: { createdAt: "asc" },
+    take: LINKS_PER_STEP,
+  });
+
+  for (const edge of parked) {
+    const [fromId, toId] = await Promise.all([
+      sourceIssueId(run, edge.fromIdentifier),
+      sourceIssueId(run, edge.toIdentifier),
+    ]);
+
+    if (!fromId || !toId) continue;
+    try {
+      if (edge.type === "parent")
+        await linkParent(
+          run,
+          edge.teamId,
+          counts,
+          report,
+          edge.fromIdentifier,
+          fromId,
+          edge.toIdentifier,
+          toId,
+        );
+      else {
+        const type = RELATION_TYPE[edge.type];
+
+        if (!type)
+          throw unsupported(
+            `relation "${edge.type}" has no equivalent, skipped`,
+            { kind: "unsupported-relation", from: edge.fromIdentifier, relation: edge.type, to: edge.toIdentifier },
+          );
+        await linkRelation(
+          run,
+          edge.teamId,
+          counts,
+          report,
+          edge.fromIdentifier,
+          fromId,
+          edge.type,
+          type,
+          edge.toIdentifier,
+          toId,
+        );
+      }
+    } catch (error) {
+      const fault = error as Fault;
+
+      pushError(
+        report,
+        `${edge.fromIdentifier}: ${error instanceof Error ? error.message : "could not be linked"}`,
+        fault.detail ?? {
+          kind: "edge",
+          from: edge.fromIdentifier,
+          relation: edge.type,
+          to: edge.toIdentifier,
+        },
+      );
+    }
+    await prisma.deferredEdge.update({
+      where: { id: edge.id },
+      data: { resolvedAt: new Date(), attempts: { increment: 1 } },
+    });
+    counts.resolvedEdges = (counts.resolvedEdges ?? 0) + 1;
+  }
 }
 
 async function linksStage(
@@ -3236,19 +4283,12 @@ async function linksStage(
   });
 
   if (!deferred.length) {
+    await resolveDeferredEdges(run, counts, report);
     return { stage: "templates", status: "running", cursor: null };
   }
   // An issue this run did not import may still be here: another run imported its team into
   // this workspace, and the crosswalk knows what it became.
-  const issueIdFor = async (identifier: string) =>
-    (
-      await prisma.importMapping.findFirst({
-        where: { runId: run.id, sourceId: identifier, targetType: "issue" },
-        select: { targetId: true },
-      })
-    )?.targetId ??
-    (await crosswalkTarget(crosswalkKey(run, "issue", identifier))) ??
-    null;
+  const issueIdFor = (identifier: string) => sourceIssueId(run, identifier);
 
   for (const row of deferred) {
     const prior = pendingExceptions.get(report)?.length ?? 0;
@@ -3261,43 +4301,25 @@ async function linksStage(
           issueIdFor(row.targetId),
         ]);
 
-        // A parent in another team is not linked: a sub-issue changes its parent's issue.
-        const parentTeam = parentId
-          ? (
-              await prisma.issue.findUnique({
-                where: { id: parentId },
-                select: { teamId: true },
-              })
-            )?.teamId
-          : null;
-
-        if (childId && parentId && parentTeam && parentTeam !== run.teamId) {
-          pushError(
+        if (childId && parentId) {
+          await linkParent(
+            run,
+            run.teamId,
+            counts,
             report,
-            `${child}: parent ${row.targetId} is in another team, left as a top-level issue`,
+            child,
+            childId,
+            row.targetId,
+            parentId,
           );
-        } else if (childId && parentId) {
-          await assertValidParent(run.teamId, childId, parentId);
-          const child = await prisma.issue.findFirst({
-            where: { id: childId, teamId: run.teamId },
-            select: { parentId: true, updatedAt: true, revision: true },
-          });
-
-          if (!child) throw new Error("Child issue is missing");
-          if (child.parentId !== parentId) {
-            if (child.revision !== 0)
-              throw new Error("Parent left unchanged after a local edit");
-            // Importing a source edge is silent and preserves the source revision and clock.
-            await prisma.issue.update({
-              where: { id: childId, teamId: run.teamId, revision: 0 },
-              data: { parentId, updatedAt: child.updatedAt },
-            });
-          }
-          counts.parents = (counts.parents ?? 0) + 1;
+        } else if (childId) {
+          // The parent's team has not been imported into this workspace yet.
+          await parkEdge(run, "parent", child, row.targetId, counts);
         } else {
           pushError(
             report,
             `${child}: parent ${row.targetId} is not in this import, left as a top-level issue`,
+            { kind: "missing-issue", issue: child, parent: row.targetId },
           );
         }
       } else {
@@ -3317,6 +4339,12 @@ async function linksStage(
             pushError(
               report,
               `${edge.from}: relation "${edge.type}" has no equivalent, skipped`,
+              {
+                kind: "unsupported-relation",
+                from: edge.from ?? null,
+                relation: edge.type ?? null,
+                to: edge.to ?? null,
+              },
             );
           } else {
             const [fromId, toId] = await Promise.all([
@@ -3325,28 +4353,38 @@ async function linksStage(
             ]);
 
             if (fromId && toId) {
-              await relationsService.addRelation(
+              await linkRelation(
+                run,
                 run.teamId,
+                counts,
+                report,
+                edge.from ?? "",
                 fromId,
-                { toIssueId: toId, type },
-                run.requestedById,
-                run.workspaceId ?? undefined,
-                { replay: true },
+                linearType,
+                type,
+                edge.to,
+                toId,
               );
-              counts.relations = (counts.relations ?? 0) + 1;
+            } else if (fromId && edge.from) {
+              // The related issue's team has not been imported into this workspace yet.
+              await parkEdge(run, linearType, edge.from, edge.to, counts);
             } else {
               pushError(
                 report,
                 `${edge.from}: relation to ${edge.to} is not among this workspace's imports, skipped`,
+                { kind: "missing-issue", issue: edge.from ?? null, to: edge.to },
               );
             }
           }
         }
       }
     } catch (error) {
+      const fault = error as Fault;
+
       pushError(
         report,
         `${row.sourceId}: ${error instanceof Error ? error.message : "could not be linked"}`,
+        fault.detail,
       );
     }
     if ((pendingExceptions.get(report)?.length ?? 0) > prior) {
@@ -3359,6 +4397,9 @@ async function linksStage(
     } else await prisma.importMapping.delete({ where: { id: row.id } });
   }
 
+  // The last page of this run's edges is the moment to try the parked ones again.
+  if (deferred.length < LINKS_PER_STEP)
+    await resolveDeferredEdges(run, counts, report);
   return deferred.length === LINKS_PER_STEP
     ? { stage: "links", status: "running" }
     : { stage: "templates", status: "running", cursor: null };

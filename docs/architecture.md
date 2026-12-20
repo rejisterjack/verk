@@ -9,8 +9,9 @@ decisions are in [`docs/decisions/`](decisions/README.md).
 One Next.js App Router application, deployed on Vercel, with Postgres on Neon
 — or packaged as a container
 ([ADR 0014](decisions/0014-optional-container-packaging.md)). There is no
-separate backend, no Redis, and no native app shell: the
-installed PWA is the desktop and mobile client. Optional integrations (Slack,
+separate backend and no Redis. The installed PWA is the client; Tauri and
+Capacitor hosts are being added around the same application
+([ADR 0026](decisions/0026-installed-clients-beside-the-pwa.md)). Optional integrations (Slack,
 SCIM, SAML, GitHub/GitLab, Sentry, email intake, AI) stay off until their
 environment variables are set.
 

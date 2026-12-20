@@ -201,14 +201,16 @@ export default async function CyclesPage({
           isCurrentView && activeCycle ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-foreground">
               <span className="size-1.5 rounded-full bg-accent" />
-              {(() => {
-                const left = daysDiffFromNow(activeCycle.endDate, now);
+              {activeCycle.pausedAt
+                ? `Paused${activeCycle.pausedMs ? ` · was paused ${Math.round(activeCycle.pausedMs / 86_400_000)}d` : ""}`
+                : (() => {
+                    const left = daysDiffFromNow(activeCycle.endDate, now);
 
-                if (left < 0) return `${Math.abs(left)}d overdue`;
-                if (left === 0) return "Ends today";
+                    if (left < 0) return `${Math.abs(left)}d overdue`;
+                    if (left === 0) return "Ends today";
 
-                return `${left}d left`;
-              })()}
+                    return `${left}d left`;
+                  })()}
             </span>
           ) : (
             <span className="rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted">

@@ -8,7 +8,7 @@
 
 import { NextRequest } from "next/server";
 
-import { authenticateRequest, jsonError } from "@/lib/api-auth";
+import { authenticateRequest, jsonError, readableIssue } from "@/lib/api-auth";
 import { listActivity } from "@/lib/services/surface";
 
 export async function GET(
@@ -18,9 +18,15 @@ export async function GET(
   try {
     const { teamId, issueId } = await context.params;
 
-    await authenticateRequest(request, teamId, "GUEST");
+    const auth = await authenticateRequest(request, teamId, "GUEST");
 
-    return Response.json({ activity: await listActivity(teamId, issueId) });
+    await readableIssue(teamId, issueId, auth);
+    return Response.json({
+      activity: await listActivity(teamId, issueId, {
+        userId: auth.user.id!,
+        role: auth.role,
+      }),
+    });
   } catch (error) {
     return jsonError(error);
   }

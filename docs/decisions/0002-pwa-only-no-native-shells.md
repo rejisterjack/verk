@@ -1,6 +1,6 @@
 # ADR 0002 — The installed PWA is the only client
 
-- **Status**: accepted
+- **Status**: superseded by [ADR 0026](0026-installed-clients-beside-the-pwa.md); its one-implementation and web-first-offline reasoning still applies
 - **Date**: 2026-10 (founding decision; recorded 2026-12)
 
 ## Context

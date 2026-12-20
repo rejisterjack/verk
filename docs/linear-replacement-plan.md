@@ -50,7 +50,7 @@ in section 8.
 | D5 | Linear-shaped URLs become canonical in the last phase; `/t/…` redirects | [ADR 0024](decisions/0024-canonical-linear-urls.md) |
 | D6 | The rich editor is the knowledge workspace's TipTap stack, shared; storage stays Markdown | this plan, work package 3.1 |
 | D7 | One new dependency, `@tanstack/react-virtual`, for the list | [ADR 0025](decisions/0025-virtualised-issue-list.md) |
-| D8 | Out of scope: Linear's brand assets, hosted-only products (Asks, native apps, Review Agent, cloud coding agent, Agent platform), billing. Jira and Teams connectors and the AI filter are "later, optional" | [linear-parity-matrix.md](linear-parity-matrix.md), section 10 |
+| D8 | Out of scope: Linear's brand assets, anything shipped after the pinned reference date, billing. Asks, native apps, Review Agent, coding agent and the Agent platform were excluded here and are now in scope | Superseded as to those exclusions by [ADR 0027](decisions/0027-asks-reviews-and-agents-in-scope.md) and [ADR 0026](decisions/0026-installed-clients-beside-the-pwa.md); [linear-parity-matrix.md](linear-parity-matrix.md), section 10 |
 
 Two choices inside D3 are worth naming because they protect people: an import invites the emails it
 does not know instead of creating users (`User.email` is unique across every workspace), and it

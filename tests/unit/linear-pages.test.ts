@@ -12,6 +12,7 @@ import {
   fetchLinearProjects,
   fetchLinearTeamMembers,
   fetchLinearWorkflowStates,
+  fetchPreferencePage,
 } from "@/lib/import/linear-pages";
 
 /** What Linear answers to each document when a team has none of it. */
@@ -304,7 +305,8 @@ describe("Linear pages", () => {
       const more={pageInfo:{hasNextPage:true,endCursor:"next"},nodes:[]};
       return linearResponse({...EMPTY,
         viewer:{id:"me"},organization:{id:"org"},
-        teams:{nodes:[{id:"t1",key:"ENG",members:last,projects:{...last,nodes:[{id:"p1",initiatives:more,attachments:more,projectMilestones:more,documents:more}]}}]},
+        customViews:last,
+        teams:{nodes:[{id:"t1",key:"ENG",members:last,templates:last,projects:{...last,nodes:[{id:"p1",initiatives:more,attachments:more,projectMilestones:more,documents:more}]}}]},
         project:{initiatives:last,attachments:last,projectMilestones:last,documents:last},
         issue:{comments:last,attachments:last,relations:last,labels:last,subscribers:last,stateHistory:last},
       });
@@ -321,6 +323,8 @@ describe("Linear pages", () => {
     await fetchLinearCycles("k", "ENG", fetchImpl);
     await fetchLinearProjects("k", "ENG", {}, fetchImpl);
     await fetchLinearTeamMembers("k", "ENG", fetchImpl);
+    await fetchPreferencePage("k", "ENG", null, "templates", fetchImpl);
+    await fetchPreferencePage("k", "ENG", null, "views", fetchImpl);
 
     expect([...sentQueries].sort()).toEqual(
       Object.values(LINEAR_DOCUMENTS).sort(),

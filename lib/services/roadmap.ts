@@ -1,8 +1,10 @@
 import { prisma } from "@/lib/db";
 import {
-  guestIssueScope,
-  readableIssueScope,
-} from "@/lib/services/guest-scope";
+  accessFromTeam,
+  grantOn,
+  onTeam,
+  workspaceIssueScope,
+} from "@/lib/services/effective-access";
 import {
   buildRoadmap,
   type InitiativeInput,
@@ -15,9 +17,19 @@ import {
  * given, and the counts inside them.
  */
 export async function getRoadmap(teamId: string, userId?: string | null) {
-  const scope = await guestIssueScope(teamId, userId);
-  const readScope = await readableIssueScope(teamId, userId);
-  const allowed = scope ? (scope.projectId as { in: string[] }).in : null;
+  const access = userId ? await accessFromTeam(teamId, userId) : null;
+  const grant = access ? grantOn(access, teamId) : undefined;
+  const allowed =
+    grant?.role === "GUEST" && grant.guestProjectIds.length
+      ? { id: { in: grant.guestProjectIds } }
+      : null;
+  // The limit holds for a contributed project as much as for an owned one.
+  const onTeamVisible = allowed
+    ? { AND: [onTeam(teamId), allowed] }
+    : onTeam(teamId);
+  // Issues are read with the caller's own grant on the team each issue belongs to, never
+  // with their role in this team: a shared project holds another team's issues too.
+  const issueRead = access ? workspaceIssueScope(access) : { teamId };
   const [initiatives, projects, counts] = await Promise.all([
     prisma.initiative.findMany({
       where: { teamId },
@@ -31,12 +43,7 @@ export async function getRoadmap(teamId: string, userId?: string | null) {
       orderBy: { createdAt: "asc" },
     }),
     prisma.project.findMany({
-      where: {
-        OR: [
-          { teamId, ...(allowed ? { id: { in: allowed } } : {}) },
-          { contributors: { some: { teamId } } },
-        ],
-      },
+      where: onTeamVisible,
       select: {
         id: true,
         name: true,
@@ -51,13 +58,8 @@ export async function getRoadmap(teamId: string, userId?: string | null) {
       where: {
         archivedAt: null,
         projectId: { not: null },
-        project: {
-          OR: [
-            { teamId, ...(allowed ? { id: { in: allowed } } : {}) },
-            { contributors: { some: { teamId } } },
-          ],
-        },
-        ...(readScope ? { AND: [readScope] } : {}),
+        project: onTeamVisible,
+        AND: [issueRead],
       },
       _count: { _all: true },
     }),

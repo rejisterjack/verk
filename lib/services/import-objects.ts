@@ -1,6 +1,12 @@
 import { storedMediaMatches } from "@/lib/import/stored-media";
 import { rememberInventory } from "@/lib/services/import-inventory";
-import type { ProjectStatus } from "@/lib/generated/prisma/client";
+import type {
+  LinearProjectNode,
+} from "@/lib/import/linear-pages";
+import type {
+  ProjectStateKind,
+  ProjectStatus,
+} from "@/lib/generated/prisma/client";
 
 import { createHash, randomBytes } from "node:crypto";
 
@@ -32,6 +38,13 @@ import {
 } from "@/lib/import/inline-media";
 import { linearColor } from "@/lib/services/import-states";
 import { createInvite } from "@/lib/services/members";
+import { teamWorkspaceId } from "@/lib/services/effective-access";
+import { isValidColor } from "@/lib/workflow";
+import {
+  isProjectStateType,
+  STATE_CATEGORY,
+  STATE_COLORS,
+} from "@/lib/project-states";
 
 /**
  * The object stages of a Linear import (ADR 0022, work package 1.4): labels, cycles, projects
@@ -110,7 +123,11 @@ export async function importLinearLabels(
 ): Promise<{ created: number; updated: number }> {
   const labels = await fetchLinearLabels(apiKey, teamKey);
   await rememberInventory(runId, "label", labels);
-  const existing = await prisma.label.findMany({ where: { teamId } });
+  const workspaceId = await teamWorkspaceId(teamId);
+  // The team's own labels and the workspace's shared ones, by lower-cased name.
+  const existing = await prisma.label.findMany({
+    where: { OR: [{ teamId }, { workspaceId, teamId: null }] },
+  });
   const byName = new Map(
     existing.map((label) => [label.name.toLowerCase(), label] as const),
   );
@@ -137,9 +154,11 @@ export async function importLinearLabels(
 
     if (!row) {
       row = await prisma.label.create({
-        data: { teamId, name, color, group, isGroup, retiredAt },
+        data: { workspaceId, teamId, name, color, group, isGroup, retiredAt },
       });
       created++;
+    } else if (row.teamId !== teamId) {
+      // A workspace label the source matches by name is used as it is, never rewritten by a team.
     } else if (row.isGroup !== isGroup) {
       throw new Error(
         "An existing label and group use the same name. Rename one before importing " +
@@ -324,6 +343,70 @@ async function ensureInitiative(
   return { id: row.id, created };
 }
 
+/**
+ * The workspace project status a Linear project status became, by its source id. The mapping is
+ * durable: a re-run finds the same row, and a name, type or colour that changed at the source is
+ * brought over. Null when the source gave no usable id or type, so the project keeps only its
+ * coarse status instead of being pointed at a guess.
+ */
+async function ensureProjectState(
+  runId: string,
+  workspaceId: string | null,
+  source: NonNullable<LinearProjectNode["status"]>,
+): Promise<string | null> {
+  const type = source.type.toLowerCase();
+
+  if (!workspaceId || !source.id || !isProjectStateType(type)) return null;
+  const kind: ProjectStateKind = type;
+  const data = {
+    name: text(source.name, 40).trim() || kind,
+    type: kind,
+    position: source.position ?? 0,
+    description: source.description ? text(source.description, 256) : null,
+    color:
+      source.color && isValidColor(source.color) ? source.color : STATE_COLORS[kind],
+    indefinite: source.indefinite ?? false,
+    archivedAt: date(source.archivedAt),
+  };
+  let row = await prisma.projectState.findUnique({
+    where: { workspaceId_sourceId: { workspaceId, sourceId: source.id } },
+  });
+
+  if (!row) {
+    // A status somebody already made with this name and type is the same status; claim it.
+    row = await prisma.projectState.findFirst({
+      where: {
+        workspaceId,
+        sourceId: null,
+        type: kind,
+        name: { equals: data.name, mode: "insensitive" },
+      },
+    });
+    if (row) {
+      row = await prisma.projectState.update({
+        where: { id: row.id },
+        data: { sourceId: source.id },
+      });
+    } else {
+      row = await prisma.projectState.create({
+        data: {
+          workspaceId,
+          sourceId: source.id,
+          ...data,
+          createdAt: date(source.createdAt) ?? undefined,
+        },
+      });
+    }
+    await mapRecord(runId, source.id, "project-state", row.id);
+  } else if (changed(row, data)) {
+    row = await prisma.projectState.update({
+      where: { id: row.id },
+      data: { ...data, updatedAt: date(source.updatedAt) ?? undefined },
+    });
+  }
+  return row.id;
+}
+
 export async function importLinearProjects(
   teamId: string,
   apiKey: string,
@@ -391,11 +474,20 @@ export async function importLinearProjects(
 
       // A project whose start slipped past its target keeps its target; the start is dropped.
       if (startDate && targetDate && startDate > targetDate) startDate = null;
+      const stateId = node.status
+        ? await ensureProjectState(runId, ctx.workspaceId, node.status)
+        : null;
+      const sourceType = (node.status?.type ?? "").toLowerCase();
       const data = {
         name,
         summary: text(node.description, 10_000),
+        // The coarse category follows the status. A `paused` status is still in progress, where
+        // it used to fall back to backlog because nothing kept the status itself.
         status:
-          PROJECT_STATUS[(node.status?.type ?? "").toLowerCase()] ?? "BACKLOG",
+          STATE_CATEGORY[sourceType as ProjectStateKind] ??
+          PROJECT_STATUS[sourceType] ??
+          "BACKLOG",
+        ...(stateId ? { statusId: stateId } : {}),
         leadId: node.lead?.email
           ? (ctx.members.get(node.lead.email.toLowerCase()) ?? null)
           : null,

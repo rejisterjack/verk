@@ -224,13 +224,46 @@ export const teamPaths = {
     post: {
       operationId: "saveDraft",
       summary:
-        "Save an unfinished issue as a draft (max 50 per author per team; queued offline and saved on reconnect)",
+        "Save an unfinished issue as a draft (max 50 per author per team; queued offline and saved on reconnect). Body: { fields, draftId?, contextKey? }; a contextKey resumes the draft opened from that place",
       requestBody: jsonBody({
         type: "object",
-        required: ["title"],
-        properties: { title: { type: "string" } },
+        required: ["fields"],
+        properties: {
+          fields: { type: "object" },
+          draftId: { type: "string" },
+          contextKey: { type: "string" },
+        },
       }),
       responses: { "201": { description: "Created draft" } },
+    },
+  },
+  "/api/teams/{teamId}/uploads": {
+    parameters: [teamIdRef],
+    post: {
+      operationId: "uploadPendingFile",
+      summary:
+        "Upload a file before its issue exists (members and above; 10 MB; bytes must match the type). Pass the returned id in createIssue.attachmentIds; unlinked files are swept after a day",
+      requestBody: {
+        required: true,
+        content: {
+          "multipart/form-data": {
+            schema: {
+              type: "object",
+              properties: { file: { type: "string", format: "binary" } },
+            },
+          },
+        },
+      },
+      responses: { "201": { description: "Pending upload" } },
+    },
+  },
+  "/api/teams/{teamId}/composer-options": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "composerOptions",
+      summary:
+        "Everything the issue composer offers for a team: labels, states, members, cycles, projects with milestones, templates and the estimate scale",
+      responses: { "200": { description: "Composer options" } },
     },
   },
   "/api/teams/{teamId}/notifications": {

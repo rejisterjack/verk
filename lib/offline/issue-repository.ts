@@ -2,6 +2,7 @@ import {
   getOfflineDb,
   ISSUES_CACHE_CAP,
   lastSyncKey,
+  type LocalDraft,
   type LocalIssue,
   type OutboxOp,
 } from "@/lib/offline/db";
@@ -14,6 +15,7 @@ import {
 } from "@/lib/offline/ids";
 import {
   buildCreateOutboxPayload,
+  buildDraftPayload,
   buildUpdateOutboxPayload,
   normalizeDueDate,
   type CreateIssueLocalInput,
@@ -482,35 +484,60 @@ export async function queueCommentLocal(
 
 /**
  * Queue "Save draft" while offline. A newer save of the same draft replaces the one still
- * waiting, so reconnecting sends one request per draft, not one per keystroke-save.
+ * waiting, so reconnecting sends one request per draft, not one per keystroke-save. A
+ * draft without a server id yet is keyed by its composer context, so every autosave of
+ * one opening collapses into a single queued op. The draft is also kept on the device so
+ * the composer can resume it while still offline.
  */
 export async function queueDraftLocal(
   teamId: string,
   fields: Record<string, unknown>,
   draftId?: string | null,
+  contextKey?: string | null,
 ): Promise<void> {
-  const key = `draft:${draftId ?? newClientMutationId()}`;
+  const context = contextKey?.trim() || "new";
+  const key = `draft:${draftId ?? context}`;
   const db = getOfflineDb();
+  const waiting = await db.outbox
+    .where("issueId")
+    .equals(key)
+    .filter((op) => op.op === "draft" && op.status === "queued")
+    .primaryKeys();
 
-  if (draftId) {
-    const waiting = await db.outbox
-      .where("issueId")
-      .equals(key)
-      .filter((op) => op.op === "draft" && op.status === "queued")
-      .primaryKeys();
-
-    if (waiting.length) await db.outbox.bulkDelete(waiting);
-  }
+  if (waiting.length) await db.outbox.bulkDelete(waiting);
+  await db.drafts.put({
+    id: `${teamId}:${context}`,
+    teamId,
+    contextKey: context,
+    fields,
+    updatedAt: new Date().toISOString(),
+  });
   await enqueue({
     teamId,
     op: "draft",
     issueId: key,
-    payload: { fields, draftId: draftId ?? null },
+    payload: buildDraftPayload({ fields, draftId, contextKey: context }),
     createdAt: Date.now(),
     status: "queued",
     attempts: 0,
     clientMutationId: newClientMutationId(),
   });
+}
+
+/** The draft kept on this device for a composer context, or null. */
+export async function findLocalDraft(
+  teamId: string,
+  contextKey: string,
+): Promise<LocalDraft | undefined> {
+  const context = contextKey.trim() || "new";
+
+  return getOfflineDb().drafts.get(`${teamId}:${context}`);
+}
+
+export async function clearLocalDraft(teamId: string, contextKey: string) {
+  const context = contextKey.trim() || "new";
+
+  await getOfflineDb().drafts.delete(`${teamId}:${context}`);
 }
 
 export async function setLabelsLocal(
@@ -596,16 +623,47 @@ export async function applyServerAck(
 ) {
   const db = getOfflineDb();
 
-  await db.transaction("rw", db.issues, db.outbox, async () => {
+  await db.transaction("rw", db.issues, db.outbox, db.meta, async () => {
     await db.issues.delete(tmpId);
     await db.issues.put(toLocal(serverIssue, teamId, "synced"));
+    // The mapping outlives the create op: follow-ups queued later, or parked in a
+    // backoff, resolve from here — once, never again.
+    await db.meta.put({ key: localIdKey(tmpId), value: serverIssue.id });
     const pending = await db.outbox.where("issueId").equals(tmpId).toArray();
 
     for (const op of pending) {
-      await db.outbox.update(op.id!, { issueId: serverIssue.id });
+      // The follow-up now targets the real issue; its dependency is behind it.
+      const next: OutboxOp = { ...op, issueId: serverIssue.id };
+
+      if (next.dependsOn === tmpId) delete next.dependsOn;
+      await db.outbox.put(next);
     }
   });
   notify();
+}
+
+/** The meta key under which a local id's server id is remembered. */
+export function localIdKey(localId: string) {
+  return `localId:${localId}`;
+}
+
+/** The server id a local id resolved to, or null while its create is still waiting. */
+export async function resolveLocalId(localId: string): Promise<string | null> {
+  if (!isTmpIssueId(localId)) return localId;
+  const row = await getOfflineDb().meta.get(localIdKey(localId));
+
+  return row?.value ?? null;
+}
+
+/** Whether a create op for this local id is still in the outbox (waiting to land). */
+export async function hasQueuedCreate(localId: string): Promise<boolean> {
+  const rows = await getOfflineDb().outbox
+    .where("issueId")
+    .equals(localId)
+    .filter((op) => op.op === "create")
+    .count();
+
+  return rows > 0;
 }
 
 export async function markConflict(

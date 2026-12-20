@@ -321,7 +321,9 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
       } = args;
       const patch = normalizeLinearWrite(rawPatch);
       const intent = { id, patch, labelIds: labelIds ?? null };
-      const before = await issuesService.getIssueById(ctx.teamId, id);
+      const before = await issuesService.getIssueById(ctx.teamId, id, {
+        userId: ctx.userId,
+      });
 
       if (!before) return failureResult(new Error("Issue not found"));
 
@@ -847,7 +849,9 @@ export function registerIssueTools(server: McpServer, ctx: McpContext): void {
       // Only read the old parent when a run is open and will want it back.
       const run = await openRun(ctx.teamId, ctx.userId);
       const previous = run
-        ? await issuesService.getIssueById(ctx.teamId, args.id)
+        ? await issuesService.getIssueById(ctx.teamId, args.id, {
+            userId: ctx.userId,
+          })
         : null;
       const issue = await setParent(
         ctx.teamId,

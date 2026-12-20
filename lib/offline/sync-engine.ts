@@ -1,12 +1,27 @@
+import { uploadWithProgress } from "@/lib/rich-editor/attachments";
 import { getOfflineDb, type OutboxOp } from "@/lib/offline/db";
 import { applyDocumentSaveAck } from "@/lib/offline/document-repository";
 import { isOfflineEnabled } from "@/lib/offline/feature";
 import {
   applyServerAck,
+  hasQueuedCreate,
   markConflict,
   notifyIssueSubscribers,
+  resolveLocalId,
   type ServerIssue,
 } from "@/lib/offline/issue-repository";
+import {
+  localIdRefs,
+  resolveLocalIds,
+} from "@/lib/offline/outbox-payload";
+import {
+  dependencyState,
+  failureIsPermanent,
+  isComposerOp,
+} from "@/lib/offline/sync-logic";
+
+/** A failure the composer must show: no retry can fix it. */
+class PermanentOpError extends Error {}
 
 export type SyncState = {
   queued: number;
@@ -60,11 +75,65 @@ async function dropStaleOp(db: ReturnType<typeof getOfflineDb>, op: OutboxOp) {
   if (op.op === "documentSave") {
     // The op targets a document: clear its pending flag instead of touching issues.
     await db.documents.update(op.issueId, { pendingSave: false });
+  } else if (isComposerOp(op)) {
+    // A follow-up of an issue that never landed: its bytes go with it.
+    if (typeof op.payload.uploadId === "string")
+      await db.uploads.delete(op.payload.uploadId);
+    if (op.issueId.startsWith("tmp_")) await db.issues.delete(op.issueId);
   } else {
     await db.issues.delete(op.issueId);
   }
   if (op.id != null) await db.outbox.delete(op.id);
 }
+
+/**
+ * A composer follow-up whose dependency will never resolve, or whose bytes are
+ * gone: parked as a permanent failure so the composer can show it. The issue's
+ * later ops wait behind it, as behind any failed op.
+ */
+async function failPermanently(
+  db: ReturnType<typeof getOfflineDb>,
+  opId: number,
+  message: string,
+): Promise<FlushResult> {
+  await db.outbox.update(opId, {
+    status: "failed",
+    permanent: true,
+    lastError: message,
+  });
+  syncLog("sync_failed_permanent", { opId, message });
+
+  return "block";
+}
+
+/** Resolves a dependency: ready to run, waiting for a create, or abandoned. */
+async function resolveDependencies(
+  op: OutboxOp,
+): Promise<{ mapping: Map<string, string>; state: DependencyState }> {
+  const refs = [
+    ...localIdRefs(op.payload),
+    ...(op.op !== "create" && op.op !== "draft" ? [op.issueId] : []),
+    ...(op.dependsOn ? [op.dependsOn] : []),
+  ];
+  const local = [...new Set(refs)].filter((id) => id.startsWith("tmp_"));
+  const mapping = new Map<string, string>();
+  const waiting = new Set<string>();
+
+  for (const id of local) {
+    const server = await resolveLocalId(id);
+
+    if (server) mapping.set(id, server);
+    else if (await hasQueuedCreate(id)) waiting.add(id);
+  }
+  const state = dependencyState(local, {
+    resolved: (id) => mapping.has(id),
+    queued: (id) => waiting.has(id),
+  });
+
+  return { mapping, state };
+}
+
+type DependencyState = ReturnType<typeof dependencyState>;
 
 function emptyState(): SyncState {
   return { queued: 0, inflight: 0, failed: 0, sessionExpired };
@@ -146,6 +215,15 @@ async function handleDocumentConflict(
 
 function retryDelay(attempts: number): number {
   return BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)];
+}
+
+/** The server's own words for a refusal (`{ error }`), or null when it said nothing. */
+async function errorMessage(res: Response): Promise<string | null> {
+  const body = (await res.json().catch(() => null)) as {
+    error?: unknown;
+  } | null;
+
+  return typeof body?.error === "string" && body.error ? body.error : null;
 }
 
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -358,6 +436,11 @@ async function processQueue() {
       blockedIssues.add(op.issueId);
       continue;
     }
+    if (op.permanent) {
+      // Refused for good (the server read it and said no): shown, never retried.
+      blockedIssues.add(op.issueId);
+      continue;
+    }
     if (op.status === "failed" && op.attempts >= MAX_ATTEMPTS) {
       blockedIssues.add(op.issueId);
       continue;
@@ -369,7 +452,38 @@ async function processQueue() {
       continue;
     }
 
-    const result = await flushOne(op);
+    // An earlier create may have acked during this pass and remapped this row:
+    // always execute the stored row, never the snapshot taken before the loop.
+    const fresh = (op.id != null ? await db.outbox.get(op.id) : op) ?? op;
+
+    if (fresh.status !== "queued" && fresh.status !== "failed") continue;
+
+    // Local ids: a follow-up waits for the create it depends on; once that lands
+    // the id resolves here, exactly once, through the mapping the ack recorded.
+    const { mapping, state } = await resolveDependencies(fresh);
+
+    if (state === "wait") {
+      blockedIssues.add(op.issueId);
+      continue;
+    }
+    if (state === "gone") {
+      await failPermanently(
+        db,
+        fresh.id!,
+        "The issue this change belonged to was not created",
+      );
+      blockedIssues.add(op.issueId);
+      continue;
+    }
+    const resolved: OutboxOp = mapping.size
+      ? {
+          ...fresh,
+          issueId: mapping.get(fresh.issueId) ?? fresh.issueId,
+          payload: resolveLocalIds(fresh.payload, (id) => mapping.get(id) ?? null)
+            .payload,
+        }
+      : fresh;
+    const result = await flushOne(resolved);
 
     progressed = true;
 
@@ -420,6 +534,7 @@ async function flushOne(op: OutboxOp): Promise<FlushResult> {
     if (res.status === 409) {
       const body = (await res.json().catch(() => null)) as {
         issue?: ServerIssue;
+        error?: string;
       } | null;
 
       // Document saves rebase against the server's Markdown, not a revision number:
@@ -427,6 +542,14 @@ async function flushOne(op: OutboxOp): Promise<FlushResult> {
       // manual resolution UI. Chain-blocking still only affects this document.
       if (op.op === "documentSave") {
         return handleDocumentConflict(db, op);
+      }
+      if (isComposerOp(op)) {
+        // 409 on a follow-up is the attachment cap: final, not a revision to rebase.
+        return failPermanently(
+          db,
+          op.id,
+          body?.error ?? "The issue already has every attachment it allows",
+        );
       }
 
       // A drag or quick edit is the user's latest intent, and the usual conflict
@@ -477,6 +600,16 @@ async function flushOne(op: OutboxOp): Promise<FlushResult> {
     }
 
     if (!res.ok) {
+      if (isComposerOp(op) && failureIsPermanent(res.status, "composer")) {
+        // The server read the upload or schedule and refused it (type, size, a
+        // time in the past). Retrying cannot change the answer: park it for the
+        // composer to show. Issue writes keep their retry-then-fail path.
+        return failPermanently(
+          db,
+          op.id,
+          (await errorMessage(res)) ?? `HTTP ${res.status}`,
+        );
+      }
       const attempts = op.attempts + 1;
       const failed = attempts >= MAX_ATTEMPTS;
       const delay = retryDelay(attempts);
@@ -511,6 +644,12 @@ async function flushOne(op: OutboxOp): Promise<FlushResult> {
       };
 
       await applyDocumentSaveAck(op.issueId, doc);
+    } else if (op.op === "attachment") {
+      // The file is on the server: its bytes leave this device with the op.
+      if (typeof op.payload.uploadId === "string")
+        await db.uploads.delete(op.payload.uploadId);
+    } else if (op.op === "schedule") {
+      // The repeat series is set on the server; nothing to merge locally.
     } else if (
       op.op === "comment" ||
       op.op === "setLabels" ||
@@ -541,6 +680,9 @@ async function flushOne(op: OutboxOp): Promise<FlushResult> {
 
     return "ok";
   } catch (error) {
+    if (error instanceof PermanentOpError) {
+      return failPermanently(db, op.id, error.message);
+    }
     const attempts = op.attempts + 1;
     const failed = attempts >= MAX_ATTEMPTS;
     const delay = retryDelay(attempts);
@@ -609,6 +751,50 @@ async function executeOp(op: OutboxOp): Promise<Response> {
         fields: op.payload.fields ?? {},
         draftId: op.payload.draftId ?? null,
       }),
+    });
+  }
+
+  if (op.op === "attachment") {
+    // Resumable in the sense that matters offline: the bytes stay on the device
+    // until the server has them, so a dropped connection or a closed tab only
+    // delays the upload — the next flush sends it again from the stored blob.
+    const uploadId = String(op.payload.uploadId ?? "");
+    const row = uploadId ? await getOfflineDb().uploads.get(uploadId) : undefined;
+
+    if (!row) throw new PermanentOpError("The file is no longer on this device");
+    let lastProgress = 0;
+
+    const result = await uploadWithProgress(
+      `${base}/${op.issueId}/attachments`,
+      row.blob,
+      {
+        filename: row.name,
+        onProgress: (sent, total) => {
+          const progress = total ? sent / total : 0;
+
+          // Throttle the write: one update per 5% keeps the store small.
+          if (progress - lastProgress < 0.05 && progress < 1) return;
+          lastProgress = progress;
+          if (op.id != null)
+            void getOfflineDb().outbox.update(op.id, { progress });
+        },
+      },
+    );
+
+    if (result.status === 0) throw new Error(result.message || "network");
+
+    return new Response(JSON.stringify(result.json ?? {}), {
+      status: result.status,
+      statusText: result.ok ? "OK" : result.message,
+    });
+  }
+
+  if (op.op === "schedule") {
+    return fetch(`${base}/${op.issueId}/schedule`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(op.payload),
     });
   }
 

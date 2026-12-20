@@ -1,21 +1,14 @@
-import { notFound, redirect } from "next/navigation";
-
-import { projectsPath } from "@/lib/linear-urls";
-import { requireUserOrRedirect } from "@/lib/rbac";
-import { firstTeamForUser } from "@/lib/services/linear-urls";
+import { answerLinearUrl } from "@/lib/linear-url-pages";
 
 /** `/{workspace}/projects[/all]`: Linear's workspace project list. Opens the first team's projects. */
 export default async function LinearProjectsUrl({
   params,
+  searchParams,
 }: {
   params: Promise<{ workspaceSlug: string; rest?: string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { workspaceSlug, rest } = await params;
-  const user = await requireUserOrRedirect(
-    `/login?callbackUrl=${encodeURIComponent(`/${workspaceSlug}/projects${rest ? `/${rest.join("/")}` : ""}`)}`,
-  );
-  const team = await firstTeamForUser(workspaceSlug, user.id);
+  const { workspaceSlug } = await params;
 
-  if (!team) notFound();
-  redirect(projectsPath(team.slug));
+  await answerLinearUrl({ kind: "projects", workspaceSlug }, searchParams);
 }

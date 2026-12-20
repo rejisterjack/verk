@@ -28,7 +28,7 @@ export async function GET(
     const issue = await issuesService.getIssueById(teamId, issueId);
 
     // A guest limited to some projects gets the same answer as for an issue that doesn't exist.
-    if (!issue || !(await canSeeIssue(teamId, auth.user.id, issue))) {
+    if (!issue || !(await canSeeIssue(teamId, auth.user.id, issue, auth.role))) {
       return Response.json(
         { error: "Not found", code: "NOT_FOUND" },
         { status: 404 },
@@ -84,6 +84,7 @@ export async function PATCH(
           revision: body.revision,
         },
         ifMatch,
+        { role: authResult.role, userId: authResult.user.id! },
       );
 
       return Response.json(withLinearFields(issue));

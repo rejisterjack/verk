@@ -121,19 +121,60 @@ export async function listDrafts(teamId: string, userId: string) {
     title: row.title,
     fields: sanitizeDraftFields(row.fields),
     updatedAt: row.updatedAt,
+    contextKey: row.contextKey ?? null,
   }));
+}
+
+/**
+ * The draft the composer keeps for one place it was opened from (a project, a
+ * cycle, a parent issue): the newest with that key, so closing and reopening
+ * from the same place resumes exactly what was typed there.
+ */
+export async function findContextDraft(
+  teamId: string,
+  userId: string,
+  contextKey: string,
+) {
+  const key = normalizeContextKey(contextKey);
+
+  if (!key) return null;
+  const row = await prisma.issueDraft.findFirst({
+    where: { teamId, userId, contextKey: key },
+    orderBy: { updatedAt: "desc" },
+  });
+
+  return row
+    ? {
+        id: row.id,
+        title: row.title,
+        fields: sanitizeDraftFields(row.fields),
+        updatedAt: row.updatedAt,
+        contextKey: row.contextKey ?? null,
+      }
+    : null;
+}
+
+/** A context key is a short opaque string; anything longer or empty is ignored. */
+export function normalizeContextKey(key: string | null | undefined) {
+  const value = key?.trim() ?? "";
+
+  return value ? value.slice(0, 120) : null;
 }
 
 export async function countDrafts(teamId: string, userId: string) {
   return prisma.issueDraft.count({ where: { teamId, userId } });
 }
 
-/** Create a draft, or update `draftId` when it is yours. Blank drafts are refused. */
+/**
+ * Create a draft, or update `draftId` when it is yours. Blank drafts are
+ * refused. A `contextKey` ties a new draft to where the composer was opened.
+ */
 export async function saveDraft(
   teamId: string,
   userId: string,
   input: unknown,
   draftId?: string | null,
+  contextKey?: string | null,
 ) {
   const fields = sanitizeDraftFields(input);
 
@@ -169,7 +210,26 @@ export async function saveDraft(
     );
   }
 
-  return prisma.issueDraft.create({ data: { teamId, userId, ...data } });
+  // One live draft per place: a new one for the same context replaces the old.
+  const context = normalizeContextKey(contextKey);
+
+  if (context) {
+    const stale = await prisma.issueDraft.findFirst({
+      where: { teamId, userId, contextKey: context },
+      select: { id: true },
+    });
+
+    if (stale) {
+      return prisma.issueDraft.update({
+        where: { id: stale.id },
+        data: { ...data, updatedAt: new Date() },
+      });
+    }
+  }
+
+  return prisma.issueDraft.create({
+    data: { teamId, userId, ...data, contextKey: context },
+  });
 }
 
 export async function deleteDraft(

@@ -258,7 +258,7 @@ export default async function DashboardsPage({
     listDashboards(teamId, teamCtx.user.id),
     cyclesService.listCycles(teamId),
     insightCounts(teamId, {}),
-    teamAnalytics(teamId),
+    teamAnalytics(teamId, { userId: teamCtx.user.id }),
   ]);
   const canEdit = teamCtx.membership.role !== "GUEST";
 

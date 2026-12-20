@@ -1,31 +1,26 @@
-import { notFound, redirect } from "next/navigation";
-
-import { issuePath, parseIdentifier } from "@/lib/linear-urls";
-import { requireUserOrRedirect } from "@/lib/rbac";
-import { resolveTeamForUser } from "@/lib/services/linear-urls";
+import { answerLinearUrl } from "@/lib/linear-url-pages";
 
 /**
  * `/{workspace}/issue/ENG-123` and `/{workspace}/issue/ENG-123/fix-login`: Linear's issue URL.
- * It only redirects to the canonical `/t/{team}/issues/{n}`; the key may be an old one.
+ * It only redirects to the canonical `/t/{team}/issues/{n}`; the key may be an old one, and a
+ * Linear UUID or a Verk id in place of the identifier resolves through the crosswalk. The
+ * query travels and the browser keeps the fragment.
  */
 export default async function LinearIssueUrl({
   params,
+  searchParams,
 }: {
   params: Promise<{
     workspaceSlug: string;
     identifier: string;
     slug?: string[];
   }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { workspaceSlug, identifier } = await params;
-  const parsed = parseIdentifier(identifier);
+  const { workspaceSlug, identifier, slug } = await params;
 
-  if (!parsed) notFound();
-  const user = await requireUserOrRedirect(
-    `/login?callbackUrl=${encodeURIComponent(`/${workspaceSlug}/issue/${identifier}`)}`,
+  await answerLinearUrl(
+    { kind: "issue", workspaceSlug, identifier, slug: slug?.[0] },
+    searchParams,
   );
-  const team = await resolveTeamForUser(workspaceSlug, parsed.key, user.id);
-
-  if (!team) notFound();
-  redirect(issuePath(team.slug, parsed.number));
 }

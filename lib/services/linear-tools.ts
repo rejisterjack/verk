@@ -247,7 +247,7 @@ export async function linearTools(ctx: McpContext, requestedTeam?: string) {
       id: row.id,
       name: row.name,
       key: row.key,
-      type: row.key === "duplicate" ? "duplicate" : row.type,
+      type: row.type,
       color: row.color,
       position: row.position,
     }));

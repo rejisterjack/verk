@@ -8,8 +8,28 @@ import { AuthError, assertRole } from "@/lib/rbac";
 import { effectiveApiKeyRole } from "@/lib/roles";
 import { sha256 } from "@/lib/utils";
 import { shouldTouchApiKey } from "@/lib/api-key-usage";
+import { rememberCredential } from "@/lib/services/effective-access";
+import { getIssueById } from "@/lib/services/issues";
 
 export { jsonError };
+
+/**
+ * The issue a caller may read, or the same 404 as for an issue that does not exist. A limited
+ * guest's projects and a restricted issue's readers apply to every sub-route of an issue.
+ */
+export async function readableIssue(
+  teamId: string,
+  issueId: string,
+  auth: { user: { id?: string }; role: Role },
+) {
+  const issue = await getIssueById(teamId, issueId, {
+    userId: auth.user.id!,
+    role: auth.role,
+  });
+
+  if (!issue) throw new AuthError("Issue not found", "NOT_FOUND", 404);
+  return issue;
+}
 
 export async function authenticateRequest(
   request: NextRequest,
@@ -75,6 +95,12 @@ export async function authenticateRequest(
       throw new AuthError("Invalid API key", "UNAUTHORIZED", 401);
     }
     assertRole(role, minRole);
+    // Every scope this request resolves is capped by the key's role, wherever it is read.
+    rememberCredential({
+      userId: apiKey.createdBy.id,
+      roleCap: role,
+      teamIds: [teamId],
+    });
     if (shouldTouchApiKey(apiKey.lastUsedAt)) {
       await prisma.apiKey.update({
         where: { id: apiKey.id },
@@ -110,6 +136,7 @@ export async function authenticateRequest(
     throw new AuthError("Not a team member", "FORBIDDEN", 403);
   }
   assertRole(membership.role, minRole);
+  rememberCredential({ userId: session.user.id });
 
   return {
     type: "session" as const,

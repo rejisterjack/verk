@@ -2,6 +2,7 @@ import { Prisma, Role } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import {
   guestIssueScope,
+  onTeam,
   readableIssueScope,
 } from "@/lib/services/guest-scope";
 import {
@@ -287,11 +288,13 @@ async function searchTeamLive(
         want("project")
           ? prisma.project.findMany({
               where: {
-                teamId,
-                ...(guestScope
-                  ? { id: guestScope.projectId as { in: string[] } }
-                  : {}),
-                AND: allTermsIn(terms, ["name", "summary"]) as never,
+                AND: [
+                  onTeam(teamId),
+                  ...(guestScope
+                    ? [{ id: guestScope.projectId as { in: string[] } }]
+                    : []),
+                  allTermsIn(terms, ["name", "summary"]) as never,
+                ],
               },
               select: {
                 id: true,
@@ -314,6 +317,16 @@ async function searchTeamLive(
           ? prisma.document.findMany({
               where: {
                 teamId,
+                // A limited guest reaches a document through an allowed project, or a space
+                // page, which the knowledge policy checks row by row below.
+                ...(guestScope
+                  ? {
+                      OR: [
+                        { projectId: guestScope.projectId as { in: string[] } },
+                        { spaceId: { not: null } },
+                      ],
+                    }
+                  : {}),
                 AND: allTermsIn(terms, ["title", "body"]) as never,
               },
               select: {
@@ -331,6 +344,14 @@ async function searchTeamLive(
               where: {
                 archivedAt: null,
                 teamId,
+                // A limited guest finds only the customers whose requests touch their projects.
+                ...(guestScope
+                  ? {
+                      requests: {
+                        some: { issue: { projectId: guestScope.projectId } },
+                      },
+                    }
+                  : {}),
                 AND: allTermsIn(terms, ["name", "domain"]) as never,
               },
               select: { id: true, name: true, domain: true, createdAt: true },

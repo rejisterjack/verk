@@ -10,6 +10,12 @@ const projectIdRef = {
   required: true,
   schema: { type: "string" },
 } as const;
+const cycleIdRef = {
+  name: "cycleId",
+  in: "path",
+  required: true,
+  schema: { type: "string" },
+} as const;
 const phaseIdRef = {
   name: "phaseId",
   in: "path",
@@ -35,6 +41,8 @@ const projectProperties = {
   startDate: nullableId,
   targetDate: nullableId,
   status: str,
+  /** The workspace project status; null clears it. `status` alone still works for older clients. */
+  statusId: nullableId,
   initiativeId: nullableId,
   initiativeIds: ids,
   teamIds: ids,
@@ -314,6 +322,65 @@ export const planningPaths = {
       responses: { "200": { description: "Restored cycle" } },
     },
   },
+  "/api/teams/{teamId}/cycles/{cycleId}": {
+    parameters: [cycleIdRef],
+    get: {
+      operationId: "getCycle",
+      summary: "One cycle with its issues",
+      responses: { "200": { description: "Cycle" } },
+    },
+    patch: {
+      operationId: "updateCycle",
+      summary:
+        "Edit a cycle: name, dates, capacity, exceptional dates, or make it active (starts it today when it is still ahead)",
+      requestBody: jsonBody({
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          startDate: { type: "string", format: "date-time" },
+          endDate: { type: "string", format: "date-time" },
+          isActive: { type: "boolean" },
+          capacityPoints: { type: "integer", nullable: true },
+          exceptionDates: {
+            type: "array",
+            items: { type: "string", format: "date-time" },
+          },
+        },
+      }),
+      responses: { "200": { description: "Updated cycle" } },
+    },
+    delete: {
+      operationId: "deleteCycle",
+      summary: "Delete a cycle; its issues are kept (admin)",
+      responses: { "200": { description: "Deleted" } },
+    },
+  },
+  "/api/teams/{teamId}/cycles/{cycleId}/pause": {
+    parameters: [cycleIdRef],
+    post: {
+      operationId: "pauseCycle",
+      summary: "Pause the active cycle until it is resumed (members and above)",
+      responses: { "200": { description: "Paused cycle" } },
+    },
+  },
+  "/api/teams/{teamId}/cycles/{cycleId}/resume": {
+    parameters: [cycleIdRef],
+    post: {
+      operationId: "resumeCycle",
+      summary:
+        "Resume a paused cycle; its end date moves out by the pause (members and above)",
+      responses: { "200": { description: "Resumed cycle" } },
+    },
+  },
+  "/api/teams/{teamId}/cycles/{cycleId}/history": {
+    parameters: [cycleIdRef],
+    get: {
+      operationId: "cycleHistory",
+      summary:
+        "The scope history as recorded: scope events, the rollover decision at the cycle's boundary, and the burndown, workload and completion replayed from them",
+      responses: { "200": { description: "Scope history" } },
+    },
+  },
   "/api/teams/{teamId}/projects/{projectId}/archive": {
     parameters: [
       teamIdRef,
@@ -360,6 +427,12 @@ export const planningPaths = {
           name: { type: "string" },
           startDate: { type: "string", format: "date-time" },
           endDate: { type: "string", format: "date-time" },
+          isActive: { type: "boolean" },
+          capacityPoints: { type: "integer", nullable: true },
+          exceptionDates: {
+            type: "array",
+            items: { type: "string", format: "date-time" },
+          },
         },
       }),
       responses: { "201": { description: "Created cycle" } },
@@ -720,6 +793,87 @@ export const planningPaths = {
       summary:
         "Delete by moving its issues to another status of the same type (ADMIN)",
       responses: { "204": { description: "Deleted" } },
+    },
+  },
+  "/api/teams/{teamId}/project-states": {
+    parameters: [teamIdRef],
+    get: {
+      operationId: "listProjectStates",
+      parameters: [archivedQuery],
+      summary:
+        "The workspace's project statuses in flow order (?includeArchived=1 adds the archived ones)",
+      responses: { "200": { description: "Project statuses" } },
+    },
+    post: {
+      operationId: "createProjectState",
+      summary: "Add a project status to the workspace (ADMIN)",
+      requestBody: jsonBody({
+        type: "object",
+        required: ["name", "type"],
+        properties: {
+          name: { type: "string", maxLength: 40 },
+          type: {
+            type: "string",
+            enum: ["backlog", "planned", "started", "paused", "completed", "canceled"],
+          },
+          color: { type: "string" },
+          description: { type: ["string", "null"], maxLength: 256 },
+          indefinite: flag,
+        },
+      }),
+      responses: {
+        "201": { description: "Created status" },
+        "400": { description: "A status with that name already exists" },
+      },
+    },
+    put: {
+      operationId: "reorderProjectStates",
+      summary: "Reorder project statuses, keeping the types grouped (ADMIN)",
+      requestBody: jsonBody({
+        type: "object",
+        required: ["order"],
+        properties: { order: ids },
+      }),
+      responses: { "204": { description: "Reordered" } },
+    },
+  },
+  "/api/teams/{teamId}/project-states/{stateId}": {
+    parameters: [teamIdRef, param("stateId")],
+    patch: {
+      operationId: "updateProjectState",
+      summary:
+        "Rename, recolor, explain or retype. A new type re-derives the category of every project in it (ADMIN)",
+      requestBody: jsonBody({
+        type: "object",
+        properties: {
+          name: { type: "string", maxLength: 40 },
+          type: {
+            type: "string",
+            enum: ["backlog", "planned", "started", "paused", "completed", "canceled"],
+          },
+          color: { type: "string" },
+          description: { type: ["string", "null"], maxLength: 256 },
+          indefinite: flag,
+        },
+      }),
+      responses: { "200": { description: "Updated status" } },
+    },
+    delete: {
+      operationId: "archiveProjectState",
+      summary:
+        "Archive a status. ?moveTo=<stateId> takes its active projects and is required when it has any (ADMIN)",
+      responses: {
+        "200": { description: "{ archived, moved, moveTo }" },
+        "409": { description: "Active projects use it and no replacement was given" },
+      },
+    },
+  },
+  "/api/teams/{teamId}/project-states/{stateId}/restore": {
+    parameters: [teamIdRef, param("stateId")],
+    post: {
+      operationId: "restoreProjectState",
+      summary: "Bring an archived project status back (ADMIN)",
+      responses: { "200": { description: "Restored status" } },
     },
   },
   "/api/teams/{teamId}/members": {

@@ -1,27 +1,21 @@
-import { notFound, redirect } from "next/navigation";
-
-import { projectPath, trailingId } from "@/lib/linear-urls";
-import { requireUserOrRedirect } from "@/lib/rbac";
-import { resolveProjectForUser } from "@/lib/services/linear-urls";
+import { answerLinearUrl } from "@/lib/linear-url-pages";
 
 /**
- * `/{workspace}/project/{name-slug-id}[/overview|issues|updates]`: Linear's project URL. The id is
- * the whole segment or its last dash part; every tab opens the project page.
+ * `/{workspace}/project/{name-slug-id}[/overview|issues|updates]`: Linear's project URL. The id
+ * is the whole segment or the part after the slug; a Linear UUID resolves through the
+ * crosswalk. Every tab opens the project page, with the query carried along.
  */
 export default async function LinearProjectUrl({
   params,
+  searchParams,
 }: {
   params: Promise<{ workspaceSlug: string; project: string; tab?: string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { workspaceSlug, project, tab } = await params;
-  const projectId = trailingId(project);
 
-  if (!projectId) notFound();
-  const user = await requireUserOrRedirect(
-    `/login?callbackUrl=${encodeURIComponent(`/${workspaceSlug}/project/${project}${tab ? `/${tab.join("/")}` : ""}`)}`,
+  await answerLinearUrl(
+    { kind: "project", workspaceSlug, segment: project, tab: tab?.[0] },
+    searchParams,
   );
-  const found = await resolveProjectForUser(workspaceSlug, projectId, user.id);
-
-  if (!found) notFound();
-  redirect(projectPath(found.teamSlug, projectId));
 }

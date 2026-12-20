@@ -60,6 +60,44 @@ describe("the pinned Linear schema", () => {
   });
 });
 
+/**
+ * Where Verk's Linear-shaped schema differs from the pinned Linear schema, each with its effect on
+ * a Linear client and the package that owns it. The check is a ratchet: a difference that is not
+ * in this table fails the gate, and a difference that is later aligned must be removed from it.
+ * Nothing here is a compatibility claim — it is the list D28 has to close, or to keep on purpose
+ * and document.
+ */
+const KNOWN_DIFFERENCES: Record<string, string> = {
+  // A Linear client never sends these: Verk additions to an input Linear has, for its own model.
+  "CustomerCreateInput.teamId": "a Verk customer is created for a team (D24)",
+  "CustomerNeedCreateInput.projectId": "a need can be linked to a project (D24)",
+  "CustomerNeedUpdateInput.projectId": "a need can be linked to a project (D24)",
+  "InitiativeCreateInput.parentId": "initiatives nest (D21)",
+  "InitiativeUpdateInput.parentId": "initiatives nest (D21)",
+  "ProjectCreateInput.initiativeIds": "a project sits under several initiatives (D21)",
+  "ProjectUpdateInput.initiativeIds": "a project sits under several initiatives (D21)",
+  // A Linear client never reads these: Verk additions to an output type.
+  "Comment.sourceAuthorName": "an imported comment is credited to someone without an account, by name (ADR 0022)",
+  "Reaction.sourceAuthorName": "an imported reaction is credited to someone without an account, by name (ADR 0022)",
+  "ReleaseNote.content": "a release note carries a body (D25)",
+  "Release.owner": "a release has an owner (D25)",
+  // A Linear client never passes these: Verk adds a `filter` argument to a field Linear has without one.
+  "Initiative.initiativeUpdates(filter)": "D28",
+  "Project.initiatives(filter)": "D28",
+  "Project.projectUpdates(filter)": "D28",
+  "ReleasePipeline.stages(filter)": "D28",
+  "ReleasePipeline.releases(filter)": "D28",
+  "ReleaseStage.releases(filter)": "D28",
+  // A Linear client may send null here, and Verk refuses it.
+  "ProjectMilestoneFilter.name": "Linear's comparator is nullable (D28)",
+  "ProjectMilestoneFilter.project": "Linear's filter is nullable (D28)",
+  "InitiativeFilter.id": "Linear takes an entity identifier (D28)",
+  "CustomerNeedFilter.customer": "Linear's filter is nullable (D28)",
+  "CustomerNeedCreateInput.customerId": "Linear's is optional (D28)",
+  // Linear takes `hash` or `id`, either optional; Verk requires `id` and has no `hash`.
+  "Query.comment(id)": "D28",
+};
+
 describe("the documents the Linear importer sends", () => {
   let schema: GraphQLSchema;
 
@@ -67,25 +105,34 @@ describe("the documents the Linear importer sends", () => {
     schema = buildSchema(readFileSync(join(FIXTURES, "schema.graphql"), "utf8"));
   });
 
-  it("keeps each exposed workspace field and argument compatible with its source type",()=>{
-    const drift:string[]=[];
+  it("differs from the pinned schema only where it says so",()=>{
+    const drift=new Set<string>();
+    const detail:string[]=[];
     for(const t of Object.values(linearSchema.getTypeMap())){
       if(t.name.startsWith("__") || !(isObjectType(t) || isInputObjectType(t) || isInterfaceType(t)))continue;
       const pinned=schema.getType(t.name);
-      if(!(isObjectType(pinned)||isInputObjectType(pinned)||isInterfaceType(pinned))){drift.push(t.name);continue;}
+      if(!(isObjectType(pinned)||isInputObjectType(pinned)||isInterfaceType(pinned))){drift.add(t.name);detail.push(`${t.name}: no such type in Linear`);continue;}
       for(const field of Object.values(t.getFields())){
         const source=pinned.getFields()[field.name];
         const path=t.name+"."+field.name;
-        if(String(field.type)!==String(source?.type))drift.push(path+" expected "+source?.type+" received "+field.type);
+        if(String(field.type)!==String(source?.type)){
+          drift.add(path);
+          detail.push(`${path}: Linear ${source?.type??"has no such field"}, Verk ${field.type}`);
+        }
         if("args" in field && source && "args" in source){
           for(const arg of field.args){
             const target=source.args.find(a=>a.name===arg.name);
-            if(String(target?.type)!==String(arg.type))drift.push(path+"("+arg.name+")");
+            if(String(target?.type)!==String(arg.type)){
+              drift.add(path+"("+arg.name+")");
+              detail.push(`${path}(${arg.name}): Linear ${target?.type??"has no such argument"}, Verk ${arg.type}`);
+            }
           }
         }
       }
     }
-    expect(drift).toEqual([]);
+    // Anything new fails with the reason shown; anything aligned must leave the table.
+    expect([...drift].filter(d=>!(d in KNOWN_DIFFERENCES)),detail.join("\n")).toEqual([]);
+    expect(Object.keys(KNOWN_DIFFERENCES).filter(d=>!drift.has(d)),"now matches Linear: remove it from KNOWN_DIFFERENCES").toEqual([]);
   });
 
   for (const [name, document] of Object.entries(LINEAR_DOCUMENTS)) {

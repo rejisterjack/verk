@@ -32,6 +32,7 @@ async function changeKey(
             action,
             name: String(form.get("name") ?? ""),
             readOnly: !form.has("write"),
+            teamIds: form.getAll("teamIds").map(String),
           }
         : { action, id },
     );
@@ -61,8 +62,10 @@ export default async function WorkspaceKeys() {
       <h1 className="text-xl font-semibold">Workspace API keys</h1>
       <p className="text-muted">
         Send a key in the Authorization header to <code>/api/graphql</code>.
-        Access follows your current team memberships. Rotating a key immediately
-        revokes the previous one.
+        Access follows your current team memberships, within the teams you limit
+        it to; a key with no limit reaches every team you belong to. Rotating a
+        key immediately revokes the previous one and keeps its scope. Each
+        change is written to the workspace&apos;s audit log.
       </p>
       {!memberships.length && <p>You have no workspace memberships.</p>}
       {memberships.map((m) => (
@@ -73,8 +76,23 @@ export default async function WorkspaceKeys() {
           <h2 className="font-semibold">{m.workspace.name}</h2>
           <KeyForm
             action={changeKey}
-            keys={m.credentials}
+            keys={m.credentials.map((key) => ({
+              name: key.name,
+              id: key.id,
+              prefix: key.prefix,
+              readOnly: key.readOnly,
+              lastUsedAt: key.lastUsedAt,
+              teamIds: key.allowedTeamIds,
+            }))}
             membershipId={m.id}
+            teams={m.user.memberships
+              .filter(
+                (membership) => membership.team.workspaceId === m.workspace.id,
+              )
+              .map((membership) => ({
+                id: membership.teamId,
+                name: membership.team.name,
+              }))}
             writeAllowed={m.role !== "GUEST"}
           />
         </section>

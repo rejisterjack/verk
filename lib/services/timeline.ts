@@ -1,5 +1,11 @@
 import { prisma } from "@/lib/db";
 import { addDays, type Range } from "@/lib/timeline";
+import {
+  accessFromTeam,
+  grantOn,
+  onTeam,
+  projectScope,
+} from "@/lib/services/effective-access";
 
 export type TimelineRow = {
   id: string;
@@ -34,19 +40,23 @@ export async function getTimeline(
   teamId: string,
   teamSlug: string,
   range: Range,
+  userId?: string | null,
 ): Promise<{ sections: TimelineSection[]; undated: number }> {
   const base = `/t/${teamSlug}`;
   const from = addDays(range.from, -1);
   const to = addDays(range.to, 1);
+  // A guest limited to projects sees only those projects here.
+  const grant = userId
+    ? grantOn(await accessFromTeam(teamId, userId), teamId)
+    : undefined;
+  const visible = projectScope(grant) ?? onTeam(teamId);
 
   const [projects, cycles, releases, initiatives, undatedProjects] =
     await Promise.all([
       prisma.project.findMany({
         where: {
           AND: [
-            {
-              OR: [{ teamId }, { contributors: { some: { teamId } } }],
-            },
+            visible,
             {
               OR: [
                 { startDate: { lte: to }, targetDate: { gte: from } },
@@ -97,7 +107,7 @@ export async function getTimeline(
         take: 100,
       }),
       prisma.project.count({
-        where: { teamId, startDate: null, targetDate: null },
+        where: { AND: [visible], startDate: null, targetDate: null },
       }),
     ]);
 

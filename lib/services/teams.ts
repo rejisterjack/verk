@@ -9,10 +9,66 @@ import {
 } from "@/lib/services/team-keys";
 import { slugify } from "@/lib/utils";
 import { createTeamSchema, updateTeamSchema } from "@/lib/validators";
+import { syncTriageState } from "@/lib/services/issue-state";
+
+const MAX_TEAM_DEPTH = 32;
+
+/**
+ * A team may sit under another team of its own workspace, never under itself or one of its own
+ * descendants. Parentage is organisation only: it grants no access to the parent, and a private
+ * sub-team stays invisible to the parent's members.
+ */
+export async function assertNestable(
+  db: Prisma.TransactionClient,
+  team: { id: string; workspaceId: string },
+  parentId: string | null | undefined,
+): Promise<void> {
+  if (!parentId) return;
+  if (parentId === team.id)
+    throw new AuthError("A team cannot be its own parent", "BAD_REQUEST", 400);
+  let cursor = await db.team.findUnique({
+    where: { id: parentId },
+    select: { id: true, workspaceId: true, parentId: true },
+  });
+
+  if (!cursor || cursor.workspaceId !== team.workspaceId)
+    throw new AuthError("Parent team not found", "NOT_FOUND", 404);
+  for (let depth = 0; cursor.parentId; depth += 1) {
+    if (depth >= MAX_TEAM_DEPTH)
+      throw new AuthError("Teams are nested too deeply", "BAD_REQUEST", 400);
+    cursor = await db.team.findUnique({
+      where: { id: cursor.parentId },
+      select: { id: true, workspaceId: true, parentId: true },
+    });
+    if (!cursor) return;
+    if (cursor.id === team.id)
+      throw new AuthError(
+        "A team cannot be nested under one of its own sub-teams",
+        "BAD_REQUEST",
+        400,
+      );
+  }
+}
 
 export async function createTeam(input: unknown) {
   const user = await requireUser();
   const data = createTeamSchema.parse(input);
+
+  // A team joins a workspace only on the say-so of one of its members.
+  if (data.workspaceId) {
+    const seat = await prisma.workspaceMember.findUnique({
+      where: {
+        workspaceId_userId: {
+          workspaceId: data.workspaceId,
+          userId: user.id,
+        },
+      },
+      select: { id: true },
+    });
+
+    if (!seat)
+      throw new AuthError("Not a member of this workspace", "FORBIDDEN", 403);
+  }
   const base = data.slug ?? slugify(data.name);
   // A first team brings its own workspace into existence, atomically. A team created
   // inside an existing workspace just joins it. Either way the team can never exist
@@ -50,14 +106,39 @@ export async function createTeam(input: unknown) {
         409,
       );
     }
+    if (data.parentId) {
+      // Nesting under a team takes one of that team's admins, inside its workspace.
+      const parent = await tx.team.findUnique({
+        where: { id: data.parentId },
+        select: { id: true, workspaceId: true },
+      });
+
+      if (!parent || parent.workspaceId !== workspaceId)
+        throw new AuthError("Parent team not found", "NOT_FOUND", 404);
+      const seat = await tx.membership.findUnique({
+        where: { userId_teamId: { userId: user.id, teamId: parent.id } },
+        select: { role: true },
+      });
+
+      assertRole(seat?.role ?? "GUEST", "ADMIN");
+      await assertNestable(tx, { id: "", workspaceId }, parent.id);
+    }
     const key = data.key ?? (await allocateTeamKey(tx, workspaceId, slug));
     const team = await tx.team.create({
-      data: { name: data.name, slug, workspaceId, key },
+      data: {
+        name: data.name,
+        slug,
+        workspaceId,
+        key,
+        parentId: data.parentId ?? null,
+      },
     });
 
     await tx.membership.create({
       data: { teamId: team.id, userId: user.id, role: "OWNER" },
     });
+    // A team that starts with Triage on starts with its Triage state.
+    if (team.triageEnabled) await syncTriageState(tx, team.id);
 
     return team;
   });
@@ -85,18 +166,17 @@ export async function updateTeam(
   const { slaHours, key, ...rest } = data;
 
   const updated = await prisma.$transaction(async (tx) => {
+    const current = await tx.team.findUnique({
+      where: { id: teamId },
+      select: { id: true, workspaceId: true, key: true, isPrivate: true },
+    });
+
+    if (!current) throw new AuthError("Team not found", "NOT_FOUND", 404);
     // The key changes through its own path: uniqueness, and the old key kept as an alias.
-    if (key !== undefined) {
-      const current = await tx.team.findUnique({
-        where: { id: teamId },
-        select: { id: true, workspaceId: true, key: true },
-      });
-
-      if (!current) throw new AuthError("Team not found", "NOT_FOUND", 404);
-      await changeTeamKey(tx, current, key);
-    }
-
-    return tx.team.update({
+    if (key !== undefined) await changeTeamKey(tx, current, key);
+    if (rest.parentId !== undefined)
+      await assertNestable(tx, current, rest.parentId);
+    const saved = await tx.team.update({
       where: { id: teamId },
       data: {
         ...rest,
@@ -107,6 +187,9 @@ export async function updateTeam(
             : {}),
       },
     });
+    // The Triage state follows the setting, in the same transaction as the change.
+    if (rest.triageEnabled !== undefined) await syncTriageState(tx, teamId);
+    return saved;
   });
 
   // Name only the settings that were sent, never their values (some are tokens).

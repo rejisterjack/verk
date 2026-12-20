@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { OAuthSettings } from "@/components/oauth-settings";
 import { SettingsHeader, SettingsPage } from "@/components/settings-page";
 import { requireTeamBySlug } from "@/lib/rbac";
-import { listOAuthApps } from "@/lib/services/oauth";
+import { listOAuthApps, listTeamOAuthGrants } from "@/lib/services/oauth";
 
 export default async function OAuthSettingsPage({
   params,
@@ -19,7 +19,10 @@ export default async function OAuthSettingsPage({
   } catch {
     notFound();
   }
-  const apps = await listOAuthApps(teamCtx.team.id, teamCtx.membership.role);
+  const [apps, grants] = await Promise.all([
+    listOAuthApps(teamCtx.team.id, teamCtx.membership.role),
+    listTeamOAuthGrants(teamCtx.team.id, teamCtx.membership.role),
+  ]);
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:23817";
   const proto = h.get("x-forwarded-proto") ?? "http";
@@ -38,6 +41,18 @@ export default async function OAuthSettingsPage({
           clientId: app.clientId,
           redirectUris: app.redirectUris,
           confidential: Boolean(app.clientSecretHash),
+          connections: app._count.apiKeys,
+          lastUsedAt: app.lastUsedAt,
+        }))}
+        grants={grants.map((grant) => ({
+          id: grant.id,
+          appName: grant.oauthApp.name,
+          selfRegistered: grant.oauthApp.isDynamic,
+          user: grant.createdBy.name ?? grant.createdBy.email,
+          access: grant.role === "GUEST" ? "Read only" : "Read and write",
+          createdAt: grant.createdAt,
+          expiresAt: grant.expiresAt,
+          lastUsedAt: grant.lastUsedAt,
         }))}
         origin={origin}
         teamSlug={teamSlug}

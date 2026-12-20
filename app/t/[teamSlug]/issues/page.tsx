@@ -49,6 +49,7 @@ import * as labelsService from "@/lib/services/labels";
 import * as membersService from "@/lib/services/members";
 import * as projectsService from "@/lib/services/projects";
 import * as viewsService from "@/lib/services/views";
+import { effectivePreferences } from "@/lib/services/preferences";
 import { getWorkflow } from "@/lib/services/workflow";
 import { listTemplates } from "@/lib/services/surface";
 import { type Filter } from "@/lib/issue-filter";
@@ -149,8 +150,13 @@ export default async function IssuesPage({
       </div>
     );
   }
-  let listGroup = parseGroupBy(query.listGroup);
-  let listSort = parseSortBy(query.listSort);
+  // The workspace's display defaults (row 1.09) fill in what the link names not; a saved view
+  // then fills in what it remembers, and the URL always wins.
+  const preferences = query.view
+    ? null
+    : await effectivePreferences(team.workspaceId, user.id);
+  let listGroup = parseGroupBy(query.listGroup ?? preferences?.issueGroup);
+  let listSort = parseSortBy(query.listSort ?? preferences?.issueSort);
   let listSub = parseSubGroup(query.listSub, listGroup);
   const listHide = parseHiddenProperties(query.listHide);
   let boardGroup = parseBoardGroupBy(query.group);
@@ -234,9 +240,10 @@ export default async function IssuesPage({
   // lists: boards only show live issues.
   const archivedView = archiveView === "archived";
   const deletedView = archiveView === "deleted";
-  const isBoard = query.layout === "board" && !archiveView;
-  const isTable = query.layout === "table" && !archiveView;
-  const isTimeline = query.layout === "timeline" && !archiveView;
+  const layout = query.layout ?? preferences?.issueLayout ?? "list";
+  const isBoard = layout === "board" && !archiveView;
+  const isTable = layout === "table" && !archiveView;
+  const isTimeline = layout === "timeline" && !archiveView;
   const mine = query.assignee === "me";
   const listStatus =
     isBoard || archivedView

@@ -6,6 +6,7 @@ import { issueIdCompleter, pageIdCompleter } from "@/lib/mcp/completions";
 import { knowledgePrincipal, type McpContext } from "@/lib/mcp/context";
 import { resolveWorkspaceId } from "@/lib/mcp/tools/shared";
 import * as cyclesService from "@/lib/services/cycles";
+import { canSeeIssue } from "@/lib/services/guest-scope";
 import * as issuesService from "@/lib/services/issues";
 
 /**
@@ -20,10 +21,12 @@ export function registerResources(server: McpServer, ctx: McpContext): void {
       mimeType: "application/json",
     },
     async () => {
-      const result = await issuesService.listIssues(ctx.teamId, {
-        status: ["BACKLOG", "TODO", "IN_PROGRESS"],
-        take: 100,
-      });
+      // Scoped to the caller: a limited guest's projects and restricted issues apply here too.
+      const result = await issuesService.listIssues(
+        ctx.teamId,
+        { status: ["BACKLOG", "TODO", "IN_PROGRESS"], take: 100 },
+        { userId: ctx.userId },
+      );
 
       return {
         contents: [
@@ -184,7 +187,11 @@ export function registerResources(server: McpServer, ctx: McpContext): void {
         const issue = await issuesService.getIssueById(
           ctx.teamId,
           String(variables.issueId ?? ""),
+          { userId: ctx.userId },
         );
+
+        if (!issue || !(await canSeeIssue(ctx.teamId, ctx.userId, issue)))
+          throw new Error("Issue not found");
 
         return {
           contents: [

@@ -1,4 +1,6 @@
-import type { Prisma, WorkflowStatusType } from "@/lib/generated/prisma/client";
+import type { Prisma } from "@/lib/generated/prisma/client";
+
+import { STATE_TYPE_ORDER } from "@/lib/workflow";
 
 import { GraphQLError } from "graphql";
 
@@ -78,35 +80,22 @@ export function userFilter(
   };
 }
 export function stateFilter(f?: State): Prisma.WorkflowStatusWhereInput {
-  const types: WorkflowStatusType[] = [
-    "backlog",
-    "unstarted",
-    "started",
-    "completed",
-    "canceled",
-  ];
   const t = f?.type;
 
   return {
     ...named(f),
     team: f?.team ? teamFilter(f.team) : undefined,
     OR: t
-      ? ([...types, "duplicate"] as const)
-          .filter(
-            (value) =>
-              (t.eq == null || value === t.eq) &&
-              value !== t.neq &&
-              value.startsWith(t.startsWith ?? "") &&
-              value.includes(t.contains ?? "") &&
-              value.includes(t.containsIgnoreCase?.toLowerCase() ?? ""),
-          )
-          .map((value): Prisma.WorkflowStatusWhereInput =>
-            value === "duplicate"
-              ? { type: "canceled", key: "duplicate" }
-              : value === "canceled"
-                ? { type: value, key: { not: "duplicate" } }
-                : { type: value },
-          )
+      ? STATE_TYPE_ORDER.filter(
+          (value) =>
+            (t.eq == null || value === t.eq) &&
+            value !== t.neq &&
+            value.startsWith(t.startsWith ?? "") &&
+            value.includes(t.contains ?? "") &&
+            value.includes(t.containsIgnoreCase?.toLowerCase() ?? ""),
+        ).map(
+          (value): Prisma.WorkflowStatusWhereInput => ({ type: value }),
+        )
       : undefined,
   };
 }

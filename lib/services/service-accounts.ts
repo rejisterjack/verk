@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { type Role } from "@/lib/generated/prisma/client";
+import { recordWorkspaceAudit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
@@ -109,6 +110,20 @@ export async function createServiceAccount(
     },
   });
 
+  await recordWorkspaceAudit({
+    workspaceId,
+    actor: { id: actorId },
+    action: "service_account.created",
+    targetType: "service_account",
+    targetId: account.id,
+    summary: `Created service account "${account.name}" (${account.role})`,
+    metadata: {
+      role: account.role,
+      scopes: account.scopes,
+      teamCount: account.allowedTeamIds.length,
+    },
+  });
+
   return { account, token };
 }
 
@@ -116,16 +131,51 @@ export async function revokeServiceAccount(
   workspaceId: string,
   serviceAccountId: string,
   actorRole: Role,
+  actor?: { id: string; name?: string | null; email?: string | null } | null,
 ) {
   assertRole(actorRole, "ADMIN");
-  const result = await prisma.serviceAccount.updateMany({
+  const account = await prisma.serviceAccount.findFirst({
     where: { id: serviceAccountId, workspaceId, revokedAt: null },
-    data: { revokedAt: new Date() },
+    select: { id: true, name: true },
   });
 
-  if (!result.count) {
+  if (!account) {
     throw new AuthError("Service account not found", "NOT_FOUND", 404);
   }
+  await prisma.serviceAccount.update({
+    where: { id: account.id },
+    data: { revokedAt: new Date() },
+  });
+  await recordWorkspaceAudit({
+    workspaceId,
+    actor,
+    action: "service_account.revoked",
+    targetType: "service_account",
+    targetId: account.id,
+    summary: `Revoked service account "${account.name}"`,
+  });
+}
+
+/**
+ * A `vksa_` bearer presented to the Linear-shaped GraphQL endpoint: the account, when it is
+ * live (not revoked, not expired), else null. The caller records it as the request's credential
+ * so the access policy resolves the account's own grants — never its creator's memberships —
+ * and caps them by its role.
+ */
+export async function resolveServiceAccountToken(token: string) {
+  if (!token.startsWith("vksa_")) return null;
+  const account = await prisma.serviceAccount.findUnique({
+    where: { tokenHash: await sha256(token) },
+  });
+
+  if (
+    !account ||
+    account.revokedAt ||
+    (account.expiresAt && account.expiresAt <= new Date())
+  )
+    return null;
+
+  return account;
 }
 
 export async function authenticateServiceAccount(

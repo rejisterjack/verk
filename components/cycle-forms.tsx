@@ -162,6 +162,7 @@ export function UpdateCycleForm({
     endDate: Date;
     isActive: boolean;
     capacityPoints?: number | null;
+    exceptionDates?: Date[] | null;
   };
 }) {
   const start = isoDateOnly(cycle.startDate);
@@ -172,6 +173,10 @@ export function UpdateCycleForm({
   const [endDate, setEndDate] = useState<DateValue | null>(
     end ? parseDate(end) : null,
   );
+  const exceptionText = (cycle.exceptionDates ?? [])
+    .map((date) => isoDateOnly(date))
+    .filter(Boolean)
+    .join(", ");
 
   return (
     <Form
@@ -208,6 +213,18 @@ export function UpdateCycleForm({
         </Label>
         <Input className={compactInput} min={0} type="number" />
       </TextField>
+      <TextField defaultValue={exceptionText} name="exceptionDates">
+        <Label className="text-[12px] font-medium text-muted">
+          Exceptional dates (holidays)
+        </Label>
+        <Input
+          className={compactInput}
+          placeholder="2026-12-24, 2026-12-31"
+        />
+      </TextField>
+      <p className="-mt-2 text-[11px] text-muted">
+        Non-working days inside the cycle; the ideal line holds on them.
+      </p>
       <Checkbox
         className="inline-flex flex-row items-center gap-2"
         defaultSelected={cycle.isActive}

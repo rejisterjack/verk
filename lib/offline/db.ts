@@ -49,7 +49,11 @@ export type OutboxOpType =
   | "relation"
   | "subscription"
   | "subIssue"
-  | "documentSave";
+  | "documentSave"
+  /** Composer follow-ups that wait for their issue's create to land: a file whose
+   * bytes sit in the `uploads` store, and a deferred repeat schedule. */
+  | "attachment"
+  | "schedule";
 
 export type OutboxStatus = "queued" | "inflight" | "failed";
 
@@ -70,6 +74,15 @@ export type OutboxOp = {
   columnKey?: string;
   /** Set once a conflicting op has been rebased onto the server revision (one retry). */
   rebased?: boolean;
+  /**
+   * A local id this op waits for (the `tmp_` id of an issue created offline). The
+   * engine flushes the op only once that id has resolved to a server id.
+   */
+  dependsOn?: string;
+  /** Upload progress (0–1) for an attachment op, shown in the composer. */
+  progress?: number;
+  /** A failure no retry can fix (the server refused the file or the schedule). */
+  permanent?: boolean;
   clientMutationId: string;
 };
 
@@ -77,6 +90,29 @@ export type LocalTeam = {
   id: string;
   slug: string;
   name: string;
+};
+
+/** The bytes of a file queued for an issue created offline; removed with its op. */
+export type LocalUpload = {
+  id: string;
+  teamId: string;
+  /** The local issue id the upload waits for. */
+  issueId: string;
+  name: string;
+  type: string;
+  size: number;
+  blob: Blob;
+  createdAt: number;
+};
+
+/** A draft kept on this device while offline, one per composer context. */
+export type LocalDraft = {
+  id: string;
+  teamId: string;
+  /** Where the composer was opened from; "new" for a free draft. */
+  contextKey: string;
+  fields: Record<string, unknown>;
+  updatedAt: string;
 };
 
 /** A cached document plus any save queued for it, so an offline edit survives restarts. */
@@ -108,6 +144,8 @@ class VerkOfflineDB extends Dexie {
   outbox!: EntityTable<OutboxOp, "id">;
   documents!: EntityTable<LocalDocument, "id">;
   meta!: EntityTable<MetaRow, "key">;
+  uploads!: EntityTable<LocalUpload, "id">;
+  drafts!: EntityTable<LocalDraft, "id">;
 
   constructor() {
     super("verk-offline");
@@ -124,6 +162,17 @@ class VerkOfflineDB extends Dexie {
       outbox: "++id, teamId, createdAt, status, issueId",
       documents: "id, teamId, updatedAt",
       meta: "key",
+    });
+    // Additive version: file bytes for uploads queued behind an offline create,
+    // and per-context drafts kept on the device.
+    this.version(3).stores({
+      teams: "id, slug",
+      issues: "id, teamId, number, [teamId+status], updatedAt, syncStatus",
+      outbox: "++id, teamId, createdAt, status, issueId",
+      documents: "id, teamId, updatedAt",
+      meta: "key",
+      uploads: "id, teamId, issueId",
+      drafts: "id, teamId, updatedAt",
     });
   }
 }

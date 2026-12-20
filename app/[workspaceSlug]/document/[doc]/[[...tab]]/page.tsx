@@ -1,24 +1,17 @@
-import { notFound, redirect } from "next/navigation";
-
-import { documentPath, trailingId } from "@/lib/linear-urls";
-import { requireUserOrRedirect } from "@/lib/rbac";
-import { resolveDocumentForUser } from "@/lib/services/linear-urls";
+import { answerLinearUrl } from "@/lib/linear-url-pages";
 
 /** `/{workspace}/document/{title-slug-id}`: Linear's document page. Opens the team doc. */
 export default async function LinearDocumentUrl({
   params,
+  searchParams,
 }: {
   params: Promise<{ workspaceSlug: string; doc: string; tab?: string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { workspaceSlug, doc, tab } = await params;
-  const docId = trailingId(doc);
 
-  if (!docId) notFound();
-  const user = await requireUserOrRedirect(
-    `/login?callbackUrl=${encodeURIComponent(`/${workspaceSlug}/document/${doc}${tab ? `/${tab.join("/")}` : ""}`)}`,
+  await answerLinearUrl(
+    { kind: "document", workspaceSlug, segment: doc, tab: tab?.[0] },
+    searchParams,
   );
-  const found = await resolveDocumentForUser(workspaceSlug, docId, user.id);
-
-  if (!found) notFound();
-  redirect(documentPath(found.teamSlug, docId));
 }

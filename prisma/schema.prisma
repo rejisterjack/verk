@@ -70,6 +70,10 @@ enum WorkflowStatusType {
   started
   completed
   canceled
+  /// Reserved: the one intake state a team has while Triage is on. Coarse status: backlog.
+  triage
+  /// Reserved: an issue marked as a duplicate of its canonical issue. Coarse status: cancelled.
+  duplicate
 }
 
 enum RelationType {
@@ -246,6 +250,7 @@ model User {
   issueSubscriptions            IssueSubscription[]
   notificationPreference        NotificationPreference?
   issueDrafts                   IssueDraft[]
+  pendingUploads                PendingUpload[]
   automationsCreated            Automation[]
   twoFactor                     TwoFactor?
   insightReports                InsightReport[]
@@ -275,10 +280,12 @@ model User {
   trackedSessions               TrackedSession[]
   integrationCredentialsCreated IntegrationCredential[] @relation("CredentialCreator")
   serviceAccountsCreated        ServiceAccount[]        @relation("ServiceAccountCreator")
+  externalIdentities            ExternalIdentity[]       @relation("ExternalIdentityAccount")
   approvalPoliciesCreated       ApprovalPolicy[]        @relation("ApprovalPolicyCreator")
   changeProposalsCreated        ChangeProposal[]        @relation("ProposalCreator")
   changeProposalsReviewed       ChangeProposal[]        @relation("ProposalReviewer")
   importRunsRequested           ImportRun[]             @relation("ImportRequestedBy")
+  workspacePreferences          WorkspaceMemberPreference[]
 }
 
 model Account {
@@ -317,6 +324,11 @@ model VerificationToken {
 }
 
 model Workspace {
+  projectStates ProjectState[]
+  labels       Label[]
+  control      WorkspaceControl?
+  preference   WorkspacePreference?
+  memberPreferences       WorkspaceMemberPreference[]
   id        String   @id @default(cuid())
   name      String
   slug      String   @unique
@@ -343,6 +355,91 @@ model Workspace {
   knowledgeSharesEnabled Boolean                 @default(false)
   /// Maximum lifetime admins allow for share links, in days. Null = unlimited.
   knowledgeMaxShareDays  Int?
+}
+
+/// Operator controls for one workspace. Reversible by design and never a migration: no row means
+/// everything is on. A paused class or a stopped effect delays work, it never drops it.
+model WorkspaceControl {
+  workspaceId String @id
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  /// Worker classes held back for this workspace.
+  pausedWorkers String[] @default([])
+  /// Off for a shadow import, a rehearsal or a rollback: nothing leaves to a person or another system.
+  outboundEffects Boolean @default(true)
+  /// Release flags by name for this workspace alone; a flag here wins over the environment.
+  flags Json @default("{}")
+  /// Days to keep each class of record, by class name. A class left out keeps its default.
+  retention Json?
+  /// While set in the future, no retention sweep touches this workspace: a rehearsal, a
+  /// cutover or a rollback must find everything where it was.
+  recoveryHoldUntil DateTime?
+  /// Bumped on every change, so a decision made against an older control is never reused.
+  revision Int @default(0)
+  /// Why the operator changed it, in their words.
+  reason String?
+  updatedById String?
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+}
+
+/// Workspace-level defaults for how the app looks and lists issues (accent, density, contrast,
+/// default issue layout). One row per workspace; no row means the product defaults. Members
+/// override individual keys in `WorkspaceMemberPreference`.
+model WorkspacePreference {
+  workspaceId String @id
+  /// Validated by `parsePreferences` in `lib/preferences.ts`; only known keys are kept.
+  defaults Json @default("{}")
+  updatedById String?
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+/// One person's overrides of their workspace's defaults. A key that is absent here falls back
+/// to the workspace default, then to the product default.
+model WorkspaceMemberPreference {
+  workspaceId String
+  userId String
+  values Json @default("{}")
+  updatedAt DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, userId])
+  @@index([userId])
+}
+
+/// What ran where. One row per distinct revision an instance meets, so the schema and the
+/// configuration a request was served by can be read back. No secret is recorded here.
+model DeploymentRevision {
+  id String @id @default(cuid())
+  environment String
+  version String
+  commit String?
+  migration String?
+  /// A digest of which integrations, stores and providers are configured, never their values.
+  configuration String
+  instance String
+  recordedAt DateTime @default(now())
+
+  @@index([recordedAt])
+}
+
+/// A backup that was taken, as its manifest describes it. The files are an operator's to keep;
+/// this row is what tells whether a backup is recent enough.
+model BackupRecord {
+  id String @id @default(cuid())
+  sha256 String @unique
+  bytes Int
+  takenAt DateTime
+  /// `manual` or `scheduled`.
+  kind String
+  manifest Json
+  createdAt DateTime @default(now())
+
+  @@index([takenAt])
 }
 
 model WorkspaceMember {
@@ -517,6 +614,23 @@ model Team {
   slaEndHour           Int     @default(24)
   slaWeekdays          String  @default("1,2,3,4,5")
   cycleCooldownDays    Int     @default(0)
+  /// ISO weekday (1 = Monday … 7 = Sunday) a generated cycle starts on; null follows the day
+  /// the previous one ended.
+  cycleStartWeekday    Int?
+  /// Hour of the day, in the team's timezone, a generated cycle starts on; null keeps the
+  /// time the previous cycle ended.
+  cycleStartHour       Int?
+  /// What happens to unfinished issues when a cycle ends: carry (into the next cycle),
+  /// backlog (out of every cycle) or close (cancelled where they are).
+  cycleRolloverPolicy  String  @default("carry")
+  /// How many further cycles a completed issue stays in scope after the one it finished in.
+  cycleCarryCompletedCycles Int @default(0)
+  /// Issues whose due date falls inside the active cycle are put in it automatically.
+  cycleAutoAssignDueDate Boolean @default(false)
+  /// Issues added to the active cycle without an assignee are given to this member.
+  cycleDefaultAssigneeId String?
+  /// How many cycles to keep queued after the active one.
+  upcomingCycles       Int     @default(1)
   triageOwnerId        String?
   isPrivate            Boolean @default(false)
   parentId             String?
@@ -542,6 +656,8 @@ model Team {
   invites                Invite[]
   issues                 Issue[]
   cycles                 Cycle[]
+  cycleScopeEvents       CycleScopeEvent[]
+  cycleRollovers         CycleRollover[]
   apiKeys                ApiKey[]
   mutationReceipts       MutationReceipt[]
   toolIdempotencyKeys    ToolIdempotencyKey[]
@@ -558,6 +674,7 @@ model Team {
   oauthApps              OAuthApp[]
   webhookDeliveries      WebhookDelivery[]
   issueDrafts            IssueDraft[]
+  pendingUploads         PendingUpload[]
   automations            Automation[]
   triageOwner            User?                   @relation("TriageOwner", fields: [triageOwnerId], references: [id], onDelete: SetNull)
   templates              IssueTemplate[]
@@ -586,6 +703,8 @@ model Team {
   changeProposals        ChangeProposal[]
   keyAliases             TeamKeyAlias[]
   importRuns             ImportRun[]
+  importManifests         ImportManifest[]
+  deferredEdges           DeferredEdge[]
 
   @@unique([workspaceId, key])
   @@unique([slackTeamId, slackChannelId])
@@ -657,9 +776,19 @@ model Cycle {
   isActive       Boolean   @default(false)
   /// The cycle's number where it was imported from, kept so `Cycle 12` stays `Cycle 12`.
   number         Int?
-  /// When the source completed the cycle; null while it runs or was never completed.
+  /// When the cycle ended: the scheduled end, or the moment it was advanced or completed by hand.
   completedAt    DateTime?
   capacityPoints Int?
+  /// Set while the cycle is paused; resuming moves the end date out by the pause.
+  pausedAt       DateTime?
+  /// Time spent paused so far, in milliseconds.
+  pausedMs       Int       @default(0)
+  /// Dates inside the window that are not working days (holidays); the ideal line skips them.
+  exceptionDates DateTime[]
+  /// When the scope history was seeded for the issues that were already in the cycle.
+  scopeBackfilledAt DateTime?
+  /// Created from the team's schedule rather than by hand.
+  generated      Boolean   @default(false)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -668,9 +797,15 @@ model Cycle {
   statusRules StatusRule[]
   snapshots   CycleSnapshot[]
   capacities  CycleCapacity[]
+  scopeEvents CycleScopeEvent[]
+  /// The rollover decision taken when this cycle ended; one per source cycle.
+  rollover        CycleRollover?   @relation("RolloverSource")
+  /// The decisions that carried issues into this cycle.
+  rolledOverFrom CycleRollover[]  @relation("RolloverTarget")
 
   @@unique([teamId, number])
   @@index([teamId])
+  @@index([teamId, startDate])
 }
 
 model WorkflowStatus {
@@ -750,21 +885,26 @@ model Label {
   @@index([teamId,isGroup,retiredAt])
   templateLabels IssueTemplateLabel[]
   id        String   @id @default(cuid())
-  teamId    String
+  /// The workspace this label or group belongs to, whoever may use it.
+  workspaceId String
+  /// The team that owns it. Null makes it a workspace label, usable from every team there.
+  teamId    String?
   name      String
   color     String   @default("#0f766e")
   group     String?
   createdAt DateTime @default(now())
 
-  team             Team            @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  team             Team?           @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  workspace        Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   issues           IssueLabel[]
   triageMatchRules TriageRule[]    @relation("TriageMatchLabel")
   triageAddRules   TriageRule[]    @relation("TriageAddLabel")
   statusAddRules   StatusRule[]    @relation("StatusAddLabel")
   templates        IssueTemplate[]
 
-  @@unique([teamId, name])
+  @@unique([workspaceId, teamId, name])
   @@index([teamId])
+  @@index([workspaceId, isGroup, retiredAt])
 }
 
 model IssueLabel {
@@ -778,7 +918,37 @@ model IssueLabel {
   @@index([labelId])
 }
 
+enum ProjectStateKind {
+  backlog
+  planned
+  started
+  paused
+  completed
+  canceled
+}
+
+model ProjectState {
+  id String @id @default(cuid())
+  workspaceId String
+  workspace Workspace @relation(fields:[workspaceId],references:[id],onDelete:Cascade)
+  name String
+  type ProjectStateKind
+  position Float @default(0)
+  description String? @db.Text
+  color String
+  indefinite Boolean @default(false)
+  archivedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  sourceId String?
+  projects Project[]
+  @@unique([workspaceId,sourceId])
+  @@index([workspaceId,archivedAt,position])
+}
 model Project {
+  statusId String?
+  customStatus ProjectState? @relation(fields:[statusId],references:[id],onDelete:SetNull)
+  @@index([statusId])
   planningSubscriptions PlanningSubscription[]
   customerRequests CustomerRequest[]
   archivedAt DateTime?
@@ -1010,6 +1180,9 @@ model CommentReaction {
 
 model Attachment {
   contentHash String?
+  /// Where an imported file came from: its id at the source, and the address it was taken from.
+  sourceId String?
+  sourceUrl String?
   inline Boolean @default(false)
   id          String   @id @default(cuid())
   issueId     String
@@ -1024,6 +1197,7 @@ model Attachment {
   createdBy User  @relation(fields: [createdById], references: [id], onDelete: Cascade)
 
   @@index([issueId])
+  @@index([sourceId])
 }
 
 model IssueSubscription {
@@ -2260,11 +2434,36 @@ model IssueDraft {
   fields    Json
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  /// Where the composer was opened from (a project, a cycle, a parent issue…): the
+  /// draft resumes the next time it is opened from the same place. Null: a free draft.
+  contextKey String?
 
   team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([teamId, userId, updatedAt])
+  @@index([teamId, userId, contextKey])
+}
+
+/// A file uploaded before its issue existed: a picture pasted into the composer
+/// uploads at once so the description can reference it. `createIssue` with
+/// `attachmentIds` turns these into attachments; an abandoned upload is swept
+/// after a day. Until linked, only its uploader may read it.
+model PendingUpload {
+  id          String   @id @default(cuid())
+  teamId      String
+  userId      String
+  /// The stored object's app URL (`/api/files/<key>`), shared with Attachment.url.
+  url         String   @unique
+  name        String
+  size        Int
+  contentType String
+  createdAt   DateTime @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([teamId, userId, createdAt])
 }
 
 /// "When <trigger> and <conditions>, do <actions>". `conditions` is an issue filter tree (the same
@@ -2281,14 +2480,48 @@ model Automation {
   position    Int       @default(0)
   runCount    Int       @default(0)
   lastRunAt   DateTime?
+  /// The shape of the stored conditions and actions, so a rule is read by the rules it was written under.
+  version     Int       @default(1)
+  /// For a scheduled rule: how often, at what local time, in which timezone.
+  schedule    Json?
   createdById String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   team      Team  @relation(fields: [teamId], references: [id], onDelete: Cascade)
   createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  runs      AutomationRun[]
 
   @@index([teamId, enabled, trigger])
+}
+
+/// One execution of a rule: what caused it, and what it applied, skipped, superseded or emitted.
+/// A redelivered event never runs a rule twice (the event key); a retried schedule never runs
+/// a slot twice (the slot key).
+model AutomationRun {
+  id String @id @default(cuid())
+  automationId String
+  teamId String
+  issueId String?
+  /// The event that caused the run.
+  eventId String?
+  /// For a scheduled run: the local time slot the rule was due in.
+  slot String?
+  trigger String
+  /// `ran`, `dry_run`, `held` or `failed`.
+  status String
+  /// How far along a chain of rules this run is; a chain stops at a bound.
+  depth Int @default(0)
+  outcome Json?
+  error String?
+  durationMs Int?
+  createdAt DateTime @default(now())
+
+  automation Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@unique([automationId, eventId], map: "AutomationRun_event_key")
+  @@unique([automationId, slot], map: "AutomationRun_slot_key")
+  @@index([teamId, createdAt])
 }
 
 /// Two-factor sign-in (TOTP) for password logins. `secret` is AES-GCM encrypted, `recoveryHashes`
@@ -2480,6 +2713,64 @@ model CycleCapacity {
 
   @@unique([cycleId, userId])
   @@index([userId])
+}
+
+/// One change to a cycle's scope, written in the same transaction as the change that caused
+/// it (the `cycleScopeChange` trigger, or the rollover). A burndown is replayed from these,
+/// so it keeps its shape when issues are edited, moved or deleted later. The issue is kept
+/// as an id and a number on purpose: the history outlives the issue.
+model CycleScopeEvent {
+  id               String    @id @default(cuid())
+  cycleId          String
+  teamId           String
+  issueId          String
+  issueNumber      Int
+  /// added | removed | estimate | state | assignee
+  kind             String
+  at               DateTime
+  /// The issue's estimate after the event; for a removal, the one it had.
+  estimate         String?
+  previousEstimate String?
+  /// The issue's status after the event.
+  status           String?
+  assigneeId       String?
+  /// created | imported | restored | edit | rollover | archived | deleted | backfill
+  reason           String?
+  /// The rollover decision this event belongs to, when it came from one.
+  advanceId        String?
+
+  cycle Cycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  team  Team  @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([cycleId, at])
+  @@index([issueId, at])
+  @@index([teamId])
+  @@index([advanceId])
+}
+
+/// The rollover decision taken when a cycle ended: which issues were carried into the next
+/// cycle, dropped to the backlog or closed, and which cycle received them. One row per source
+/// cycle, so a retried or delayed advance moves each eligible issue at most once.
+model CycleRollover {
+  id               String   @id @default(cuid())
+  sourceCycleId    String   @unique
+  targetCycleId    String
+  teamId           String
+  /// advance (the scheduled end) | start-today (somebody started the next cycle early)
+  kind             String
+  /// The team's policy at the time: carry | backlog | close
+  policy           String
+  at               DateTime
+  carriedIssueIds  String[]
+  droppedIssueIds  String[]
+  closedIssueIds   String[]
+
+  source Cycle @relation("RolloverSource", fields: [sourceCycleId], references: [id], onDelete: Cascade)
+  target Cycle @relation("RolloverTarget", fields: [targetCycleId], references: [id], onDelete: Cascade)
+  team   Team  @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId, at])
+  @@index([targetCycleId])
 }
 
 /// A team other than the owner that may put its issues on this project.
@@ -2727,6 +3018,9 @@ model ImportRun {
   requestedBy User            @relation("ImportRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
   mappings    ImportMapping[]
   exceptions  ImportException[]
+  manifests   ImportManifest[]
+  deferredEdges DeferredEdge[]
+  reconciliationItems ReconciliationItem[]
 
   @@index([teamId, createdAt])
   @@index([status])
@@ -2785,19 +3079,92 @@ model ExternalIdentity {
   sourceId    String
   name        String?
   email       String?
+  /// The local account this person turned out to be, once an admin matched them. It attributes
+  /// history to that account; it never grants a membership, an invitation or a grant.
+  userId      String?
+  matchedAt   DateTime?
+  matchedById String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  account User? @relation("ExternalIdentityAccount", fields:[userId], references:[id], onDelete:SetNull)
   issues Issue[]
   comments Comment[]
 
   @@unique([workspaceId, source, sourceId])
   @@index([workspaceId, email])
+  @@index([userId])
 }
 
 /// A point at which a team was checked against the system it came from and nothing was
 /// missing, out of date or gone: what a cutover is judged against, and what a later import is
 /// measured from.
+/// Where a source record used to point. A crosswalk is re-pointed only when its former
+/// destination is gone, and the former destination is kept here so old links can be explained.
+model SourceMappingAlias {
+  id String @id @default(cuid())
+  workspaceId String
+  source String
+  resourceType String
+  sourceId String
+  formerTargetId String
+  supersededAt DateTime @default(now())
+
+  @@index([workspaceId, source, resourceType, sourceId])
+}
+
+/// One version of the manifest for a source workspace, a target team and a kind of record,
+/// written when an import of it ends with a clean check. A later delta, a cutover decision and
+/// a restore are measured against a row here, not against a run that may have been pruned.
+model ImportManifest {
+  id String @id @default(cuid())
+  workspaceId String
+  teamId String
+  source String
+  sourceWorkspaceId String
+  sourceTeamId String
+  /// A kind of record (`issue`, `comment`, `project`…) or `all` for the import as a whole.
+  resourceType String
+  version Int
+  runId String
+  manifest Json
+  createdAt DateTime @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  run ImportRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, source, sourceWorkspaceId, sourceTeamId, resourceType, version], map: "ImportManifest_version_key")
+  @@index([teamId, createdAt])
+}
+
+/// A relationship between two source issues that could not be linked yet, because the other
+/// issue's team had not been imported into this workspace. It is retried after every import
+/// of the workspace ends, and linked once both ends exist here.
+model DeferredEdge {
+  id String @id @default(cuid())
+  workspaceId String
+  source String
+  /// The issue the relationship starts from, by its source identifier.
+  fromIdentifier String
+  /// The relationship in the source's terms: `blocks`, `blocked_by`, `related`, `duplicate`, `parent`.
+  type String
+  /// The issue it points to, by its source identifier.
+  toIdentifier String
+  /// The team the from-issue was imported into.
+  teamId String
+  /// The run that first found it.
+  runId String
+  attempts Int @default(0)
+  resolvedAt DateTime?
+  createdAt DateTime @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  run ImportRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, source, fromIdentifier, type, toIdentifier], map: "DeferredEdge_edge_key")
+  @@index([workspaceId, resolvedAt])
+}
+
 model ImportCheckpoint {
   decisions ImportCutoverDecision[]
   id           String   @id @default(cuid())
@@ -2806,6 +3173,8 @@ model ImportCheckpoint {
   workspaceId  String?
   /// The run whose final check was clean.
   runId        String
+  /// When each stream of the source was last read, by name: the watermarks a later delta overlaps.
+  streams      Json?
   /// When the source was read for that check.
   checkedAt    DateTime
   /// What the source had for the team, and how much of it was here.
@@ -2839,6 +3208,9 @@ model WorkspaceApiKey {
   prefix String
   keyHash String @unique
   readOnly Boolean @default(true)
+  /// Teams the key may reach. Empty means every team its user belongs to; a name here is a
+  /// ceiling the access policy applies on every request, like a key's role.
+  allowedTeamIds String[] @default([])
   createdAt DateTime @default(now())
   lastUsedAt DateTime?
   revokedAt DateTime?
@@ -2878,6 +3250,10 @@ model ProjectFile {
 model ImportException {
   revision Int @default(0)
   resolvedAt DateTime?
+  /// Set when an admin asked for this exception to be replayed by the next attempt at the run.
+  replayRequestedAt DateTime?
+  /// What the exception is about, as data: a kind and the ids needed to act on it.
+  detail Json?
   reviews ImportExceptionReview[]
   id String @id @default(cuid())
   runId String
@@ -2983,6 +3359,36 @@ model LinearExportPart {
   projectIds String[]
   summary Json
   @@unique([runId, number])
+}
+
+/// One source record a reconciliation found diverging from what is here, and what an admin
+/// decided about it. A finished run decides nothing: `decision` is set by a person, read by the
+/// next import of that record and by the next reconciliation.
+model ReconciliationItem {
+  id String @id @default(cuid())
+  runId String
+  workspaceId String
+  teamId String
+  source String
+  /// The record's identifier or id at the source.
+  sourceId String
+  /// `missing`, `changed` (changed upstream, untouched here), `conflict` (changed upstream and edited here), `moved`, `deleted`, or `gone` when the source would not say.
+  disposition String
+  /// What explains the disposition: the team a moved issue went to, and so on.
+  detail Json?
+  /// `take-source` or `keep-local`, once an admin has decided.
+  decision String?
+  decidedById String?
+  decidedAt DateTime?
+  /// The row as it was here, kept when an admin chose the source's version over a local edit.
+  localSnapshot Json?
+  note String?
+  createdAt DateTime @default(now())
+
+  run ImportRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, sourceId])
+  @@index([workspaceId, sourceId, decision])
 }
 
 model ImportCutoverDecision {

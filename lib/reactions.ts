@@ -61,7 +61,7 @@ function graphemes(value: string): string[] {
  * selector), a flag, or a keycap such as 1️⃣. Plain letters, digits and text are refused,
  * so a reaction can never carry a message or markup.
  */
-export function isValidEmoji(value: unknown): value is string {
+export function isValidEmoji(value: unknown): boolean {
   if (typeof value !== "string") return false;
   if (!value || value.length > MAX_EMOJI_LENGTH) return false;
   if (graphemes(value).length !== 1) return false;

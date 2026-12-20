@@ -39,12 +39,20 @@ export async function createIssueAction(teamSlug: string, formData: FormData) {
   const workflowStatusId = formNullId(formData, "workflowStatusId");
   const labelIds = formLabelIds(formData);
   // "Parent issue" takes ENG-12, eng-12 or just 12; a number that matches nothing is an error
-  // shown in the composer, before anything is created.
+  // shown in the composer, before anything is created. The property picker submits the
+  // parent's id directly (`parentId`), which wins over the identifier.
   const parentRaw = String(formData.get("parentIssue") ?? "").trim();
+  const parentFromPicker = formNullId(formData, "parentId");
   const draftId = formNullId(formData, "draftId");
+  // Pictures uploaded from the composer before the issue existed.
+  const attachmentIds = formData
+    .getAll("attachmentIds")
+    .map(String)
+    .filter((id) => id.length > 0);
 
   try {
-    const parentId = await resolveParent(team.id, user.id, parentRaw);
+    const parentId =
+      parentFromPicker ?? (await resolveParent(team.id, user.id, parentRaw));
     const issue = await issuesService.createIssue(
       team.id,
       user.id,
@@ -63,6 +71,7 @@ export async function createIssueAction(teamSlug: string, formData: FormData) {
         workflowStatusId,
         labelIds,
         parentId,
+        ...(attachmentIds.length ? { attachmentIds } : {}),
       },
       finishComposer(team.id, user.id, formToDraftFields(formData), draftId),
     );
@@ -361,15 +370,20 @@ export async function reorderIssueAction(
   order: number,
   workflowStatusId?: string | null,
 ) {
-  const { team } = await requireTeamBySlug(teamSlug);
+  const { team, user, membership } = await requireTeamBySlug(teamSlug);
 
   try {
-    await issuesService.reorderIssue(team.id, {
-      issueId,
-      status,
-      order,
-      ...(workflowStatusId ? { workflowStatusId } : {}),
-    });
+    await issuesService.reorderIssue(
+      team.id,
+      {
+        issueId,
+        status,
+        order,
+        ...(workflowStatusId ? { workflowStatusId } : {}),
+      },
+      undefined,
+      { role: membership.role, userId: user.id! },
+    );
     revalidatePath(`/t/${teamSlug}/board`);
     revalidatePath(`/t/${teamSlug}/issues`);
 

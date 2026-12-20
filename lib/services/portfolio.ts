@@ -9,6 +9,11 @@ import { AuthError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
 import { emitDomainEvent } from "@/lib/services/domain-events";
 import { visibleWorkspaceTeams } from "@/lib/services/workspaces";
+import {
+  accessForWorkspace,
+  issueScope,
+  projectScope,
+} from "@/lib/services/effective-access";
 
 const workspaceInitiativeSchema = z.object({
   teamId: z.string().cuid(),
@@ -148,6 +153,7 @@ export async function deleteWorkspaceInitiative(
  */
 export async function workspacePortfolio(workspaceId: string, userId: string) {
   const teams = await visibleWorkspaceTeams(workspaceId, userId);
+  const access = await accessForWorkspace(workspaceId, userId);
   const [workspaceInitiatives, ...perTeam] = await Promise.all([
     prisma.initiative.findMany({
       where: { workspaceId },
@@ -164,6 +170,11 @@ export async function workspacePortfolio(workspaceId: string, userId: string) {
     }),
     ...teams.map(async (team) => {
       const now = new Date();
+      // Each team's figures follow the caller's own grant there. A public team they are not
+      // on keeps its aggregate snapshot and shows no project or issue figure.
+      const grant = access.grants.get(team.id);
+      const ownProjects = projectScope(grant) ?? { id: { in: [] } };
+      const ownIssues = issueScope(grant) ?? { id: { in: [] } };
       const [snapshot, initiatives, projects, activeCycle, openAgg] =
         await Promise.all([
           prisma.analyticsSnapshot.findFirst({
@@ -186,14 +197,18 @@ export async function workspacePortfolio(workspaceId: string, userId: string) {
             take: 10,
           }),
           prisma.project.findMany({
-            where: { teamId: team.id },
+            where: ownProjects,
             select: {
               id: true,
               name: true,
               status: true,
               targetDate: true,
               issues: {
-                where: { archivedAt: null, completedAt: null },
+                where: {
+                  archivedAt: null,
+                  completedAt: null,
+                  AND: [ownIssues],
+                },
                 select: { estimate: true },
               },
             },
@@ -208,6 +223,7 @@ export async function workspacePortfolio(workspaceId: string, userId: string) {
               archivedAt: null,
               completedAt: null,
               canceledAt: null,
+              AND: [ownIssues],
             },
             _count: { _all: true },
           }),

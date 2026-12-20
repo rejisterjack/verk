@@ -9,11 +9,17 @@ import {
   type SelectionSetNode,
   type DocumentNode,
 } from "graphql";
-import { ZodError } from "zod";
 
 import { linearSchema } from "./schema";
+import {
+  ERROR_TYPES,
+  formatError,
+  linearError,
+  linearErrorResponse,
+  unsupported,
+} from "./errors";
+import { tagValidationErrors } from "./support";
 
-import { AuthError } from "@/lib/errors";
 import { linearApi } from "@/lib/services/linear-api";
 import {
   workspaceAccess,
@@ -67,7 +73,10 @@ function complexity(
 
   function walk(set: SelectionSetNode, depth: number, weight: number) {
     if (depth > 20 || ++steps > 4000)
-      throw new GraphQLError("Query exceeds nesting or fragment limits");
+      throw linearError(
+        "COMPLEXITY_LIMIT_EXCEEDED",
+        "Query exceeds nesting or fragment limits",
+      );
     for (const node of set.selections) {
       if (node.kind !== Kind.FIELD) {
         const child =
@@ -80,7 +89,10 @@ function complexity(
       }
       cost += weight;
       if (++fields > 1600 || cost > MAX_COST)
-        throw new GraphQLError("Query exceeds complexity budget");
+        throw linearError(
+          "COMPLEXITY_LIMIT_EXCEEDED",
+          "Query exceeds complexity budget",
+        );
       if (!node.selectionSet) continue;
       let multiplier = 1;
 
@@ -112,38 +124,28 @@ function complexity(
 
   return cost;
 }
-function format(error: GraphQLError) {
-  const original = error.originalError;
-
-  if (!original || original instanceof GraphQLError) return error.toJSON();
-  if (original instanceof AuthError)
-    return {
-      message: original.message,
-      path: error.path,
-      extensions: { code: original.code },
-    };
-  if (original instanceof ZodError)
-    return {
-      message: "Invalid input",
-      path: error.path,
-      extensions: { code: "BAD_USER_INPUT" },
-    };
-
-  return {
-    message: "Could not complete operation",
-    path: error.path,
-    extensions: { code: "INTERNAL_SERVER_ERROR" },
-  };
-}
+/**
+ * One operation against the Linear-shaped schema. Every refusal is typed (`errors.ts`): a query
+ * that asks for what Linear has and Verk does not serve gets `UNSUPPORTED_OPERATION`, never an
+ * empty page; a query that is merely wrong gets `BAD_USER_INPUT`; a budget spent gets its own
+ * code; a resolver's unhandled failure reveals nothing and is logged whole.
+ */
 export async function executeLinear(
   request: Request,
   principal: WorkspacePrincipal,
 ) {
-  const bad = (message: string) =>
-    Response.json(
-      { errors: [{ message, extensions: { code: "BAD_USER_INPUT" } }] },
-      { status: 400 },
-    );
+  const refuse = (
+    status: number,
+    code: keyof typeof ERROR_TYPES,
+    message: string,
+    headers: Record<string, string> = {},
+  ) =>
+    linearErrorResponse(status, code, message, {
+      "Complexity-Limit": String(MAX_COST),
+      ...headers,
+    });
+  const bad = (message: string, headers: Record<string, string> = {}) =>
+    refuse(400, "BAD_USER_INPUT", message, headers);
   const body = await request.json().catch(() => null);
 
   if (typeof body?.query !== "string" || body.query.length > 100000)
@@ -154,28 +156,38 @@ export async function executeLinear(
     return bad("Invalid variables");
   try {
     const doc = parse(body.query, { maxTokens: 15000 });
-    const errors = validate(linearSchema, doc, undefined, { maxErrors: 15 });
+    const checked = tagValidationErrors(
+      validate(linearSchema, doc, undefined, { maxErrors: 15 }),
+    );
 
-    if (errors.length)
+    if (checked.errors.length)
       return Response.json(
-        { errors: errors.map((e) => e.toJSON()) },
-        { status: 400 },
+        { errors: checked.errors },
+        {
+          status: 400,
+          headers: {
+            "Cache-Control": "no-store",
+            ...(checked.unsupported.length
+              ? {
+                  "X-Verk-Unsupported-Operations":
+                    checked.unsupported.join(", "),
+                }
+              : {}),
+          },
+        },
       );
     const operation = getOperationAST(doc, body.operationName);
 
     if (!operation) return bad("Select one operation by name");
-    if (operation.operation === "mutation" && principal.readOnly)
-      return Response.json(
-        {
-          errors: [
-            {
-              message: "Read-only credential",
-              extensions: { code: "FORBIDDEN" },
-            },
-          ],
-        },
-        { status: 403 },
+    // Linear streams subscriptions; this Verk serves request and response alone.
+    if (operation.operation === "subscription")
+      return refuse(
+        400,
+        "UNSUPPORTED_OPERATION",
+        unsupported("type", "Subscription").message,
       );
+    if (operation.operation === "mutation" && principal.readOnly)
+      return refuse(403, "FORBIDDEN", "Read-only credential");
     const defaults = Object.fromEntries(
       (operation.variableDefinitions ?? [])
         .filter((v) => v.defaultValue)
@@ -198,7 +210,7 @@ export async function executeLinear(
     });
 
     return Response.json(
-      { ...result, errors: result.errors?.map(format) },
+      { ...result, errors: result.errors?.map(formatError) },
       {
         headers: {
           Complexity: String(cost),
@@ -208,7 +220,15 @@ export async function executeLinear(
       },
     );
   } catch (error) {
-    if (error instanceof GraphQLError) return bad(error.message);
+    if (error instanceof GraphQLError) {
+      const code = error.extensions?.code;
+      const typed =
+        typeof code === "string" && code in ERROR_TYPES
+          ? (code as keyof typeof ERROR_TYPES)
+          : "BAD_USER_INPUT";
+
+      return refuse(400, typed, error.message);
+    }
     if (error instanceof RangeError) return bad("Query exceeds nesting limits");
     throw error;
   }

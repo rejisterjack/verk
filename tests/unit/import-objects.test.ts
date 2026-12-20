@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   sourceMapping:{findUnique:vi.fn(),upsert:vi.fn()},
   projectInitiative:{createMany:vi.fn()},
+  // Every source record is remembered as inventory, in batches, before it is imported.
+  projectState: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
   label: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
   cycle: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
   team: { update: vi.fn() },
@@ -10,7 +12,7 @@ const db = vi.hoisted(() => ({
   initiative: { findFirst: vi.fn(), create: vi.fn() },
   milestone: { findFirst: vi.fn(), create: vi.fn() },
   document: { create: vi.fn() },
-  importMapping: { upsert: vi.fn(), findFirst: vi.fn() },
+  importMapping: { upsert: vi.fn(), findFirst: vi.fn(), createMany: vi.fn() },
   membership: { findMany: vi.fn() },
   invite: { findFirst: vi.fn() },
 }));
@@ -63,6 +65,12 @@ beforeEach(() => {
   db.initiative.create.mockResolvedValue({ id: "i-1" });
   db.milestone.create.mockResolvedValue({ id: "m-1" });
   db.document.create.mockResolvedValue({ id: "d-1" });
+  db.projectState.findUnique.mockResolvedValue(null);
+  db.projectState.findFirst.mockResolvedValue(null);
+  db.projectState.create.mockImplementation(async ({ data }) => ({
+    id: `ps-${data.name}`,
+    ...data,
+  }));
 });
 
 describe("importLinearLabels", () => {
@@ -356,6 +364,130 @@ describe("importLinearProjects", () => {
       data: expect.objectContaining({ name: "Web", status: "COMPLETED" }),
     });
     expect(result).toMatchObject({ created: 0, updated: 1 });
+  });
+
+  it("maps each Linear project status by its id and points the project at it", async () => {
+    pages.fetchLinearProjects.mockResolvedValue({
+      pageInfo: { hasNextPage: false },
+      nodes: [
+        {
+          id: "lp1",
+          name: "Web",
+          status: {
+            id: "st-1",
+            name: "In Review",
+            type: "started",
+            position: 2,
+            description: "Being reviewed",
+            color: "#f59e0b",
+          },
+        },
+        {
+          id: "lp2",
+          name: "Api",
+          status: { id: "st-2", name: "On hold", type: "paused" },
+        },
+      ],
+    });
+
+    await importLinearProjects("t1", "lin_api_x", "ENG", "run-1", ctx);
+
+    expect(db.projectState.create).toHaveBeenNthCalledWith(1, {
+      data: {
+        workspaceId: "ws1",
+        sourceId: "st-1",
+        name: "In Review",
+        type: "started",
+        position: 2,
+        description: "Being reviewed",
+        color: "#f59e0b",
+        indefinite: false,
+        archivedAt: null,
+      },
+    });
+    // A status the source gave no color gets its type's own.
+    expect(db.projectState.create).toHaveBeenNthCalledWith(2, {
+      data: expect.objectContaining({
+        sourceId: "st-2",
+        name: "On hold",
+        type: "paused",
+        color: "#a78bfa",
+      }),
+    });
+    expect(db.project.create.mock.calls[0]![0].data).toMatchObject({
+      name: "Web",
+      statusId: "ps-In Review",
+      status: "IN_PROGRESS",
+    });
+    // A paused project is still in progress; it used to fall back to backlog.
+    expect(db.project.create.mock.calls[1]![0].data).toMatchObject({
+      name: "Api",
+      statusId: "ps-On hold",
+      status: "IN_PROGRESS",
+    });
+    expect(db.importMapping.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: {
+          runId: "run-1",
+          sourceId: "st-1",
+          targetType: "project-state",
+          targetId: "ps-In Review",
+        },
+      }),
+    );
+  });
+
+  it("finds a status an earlier run imported by its id, and makes no second one", async () => {
+    pages.fetchLinearProjects.mockResolvedValue({
+      pageInfo: { hasNextPage: false },
+      nodes: [
+        {
+          id: "lp1",
+          name: "Web",
+          status: { id: "st-1", name: "In Review", type: "started" },
+        },
+      ],
+    });
+    db.projectState.findUnique.mockResolvedValue({
+      id: "ps-1",
+      name: "In Review",
+      type: "started",
+      position: 0,
+      description: null,
+      color: "#f59e0b",
+      indefinite: false,
+      archivedAt: null,
+    });
+
+    await importLinearProjects("t1", "lin_api_x", "ENG", "run-1", ctx);
+
+    expect(db.projectState.findUnique).toHaveBeenCalledWith({
+      where: { workspaceId_sourceId: { workspaceId: "ws1", sourceId: "st-1" } },
+    });
+    expect(db.projectState.create).not.toHaveBeenCalled();
+    expect(db.projectState.update).not.toHaveBeenCalled();
+    expect(db.project.create.mock.calls[0]![0].data).toMatchObject({
+      statusId: "ps-1",
+    });
+  });
+
+  it("keeps only the coarse status when the source status carries no id", async () => {
+    pages.fetchLinearProjects.mockResolvedValue({
+      pageInfo: { hasNextPage: false },
+      nodes: [
+        { id: "lp1", name: "Web", status: { name: "In Progress", type: "started" } },
+      ],
+    });
+
+    await importLinearProjects("t1", "lin_api_x", "ENG", "run-1", ctx);
+
+    expect(db.projectState.findUnique).not.toHaveBeenCalled();
+    expect(db.project.create.mock.calls[0]![0].data).toMatchObject({
+      status: "IN_PROGRESS",
+    });
+    expect(db.project.create.mock.calls[0]![0].data).not.toHaveProperty(
+      "statusId",
+    );
   });
 
   it("drops a start date that slipped past the target instead of refusing the project", async () => {

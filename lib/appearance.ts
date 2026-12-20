@@ -103,10 +103,73 @@ export function loadAppearance(): Appearance {
 }
 
 /**
- * Inline script that runs before first paint so the chosen accent and density never flash. It
- * repeats the allow-lists above, so a tampered value in storage can't inject anything.
+ * The appearance the server resolved for this person (workspace defaults under their
+ * overrides, `lib/services/preferences.ts`) travels in a cookie, so the pre-paint script below
+ * applies it on every page of this host with no flash and no request. The browser copy in
+ * localStorage predates it and is only the fallback — and the source the settings page
+ * migrates from.
  */
-export const APPEARANCE_SCRIPT = `(function(){try{var a=JSON.parse(localStorage.getItem(${JSON.stringify(
+export const APPEARANCE_COOKIE = "verk-appearance";
+
+const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
+
+/** The `Set-Cookie` text that remembers an appearance for this host. */
+export function appearanceCookie(appearance: Appearance): string {
+  return `${APPEARANCE_COOKIE}=${encodeURIComponent(JSON.stringify(appearance))}; Path=/; Max-Age=${COOKIE_MAX_AGE}; SameSite=Lax`;
+}
+
+/** The appearance a request's cookie carries, or null when it carries none that parses. */
+export function readAppearanceCookie(
+  cookie: string | null | undefined,
+): Appearance | null {
+  if (!cookie) return null;
+
+  try {
+    const value = JSON.parse(decodeURIComponent(cookie));
+
+    return value && typeof value === "object" ? parseAppearance(value) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The appearance this browser's cookie remembers, or null when it has none. */
+export function rememberedAppearance(): Appearance | null {
+  if (typeof document === "undefined") return null;
+
+  const match = document.cookie.match(/(?:^|; )verk-appearance=([^;]*)/);
+
+  return readAppearanceCookie(match ? match[1] : null);
+}
+
+/** Whether two appearances render the same, i.e. produce the same data attributes. */
+export function sameAppearance(a: Appearance, b: Appearance): boolean {
+  const left = appearanceAttributes(a);
+  const right = appearanceAttributes(b);
+
+  return (
+    left["data-accent"] === right["data-accent"] &&
+    left["data-density"] === right["data-density"] &&
+    left["data-contrast"] === right["data-contrast"]
+  );
+}
+
+/**
+ * Applies the appearance the server resolved and remembers it for the next page. A flash is
+ * avoided because the pre-paint script already read the cookie; the first page after a change
+ * made elsewhere is the one that catches up here.
+ */
+export function rememberAppearance(appearance: Appearance): void {
+  document.cookie = appearanceCookie(appearance);
+  applyAppearance(appearance);
+}
+
+/**
+ * Inline script that runs before first paint so the chosen accent and density never flash: the
+ * cookie first, then the browser's own copy, then nothing. It repeats the allow-lists above, so
+ * a tampered value in either place can't inject anything.
+ */
+export const APPEARANCE_SCRIPT = `(function(){try{var m=document.cookie.match(/(?:^|; )${APPEARANCE_COOKIE}=([^;]*)/),a=JSON.parse(m?decodeURIComponent(m[1]):localStorage.getItem(${JSON.stringify(
   APPEARANCE_KEY,
 )})||"{}"),d=document.documentElement,A=${JSON.stringify(
   ACCENTS.map((x) => x.id),

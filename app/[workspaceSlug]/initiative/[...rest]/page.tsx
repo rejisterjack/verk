@@ -1,8 +1,4 @@
-import { notFound, redirect } from "next/navigation";
-
-import { initiativesPath } from "@/lib/linear-urls";
-import { requireUserOrRedirect } from "@/lib/rbac";
-import { firstTeamForUser } from "@/lib/services/linear-urls";
+import { answerLinearUrl } from "@/lib/linear-url-pages";
 
 /**
  * `/{workspace}/initiative/{slug}[/...]`: Linear's initiative page. Verk has no initiative detail
@@ -10,15 +6,15 @@ import { firstTeamForUser } from "@/lib/services/linear-urls";
  */
 export default async function LinearInitiativeUrl({
   params,
+  searchParams,
 }: {
   params: Promise<{ workspaceSlug: string; rest: string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { workspaceSlug, rest } = await params;
-  const user = await requireUserOrRedirect(
-    `/login?callbackUrl=${encodeURIComponent(`/${workspaceSlug}/initiative/${rest.join("/")}`)}`,
-  );
-  const team = await firstTeamForUser(workspaceSlug, user.id);
 
-  if (!team) notFound();
-  redirect(initiativesPath(team.slug));
+  await answerLinearUrl(
+    { kind: "initiative", workspaceSlug, rest },
+    searchParams,
+  );
 }

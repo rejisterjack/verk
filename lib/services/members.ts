@@ -329,6 +329,19 @@ export async function acceptInvite(
       create: { userId, teamId: invite.teamId, role: invite.role },
       update: {},
     });
+    // A seat on a team is also a seat in its workspace, never at OWNER through an invite.
+    const workspaceId = (
+      await tx.team.findUniqueOrThrow({
+        where: { id: invite.teamId },
+        select: { workspaceId: true },
+      })
+    ).workspaceId;
+
+    await tx.workspaceMember.upsert({
+      where: { workspaceId_userId: { workspaceId, userId } },
+      create: { workspaceId, userId, role: "MEMBER" },
+      update: {},
+    });
     await tx.invite.update({
       where: { id: invite.id },
       data: { acceptedAt: new Date() },

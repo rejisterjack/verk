@@ -78,7 +78,7 @@ export async function DELETE(
     const id = request.nextUrl.searchParams.get("id");
 
     if (!id) return Response.json({ error: "id required" }, { status: 400 });
-    await revokeServiceAccount(workspaceId, id, actor.role);
+    await revokeServiceAccount(workspaceId, id, actor.role, actor.user);
 
     return new Response(null, { status: 204 });
   } catch (error) {

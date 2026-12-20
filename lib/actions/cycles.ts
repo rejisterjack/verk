@@ -60,6 +60,16 @@ export async function updateCycleAction(
             ? null
             : Number(formData.get("capacityPoints"))
           : undefined,
+        ...(formData.has("exceptionDates")
+          ? {
+              // Free text, one date per line or comma: 2026-12-24, 2026-12-31.
+              exceptionDates: String(formData.get("exceptionDates") ?? "")
+                .split(/[\n,]+/)
+                .map((part) => part.trim())
+                .filter(Boolean)
+                .map((part) => new Date(part)),
+            }
+          : {}),
       },
       membership.role,
     );
@@ -70,6 +80,38 @@ export async function updateCycleAction(
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : "Failed to update cycle",
+    };
+  }
+}
+
+export async function pauseCycleAction(teamSlug: string, cycleId: string) {
+  const { team, membership } = await requireTeamBySlug(teamSlug);
+
+  try {
+    await cyclesService.pauseCycle(team.id, cycleId, membership.role);
+    revalidatePath(`/t/${teamSlug}/cycles`);
+    revalidatePath(`/t/${teamSlug}/cycles/${cycleId}`);
+
+    return { ok: true };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Failed to pause cycle",
+    };
+  }
+}
+
+export async function resumeCycleAction(teamSlug: string, cycleId: string) {
+  const { team, membership } = await requireTeamBySlug(teamSlug);
+
+  try {
+    await cyclesService.resumeCycle(team.id, cycleId, membership.role);
+    revalidatePath(`/t/${teamSlug}/cycles`);
+    revalidatePath(`/t/${teamSlug}/cycles/${cycleId}`);
+
+    return { ok: true };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Failed to resume cycle",
     };
   }
 }

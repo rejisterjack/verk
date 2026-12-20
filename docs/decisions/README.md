@@ -10,7 +10,7 @@ old one and update its status line.
 | ADR | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-vercel-neon-only-no-docker.md) | Vercel + Neon only — no Docker, no Redis | Accepted; amended by 0014 as to container packaging |
-| [0002](0002-pwa-only-no-native-shells.md) | The installed PWA is the only client — no native shells | Accepted |
+| [0002](0002-pwa-only-no-native-shells.md) | The installed PWA is the only client — no native shells | Superseded by 0026; its one-implementation and web-first-offline reasoning still applies |
 | [0003](0003-additive-migrations.md) | Migrations are additive-only; removal takes three releases | Accepted |
 | [0004](0004-domain-events-then-handlers.md) | Services record domain events; handlers consume them | Accepted |
 | [0005](0005-workflow-status-vs-coarse-status.md) | Every issue carries a workflow status and a coarse status | Accepted |
@@ -34,6 +34,8 @@ old one and update its status line.
 | [0023](0023-linear-keymap-default.md) | The Linear keymap is the default; the classic one is a preference | Accepted |
 | [0024](0024-canonical-linear-urls.md) | Linear-shaped URLs become canonical; `/t/…` redirects | Accepted |
 | [0025](0025-virtualised-issue-list.md) | The issue list is virtualised with `@tanstack/react-virtual` | Accepted |
+| [0026](0026-installed-clients-beside-the-pwa.md) | Installed Tauri and Capacitor clients ship beside the PWA, around one shared application | Accepted; supersedes 0002 |
+| [0027](0027-asks-reviews-and-agents-in-scope.md) | Asks, Reviews, coding agents and the agent platform are in scope, with human control built in | Accepted; supersedes the parity matrix's section 10 and the replacement plan's D8 as to those exclusions |
 
 ## Adding a decision
 

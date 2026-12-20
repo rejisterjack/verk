@@ -1,8 +1,16 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import type { DomainEvent } from "@/lib/generated/prisma/client";
 
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
+import { recordDuration } from "@/lib/services/metrics";
 import { runWithContext } from "@/lib/request-context";
+import {
+  controlsForTeam,
+  workerHeldBy,
+  type WorkerClass,
+} from "@/lib/services/workspace-controls";
 
 /**
  * What a handler sees: the stored fact plus the resource exactly as the caller saw it, so a
@@ -38,8 +46,41 @@ export type DispatchResult = {
   type: string;
   /** Rules applied by automations; the caller re-reads the row when this is positive. */
   automationsRan: number;
+  /** Handlers that would have run but were held, by the workspace's controls or by the caller. */
+  suppressed: number;
   handlers: Array<Omit<HandlerRun, "eventId" | "teamId" | "type" | "at">>;
 };
+
+/**
+ * What a handler does beyond keeping the workspace's own records in step. Read from its
+ * name, so a handler never has to declare it and a new one is held rather than overlooked:
+ * only the two names known to be purely internal are never held.
+ */
+const INTERNAL_HANDLERS = new Set(["activity", "search-index"]);
+
+export function effectClassOf(name: string): WorkerClass | "internal" {
+  if (INTERNAL_HANDLERS.has(name)) return "internal";
+  if (name.startsWith("automation")) return "automations";
+  if (/^(webhook|legacy-project-webhook|slack|github|gitlab|sentry)/.test(name))
+    return "integrations";
+  return "notifications";
+}
+
+const heldByCaller = new AsyncLocalStorage<{ suppressed: number }>();
+
+/**
+ * Runs `fn` with every effect held: a shadow import or a replay changes the workspace's own
+ * records and sends nothing anywhere, however deep the dispatch is. Resolves to what `fn`
+ * returned and to how many handlers were held, so a caller can keep that count on its run.
+ */
+export async function runWithoutEffects<T>(
+  fn: () => T,
+): Promise<{ value: T; suppressed: number }> {
+  const held = { suppressed: 0 };
+  const value = await heldByCaller.run(held, fn);
+
+  return { value, suppressed: held.suppressed };
+}
 
 const registry = new Map<string, NamedEventHandler[]>();
 const RECENT_RUNS_MAX = 100;
@@ -148,8 +189,38 @@ export async function dispatchDomainEvent(input: {
   const cache = new Map<string, unknown>();
   const runs: DispatchResult["handlers"] = [];
   let automationsRan = 0;
+  let suppressed = 0;
+  const effects =
+    handlers.some((handler) => effectClassOf(handler.name) !== "internal")
+      ? await controlsForTeam(event.teamId)
+      : null;
+  const dispatchStarted = Date.now();
 
   for (const handler of handlers) {
+    // The workspace's controls hold a class of work; a replay or an import holds them all.
+    const effect = effectClassOf(handler.name);
+    const caller = heldByCaller.getStore();
+    const held =
+      effect === "internal"
+        ? null
+        : caller
+          ? "held-by-caller"
+          : effects
+            ? workerHeldBy(effects, effect)
+            : null;
+
+    if (held) {
+      suppressed += 1;
+      if (caller) caller.suppressed += 1;
+      runs.push({ handler: handler.name, ok: true, durationMs: 0, error: `suppressed:${held}` });
+      logger.debug("event.handler.suppressed", {
+        eventId: event.id,
+        type: event.type,
+        handler: handler.name,
+        held,
+      });
+      continue;
+    }
     const started = Date.now();
     let ok = true;
     let error: string | undefined;
@@ -171,6 +242,8 @@ export async function dispatchDomainEvent(input: {
     }
 
     const durationMs = Date.now() - started;
+
+    recordDuration("handler", handler.name, durationMs, ok);
     const run: HandlerRun = {
       eventId: event.id,
       teamId: event.teamId,
@@ -203,11 +276,18 @@ export async function dispatchDomainEvent(input: {
   }
 
   await persistHandlerRuns(event, runs);
+  recordDuration(
+    "dispatch",
+    event.type,
+    Date.now() - dispatchStarted,
+    runs.every((run) => run.ok),
+  );
 
   return {
     eventId: event.id,
     type: event.type,
     automationsRan,
+    suppressed,
     handlers: runs,
   };
 }

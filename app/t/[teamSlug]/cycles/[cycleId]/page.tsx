@@ -10,7 +10,13 @@ import { FavoriteButton } from "@/components/favorite-button";
 import { SubmitButton as Button } from "@/components/submit-button";
 import { ViewToolbar } from "@/components/page-header";
 import { PriorityChip, StatusChip } from "@/components/status-chip";
-import { deleteCycleAction, updateCycleAction } from "@/lib/actions/cycles";
+import { PauseIcon, PlayIcon } from "@heroicons/react/24/outline";
+import {
+  deleteCycleAction,
+  pauseCycleAction,
+  resumeCycleAction,
+  updateCycleAction,
+} from "@/lib/actions/cycles";
 import { saveCapacityAction } from "@/lib/actions/planning";
 import { listCycleCapacity } from "@/lib/services/planning";
 import { requireTeamBySlug } from "@/lib/rbac";
@@ -50,12 +56,56 @@ export default async function CycleDetailPage({
     (sum, issue) => sum + estimatePoints(issue.estimate),
     0,
   );
+  const exceptions = (cycle.exceptionDates ?? []).map(
+    (date) => date.toISOString().slice(0, 10),
+  );
+  const pausedMs = cycle.pausedMs + (cycle.pausedAt ? Date.now() - cycle.pausedAt.getTime() : 0);
+  const pausedDays = Math.round((pausedMs / 86_400_000) * 10) / 10;
 
   return (
     <div className="flex min-h-full flex-col">
       <ViewToolbar
         actions={
           <>
+            {cycle.isActive && !cycle.archivedAt ? (
+              cycle.pausedAt ? (
+                <form
+                  action={async () => {
+                    "use server";
+                    await resumeCycleAction(teamSlug, cycleId);
+                  }}
+                >
+                  <Button
+                    aria-label="Resume cycle"
+                    className="h-7 px-2.5 text-[12px]"
+                    size="sm"
+                    type="submit"
+                    variant="secondary"
+                  >
+                    <PlayIcon className="size-3.5" aria-hidden />
+                    Resume
+                  </Button>
+                </form>
+              ) : (
+                <form
+                  action={async () => {
+                    "use server";
+                    await pauseCycleAction(teamSlug, cycleId);
+                  }}
+                >
+                  <Button
+                    aria-label="Pause cycle"
+                    className="h-7 px-2.5 text-[12px]"
+                    size="sm"
+                    type="submit"
+                    variant="secondary"
+                  >
+                    <PauseIcon className="size-3.5" aria-hidden />
+                    Pause
+                  </Button>
+                </form>
+              )
+            ) : null}
             {(teamCtx.membership.role === "ADMIN" ||
               teamCtx.membership.role === "OWNER") && (
               <PlanningArchiveButton
@@ -73,8 +123,15 @@ export default async function CycleDetailPage({
             />
           </>
         }
-        description={`${cycle.startDate.toISOString().slice(0, 10)} → ${cycle.endDate.toISOString().slice(0, 10)} · ${done}/${total} done · ${points}${cycle.capacityPoints == null ? "" : `/${cycle.capacityPoints}`} pts`}
+        description={`${cycle.startDate.toISOString().slice(0, 10)} → ${cycle.endDate.toISOString().slice(0, 10)} · ${done}/${total} done · ${points}${cycle.capacityPoints == null ? "" : `/${cycle.capacityPoints}`} pts${cycle.pausedAt ? ` · paused (${pausedDays}d so far)` : pausedDays > 0 ? ` · was paused ${pausedDays}d` : ""}`}
         title={cycle.name}
+        titleAdornment={
+          cycle.pausedAt ? (
+            <span className="rounded-full border border-warning/30 bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-soft-foreground">
+              Paused
+            </span>
+          ) : null
+        }
       />
       <div className="flex flex-1 flex-col lg:flex-row">
         <div className="min-w-0 flex-1">
@@ -89,6 +146,37 @@ export default async function CycleDetailPage({
               />
             </div>
             <ScopeSummary scope={analytics.scope} />
+            <dl className="grid grid-cols-2 gap-2 text-[12px] sm:grid-cols-4">
+              <div>
+                <dt className="text-muted">Avg days to done</dt>
+                <dd className="tabular-nums text-foreground">
+                  {analytics.completion.averageDaysToComplete}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted">Reopened</dt>
+                <dd className="tabular-nums text-foreground">
+                  {analytics.completion.reopenedIssues}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted">Carried in</dt>
+                <dd className="tabular-nums text-foreground">
+                  {analytics.completion.carriedInIssues}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted">Added after start</dt>
+                <dd className="tabular-nums text-foreground">
+                  {analytics.completion.addedAfterStart}
+                </dd>
+              </div>
+            </dl>
+            {exceptions.length ? (
+              <p className="text-[11px] text-muted">
+                Exceptional dates (ideal line holds): {exceptions.join(", ")}
+              </p>
+            ) : null}
             {analytics.people.length ? (
               <div>
                 <h2 className="mb-1 text-[12px] font-medium uppercase tracking-wide text-muted">
@@ -168,6 +256,14 @@ export default async function CycleDetailPage({
                 {capacity.overflow.teamCap}.
               </p>
             ) : null}
+            <p className="text-[12px] tabular-nums text-muted">
+              Planned {capacity.totals.planned} · assigned{" "}
+              {capacity.totals.assigned}
+              {capacity.totals.unassigned
+                ? ` (${capacity.totals.unassigned} unassigned)`
+                : ""}{" "}
+              · done {capacity.totals.done}
+            </p>
             {capacity.rows.map((row) => (
               <form
                 key={row.userId}
@@ -175,8 +271,17 @@ export default async function CycleDetailPage({
                 className="grid grid-cols-[minmax(0,1fr)_3.25rem_3.25rem_auto] items-center gap-1.5 text-[12px]"
               >
                 <input name="userId" type="hidden" value={row.userId} />
-                <span className="min-w-0 truncate" title={row.name}>
+                <span
+                  className="min-w-0 truncate"
+                  title={`${row.name}: ${row.assigned} pts assigned, ${row.openIssues} open`}
+                >
                   {row.name}
+                  <span className="ml-1 tabular-nums text-muted">
+                    {row.assigned} pts
+                    {row.remaining < 0 ? (
+                      <span className="text-danger"> · over</span>
+                    ) : null}
+                  </span>
                 </span>
                 <TextField
                   className="w-full"

@@ -7,6 +7,7 @@ import {
   LINEAR_CYCLES_QUERY,
   LINEAR_DOCUMENTS,
   LINEAR_ISSUE_ATTACHMENTS_QUERY,
+  LINEAR_ISSUES_BY_ID_QUERY,
   LINEAR_ISSUE_COMMENTS_QUERY,
   LINEAR_ISSUE_PAGE_QUERY,
   LINEAR_ISSUE_REFS_QUERY,
@@ -383,6 +384,32 @@ export type LinearIssueRef = {
  * One page of issues reduced to what a plan needs: the identifier, its state and who created it.
  * Fifty a page, because each one costs a few complexity points and nothing more.
  */
+/**
+ * The issues behind up to fifty source ids, wherever they are now. Deleted ids and ids
+ * this key cannot see simply do not come back.
+ */
+export async function lookupLinearIssues(
+  apiKey: string,
+  ids: string[],
+  fetchImpl: LinearFetch = fetch,
+): Promise<{ id: string; identifier: string | null; teamKey: string | null }[]> {
+  if (!ids.length) return [];
+
+  const data = await linearGraphQL<{
+    nodes: {
+      id: string;
+      identifier?: string | null;
+      team?: { key?: string | null } | null;
+    }[];
+  }>(apiKey, LINEAR_ISSUES_BY_ID_QUERY, { ids: ids.slice(0, 50) }, fetchImpl);
+
+  return (data.nodes ?? []).map((node) => ({
+    id: node.id,
+    identifier: node.identifier ?? null,
+    teamKey: node.team?.key ?? null,
+  }));
+}
+
 export async function fetchLinearIssueRefs(
   apiKey: string,
   args: { after?: string | null; filter?: LinearIssueFilter },
@@ -466,7 +493,19 @@ export type LinearProjectNode = {
   targetDate?: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
-  status?: { name: string; type: string } | null;
+  /** Linear's `ProjectStatus`: the workspace status the project is in, by its source id. */
+  status?: {
+    id?: string | null;
+    name: string;
+    type: string;
+    position?: number | null;
+    description?: string | null;
+    color?: string | null;
+    indefinite?: boolean | null;
+    archivedAt?: string | null;
+    createdAt?: string | null;
+    updatedAt?: string | null;
+  } | null;
   lead?: { email: string | null } | null;
   /** The initiatives the project belongs to; a project can sit under several. */
   initiatives?: LinearConnection<{
@@ -665,17 +704,18 @@ export async function fetchPreferencePage(
   key: string,
   after: string | null,
   kind: "templates" | "views",
+  fetchImpl: LinearFetch = fetch,
 ): Promise<LinearConnection<LinearTemplate | LinearView>> {
   if (kind === "templates") {
     const data = await linearGraphQL<{
       teams: { nodes: { templates: LinearConnection<LinearTemplate> }[] };
-    }>(apiKey, LINEAR_DOCUMENTS.templates, { key, after });
+    }>(apiKey, LINEAR_DOCUMENTS.templates, { key, after }, fetchImpl);
     const page = data.teams.nodes[0]?.templates;
     if (!page) throw new Error("Linear returned no templates connection");
     return page;
   }
   const data = await linearGraphQL<{
     customViews: LinearConnection<LinearView>;
-  }>(apiKey, LINEAR_DOCUMENTS.customViews, { key, after });
+  }>(apiKey, LINEAR_DOCUMENTS.customViews, { key, after }, fetchImpl);
   return data.customViews;
 }

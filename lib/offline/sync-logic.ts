@@ -117,3 +117,51 @@ export function mergeDocumentSave(
         : next.payload.baseBody,
   };
 }
+
+// ---- composer follow-ups: dependency order and permanent failures -----------------------
+
+export type DependencyState = "ready" | "wait" | "gone";
+
+/**
+ * Whether an op that depends on a local id may run. `resolved` says the id has a
+ * server id; `queued` says its create is still waiting (in the outbox, parked or
+ * backing off). An id that is neither was dropped (its create failed for good, or
+ * was removed): nothing will ever resolve it, so the op is `gone` and must fail
+ * visibly instead of waiting forever.
+ */
+export function dependencyState(
+  localIds: Iterable<string>,
+  deps: { resolved(localId: string): boolean; queued(localId: string): boolean },
+): DependencyState {
+  let waiting = false;
+
+  for (const id of localIds) {
+    if (deps.resolved(id)) continue;
+    if (deps.queued(id)) waiting = true;
+    else return "gone";
+  }
+
+  return waiting ? "wait" : "ready";
+}
+
+/**
+ * Failures a retry cannot fix: the server read the request and refused it for a
+ * reason that will not change (a disallowed file type, a size cap, a schedule in
+ * the past). Authentication (401) and a missing issue (404) are handled elsewhere.
+ * A 409 on an issue write is a revision conflict (rebased once); on a composer
+ * follow-up it is the attachment cap, which no retry lifts.
+ */
+export function failureIsPermanent(
+  status: number,
+  kind: "issue" | "composer" = "issue",
+): boolean {
+  if (status === 401 || status === 404) return false;
+  if (status === 409) return kind === "composer";
+
+  return status >= 400 && status < 500;
+}
+
+/** The composer's own ops (uploads and deferred schedules), in queue order. */
+export function isComposerOp(op: { op: string }): boolean {
+  return op.op === "attachment" || op.op === "schedule";
+}

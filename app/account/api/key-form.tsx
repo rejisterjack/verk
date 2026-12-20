@@ -7,22 +7,27 @@ export function KeyForm({
   membershipId,
   writeAllowed,
   keys,
+  teams,
 }: {
   action: (previous: State, form: FormData) => Promise<State>;
   membershipId: string;
   writeAllowed: boolean;
+  teams: { id: string; name: string }[];
   keys: {
     name: string;
     id: string;
     prefix: string;
     readOnly: boolean;
     lastUsedAt: Date | null;
+    teamIds: string[];
   }[];
 }) {
   const [state, submit, pending] = useActionState(action, {
     token: null,
     error: null,
   });
+  const teamName = (id: string) =>
+    teams.find((team) => team.id === id)?.name ?? "a former team";
 
   return (
     <>
@@ -50,6 +55,25 @@ export function KeyForm({
         >
           Create key
         </button>
+        {teams.length > 1 ? (
+          <fieldset className="w-full space-y-1.5 text-[12px] text-muted">
+            <legend className="font-medium text-foreground">
+              Teams this key can reach
+            </legend>
+            <p>
+              Leave every box empty to reach all {teams.length} teams you belong
+              to here.
+            </p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {teams.map((team) => (
+                <label key={team.id} className="flex items-center gap-1.5">
+                  <input name="teamIds" type="checkbox" value={team.id} />
+                  {team.name}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ) : null}
       </form>
       {state.error && (
         <p className="text-danger" role="alert">
@@ -81,6 +105,10 @@ export function KeyForm({
             <p className="text-xs text-muted">
               {k.prefix}… ·{" "}
               {k.readOnly || !writeAllowed ? "Read only" : "Read and write"} ·{" "}
+              {k.teamIds.length
+                ? `Teams: ${k.teamIds.map(teamName).join(", ")}`
+                : "All your teams"}{" "}
+              ·{" "}
               {k.lastUsedAt
                 ? "Last used " + k.lastUsedAt.toISOString().slice(0, 10)
                 : "Never used"}

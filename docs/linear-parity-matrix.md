@@ -136,7 +136,7 @@ Status key: ✅ matches · 🟡 partial · ❌ missing or different · ➖ not a
 | Item | Reason |
 | --- | --- |
 | Linear logo, icons, illustrations, marketing copy | Brand and trade-dress risk; use own assets |
-| Linear's hosted-only features (Linear Asks hosting, native desktop and mobile apps) | Out of scope for a self-hosted web app, unless the owner decides otherwise |
+| Linear's hosted-only features (Linear Asks hosting, native desktop and mobile apps) | In scope as Verk's own self-hosted equivalents since the master plan — Asks and Reviews by [ADR 0027](decisions/0027-asks-reviews-and-agents-in-scope.md), installed clients by [ADR 0026](decisions/0026-installed-clients-beside-the-pwa.md) |
 | Anything Linear ships after the pinned reference date | Re-diff quarterly instead |
 
 ## Update rules

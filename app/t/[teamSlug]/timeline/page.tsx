@@ -50,6 +50,7 @@ export default async function TimelinePage({
     teamCtx.team.id,
     teamSlug,
     range,
+    teamCtx.user.id,
   );
 
   const base = `/t/${teamSlug}/timeline`;

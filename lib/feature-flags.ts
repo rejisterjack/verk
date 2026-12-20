@@ -19,6 +19,17 @@ function optedIn(flag: string): boolean {
   return process.env[`VERK_${flag}`] === "1";
 }
 
+/**
+ * Resolves a flag for one workspace: its own setting when it has one, the environment's
+ * otherwise. `env` is the function above that reads the environment for this flag.
+ */
+export function resolveFlag(
+  override: boolean | undefined,
+  env: () => boolean,
+): boolean {
+  return override ?? env();
+}
+
 /** Knowledge workspace: spaces, page trees, lifecycle, grants, share links. Off by default. */
 export function knowledgeWorkspaceEnabled(): boolean {
   return optedIn("KNOWLEDGE_WORKSPACE");
@@ -42,4 +53,15 @@ export function realtimeCollaborationEnabled(): boolean {
 /** Public share links as a rollout surface (the per-workspace admin toggle still applies). */
 export function publicSharingEnabled(): boolean {
   return enabled("PUBLIC_SHARING");
+}
+
+/**
+ * Linear-shaped URLs as the canonical ones (ADR 0024). While on, the proxy renders a
+ * `/{workspace}/issue/…`, `/project/…`, `/cycle/…`, `/view/…` or `/document/…` request under
+ * its own address and answers the matching `/t/…` deep link with a redirect to it. Opt-in: it
+ * is turned on only once every shape it renders has its handler, which is what makes the
+ * legacy redirect safe — otherwise the two would send a visitor back and forth forever.
+ */
+export function canonicalUrlsEnabled(): boolean {
+  return optedIn("CANONICAL_URLS");
 }

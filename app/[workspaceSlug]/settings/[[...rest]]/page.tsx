@@ -1,37 +1,23 @@
-import { notFound, redirect } from "next/navigation";
-
-import { isAccountSettings, settingsPath } from "@/lib/linear-urls";
-import { requireUserOrRedirect } from "@/lib/rbac";
-import {
-  firstTeamForUser,
-  resolveTeamForUser,
-} from "@/lib/services/linear-urls";
+import { answerLinearUrl } from "@/lib/linear-url-pages";
 
 /**
  * `/{workspace}/settings/...`: Linear's settings. Account pages open `/account`; a path that
- * names a team (`settings/teams/ENG/...`) opens that team's settings; everything else opens the
- * first team's settings page of the same name, or its settings home.
+ * names a team (`settings/teams/ENG/...`) opens that team's settings; `settings/workspace/...`
+ * needs the workspace admin seat; everything else opens the first team's page of the same
+ * name, or its settings home. A page the actor's role does not open is a 404 here, as it is
+ * on the page itself.
  */
 export default async function LinearSettingsUrl({
   params,
+  searchParams,
 }: {
   params: Promise<{ workspaceSlug: string; rest?: string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { workspaceSlug, rest } = await params;
-  const user = await requireUserOrRedirect(
-    `/login?callbackUrl=${encodeURIComponent(`/${workspaceSlug}/settings${rest ? `/${rest.join("/")}` : ""}`)}`,
+
+  await answerLinearUrl(
+    { kind: "settings", workspaceSlug, rest: rest ?? [] },
+    searchParams,
   );
-
-  if (isAccountSettings(rest)) redirect("/account");
-
-  if (rest?.[0]?.toLowerCase() === "teams" && rest[1]) {
-    const named = await resolveTeamForUser(workspaceSlug, rest[1], user.id);
-
-    if (!named) notFound();
-    redirect(settingsPath(named.slug, rest.slice(2)));
-  }
-  const team = await firstTeamForUser(workspaceSlug, user.id);
-
-  if (!team) notFound();
-  redirect(settingsPath(team.slug, rest));
 }

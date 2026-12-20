@@ -82,6 +82,55 @@ export function mcpTooManyRequests(bucket: "address" | "key") {
   );
 }
 
+/**
+ * The GraphQL budgets of the Linear-shaped endpoint, per minute. Linear limits a client by the
+ * person behind it, so a credential's budget is its own: a team key, a workspace key, an OAuth
+ * token and a service account each have one, and a signed-in session is budgeted by its user.
+ * The address bucket only stops a flood from one place.
+ */
+export const LINEAR_PER_IP_PER_MINUTE = 1200;
+export const LINEAR_PER_CREDENTIAL_PER_MINUTE = 600;
+export const LINEAR_RATE_WINDOW_SECONDS = 60;
+
+export function linearLimits() {
+  return {
+    perIp: envLimit("LINEAR_RATE_LIMIT_PER_IP", LINEAR_PER_IP_PER_MINUTE),
+    perCredential: envLimit(
+      "LINEAR_RATE_LIMIT_PER_CREDENTIAL",
+      LINEAR_PER_CREDENTIAL_PER_MINUTE,
+    ),
+  };
+}
+
+/**
+ * What a throttled GraphQL request gets: HTTP 429 with a typed error in the body, in the
+ * Linear-shaped endpoint's one error shape, so an SDK that reads errors and a client that reads
+ * the status are both told when to come back.
+ */
+export function linearTooManyRequests() {
+  return Response.json(
+    {
+      errors: [
+        {
+          message: "Rate limit exceeded",
+          extensions: {
+            code: "RATE_LIMITED",
+            type: "RateLimitExceededError",
+            retryAfterSeconds: LINEAR_RATE_WINDOW_SECONDS,
+          },
+        },
+      ],
+    },
+    {
+      status: 429,
+      headers: {
+        "Retry-After": String(LINEAR_RATE_WINDOW_SECONDS),
+        "Cache-Control": "no-store",
+      },
+    },
+  );
+}
+
 /** The one statement `rateLimitShared` runs. Exported so tests can assert its shape. */
 export const SHARED_BUCKET_SQL = `
 INSERT INTO "RateLimitBucket" ("key", "count", "resetAt")

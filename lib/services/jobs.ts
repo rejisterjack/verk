@@ -3,6 +3,14 @@ import { randomUUID } from "node:crypto";
 import { Prisma, type BackgroundJob } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
+import { teamWorkspaceId } from "@/lib/services/effective-access";
+import { recordDuration } from "@/lib/services/metrics";
+import {
+  controlsForWorkspace,
+  jobWorkerClass,
+  jobWorkerHeldEverywhere,
+  workerHeldBy,
+} from "@/lib/services/workspace-controls";
 import { runWithContext } from "@/lib/request-context";
 import { getJobHandler, registerJobHandler } from "@/lib/services/job-handlers";
 
@@ -28,6 +36,7 @@ export const JOB_KINDS = [
   "import.run",
   "export.linear",
   "export.linear.cleanup",
+  "automation.schedule",
 ] as const;
 
 export type JobKind = (typeof JOB_KINDS)[number];
@@ -138,6 +147,24 @@ registerJobHandler("import.run", async ({ payload, teamId }) => {
     runId: String(payload.runId),
     teamId: teamId ?? undefined,
     viaJob: true,
+  });
+});
+
+// The scheduled rules, each in its own timezone. The handler books its own next hour, so a
+// long-lived worker keeps ticking even when the daily maintenance is late.
+registerJobHandler("automation.schedule", async () => {
+  const { runScheduledAutomations } = await import("@/lib/services/automations");
+
+  await runScheduledAutomations();
+  const nextHour = new Date();
+
+  nextHour.setUTCMinutes(0, 0, 0);
+  nextHour.setUTCHours(nextHour.getUTCHours() + 1);
+  await enqueueJob({
+    kind: "automation.schedule",
+    payload: {},
+    runAt: nextHour,
+    dedupeKey: `automation:schedule:${nextHour.toISOString()}`,
   });
 });
 
@@ -263,6 +290,23 @@ async function performJob(job: BackgroundJob) {
   });
 }
 
+/** How long a held job waits before the runner looks at it again. */
+const HELD_FOR_MS = 60_000;
+
+/** Puts a claimed job back without spending its attempt. */
+async function releaseJob(job: BackgroundJob) {
+  await prisma.backgroundJob.updateMany({
+    where: { id: job.id, status: "running", lockedBy: job.lockedBy },
+    data: {
+      status: "queued",
+      runAt: new Date(Date.now() + HELD_FOR_MS),
+      attempts: { decrement: 1 },
+      lockedAt: null,
+      lockedBy: null,
+    },
+  });
+}
+
 function retryAt(attempts: number, now = new Date()) {
   const delay = Math.min(
     6 * 60 * 60_000,
@@ -323,6 +367,30 @@ export async function runDueJobs(
   let claimed = 0;
   let completed = 0;
   let failed = 0;
+  let deferred = 0;
+  // One decision per team and class for the whole run.
+  const holds = new Map<string, string | null>();
+
+  // Why a claimed job is held, or null. A job with no team (the daily upkeep) follows the
+  // deployment-wide switch alone.
+  const holdOn = async (job: BackgroundJob) => {
+    if (!job.teamId) return jobWorkerHeldEverywhere(job.kind);
+    const worker = jobWorkerClass(job.kind);
+    const key = `${job.teamId}:${worker}`;
+
+    if (!holds.has(key)) {
+      const workspace = await teamWorkspaceId(job.teamId).catch(() => null);
+
+      holds.set(
+        key,
+        workspace
+          ? (jobWorkerHeldEverywhere(job.kind) ??
+            workerHeldBy(await controlsForWorkspace(workspace), worker))
+          : "paused",
+      );
+    }
+    return holds.get(key) ?? null;
+  };
 
   while (claimed < maxJobs && Date.now() < deadline) {
     const batch = await claimJobs(workerId, Math.min(10, maxJobs - claimed));
@@ -332,6 +400,16 @@ export async function runDueJobs(
     for (const job of batch) {
       const jobStarted = Date.now();
 
+      // The workspace's controls hold this class of work: the job goes back to the queue
+      // with its attempt returned, to run when the hold is lifted.
+      const held = await holdOn(job);
+
+      if (held) {
+        await releaseJob(job);
+        deferred += 1;
+        logger.debug("job.held", { kind: job.kind, teamId: job.teamId, held });
+        continue;
+      }
       try {
         // Every log line written while the job runs carries the worker, job and team ids.
         await runWithContext({ workerId, jobId: job.id }, () =>
@@ -339,15 +417,19 @@ export async function runDueJobs(
         );
         await completeJob(job);
         completed += 1;
+        const durationMs = Date.now() - jobStarted;
+
+        recordDuration("job", job.kind, durationMs);
         logger.info("job.completed", {
           kind: job.kind,
           teamId: job.teamId,
           attempts: job.attempts,
-          durationMs: Date.now() - jobStarted,
+          durationMs,
         });
       } catch (error) {
         await failJob(job, error);
         failed += 1;
+        recordDuration("job", job.kind, Date.now() - jobStarted, false);
         logger.error(
           "job.failed",
           {
@@ -369,11 +451,12 @@ export async function runDueJobs(
       claimed,
       completed,
       failed,
+      deferred,
       durationMs: Date.now() - startedAt,
     });
   }
 
-  return { workerId, claimed, completed, failed };
+  return { workerId, claimed, completed, failed, deferred };
 }
 
 export async function jobHealth(teamId?: string) {
@@ -402,12 +485,26 @@ export async function jobHealth(teamId?: string) {
       }),
     ]);
 
+  // Which kinds of job are held right now, so the page can say why a queue is not moving.
+  const workspace = teamId
+    ? await teamWorkspaceId(teamId).catch(() => null)
+    : null;
+  const controls = workspace
+    ? await controlsForWorkspace(workspace)
+    : null;
+  const held = JOB_KINDS.filter(
+    (kind) =>
+      jobWorkerHeldEverywhere(kind) ??
+      (controls ? workerHeldBy(controls, jobWorkerClass(kind)) : null),
+  );
+
   return {
     queued,
     running,
     failed,
     oldestQueuedAt: oldestQueued?.runAt ?? null,
     recentFailures,
+    ...(held.length ? { held } : {}),
   };
 }
 

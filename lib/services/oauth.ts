@@ -20,7 +20,7 @@ import {
   scopeForRole,
   verifyPkce,
 } from "@/lib/oauth";
-import { assertRole } from "@/lib/roles";
+import { assertRole, roleAtLeast } from "@/lib/roles";
 import { randomToken, sha256 } from "@/lib/utils";
 
 /**
@@ -41,28 +41,17 @@ export async function listOAuthApps(teamId: string, role: Role) {
       clientId: true,
       redirectUris: true,
       createdAt: true,
+      lastUsedAt: true,
       clientSecretHash: true,
+      _count: { select: { apiKeys: { where: { revokedAt: null } } } },
     },
     orderBy: { createdAt: "desc" },
   });
 }
 
-export async function createOAuthApp(
-  teamId: string,
-  userId: string,
-  input: { name: string; redirectUris: string[]; confidential?: boolean },
-  role: Role,
-  actor?: AuditEvent["actor"],
-) {
-  assertRole(role, "ADMIN");
-  const name = input.name.trim();
-  const uris = [
-    ...new Set(input.redirectUris.map((u) => u.trim()).filter(Boolean)),
-  ];
+const checkedRedirectUris = (given: string[]) => {
+  const uris = [...new Set(given.map((u) => u.trim()).filter(Boolean))];
 
-  if (!name || name.length > 80) {
-    throw new AuthError("Name must be 1 to 80 characters", "BAD_REQUEST", 400);
-  }
   if (!uris.length || uris.length > MAX_REDIRECT_URIS) {
     throw new AuthError(
       `Give 1 to ${MAX_REDIRECT_URIS} redirect URIs`,
@@ -77,6 +66,30 @@ export async function createOAuthApp(
       400,
     );
   }
+
+  return uris;
+};
+
+const checkedName = (given: string) => {
+  const name = given.trim();
+
+  if (!name || name.length > 80) {
+    throw new AuthError("Name must be 1 to 80 characters", "BAD_REQUEST", 400);
+  }
+
+  return name;
+};
+
+export async function createOAuthApp(
+  teamId: string,
+  userId: string,
+  input: { name: string; redirectUris: string[]; confidential?: boolean },
+  role: Role,
+  actor?: AuditEvent["actor"],
+) {
+  assertRole(role, "ADMIN");
+  const name = checkedName(input.name);
+  const uris = checkedRedirectUris(input.redirectUris);
   const clientId = `verk_app_${randomToken(12)}`;
   const secret = input.confidential ? `verk_secret_${randomToken(24)}` : null;
   const app = await prisma.oAuthApp.create({
@@ -125,6 +138,84 @@ export async function deleteOAuthApp(
     targetId: appId,
     summary: `Deleted OAuth app "${app.name}" and revoked its tokens`,
   });
+}
+
+/**
+ * Change an app's name or redirect URIs, and give a confidential app a new secret, without
+ * deleting it: its existing connections keep working. A new secret is returned once, and the
+ * old one stops working the moment this is written. A public client has no secret to rotate.
+ */
+export async function updateOAuthApp(
+  teamId: string,
+  appId: string,
+  input: {
+    name?: string;
+    redirectUris?: string[];
+    rotateSecret?: boolean;
+  },
+  role: Role,
+  actor?: AuditEvent["actor"],
+) {
+  assertRole(role, "ADMIN");
+  const app = await prisma.oAuthApp.findFirst({ where: { id: appId, teamId } });
+
+  if (!app) throw new AuthError("App not found", "NOT_FOUND", 404);
+  const data: {
+    name?: string;
+    redirectUris?: string[];
+    clientSecretHash?: string;
+  } = {};
+
+  if (input.name !== undefined) data.name = checkedName(input.name);
+  if (input.redirectUris !== undefined)
+    data.redirectUris = checkedRedirectUris(input.redirectUris);
+  let clientSecret: string | null = null;
+
+  if (input.rotateSecret) {
+    if (!app.clientSecretHash)
+      throw new AuthError(
+        "A public client has no secret to rotate",
+        "BAD_REQUEST",
+        400,
+      );
+    clientSecret = `verk_secret_${randomToken(24)}`;
+    data.clientSecretHash = await sha256(clientSecret);
+  }
+  if (!Object.keys(data).length) {
+    throw new AuthError("Nothing to change", "BAD_REQUEST", 400);
+  }
+  const updated = await prisma.oAuthApp.update({
+    where: { id: appId },
+    data,
+    select: {
+      id: true,
+      name: true,
+      clientId: true,
+      redirectUris: true,
+      createdAt: true,
+      clientSecretHash: true,
+    },
+  });
+
+  await recordAudit({
+    teamId,
+    actor,
+    action: "oauth_app.updated",
+    targetType: "oauth_app",
+    targetId: appId,
+    summary: `Changed OAuth app "${updated.name}"`,
+    metadata: {
+      clientId: updated.clientId,
+      ...(data.name !== undefined ? { renamed: true } : {}),
+      ...(data.redirectUris !== undefined
+        ? { redirectUris: data.redirectUris.length }
+        : {}),
+      ...(clientSecret ? { rotated: true } : {}),
+    },
+  });
+
+  // A new secret is returned once and never stored in the clear.
+  return { app: updated, clientSecret };
 }
 
 /** A client that registered itself is pruned after this many days if nobody ever approved it. */
@@ -436,6 +527,24 @@ export async function refreshAccessToken(params: {
   if (params.scope === "write" && row.role === "GUEST") {
     throw new AuthError("invalid_scope", "BAD_REQUEST", 400);
   }
+  // A grant lasts as long as the membership it was given for. A user who left the team, or
+  // lost it with the key's role, cannot refresh their way back in; the row is ended here.
+  const member = await prisma.membership.findUnique({
+    where: { userId_teamId: { userId: row.createdById, teamId: row.teamId } },
+    include: { user: { select: { disabled: true } } },
+  });
+
+  if (
+    !member ||
+    member.user.disabled ||
+    (row.role !== "GUEST" && !roleAtLeast(member.role, row.role))
+  ) {
+    await prisma.apiKey.updateMany({
+      where: { id: row.id, revokedAt: null },
+      data: { revokedAt: new Date(), refreshTokenHash: null },
+    });
+    throw new AuthError("invalid_grant", "BAD_REQUEST", 400);
+  }
 
   const accessToken = `verk_${randomToken(24)}`;
   const refreshToken = `vkr_${randomToken(32)}`;
@@ -459,6 +568,18 @@ export async function refreshAccessToken(params: {
   if (rotated.count !== 1) {
     throw new AuthError("invalid_grant", "BAD_REQUEST", 400);
   }
+
+  // The rotation is attributed to the person the connection acts as, with the client that
+  // asked, so a team's log shows every credential a connection used.
+  await recordAudit({
+    teamId: row.teamId,
+    actor: { id: row.createdById },
+    action: "oauth_token.rotated",
+    targetType: "api_key",
+    targetId: row.id,
+    summary: `Refreshed OAuth access for "${app.name}"`,
+    metadata: { clientId: app.clientId, scope: scopeForRole(role) },
+  });
 
   return {
     access_token: accessToken,
@@ -542,6 +663,7 @@ export async function revokeToken(params: {
     targetType: "api_key",
     targetId: row.id,
     summary: `Revoked OAuth access for "${app.name}"`,
+    metadata: { clientId: app.clientId, revokedBy: "client" },
   });
 }
 
@@ -591,5 +713,135 @@ export async function revokeConnectedApp(userId: string, keyId: string) {
     targetType: "api_key",
     targetId: key.id,
     summary: `Revoked OAuth access for "${key.oauthApp.name}"`,
+    metadata: { revokedBy: "user" },
+  });
+}
+
+/**
+ * Every OAuth connection that can act on a team right now — through an app the team registered
+ * or one that registered itself — with who it acts as and what it may do. This is what a team
+ * admin sees and revokes; the person sees their own under Account → Connected apps.
+ */
+export async function listTeamOAuthGrants(teamId: string, role: Role) {
+  assertRole(role, "ADMIN");
+
+  return prisma.apiKey.findMany({
+    where: { teamId, oauthAppId: { not: null }, revokedAt: null },
+    select: {
+      id: true,
+      name: true,
+      role: true,
+      createdAt: true,
+      lastUsedAt: true,
+      expiresAt: true,
+      refreshExpiresAt: true,
+      createdBy: { select: { id: true, name: true, email: true } },
+      oauthApp: { select: { name: true, isDynamic: true, clientId: true } },
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: 500,
+  });
+}
+
+/** A team admin ends one connection to their team. Only the person it acts as, a team admin or the client can. */
+export async function revokeTeamOAuthGrant(
+  teamId: string,
+  keyId: string,
+  role: Role,
+  actor?: AuditEvent["actor"],
+) {
+  assertRole(role, "ADMIN");
+  const key = await prisma.apiKey.findFirst({
+    where: { id: keyId, teamId, oauthAppId: { not: null }, revokedAt: null },
+    include: {
+      oauthApp: { select: { name: true, clientId: true } },
+      createdBy: { select: { name: true, email: true } },
+    },
+  });
+
+  if (!key || !key.oauthApp) {
+    throw new AuthError("Connection not found", "NOT_FOUND", 404);
+  }
+  await prisma.apiKey.update({
+    where: { id: key.id },
+    data: { revokedAt: new Date(), refreshTokenHash: null },
+  });
+  await recordAudit({
+    teamId,
+    actor,
+    action: "oauth_token.revoked",
+    targetType: "api_key",
+    targetId: key.id,
+    summary: `Revoked "${key.oauthApp.name}" acting as ${key.createdBy.name ?? key.createdBy.email}`,
+    metadata: { clientId: key.oauthApp.clientId, revokedBy: "team_admin" },
+  });
+}
+
+/**
+ * Every OAuth connection into any team of a workspace, for a workspace administrator: the app,
+ * whether it registered itself, who it acts as, the team, and what it may do.
+ */
+export async function listWorkspaceOAuthGrants(
+  workspaceId: string,
+  role: Role,
+) {
+  assertRole(role, "ADMIN");
+
+  return prisma.apiKey.findMany({
+    where: {
+      oauthAppId: { not: null },
+      revokedAt: null,
+      team: { workspaceId },
+    },
+    select: {
+      id: true,
+      role: true,
+      createdAt: true,
+      lastUsedAt: true,
+      createdBy: { select: { id: true, name: true, email: true } },
+      oauthApp: { select: { name: true, isDynamic: true } },
+      team: { select: { id: true, name: true } },
+    },
+    orderBy: [{ lastUsedAt: "desc" }, { createdAt: "desc" }],
+    take: 500,
+  });
+}
+
+/** A workspace administrator ends one connection into their workspace, whoever approved it. */
+export async function revokeWorkspaceOAuthGrant(
+  workspaceId: string,
+  keyId: string,
+  role: Role,
+  actor?: AuditEvent["actor"],
+) {
+  assertRole(role, "ADMIN");
+  const key = await prisma.apiKey.findFirst({
+    where: {
+      id: keyId,
+      oauthAppId: { not: null },
+      revokedAt: null,
+      team: { workspaceId },
+    },
+    include: {
+      oauthApp: { select: { name: true, clientId: true } },
+      createdBy: { select: { name: true, email: true } },
+    },
+  });
+
+  if (!key || !key.oauthApp) {
+    throw new AuthError("Connection not found", "NOT_FOUND", 404);
+  }
+  await prisma.apiKey.update({
+    where: { id: key.id },
+    data: { revokedAt: new Date(), refreshTokenHash: null },
+  });
+  await recordAudit({
+    teamId: key.teamId,
+    actor,
+    action: "oauth_token.revoked",
+    targetType: "api_key",
+    targetId: key.id,
+    summary: `Revoked "${key.oauthApp.name}" acting as ${key.createdBy.name ?? key.createdBy.email}`,
+    metadata: { clientId: key.oauthApp.clientId, revokedBy: "workspace_admin" },
   });
 }

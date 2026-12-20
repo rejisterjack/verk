@@ -23,6 +23,13 @@ type TeamSettings = {
   key?: string | null;
   cycleDurationWeeks: number;
   cycleCooldownDays: number;
+  cycleStartWeekday?: number | null;
+  cycleStartHour?: number | null;
+  cycleRolloverPolicy?: string | null;
+  cycleCarryCompletedCycles?: number | null;
+  cycleAutoAssignDueDate?: boolean | null;
+  cycleDefaultAssigneeId?: string | null;
+  upcomingCycles?: number | null;
   cyclesEnabled?: boolean;
   githubRepo: string | null;
   githubMergeCompletes: boolean;
@@ -61,6 +68,23 @@ const RULE_PERIODS = [
 ];
 const ruleValue = (period: number | null | undefined) =>
   period != null ? String(period) : RULE_OFF.id;
+
+/** ISO weekdays, 1 = Monday; the value a cycle schedule stores. */
+const WEEKDAY_OPTIONS = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+].map((label, index) => ({ id: String(index + 1), label }));
+
+const ROLLOVER_OPTIONS = [
+  { id: "carry", label: "Carry them into the next cycle" },
+  { id: "backlog", label: "Move them back to the backlog" },
+  { id: "close", label: "Cancel them" },
+];
 
 export function TeamSettingsForm({
   action,
@@ -282,6 +306,80 @@ export function TeamSettingsForm({
             </Label>
             <Input min={0} type="number" />
           </TextField>
+          <SelectField
+            clearable
+            defaultValue={team.cycleStartWeekday ?? undefined}
+            label="Starts on"
+            name="cycleStartWeekday"
+            options={WEEKDAY_OPTIONS}
+            placeholder="Day the last one ended"
+            size="sm"
+          />
+          <TextField
+            defaultValue={team.cycleStartHour ?? ""}
+            name="cycleStartHour"
+          >
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Starts at (hour, {team.timezone})
+            </Label>
+            <Input max={23} min={0} placeholder="Same time" type="number" />
+          </TextField>
+          <TextField defaultValue={String(team.upcomingCycles ?? 1)} name="upcomingCycles">
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Upcoming cycles kept queued
+            </Label>
+            <Input max={6} min={1} type="number" />
+          </TextField>
+        </div>
+        <p className="text-[11px] text-muted">
+          Open work moves into the next cycle when one ends, whatever the cooldown;
+          the cooldown only sets when the next one starts.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <SelectField
+            defaultValue={team.cycleRolloverPolicy ?? "carry"}
+            label="Unfinished issues at the end of a cycle"
+            name="cycleRolloverPolicy"
+            options={ROLLOVER_OPTIONS}
+            size="sm"
+          />
+          <TextField
+            defaultValue={String(team.cycleCarryCompletedCycles ?? 0)}
+            name="cycleCarryCompletedCycles"
+          >
+            <Label className="!text-[12px] !font-medium !text-muted">
+              Carry finished issues for (cycles)
+            </Label>
+            <Input max={4} min={0} type="number" />
+          </TextField>
+        </div>
+        <div className="space-y-3">
+          <Switch
+            defaultSelected={team.cycleAutoAssignDueDate ?? false}
+            name="cycleAutoAssignDueDate"
+            value="true"
+          >
+            <Switch.Control>
+              <Switch.Thumb />
+            </Switch.Control>
+            <Switch.Content>
+              <Label className="!text-[13px] !font-medium !text-foreground">
+                Put issues due inside the active cycle into it
+              </Label>
+            </Switch.Content>
+          </Switch>
+          <SelectField
+            clearable
+            defaultValue={team.cycleDefaultAssigneeId ?? undefined}
+            label="Assign unassigned cycle issues to"
+            name="cycleDefaultAssigneeId"
+            options={members.map((member) => ({
+              id: member.user.id,
+              label: member.user.name || member.user.email,
+            }))}
+            placeholder="Leave unassigned"
+            size="sm"
+          />
         </div>
       </section>
 

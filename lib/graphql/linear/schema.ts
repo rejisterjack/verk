@@ -85,20 +85,28 @@ export const linearSchema = buildSchema(`
   }
   input ProjectFilter { id:EntityIdentifierIDComparator name:StringComparator }
   input CycleFilter { id:IDComparator name:StringComparator team:TeamFilter }
-  type Organization { id:ID! name:String! urlKey:String! createdAt:DateTime! updatedAt:DateTime! teams(${paging}):TeamConnection! }
-  type User { id:ID! name:String! email:String! displayName:String! avatarUrl:String active:Boolean! isMe:Boolean! createdAt:DateTime! updatedAt:DateTime! }
+  type Organization { id:ID! name:String! urlKey:String! gitBranchFormat:String logoUrl:String createdAt:DateTime! updatedAt:DateTime!
+    teams(${paging}, filter:TeamFilter, orderBy:PaginationOrderBy):TeamConnection!
+    users(${paging}, includeDisabled:Boolean, orderBy:PaginationOrderBy):UserConnection! }
+  type User { id:ID! name:String! email:String! displayName:String! avatarUrl:String initials:String! active:Boolean! isMe:Boolean! isAssignable:Boolean! isMentionable:Boolean!
+    admin:Boolean! guest:Boolean! owner:Boolean! organization:Organization!
+    createdIssueCount:Int! assignedIssues(${issueArgs}):IssueConnection! createdIssues(${issueArgs}):IssueConnection!
+    teams(${paging}, filter:TeamFilter, orderBy:PaginationOrderBy):TeamConnection!
+    createdAt:DateTime! updatedAt:DateTime! }
   type Team {
-    id:ID! key:String! name:String! triageEnabled:Boolean! cyclesEnabled:Boolean! createdAt:DateTime! updatedAt:DateTime!
+    id:ID! key:String! name:String! displayName:String! description:String private:Boolean! timezone:String! triageEnabled:Boolean! cyclesEnabled:Boolean! createdAt:DateTime! updatedAt:DateTime!
+    organization:Organization! parent:Team
+    issueCount(includeArchived:Boolean=false):Int!
     defaultIssueState:WorkflowState
-    templates(${paging}):TemplateConnection!
-    members(${paging}, filter:UserFilter):UserConnection!
+    templates(${paging}, orderBy:PaginationOrderBy):TemplateConnection!
+    members(${paging}, filter:UserFilter, includeDisabled:Boolean, orderBy:PaginationOrderBy):UserConnection!
     states(${paging}, filter:WorkflowStateFilter):WorkflowStateConnection!
-    labels(${paging}, filter:IssueLabelFilter):IssueLabelConnection!
-    cycles(${paging}, filter:CycleFilter):CycleConnection!
-    issues(${issueArgs}):IssueConnection!
+    labels(${paging}, filter:IssueLabelFilter, orderBy:PaginationOrderBy):IssueLabelConnection!
+    cycles(${paging}, filter:CycleFilter, orderBy:PaginationOrderBy):CycleConnection!
+    issues(${issueArgs}, includeSubTeams:Boolean=false):IssueConnection!
   }
   type WorkflowState { id:ID! name:String! type:String! position:Float! color:String! team:Team! }
-  type IssueLabel { isGroup:Boolean! archivedAt:DateTime updatedAt:DateTime! parent:IssueLabel children(${paging}):IssueLabelConnection! id:ID! name:String! color:String! createdAt:DateTime! team:Team }
+  type IssueLabel { isGroup:Boolean! archivedAt:DateTime updatedAt:DateTime! parent:IssueLabel children(${paging}, filter:IssueLabelFilter, orderBy:PaginationOrderBy):IssueLabelConnection! id:ID! name:String! color:String! createdAt:DateTime! team:Team }
   enum InitiativeUpdateHealthType {onTrack atRisk offTrack}
   input InitiativeFilter {id:IDComparator name:StringComparator}
   input InitiativeUpdateFilter {id:IDComparator initiative:InitiativeFilter}
@@ -110,12 +118,12 @@ export const linearSchema = buildSchema(`
     url:String! initiative:Initiative! user:User! health:InitiativeUpdateHealthType! diff:JSONObject diffMarkdown:String isDiffHidden:Boolean! }
   type Project {
     initiativeToProjects(${paging}):InitiativeToProjectConnection!
-    teams(${paging}):TeamConnection! lead:User
+    teams(${paging}, filter:TeamFilter, orderBy:PaginationOrderBy):TeamConnection! lead:User
     needs(${paging},filter:CustomerNeedFilter):CustomerNeedConnection!
     initiatives(${paging},filter:InitiativeFilter):InitiativeConnection!
-    projectMilestones(${paging},filter:ProjectMilestoneFilter):ProjectMilestoneConnection!
-    projectUpdates(${paging},filter:ProjectUpdateFilter):ProjectUpdateConnection!
-    relations(${paging}):ProjectRelationConnection! inverseRelations(${paging}):ProjectRelationConnection!
+    projectMilestones(${paging},filter:ProjectMilestoneFilter, orderBy:PaginationOrderBy):ProjectMilestoneConnection!
+    projectUpdates(${paging},filter:ProjectUpdateFilter, orderBy:PaginationOrderBy):ProjectUpdateConnection!
+    relations(${paging}, orderBy:PaginationOrderBy):ProjectRelationConnection! inverseRelations(${paging}, orderBy:PaginationOrderBy):ProjectRelationConnection!
     lastUpdate:ProjectUpdate health:ProjectUpdateHealthType issues(${issueArgs}):IssueConnection!
     id:ID! name:String! description:String! startDate:TimelessDate targetDate:TimelessDate archivedAt:DateTime createdAt:DateTime! updatedAt:DateTime! }
   type Cycle { id:ID! name:String number:Float! startsAt:DateTime! endsAt:DateTime! completedAt:DateTime archivedAt:DateTime team:Team! createdAt:DateTime! updatedAt:DateTime! }
@@ -165,11 +173,11 @@ export const linearSchema = buildSchema(`
     stateHistory(first:Int, after:String, last:Int, before:String):IssueStateSpanConnection!
     team:Team! state:WorkflowState! creator:User assignee:User parent:Issue project:Project projectMilestone:ProjectMilestone cycle:Cycle
     children(${issueArgs}):IssueConnection!
-    relations(${paging}):IssueRelationConnection!
-    inverseRelations(${paging}):IssueRelationConnection!
-    labels(${paging}):IssueLabelConnection!
-    subscribers(${paging}):UserConnection!
-    comments(${paging}):CommentConnection!
+    relations(${paging}, orderBy:PaginationOrderBy):IssueRelationConnection!
+    inverseRelations(${paging}, orderBy:PaginationOrderBy):IssueRelationConnection!
+    labels(${paging}, filter:IssueLabelFilter, orderBy:PaginationOrderBy):IssueLabelConnection!
+    subscribers(${paging}, filter:UserFilter, includeDisabled:Boolean, orderBy:PaginationOrderBy):UserConnection!
+    comments(${paging}, orderBy:PaginationOrderBy):CommentConnection!
     attachments(${paging}):AttachmentConnection!
   }
   type IssueSearchResult {
@@ -206,28 +214,28 @@ export const linearSchema = buildSchema(`
     releaseStage(id:String!):ReleaseStage! releaseStages(${paging},filter:ReleaseStageFilter):ReleaseStageConnection!
     release(id:String!):Release! releases(${paging},filter:ReleaseFilter):ReleaseConnection!
     releaseNote(id:String!):ReleaseNote! releaseNotes(${paging},filter:ReleaseNoteFilter):ReleaseNoteConnection!
-    issueRelation(id:String!):IssueRelation! issueRelations(${paging}):IssueRelationConnection!
-    projectMilestone(id:String!):ProjectMilestone! projectMilestones(${paging},filter:ProjectMilestoneFilter):ProjectMilestoneConnection!
-    projectUpdate(id:String!):ProjectUpdate! projectUpdates(${paging},filter:ProjectUpdateFilter):ProjectUpdateConnection!
-    projectRelation(id:String!):ProjectRelation! projectRelations(${paging}):ProjectRelationConnection!
+    issueRelation(id:String!):IssueRelation! issueRelations(${paging}, orderBy:PaginationOrderBy):IssueRelationConnection!
+    projectMilestone(id:String!):ProjectMilestone! projectMilestones(${paging},filter:ProjectMilestoneFilter, orderBy:PaginationOrderBy):ProjectMilestoneConnection!
+    projectUpdate(id:String!):ProjectUpdate! projectUpdates(${paging},filter:ProjectUpdateFilter, orderBy:PaginationOrderBy):ProjectUpdateConnection!
+    projectRelation(id:String!):ProjectRelation! projectRelations(${paging}, orderBy:PaginationOrderBy):ProjectRelationConnection!
     template(id:String!):Template! templates:[Template!]!
-    customView(id:String!):CustomView! customViews(${paging},filter:CustomViewFilter):CustomViewConnection!
+    customView(id:String!):CustomView! customViews(${paging},filter:CustomViewFilter, orderBy:PaginationOrderBy):CustomViewConnection!
     notification(id:String!):Notification!
     notifications(${paging},filter:NotificationFilter,orderBy:PaginationOrderBy):NotificationConnection!
     webhook(id:String!):Webhook!
     webhooks(${paging},orderBy:PaginationOrderBy):WebhookConnection!
     viewer:User! organization:Organization!
-    team(id:String!):Team! teams(${paging},filter:TeamFilter):TeamConnection!
-    user(id:String!):User! users(${paging},filter:UserFilter):UserConnection!
+    team(id:String!):Team! teams(${paging},filter:TeamFilter, orderBy:PaginationOrderBy):TeamConnection!
+    user(id:String!):User! users(${paging},filter:UserFilter, includeDisabled:Boolean, orderBy:PaginationOrderBy):UserConnection!
     issue(id:String!):Issue! issues(${issueArgs}):IssueConnection!
     searchIssues(term:String!, ${issueArgs}, includeComments:Boolean):IssueSearchPayload!
     workflowStates(${paging},filter:WorkflowStateFilter):WorkflowStateConnection!
     issueLabel(id:String!):IssueLabel!
-    issueLabels(${paging},filter:IssueLabelFilter):IssueLabelConnection!
-    projects(${paging},filter:ProjectFilter):ProjectConnection! project(id:String!):Project!
-    cycles(${paging},filter:CycleFilter):CycleConnection! cycle(id:String!):Cycle!
+    issueLabels(${paging},filter:IssueLabelFilter, orderBy:PaginationOrderBy):IssueLabelConnection!
+    projects(${paging},filter:ProjectFilter, orderBy:PaginationOrderBy):ProjectConnection! project(id:String!):Project!
+    cycles(${paging},filter:CycleFilter, orderBy:PaginationOrderBy):CycleConnection! cycle(id:String!):Cycle!
     comment(id:String!):Comment!
-    comments(${paging}):CommentConnection! attachments(${paging}):AttachmentConnection!
+    comments(${paging}, orderBy:PaginationOrderBy):CommentConnection! attachments(${paging}):AttachmentConnection!
   }
   input IssueCreateInput { teamId:String!, templateId:String, labelIds:[String!], ${issueInput} }
   input IssueUpdateInput { labelIds:[String!] addedLabelIds:[String!] removedLabelIds:[String!] ${issueInput} }

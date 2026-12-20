@@ -45,9 +45,11 @@ export async function POST(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId, "MEMBER");
+    const actor = await authenticateRequest(request, teamId, "MEMBER");
     const body = await request.json();
-    const label = await labelsService.createLabel(teamId, body);
+    const label = await labelsService.createLabel(teamId, body, {
+      userId: actor.user.id!,
+    });
 
     return Response.json(label, { status: 201 });
   } catch (error) {
@@ -83,7 +85,9 @@ export async function PATCH(
           actor.role,
         ),
       );
-    const label = await labelsService.updateLabel(teamId, body.id, body);
+    const label = await labelsService.updateLabel(teamId, body.id, body, {
+      userId: actor.user.id!,
+    });
 
     return Response.json(label);
   } catch (error) {
@@ -98,13 +102,13 @@ export async function DELETE(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId, "ADMIN");
+    const actor = await authenticateRequest(request, teamId, "ADMIN");
     const body = (await request.json()) as { id?: string };
 
     if (!body.id) {
       return Response.json({ error: "id required" }, { status: 400 });
     }
-    await labelsService.deleteLabel(teamId, body.id);
+    await labelsService.deleteLabel(teamId, body.id, { userId: actor.user.id! });
 
     return Response.json({ ok: true });
   } catch (error) {

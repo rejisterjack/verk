@@ -10,6 +10,7 @@ budget overrun answers `429` (MCP adds a `Retry-After` header).
 | Surface | Budget | Keyed by |
 | --- | --- | --- |
 | MCP | 240/min per key · 600/min per IP — defaults, tunable with `MCP_RATE_LIMIT_PER_KEY` / `MCP_RATE_LIMIT_PER_IP` | key id / IP |
+| Linear-shaped GraphQL (`POST /api/graphql`, `vwk_` / `vksa_` / `verk_` credentials and sessions) | 600/min per credential · 1200/min per IP — defaults, tunable with `LINEAR_RATE_LIMIT_PER_CREDENTIAL` / `LINEAR_RATE_LIMIT_PER_IP`; answers 429 with `Retry-After` and a typed `RATE_LIMITED` error | credential id / IP |
 | Sign-in routes | 30/min | IP |
 | OAuth client registration | 20/min | IP |
 | OAuth token, refresh and revocation | 30/min | IP |

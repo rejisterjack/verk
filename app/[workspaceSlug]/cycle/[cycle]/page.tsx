@@ -1,24 +1,17 @@
-import { notFound, redirect } from "next/navigation";
-
-import { cyclePath, trailingId } from "@/lib/linear-urls";
-import { requireUserOrRedirect } from "@/lib/rbac";
-import { resolveCycleForUser } from "@/lib/services/linear-urls";
+import { answerLinearUrl } from "@/lib/linear-url-pages";
 
 /** `/{workspace}/cycle/{name-slug-id}`: Linear's cycle URL, redirected to the team's cycle page. */
 export default async function LinearCycleUrl({
   params,
+  searchParams,
 }: {
   params: Promise<{ workspaceSlug: string; cycle: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { workspaceSlug, cycle } = await params;
-  const cycleId = trailingId(cycle);
 
-  if (!cycleId) notFound();
-  const user = await requireUserOrRedirect(
-    `/login?callbackUrl=${encodeURIComponent(`/${workspaceSlug}/cycle/${cycle}`)}`,
+  await answerLinearUrl(
+    { kind: "cycle", workspaceSlug, segment: cycle },
+    searchParams,
   );
-  const found = await resolveCycleForUser(workspaceSlug, cycleId, user.id);
-
-  if (!found) notFound();
-  redirect(cyclePath(found.teamSlug, cycleId));
 }

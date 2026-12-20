@@ -9,7 +9,8 @@ import {
   emitDomainEvent,
   recordDomainEvent,
 } from "@/lib/services/domain-events";
-import { guestIssueScope, discussionScope } from "@/lib/services/guest-scope";
+import { guestIssueScope, discussionScope, onTeam } from "@/lib/services/guest-scope";
+import { resolveProjectStatus } from "@/lib/services/project-states";
 
 const projectStatusSchema = z.enum([
   "BACKLOG",
@@ -19,11 +20,24 @@ const projectStatusSchema = z.enum([
   "CANCELLED",
 ]);
 
+/** What a project payload shows of its custom status; null when it has only a coarse one. */
+export const projectStatusSelect = {
+  id: true,
+  name: true,
+  type: true,
+  color: true,
+  position: true,
+  description: true,
+  indefinite: true,
+} as const;
+
 export const createProjectSchema = z.object({
   name: z.string().min(1).max(120),
   summary: z.string().max(10000).optional(),
   teamIds: z.array(z.string().min(1)).min(1).max(100).optional(),
   initiativeIds: z.array(z.string().min(1).max(160)).max(100).optional(),
+  /** The workspace project status. `status` alone still works for older clients. */
+  statusId: z.string().trim().min(1).max(160).nullable().optional(),
   status: projectStatusSchema.optional(),
   leadId: z.string().cuid().nullable().optional(),
   initiativeId: z.string().min(1).max(160).nullable().optional(),
@@ -55,8 +69,8 @@ export async function listProjects(teamId: string, userId?: string | null) {
   const projects = await prisma.project.findMany({
     // A project is on a team when the team owns it or is linked to it (`ProjectTeam`).
     where: {
+      ...onTeam(teamId),
       archivedAt: null,
-      OR: [{ teamId }, { contributors: { some: { teamId } } }],
       ...(allowed ? { id: { in: allowed } } : {}),
     },
     include: {
@@ -73,6 +87,7 @@ export async function listProjects(teamId: string, userId?: string | null) {
         },
       },
       milestones: { orderBy: { sortOrder: "asc" } },
+      customStatus: { select: projectStatusSelect },
       _count: { select: { issues: {where:{...issueScope,archivedAt:null}} } },
     },
     orderBy: { updatedAt: "desc" },
@@ -88,10 +103,7 @@ export async function getProject(
 ) {
   const issueScope = await discussionScope(teamId, userId);
   return prisma.project.findFirst({
-    where: {
-      id: projectId,
-      OR: [{ teamId }, { contributors: { some: { teamId } } }],
-    },
+    where: { id: projectId, ...onTeam(teamId) },
     include: {
       team: { select: { id: true, name: true, slug: true } },
       contributors: {
@@ -106,6 +118,7 @@ export async function getProject(
         },
       },
       milestones: { orderBy: { sortOrder: "asc" } },
+      customStatus: { select: projectStatusSelect },
       issues: {
         where: { archivedAt: null, ...issueScope },
         select: {
@@ -150,7 +163,15 @@ async function saveProject(
   role: Role,
 ) {
   assertRole(role, "MEMBER");
-  const { revision, teamIds, initiativeIds, initiativeId, ...patch } = projectId
+  const {
+    revision,
+    teamIds,
+    initiativeIds,
+    initiativeId,
+    statusId,
+    status,
+    ...patch
+  } = projectId
     ? updateProjectSchema.parse(input)
     : { ...createProjectSchema.parse(input), revision: undefined };
   const result = await prisma.$transaction(async (tx) => {
@@ -177,6 +198,14 @@ async function saveProject(
         "CONFLICT",
         409,
       );
+    // The custom status and the coarse category are resolved together, in this transaction,
+    // so a project is never left in a status and a category that disagree.
+    const projectStatus = await resolveProjectStatus(
+      tx,
+      team.workspaceId,
+      { statusId, status },
+      existing ? { statusId: existing.statusId, status: existing.status } : null,
+    );
     assertDateOrder(
       patch.startDate === undefined ? existing?.startDate : patch.startDate,
       patch.targetDate === undefined ? existing?.targetDate : patch.targetDate,
@@ -277,14 +306,19 @@ async function saveProject(
           409,
         );
     }
+    const data = {
+      ...patch,
+      statusId: projectStatus.statusId,
+      status: projectStatus.status,
+    };
     const project = existing
       ? await tx.project.update({
           where: { id: existing.id },
-          data: { ...patch, initiativeId: primary, revision: { increment: 1 } },
+          data: { ...data, initiativeId: primary, revision: { increment: 1 } },
         })
       : await tx.project.create({
           data: {
-            ...patch,
+            ...data,
             teamId,
             workspaceId: team.workspaceId,
             name: patch.name!,
@@ -323,6 +357,7 @@ async function saveProject(
         payload: {
           name: project.name,
           status: project.status,
+          statusId: project.statusId,
           teamIds: [...requested],
           initiativeIds: [...ids],
           revision: project.revision,

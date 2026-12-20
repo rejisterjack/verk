@@ -1,36 +1,29 @@
 import { prisma } from "@/lib/db";
-import {
-  burndown,
-  type CycleIssueRow,
-  daysBetween,
-  scopeChange,
-  startOfUtcDay,
-  velocity,
-} from "@/lib/cycle-stats";
+import { daysBetween, startOfUtcDay } from "@/lib/cycle-stats";
 import { estimatePoints } from "@/lib/estimate-points";
 import { AuthError } from "@/lib/errors";
+import {
+  cycleHistoryAnalytics,
+  ensureCycleScopeBackfilled,
+  velocityFromHistory,
+} from "@/lib/services/cycle-history";
 
-const issueSelect = {
-  estimate: true,
-  status: true,
-  createdAt: true,
-  startedAt: true,
-  completedAt: true,
-  canceledAt: true,
+const cycleSelect = {
+  id: true,
+  name: true,
+  startDate: true,
+  endDate: true,
+  exceptionDates: true,
+  scopeBackfilledAt: true,
+  pausedAt: true,
+  pausedMs: true,
 } as const;
 
-function toRow(row: {
-  estimate: string;
-  status: string;
-  createdAt: Date;
-  startedAt: Date | null;
-  completedAt: Date | null;
-  canceledAt: Date | null;
-}): CycleIssueRow {
-  return row;
-}
-
-/** Burndown, scope change and per-assignee split for one cycle. */
+/**
+ * Burndown, scope change, workload and completion for one cycle, replayed from its scope
+ * history: a later edit, move or delete cannot change what a past day looked like. The
+ * history of a cycle that predates it is seeded once, here or by the daily sweep.
+ */
 export async function cycleAnalytics(
   teamId: string,
   cycleId: string,
@@ -38,54 +31,24 @@ export async function cycleAnalytics(
 ) {
   const cycle = await prisma.cycle.findFirst({
     where: { id: cycleId, teamId },
-    select: { id: true, name: true, startDate: true, endDate: true },
+    select: cycleSelect,
   });
 
   if (!cycle) throw new AuthError("Cycle not found", "NOT_FOUND", 404);
-
-  const issues = await prisma.issue.findMany({
-    where: { teamId, cycleId, archivedAt: null },
-    select: {
-      ...issueSelect,
-      assignee: { select: { id: true, name: true, email: true } },
-    },
-  });
-  const rows = issues.map(toRow);
   const now = opts.now ?? new Date();
 
-  // Per-assignee split: how much each person was given and how much they finished.
-  const byPerson = new Map<
-    string,
-    { name: string; assigned: number; done: number; issues: number }
-  >();
+  if (!cycle.scopeBackfilledAt) await ensureCycleScopeBackfilled(cycle.id);
 
-  for (const issue of issues) {
-    if (issue.canceledAt) continue;
-    const key = issue.assignee?.id ?? "none";
-    const entry = byPerson.get(key) ?? {
-      name: issue.assignee?.name ?? issue.assignee?.email ?? "Unassigned",
-      assigned: 0,
-      done: 0,
-      issues: 0,
-    };
-    const points = estimatePoints(issue.estimate);
-
-    entry.assigned += points;
-    entry.issues += 1;
-    if (issue.completedAt) entry.done += points;
-    byPerson.set(key, entry);
-  }
+  const history = await cycleHistoryAnalytics(cycle, { now });
 
   return {
     cycle,
-    points: burndown(rows, cycle, { unit: "points", now }),
-    issueCount: burndown(rows, cycle, { unit: "issues", now }),
-    scope: scopeChange(rows, cycle, "points"),
-    people: [...byPerson.values()].sort((a, b) => b.assigned - a.assigned),
-    totals: {
-      issues: rows.filter((row) => !row.canceledAt).length,
-      done: rows.filter((row) => row.completedAt && !row.canceledAt).length,
-    },
+    points: history.points,
+    issueCount: history.issueCount,
+    scope: history.scope,
+    people: history.people,
+    completion: history.completion,
+    totals: history.totals,
   };
 }
 
@@ -98,21 +61,27 @@ export async function teamVelocity(
     where: { teamId, archivedAt: null },
     orderBy: { endDate: "desc" },
     take: opts.last ?? 6,
-    select: {
-      name: true,
-      endDate: true,
-      issues: { where: { archivedAt: null }, select: issueSelect },
-    },
+    select: cycleSelect,
   });
+  const now = opts.now ?? new Date();
 
-  return velocity(
-    cycles.map((cycle) => ({
-      name: cycle.name,
-      endDate: cycle.endDate,
-      issues: cycle.issues.map(toRow),
-    })),
-    { last: opts.last ?? 6, now: opts.now },
-  );
+  for (const cycle of cycles) {
+    if (!cycle.scopeBackfilledAt) await ensureCycleScopeBackfilled(cycle.id);
+  }
+
+  const points = await velocityFromHistory(cycles, { now });
+  // Only finished cycles feed the average, since an open cycle is not done.
+  const finished = cycles
+    .map((cycle, index) => ({ cycle, point: points[index]! }))
+    .filter(({ cycle }) => cycle.endDate.getTime() < now.getTime());
+  const average = finished.length
+    ? Math.round(
+        finished.reduce((sum, { point }) => sum + point.completed, 0) /
+          finished.length,
+      )
+    : 0;
+
+  return { points, average };
 }
 
 /**

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { getWorkflow } from "@/lib/services/workflow";
 import { defaultForType, TYPE_TO_STATUS, STATUS_TO_TYPE } from "@/lib/workflow";
 import { enqueueJob } from "@/lib/services/jobs";
+import { teamWorkspaceId } from "@/lib/services/effective-access";
 import { normalizeScale, scaleValues } from "@/lib/estimate-points";
 import { parseLinearCsv } from "@/lib/import/linear-csv";
 import { parseIdentifier } from "@/lib/linear-urls";
@@ -156,7 +157,10 @@ export async function importLinearCsv(
       where: { teamId, name: { equals: name, mode: "insensitive" } },
     });
     const label =
-      existing ?? (await prisma.label.create({ data: { teamId, name } }));
+      existing ??
+      (await prisma.label.create({
+        data: { workspaceId: await teamWorkspaceId(teamId), teamId, name },
+      }));
 
     labelIdsByName.set(key, label.id);
 

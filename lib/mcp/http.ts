@@ -27,6 +27,8 @@ import {
   sanitizeRequestId,
 } from "@/lib/request-context";
 import { resolveApiKey } from "@/lib/services/api-keys";
+import { rememberCredential } from "@/lib/services/effective-access";
+import { lowerRole } from "@/lib/roles";
 
 /**
  * One request to the MCP endpoint, for all three routes: `/api/mcp` with a team
@@ -336,6 +338,26 @@ async function authenticate(
       };
     }
 
+    // The account stands only while its creator does: an active member of this team. It never
+    // acts above the creator's role here, and below it is its own principal, never the creator.
+    const creator = await prisma.membership.findUnique({
+      where: { userId_teamId: { userId: account.createdById, teamId } },
+      include: { user: { select: { disabled: true } } },
+    });
+
+    if (!creator || creator.user.disabled) {
+      return {
+        response: json(
+          401,
+          { error: "Invalid service account", code: "UNAUTHORIZED" },
+          invalid(
+            "The account's creator is no longer an active member of this team",
+          ),
+        ),
+      };
+    }
+    const role = lowerRole(account.role, creator.role);
+
     // The last-used mark is written before the response, not left floating:
     // a serverless instance does not outlive the request. Only a credential that
     // got this far is marked as used.
@@ -343,13 +365,18 @@ async function authenticate(
       where: { id: account.id },
       data: { lastUsedAt: new Date() },
     });
+    rememberCredential({
+      userId: account.createdById,
+      roleCap: role,
+      serviceAccountId: account.id,
+    });
 
     return {
       keyId: account.id,
       ctx: {
         teamId,
         userId: account.createdById,
-        role: account.role,
+        role,
         workspaceId: team.workspaceId,
         serviceAccount: {
           id: account.id,
@@ -380,6 +407,12 @@ async function authenticate(
       ),
     };
   }
+
+  rememberCredential({
+    userId: apiKey.createdById,
+    roleCap: apiKey.effectiveRole,
+    teamIds: [apiKey.teamId],
+  });
 
   return {
     keyId: apiKey.id,

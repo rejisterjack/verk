@@ -1,56 +1,38 @@
-import { MAX_ATTACHMENTS_PER_ISSUE } from "./attachment-files";
-
-export function collectFiles(previous: File[], incoming: File[]) {
-  const files = [...previous];
-  const errors: string[] = [];
-
-  for (const file of incoming) {
-    if (file.size > 10 * 1024 * 1024) {
-      errors.push(file.name + " exceeds 10 MB");
-      continue;
-    }
-    if (files.length >= MAX_ATTACHMENTS_PER_ISSUE) {
-      errors.push("At most " + MAX_ATTACHMENTS_PER_ISSUE + " files per issue");
-      break;
-    }
-    files.push(file);
-  }
-
-  return { files, errors };
-}
+/**
+ * File handling for the issue composer. The pieces are shared with the rich
+ * editor (`lib/rich-editor/attachments`); this module keeps the composer's
+ * contract: collect files under the issue's limits, upload them to one issue
+ * and report exactly which files failed so only those are retried.
+ */
+export { collectFiles } from "@/lib/rich-editor/attachments";
+import { collectFiles, uploadWithProgress } from "@/lib/rich-editor/attachments";
 
 export async function uploadIssueFiles(
   teamId: string,
   issueId: string,
   files: File[],
+  onProgress?: (file: File, sent: number, total: number) => void,
 ) {
   const failed: File[] = [];
   const errors: string[] = [];
 
   for (const file of files) {
-    try {
-      const body = new FormData();
+    const result = await uploadWithProgress(
+      `/api/teams/${teamId}/issues/${issueId}/attachments`,
+      file,
+      {
+        onProgress: (sent, total) => onProgress?.(file, sent, total),
+      },
+    );
 
-      body.append("file", file);
-      const res = await fetch(
-        `/api/teams/${teamId}/issues/${issueId}/attachments`,
-        { method: "POST", credentials: "same-origin", body },
-      );
-
-      if (!res.ok) {
-        const problem = await res.json().catch(() => null);
-
-        throw new Error(problem?.error || "Upload failed");
-      }
-    } catch (error) {
-      failed.push(file);
-      errors.push(
-        file.name +
-          " — " +
-          (error instanceof Error ? error.message : "Upload failed"),
-      );
-    }
+    if (result.ok) continue;
+    failed.push(file);
+    errors.push(
+      file.name + " — " + (result.message || "Upload failed"),
+    );
   }
 
   return { failed, errors };
 }
+
+export { collectFiles as collectComposerFiles };

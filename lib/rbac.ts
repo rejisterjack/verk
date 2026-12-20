@@ -6,6 +6,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
 import { assertRole as assertRoleBase, roleAtLeast } from "@/lib/roles";
+import { rememberCredential } from "@/lib/services/effective-access";
 
 export { roleAtLeast, AuthError };
 
@@ -26,6 +27,8 @@ export const requireUser = cache(async () => {
   if (!session?.user?.id) {
     throw new AuthError("Unauthorized", "UNAUTHORIZED", 401);
   }
+  // A list that names no user is still scoped to this actor for the rest of the request.
+  rememberCredential({ userId: session.user.id });
 
   return session.user;
 });

@@ -14,7 +14,12 @@ import {
   templateLabels,
 } from "./issue-template-labels";
 
-import { readableIssueScope, discussionScope } from "./guest-scope";
+import {
+  guestIssueScope,
+  readableIssueScope,
+  discussionScope,
+} from "./guest-scope";
+import { onTeam, writeScope } from "@/lib/services/effective-access";
 
 import { prisma } from "@/lib/db";
 import { recordDomainEvent } from "@/lib/services/domain-events";
@@ -171,7 +176,7 @@ export async function addProjectUpdate(
   input: unknown,
 ) {
   const project = await prisma.project.findFirst({
-    where: { id: projectId, teamId },
+    where: { id: projectId, ...onTeam(teamId) },
   });
 
   if (!project) throw new AuthError("Project not found", "NOT_FOUND", 404);
@@ -404,16 +409,22 @@ export async function deleteTemplate(teamId: string, templateId: string) {
   await prisma.issueTemplate.delete({ where: { id: templateId } });
 }
 
-export async function listActivity(teamId: string, issueId: string) {
+export async function listActivity(
+  teamId: string,
+  issueId: string,
+  actor?: { userId: string; role?: Role },
+) {
+  // Comment bodies are issue content: a caller who cannot read the issue gets nothing here.
+  const readable = await writeScope(teamId, actor?.userId, actor?.role);
   const [changes, comments] = await Promise.all([
     prisma.issueActivity.findMany({
-      where: { issueId, issue: { teamId } },
+      where: { issueId, issue: readable },
       include: { actor: { select: { name: true, email: true } } },
       orderBy: { createdAt: "desc" },
       take: 50,
     }),
     prisma.comment.findMany({
-      where: { issueId, issue: { teamId } },
+      where: { issueId, issue: readable },
       include: { author: { select: { name: true, email: true } } },
       orderBy: { createdAt: "desc" },
       take: 50,
@@ -442,10 +453,24 @@ export async function listActivity(teamId: string, issueId: string) {
   ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 }
 
-export async function listDocuments(teamId: string) {
+export async function listDocuments(teamId: string, userId?: string | null) {
+  // A guest limited to projects reaches a document through an allowed project, or a space page.
+  const limited = await guestIssueScope(teamId, userId);
+
   return prisma.document.findMany({
     // Archived knowledge pages keep their history but leave the team list.
-    where: { teamId, archivedAt: null },
+    where: {
+      teamId,
+      archivedAt: null,
+      ...(limited
+        ? {
+            OR: [
+              { projectId: limited.projectId },
+              { spaceId: { not: null } },
+            ],
+          }
+        : {}),
+    },
     include: {
       comments: {
         include: {

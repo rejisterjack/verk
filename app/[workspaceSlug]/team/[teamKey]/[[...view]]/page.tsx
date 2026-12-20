@@ -1,24 +1,27 @@
-import { notFound, redirect } from "next/navigation";
-
-import { teamViewPath } from "@/lib/linear-urls";
-import { requireUserOrRedirect } from "@/lib/rbac";
-import { resolveTeamForUser } from "@/lib/services/linear-urls";
+import { answerLinearUrl } from "@/lib/linear-url-pages";
 
 /**
  * `/{workspace}/team/ENG`, `/{workspace}/team/ENG/board`, `/{workspace}/team/ENG/active/...`:
- * Linear's team URLs. They redirect to the matching `/t/{team}/...` page; an old key works too.
+ * Linear's team URLs. They redirect to the matching `/t/{team}/...` page; an old key works
+ * too, and the query travels with the redirect (the browser keeps the fragment).
  */
 export default async function LinearTeamUrl({
   params,
+  searchParams,
 }: {
   params: Promise<{ workspaceSlug: string; teamKey: string; view?: string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { workspaceSlug, teamKey, view } = await params;
-  const user = await requireUserOrRedirect(
-    `/login?callbackUrl=${encodeURIComponent(`/${workspaceSlug}/team/${teamKey}${view ? `/${view.join("/")}` : ""}`)}`,
-  );
-  const team = await resolveTeamForUser(workspaceSlug, teamKey, user.id);
 
-  if (!team) notFound();
-  redirect(teamViewPath(team.slug, view?.[0]));
+  await answerLinearUrl(
+    {
+      kind: "team",
+      workspaceSlug,
+      teamKey,
+      view: view?.[0],
+      rest: view?.slice(1),
+    },
+    searchParams,
+  );
 }

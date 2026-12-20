@@ -106,3 +106,58 @@ export async function deleteOAuthAppAction(teamSlug: string, appId: string) {
     };
   }
 }
+
+/** Change an app's name or redirect URIs, or give a confidential app a new secret. */
+export async function updateOAuthAppAction(
+  teamSlug: string,
+  appId: string,
+  input: { name?: string; redirectUris?: string; rotateSecret: boolean },
+) {
+  const { team, membership, user } = await requireTeamBySlug(teamSlug, "ADMIN");
+
+  try {
+    const result = await oauth.updateOAuthApp(
+      team.id,
+      appId,
+      {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.redirectUris !== undefined
+          ? { redirectUris: input.redirectUris.split(/\s+/) }
+          : {}),
+        rotateSecret: input.rotateSecret,
+      },
+      membership.role,
+      { id: user.id!, name: user.name, email: user.email },
+    );
+    revalidatePath(`/t/${teamSlug}/settings/oauth`);
+
+    return { ok: true as const, clientSecret: result.clientSecret };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Could not update",
+    };
+  }
+}
+
+/** A team admin ends one OAuth connection to their team. */
+export async function revokeTeamOAuthGrantAction(
+  teamSlug: string,
+  keyId: string,
+) {
+  const { team, membership, user } = await requireTeamBySlug(teamSlug, "ADMIN");
+
+  try {
+    await oauth.revokeTeamOAuthGrant(team.id, keyId, membership.role, {
+      id: user.id!,
+      name: user.name,
+      email: user.email,
+    });
+    revalidatePath(`/t/${teamSlug}/settings/oauth`);
+
+    return { ok: true as const };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Could not revoke",
+    };
+  }
+}

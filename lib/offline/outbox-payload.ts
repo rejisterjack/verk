@@ -148,3 +148,117 @@ export function buildDocumentSavePayload(input: {
     initiativeId: input.initiativeId ?? null,
   };
 }
+
+// ---- composer follow-ups: dependency-ordered uploads, schedules, local ids ----------
+
+/** The file's identity rides on the op; its bytes are in the `uploads` store under `uploadId`. */
+export function buildAttachmentPayload(input: {
+  uploadId: string;
+  name: string;
+  type: string;
+  size: number;
+}): Record<string, unknown> {
+  return {
+    uploadId: input.uploadId,
+    name: input.name,
+    type: input.type,
+    size: input.size,
+  };
+}
+
+/** A repeat schedule created offline waits for its issue; the body is what the
+ * schedule endpoint takes (`action: "repeat"`), exactly as the composer builds it. */
+export function buildSchedulePayload(input: {
+  frequency: string;
+  every: number;
+  timeZone: string;
+  /** ISO local date-time (`YYYY-MM-DDTHH:mm`) — the server parses it in `timeZone`. */
+  at: string;
+  endsAt: string | null;
+}): Record<string, unknown> {
+  return {
+    action: "repeat",
+    frequency: input.frequency,
+    every: input.every,
+    timeZone: input.timeZone,
+    at: input.at,
+    endsAt: input.endsAt,
+  };
+}
+
+export function buildDraftPayload(input: {
+  fields: Record<string, unknown>;
+  draftId?: string | null;
+  contextKey?: string | null;
+}): Record<string, unknown> {
+  return {
+    fields: input.fields,
+    draftId: input.draftId ?? null,
+    contextKey: input.contextKey ?? null,
+  };
+}
+
+/**
+ * Every local id (`tmp_…`) a payload refers to, wherever it hides: a parent id,
+ * a relation target, a value nested in an array. Strings are inspected only, so a
+ * description that merely mentions "tmp_" counts as a reference only when the
+ * whole string is a local id.
+ */
+export function localIdRefs(value: unknown, out: Set<string> = new Set()): Set<string> {
+  if (typeof value === "string") {
+    if (isLocalId(value)) out.add(value);
+
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) localIdRefs(item, out);
+
+    return out;
+  }
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value)) localIdRefs(item, out);
+  }
+
+  return out;
+}
+
+export function isLocalId(value: string): boolean {
+  return value.startsWith("tmp_");
+}
+
+/**
+ * Replaces every local id in the payload with its server id. `resolve` answers
+ * null for an id that has not landed yet, which leaves it untouched; the caller
+ * treats any remaining local id as "not ready".
+ */
+export function resolveLocalIds(
+  payload: Record<string, unknown>,
+  resolve: (localId: string) => string | null,
+): { payload: Record<string, unknown>; unresolved: string[] } {
+  const unresolved = new Set<string>();
+
+  function walk(value: unknown): unknown {
+    if (typeof value === "string") {
+      if (!isLocalId(value)) return value;
+      const server = resolve(value);
+
+      if (server) return server;
+      unresolved.add(value);
+
+      return value;
+    }
+    if (Array.isArray(value)) return value.map(walk);
+    if (value && typeof value === "object") {
+      const out: Record<string, unknown> = {};
+
+      for (const [key, item] of Object.entries(value))
+        out[key] = walk(item);
+
+      return out;
+    }
+
+    return value;
+  }
+
+  return { payload: walk(payload) as Record<string, unknown>, unresolved: [...unresolved] };
+}

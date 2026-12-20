@@ -48,16 +48,53 @@ export function issuePath(teamSlug: string, number: number): string {
 
 export const TEAM_VIEW_NAMES = Object.keys(TEAM_VIEWS);
 
-/** An id from a Linear-style `name-slug-<id>` segment: the whole segment, or its last dash part. */
-export function trailingId(segment: string): string | null {
-  const text = decodeURIComponent(segment).trim();
-  const last = text.split("-").pop() ?? "";
+/** A path segment as text; a malformed escape is taken literally rather than thrown on. */
+export function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
 
-  for (const candidate of [text, last]) {
-    if (/^c[a-z0-9]{20,30}$/.test(candidate)) return candidate;
+/**
+ * What an id looks like: a cuid (Verk rows), a UUID (Linear's API ids) or a short source id with
+ * a digit in it, so a slug word alone never passes for one.
+ */
+const ID_SHAPES = [
+  /^c[a-z0-9]{20,30}$/,
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+  /^(?=.*\d)[a-z0-9]{6,64}$/i,
+];
+
+/**
+ * The ids a Linear-style `name-slug-<id>` segment may name, most likely first: the whole segment
+ * when it is an id, then the id that follows the first dash of its slug — a UUID keeps its
+ * dashes and a slug word is never taken for an id.
+ */
+export function idCandidates(segment: string): string[] {
+  const text = decodeSegment(segment).trim();
+  const candidates: string[] = [];
+
+  if (ID_SHAPES.some((shape) => shape.test(text))) candidates.push(text);
+
+  const parts = text.split("-");
+
+  for (let i = 1; i < parts.length; i += 1) {
+    const tail = parts.slice(i).join("-");
+
+    if (ID_SHAPES.some((shape) => shape.test(tail))) {
+      candidates.push(tail);
+      break;
+    }
   }
 
-  return null;
+  return candidates;
+}
+
+/** An id from a Linear-style `name-slug-<id>` segment: the first one it can name, or null. */
+export function trailingId(segment: string): string | null {
+  return idCandidates(segment)[0] ?? null;
 }
 
 export const MY_TABS = [

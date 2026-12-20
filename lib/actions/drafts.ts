@@ -6,11 +6,15 @@ import { requireTeamBySlug } from "@/lib/rbac";
 import * as draftsService from "@/lib/services/drafts";
 import { formToDraftFields } from "@/lib/drafts";
 
-/** Save the create form as a draft (or update `draftId`). Guests cannot draft. */
+/**
+ * Save the create form as a draft (or update `draftId`). Guests cannot draft.
+ * `contextKey` ties the draft to where the composer was opened, so it resumes there.
+ */
 export async function saveDraftAction(
   teamSlug: string,
   formData: FormData,
   draftId?: string | null,
+  contextKey?: string | null,
 ) {
   const { team, user } = await requireTeamBySlug(teamSlug, "MEMBER");
 
@@ -20,6 +24,7 @@ export async function saveDraftAction(
       user.id,
       formToDraftFields(formData),
       draftId,
+      contextKey,
     );
 
     revalidatePath(`/t/${teamSlug}/drafts`);

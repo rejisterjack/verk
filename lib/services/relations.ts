@@ -376,7 +376,7 @@ async function markDuplicate(
   }
   const duplicateState =
     (await tx.workflowStatus.findFirst({
-      where: { teamId, key: "duplicate", type: "canceled" },
+      where: { teamId, key: "duplicate" },
     })) ??
     (await tx.workflowStatus.findFirst({
       where: { teamId, type: "canceled" },

@@ -28,12 +28,18 @@ export function parseIssueStatus(input: unknown): IssueStatus | null {
   return normalized in STATUS_TO_TYPE ? (normalized as IssueStatus) : null;
 }
 
+/**
+ * The coarse status of each state type. Triage is backlog work and Duplicate is cancelled
+ * work, so every rule that keys on the coarse status reads them unchanged.
+ */
 export const TYPE_TO_STATUS: Record<WorkflowStatusType, IssueStatus> = {
   backlog: "BACKLOG",
   unstarted: "TODO",
   started: "IN_PROGRESS",
   completed: "DONE",
   canceled: "CANCELLED",
+  triage: "BACKLOG",
+  duplicate: "CANCELLED",
 };
 
 export const TYPE_LABELS: Record<WorkflowStatusType, string> = {
@@ -42,6 +48,8 @@ export const TYPE_LABELS: Record<WorkflowStatusType, string> = {
   started: "Started",
   completed: "Completed",
   canceled: "Canceled",
+  triage: "Triage",
+  duplicate: "Duplicate",
 };
 
 /** Fallback swatch for a status whose color was never set (older rows). */
@@ -51,6 +59,8 @@ export const TYPE_COLORS: Record<WorkflowStatusType, string> = {
   started: "#f59e0b",
   completed: "#22c55e",
   canceled: "#ef4444",
+  triage: "#5b5bd6",
+  duplicate: "#94a3b8",
 };
 
 export const WORKFLOW_TYPES = [
@@ -60,6 +70,35 @@ export const WORKFLOW_TYPES = [
   "completed",
   "canceled",
 ] as const satisfies readonly WorkflowStatusType[];
+
+/**
+ * The states a team never adds, renames or deletes. Triage exists while the team has Triage
+ * on; Duplicate is where a duplicate of another issue is put.
+ */
+export const RESERVED_STATE_KEYS = ["triage", "duplicate"] as const;
+
+export function isReservedState(row: { key: string }): boolean {
+  return (RESERVED_STATE_KEYS as readonly string[]).includes(row.key);
+}
+
+/** The order a board reads the state types in: Triage first, Duplicate last. */
+export const STATE_TYPE_ORDER: readonly WorkflowStatusType[] = [
+  "triage",
+  "backlog",
+  "unstarted",
+  "started",
+  "completed",
+  "canceled",
+  "duplicate",
+];
+
+export const stateTypeRank = (type: WorkflowStatusType): number =>
+  STATE_TYPE_ORDER.indexOf(type);
+
+/** The team's Triage state, when the team has one. */
+export function triageStateOf<T extends StatusRow>(rows: T[]): T | null {
+  return rows.find((row) => row.key === "triage" && row.type === "triage") ?? null;
+}
 
 export const MAX_WORKFLOW_STATUSES = 30;
 
@@ -77,7 +116,7 @@ export function defaultForType<T extends StatusRow>(
   type: WorkflowStatusType,
 ): T | undefined {
   return rows
-    .filter((row) => row.type === type && row.key !== "duplicate")
+    .filter((row) => row.type === type && !isReservedState(row))
     .sort((a, b) => a.position - b.position)[0];
 }
 
@@ -113,10 +152,10 @@ export function deletionBlocker(rows: StatusRow[], id: string): string | null {
   const target = rows.find((row) => row.id === id);
 
   if (!target) return "Status not found";
-  if (target.key === "duplicate")
-    return "Duplicate is a reserved workflow status";
+  if (isReservedState(target))
+    return `${TYPE_LABELS[target.type]} is a reserved workflow status`;
   const sameType = rows.filter(
-    (row) => row.type === target.type && row.key !== "duplicate",
+    (row) => row.type === target.type && !isReservedState(row),
   );
 
   if (sameType.length <= 1) {

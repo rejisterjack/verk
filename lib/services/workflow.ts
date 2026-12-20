@@ -12,12 +12,15 @@ import { assertRole } from "@/lib/rbac";
 import {
   defaultForType,
   deletionBlocker,
+  isReservedState,
   isValidColor,
   MAX_WORKFLOW_STATUSES,
   nameTaken,
   slugifyKey,
+  stateTypeRank,
   STATUS_TO_TYPE,
   type StatusRow,
+  TYPE_LABELS,
   TYPE_TO_STATUS,
   uniqueKey,
   WORKFLOW_TYPES,
@@ -34,15 +37,24 @@ const DEFAULTS = [
   },
   { key: "done", name: "Done", type: "completed", color: "#22c55e" },
   { key: "canceled", name: "Canceled", type: "canceled", color: "#ef4444" },
-  // Linear's sixth default. It is a second `canceled`-type state, so every rule that keys on
-  // the coarse status still sees "canceled"; marking a duplicate moves the issue here.
-  { key: "duplicate", name: "Duplicate", type: "canceled", color: "#94a3b8" },
+  // Linear's sixth default. Duplicate is a state type of its own that reads as cancelled, so
+  // every rule that keys on the coarse status still sees "canceled"; marking a duplicate of
+  // another issue moves the issue here.
+  { key: "duplicate", name: "Duplicate", type: "duplicate", color: "#94a3b8" },
 ] as const satisfies readonly {
   key: string;
   name: string;
   type: WorkflowStatusType;
   color: string;
 }[];
+
+/** The one state a team has while Triage is on, ahead of every other column. */
+const TRIAGE_STATE = {
+  key: "triage",
+  name: "Triage",
+  type: "triage",
+  color: "#5b5bd6",
+} as const;
 
 /** All of a team's statuses in board order. Creates the six defaults for a brand-new team. */
 export async function getWorkflow(teamId: string) {
@@ -52,8 +64,18 @@ export async function getWorkflow(teamId: string) {
   });
 
   if (rows.length === 0) {
+    const team = await prisma.team.findUnique({
+      where: { id: teamId },
+      select: { triageEnabled: true },
+    });
+
     await prisma.workflowStatus.createMany({
-      data: DEFAULTS.map((d, position) => ({ ...d, teamId, position })),
+      data: [
+        ...(team?.triageEnabled
+          ? [{ ...TRIAGE_STATE, teamId, position: -1 }]
+          : []),
+        ...DEFAULTS.map((d, position) => ({ ...d, teamId, position })),
+      ],
       skipDuplicates: true,
     });
     rows = await prisma.workflowStatus.findMany({
@@ -157,9 +179,17 @@ export async function createWorkflowStatus(
   if (data.color !== undefined && !isValidColor(data.color)) {
     throw new AuthError("Color must look like #1a2b3c", "BAD_REQUEST", 400);
   }
-  if (data.key === "duplicate" || slugifyKey(data.name) === "duplicate")
+  const wanted = data.key ?? slugifyKey(data.name);
+
+  if (wanted === "duplicate" || slugifyKey(data.name) === "duplicate")
     throw new AuthError(
       "Duplicate is reserved for duplicate issues",
+      "BAD_REQUEST",
+      400,
+    );
+  if (isReservedState({ key: wanted }) || isReservedState({ key: slugifyKey(data.name) }))
+    throw new AuthError(
+      "Triage is reserved for the team's intake",
       "BAD_REQUEST",
       400,
     );
@@ -227,10 +257,10 @@ export async function updateWorkflowStatus(
   if (
     data.name !== undefined &&
     data.name !== existing.name &&
-    (existing.key === "duplicate" || slugifyKey(data.name) === "duplicate")
+    (isReservedState(existing) || isReservedState({ key: slugifyKey(data.name) }))
   )
     throw new AuthError(
-      "Duplicate is a reserved workflow status",
+      `${TYPE_LABELS[existing.type]} is a reserved workflow status`,
       "BAD_REQUEST",
       400,
     );
@@ -269,12 +299,15 @@ export async function reorderWorkflow(
 ) {
   assertRole(role, "ADMIN");
   const rows = await getWorkflow(teamId);
+  // Triage and Duplicate keep their places whatever the order says: ahead of the board, and last.
   const byId = new Map(rows.map((row) => [row.id, row]));
+  const offered = orderedIds.filter((id) => !isReservedState(byId.get(id)!));
+  const movable = rows.filter((row) => !isReservedState(row));
 
   if (
-    orderedIds.length !== rows.length ||
-    new Set(orderedIds).size !== rows.length ||
-    orderedIds.some((id) => !byId.has(id))
+    orderedIds.some((id) => !byId.has(id)) ||
+    new Set(offered).size !== movable.length ||
+    offered.length !== movable.length
   ) {
     throw new AuthError(
       "Order must list every status once",
@@ -282,10 +315,10 @@ export async function reorderWorkflow(
       400,
     );
   }
-  const rank = (id: string) => WORKFLOW_TYPES.indexOf(byId.get(id)!.type);
+  const rank = (id: string) => stateTypeRank(byId.get(id)!.type);
 
-  for (let i = 1; i < orderedIds.length; i += 1) {
-    if (rank(orderedIds[i]!) < rank(orderedIds[i - 1]!)) {
+  for (let i = 1; i < offered.length; i += 1) {
+    if (rank(offered[i]!) < rank(offered[i - 1]!)) {
       throw new AuthError(
         "Statuses stay grouped by type: backlog, unstarted, started, completed, canceled",
         "BAD_REQUEST",
@@ -293,11 +326,21 @@ export async function reorderWorkflow(
       );
     }
   }
-  await prisma.$transaction(
-    orderedIds.map((id, position) =>
+  const duplicate = rows.find((row) => row.key === "duplicate");
+
+  await prisma.$transaction([
+    ...offered.map((id, position) =>
       prisma.workflowStatus.update({ where: { id }, data: { position } }),
     ),
-  );
+    ...(duplicate
+      ? [
+          prisma.workflowStatus.update({
+            where: { id: duplicate.id },
+            data: { position: offered.length },
+          }),
+        ]
+      : []),
+  ]);
 }
 
 /**
@@ -320,7 +363,7 @@ export async function deleteWorkflowStatus(
     (row) =>
       row.id !== statusId &&
       row.type === target.type &&
-      row.key !== "duplicate",
+      !isReservedState(row),
   );
   const destination = moveToId
     ? candidates.find((row) => row.id === moveToId)

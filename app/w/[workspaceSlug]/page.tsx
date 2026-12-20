@@ -1,4 +1,5 @@
 import NextLink from "next/link";
+import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 
 import { EmptyState } from "@/components/empty-state";
@@ -8,6 +9,9 @@ import {
 } from "@/components/workspace-forms";
 import { WorkspaceMembers } from "@/components/workspace-members";
 import { WorkspaceGovernance } from "@/components/workspace-governance";
+import { WorkspaceCredentials } from "@/components/workspace-credentials";
+import { WorkspaceDefaultsForm } from "@/components/workspace-preference-forms";
+import { saveWorkspacePreferenceDefaultsAction } from "@/lib/actions/preferences";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { ROLE_LABELS } from "@/lib/labels";
@@ -27,6 +31,15 @@ import { listIntegrationCredentials } from "@/lib/services/integration-credentia
 import { listServiceAccounts } from "@/lib/services/service-accounts";
 import { listApprovalPolicies } from "@/lib/services/approval-policies";
 import { listChangeProposals } from "@/lib/services/change-proposals";
+import {
+  listWorkspaceKeys,
+  revokeWorkspaceKey,
+} from "@/lib/services/workspace-api-keys";
+import {
+  listWorkspaceOAuthGrants,
+  revokeWorkspaceOAuthGrant,
+} from "@/lib/services/oauth";
+import { workspacePreferenceDefaults } from "@/lib/services/preferences";
 
 export default async function WorkspacePage({
   params,
@@ -92,6 +105,41 @@ export default async function WorkspacePage({
       data: { name },
     });
     redirect(`/w/${workspaceSlug}`);
+  }
+
+  // Both are re-checked here: a credential page's buttons are only as trusted as the actor
+  // they resolve on their own, never as the page that rendered them.
+  async function adminActor() {
+    "use server";
+    const session = await auth();
+
+    if (!session?.user?.id) redirect("/login");
+    const actor = await prisma.workspaceMember.findFirst({
+      where: { userId: session.user.id, workspaceId },
+      include: { user: { select: { id: true, name: true, email: true } } },
+    });
+
+    if (!actor || !roleAtLeast(actor.role, "ADMIN")) {
+      throw new Error("Workspace administration required");
+    }
+
+    return { role: actor.role, who: actor.user };
+  }
+
+  async function revokeKey(keyId: string) {
+    "use server";
+    const { role, who } = await adminActor();
+
+    await revokeWorkspaceKey(workspaceId, keyId, role, who);
+    revalidatePath(`/w/${workspaceSlug}`);
+  }
+
+  async function revokeGrant(keyId: string) {
+    "use server";
+    const { role, who } = await adminActor();
+
+    await revokeWorkspaceOAuthGrant(workspaceId, keyId, role, who);
+    revalidatePath(`/w/${workspaceSlug}`);
   }
 
   async function createPortfolioInitiative(formData: FormData) {
@@ -164,6 +212,8 @@ export default async function WorkspacePage({
     serviceAccounts,
     policies,
     proposals,
+    workspaceKeys,
+    oauthGrants,
   ] = await Promise.all([
     prisma.workspaceMember.findMany({
       where: { workspaceId },
@@ -184,7 +234,14 @@ export default async function WorkspacePage({
     canAdmin
       ? listChangeProposals(workspaceId, membership.role)
       : Promise.resolve([]),
+    canAdmin ? listWorkspaceKeys(workspaceId, membership.role) : [],
+    canAdmin
+      ? listWorkspaceOAuthGrants(workspaceId, membership.role)
+      : Promise.resolve([]),
   ]);
+  const preferenceDefaults = canAdmin
+    ? await workspacePreferenceDefaults(workspaceId)
+    : {};
   const teams = membership.workspace.teams;
   const returnTeam =
     (query.team ? teams.find((t) => t.slug === query.team) : undefined) ??
@@ -402,6 +459,36 @@ export default async function WorkspacePage({
         {/* Workspace settings */}
         {canAdmin ? (
           <>
+            <WorkspaceCredentials
+              grants={oauthGrants.map((grant) => ({
+                id: grant.id,
+                appName: grant.oauthApp.name,
+                selfRegistered: grant.oauthApp.isDynamic,
+                holder:
+                  grant.createdBy.name ??
+                  grant.createdBy.email ??
+                  grant.createdBy.id,
+                team: grant.team.name,
+                access: grant.role === "GUEST" ? "Read only" : "Read and write",
+                createdAt: grant.createdAt,
+                lastUsedAt: grant.lastUsedAt,
+              }))}
+              keys={workspaceKeys.map((key) => ({
+                id: key.id,
+                name: key.name,
+                prefix: key.prefix,
+                readOnly: key.readOnly,
+                teamCount: key.allowedTeamIds.length,
+                holder:
+                  key.membership.user.name ??
+                  key.membership.user.email ??
+                  key.membership.user.id,
+                createdAt: key.createdAt,
+                lastUsedAt: key.lastUsedAt,
+              }))}
+              revokeGrant={revokeGrant}
+              revokeKey={revokeKey}
+            />
             <WorkspaceGovernance
               initialCredentials={credentials}
               initialPolicies={policies}
@@ -422,6 +509,29 @@ export default async function WorkspacePage({
               <RenameWorkspaceForm
                 action={rename}
                 name={membership.workspace.name}
+              />
+            </section>
+            <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+              <div>
+                <h2 className="text-[14px] font-semibold text-foreground">
+                  Display defaults
+                </h2>
+                <p className="text-[12px] text-muted">
+                  What every member starts from: accent, density, contrast and
+                  how the issue list opens. Each member can override any of
+                  these under their own appearance settings; a field left at the
+                  product default is not set.
+                </p>
+              </div>
+              <WorkspaceDefaultsForm
+                action={async (formData) => {
+                  "use server";
+                  await saveWorkspacePreferenceDefaultsAction(
+                    workspaceId,
+                    formData,
+                  );
+                }}
+                defaults={preferenceDefaults}
               />
             </section>
           </>

@@ -147,11 +147,14 @@ async function runAutomationsFor(
   const { runAutomations } = await import("@/lib/services/automations");
 
   return {
+    // The event id makes a rule run once per event, however many times it is delivered.
     automationsRan: await runAutomations(
       event.teamId,
       event.resourceId,
       change,
       actor,
+      0,
+      { eventId: event.id },
     ),
   };
 }
@@ -623,10 +626,35 @@ registerEventHandlers("cycle.advanced", [
     run: async ({ event }) => {
       await dispatchWebhooks("cycle.advanced", event, {
         cycleId: payload<{ cycleId: string }>(event).cycleId,
+        ...payload<{
+          targetCycleId?: string;
+          advanceId?: string;
+          carried?: number;
+        }>(event),
       });
     },
   },
 ]);
+
+// The cycle's own lifecycle, as facts a consumer can follow alongside `cycle.advanced`.
+for (const type of [
+  "cycle.paused",
+  "cycle.resumed",
+  "cycle.activated",
+  "cycle.scheduled",
+] as const) {
+  registerEventHandlers(type, [
+    {
+      name: "webhooks",
+      run: async ({ event }) => {
+        await dispatchWebhooks(type, event, {
+          cycleId: event.resourceId,
+          ...payload<Record<string, unknown>>(event),
+        });
+      },
+    },
+  ]);
+}
 
 registerEventHandlers("issue.parent_changed", [
   {

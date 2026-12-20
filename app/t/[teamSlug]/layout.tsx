@@ -3,6 +3,7 @@ import { Suspense } from "react";
 
 import { inboxUnreadCount } from "@/lib/services/notifications";
 import { AppSidebar } from "@/components/app-sidebar";
+import { AppearanceSync } from "@/components/appearance-sync";
 import { ClarityIdentify } from "@/components/clarity-identify";
 import { LiveIssueRefresh } from "@/components/live-issue-refresh";
 import { TeamKeyProvider } from "@/components/team-key-provider";
@@ -14,7 +15,9 @@ import { auth } from "@/lib/auth";
 import { listUserTeams } from "@/lib/rbac";
 import { prisma } from "@/lib/db";
 import { listFavorites } from "@/lib/services/favorites";
+import { effectivePreferences } from "@/lib/services/preferences";
 import { getWorkflow } from "@/lib/services/workflow";
+import { appearanceOf } from "@/lib/preferences";
 import { resolveTeamKey } from "@/lib/team-key";
 
 export default async function TeamLayout({
@@ -50,9 +53,11 @@ export default async function TeamLayout({
   // Makes sure the team has its statuses (creates the five defaults for a brand-new team).
   await getWorkflow(team.id).catch(() => undefined);
 
-  const [favorites, inboxCount] = await Promise.all([
+  const [favorites, inboxCount, preferences] = await Promise.all([
     listFavorites(session.user.id, team.id, teamSlug).catch(() => []),
     inboxUnreadCount(session.user.id, team.workspaceId),
+    // The workspace's display defaults under this member's own; the document keeps to them.
+    effectivePreferences(team.workspaceId, session.user.id).catch(() => null),
   ]);
 
   return (
@@ -62,6 +67,12 @@ export default async function TeamLayout({
         teamId={team.id}
         teamSlug={teamSlug}
       >
+        {preferences ? (
+          <AppearanceSync
+            appearance={appearanceOf(preferences)}
+            workspaceId={team.workspaceId}
+          />
+        ) : null}
         <ClarityIdentify userId={session.user.id} />
         <SidebarDrawerProvider>
           <div

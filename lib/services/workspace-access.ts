@@ -2,8 +2,15 @@ import type { Prisma, Role } from "@/lib/generated/prisma/client";
 
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
-import { lowerRole } from "@/lib/roles";
-import { readableIssueScope } from "@/lib/services/guest-scope";
+import {
+  accessForWorkspace,
+  issueScope,
+  labelScope,
+  projectScope,
+  workspaceIssueScope,
+  workspaceProjectScope,
+  type EffectiveAccess,
+} from "@/lib/services/effective-access";
 
 export type WorkspacePrincipal = {
   userId: string;
@@ -11,81 +18,85 @@ export type WorkspacePrincipal = {
   readOnly: boolean;
   teamId?: string;
   roleCap?: Role;
+  /** Teams the credential was issued for; absent, every team its user belongs to. */
+  teamIds?: readonly string[];
+  /** Present for a service account, which is its own principal and never its creator. */
+  serviceAccountId?: string;
 };
 
-export async function workspaceAccess(principal: WorkspacePrincipal) {
-  const { userId, workspaceId, teamId, roleCap } = principal;
-  const memberships = await prisma.membership.findMany({
-    where: { userId, teamId, user: { disabled: false }, team: { workspaceId } },
+const teamSelect = {
+  id: true,
+  key: true,
+  slug: true,
+  keyAliases: { select: { key: true } },
+  name: true,
+  isPrivate: true,
+  parentId: true,
+  triageEnabled: true,
+  cyclesEnabled: true,
+  createdAt: true,
+  updatedAt: true,
+  workspace: {
     select: {
-      role: true,
-      guestProjectIds: true,
-      team: {
-        select: {
-          id: true,
-          key: true,
-          slug: true,
-          keyAliases: { select: { key: true } },
-          name: true,
-          triageEnabled: true,
-          cyclesEnabled: true,
-          createdAt: true,
-          updatedAt: true,
-          workspace: {
-            select: {
-              id: true,
-              name: true,
-              slug: true,
-              createdAt: true,
-              updatedAt: true,
-            },
-          },
-        },
-      },
+      id: true,
+      name: true,
+      slug: true,
+      createdAt: true,
+      updatedAt: true,
     },
+  },
+} as const;
+
+/**
+ * A workspace-wide principal's readable set, resolved by the access policy: every team the actor
+ * holds a membership in (narrowed to one team, and capped in role, when the credential says so),
+ * with the issue, project and label scopes that follow from it.
+ */
+export async function workspaceAccess(principal: WorkspacePrincipal) {
+  const access: EffectiveAccess = await accessForWorkspace(
+    principal.workspaceId,
+    principal.userId,
+    {
+      roleCap: principal.roleCap,
+      teamIds:
+        principal.teamIds ??
+        (principal.teamId ? [principal.teamId] : undefined),
+    },
+  );
+
+  if (!access.memberTeamIds.length)
+    throw new AuthError("No accessible teams", "FORBIDDEN", 403);
+  const rows = await prisma.team.findMany({
+    where: { id: { in: access.memberTeamIds } },
+    select: teamSelect,
     orderBy: { createdAt: "asc" },
   });
+  const teams = new Map(
+    rows.map((row) => {
+      const grant = access.grants.get(row.id)!;
 
-  if (!memberships.length)
-    throw new AuthError("No accessible teams", "FORBIDDEN", 403);
-  const entries = await Promise.all(
-    memberships.map(async (m) => {
-      const role = roleCap ? lowerRole(roleCap, m.role) : m.role;
-      const teamId = m.team.id;
-      const issueScope = await readableIssueScope(teamId, userId, {
-        role,
-        guestProjectIds: m.guestProjectIds,
-      });
-      const projects: Prisma.ProjectWhereInput = {
-        teamId,
-        ...(role === "GUEST" && m.guestProjectIds.length
-          ? { id: { in: m.guestProjectIds } }
-          : {}),
-      };
-
-      return {
-        team: m.team,
-        role,
-        projects,
-        issues: { teamId, ...issueScope },
-      };
+      return [
+        row.id,
+        {
+          team: row,
+          role: grant.role,
+          projects: projectScope(grant),
+          issues: { teamId: row.id, ...(issueScope(grant) ?? {}) },
+        },
+      ] as const;
     }),
   );
-  const issues: Prisma.IssueWhereInput = {
-    OR: entries.map((entry) => entry.issues),
-  };
-  const projects: Prisma.ProjectWhereInput = {
-    OR: entries.map((entry) => entry.projects),
-  };
 
   return {
-    userId,
+    userId: access.userId,
     readOnly: principal.readOnly,
-    workspace: entries[0]!.team.workspace,
-    teams: new Map(entries.map((e) => [e.team.id, e])),
-    teamIds: entries.map((e) => e.team.id),
-    issues,
-    projects,
+    workspace: rows[0]!.workspace,
+    access,
+    teams,
+    teamIds: access.memberTeamIds,
+    issues: workspaceIssueScope(access),
+    projects: workspaceProjectScope(access),
+    labels: labelScope(access),
   };
 }
 export type WorkspaceAccess = Awaited<ReturnType<typeof workspaceAccess>>;

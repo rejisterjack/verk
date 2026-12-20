@@ -48,4 +48,8 @@ const result = spawnSync(
 
 if (result.error) throw result.error;
 if (result.status !== 0) throw new Error(`pg_restore exited ${result.status}`);
-process.stdout.write(`Restore completed for database ${database}.\n`);
+process.stdout.write(
+  `Restore completed for database ${database}.\n` +
+    "Before anything writes to it, read the target back against the backup's manifest:\n" +
+    "  POST <origin>/api/workspaces/<workspaceId>/backups/verify with the .json file as the body\n",
+);

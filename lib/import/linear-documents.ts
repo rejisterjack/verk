@@ -94,6 +94,18 @@ export const LINEAR_ISSUE_REFS_QUERY = `
   }
 `;
 
+/**
+ * Issues by id, wherever they are now: a reconciliation reads this to tell an issue that
+ * moved to another team from one the source deleted.
+ */
+export const LINEAR_ISSUES_BY_ID_QUERY = `
+  query($ids: [String!]!) {
+    issues(first: 50, filter: { id: { in: $ids } }, includeArchived: true) {
+      nodes { id identifier team { key } }
+    }
+  }
+`;
+
 /** The workflow states of one team. */
 export const LINEAR_WORKFLOW_STATES_QUERY = `
   query($key: String!, $after: String) {
@@ -152,7 +164,7 @@ export const LINEAR_PROJECTS_QUERY = `
             createdAt
             updatedAt
             archivedAt
-            status { name type }
+            status { id name type position description color indefinite archivedAt createdAt updatedAt }
             lead { email }
             attachments(first: 20) {
               pageInfo { hasNextPage endCursor }

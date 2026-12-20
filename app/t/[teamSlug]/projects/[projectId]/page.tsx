@@ -94,7 +94,7 @@ export default async function ProjectDetailPage({
     projectsService.listProjects(teamId, teamCtx.user.id),
     dependencyService.listDependencies(teamId, teamCtx.user.id),
     dependencyService.dependencyReport(teamId, teamCtx.user.id),
-    siblingTeams(teamId),
+    siblingTeams(teamId, teamCtx.user.id),
   ]);
   const candidates = siblings.filter(
     (team) => !project.contributors.some((link) => link.team.id === team.id),

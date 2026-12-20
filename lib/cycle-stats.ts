@@ -187,6 +187,340 @@ export function velocity(
   return { points, average };
 }
 
+/** One row of `CycleScopeEvent`, as the analytics read it. */
+export type ScopeEventRow = {
+  id: string;
+  issueId: string;
+  issueNumber: number;
+  /** added | removed | estimate | state | assignee */
+  kind: string;
+  at: Date;
+  estimate: string | null;
+  previousEstimate: string | null;
+  status: string | null;
+  assigneeId: string | null;
+  reason: string | null;
+};
+
+/** Where an issue stands in a cycle at a moment, as the history leaves it. */
+export type ScopeIssueState = {
+  issueId: string;
+  issueNumber: number;
+  inScope: boolean;
+  points: number;
+  status: string;
+  assigneeId: string | null;
+  /** Why it is in the cycle: created, imported, rollover … */
+  reason: string | null;
+  addedAt: Date | null;
+  startedAt: Date | null;
+  firstDoneAt: Date | null;
+  /** Times it was finished and then reopened while in the cycle. */
+  reopened: number;
+};
+
+const KIND_ORDER: Record<string, number> = {
+  removed: 0,
+  added: 1,
+  estimate: 2,
+  assignee: 3,
+  state: 4,
+};
+
+const FINISHED = new Set(["DONE", "CANCELLED"]);
+
+/**
+ * Replay the scope events in order. Call `at` with increasing instants (one per day end):
+ * each call folds in the events since the last one and returns every issue's standing.
+ */
+export function scopeReplay(events: ScopeEventRow[]) {
+  const sorted = [...events].sort(
+    (a, b) => a.at.getTime() - b.at.getTime() || (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9),
+  );
+  const issues = new Map<string, ScopeIssueState>();
+  let index = 0;
+
+  function stateOf(row: ScopeEventRow): ScopeIssueState {
+    let state = issues.get(row.issueId);
+
+    if (!state) {
+      state = {
+        issueId: row.issueId,
+        issueNumber: row.issueNumber,
+        inScope: false,
+        points: 0,
+        status: row.status ?? "TODO",
+        assigneeId: null,
+        reason: null,
+        addedAt: null,
+        startedAt: null,
+        firstDoneAt: null,
+        reopened: 0,
+      };
+      issues.set(row.issueId, state);
+    }
+
+    return state;
+  }
+
+  function fold(row: ScopeEventRow) {
+    const state = stateOf(row);
+
+    switch (row.kind) {
+      case "added":
+        state.inScope = true;
+        state.points = estimatePoints(row.estimate);
+        state.status = row.status ?? state.status;
+        state.assigneeId = row.assigneeId;
+        state.reason = row.reason;
+        state.addedAt = row.at;
+        if (state.status === "IN_PROGRESS" && !state.startedAt)
+          state.startedAt = row.at;
+        if (state.status === "DONE" && !state.firstDoneAt) state.firstDoneAt = row.at;
+        break;
+      case "removed":
+        state.inScope = false;
+        break;
+      case "estimate":
+        state.points = estimatePoints(row.estimate);
+        break;
+      case "assignee":
+        state.assigneeId = row.assigneeId;
+        break;
+      case "state": {
+        const was = state.status;
+        const next = row.status ?? state.status;
+
+        if (next === "IN_PROGRESS" && !state.startedAt) state.startedAt = row.at;
+        if (next === "DONE" && !state.firstDoneAt) state.firstDoneAt = row.at;
+        if (FINISHED.has(was) && !FINISHED.has(next)) state.reopened += 1;
+        state.status = next;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  return {
+    at(instant: Date): Map<string, ScopeIssueState> {
+      while (index < sorted.length && sorted[index]!.at.getTime() < instant.getTime()) {
+        fold(sorted[index]!);
+        index += 1;
+      }
+
+      return issues;
+    },
+  };
+}
+
+export type HistoryCycle = {
+  startDate: Date;
+  endDate: Date;
+  /** Dates (at any time of day) that are not working days; the ideal line holds on them. */
+  exceptionDates?: Date[] | null;
+};
+
+/** Weight of an issue: story points or one. */
+export function scopeWeight(
+  state: ScopeIssueState,
+  unit: "points" | "issues",
+): number {
+  return unit === "points" ? state.points : 1;
+}
+
+/**
+ * Daily burndown from the scope history: what was in the cycle and what was finished by the
+ * end of each day, as it stood then. An issue counts as scope from the day it entered and
+ * leaves it the day it was removed, cancelled or archived. Days listed as exceptional are
+ * not working days: the ideal line holds its value there.
+ */
+export function burndownFromHistory(
+  events: ScopeEventRow[],
+  cycle: HistoryCycle,
+  opts: { unit?: "points" | "issues"; now?: Date } = {},
+): BurnPoint[] {
+  const unit = opts.unit ?? "points";
+  const now = opts.now ?? new Date();
+  const days = daysBetween(cycle.startDate, cycle.endDate);
+  const today = startOfUtcDay(now).getTime();
+  const exceptions = new Set(
+    (cycle.exceptionDates ?? []).map((date) => iso(startOfUtcDay(date))),
+  );
+  const replay = scopeReplay(events);
+  const dayEnd = (day: Date) => day.getTime() + DAY_MS;
+
+  // Scope on the first day is the baseline the ideal line starts from.
+  const first = replay.at(new Date(dayEnd(days[0] ?? cycle.startDate)));
+  const startScope = [...first.values()].reduce(
+    (sum, state) => sum + (state.inScope && state.status !== "CANCELLED" ? scopeWeight(state, unit) : 0),
+    0,
+  );
+  const working = days.filter((day) => !exceptions.has(iso(day)));
+  const span = Math.max(1, working.length - 1);
+  const workingIndex = new Map(
+    working.map((day, index) => [day.getTime(), index] as const),
+  );
+  // The ideal line steps down on working days and holds its value on exceptional ones.
+  let held = startScope;
+  const ideals = days.map((day) => {
+    const index = workingIndex.get(day.getTime());
+
+    if (index === undefined) return held;
+    held = Math.max(0, Math.round(startScope * (1 - index / span)));
+
+    return held;
+  });
+
+  return days.map((day, index) => {
+    const end = dayEnd(day);
+    const states = replay.at(new Date(end));
+    let scope = 0;
+    let done = 0;
+
+    for (const state of states.values()) {
+      if (!state.inScope || state.status === "CANCELLED") continue;
+      scope += scopeWeight(state, unit);
+      if (state.status === "DONE") done += scopeWeight(state, unit);
+    }
+
+    return {
+      day: iso(day),
+      scope,
+      done,
+      remaining: scope - done,
+      ideal: ideals[index]!,
+      future: day.getTime() > today,
+    };
+  });
+}
+
+/** Scope change read from the history: what entered after the first day and what left. */
+export function scopeChangeFromHistory(
+  events: ScopeEventRow[],
+  cycle: HistoryCycle,
+  unit: "points" | "issues" = "points",
+): ScopeChange {
+  const firstDayEnd = startOfUtcDay(cycle.startDate).getTime() + DAY_MS;
+  const weight = (estimate: string | null) =>
+    unit === "points" ? estimatePoints(estimate) : 1;
+  let base = 0;
+  let added = 0;
+  let removed = 0;
+
+  for (const row of events) {
+    const at = row.at.getTime();
+
+    if (row.kind === "added") {
+      if (at < firstDayEnd) base += weight(row.estimate);
+      else added += weight(row.estimate);
+    } else if (at >= firstDayEnd && row.kind === "removed") {
+      removed += weight(row.previousEstimate ?? row.estimate);
+    } else if (at >= firstDayEnd && row.kind === "state" && row.status === "CANCELLED") {
+      removed += weight(row.estimate);
+    }
+  }
+
+  return {
+    added,
+    removed,
+    creepPercent:
+      base > 0 ? Math.round((added / base) * 100) : added > 0 ? 100 : 0,
+  };
+}
+
+export type PersonWorkload = {
+  userId: string;
+  name: string;
+  assigned: number;
+  done: number;
+  issues: number;
+};
+
+/** Workload by assignee at one moment: what each person was given and has finished. */
+export function peopleFromHistory(
+  states: Map<string, ScopeIssueState>,
+  names: Map<string, string>,
+): PersonWorkload[] {
+  const byPerson = new Map<string, PersonWorkload>();
+
+  for (const state of states.values()) {
+    if (!state.inScope || state.status === "CANCELLED") continue;
+    const key = state.assigneeId ?? "none";
+    const entry = byPerson.get(key) ?? {
+      userId: key,
+      name: state.assigneeId
+        ? (names.get(state.assigneeId) ?? "Unknown")
+        : "Unassigned",
+      assigned: 0,
+      done: 0,
+      issues: 0,
+    };
+
+    entry.assigned += state.points;
+    entry.issues += 1;
+    if (state.status === "DONE") entry.done += state.points;
+    byPerson.set(key, entry);
+  }
+
+  return [...byPerson.values()].sort((a, b) => b.assigned - a.assigned);
+}
+
+export type CompletionAnalysis = {
+  completedIssues: number;
+  /** Mean days from start (or entry) to the first completion, over the issues finished. */
+  averageDaysToComplete: number;
+  reopenedIssues: number;
+  cancelledIssues: number;
+  /** Issues that entered this cycle by rollover. */
+  carriedInIssues: number;
+  addedAfterStart: number;
+};
+
+/**
+ * How work was finished in a cycle: how long issues took from the moment they started (or
+ * entered, when never started) to their first completion, how many came back, and how much
+ * of the scope was carried in or added late.
+ */
+export function completionFromHistory(
+  states: Map<string, ScopeIssueState>,
+  cycle: HistoryCycle,
+): CompletionAnalysis {
+  const firstDayEnd = startOfUtcDay(cycle.startDate).getTime() + DAY_MS;
+  let completed = 0;
+  let totalDays = 0;
+  let reopened = 0;
+  let cancelled = 0;
+  let carried = 0;
+  let late = 0;
+
+  for (const state of states.values()) {
+    if (state.firstDoneAt) {
+      completed += 1;
+      const from = state.startedAt ?? state.addedAt;
+
+      if (from)
+        totalDays += Math.max(0, state.firstDoneAt.getTime() - from.getTime()) / DAY_MS;
+    }
+    if (state.inScope && state.status === "CANCELLED") cancelled += 1;
+    reopened += state.reopened;
+    if (state.inScope && state.reason === "rollover") carried += 1;
+    if (state.inScope && state.addedAt && state.addedAt.getTime() >= firstDayEnd)
+      late += 1;
+  }
+
+  return {
+    completedIssues: completed,
+    averageDaysToComplete: completed
+      ? Math.round((totalDays / completed) * 10) / 10
+      : 0,
+    reopenedIssues: reopened,
+    cancelledIssues: cancelled,
+    carriedInIssues: carried,
+    addedAfterStart: late,
+  };
+}
+
 /** The status transition that must stamp a timestamp, or null when nothing changes. */
 export function lifecycleStamps(
   from: string,

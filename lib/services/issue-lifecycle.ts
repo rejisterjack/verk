@@ -16,6 +16,7 @@ import { TYPE_TO_STATUS } from "@/lib/workflow";
 import { recordDomainEvent } from "@/lib/services/domain-events";
 import { dispatchDomainEvent } from "@/lib/services/event-handlers";
 import { getWorkflow } from "@/lib/services/workflow";
+import { onTeam } from "@/lib/services/effective-access";
 
 /**
  * Runs the team rules that close and archive issues on their own (task 1.23). Which issues
@@ -174,9 +175,6 @@ async function autoCloseTeam(
 ): Promise<number> {
   const statuses = await getWorkflow(teamId);
   const closeState =
-    statuses.find(
-      (row) => row.type === "canceled" && row.key !== "duplicate",
-    ) ??
     statuses.find((row) => row.type === "canceled") ??
     statuses.find((row) => row.type === "completed");
 
@@ -220,7 +218,7 @@ async function autoCloseTeam(
       select: { id: true },
     }),
     prisma.project.findMany({
-      where: { teamId, status: { notIn: ["COMPLETED", "CANCELLED"] } },
+      where: { ...onTeam(teamId), status: { notIn: ["COMPLETED", "CANCELLED"] } },
       select: { id: true },
     }),
   ]);

@@ -153,7 +153,11 @@ export function WorkflowEditor({
 
   const sameTypeTargets = (row: Row) =>
     statuses.filter(
-      (s) => s.type === row.type && s.id !== row.id && s.key !== "duplicate",
+      (s) =>
+        s.type === row.type &&
+        s.id !== row.id &&
+        s.key !== "duplicate" &&
+        s.key !== "triage",
     );
 
   return (
@@ -252,7 +256,7 @@ export function WorkflowEditor({
                 />
                 <TextField
                   className="min-w-40 flex-1"
-                  isReadOnly={row.key === "duplicate"}
+                  isReadOnly={row.key === "duplicate" || row.key === "triage"}
                   defaultValue={row.name}
                   maxLength={40}
                 >
@@ -341,7 +345,10 @@ export function WorkflowEditor({
                   <Button
                     className="h-7 px-2.5 text-[12px] text-danger-soft-foreground hover:bg-danger-soft"
                     isDisabled={
-                      pending || targets.length === 0 || row.key === "duplicate"
+                      pending ||
+                      targets.length === 0 ||
+                      row.key === "duplicate" ||
+                      row.key === "triage"
                     }
                     size="sm"
                     variant="ghost"

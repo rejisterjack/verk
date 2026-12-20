@@ -97,7 +97,27 @@ export async function GET(request: NextRequest, context: Context) {
       attachment.issue.teamId !== teamId ||
       !(await canSeeIssue(teamId, auth.user.id, attachment.issue))
     ) {
-      return NOT_FOUND();
+      // A file uploaded from the composer before its issue exists: only its
+      // uploader may read it until `createIssue` links it to an issue.
+      const pending = await prisma.pendingUpload.findFirst({
+        where: {
+          url: fileUrlForKey(key),
+          teamId,
+          userId: auth.user.id ?? "",
+        },
+        select: { name: true },
+      });
+
+      if (!pending) return NOT_FOUND();
+      const pendingObject = await openObject(fileUrlForKey(key));
+
+      if (!pendingObject || !pendingObject.ok) return NOT_FOUND();
+
+      return streamedObjectResponse(pendingObject, {
+        fileName: pending.name,
+        download: false,
+        cacheControl: "private, no-store",
+      });
     }
     const object = await openObject(fileUrlForKey(key));
 

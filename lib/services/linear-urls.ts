@@ -45,7 +45,7 @@ export async function firstTeamForUser(
   return membership?.team ?? null;
 }
 
-/** The team slug of a project in this workspace, if the user is a member of that team. */
+/** The team slug of a project in this workspace, if the user is on a team that owns or contributes to it. */
 export async function resolveProjectForUser(
   workspaceSlug: string,
   projectId: string,
@@ -53,14 +53,19 @@ export async function resolveProjectForUser(
 ): Promise<{ teamSlug: string } | null> {
   const project = await prisma.project.findFirst({
     where: { id: projectId, team: { workspace: { slug: workspaceSlug } } },
-    select: { team: { select: { id: true, slug: true } } },
+    select: {
+      team: { select: { id: true, slug: true } },
+      contributors: { select: { team: { select: { id: true, slug: true } } } },
+    },
   });
 
   if (!project) return null;
+  const teams = [project.team, ...project.contributors.map((link) => link.team)];
 
-  return (await getMembership(userId, project.team.id))
-    ? { teamSlug: project.team.slug }
-    : null;
+  for (const team of teams) {
+    if (await getMembership(userId, team.id)) return { teamSlug: team.slug };
+  }
+  return null;
 }
 
 /** The team slug of a cycle in this workspace, if the user is a member of that team. */

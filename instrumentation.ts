@@ -14,7 +14,11 @@ export async function register() {
   if (process.env.NODE_ENV !== "production") return;
 
   const { deploymentHealth } = await import("@/lib/config-health");
+  const { environmentIssues, environmentName } = await import("@/lib/environment");
   const { logger } = await import("@/lib/logger");
+  const { recordDeploymentRevision } = await import(
+    "@/lib/services/deployment-revision"
+  );
   const health = deploymentHealth();
 
   if (health.missingRequired.length) {
@@ -22,9 +26,15 @@ export async function register() {
       missing: health.missingRequired,
     });
   }
+  const shared = environmentIssues();
+
+  if (shared.length) logger.warn("environment.not_isolated", { issues: shared });
+  // What revision this instance serves, so it can be read back next to a request's behaviour.
+  void recordDeploymentRevision();
 
   logger.info("server.started", {
     nodeEnv: health.nodeEnv,
+    environment: environmentName(),
     integrations: health.integrations
       .filter((integration) => integration.configured)
       .map((integration) => integration.key),

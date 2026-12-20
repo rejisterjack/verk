@@ -8,6 +8,7 @@ import {filterUnmuted} from "./notifications";
 import {initiativeScope} from "./initiative-updates";
 import {recordDomainEvent} from "./domain-events";
 import {dispatchDomainEvent} from "./event-handlers";
+import { onTeam } from "@/lib/services/effective-access";
 
 export type UpdateTarget={kind:"project"|"initiative";id:string};
 type Actor={userId:string;role:Role};
@@ -17,7 +18,7 @@ const link=(r:UpdateTarget)=>r.kind==="project"?"/projects/"+r.id+"#updates":"/i
 const prefs=z.object({following:z.boolean(),intervalWeeks:z.number().int().min(1).max(52).nullable(),nextAt:z.coerce.date().nullable().optional()}).strict();
 async function check(teamId:string,actor:Actor,resource:UpdateTarget){
  assertRole(actor.role,"MEMBER");
- const exists=resource.kind==="project"?await prisma.project.count({where:{id:resource.id,teamId,archivedAt:null}}):
+ const exists=resource.kind==="project"?await prisma.project.count({where:{id:resource.id,...onTeam(teamId),archivedAt:null}}):
  await prisma.initiative.count({where:{id:resource.id,...await initiativeScope(teamId,actor)}});
  if(!exists)throw new AuthError("Planning record not found","NOT_FOUND",404)
 }
@@ -72,7 +73,7 @@ async function remind(row:PlanningSubscription,now:Date){
  const member=await tx.membership.findFirst({where:{userId:row.userId,teamId:row.teamId,user:{disabled:false},role:{not:"GUEST"}},select:{team:{select:{workspaceId:true}}}});
  if(!member)return 0;
  const recent={where:{archivedAt:null,createdAt:{gte:new Date(due.getTime()-period)}},take:1,select:{id:true}};
- const active=row.projectId?await tx.project.findFirst({where:{id:row.projectId,teamId:row.teamId,archivedAt:null,status:{notIn:["COMPLETED","CANCELLED"]}},select:{name:true,updates:recent}}):
+ const active=row.projectId?await tx.project.findFirst({where:{id:row.projectId,...onTeam(row.teamId),archivedAt:null,status:{notIn:["COMPLETED","CANCELLED"]}},select:{name:true,updates:recent}}):
  await tx.initiative.findFirst({where:{id:row.initiativeId!,OR:[{teamId:row.teamId},...(member.team.workspaceId?[{workspaceId:member.team.workspaceId}]:[])]},select:{name:true,updates:recent}});
  if(!active||active.updates.length)return 0;
  const created=await tx.notification.createMany({data:[{userId:row.userId,teamId:row.teamId,type:"REMINDER",title:"Post a status update for "+active.name,

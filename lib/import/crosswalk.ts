@@ -167,14 +167,41 @@ export async function crosswalkTarget(
 
   if (await targetExists(key.resourceType, row.targetId)) return row.targetId;
 
-  await prisma.sourceMapping.deleteMany({
-    where: { id: row.id, targetId: row.targetId },
+  // The destination is gone. The mapping goes with it, and the former destination stays
+  // on record, so a link that no longer resolves can still be explained.
+  await prisma.$transaction(async (tx) => {
+    const gone = await tx.sourceMapping.deleteMany({
+      where: { id: row.id, targetId: row.targetId },
+    });
+
+    if (gone.count)
+      await tx.sourceMappingAlias.create({
+        data: { ...key, formerTargetId: row.targetId },
+      });
   });
 
   return null;
 }
 
-/** Keeps what a source record became. What was recorded first stands. */
+/**
+ * Where a source record used to point, newest first. A re-pointed or a dropped destination
+ * leaves one row each; the current destination is `crosswalkTarget`.
+ */
+export async function crosswalkAliases(key: CrosswalkKey | null, take = 20) {
+  if (!key) return [];
+
+  return prisma.sourceMappingAlias.findMany({
+    where: where(key),
+    orderBy: { supersededAt: "desc" },
+    take: Math.min(100, Math.max(1, take)),
+    select: { formerTargetId: true, supersededAt: true },
+  });
+}
+
+/**
+ * Keeps what a source record became. What was recorded first stands while its destination
+ * exists; once that destination is gone the record is re-pointed and the alias is kept.
+ */
 export async function rememberCrosswalk(
   key: CrosswalkKey | null,
   targetId: string,
@@ -189,8 +216,20 @@ export async function rememberCrosswalk(
     update: {},
     select: { id: true, targetId: true, sourceUpdatedAt: true },
   });
-  if (row.targetId !== targetId)
-    throw new Error("Source record is already linked to another destination");
+  if (row.targetId !== targetId) {
+    if (await targetExists(key.resourceType, row.targetId))
+      throw new Error("Source record is already linked to another destination");
+    await prisma.$transaction([
+      prisma.sourceMappingAlias.create({
+        data: { ...key, formerTargetId: row.targetId },
+      }),
+      prisma.sourceMapping.update({
+        where: { id: row.id },
+        data: { targetId, sourceUpdatedAt: sourceUpdatedAt ?? null },
+      }),
+    ]);
+    return;
+  }
   if (
     sourceUpdatedAt &&
     (!row.sourceUpdatedAt || row.sourceUpdatedAt < sourceUpdatedAt)

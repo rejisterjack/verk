@@ -1,5 +1,12 @@
+import type { Prisma } from "@/lib/generated/prisma/client";
+
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
+import {
+  accessFromTeam,
+  grantOn,
+  projectScope,
+} from "@/lib/services/effective-access";
 import { estimatePoints } from "@/lib/estimate-points";
 import { logger } from "@/lib/logger";
 import { businessHoursBetween } from "@/lib/sla";
@@ -279,11 +286,15 @@ export async function snapshotAllTeams(now = new Date()): Promise<number> {
 }
 
 /** Live rollups that are cheap (small tables) and belong beside the snapshots. */
-async function liveRollups(teamId: string, velocity: number) {
+async function liveRollups(
+  teamId: string,
+  velocity: number,
+  visible: Prisma.ProjectWhereInput = { teamId },
+) {
   const now = new Date();
   const [projects, initiatives, dependencies, activeCycle] = await Promise.all([
     prisma.project.findMany({
-      where: { teamId },
+      where: { AND: [visible] },
       select: {
         id: true,
         name: true,
@@ -375,8 +386,14 @@ async function liveRollups(teamId: string, velocity: number) {
  */
 export async function teamAnalytics(
   teamId: string,
-  opts: { days?: number } = {},
+  opts: { days?: number; userId?: string | null } = {},
 ) {
+  // The rollups follow the caller's projects, so a limited guest's stay inside them.
+  const grant = opts.userId
+    ? grantOn(await accessFromTeam(teamId, opts.userId), teamId)
+    : undefined;
+  const visible = projectScope(grant);
+
   const days = Math.min(90, Math.max(1, opts.days ?? 30));
   const [team, rows] = await Promise.all([
     prisma.team.findUnique({
@@ -397,7 +414,7 @@ export async function teamAnalytics(
   }));
   const latest = series[series.length - 1] ?? null;
   const velocity = velocityPerDay(series);
-  const rollups = await liveRollups(teamId, velocity);
+  const rollups = await liveRollups(teamId, velocity, visible ?? { teamId });
 
   return {
     generatedFrom: "snapshots",

@@ -67,6 +67,11 @@ export type ImportedIssueInput = {
   archivedAt?: Date | null;
   /** `null` keeps a backlog issue out of triage; left out, it follows `createIssue`'s rule. */
   triageAt?: Date | null;
+  /**
+   * An admin decided the source's version stands over a local edit. Without it, an issue somebody
+   * edited here is never touched by an import.
+   */
+  overwriteLocallyEdited?: boolean;
 };
 
 /**
@@ -300,8 +305,14 @@ export async function updateImportedIssue(
       // The labels are what the source has now, not what it had and what it has now together.
       await tx.issueLabel.deleteMany({ where: { issueId } });
       await tx.issue.update({
-        where: { id: issueId, revision: 0 },
+        where: {
+          id: issueId,
+          // Only an untouched issue is refreshed, unless an admin chose the source's version.
+          ...(input.overwriteLocallyEdited ? {} : { revision: 0 }),
+        },
         data: {
+          // Overwritten by decision, the row equals the source again, so it is untouched again.
+          ...(input.overwriteLocallyEdited ? { revision: 0 } : {}),
           ...(input.inlineFiles?.length
             ? { attachments: { create: input.inlineFiles } }
             : {}),

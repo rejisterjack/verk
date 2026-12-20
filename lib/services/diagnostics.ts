@@ -1,6 +1,10 @@
 import { Prisma } from "@/lib/generated/prisma/client";
 import { deploymentHealth } from "@/lib/config-health";
 import { prisma } from "@/lib/db";
+import { metricsSnapshot } from "@/lib/services/metrics";
+import { backupStatus } from "@/lib/services/backup-integrity";
+import { recentDeploymentRevisions } from "@/lib/services/deployment-revision";
+import { controlsForTeam } from "@/lib/services/workspace-controls";
 import { jobHealth } from "@/lib/services/jobs";
 
 const DAY_MS = 86_400_000;
@@ -180,6 +184,10 @@ export async function teamDiagnostics(teamId: string, now = new Date()) {
     webhooks,
     workspaceId,
     knowledge,
+    controls,
+    deployment,
+    metrics,
+    backup,
   ] = await Promise.all([
     databaseCheck(),
     lastMigration(),
@@ -191,6 +199,16 @@ export async function teamDiagnostics(teamId: string, now = new Date()) {
     webhookStats(teamId, since),
     teamWorkspaceId(teamId),
     knowledgeHealth(teamId, since),
+    controlsForTeam(teamId).then((current) => ({
+      revision: current.revision,
+      outboundEffects: current.outboundEffects,
+      pausedWorkers: [...current.paused].sort(),
+      recoveryHoldUntil: current.recoveryHoldUntil?.toISOString() ?? null,
+      retention: current.retention,
+    })),
+    backupStatus(),
+    recentDeploymentRevisions(),
+    Promise.resolve(metricsSnapshot()),
   ]);
 
   return {
@@ -203,6 +221,12 @@ export async function teamDiagnostics(teamId: string, now = new Date()) {
     events: { ...events, handlers },
     webhooks,
     knowledge,
+    // Which classes of work are held, what revision is serving, this instance's counters,
+    // and how recent the last backup is.
+    controls,
+    deployment,
+    metrics,
+    backup,
   };
 }
 

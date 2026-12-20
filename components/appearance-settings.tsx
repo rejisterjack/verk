@@ -1,20 +1,25 @@
 "use client";
 
-import { Button, Checkbox, Label } from "@heroui/react";
+import { Button } from "@heroui/react";
 import clsx from "clsx";
 import { useTheme } from "next-themes";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 
 import { useT } from "@/components/locale-provider";
+import {
+  clearMyPreferencesAction,
+  saveMyPreferencesAction,
+} from "@/lib/actions/preferences";
+import { ACCENTS, loadAppearance, rememberAppearance } from "@/lib/appearance";
 import { LOCALES } from "@/lib/i18n";
 import {
-  ACCENTS,
-  type Appearance,
-  DEFAULT_APPEARANCE,
-  DENSITIES,
-  loadAppearance,
-  saveAppearance,
-} from "@/lib/appearance";
+  appearanceOf,
+  differencesFromDefault,
+  PREFERENCE_OPTIONS,
+  resolvePreferences,
+  type PreferencePatch,
+  type Preferences,
+} from "@/lib/preferences";
 
 const THEMES = [
   { id: "light", label: "Light" },
@@ -30,26 +35,77 @@ const optionClass = (active: boolean) =>
       : "border-separator text-muted hover:text-foreground",
   );
 
+function labelFor(key: keyof Preferences, value: unknown): string {
+  const entry = PREFERENCE_OPTIONS.find((option) => option.key === key);
+
+  if (!entry) return String(value);
+  if (value === undefined) return "Product default";
+
+  return (
+    entry.options.find((option) => option.id === String(value))?.label ??
+    String(value)
+  );
+}
+
 /**
- * Personal appearance: theme, accent color, density and contrast. Stored in this browser only
- * (localStorage), so it applies on every team without a server round trip.
+ * Personal appearance and list defaults (row 1.09): the workspace's defaults, with this
+ * member's own overrides on top. Every choice is stored on the account, so it follows the
+ * person across devices; a browser's own settings can be adopted once. Theme and language
+ * stay per device, as next-themes and the locale cookie keep them.
  */
-export function AppearanceSettings() {
+export function AppearanceSettings({
+  workspaceId,
+  defaults,
+  overrides: initialOverrides,
+}: {
+  workspaceId: string;
+  defaults: Partial<Preferences>;
+  overrides: Partial<Preferences>;
+}) {
   const { theme, setTheme } = useTheme();
   const { locale, setLocale, t } = useT();
   const [mounted, setMounted] = useState(false);
-  const [appearance, setAppearance] = useState<Appearance>(DEFAULT_APPEARANCE);
+  const [overrides, setOverrides] = useState(initialOverrides);
+  const [pending, startTransition] = useTransition();
+  const [browserHasOwn, setBrowserHasOwn] = useState(false);
 
   useEffect(() => {
-    setAppearance(loadAppearance());
     setMounted(true);
+    setBrowserHasOwn(
+      Object.keys(differencesFromDefault(loadAppearance())).length > 0,
+    );
   }, []);
 
-  function update(patch: Partial<Appearance>) {
-    const next = { ...appearance, ...patch };
+  const effective = resolvePreferences(defaults, overrides);
 
-    setAppearance(next);
-    saveAppearance(next);
+  function save(patch: PreferencePatch, clear: string[] = []) {
+    const next = { ...overrides, ...patch };
+
+    for (const key of clear) delete next[key as keyof Preferences];
+    setOverrides(next);
+
+    // Applied at once, so the page never waits on the round trip to look right.
+    rememberAppearance(appearanceOf(resolvePreferences(defaults, next)));
+
+    const formData = new FormData();
+
+    for (const [key, value] of Object.entries(patch)) {
+      formData.set(key, String(value));
+    }
+    if (clear.length) formData.set("__clear", clear.join(","));
+
+    startTransition(async () => {
+      await saveMyPreferencesAction(workspaceId, formData);
+    });
+  }
+
+  function reset() {
+    setOverrides({});
+    rememberAppearance(appearanceOf(resolvePreferences(defaults, {})));
+
+    startTransition(async () => {
+      await clearMyPreferencesAction(workspaceId);
+    });
   }
 
   // Avoid a hydration mismatch: the stored values only exist in the browser.
@@ -102,96 +158,103 @@ export function AppearanceSettings() {
           </div>
         </section>
 
-        <section className="p-5">
-          <h2 className="font-medium text-foreground">Accent color</h2>
-          <p className="mt-0.5 text-[12px] text-muted">
-            Used for links, selection and primary buttons.
-          </p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {ACCENTS.map((accent) => (
-              <Button
-                key={accent.id}
-                aria-pressed={appearance.accent === accent.id}
-                className={clsx(
-                  optionClass(appearance.accent === accent.id),
-                  "flex items-center gap-2",
-                )}
-                size="sm"
-                variant="ghost"
-                onPress={() => update({ accent: accent.id })}
-              >
-                <span
-                  aria-hidden
-                  className="h-3 w-3 rounded-full"
-                  style={{ background: accent.swatch }}
-                />
-                {accent.label}
-              </Button>
-            ))}
-          </div>
-        </section>
+        {PREFERENCE_OPTIONS.map((entry) => {
+          const overridden = overrides[entry.key] !== undefined;
+          const value = effective[entry.key];
 
-        <section className="p-5">
-          <h2 className="font-medium text-foreground">Density</h2>
-          <p className="mt-0.5 text-[12px] text-muted">
-            How tall issue rows and toolbars are.
-          </p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {DENSITIES.map((density) => (
-              <Button
-                key={density.id}
-                aria-pressed={appearance.density === density.id}
-                className={optionClass(appearance.density === density.id)}
-                size="sm"
-                variant="ghost"
-                onPress={() => update({ density: density.id })}
+          return (
+            <section key={entry.key} className="p-5">
+              <h2 className="font-medium text-foreground">{entry.label}</h2>
+              <p className="mt-0.5 text-[12px] text-muted">{entry.hint}</p>
+              <p className="mt-1 text-[12px] text-muted">
+                {defaults[entry.key] !== undefined
+                  ? `Workspace default: ${labelFor(entry.key, defaults[entry.key])}`
+                  : "The workspace sets no default; the product default applies."}
+              </p>
+              <div
+                aria-label={`${entry.label} — your choice`}
+                className="mt-2.5 flex flex-wrap gap-2"
+                role="group"
               >
-                {density.label}
-                <span className="ml-2 text-[11px] font-normal text-muted">
-                  {density.hint}
-                </span>
-              </Button>
-            ))}
-          </div>
-        </section>
-
-        <section className="p-5">
-          <Checkbox
-            isSelected={appearance.highContrast}
-            onChange={(checked) => update({ highContrast: checked })}
-          >
-            <Checkbox.Content>
-              <Checkbox.Control>
-                <Checkbox.Indicator />
-              </Checkbox.Control>
-              <Label>
-                <span className="font-medium text-foreground">
-                  Higher contrast
-                </span>
-                <span className="block text-[12px] text-muted">
-                  Darker secondary text and stronger borders.
-                </span>
-              </Label>
-            </Checkbox.Content>
-          </Checkbox>
-        </section>
+                <Button
+                  aria-pressed={!overridden}
+                  className={clsx(optionClass(!overridden), "border-dashed")}
+                  isDisabled={pending}
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => save({}, [entry.key])}
+                >
+                  Use workspace default
+                </Button>
+                {entry.options.map((option) => (
+                  <Button
+                    key={option.id}
+                    aria-pressed={overridden && String(value) === option.id}
+                    className={clsx(
+                      optionClass(overridden && String(value) === option.id),
+                      entry.key === "accent" && "flex items-center gap-2",
+                    )}
+                    isDisabled={pending}
+                    size="sm"
+                    variant="ghost"
+                    onPress={() =>
+                      save({ [entry.key]: option.id } as PreferencePatch)
+                    }
+                  >
+                    {entry.key === "accent" ? (
+                      <span
+                        aria-hidden
+                        className="h-3 w-3 rounded-full"
+                        style={{
+                          background: ACCENTS.find(
+                            (accent) => accent.id === option.id,
+                          )?.swatch,
+                        }}
+                      />
+                    ) : null}
+                    {option.label}
+                  </Button>
+                ))}
+              </div>
+            </section>
+          );
+        })}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[12px] text-muted">
-          These choices are saved in this browser, not on your account.
+        <p className="max-w-md text-[12px] text-muted">
+          These choices are saved to your account and follow you across devices.{" "}
+          {browserHasOwn
+            ? "This browser still has its own appearance from before; you can adopt it once."
+            : null}
         </p>
-        <Button
-          className="h-8 px-3 text-[12px]"
-          size="sm"
-          variant="outline"
-          onPress={() => {
-            setTheme("light");
-            update({ ...DEFAULT_APPEARANCE });
-          }}
-        >
-          Reset to defaults
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {browserHasOwn ? (
+            <Button
+              className="h-8 px-3 text-[12px]"
+              isDisabled={pending}
+              size="sm"
+              variant="outline"
+              onPress={() => {
+                const fromBrowser = loadAppearance();
+
+                setBrowserHasOwn(false);
+                save(differencesFromDefault(fromBrowser));
+              }}
+            >
+              Use this browser’s settings
+            </Button>
+          ) : null}
+          <Button
+            className="h-8 px-3 text-[12px]"
+            isDisabled={pending || !Object.keys(overrides).length}
+            size="sm"
+            variant="outline"
+            onPress={reset}
+          >
+            Reset my overrides
+          </Button>
+        </div>
       </div>
     </div>
   );

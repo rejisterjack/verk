@@ -1,21 +1,14 @@
-import { notFound, redirect } from "next/navigation";
-
-import { inboxPath } from "@/lib/linear-urls";
-import { requireUserOrRedirect } from "@/lib/rbac";
-import { firstTeamForUser } from "@/lib/services/linear-urls";
+import { answerLinearUrl } from "@/lib/linear-url-pages";
 
 /** `/{workspace}/inbox`: Linear's workspace inbox. The team shell hosts the workspace-wide feed. */
 export default async function LinearInboxUrl({
   params,
+  searchParams,
 }: {
   params: Promise<{ workspaceSlug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { workspaceSlug } = await params;
-  const user = await requireUserOrRedirect(
-    `/login?callbackUrl=${encodeURIComponent(`/${workspaceSlug}/inbox`)}`,
-  );
-  const team = await firstTeamForUser(workspaceSlug, user.id, true);
 
-  if (!team) notFound();
-  redirect(inboxPath(team.slug));
+  await answerLinearUrl({ kind: "inbox", workspaceSlug }, searchParams);
 }

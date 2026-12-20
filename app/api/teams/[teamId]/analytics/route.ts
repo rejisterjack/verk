@@ -15,11 +15,13 @@ export async function GET(
   try {
     const { teamId } = await context.params;
 
-    await authenticateRequest(request, teamId);
+    const auth = await authenticateRequest(request, teamId);
     const url = new URL(request.url);
     const days = Number(url.searchParams.get("days")) || 30;
 
-    return Response.json(await teamAnalytics(teamId, { days }));
+    return Response.json(
+      await teamAnalytics(teamId, { days, userId: auth.user.id }),
+    );
   } catch (error) {
     return jsonError(error);
   }

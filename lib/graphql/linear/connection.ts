@@ -6,7 +6,25 @@ export type PageArgs = {
   after?: string;
   before?: string;
   includeArchived?: boolean;
+  /** Linear's `orderBy`: newest first by creation (the default) or by last update. */
+  orderBy?: "createdAt" | "updatedAt" | null;
+  /** Linear's `includeDisabled` on a user connection: deactivated users are hidden unless asked for. */
+  includeDisabled?: boolean;
 };
+export type PageOrder = {
+  createdAt?: "asc" | "desc";
+  updatedAt?: "asc" | "desc";
+  id?: "asc" | "desc";
+};
+/** The database order behind a connection page: Linear's `orderBy`, newest first, id as the tie-breaker. */
+export function pageOrder(args: PageArgs): PageOrder[] {
+  return [
+    args.orderBy === "updatedAt"
+      ? { updatedAt: "desc" }
+      : { createdAt: "desc" },
+    { id: "desc" },
+  ];
+}
 const invalid = () =>
   new GraphQLError("Invalid pagination arguments or cursor", {
     extensions: { code: "BAD_USER_INPUT" },

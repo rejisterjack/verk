@@ -10,7 +10,7 @@
 
 import { NextRequest } from "next/server";
 
-import { authenticateRequest, jsonError } from "@/lib/api-auth";
+import { authenticateRequest, jsonError, readableIssue } from "@/lib/api-auth";
 import * as presence from "@/lib/services/presence";
 
 export async function GET(
@@ -20,6 +20,8 @@ export async function GET(
   try {
     const { teamId, issueId } = await context.params;
     const authResult = await authenticateRequest(request, teamId, "GUEST");
+
+    await readableIssue(teamId, issueId, authResult);
     const viewers = await presence.listPresence(issueId, authResult.user.id!);
 
     return Response.json({ viewers });
@@ -36,6 +38,7 @@ export async function POST(
     const { teamId, issueId } = await context.params;
     const authResult = await authenticateRequest(request, teamId, "GUEST");
 
+    await readableIssue(teamId, issueId, authResult);
     await presence.beatPresence(issueId, authResult.user.id!);
     const viewers = await presence.listPresence(issueId, authResult.user.id!);
 

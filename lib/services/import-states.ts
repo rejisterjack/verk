@@ -5,7 +5,13 @@ import { crosswalkTargets } from "@/lib/import/crosswalk";
 import { prisma } from "@/lib/db";
 import { fetchLinearWorkflowStates } from "@/lib/import/linear-pages";
 import { createWorkflowStatus, getWorkflow } from "@/lib/services/workflow";
-import { TYPE_COLORS, WORKFLOW_TYPES, slugifyKey } from "@/lib/workflow";
+import {
+  isReservedState,
+  RESERVED_STATE_KEYS,
+  STATE_TYPE_ORDER,
+  TYPE_COLORS,
+  slugifyKey,
+} from "@/lib/workflow";
 
 /** Linear's named state colours onto hex; a colour Linear already gives as hex is kept. */
 const NAMED_COLORS: Record<string, string> = {
@@ -39,35 +45,22 @@ export function stateColor(
   return linearColor(linear, TYPE_COLORS[type]) ?? TYPE_COLORS[type];
 }
 
-/** Linear's state type onto Verk's. Triage is a flag here, not a state, so it maps to `null`. */
+/** Linear's state type onto Verk's, Triage and Duplicate included; `null` for one not known. */
 export function stateTypeOf(
   linear: string | null | undefined,
 ): WorkflowStatusType | null {
   const type = (linear ?? "").trim().toLowerCase();
 
-  return (WORKFLOW_TYPES as readonly string[]).includes(type)
+  return (STATE_TYPE_ORDER as readonly string[]).includes(type)
     ? (type as WorkflowStatusType)
     : null;
 }
 
-/**
- * Linear's `duplicate` type has no column type of its own here: Verk keeps the canonical
- * relationship and files the issue under the canceled column. Triage is a flag on a backlog
- * issue, so it is not a column type either.
- */
-const LINEAR_COLUMN_TYPES: Record<string, WorkflowStatusType> = {
-  duplicate: "canceled",
-};
-
-/** The column type a Linear state is imported as; `null` for Triage and for types not known. */
+/** The column type a Linear state is imported as. */
 export function importedStateType(
   linear: string | null | undefined,
 ): WorkflowStatusType | null {
-  const known = stateTypeOf(linear);
-
-  return (
-    known ?? LINEAR_COLUMN_TYPES[(linear ?? "").trim().toLowerCase()] ?? null
-  );
+  return stateTypeOf(linear);
 }
 
 export type ImportedStates = {
@@ -110,41 +103,43 @@ export async function importLinearStates(
   let updated = 0;
 
   for (const state of nodes) {
-    const type = importedStateType(state.type);
+    const linearType = state.type.trim().toLowerCase();
+    const type = importedStateType(linearType);
 
-    if (!type) {
-      if (state.type.trim().toLowerCase() === "triage") triage = true;
-      continue;
-    }
+    if (!type) continue;
     const name = state.name.trim();
     const key = name.toLowerCase();
     const color = stateColor(state.color, type);
     const mapped = known.get(state.id);
-    const duplicate = state.type.trim().toLowerCase() === "duplicate";
+    // Triage and Duplicate are the team's reserved states: the source's map onto those rows.
+    const reserved = (RESERVED_STATE_KEYS as readonly string[]).includes(linearType)
+      ? (linearType as "triage" | "duplicate")
+      : null;
+
+    if (reserved === "triage") triage = true;
     const kept = mapped
       ? existing.find((row) => row.id === mapped)
-      : existing.find((row) =>
-          duplicate
-            ? row.key === "duplicate"
-            : row.key !== "duplicate" && row.name.trim().toLowerCase() === key,
-        );
+      : reserved
+        ? existing.find((row) => row.key === reserved)
+        : existing.find(
+            (row) =>
+              !isReservedState(row) && row.name.trim().toLowerCase() === key,
+          );
     if (mapped && !kept)
       throw new Error(`Workflow state "${name}" belongs to another team`);
-    if (
-      kept &&
-      (kept.type !== type || duplicate !== (kept.key === "duplicate"))
-    )
+    if (kept && kept.type !== type)
       throw new Error(`Workflow state "${name}" has an incompatible type`);
     let id = kept?.id;
-    if (!id && duplicate) {
+    if (!id && reserved) {
       const row = await prisma.workflowStatus.create({
         data: {
           teamId,
-          key: "duplicate",
+          key: reserved,
           name,
           type,
           color,
-          position: existing.length + created.length,
+          position:
+            reserved === "triage" ? -1 : existing.length + created.length,
         },
       });
       id = row.id;
@@ -165,6 +160,7 @@ export async function importLinearStates(
       created.push({ id, name });
     } else if (kept && (kept.color !== color || kept.name !== name)) {
       if (
+        !reserved &&
         existing.some(
           (row) => row.id !== id && row.name.trim().toLowerCase() === key,
         )
@@ -194,8 +190,9 @@ export async function importLinearStates(
   }
 
   // Insertions shift later positions. Apply the final ordering after all states exist.
-  const all = await getWorkflow(teamId);
-  const ordered = WORKFLOW_TYPES.flatMap((type) =>
+  // Triage keeps its place ahead of the board; everything else takes Linear's order by type.
+  const all = (await getWorkflow(teamId)).filter((row) => row.key !== "triage");
+  const ordered = STATE_TYPE_ORDER.flatMap((type) =>
     all
       .filter((row) => row.type === type)
       .sort(

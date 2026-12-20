@@ -7,6 +7,11 @@ import { AuthError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
 import { randomToken, sha256, slugify } from "@/lib/utils";
 import { inviteSchema, updateMemberRoleSchema } from "@/lib/validators";
+import {
+  accessForWorkspace,
+  discoverableTeamScope,
+} from "@/lib/services/effective-access";
+import { removeSearchDocument } from "@/lib/services/search-index";
 
 const workspaceSchema = z.object({
   name: z.string().min(1).max(80),
@@ -19,19 +24,18 @@ const workspaceSchema = z.object({
 });
 
 /**
- * Teams a person may see in a workspace: the ones they belong to plus the non-private
- * ones. Deliberately role-independent — even a workspace OWNER does not see private
- * teams they are not a member of. Names only; content stays behind team membership.
+ * Teams a person may find in a workspace: the ones they belong to, plus the public ones for
+ * anyone who is not only a guest. Deliberately role-independent — even a workspace OWNER does
+ * not see private teams they are not a member of. Names only; content stays behind team
+ * membership, and the scope itself comes from the access policy.
  */
 export async function visibleWorkspaceTeams(
   workspaceId: string,
   userId: string,
 ) {
-  return prisma.team.findMany({
-    where: {
-      workspaceId,
-      OR: [{ memberships: { some: { userId } } }, { isPrivate: false }],
-    },
+  const access = await accessForWorkspace(workspaceId, userId);
+  const teams = await prisma.team.findMany({
+    where: discoverableTeamScope(access),
     select: {
       id: true,
       name: true,
@@ -41,6 +45,13 @@ export async function visibleWorkspaceTeams(
     },
     orderBy: { name: "asc" },
   });
+  const visible = new Set(teams.map((team) => team.id));
+
+  // A child that can be seen must not give away a private parent.
+  return teams.map((team) => ({
+    ...team,
+    parentId: team.parentId && visible.has(team.parentId) ? team.parentId : null,
+  }));
 }
 
 /**
@@ -48,10 +59,14 @@ export async function visibleWorkspaceTeams(
  * workspace link and the creator's OWNER membership commit together, so a crash can
  * never leave a standalone team behind.
  */
-export async function createTeamInWorkspace(workspaceId: string, name: string) {
+export async function createTeamInWorkspace(
+  workspaceId: string,
+  name: string,
+  parentId?: string | null,
+) {
   const { createTeam } = await import("@/lib/services/teams");
 
-  return createTeam({ name, workspaceId });
+  return createTeam({ name, workspaceId, parentId });
 }
 
 export async function createWorkspace(userId: string, input: unknown) {
@@ -124,7 +139,35 @@ export async function removeWorkspaceMember(
       throw new AuthError("Cannot remove the last owner", "LAST_OWNER", 400);
     }
   }
-  await prisma.workspaceMember.delete({ where: { id: membershipId } });
+  // Leaving a workspace ends every seat and credential in it at once. Each mutation
+  // recomputes access from current memberships, so nothing already issued survives this.
+  const teams = await prisma.$transaction(async (tx) => {
+    const seats = await tx.membership.findMany({
+      where: { userId: membership.userId, team: { workspaceId } },
+      select: { id: true, teamId: true },
+    });
+
+    await tx.membership.deleteMany({
+      where: { id: { in: seats.map((seat) => seat.id) } },
+    });
+    await tx.apiKey.updateMany({
+      where: {
+        createdById: membership.userId,
+        revokedAt: null,
+        team: { workspaceId },
+      },
+      data: { revokedAt: new Date() },
+    });
+    await tx.workspaceApiKey.updateMany({
+      where: { membershipId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    await tx.workspaceMember.delete({ where: { id: membershipId } });
+    return [...new Set(seats.map((seat) => seat.teamId))];
+  });
+  await Promise.all(
+    teams.map((teamId) => removeSearchDocument(teamId, "person", membership.userId)),
+  );
 }
 
 export async function listWorkspaceInvites(workspaceId: string) {
