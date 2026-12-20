@@ -116,16 +116,18 @@ export function AppearanceSettings({
   if (!mounted) return <div aria-hidden className="h-64" />;
 
   return (
-    <div className="space-y-5 text-sm">
-      <div className="divide-y divide-separator rounded-xl border border-separator bg-overlay shadow-sm">
-        <section className="p-5">
-          <h2 className="font-medium text-foreground">
-            {t("settings.language")}
-          </h2>
-          <p className="mt-0.5 text-[12px] text-muted">
-            {t("settings.languageHint")}
-          </p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
+    <div className="space-y-6 text-sm">
+      <div className="divide-y divide-separator/70 rounded-lg border border-separator bg-surface/40">
+        <section className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h2 className="text-[13px] font-medium text-foreground">
+              {t("settings.language")}
+            </h2>
+            <p className="mt-0.5 text-[12px] text-muted">
+              {t("settings.languageHint")}
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-1.5">
             {LOCALES.map((option) => (
               <Button
                 key={option.id}
@@ -141,12 +143,14 @@ export function AppearanceSettings({
           </div>
         </section>
 
-        <section className="p-5">
-          <h2 className="font-medium text-foreground">Theme</h2>
-          <p className="mt-0.5 text-[12px] text-muted">
-            Light, dark, or follow your device.
-          </p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
+        <section className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h2 className="text-[13px] font-medium text-foreground">Theme</h2>
+            <p className="mt-0.5 text-[12px] text-muted">
+              Light, dark, or follow your device.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-1.5">
             {THEMES.map((option) => (
               <Button
                 key={option.id}
@@ -161,68 +165,83 @@ export function AppearanceSettings({
             ))}
           </div>
         </section>
+      </div>
 
-        {PREFERENCE_OPTIONS.map((entry) => {
-          const overridden = overrides[entry.key] !== undefined;
-          const value = effective[entry.key];
+      <div className="space-y-2">
+        <h2 className="px-0.5 text-[12px] font-medium text-muted">
+          Display & defaults
+        </h2>
+        <div className="divide-y divide-separator/70 rounded-lg border border-separator bg-surface/40">
+          {PREFERENCE_OPTIONS.map((entry) => {
+            const overridden = overrides[entry.key] !== undefined;
+            const value = effective[entry.key];
 
-          return (
-            <section key={entry.key} className="p-5">
-              <h2 className="font-medium text-foreground">{entry.label}</h2>
-              <p className="mt-0.5 text-[12px] text-muted">{entry.hint}</p>
-              <p className="mt-1 text-[12px] text-muted">
-                {defaults[entry.key] !== undefined
-                  ? `Workspace default: ${labelFor(entry.key, defaults[entry.key])}`
-                  : "The workspace sets no default; the product default applies."}
-              </p>
-              <div
-                aria-label={`${entry.label} — your choice`}
-                className="mt-2.5 flex flex-wrap gap-2"
-                role="group"
-              >
-                <Button
-                  aria-pressed={!overridden}
-                  className={clsx(optionClass(!overridden), "border-dashed")}
-                  isDisabled={pending}
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => save({}, [entry.key])}
+            return (
+              <section key={entry.key} className="space-y-2.5 px-4 py-3.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div>
+                    <h3 className="text-[13px] font-medium text-foreground">
+                      {entry.label}
+                    </h3>
+                    <p className="mt-0.5 text-[12px] text-muted">
+                      {entry.hint}
+                    </p>
+                  </div>
+                  <span className="text-[11px] text-muted">
+                    {defaults[entry.key] !== undefined
+                      ? `Default: ${labelFor(entry.key, defaults[entry.key])}`
+                      : "Product default"}
+                  </span>
+                </div>
+                <div
+                  aria-label={`${entry.label} — your choice`}
+                  className="flex flex-wrap gap-1.5"
+                  role="group"
                 >
-                  Use workspace default
-                </Button>
-                {entry.options.map((option) => (
                   <Button
-                    key={option.id}
-                    aria-pressed={overridden && String(value) === option.id}
-                    className={clsx(
-                      optionClass(overridden && String(value) === option.id),
-                      entry.key === "accent" && "flex items-center gap-2",
-                    )}
+                    aria-pressed={!overridden}
+                    className={clsx(optionClass(!overridden), "border-dashed")}
                     isDisabled={pending}
                     size="sm"
                     variant="ghost"
-                    onPress={() =>
-                      save({ [entry.key]: option.id } as PreferencePatch)
-                    }
+                    onPress={() => save({}, [entry.key])}
                   >
-                    {entry.key === "accent" ? (
-                      <span
-                        aria-hidden
-                        className="h-3 w-3 rounded-full"
-                        style={{
-                          background: ACCENTS.find(
-                            (accent) => accent.id === option.id,
-                          )?.swatch,
-                        }}
-                      />
-                    ) : null}
-                    {option.label}
+                    Workspace default
                   </Button>
-                ))}
-              </div>
-            </section>
-          );
-        })}
+                  {entry.options.map((option) => (
+                    <Button
+                      key={option.id}
+                      aria-pressed={overridden && String(value) === option.id}
+                      className={clsx(
+                        optionClass(overridden && String(value) === option.id),
+                        entry.key === "accent" && "flex items-center gap-2",
+                      )}
+                      isDisabled={pending}
+                      size="sm"
+                      variant="ghost"
+                      onPress={() =>
+                        save({ [entry.key]: option.id } as PreferencePatch)
+                      }
+                    >
+                      {entry.key === "accent" ? (
+                        <span
+                          aria-hidden
+                          className="h-3 w-3 rounded-full"
+                          style={{
+                            background: ACCENTS.find(
+                              (accent) => accent.id === option.id,
+                            )?.swatch,
+                          }}
+                        />
+                      ) : null}
+                      {option.label}
+                    </Button>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">

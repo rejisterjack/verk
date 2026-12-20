@@ -3,15 +3,15 @@ import type { ReactNode } from "react";
 import clsx from "clsx";
 
 const WIDTH_CLASS = {
-  sm: "max-w-2xl",
+  sm: "max-w-[680px]",
   md: "max-w-3xl",
   lg: "max-w-4xl",
 } as const;
 
-/** Centered reading container for all `/settings/*` pages. */
+/** Centered reading container for all `/settings/*` pages (Linear style). */
 export function SettingsPage({
   children,
-  width = "md",
+  width = "sm",
   className,
 }: {
   children: ReactNode;
@@ -21,7 +21,7 @@ export function SettingsPage({
   return (
     <div
       className={clsx(
-        "mx-auto w-full px-5 py-6 md:px-8 md:py-8",
+        "mx-auto w-full px-6 py-8 md:px-10 md:py-10",
         WIDTH_CLASS[width],
         className,
       )}
@@ -31,7 +31,7 @@ export function SettingsPage({
   );
 }
 
-/** Editorial header matching the reading column width (replaces misplaced sticky toolbars). */
+/** Clean Linear-style settings page title & subtitle. */
 export function SettingsHeader({
   title,
   description,
@@ -44,16 +44,16 @@ export function SettingsHeader({
   badge?: ReactNode;
 }) {
   return (
-    <header className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-separator pb-5">
+    <header className="mb-7 flex flex-wrap items-start justify-between gap-4 border-b border-separator/50 pb-5">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-[18px] font-semibold tracking-tight text-foreground">
+          <h1 className="text-[22px] font-semibold leading-tight tracking-tight text-foreground">
             {title}
           </h1>
           {badge}
         </div>
         {description ? (
-          <p className="mt-1 text-[13px] leading-relaxed text-muted">
+          <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
             {description}
           </p>
         ) : null}

@@ -38,6 +38,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useKeyboardShell } from "@/components/app/keyboard-shell";
 import { useSidebarDrawer } from "@/components/app/sidebar-drawer";
 import { useT } from "@/components/locale-provider";
+import { SettingsSidebar } from "@/components/settings-nav";
 import { logoutAction } from "@/lib/actions/auth";
 import {
   moveFavoriteToFolderAction,
@@ -737,6 +738,19 @@ export function AppSidebar({
     icon: Cog6ToothIcon,
     match: () => pathname.startsWith(`${base}/settings`),
   };
+
+  if (pathname.startsWith(`${base}/settings`)) {
+    return (
+      <SettingsSidebar
+        canAdmin={role === "ADMIN" || role === "OWNER"}
+        drawerOpen={drawer.open}
+        teamSlug={teamSlug}
+        teams={teams}
+        workspaceSlug={workspaceSlug}
+        onCloseDrawer={() => drawer.setOpen(false)}
+      />
+    );
+  }
 
   return (
     <aside

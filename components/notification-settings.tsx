@@ -1,6 +1,6 @@
 "use client";
 
-import { Checkbox, Label } from "@heroui/react";
+import { Switch } from "@heroui/react";
 import { useState, useTransition } from "react";
 
 import { saveNotificationPrefsAction } from "@/lib/actions/notifications";
@@ -9,7 +9,7 @@ import {
   type NotificationTypeId,
 } from "@/lib/notification-prefs";
 
-/** One switch per notification type; turning one off mutes it for you on every team. */
+/** Linear-style notification preference rows: label + hint left, switch right. */
 export function NotificationSettings({
   teamSlug,
   initialMuted,
@@ -44,31 +44,34 @@ export function NotificationSettings({
 
   return (
     <div className="space-y-2 text-sm">
-      <div className="divide-y divide-separator rounded-xl border border-separator bg-overlay shadow-sm">
+      <div className="divide-y divide-separator/70 rounded-lg border border-separator bg-surface/40">
         {NOTIFICATION_TYPES.map((type) => {
           const on = !muted.has(type.id);
 
           return (
-            <div key={type.id} className="px-4 py-3">
-              <Checkbox
+            <div
+              key={type.id}
+              className="flex items-center justify-between gap-4 px-4 py-3.5"
+            >
+              <div className="min-w-0">
+                <span className="block text-[13px] font-medium text-foreground">
+                  {type.label}
+                </span>
+                <span className="mt-0.5 block text-[12px] text-muted">
+                  {type.hint}
+                </span>
+              </div>
+              <Switch
+                aria-label={type.label}
+                className="shrink-0"
                 isDisabled={pending}
                 isSelected={on}
                 onChange={(checked) => toggle(type.id, checked)}
               >
-                <Checkbox.Content>
-                  <Checkbox.Control>
-                    <Checkbox.Indicator />
-                  </Checkbox.Control>
-                  <Label>
-                    <span className="font-medium text-foreground">
-                      {type.label}
-                    </span>
-                    <span className="block text-[12px] text-muted">
-                      {type.hint}
-                    </span>
-                  </Label>
-                </Checkbox.Content>
-              </Checkbox>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch>
             </div>
           );
         })}
