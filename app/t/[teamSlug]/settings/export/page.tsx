@@ -28,7 +28,7 @@ export default async function ExportSettingsPage({
         title="Export"
       />
       <div className="space-y-4 text-sm">
-        <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <section className="space-y-3 rounded-lg border border-separator bg-surface/40 p-4">
           <h2 className="font-semibold text-foreground">Issues</h2>
           <div className="flex flex-wrap gap-2">
             <a className={linkClass} href={`${api}?format=csv`}>
@@ -48,7 +48,7 @@ export default async function ExportSettingsPage({
             cut. Spreadsheet formulas in titles are neutralized.
           </p>
         </section>
-        <section className="space-y-1.5 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <section className="space-y-1.5 rounded-lg border border-separator bg-surface/40 p-4">
           <h2 className="font-semibold text-foreground">API</h2>
           <p className="text-[12px] leading-relaxed text-muted">
             <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-foreground">

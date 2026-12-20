@@ -310,7 +310,7 @@ export function OAuthSettings({
         )}
       </section>
 
-      <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+      <section className="space-y-3 rounded-lg border border-separator bg-surface/40 p-4">
         <h2 className="font-semibold text-foreground">Register an app</h2>
         <TextField className="w-full" value={name} onChange={setName}>
           <Label className="!text-[12px] !font-medium !text-muted">
@@ -354,7 +354,7 @@ export function OAuthSettings({
         </Button>
       </section>
 
-      <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+      <section className="space-y-3 rounded-lg border border-separator bg-surface/40 p-4">
         <h2 className="font-semibold text-foreground">
           Connections to this team
         </h2>

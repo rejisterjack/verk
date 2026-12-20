@@ -52,7 +52,7 @@ export default async function AuditSettingsPage({
         description="Who changed members, API keys, webhooks, settings and exports. Admins only."
         title="Audit log"
       />
-      <div className="mb-5 space-y-3 rounded-xl border border-separator bg-overlay p-4 shadow-sm">
+      <div className="mb-5 space-y-3 rounded-lg border border-separator bg-surface/40 p-4">
         <div className="flex flex-wrap items-end justify-between gap-3 text-[12px]">
           <form
             action={setAuditRetentionAction.bind(null, teamSlug)}

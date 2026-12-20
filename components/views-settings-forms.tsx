@@ -412,7 +412,7 @@ export function ViewsManager({
       />
 
       {creating ? (
-        <section className="mb-6 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <section className="mb-6 rounded-lg border border-separator bg-surface/40 p-4">
           <div className="mb-4">
             <h2 className="text-[14px] font-semibold text-foreground">
               Create saved view

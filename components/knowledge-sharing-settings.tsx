@@ -57,7 +57,7 @@ export function KnowledgeSharingSettings({
   if (!canManage) return null;
 
   return (
-    <section className="space-y-3 rounded-xl border border-separator bg-overlay p-4 shadow-sm">
+    <section className="space-y-3 rounded-lg border border-separator bg-surface/40 p-4">
       <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted">
         Public sharing
       </h2>

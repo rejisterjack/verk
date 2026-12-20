@@ -56,7 +56,7 @@ export default async function TemplatesPage({
         description="Apply these from the new-issue form"
         title="Templates"
       />
-      <div className="rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+      <div className="rounded-lg border border-separator bg-surface/40 p-4">
         <CreateTemplateForm
           action={create}
           estimateScale={teamCtx.team.estimateScale}
@@ -73,7 +73,7 @@ export default async function TemplatesPage({
           {templates.map((template) => (
             <li
               key={template.id}
-              className="rounded-xl border border-separator bg-overlay p-5 shadow-sm"
+              className="rounded-lg border border-separator bg-surface/40 p-4"
             >
               <UpdateTemplateForm
                 action={async (formData) => {

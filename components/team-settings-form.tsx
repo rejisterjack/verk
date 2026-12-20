@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { Form, Input, Label, Switch, TextField } from "@heroui/react";
 
 import { ActionForm } from "@/components/ui/action-form";
@@ -81,10 +83,86 @@ const WEEKDAY_OPTIONS = [
 ].map((label, index) => ({ id: String(index + 1), label }));
 
 const ROLLOVER_OPTIONS = [
-  { id: "carry", label: "Carry them into the next cycle" },
-  { id: "backlog", label: "Move them back to the backlog" },
-  { id: "close", label: "Cancel them" },
+  { id: "carry", label: "Carry into next cycle" },
+  { id: "backlog", label: "Move to backlog" },
+  { id: "close", label: "Cancel" },
 ];
+
+function Section({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="px-0.5">
+        <h2 className="text-[12px] font-medium text-muted">{title}</h2>
+        {description ? (
+          <p className="mt-0.5 text-[12px] text-muted">{description}</p>
+        ) : null}
+      </div>
+      <div className="divide-y divide-separator/70 rounded-lg border border-separator bg-surface/40">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function Row({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] font-medium text-foreground">{label}</div>
+        {hint ? <p className="mt-0.5 text-[12px] text-muted">{hint}</p> : null}
+      </div>
+      <div className="w-full shrink-0 sm:w-60">{children}</div>
+    </div>
+  );
+}
+
+function ToggleRow({
+  label,
+  hint,
+  name,
+  defaultSelected,
+}: {
+  label: string;
+  hint?: string;
+  name: string;
+  defaultSelected?: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] font-medium text-foreground">{label}</div>
+        {hint ? <p className="mt-0.5 text-[12px] text-muted">{hint}</p> : null}
+      </div>
+      <Switch
+        aria-label={label}
+        className="shrink-0"
+        defaultSelected={defaultSelected}
+        name={name}
+        value="true"
+      >
+        <Switch.Control>
+          <Switch.Thumb />
+        </Switch.Control>
+      </Switch>
+    </div>
+  );
+}
 
 export function TeamSettingsForm({
   action,
@@ -107,271 +185,246 @@ export function TeamSettingsForm({
   return (
     <ActionForm
       action={action}
-      className="space-y-6"
+      className="space-y-7"
       successMessage="Settings saved"
     >
-      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
-        <div>
-          <h2 className="font-semibold text-foreground">General</h2>
-          <p className="text-xs text-muted">
-            Basic team workspace identification
-          </p>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <TextField isRequired defaultValue={team.name} name="name">
-            <Label className="!text-[12px] !font-medium !text-muted">
-              Team Name
-            </Label>
-            <Input />
-          </TextField>
-          <TextField isRequired defaultValue={team.slug} name="slug">
-            <Label className="!text-[12px] !font-medium !text-muted">
-              Slug
-            </Label>
-            <Input />
-          </TextField>
-        </div>
-        <div className="space-y-1">
+      <Section title="Identity">
+        <Row label="Name">
           <TextField
+            isRequired
+            aria-label="Team name"
+            defaultValue={team.name}
+            name="name"
+          >
+            <Label className="sr-only">Team Name</Label>
+            <Input className="!h-8 !min-h-8 text-[13px]" />
+          </TextField>
+        </Row>
+        <Row label="Slug">
+          <TextField
+            isRequired
+            aria-label="Team slug"
+            defaultValue={team.slug}
+            name="slug"
+          >
+            <Label className="sr-only">Slug</Label>
+            <Input className="!h-8 !min-h-8 text-[13px]" />
+          </TextField>
+        </Row>
+        <Row
+          hint="Issue prefix (e.g. ENG-12). Old keys keep resolving after a change."
+          label="Identifier"
+        >
+          <TextField
+            aria-label="Identifier"
             defaultValue={team.key ?? ""}
             maxLength={TEAM_KEY_MAX_LENGTH}
             name="key"
           >
-            <Label className="!text-[12px] !font-medium !text-muted">
-              Identifier
-            </Label>
+            <Label className="sr-only">Identifier</Label>
             <Input
-              className="uppercase"
+              className="!h-8 !min-h-8 text-[13px] uppercase"
               pattern="[A-Za-z][A-Za-z0-9]{0,6}"
               placeholder="ENG"
             />
           </TextField>
-          <p className="text-[11px] text-muted">
-            The prefix of every issue in this team, like ENG-12. Issues keep
-            working under the old identifier after you change it.
-          </p>
-        </div>
-        <SelectField
-          clearable
-          defaultValue={team.parentId ?? undefined}
-          label="Parent team"
-          name="parentId"
-          options={teams}
-          placeholder="No parent"
-          size="sm"
-        />
-        <Switch defaultSelected={team.isPrivate} name="isPrivate" value="true">
-          <Switch.Control>
-            <Switch.Thumb />
-          </Switch.Control>
-          <Switch.Content>
-            <Label className="!text-[13px] !font-medium !text-foreground">
-              Private team
-            </Label>
-          </Switch.Content>
-        </Switch>
-      </section>
-
-      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
-        <div>
-          <h2 className="font-semibold text-foreground">Estimates</h2>
-          <p className="text-sm text-muted">
-            The scale people pick from. Issues already estimated keep their
-            value when you change it.
-          </p>
-        </div>
-        <SelectField
-          defaultValue={normalizeScale(team.estimateScale)}
-          label="Estimate scale"
-          name="estimateScale"
-          options={ESTIMATE_SCALES.map((scale) => ({
-            id: scale,
-            label: SCALE_LABELS[scale],
-          }))}
-          size="sm"
-        />
-      </section>
-
-      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
-        <div>
-          <h2 className="font-semibold text-foreground">Sub-issues</h2>
-          <p className="text-sm text-muted">
-            How parent issues and their sub-issues behave.
-          </p>
-        </div>
-        <Switch
-          defaultSelected={team.autoCloseParent ?? false}
-          name="autoCloseParent"
-          value="true"
-        >
-          <Switch.Control>
-            <Switch.Thumb />
-          </Switch.Control>
-          <Switch.Content>
-            <Label className="!text-[13px] !font-medium !text-foreground">
-              Finish the parent when its last sub-issue is done
-            </Label>
-          </Switch.Content>
-        </Switch>
-        <Switch
-          defaultSelected={team.subIssueInherit ?? true}
-          name="subIssueInherit"
-          value="true"
-        >
-          <Switch.Control>
-            <Switch.Thumb />
-          </Switch.Control>
-          <Switch.Content>
-            <Label className="!text-[13px] !font-medium !text-foreground">
-              New sub-issues copy the parent&apos;s project, cycle and labels
-            </Label>
-          </Switch.Content>
-        </Switch>
-      </section>
-
-      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
-        <div>
-          <h2 className="font-semibold text-foreground">Rules</h2>
-          <p className="text-sm text-muted">
-            What happens to issues nobody has touched for a while. The daily
-            maintenance run applies both rules.
-          </p>
-        </div>
-        <div className="space-y-3">
+        </Row>
+        <Row label="Parent team">
           <SelectField
+            clearable
+            hideLabel
+            aria-label="Parent team"
+            defaultValue={team.parentId ?? undefined}
+            label="Parent team"
+            name="parentId"
+            options={teams}
+            placeholder="No parent"
+            size="sm"
+          />
+        </Row>
+        <ToggleRow
+          defaultSelected={team.isPrivate}
+          hint="Only invited members can view or join this team."
+          label="Private team"
+          name="isPrivate"
+        />
+      </Section>
+
+      <Section title="Estimates & sub-issues">
+        <Row
+          hint="Existing issues keep their saved estimate values."
+          label="Estimate scale"
+        >
+          <SelectField
+            hideLabel
+            aria-label="Estimate scale"
+            defaultValue={normalizeScale(team.estimateScale)}
+            label="Estimate scale"
+            name="estimateScale"
+            options={ESTIMATE_SCALES.map((scale) => ({
+              id: scale,
+              label: SCALE_LABELS[scale],
+            }))}
+            size="sm"
+          />
+        </Row>
+        <ToggleRow
+          defaultSelected={team.autoCloseParent ?? false}
+          label="Finish parent when last sub-issue is done"
+          name="autoCloseParent"
+        />
+        <ToggleRow
+          defaultSelected={team.subIssueInherit ?? true}
+          label="Copy parent project, cycle and labels to new sub-issues"
+          name="subIssueInherit"
+        />
+      </Section>
+
+      <Section title="Auto-archive & close rules">
+        <Row
+          hint="Applies daily once parent/sub-issues and cycles have finished."
+          label="Archive closed issues after"
+        >
+          <SelectField
+            hideLabel
+            aria-label="Archive closed issues after"
             defaultValue={ruleValue(team.autoArchivePeriod)}
             label="Archive closed issues after"
             name="autoArchivePeriod"
             options={RULE_PERIODS}
             size="sm"
           />
-          <p className="text-[11px] text-muted">
-            A closed issue moves to the archive, where it stays until somebody
-            deletes it. It waits while its parent or a sub-issue is open, or
-            until its cycle has been finished for as long.
-          </p>
+        </Row>
+        <Row
+          hint="Moves stale open issues to Canceled (skips active cycles, unfinished projects, future due dates, and running SLAs)."
+          label="Close inactive issues after"
+        >
           <SelectField
+            hideLabel
+            aria-label="Close inactive issues after"
             defaultValue={ruleValue(team.autoClosePeriod)}
             label="Close inactive issues after"
             name="autoClosePeriod"
             options={RULE_PERIODS}
             size="sm"
           />
-          <p className="text-[11px] text-muted">
-            An open issue moves to Canceled and its subscribers are told. It
-            waits while it is in an active cycle or an unfinished project, has a
-            due date still ahead, an SLA still running, or a sub-issue that is
-            not ready to close. Change its status to reopen it.
-          </p>
-        </div>
-      </section>
+        </Row>
+      </Section>
 
-      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
-        <div>
-          <h2 className="font-semibold text-foreground">Sprint Cycles</h2>
-          <p className="text-xs text-muted">
-            Configure default duration and cooldown period between cycles
-          </p>
-        </div>
-        <Switch
+      <Section title="Cycles">
+        <ToggleRow
           defaultSelected={team.cyclesEnabled ?? false}
+          hint="Automatically creates upcoming cycles on your schedule."
+          label="Enable cycles"
           name="cyclesEnabled"
-          value="true"
-        >
-          <Switch.Control>
-            <Switch.Thumb />
-          </Switch.Control>
-          <Switch.Content>
-            <Label className="!text-[13px] !font-medium !text-foreground">
-              Enable cycles: the next cycle is created automatically
-            </Label>
-          </Switch.Content>
-        </Switch>
-        <div className="grid gap-3 sm:grid-cols-2">
+        />
+        <Row label="Cycle duration (weeks)">
           <TextField
+            aria-label="Cycle duration"
             defaultValue={String(team.cycleDurationWeeks)}
             name="cycleDurationWeeks"
           >
-            <Label className="!text-[12px] !font-medium !text-muted">
-              Cycle duration (weeks)
-            </Label>
-            <Input max={8} min={1} type="number" />
+            <Label className="sr-only">Cycle duration (weeks)</Label>
+            <Input
+              className="!h-8 !min-h-8 text-[13px]"
+              max={8}
+              min={1}
+              type="number"
+            />
           </TextField>
+        </Row>
+        <Row label="Cooldown (days)">
           <TextField
+            aria-label="Cycle cooldown"
             defaultValue={String(team.cycleCooldownDays)}
             name="cycleCooldownDays"
           >
-            <Label className="!text-[12px] !font-medium !text-muted">
-              Cycle cooldown (days)
-            </Label>
-            <Input min={0} type="number" />
+            <Label className="sr-only">Cycle cooldown (days)</Label>
+            <Input className="!h-8 !min-h-8 text-[13px]" min={0} type="number" />
           </TextField>
+        </Row>
+        <Row label="Starts on">
           <SelectField
             clearable
+            hideLabel
+            aria-label="Starts on"
             defaultValue={team.cycleStartWeekday ?? undefined}
             label="Starts on"
             name="cycleStartWeekday"
             options={WEEKDAY_OPTIONS}
-            placeholder="Day the last one ended"
+            placeholder="Day last cycle ended"
             size="sm"
           />
+        </Row>
+        <Row hint={`Hour in ${team.timezone} (0–23).`} label="Starts at">
           <TextField
+            aria-label="Starts at hour"
             defaultValue={
               team.cycleStartHour != null ? String(team.cycleStartHour) : ""
             }
             name="cycleStartHour"
           >
-            <Label className="!text-[12px] !font-medium !text-muted">
-              Starts at (hour, {team.timezone})
-            </Label>
-            <Input max={23} min={0} placeholder="Same time" type="number" />
+            <Label className="sr-only">Starts at hour</Label>
+            <Input
+              className="!h-8 !min-h-8 text-[13px]"
+              max={23}
+              min={0}
+              placeholder="Same time"
+              type="number"
+            />
           </TextField>
-          <TextField defaultValue={String(team.upcomingCycles ?? 1)} name="upcomingCycles">
-            <Label className="!text-[12px] !font-medium !text-muted">
-              Upcoming cycles kept queued
-            </Label>
-            <Input max={6} min={1} type="number" />
+        </Row>
+        <Row label="Upcoming cycles queued">
+          <TextField
+            aria-label="Upcoming cycles queued"
+            defaultValue={String(team.upcomingCycles ?? 1)}
+            name="upcomingCycles"
+          >
+            <Label className="sr-only">Upcoming cycles queued</Label>
+            <Input
+              className="!h-8 !min-h-8 text-[13px]"
+              max={6}
+              min={1}
+              type="number"
+            />
           </TextField>
-        </div>
-        <p className="text-[11px] text-muted">
-          Open work moves into the next cycle when one ends, whatever the cooldown;
-          the cooldown only sets when the next one starts.
-        </p>
-        <div className="grid gap-3 sm:grid-cols-2">
+        </Row>
+        <Row label="Unfinished issues at cycle end">
           <SelectField
+            hideLabel
+            aria-label="Unfinished issues at cycle end"
             defaultValue={team.cycleRolloverPolicy ?? "carry"}
             label="Unfinished issues at the end of a cycle"
             name="cycleRolloverPolicy"
             options={ROLLOVER_OPTIONS}
             size="sm"
           />
+        </Row>
+        <Row label="Carry finished issues (cycles)">
           <TextField
+            aria-label="Carry finished issues for cycles"
             defaultValue={String(team.cycleCarryCompletedCycles ?? 0)}
             name="cycleCarryCompletedCycles"
           >
-            <Label className="!text-[12px] !font-medium !text-muted">
-              Carry finished issues for (cycles)
-            </Label>
-            <Input max={4} min={0} type="number" />
+            <Label className="sr-only">Carry finished issues for (cycles)</Label>
+            <Input
+              className="!h-8 !min-h-8 text-[13px]"
+              max={4}
+              min={0}
+              type="number"
+            />
           </TextField>
-        </div>
-        <div className="space-y-3">
-          <Switch
-            defaultSelected={team.cycleAutoAssignDueDate ?? false}
-            name="cycleAutoAssignDueDate"
-            value="true"
-          >
-            <Switch.Control>
-              <Switch.Thumb />
-            </Switch.Control>
-            <Switch.Content>
-              <Label className="!text-[13px] !font-medium !text-foreground">
-                Put issues due inside the active cycle into it
-              </Label>
-            </Switch.Content>
-          </Switch>
+        </Row>
+        <ToggleRow
+          defaultSelected={team.cycleAutoAssignDueDate ?? false}
+          label="Put issues due inside active cycle into it"
+          name="cycleAutoAssignDueDate"
+        />
+        <Row label="Default cycle assignee">
           <SelectField
             clearable
+            hideLabel
+            aria-label="Default cycle assignee"
             defaultValue={team.cycleDefaultAssigneeId ?? undefined}
             label="Assign unassigned cycle issues to"
             name="cycleDefaultAssigneeId"
@@ -382,117 +435,107 @@ export function TeamSettingsForm({
             placeholder="Leave unassigned"
             size="sm"
           />
-        </div>
-      </section>
+        </Row>
+      </Section>
 
-      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
-        <div>
-          <h2 className="font-semibold text-foreground">Integrations</h2>
-          <p className="text-xs text-muted">
-            Connect GitHub and Slack for automated notifications and workflows
-          </p>
-        </div>
-        <div className="space-y-3">
-          <TextField defaultValue={team.githubRepo ?? ""} name="githubRepo">
-            <Label className="!text-[12px] !font-medium !text-muted">
-              GitHub repository (owner/repo)
-            </Label>
-            <Input placeholder="e.g. acme/web-app" />
-          </TextField>
-          <p className="text-[11px] text-muted">
-            Webhook URL is /api/github/webhook. Set GITHUB_WEBHOOK_SECRET and
-            GITHUB_TOKEN. A pull request title or branch must include this
-            team&apos;s issue key.
-          </p>
-          <Switch
-            defaultSelected={team.githubMergeCompletes}
-            name="githubMergeCompletes"
-            value="true"
-          >
-            <Switch.Control>
-              <Switch.Thumb />
-            </Switch.Control>
-            <Switch.Content>
-              <Label className="!text-[13px] !font-medium !text-foreground">
-                Auto-complete when a linked GitHub PR merges
-              </Label>
-            </Switch.Content>
-          </Switch>
+      <Section title="Integrations">
+        <Row
+          hint="Webhook: /api/github/webhook. Include the issue key in PR titles or branches."
+          label="GitHub repository"
+        >
           <TextField
+            aria-label="GitHub repository"
+            defaultValue={team.githubRepo ?? ""}
+            name="githubRepo"
+          >
+            <Label className="sr-only">GitHub repository</Label>
+            <Input
+              className="!h-8 !min-h-8 text-[13px]"
+              placeholder="owner/repo"
+            />
+          </TextField>
+        </Row>
+        <ToggleRow
+          defaultSelected={team.githubMergeCompletes}
+          label="Auto-complete on merged GitHub PR"
+          name="githubMergeCompletes"
+        />
+        <Row
+          hint="Webhook: /api/gitlab/webhook (Merge request events)."
+          label="GitLab project"
+        >
+          <TextField
+            aria-label="GitLab project"
             defaultValue={team.gitlabProject ?? ""}
             name="gitlabProject"
           >
-            <Label className="!text-[12px] !font-medium !text-muted">
-              GitLab project (group/project)
-            </Label>
-            <Input placeholder="e.g. acme/web-app" />
+            <Label className="sr-only">GitLab project</Label>
+            <Input
+              className="!h-8 !min-h-8 text-[13px]"
+              placeholder="group/project"
+            />
           </TextField>
-          <p className="text-[11px] text-muted">
-            Webhook URL is /api/gitlab/webhook with the Merge request events
-            trigger. Set GITLAB_WEBHOOK_SECRET and use it as the webhook secret
-            token. A merge request title, description or branch must include
-            this team&apos;s issue key. Merging completes issues the same way as
-            GitHub.
-          </p>
+        </Row>
+        <Row
+          hint="Receives alerts on issue creation, assignment, and status changes."
+          label="Slack incoming webhook"
+        >
           <TextField
+            aria-label="Slack incoming webhook"
             defaultValue={team.slackWebhookUrl ?? ""}
             name="slackWebhookUrl"
           >
-            <Label className="!text-[12px] !font-medium !text-muted">
-              Slack incoming webhook
-            </Label>
-            <Input placeholder="https://hooks.slack.com/services/..." />
-          </TextField>
-          <p className="text-[11px] text-muted">
-            Receives automated alerts on issue creation, assignment, and status
-            updates
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <TextField defaultValue={team.slackTeamId ?? ""} name="slackTeamId">
-              <Label className="!text-[12px] !font-medium !text-muted">
-                Slack workspace id
-              </Label>
-              <Input placeholder="T01234567" />
-            </TextField>
-            <TextField
-              defaultValue={team.slackChannelId ?? ""}
-              name="slackChannelId"
-            >
-              <Label className="!text-[12px] !font-medium !text-muted">
-                Slack channel id (optional)
-              </Label>
-              <Input placeholder="C01234567" />
-            </TextField>
-          </div>
-          <p className="text-[11px] text-muted">
-            Routes /verk commands, @mentions and the message shortcut from this
-            Slack workspace (or one channel) to this team. Slack users act as
-            the Verk member with the same email. Leave the channel empty to
-            cover the whole workspace; leave both empty to use SLACK_TEAM_SLUG.
-          </p>
-        </div>
-      </section>
-
-      <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
-        <div>
-          <h2 className="font-semibold text-foreground">Triage & SLA</h2>
-          <p className="text-xs text-muted">
-            Configure default triage ownership, operational windows, and
-            priority resolution targets
-          </p>
-        </div>
-        <div className="space-y-3">
-          <input name="triageSetting" type="hidden" value="1" />
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              defaultChecked={team.triageEnabled}
-              name="triageEnabled"
-              type="checkbox"
+            <Label className="sr-only">Slack incoming webhook</Label>
+            <Input
+              className="!h-8 !min-h-8 text-[13px]"
+              placeholder="https://hooks.slack.com/..."
             />
-            Enable Triage and automatic routing
-          </label>
+          </TextField>
+        </Row>
+        <Row
+          hint="Routes /verk commands and mentions to this team."
+          label="Slack workspace ID"
+        >
+          <TextField
+            aria-label="Slack workspace id"
+            defaultValue={team.slackTeamId ?? ""}
+            name="slackTeamId"
+          >
+            <Label className="sr-only">Slack workspace id</Label>
+            <Input
+              className="!h-8 !min-h-8 text-[13px]"
+              placeholder="T01234567"
+            />
+          </TextField>
+        </Row>
+        <Row hint="Optional — leave empty to cover whole workspace." label="Slack channel ID">
+          <TextField
+            aria-label="Slack channel id"
+            defaultValue={team.slackChannelId ?? ""}
+            name="slackChannelId"
+          >
+            <Label className="sr-only">Slack channel id</Label>
+            <Input
+              className="!h-8 !min-h-8 text-[13px]"
+              placeholder="C01234567"
+            />
+          </TextField>
+        </Row>
+      </Section>
+
+      <Section title="Triage & SLA">
+        <input name="triageSetting" type="hidden" value="1" />
+        <ToggleRow
+          defaultSelected={team.triageEnabled}
+          hint="Route incoming issues through the Triage queue first."
+          label="Enable triage"
+          name="triageEnabled"
+        />
+        <Row label="Default triage owner">
           <SelectField
             clearable
+            hideLabel
+            aria-label="Default triage owner"
             defaultValue={team.triageOwnerId ?? undefined}
             label="Default triage owner"
             name="triageOwnerId"
@@ -500,67 +543,95 @@ export function TeamSettingsForm({
               id: member.user.id,
               label: member.user.name ?? member.user.email,
             }))}
-            placeholder="None (unassigned queue)"
+            placeholder="Unassigned queue"
             size="sm"
           />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <TextField defaultValue={team.timezone} name="timezone">
-              <Label className="!text-[12px] !font-medium !text-muted">
-                SLA timezone
-              </Label>
-              <Input placeholder="UTC" />
-            </TextField>
-            <TextField defaultValue={team.slaWeekdays} name="slaWeekdays">
-              <Label className="!text-[12px] !font-medium !text-muted">
-                SLA active weekdays (1=Mon … 7=Sun)
-              </Label>
-              <Input />
-            </TextField>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
+        </Row>
+        <Row label="SLA timezone">
+          <TextField
+            aria-label="SLA timezone"
+            defaultValue={team.timezone}
+            name="timezone"
+          >
+            <Label className="sr-only">SLA timezone</Label>
+            <Input className="!h-8 !min-h-8 text-[13px]" placeholder="UTC" />
+          </TextField>
+        </Row>
+        <Row hint="1 = Mon … 7 = Sun." label="Active weekdays">
+          <TextField
+            aria-label="SLA active weekdays"
+            defaultValue={team.slaWeekdays}
+            name="slaWeekdays"
+          >
+            <Label className="sr-only">SLA active weekdays</Label>
+            <Input className="!h-8 !min-h-8 text-[13px]" />
+          </TextField>
+        </Row>
+        <Row label="Operating hours">
+          <div className="grid grid-cols-2 gap-2">
             <TextField
+              aria-label="Operating start hour"
               defaultValue={String(team.slaStartHour)}
               name="slaStartHour"
             >
-              <Label className="!text-[12px] !font-medium !text-muted">
-                Operating start hour (0-23)
-              </Label>
-              <Input max={23} min={0} type="number" />
+              <Label className="sr-only">Start hour</Label>
+              <Input
+                className="!h-8 !min-h-8 text-[13px]"
+                max={23}
+                min={0}
+                placeholder="Start"
+                type="number"
+              />
             </TextField>
-            <TextField defaultValue={String(team.slaEndHour)} name="slaEndHour">
-              <Label className="!text-[12px] !font-medium !text-muted">
-                Operating end hour (1-24)
-              </Label>
-              <Input max={24} min={1} type="number" />
+            <TextField
+              aria-label="Operating end hour"
+              defaultValue={String(team.slaEndHour)}
+              name="slaEndHour"
+            >
+              <Label className="sr-only">End hour</Label>
+              <Input
+                className="!h-8 !min-h-8 text-[13px]"
+                max={24}
+                min={1}
+                placeholder="End"
+                type="number"
+              />
             </TextField>
           </div>
-          <div>
-            <p className="text-xs font-medium text-foreground">
-              Priority SLA targets (hours to resolve)
-            </p>
-            <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {SLA_KEYS.map((key) => (
-                <TextField
-                  key={key}
-                  defaultValue={
-                    slaRecord[key] != null ? String(slaRecord[key]) : ""
-                  }
-                  name={`sla_${key}`}
-                >
-                  <Label className="!text-[12px] !font-medium !text-muted">
-                    {key}
-                  </Label>
-                  <Input min={0} placeholder="Hours" type="number" />
-                </TextField>
-              ))}
-            </div>
+        </Row>
+        <div className="space-y-2.5 px-4 py-3.5">
+          <div className="text-[13px] font-medium text-foreground">
+            Priority SLA targets (hours)
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+            {SLA_KEYS.map((key) => (
+              <TextField
+                key={key}
+                defaultValue={
+                  slaRecord[key] != null ? String(slaRecord[key]) : ""
+                }
+                name={`sla_${key}`}
+              >
+                <Label className="!text-[11px] !font-medium !text-muted">
+                  {key}
+                </Label>
+                <Input
+                  className="!h-8 !min-h-8 text-[12px]"
+                  min={0}
+                  placeholder="—"
+                  type="number"
+                />
+              </TextField>
+            ))}
           </div>
         </div>
-      </section>
+      </Section>
 
-      <Button className="h-8 text-[12px]" size="sm" type="submit">
-        Save settings
-      </Button>
+      <div className="flex justify-end pt-1">
+        <Button className="h-8 px-4 text-[12px]" size="sm" type="submit">
+          Save changes
+        </Button>
+      </div>
     </ActionForm>
   );
 }
@@ -573,26 +644,41 @@ export function TeamDeleteForm({
   teamSlug: string;
 }) {
   return (
-    <Form
-      action={action}
-      className="space-y-3 rounded-xl border border-danger/40 bg-overlay p-5 shadow-sm"
-    >
-      <h2 className="font-semibold text-danger">Danger zone</h2>
-      <p className="text-sm text-muted">
-        Type <code>{teamSlug}</code> to permanently delete this team.
-      </p>
-      <TextField name="confirm">
-        <Label className="sr-only !text-[12px]">Confirm slug</Label>
-        <Input placeholder={teamSlug} />
-      </TextField>
-      <Button
-        className="h-8 text-[12px]"
-        size="sm"
-        type="submit"
-        variant="danger"
+    <section className="space-y-2">
+      <h2 className="px-0.5 text-[12px] font-medium text-danger">
+        Danger zone
+      </h2>
+      <Form
+        action={action}
+        className="flex flex-col gap-3 rounded-lg border border-danger/30 bg-surface/40 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
       >
-        Delete team
-      </Button>
-    </Form>
+        <div className="min-w-0">
+          <div className="text-[13px] font-medium text-foreground">
+            Delete team
+          </div>
+          <p className="mt-0.5 text-[12px] text-muted">
+            Type <code className="font-mono">{teamSlug}</code> to permanently
+            delete this team.
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <TextField name="confirm">
+            <Label className="sr-only">Confirm slug</Label>
+            <Input
+              className="!h-8 !min-h-8 w-36 text-[12px]"
+              placeholder={teamSlug}
+            />
+          </TextField>
+          <Button
+            className="h-8 shrink-0 text-[12px]"
+            size="sm"
+            type="submit"
+            variant="danger"
+          >
+            Delete
+          </Button>
+        </div>
+      </Form>
+    </section>
   );
 }

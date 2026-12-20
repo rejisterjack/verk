@@ -54,7 +54,7 @@ export function AskSettings({
   }
 
   return (
-    <div className="space-y-4 rounded-xl border border-separator bg-overlay p-5 text-sm shadow-sm">
+    <div className="space-y-4 rounded-lg border border-separator bg-surface/40 p-4 text-sm">
       <div className="space-y-1">
         <h2 className="font-semibold text-foreground">Public link</h2>
         {link ? (

@@ -120,7 +120,7 @@ export function ProjectStatesEditor({
       ) : null}
 
       <form
-        className="space-y-3 rounded-xl border border-separator bg-overlay p-4"
+        className="space-y-3 rounded-lg border border-separator bg-surface/40 p-4"
         onSubmit={(e) => void handleCreate(e)}
       >
         <h2 className="text-[13px] font-semibold text-foreground">

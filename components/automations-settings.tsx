@@ -283,7 +283,7 @@ export function AutomationsSettings({
         )}
       </section>
 
-      <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+      <section className="space-y-3 rounded-lg border border-separator bg-surface/40 p-4">
         <h2 className="text-[13px] font-semibold text-foreground">
           New automation
         </h2>

@@ -172,7 +172,7 @@ export function WorkflowEditor({
       ) : null}
 
       <form
-        className="flex flex-wrap items-end gap-3 rounded-xl border border-separator bg-overlay p-4 shadow-sm"
+        className="flex flex-wrap items-end gap-3 rounded-lg border border-separator bg-surface/40 p-4"
         onSubmit={(event) => {
           event.preventDefault();
           if (!name.trim()) return;
@@ -238,7 +238,7 @@ export function WorkflowEditor({
           return (
             <li
               key={row.id}
-              className="space-y-3 rounded-xl border border-separator bg-overlay p-4 text-sm shadow-sm"
+              className="space-y-3 rounded-lg border border-separator bg-surface/40 p-4 text-sm shadow-sm"
             >
               <div className="flex flex-wrap items-center gap-2.5">
                 <StatusColorPicker

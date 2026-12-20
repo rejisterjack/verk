@@ -56,7 +56,7 @@ export function ApiKeysSettings({
     <div className="space-y-6">
       <Form
         data-compact-form
-        className="flex flex-wrap items-end gap-2.5 rounded-xl border border-separator bg-overlay p-4 shadow-sm"
+        className="flex flex-wrap items-end gap-2.5 rounded-lg border border-separator bg-surface/40 p-4"
         onSubmit={async (e) => {
           e.preventDefault();
           const form = e.currentTarget;

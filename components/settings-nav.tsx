@@ -88,7 +88,7 @@ const NAV_GROUPS: SettingsGroup[] = [
       },
       {
         key: "account",
-        hrefFor: (teamSlug) => `/account?team=${encodeURIComponent(teamSlug)}`,
+        path: "/account",
         label: "settings.general",
         rawLabel: "Account",
         icon: UserCircleIcon,

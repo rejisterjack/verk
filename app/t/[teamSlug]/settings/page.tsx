@@ -40,8 +40,8 @@ export default async function SettingsPage({
   return (
     <SettingsShell className="space-y-8" width="sm">
       <SettingsHeader
-        description="Manage team name, identifier, estimates, and ownership."
-        title="Team settings"
+        description="Manage team name, identifier, estimates, cycles, integrations, and ownership."
+        title="General"
       />
 
       {canAdmin ? (

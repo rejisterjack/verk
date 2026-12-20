@@ -489,24 +489,32 @@
   padding-inline: 0.625rem;
 }
 
-/* Sleek thin scrollbars for board columns and horizontal canvas */
-.verk-scroll-thin {
-  scrollbar-width: thin;
-  scrollbar-color: oklch(0.6 0.015 250 / 0.28) transparent;
-}
+/* Sleek thin scrollbars for sidebars, board columns, and horizontal canvas */
 .verk-scroll-thin::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 .verk-scroll-thin::-webkit-scrollbar-track {
   background: transparent;
 }
+.verk-scroll-thin::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
 .verk-scroll-thin::-webkit-scrollbar-thumb {
-  background: oklch(0.6 0.015 250 / 0.28);
+  background: color-mix(in oklch, var(--foreground) 16%, transparent);
   border-radius: 9999px;
 }
 .verk-scroll-thin::-webkit-scrollbar-thumb:hover {
-  background: oklch(0.55 0.015 250 / 0.45);
+  background: color-mix(in oklch, var(--foreground) 30%, transparent);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .verk-scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--foreground) 18%, transparent)
+      transparent;
+  }
 }
 
 /* HeroUI derives every component radius from its --radius token (buttons ×3,

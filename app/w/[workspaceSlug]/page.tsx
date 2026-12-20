@@ -309,7 +309,7 @@ export default async function WorkspacePage({
 
         {/* Summary KPI strip */}
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-separator bg-overlay px-4 py-3 shadow-sm">
+          <div className="rounded-lg border border-separator bg-surface/40 px-4 py-3">
             <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
               Teams
             </p>
@@ -317,7 +317,7 @@ export default async function WorkspacePage({
               {teams.length}
             </p>
           </div>
-          <div className="rounded-xl border border-separator bg-overlay px-4 py-3 shadow-sm">
+          <div className="rounded-lg border border-separator bg-surface/40 px-4 py-3">
             <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
               Members
             </p>
@@ -325,7 +325,7 @@ export default async function WorkspacePage({
               {members.length}
             </p>
           </div>
-          <div className="rounded-xl border border-separator bg-overlay px-4 py-3 shadow-sm">
+          <div className="rounded-lg border border-separator bg-surface/40 px-4 py-3">
             <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
               Pending invites
             </p>
@@ -347,7 +347,7 @@ export default async function WorkspacePage({
         />
 
         {/* Teams */}
-        <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <section className="space-y-4 rounded-lg border border-separator bg-surface/40 p-4">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-[14px] font-semibold text-foreground">
@@ -427,7 +427,7 @@ export default async function WorkspacePage({
         </section>
 
         {/* Members */}
-        <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <section className="space-y-4 rounded-lg border border-separator bg-surface/40 p-4">
           <div>
             <h2 className="text-[14px] font-semibold text-foreground">
               Members
@@ -497,7 +497,7 @@ export default async function WorkspacePage({
               teams={teams.map((team) => ({ id: team.id, label: team.name }))}
               workspaceId={workspaceId}
             />
-            <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+            <section className="space-y-4 rounded-lg border border-separator bg-surface/40 p-4">
               <div>
                 <h2 className="text-[14px] font-semibold text-foreground">
                   Workspace settings
@@ -511,7 +511,7 @@ export default async function WorkspacePage({
                 name={membership.workspace.name}
               />
             </section>
-            <section className="space-y-4 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+            <section className="space-y-4 rounded-lg border border-separator bg-surface/40 p-4">
               <div>
                 <h2 className="text-[14px] font-semibold text-foreground">
                   Display defaults

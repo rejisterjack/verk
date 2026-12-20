@@ -382,7 +382,7 @@ export default async function ImportPage({
       {checkpoints[0] ? (
         <section
           id="checkpoint"
-          className="mb-6 space-y-2 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
+          className="mb-6 space-y-2 rounded-lg border border-separator bg-surface/40 p-4"
         >
           <h2 className="text-[14px] font-semibold text-foreground">
             Last checked against Linear
@@ -669,7 +669,7 @@ export default async function ImportPage({
         <details
           id="import-authors"
           open={query.authors !== undefined}
-          className="mb-6 space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
+          className="mb-6 space-y-3 rounded-lg border border-separator bg-surface/40 p-4"
         >
           <summary className="cursor-pointer text-[14px] font-semibold text-foreground">
             Unmatched authors
@@ -744,7 +744,7 @@ export default async function ImportPage({
       ) : null}
       {parked && (parked.count > 0 || manifests.length > 0) ? (
         <section
-          className="mb-6 space-y-2 rounded-xl border border-separator bg-overlay p-5 shadow-sm"
+          className="mb-6 space-y-2 rounded-lg border border-separator bg-surface/40 p-4"
           id="migration-history"
         >
           <h2 className="text-[14px] font-semibold text-foreground">
@@ -787,7 +787,7 @@ export default async function ImportPage({
         </section>
       ) : null}
       {runs.length > 1 ? (
-        <section className="mb-6 space-y-2 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <section className="mb-6 space-y-2 rounded-lg border border-separator bg-surface/40 p-4">
           <h2 className="text-[14px] font-semibold text-foreground">
             Earlier imports
           </h2>
@@ -835,7 +835,7 @@ export default async function ImportPage({
       ) : null}
 
       <div className="space-y-5">
-        <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <section className="space-y-3 rounded-lg border border-separator bg-surface/40 p-4">
           <h2 className="text-[14px] font-semibold text-foreground">
             CSV import
           </h2>
@@ -859,7 +859,7 @@ export default async function ImportPage({
           </form>
         </section>
 
-        <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <section className="space-y-3 rounded-lg border border-separator bg-surface/40 p-4">
           <h2 className="text-[14px] font-semibold text-foreground">
             Linear API import
           </h2>
@@ -876,7 +876,7 @@ export default async function ImportPage({
           />
         </section>
 
-        <section className="space-y-3 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+        <section className="space-y-3 rounded-lg border border-separator bg-surface/40 p-4">
           <h2 className="text-[14px] font-semibold text-foreground">
             Export in Linear&rsquo;s shape
           </h2>

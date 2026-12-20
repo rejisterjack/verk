@@ -171,7 +171,7 @@ export default async function WebhooksPage({
         </ul>
       ) : null}
 
-      <section className="mt-6 rounded-xl border border-separator bg-overlay p-5 shadow-sm">
+      <section className="mt-6 rounded-lg border border-separator bg-surface/40 p-4">
         <h2 className="text-sm font-semibold text-foreground">
           Recent deliveries
         </h2>

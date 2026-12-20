@@ -152,7 +152,7 @@ export default async function LabelsSettingsPage({
         description="Labels for filtering, shared across this team or the whole workspace"
         title="Labels"
       />
-      <div className="mb-5 rounded-xl border border-separator bg-overlay p-4 shadow-sm">
+      <div className="mb-5 rounded-lg border border-separator bg-surface/40 p-4">
         <CreateLabelForm action={create} canShare={canManageWorkspace} />
       </div>
       {labels.length === 0 ? (
