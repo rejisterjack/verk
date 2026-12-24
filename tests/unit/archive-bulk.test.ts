@@ -5,19 +5,40 @@ const db = vi.hoisted(() => ({
     findFirst: vi.fn(),
     findMany: vi.fn(),
     update: vi.fn(),
-    updateMany: vi.fn(),
-    deleteMany: vi.fn(),
+    // Writes answer with the shape a query returns, because callers read `count`.
+    updateMany: vi.fn(async () => ({ count: 0 })),
+    deleteMany: vi.fn(async () => ({ count: 0 })),
   },
+  issueNumberAlias: { findMany: vi.fn(async () => []) },
   issueDeletion: {
     createMany: vi.fn(),
     upsert: vi.fn(),
     findMany: vi.fn(),
     updateMany: vi.fn(),
   },
-  issueLabel: { createMany: vi.fn(), deleteMany: vi.fn() },
-  label: { count: vi.fn() },
+  issueLabel: {
+    createMany: vi.fn(async () => ({ count: 0 })),
+    deleteMany: vi.fn(async () => ({ count: 0 })),
+    findMany: vi.fn(async () => []),
+  },
+  label: { count: vi.fn(async () => 0), findMany: vi.fn(async () => []) },
+  workspaceMember: { findUnique: vi.fn(async () => null) },
+  statusRule: { findFirst: vi.fn(async () => null) },
+  issueReader: { findMany: vi.fn(async () => []) },
+  user: { findMany: vi.fn(async () => []) },
+  // A complete default workflow, so the workflow service has nothing to create.
+  workflowStatus: {
+    findMany: vi.fn(async () =>
+      ["backlog", "unstarted", "started", "completed", "canceled", "duplicate"].map(
+        (type, position) => ({ id: type, key: type, type, position }),
+      ),
+    ),
+  },
+  project: { count: vi.fn(async () => 0) },
+  domainEvent: { create: vi.fn(async (args) => ({ id: "e1", ...args?.data })) },
   team: { findUnique: vi.fn() },
   membership: { findMany: vi.fn(), findUnique: vi.fn() },
+  $queryRaw: vi.fn(async () => []),
   $transaction: vi.fn(),
 }));
 
@@ -60,6 +81,17 @@ beforeEach(() => {
     guestProjectIds: [],
     user: { disabled: false },
   });
+  // The defaults `clearAllMocks` wiped: reads answer with nothing, writes with
+  // the shape a query returns.
+  db.issue.updateMany.mockResolvedValue({ count: 0 });
+  db.issue.deleteMany.mockResolvedValue({ count: 0 });
+  db.issueLabel.createMany.mockResolvedValue({ count: 0 });
+  db.issueLabel.deleteMany.mockResolvedValue({ count: 0 });
+  db.label.count.mockResolvedValue(0);
+  db.label.findMany.mockResolvedValue([]);
+  db.issueLabel.findMany.mockResolvedValue([]);
+  db.project.count.mockResolvedValue(0);
+  db.$queryRaw.mockResolvedValue([]);
   db.$transaction.mockResolvedValue([]);
 });
 
@@ -256,8 +288,23 @@ describe("bulkUpdateIssues", () => {
     db.issue.findMany.mockResolvedValue([issue(1)]);
     db.issue.findFirst.mockResolvedValue(issue(1));
     db.label.count.mockResolvedValue(2);
+    // The two labels the patch names, as the label write reads them back.
+    db.label.findMany.mockResolvedValue([
+      { id: id(5), name: "Five", teamId: "t1" },
+      { id: id(6), name: "Six", teamId: "t1" },
+    ]);
+    // The issue already carries the label the patch removes.
+    db.issueLabel.findMany.mockResolvedValue([
+      { issueId: id(1), labelId: id(6), label: { name: "Six" } },
+    ]);
+    // The label write locks the issue row, then updates it: the lock must find
+    // the issue and the revision check needs one row changed.
+    db.$queryRaw.mockResolvedValue([{ id: id(1) }]);
+    db.issue.updateMany.mockResolvedValue({ count: 1 });
     db.$transaction.mockImplementation(async (ops: unknown) =>
-      typeof ops === "function" ? (ops as (tx: typeof db) => unknown)(db) : Promise.all(ops as Promise<unknown>[]),
+      typeof ops === "function"
+        ? (ops as (tx: typeof db) => unknown)(db)
+        : Promise.all(ops as Promise<unknown>[]),
     );
     const result = await bulkUpdateIssues(
       "t1",
