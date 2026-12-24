@@ -9,7 +9,7 @@ Start with the row that matches what you are doing. The [README](../README.md) s
 | **Contributing code** | [CONTRIBUTING.md](../CONTRIBUTING.md), then [architecture.md](architecture.md) and [testing.md](testing.md); migrations in [migrations.md](migrations.md); a local database in [local-database.md](local-database.md) |
 | **Integrating (REST, webhooks, SDK)** | the OpenAPI document at `GET /api/openapi` on your host, [webhooks.md](webhooks.md), and the SDK guide at [`sdk/README.md`](../sdk/README.md) |
 | **Connecting an AI agent** | [mcp.md](mcp.md) to connect a host, [agent-quickstart.md](agent-quickstart.md) for the first session, `/llms.txt` on your host, and the portable skill at [`.agents/skills/verk`](../.agents/skills/verk/SKILL.md) |
-| **Working on Verk with an AI agent** | [AGENTS.md](../AGENTS.md) — invariants, traps and gates |
+| **Working on Verk with an AI agent** | [AGENTS.md](../AGENTS.md) — invariants, traps and gates; for the Rust desktop rewrite read [desktop-plan.md](desktop-plan.md) first |
 | **Running a specific integration** | [integrations/](integrations/): Slack, SAML/SCIM, email intake, Sentry, GitHub/GitLab |
 
 ## Reference
@@ -24,6 +24,7 @@ Start with the row that matches what you are doing. The [README](../README.md) s
 | [deployment.md](deployment.md) | Deploy, upgrade, rollback, cron topology, observability |
 | [environments.md](environments.md) | Development, integration, staging and production; per-workspace controls, the outbound-effects switch, and the revision a server records |
 | [docker.md](docker.md) | The optional container image and compose stack: Postgres with pgvector, the app, the cron sidecar |
+| [desktop-plan.md](desktop-plan.md) | The plan for the Rust, SQLite and Tauri desktop rewrite: architecture, design rules, phases 0–7 and the rules for AI agents |
 | [knowledge-phases-agents.md](knowledge-phases-agents.md) | Rollout flags, deployment variables, permission matrices, MCP resources, recovery |
 | [agent-quickstart.md](agent-quickstart.md) | Connect an agent over MCP in one sitting |
 | [mcp.md](mcp.md) | The MCP server: connect a host with a URL (OAuth), setup per host, the read-only endpoint, API keys for scripts, FAQ |
