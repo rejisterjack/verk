@@ -71,7 +71,7 @@ Do not try another surface to bypass a role failure; REST, GraphQL, UI, and MCP 
 
 ## Tool routing
 
-Use `tools/list` before relying on this grouping. The current server has 80 tools and ten resources.
+Use `tools/list` before relying on this grouping. The current server has 81 tools and ten resources.
 
 - Personal member credentials support `list_notifications`, `update_notifications`, `get_issue_schedule`, `update_issue_schedule` and `list_issue_state_history` within one team.
 
