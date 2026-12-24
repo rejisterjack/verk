@@ -1,0 +1,498 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::Serialize;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_autostart::ManagerExt as AutostartExt;
+use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
+use tokio::sync::oneshot;
+use tracing::{info, warn};
+use verk_services::operations::create_backup;
+use verk_services::{AppConfig, AppServices};
+
+pub struct DesktopState {
+    pub services: AppServices,
+    pub run_in_background: Arc<AtomicBool>,
+    pub server_url: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopStatus {
+    pub version: &'static str,
+    pub server_url: String,
+    pub data_dir: String,
+    pub run_in_background: bool,
+    pub autostart_enabled: bool,
+    pub keyring_available: bool,
+}
+
+/// Converts a `verk://` deep link into an in-app hash/path route.
+pub fn route_from_deep_link(url: &str) -> String {
+    let trimmed = url.trim().trim_start_matches("verk://");
+    if trimmed.is_empty() || trimmed == "home" {
+        return "/".to_string();
+    }
+    if trimmed == "new" || trimmed == "quick-capture" {
+        return "/quick-capture".to_string();
+    }
+    if let Some(ident) = trimmed.strip_prefix("issue/") {
+        return format!("/resolve/issue/{ident}");
+    }
+    format!("/{trimmed}")
+}
+
+fn focus_and_navigate(app: &AppHandle, route: &str) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        let _ = win.emit("verk://navigate", route);
+    }
+}
+
+fn open_quick_capture_window(app: &AppHandle, server_url: &str) {
+    if let Some(existing) = app.get_webview_window("quick-capture") {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return;
+    }
+    let url = format!("{server_url}/quick-capture");
+    if let Ok(parsed) = url.parse() {
+        let _ = WebviewWindowBuilder::new(app, "quick-capture", WebviewUrl::External(parsed))
+            .title("Quick Capture — Verk")
+            .inner_size(560.0, 380.0)
+            .resizable(false)
+            .center()
+            .always_on_top(true)
+            .build();
+    }
+}
+
+#[tauri::command]
+async fn get_desktop_status(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<DesktopStatus, String> {
+    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+    Ok(DesktopStatus {
+        version: env!("CARGO_PKG_VERSION"),
+        server_url: state.server_url.clone(),
+        data_dir: state.services.config.data_dir.display().to_string(),
+        run_in_background: state.run_in_background.load(Ordering::Relaxed),
+        autostart_enabled,
+        keyring_available: state.services.secrets.keyring_available(),
+    })
+}
+
+#[tauri::command]
+async fn set_background_mode(
+    enabled: bool,
+    state: State<'_, DesktopState>,
+) -> Result<bool, String> {
+    state.run_in_background.store(enabled, Ordering::Relaxed);
+    Ok(enabled)
+}
+
+#[tauri::command]
+async fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let mgr = app.autolaunch();
+    if enabled {
+        mgr.enable().map_err(|e| e.to_string())?;
+    } else {
+        mgr.disable().map_err(|e| e.to_string())?;
+    }
+    Ok(enabled)
+}
+
+#[tauri::command]
+async fn send_native_notification(
+    app: AppHandle,
+    title: String,
+    body: String,
+) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title(&title)
+        .body(&body)
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn open_new_window(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    path: String,
+    title: Option<String>,
+) -> Result<(), String> {
+    let label = format!("window-{}", verk_domain::new_id());
+    let full = format!("{}{}", state.server_url, path);
+    let parsed = full.parse().map_err(|e| format!("Invalid URL: {e}"))?;
+    WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(parsed))
+        .title(title.unwrap_or_else(|| "Verk".to_string()))
+        .inner_size(1200.0, 800.0)
+        .center()
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_quick_capture(app: AppHandle, state: State<'_, DesktopState>) -> Result<(), String> {
+    open_quick_capture_window(&app, &state.server_url);
+    Ok(())
+}
+
+#[tauri::command]
+async fn trigger_local_backup(state: State<'_, DesktopState>) -> Result<serde_json::Value, String> {
+    create_backup(
+        &state.services.db,
+        &state.services.config.backups_dir,
+        "desktop",
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Phase 7 Rollback Command: finds the most recent `pre-upgrade` SQLite backup, verifies its
+/// integrity, and restores it safely (keeping a safety copy of the current DB).
+#[tauri::command]
+async fn rollback_last_upgrade(state: State<'_, DesktopState>) -> Result<String, String> {
+    let dir = &state.services.config.backups_dir;
+    let mut candidates: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("verk-backup-pre-upgrade-") && n.ends_with(".db"))
+        })
+        .collect();
+    candidates.sort();
+    let latest = candidates
+        .pop()
+        .ok_or_else(|| "No pre-upgrade backup found to roll back to".to_string())?;
+    let restored =
+        verk_services::operations::restore_backup(&latest, &state.services.config.db_path)
+            .await
+            .map_err(|e| e.to_string())?;
+    Ok(restored.display().to_string())
+}
+
+/// One-click MCP configuration installer for Cursor, Claude Desktop, Codex, VS Code, Windsurf.
+#[tauri::command]
+async fn setup_mcp_client(
+    state: State<'_, DesktopState>,
+    client: String,
+    api_key: String,
+) -> Result<String, String> {
+    let home = directories::BaseDirs::new()
+        .map(|b| b.home_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let target = match client.to_lowercase().as_str() {
+        "cursor" => home.join(".cursor").join("mcp.json"),
+        "claude" => home.join(".claude").join("mcp.json"),
+        "codex" => home.join(".codex").join("mcp.json"),
+        "vscode" => home.join(".vscode").join("mcp.json"),
+        "windsurf" => home
+            .join(".codeium")
+            .join("windsurf")
+            .join("mcp_config.json"),
+        other => return Err(format!("Unsupported MCP client: {other}")),
+    };
+
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut existing: serde_json::Value = if target.exists() {
+        serde_json::from_str(&std::fs::read_to_string(&target).unwrap_or_default())
+            .unwrap_or_else(|_| serde_json::json!({}))
+    } else {
+        serde_json::json!({})
+    };
+    if existing
+        .get("mcpServers")
+        .and_then(|v| v.as_object())
+        .is_none()
+    {
+        existing["mcpServers"] = serde_json::json!({});
+    }
+    existing["mcpServers"]["verk"] = serde_json::json!({
+        "url": format!("{}/api/mcp", state.server_url),
+        "headers": {
+            "Authorization": format!("Bearer {api_key}")
+        }
+    });
+    let pretty = serde_json::to_string_pretty(&existing).map_err(|e| e.to_string())?;
+    std::fs::write(&target, pretty).map_err(|e| e.to_string())?;
+    Ok(target.display().to_string())
+}
+
+pub fn run() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt()
+        .json()
+        .with_env_filter(filter)
+        .try_init();
+
+    let runtime = tokio::runtime::Runtime::new().expect("Failed to start Tokio runtime");
+    let mut config = AppConfig::from_env();
+    let server_url = format!("http://localhost:{}", config.port);
+    // The installed app is not started from the repo, so look for the UI next to the executable.
+    let bundled_ui = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("ui")))
+        .filter(|dir| dir.join("index.html").exists());
+    if let Some(dir) = bundled_ui {
+        config.ui_dist_dir = Some(dir);
+    }
+    let server_port = config.port;
+    let services = runtime
+        .block_on(AppServices::initialize(config))
+        .expect("Failed to initialize Verk services");
+
+    // Pre-upgrade safety backup on version change (Phase 6/7 upgrade protection)
+    let version_marker = services.config.data_dir.join(".verk-version");
+    let current_ver = env!("CARGO_PKG_VERSION");
+    let prev_ver = std::fs::read_to_string(&version_marker).ok();
+    if prev_ver.as_deref().map(str::trim) != Some(current_ver) {
+        if prev_ver.is_some() {
+            let _ = runtime.block_on(create_backup(
+                &services.db,
+                &services.config.backups_dir,
+                "pre-upgrade",
+            ));
+        }
+        let _ = std::fs::write(&version_marker, current_ver);
+    }
+
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let srv_services = services.clone();
+    runtime.spawn(async move {
+        if let Err(e) = verk_server::serve(srv_services, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+        {
+            warn!(error = %e, "Embedded Verk server stopped with error");
+        }
+    });
+
+    // Wait for the embedded server so the first page load does not fail.
+    for _ in 0..100 {
+        if std::net::TcpStream::connect(("127.0.0.1", server_port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    let run_in_background = Arc::new(AtomicBool::new(true));
+    let bg_for_window = run_in_background.clone();
+    let url_for_tray = server_url.clone();
+    let url_for_shortcut = server_url.clone();
+
+    let desktop_state = DesktopState {
+        services,
+        run_in_background,
+        server_url: server_url.clone(),
+    };
+
+    let app_res = tauri::Builder::default()
+        .manage(desktop_state)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let deep = args.iter().find(|a| a.starts_with("verk://"));
+            let route = deep
+                .map(|u| route_from_deep_link(u))
+                .unwrap_or_else(|| "/".to_string());
+            focus_and_navigate(app, &route);
+        }))
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(move |app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        open_quick_capture_window(app, &url_for_shortcut);
+                    }
+                })
+                .build(),
+        )
+        .setup(move |app| {
+            // The main window loads from the embedded server so relative `/api` calls work.
+            let mut main_window = app
+                .config()
+                .app
+                .windows
+                .first()
+                .cloned()
+                .ok_or("Missing main window config")?;
+            main_window.url = WebviewUrl::External(url_for_tray.parse()?);
+            WebviewWindowBuilder::from_config(app, &main_window)?.build()?;
+
+            // Register global quick-capture shortcut (Ctrl+Shift+V / Cmd+Shift+V)
+            if let Err(e) = app.global_shortcut().register("CmdOrCtrl+Shift+V") {
+                warn!(error = %e, "Could not register global quick-capture shortcut");
+            }
+
+            // Deep link handler (`verk://...`)
+            let handle_for_dl = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                if let Some(first) = event.urls().first() {
+                    let route = route_from_deep_link(first.as_str());
+                    focus_and_navigate(&handle_for_dl, &route);
+                }
+            });
+
+            // Native Application Menu
+            let file_menu = Submenu::with_items(
+                app,
+                "File",
+                true,
+                &[
+                    &MenuItem::with_id(
+                        app,
+                        "menu-new-window",
+                        "New Window",
+                        true,
+                        Some("CmdOrCtrl+N"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "menu-quick-capture",
+                        "Quick Capture",
+                        true,
+                        Some("CmdOrCtrl+Shift+V"),
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &MenuItem::with_id(
+                        app,
+                        "menu-backup",
+                        "Backup Database Now",
+                        true,
+                        None::<&str>,
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &MenuItem::with_id(app, "menu-quit", "Quit Verk", true, Some("CmdOrCtrl+Q"))?,
+                ],
+            )?;
+            let menu = Menu::with_items(app, &[&file_menu])?;
+            app.set_menu(menu)?;
+
+            // System Tray Icon & Menu
+            let tray_show = MenuItem::with_id(app, "tray-show", "Show Verk", true, None::<&str>)?;
+            let tray_quick = MenuItem::with_id(
+                app,
+                "tray-quick",
+                "Quick Capture (Ctrl+Shift+V)",
+                true,
+                None::<&str>,
+            )?;
+            let tray_quit = MenuItem::with_id(app, "tray-quit", "Quit Verk", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(
+                app,
+                &[
+                    &tray_show,
+                    &tray_quick,
+                    &PredefinedMenuItem::separator(app)?,
+                    &tray_quit,
+                ],
+            )?;
+
+            let url_tray_click = url_for_tray.clone();
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .tooltip("Verk — Local-first Issue Tracker")
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "tray-show" => focus_and_navigate(app, "/"),
+                    "tray-quick" => open_quick_capture_window(app, &url_tray_click),
+                    "tray-quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        focus_and_navigate(tray.app_handle(), "/");
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _ = tray_builder.build(app)?;
+
+            let url_menu = url_for_tray.clone();
+            app.on_menu_event(move |app, event| match event.id.as_ref() {
+                "menu-new-window" => {
+                    let label = format!("window-{}", verk_domain::new_id());
+                    if let Ok(parsed) = url_menu.parse() {
+                        let _ =
+                            WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
+                                .title("Verk")
+                                .inner_size(1200.0, 800.0)
+                                .center()
+                                .build();
+                    }
+                }
+                "menu-quick-capture" => open_quick_capture_window(app, &url_menu),
+                "menu-backup" => {
+                    if let Some(st) = app.try_state::<DesktopState>() {
+                        let db = st.services.db.clone();
+                        let dir = st.services.config.backups_dir.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = create_backup(&db, &dir, "menu").await;
+                        });
+                    }
+                }
+                "menu-quit" => app.exit(0),
+                _ => {}
+            });
+
+            info!("Verk Desktop host ready");
+            Ok(())
+        })
+        .on_window_event(move |window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+                && bg_for_window.load(Ordering::Relaxed)
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_desktop_status,
+            set_background_mode,
+            set_autostart,
+            send_native_notification,
+            open_new_window,
+            open_quick_capture,
+            trigger_local_backup,
+            rollback_last_upgrade,
+            setup_mcp_client,
+        ])
+        .run(tauri::generate_context!());
+
+    let _ = shutdown_tx.send(());
+    if let Err(e) = app_res {
+        eprintln!("Verk Desktop exited with error: {e}");
+    }
+}

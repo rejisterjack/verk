@@ -1,0 +1,70 @@
+# Verk Desktop User & Operator Guide
+
+Verk Desktop is a local-first issue tracker, project planner, and knowledge workspace powered by a Rust + SQLite backend (`crates/*`), a Vite + React 19 UI (`ui/`), and a Tauri 2 native shell (`crates/desktop`).
+
+## Architecture at a glance
+
+- **Zero external infrastructure required**: no Postgres, Docker, Redis, Node server, or cloud storage.
+- **Local loopback server**: runs on `http://127.0.0.1:23817` (strict `Host` and `Origin` checks block other websites from reaching your local server).
+- **Single-writer SQLite WAL database**: all 139 tables, 315 indexes, and SQLite FTS5 full-text search live in one local file (`verk.db`), with local attachments under `files/` and automatic pre-upgrade backups under `backups/`.
+- **Never seeded**: a fresh database starts empty until you register your local account at `/register`.
+
+## Data directory locations
+
+| OS | Default data directory (`VERK_DATA_DIR`) |
+|---|---|
+| Windows | `%LOCALAPPDATA%\verk\Verk\data` |
+| macOS | `~/Library/Application Support/dev.verk.Verk` |
+| Linux | `~/.local/share/verk` |
+
+## Desktop shortcuts & deep links
+
+- **Global Quick Capture**: `Ctrl+Shift+V` (Windows/Linux) or `Cmd+Shift+V` (macOS) opens a compact always-on-top issue capture window from anywhere.
+- **Command Palette**: `Ctrl+K` / `Cmd+K` searches issues via SQLite FTS5 and jumps to any view.
+- **System Tray & Background Mode**: closing the main window hides Verk to the system tray so local API, GraphQL, and MCP connections stay live for your coding agents.
+- **Deep links**: `verk://new`, `verk://issue/ENG-42`, `verk://t/<team>/issues`.
+
+## Connecting coding agents (MCP)
+
+Verk serves a Streamable HTTP MCP server at `http://localhost:23817/api/mcp` (and read-only at `/api/mcp/readonly`).
+
+1. Open **Settings → API Keys, MCP & Desktop** and create a team API key (`verk_...`).
+2. Click **Configure cursor / claude / codex / vscode / windsurf** for one-click setup, or run the headless CLI:
+
+```sh
+verk setup-mcp --client cursor --api-key verk_... --write
+```
+
+## Headless CLI commands
+
+```sh
+verk serve [--port 23817]        # Run the local HTTP/GraphQL/MCP server without a window
+verk doctor                      # Verify SQLite integrity, foreign keys, and queue health
+verk backup [--output file.db]   # Hot consistent SQLite backup (VACUUM INTO)
+verk restore <backup.db>         # Integrity-checked restore (saves pre-restore copy first)
+verk migrate                     # Apply SQLite migrations
+verk diagnostics [--output zip]  # Export a redacted support ZIP (zero secrets)
+verk export-types                # Regenerate ui/src/lib/generated-types.ts
+```
+
+## Building from source
+
+### Prerequisites
+- **Rust** (stable toolchain ≥ 1.85) + **Bun** (≥ 1.3)
+- **Windows**: Visual Studio 2022 C++ Build Tools (`winget install Microsoft.VisualStudio.2022.BuildTools`)
+- **Linux**: `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`
+
+### Build commands
+```sh
+# 1. Build the Vite desktop UI
+cd ui && bun install && bun run build && cd ..
+
+# 2. Check, lint, and test Rust crates
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# 3. Build headless CLI or Tauri desktop app
+cargo build --release -p verk-cli
+bun run build:desktop
+```

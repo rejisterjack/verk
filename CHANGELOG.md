@@ -5,7 +5,23 @@ All notable changes to Verk are documented here. The format follows
 to follow [Semantic Versioning](https://semver.org/). Until the first tagged
 release, versions are anchored to `package.json`.
 
-## [Unreleased]
+## [0.2.0] — Local-First Rust + SQLite + Tauri 2 Desktop Rewrite
+
+### Added
+- **Rust Workspace (`crates/{domain,db,services,server,cli,desktop}`)**: Rewrote the entire backend in Rust (2024 edition) with strict one-way crate layering (`desktop/cli -> server -> services -> db -> domain`).
+- **Embedded SQLite Engine (`crates/db`)**: 139-table, 315-index SQLite schema with FTS5 full-text search (`SearchDocumentFts`), table-level `CHECK` constraints, `foreign_keys = ON`, WAL mode, serialized `BEGIN IMMEDIATE` write transactions, all 6 PostgreSQL trigger groups ported to tested Rust functions, hot `VACUUM INTO` backup/restore, and WAL crash-recovery verification.
+- **Features across 12 areas (`crates/services`, `crates/server`)**: Auth/sessions/API keys/OAuth PKCE/TOTP 2FA/SCIM 2.0/SAML metadata, Teams & invites, Issues (CRUD, `{status, order}` reorder, optimistic `If-Match` concurrency, sub-issues, drafts/publish, attachments, relations, comments, reactions, reminders), Workflow/Triage/Automations, Views/Favorites/FTS5 Search, Cycles/Projects/Phases/Gates/Initiatives/Roadmap/Releases, Knowledge spaces & Yjs (`yrs`) collaborative WebSocket docs, Customers & Inbox, Dashboards/Analytics/Audit CSV, Streamable HTTP MCP (`?tools=core|linear|readonly`, `idempotencyKey`, agent claims), Team & Linear GraphQL, CSV/Linear Import & Export, Outbound & Inbound webhooks + delivery logs, Workspace controls, and OpenAPI 3.1.0.
+- **Vite + React 19 Desktop SPA (`ui/`)**: Standalone client app following the Verk Design System (`styles/globals.css`), with Command Palette (`Cmd/Ctrl+K`), Quick Capture, and dedicated views across all 12 areas.
+- **Tauri 2 Native Desktop Host (`crates/desktop`) & Release Automation (`.github/workflows/release-desktop.yml`)**: Embedded `127.0.0.1:23817` server, system tray & background mode, single-instance lock, window-state persistence, autostart, native notifications, `verk://` deep links, `CmdOrCtrl+Shift+V` global quick-capture shortcut, multi-window support, one-click MCP setup, pre-upgrade backup & rollback, and a cross-platform release workflow (Windows NSIS/MSI, macOS Universal DMG, Linux AppImage/DEB).
+- **Security & Diagnostics Hardening**: Enforced `Host`/`Origin` loopback guards, authentication before JSON body parsing on MCP routes, AES-256-GCM secret vault, and audited zero-secret diagnostics JSON and ZIP bundles.
+
+### Not yet ported
+- Passkeys, SAML, GitHub, Google and OIDC sign-in, auto-update, installer code signing, and part of the MCP tool set. Parity with 0.1.0 is unverified.
+
+### Removed
+- Retired the legacy Next.js, Prisma, PostgreSQL, Docker Compose, Serwist offline service worker, and Vercel deployment files (preserved in git tag `v0.1.0-reference`).
+
+## [0.1.0-reference]
 
 ### Fixed
 

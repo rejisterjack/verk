@@ -1,5 +1,7 @@
 # Verk documentation
 
+> **Note:** most pages below describe the old Next.js web app (tag `v0.1.0-reference`) and link to files that no longer exist. For the desktop app, read the [desktop user guide](desktop-user-guide.md) and [desktop plan](desktop-plan.md).
+
 Start with the row that matches what you are doing. The [README](../README.md) stays the front door: pitch, screenshots, quickstart, deploy checklist and the MCP guide.
 
 | If you are… | Read |

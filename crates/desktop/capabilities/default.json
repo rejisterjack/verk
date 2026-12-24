@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "default",
+  "description": "Minimal capability set for Verk Desktop windows",
+  "windows": ["main", "quick-capture", "window-*"],
+  "remote": {
+    "urls": ["http://localhost:23817/*"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-get-desktop-status",
+    "allow-set-background-mode",
+    "allow-set-autostart",
+    "allow-send-native-notification",
+    "allow-open-new-window",
+    "allow-open-quick-capture",
+    "allow-trigger-local-backup",
+    "allow-rollback-last-upgrade",
+    "allow-setup-mcp-client",
+    "core:window:allow-set-focus",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "notification:default",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled"
+  ]
+}
