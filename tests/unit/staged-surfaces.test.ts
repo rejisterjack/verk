@@ -21,7 +21,7 @@ const CONTEXT_TOOLS = [
   "propose_change",
   "proposal_status",
 ];
-const ALL_TOOLS = 80;
+const ALL_TOOLS = 81;
 
 function toolNames() {
   const server = createVerkMcpServer({

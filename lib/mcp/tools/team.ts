@@ -52,7 +52,8 @@ export function registerTeamTools(server: McpServer, ctx: McpContext): void {
     "list_project_statuses",
     {
       title: "List project statuses",
-      description: "List workspace project statuses in lifecycle order. Use an active statusId with create_project or update_project. Issue statuses are separate.",
+      description:
+        "The workspace's project statuses with their ids, in lifecycle order. Use when you need a statusId for create_project or update_project, or to see which custom statuses the team uses. Don't use when you want issue statuses (list_workflow_states) or the projects themselves (list_projects).",
       inputSchema: { includeArchived: z.boolean().optional() },
     },
     async (args) => {

@@ -326,7 +326,7 @@ describe("MCP tool standards", () => {
     );
     const names = (await client.listTools()).tools.map((tool) => tool.name);
 
-    expect(names).toHaveLength(33);
+    expect(names).toHaveLength(34);
     for (const name of [
       "list_issues",
       "update_issue",

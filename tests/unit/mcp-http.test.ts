@@ -355,7 +355,7 @@ describe("two eras, one endpoint", () => {
     );
     const names = (body!.result!.tools as Json[]).map((tool) => tool.name);
 
-    expect(names).toHaveLength(33);
+    expect(names).toHaveLength(34);
     expect(names).toContain("list_issues");
     expect(names).not.toContain("list_webhooks");
   });

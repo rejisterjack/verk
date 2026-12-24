@@ -217,7 +217,7 @@ describe("modern dispatch", () => {
     const tools = resultOf(first.body).tools as Json[];
 
     expect(first.status).toBe(200);
-    expect(tools).toHaveLength(80);
+    expect(tools).toHaveLength(81);
     expect(second.body).toEqual(first.body);
     expect(resultOf(first.body).ttlMs).toBe(CACHE.LIST_TTL_MS);
     expect(resultOf(first.body).cacheScope).toBe("public");
