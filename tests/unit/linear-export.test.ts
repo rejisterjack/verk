@@ -8,6 +8,7 @@ const db = vi.hoisted(() => ({
   attachment: { findMany: vi.fn() },
   projectFile: { findMany: vi.fn(async () => []) },
   issueLink: { findMany: vi.fn() },
+  issueRelation: { findMany: vi.fn(async () => []) },
 }));
 const storage = vi.hoisted(() => ({
   FILE_URL_PREFIX: "/api/files/",
@@ -78,7 +79,7 @@ const ISSUES = [
     cycle: null,
     milestone: null,
     workflowStatus: { name: "Todo" },
-    parent: { number: 1 },
+    parent: { id: "i1", number: 1 },
   },
 ];
 
@@ -320,8 +321,10 @@ describe("buildLinearExport", () => {
       "Cycle 9",
       "Beta",
       "",
+      "",
       "2026-01-02T03:04:05.000Z",
       "2026-01-03T03:04:05.000Z",
+      "",
       "",
       "",
       "",
@@ -345,11 +348,13 @@ describe("buildLinearExport", () => {
       "",
       "",
       "ENG-1",
+      "",
       "2026-01-04T03:04:05.000Z",
       "2026-01-05T03:04:05.000Z",
       "2026-01-05T00:00:00.000Z",
       "",
       "2026-01-06T00:00:00.000Z",
+      "",
       "",
       "",
       "elsewhere.png",
@@ -435,4 +440,3 @@ describe("buildLinearExport", () => {
     );
   });
 });
-
