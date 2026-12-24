@@ -257,15 +257,6 @@ export const teamPaths = {
       responses: { "201": { description: "Pending upload" } },
     },
   },
-  "/api/teams/{teamId}/composer-options": {
-    parameters: [teamIdRef],
-    get: {
-      operationId: "composerOptions",
-      summary:
-        "Everything the issue composer offers for a team: labels, states, members, cycles, projects with milestones, templates and the estimate scale",
-      responses: { "200": { description: "Composer options" } },
-    },
-  },
   "/api/teams/{teamId}/notifications": {
     parameters: [teamIdRef],
     get: {

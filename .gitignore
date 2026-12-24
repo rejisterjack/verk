@@ -39,7 +39,9 @@ yarn-error.log*
 
 # vercel
 .vercel
-backups/
+# Database dumps at the repository root only: an unanchored rule hid source
+# files under any folder named `backups`.
+/backups/
 
 # typescript
 *.tsbuildinfo

@@ -24,6 +24,25 @@ export const workspacePaths = {
       responses: { "200": { description: "Workspace" } },
     },
   },
+  "/api/workspaces/{workspaceId}/storage": {
+    parameters: [workspaceIdRef],
+    get: {
+      operationId: "workspaceStorageReport",
+      summary:
+        "Object storage against the database, and how recent the last backup is (ADMIN; `?storage=1` adds the storage report)",
+      responses: { "200": { description: "Backup and storage report" } },
+    },
+  },
+  "/api/workspaces/{workspaceId}/backups/verify": {
+    parameters: [workspaceIdRef],
+    post: {
+      operationId: "verifyWorkspaceRestore",
+      summary:
+        "Read a restored target back against the manifest of the backup it came from (ADMIN; changes nothing)",
+      requestBody: jsonBody({ type: "object", additionalProperties: true }),
+      responses: { "200": { description: "Verification report" } },
+    },
+  },
   "/api/workspaces/{workspaceId}/members": {
     parameters: [workspaceIdRef],
     get: {
