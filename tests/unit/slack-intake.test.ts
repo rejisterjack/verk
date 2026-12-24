@@ -2,17 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   team: { findFirst: vi.fn(), findUnique: vi.fn() },
-  membership: { findFirst: vi.fn() },
+  membership: { findFirst: vi.fn(), findUnique: vi.fn() },
+  $transaction: vi.fn(),
+  $queryRaw: vi.fn(),
 }));
 const issues = vi.hoisted(() => ({ createIssue: vi.fn() }));
-const surface = vi.hoisted(() => ({
-  createCustomer: vi.fn(),
-  addCustomerRequest: vi.fn(),
-}));
+// The service records a customer request through the customer-requests service.
+const surface = vi.hoisted(() => ({ recordIntakeDemand: vi.fn() }));
 
 vi.mock("@/lib/db", () => ({ prisma: db }));
 vi.mock("@/lib/services/issues", () => issues);
-vi.mock("@/lib/services/surface", () => surface);
+vi.mock("@/lib/services/customer-requests", () => surface);
 
 import {
   createIssueFromSlack,
@@ -31,6 +31,14 @@ const team = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // A transaction hands its callback the same mocked client.
+  db.$transaction.mockImplementation(async (ops: unknown) =>
+    Array.isArray(ops)
+      ? Promise.all(ops)
+      : (ops as (tx: unknown) => unknown)(db),
+  );
+  // The lock queries find the row they lock.
+  db.$queryRaw.mockResolvedValue([{ id: "locked" }]);
 });
 
 describe("findTeamForSlack", () => {
@@ -104,6 +112,11 @@ describe("resolveSlackContext", () => {
   it("acts as the member with their own role, not OWNER", async () => {
     db.team.findFirst.mockResolvedValue(team());
     db.membership.findFirst.mockResolvedValue({ userId: "u-ada", role: "MEMBER" });
+  db.membership.findUnique.mockResolvedValue({
+    userId: "u-ada",
+    role: "MEMBER",
+    user: { disabled: false },
+  });
 
     const result = await resolveSlackContext(base, async () => "ada@x.dev");
 
@@ -157,7 +170,7 @@ describe("createIssueFromSlack", () => {
 
   beforeEach(() => {
     issues.createIssue.mockResolvedValue({ id: "i1", number: 12, title: "Fix" });
-    surface.createCustomer.mockResolvedValue({ id: "c1" });
+    surface.recordIntakeDemand.mockResolvedValue(undefined);
   });
 
   it("creates the issue as the Slack member, so creatorId is theirs", async () => {
@@ -187,18 +200,10 @@ describe("createIssueFromSlack", () => {
       customer: "Acme",
     });
 
-    expect(surface.createCustomer).toHaveBeenCalledWith("t1", { name: "Acme" });
-    expect(surface.addCustomerRequest).toHaveBeenCalledWith(
+    expect(surface.recordIntakeDemand).toHaveBeenCalledWith(
       "t1",
-      "c1",
-      {
-        body: "details",
-        issueId: "i1",
-      },
-      expect.objectContaining({
-        userId: "u-ada",
-        role: "MEMBER",
-      }),
+      expect.objectContaining({ userId: "u-ada", role: "MEMBER" }),
+      { name: "Acme", issueId: "i1", body: "details" },
     );
   });
 
