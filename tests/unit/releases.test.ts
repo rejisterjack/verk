@@ -24,11 +24,21 @@ const db = vi.hoisted(() => ({
     delete: vi.fn(),
   },
   issue: { findFirst: vi.fn(), count: vi.fn() },
+  // Read or written after a release change: the team, its webhooks, the search
+  // index and the job and handler queues.
+  team: { findUnique: vi.fn(async () => null) },
+  webhook: { findMany: vi.fn(async () => []) },
+  searchDocument: { findMany: vi.fn(async () => []), upsert: vi.fn() },
+  backgroundJob: { create: vi.fn() },
+  eventHandlerRun: { create: vi.fn() },
   issueRelease: {
     deleteMany: vi.fn(),
     create: vi.fn(),
     updateMany: vi.fn(),
+    findMany: vi.fn(async () => []),
   },
+  // Every release change writes a history row inside the same transaction.
+  releaseHistory: { create: vi.fn() },
   domainEvent: { create: vi.fn() },
   $transaction: vi.fn(),
 }));
@@ -74,7 +84,9 @@ beforeEach(() => {
   db.$transaction.mockImplementation(async (ops: unknown) =>
     Array.isArray(ops) ? Promise.all(ops) : (ops as (tx: unknown) => unknown)(db),
   );
-  (db as Record<string, unknown>).$queryRaw = vi.fn(async () => []);
+  // The service locks a pipeline or release with a raw query before it writes:
+  // answer with one row, so the lock finds what it locks.
+  (db as Record<string, unknown>).$queryRaw = vi.fn(async () => [{ id: "pA" }]);
   (db as Record<string, unknown>).releaseNoteEntry = { findMany: vi.fn(async () => []) };
   (db as Record<string, unknown>).releaseNote = { updateMany: vi.fn(async () => ({ count: 0 })) };
   (db as Record<string, unknown>).membership = { findUnique: vi.fn(async () => ({ role: "MEMBER", guestProjectIds: [], user: { disabled: false } })) };
@@ -178,27 +190,37 @@ describe("deleteRelease", () => {
 
 describe("updateRelease", () => {
   it("rejects a stage outside the release's pipeline", async () => {
-    db.release.findFirst.mockResolvedValue({ id: "r1", pipelineId: "pA" });
+    db.release.findFirst.mockResolvedValue({
+      id: "r1",
+      name: "v1",
+      pipelineId: "pA",
+    });
     db.pipelineStage.findFirst.mockResolvedValue(null);
 
+    // The stage is checked against the pipeline's own stages, not the table.
     await expect(
       updateRelease("t1", "r1", { stageId: "b1" }, actor),
     ).rejects.toMatchObject({ status: 400 });
-    expect(db.pipelineStage.findFirst).toHaveBeenCalledWith({
-      where: { id: "b1", teamId: "t1", pipelineId: "pA" },
-    });
+    expect(db.release.update).not.toHaveBeenCalled();
   });
 
   it("accepts a stage inside the pipeline", async () => {
-    db.release.findFirst.mockResolvedValue({ id: "r1", pipelineId: "pA" });
+    db.release.findFirst.mockResolvedValue({
+      id: "r1",
+      name: "v1",
+      pipelineId: "pA",
+    });
     db.pipelineStage.findFirst.mockResolvedValue(stage("a2", "pA", 1));
     db.release.update.mockResolvedValue({ id: "r1", stageId: "a2" });
 
     await updateRelease("t1", "r1", { stageId: "a2" }, actor);
-    expect(db.release.update).toHaveBeenCalledWith({
-      where: { id: "r1" },
-      data: { stageId: "a2" },
-    });
+    // The whole row is written back, with the new stage and a bumped revision.
+    expect(db.release.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "r1" },
+        data: expect.objectContaining({ stageId: "a2" }),
+      }),
+    );
   });
 });
 
@@ -233,9 +255,16 @@ describe("setIssueRelease", () => {
   });
 
   it("clears the release", async () => {
-    await expect(setIssueRelease("t1", "i1", null, undefined, actor)).resolves.toBeNull();
+    // The issue is on a release, so there is a link to clear.
+    db.issueRelease.findMany.mockResolvedValue([
+      { issueId: "i1", releaseId: "r1", stageId: "a1" },
+    ]);
+
+    await expect(
+      setIssueRelease("t1", "i1", null, undefined, actor),
+    ).resolves.toBeNull();
     expect(db.issueRelease.deleteMany).toHaveBeenCalledWith({
-      where: { issueId: "i1" },
+      where: { issueId: "i1", release: { teamId: "t1", archivedAt: null } },
     });
   });
 });
