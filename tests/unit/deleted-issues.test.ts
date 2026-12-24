@@ -90,6 +90,8 @@ describe("the deletion snapshot", () => {
       "labels",
       "links",
       "phaseRequirements",
+      // The issue's former identifiers, so a link by an old number still works.
+      "previousNumbers",
       "readers",
       "recurrence",
       "relationsFrom",

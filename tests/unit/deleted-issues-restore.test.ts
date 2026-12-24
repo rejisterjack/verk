@@ -4,12 +4,21 @@ const db = vi.hoisted(() => {
   const rows = () => ({ createMany: vi.fn() });
 
   return {
-    issue: { findFirst: vi.fn(), findMany: vi.fn(async () => []), create: vi.fn(), updateMany: vi.fn(async () => ({ count: 0 })) },
+    // Relations come back only while the issue on the other side still exists.
+    issue: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(async () => [{ id: "i2" }, { id: "i3" }]),
+      create: vi.fn(),
+      updateMany: vi.fn(async () => ({ count: 0 })),
+    },
     issueDeletion: { findUnique: vi.fn(), delete: vi.fn() },
-    issueReader:rows(), membership:{findMany:vi.fn()},
+    issueReader:rows(),
+    // Subscriptions come back only for people who are still on the team.
+    membership: { findMany: vi.fn(async () => [{ userId: "u2" }]) },
     user: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id }))) },
     workflowStatus: { findMany: vi.fn(async () => []) },
-    label: { findMany: vi.fn(async () => []) },
+    // The restore keeps a label only while the label itself still exists.
+  label: { findMany: vi.fn(async () => [{ id: "l1", teamId: "t1" }]) },
     release: { findMany: vi.fn(async () => []) },
     document: { findMany: vi.fn(async () => []) },
     phase: { findMany: vi.fn(async () => []) },
@@ -66,8 +75,9 @@ const SNAPSHOT = {
   ],
   attachments: [{ id: "a1", issueId: "i1", name: "spec.png", size: 3 }],
   links: [],
-  relationsFrom: [{ id: "rel1", issueId: "i1", relatedIssueId: "i2", type: "blockedBy" }],
-  relationsTo: [{ id: "rel2", issueId: "i3", relatedIssueId: "i1", type: "blocks" }],
+  relationsFrom: [{ id: "rel1", issueId: "i1", toIssueId: "i2", type: "blockedBy" }],
+  // A relation to this issue from i3: i3 blocks it.
+  relationsTo: [{ id: "rel2", issueId: "i3", fromIssueId: "i3", type: "blocks" }],
   subscriptions: [{ id: "s1", issueId: "i1", userId: "u2" }],
   releases: [],
   requests: [],
@@ -101,6 +111,10 @@ beforeEach(() => {
   db.$transaction.mockImplementation(async (run: (tx: typeof db) => unknown) => run(db));
   db.issueDeletion.findUnique.mockResolvedValue(deletion());
   db.issue.findFirst.mockResolvedValue({ id: "i1" });
+  // The defaults `clearAllMocks` wiped: what a restore needs to still exist.
+  db.issue.findMany.mockResolvedValue([{ id: "i2" }, { id: "i3" }]);
+  db.membership.findMany.mockResolvedValue([{ userId: "u2" }]);
+  db.label.findMany.mockResolvedValue([{ id: "l1", teamId: "t1" }]);
 });
 
 describe("restoreDeletedIssue", () => {
@@ -137,7 +151,8 @@ describe("restoreDeletedIssue", () => {
     // Sub-issues get their parent back, unless they were given another one meanwhile.
     expect(db.issue.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ["child1"] }, teamId: "t1", parentId: null },
-      data: { parentId: "i1" },
+      // The children changed, so their revision moves for every copy of them.
+      data: { parentId: "i1", revision: { increment: 1 } },
     });
     // The tombstone said the issue is gone; it must not say so again.
     expect(db.issueDeletion.delete).toHaveBeenCalledWith({ where: { issueId: "i1" } });
