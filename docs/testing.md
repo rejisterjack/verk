@@ -41,6 +41,10 @@ Suites with a special job:
   The rules: [migrations.md](migrations.md).
 - `migrations` drift (`bun run db:drift`) — the applied migrations must
   reproduce `schema.prisma` (one documented exception: the pgvector HNSW index).
+- `workflow-history-sql.test.ts` — runs four additive migrations on a real
+  PostgreSQL and checks the history, archive and cascade behaviour they create.
+  It needs a throwaway database with `pg_trgm`, `pgcrypto` and `vector`, given
+  as `TEST_DATABASE_URL`, and is skipped without it.
 - `openapi-sdk.test.ts` — the OpenAPI document has unique operation ids and the
   SDK sends bearer auth and `If-Match` revisions.
 - `openapi-coverage.test.ts` — every public `app/api/**/route.ts` appears in
