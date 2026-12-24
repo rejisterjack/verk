@@ -74,10 +74,21 @@ describe("webhook subscriptions", () => {
         "Attachment",
         "Project",
       ]).sort(),
-    ).toEqual([...DEFAULT_WEBHOOK_EVENTS].sort());
-    expect(completeResources(["issue.created", "comment.created"])).toEqual([
-      "Comment",
-    ]);
+    ).toEqual(
+      [
+        ...DEFAULT_WEBHOOK_EVENTS,
+        // The Comment stream is granular: it carries every comment event,
+        // two more than the legacy default subscription lists.
+        "comment.updated",
+        "comment.deleted",
+      ].sort(),
+    );
+    // A resource counts only when every one of its events is subscribed, so a
+    // hook for comment.created alone is not the full Comment stream.
+    expect(completeResources(["issue.created", "comment.created"])).toEqual([]);
+    expect(
+      completeResources(["comment.created", "comment.updated", "comment.deleted"]),
+    ).toEqual(["Comment"]);
     const hook = await createWebhook("t", "u", {
       url,
       events: ["issue.updated"],
@@ -129,7 +140,9 @@ describe("webhook subscriptions", () => {
     expect(result.data.webhooks.nodes).toEqual([
       {
         id: "h",
-        resourceTypes: ["Comment"],
+        // The stored row lists comment.created only, which is not the whole
+        // Comment stream, so no complete resource is reported.
+        resourceTypes: [],
         secret: null,
         enabled: true,
         updatedAt: new Date(0).toISOString(),
