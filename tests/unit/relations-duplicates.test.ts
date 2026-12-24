@@ -126,7 +126,7 @@ const db = vi.hoisted(() => ({
   },
   issueActivity: { create: vi.fn() },
   domainEvent: { create: vi.fn(async ({ data }) => ({ id: "ev-1", ...data, createdAt: new Date() })) },
-  issue: { findFirst: vi.fn(), findFirstOrThrow: vi.fn(async ({ where }) => ({ id: where.id, teamId: "t1", status: "TODO", revision: 1, readers: [] })), findMany: vi.fn(), update: vi.fn(async ({ where, data }) => ({ id: where.id, teamId: "t1", status: "CANCELLED", revision: 2, ...data })) },
+  issue: { findFirst: vi.fn(), findFirstOrThrow: vi.fn(async ({ where }) => ({ id: where.id, teamId: "t1", status: "TODO", revision: 1, readers: [], visibility: "TEAM" })), findMany: vi.fn(), update: vi.fn(async ({ where, data }) => ({ id: where.id, teamId: "t1", status: "CANCELLED", revision: 2, ...data })) },
   issueRelation: {
     findFirst: vi.fn(),
     findMany: vi.fn(),
@@ -136,6 +136,16 @@ const db = vi.hoisted(() => ({
   },
   issueSubscription: { findMany: vi.fn(), createMany: vi.fn() },
   workflowStatus: { findFirst: vi.fn() },
+  // Cancelling a duplicate records the issue's state history.
+  issueStateHistory: {
+    updateMany: vi.fn(async () => ({ count: 0 })),
+    findFirst: vi.fn(async () => null),
+    create: vi.fn(),
+  },
+  // Read after a relation change, when the event is dispatched.
+  team: { findUnique: vi.fn(async () => null) },
+  webhook: { findMany: vi.fn(async () => []) },
+  eventHandlerRun: { create: vi.fn() },
   $transaction: vi.fn(),
 }));
 
@@ -228,6 +238,10 @@ describe("addRelation", () => {
 
   it("cancels the duplicate and moves its watchers to the canonical issue", async () => {
     db.issueSubscription.findMany.mockResolvedValue([{ userId: "u1" }]);
+    // A watcher moves only when they may see the canonical issue: u1 is a member.
+    db.membership.findMany.mockResolvedValue([
+      { userId: "u1", role: "MEMBER", guestProjectIds: [] },
+    ]);
     db.workflowStatus.findFirst.mockResolvedValue({ id: "ws-cancelled" });
     await addRelation(
       "t1",
