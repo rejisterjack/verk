@@ -1,6 +1,6 @@
 # ADR 0008 — One services layer behind UI, REST, GraphQL, MCP and sync
 
-- **Status**: accepted
+- **Status**: accepted — amended by [0028](0028-rust-desktop-rewrite.md) as to the language of the services layer
 - **Date**: 2026-11
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR 0001 — Vercel + Neon only, no Docker
 
-- **Status**: accepted — amended by [0014](0014-optional-container-packaging.md) as to container packaging
+- **Status**: accepted for the old application — amended by [0014](0014-optional-container-packaging.md) as to container packaging; superseded by [0028](0028-rust-desktop-rewrite.md) as to where the server runs and what it is built with
 - **Date**: 2026-10 (founding decision; recorded 2026-12)
 
 ## Context

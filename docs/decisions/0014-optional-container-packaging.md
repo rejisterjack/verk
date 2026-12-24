@@ -1,6 +1,6 @@
 # ADR 0014 — Container packaging is optional and lives beside the Vercel deploy
 
-- **Status**: accepted — amended by [0016](0016-the-database-is-never-seeded.md) as to seeding
+- **Status**: accepted for the old application — amended by [0016](0016-the-database-is-never-seeded.md) as to seeding; superseded by [0028](0028-rust-desktop-rewrite.md) as to packaging
 - **Date**: 2026-12
 
 ## Context

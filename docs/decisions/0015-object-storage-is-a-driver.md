@@ -1,6 +1,6 @@
 # ADR 0015 — Object storage is a driver, not a vendor
 
-- **Status**: accepted
+- **Status**: accepted for the old application — superseded by [0028](0028-rust-desktop-rewrite.md) as to file storage
 - **Date**: 2026-12
 
 ## Context

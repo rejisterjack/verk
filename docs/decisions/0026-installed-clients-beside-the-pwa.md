@@ -1,6 +1,6 @@
 # ADR 0026 — Installed clients ship beside the PWA
 
-- **Status**: accepted
+- **Status**: accepted — superseded by [0028](0028-rust-desktop-rewrite.md) as to what an installed client is
 - **Date**: 2026-12
 - **Supersedes**: [ADR 0002](0002-pwa-only-no-native-shells.md)
 

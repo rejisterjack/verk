@@ -10,6 +10,30 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # Verk — agent working guide
 
+## Read this first: the desktop rewrite
+
+Verk is being rewritten as a local-first desktop app with a Rust backend, SQLite
+and the existing React UI inside Tauri 2. The decision is
+[ADR 0028](docs/decisions/0028-rust-desktop-rewrite.md); the plan is
+[`docs/desktop-plan.md`](docs/desktop-plan.md).
+
+- **Read `docs/desktop-plan.md` before starting any task.** It holds the
+  architecture, the design rules, the phases and the rules for agents.
+- **The old application is frozen.** The Next.js, Prisma and Postgres code in
+  this repository is the reference version (tag `v0.1.0-reference`): change it
+  only to fix a bug, and add no features to it.
+- **The TypeScript code is the specification.** Before writing a Rust service,
+  read the TypeScript service and its tests.
+- **Public contracts do not change**: REST paths, the GraphQL schema, MCP tool
+  names and schemas, webhook payloads and signatures, canonical URLs, revision
+  conflicts and permission and guest scoping.
+- **Never weaken a parity test to make it pass.** Report the difference instead.
+- **Phases 0–3 run one task at a time.** Parallel work starts at phase 4, where
+  one task is one group of rows in `docs/parity.md`.
+
+The sections below describe the old application. They apply to work on it, and
+their design rules carry over to the new UI.
+
 ## Design system (non-negotiable)
 
 The canonical reference is the **"VERK DESIGN SYSTEM" header at the top of `styles/globals.css`**. Read it before styling anything. Rules that keep the app consistent:
