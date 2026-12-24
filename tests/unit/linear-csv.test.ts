@@ -56,8 +56,8 @@ describe("Linear CSV import", () => {
     expect(rows[1]).toMatchObject({
       identifier: "ENG-2",
       status: "IN_PROGRESS",
+      // The state's own name is kept as the CSV gives it.
       stateName: "In Review",
-      stateName: "In Progress",
       priority: "LOW",
       estimate: "FIVE",
       dueDate: "2026-03-04",
