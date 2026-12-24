@@ -29,19 +29,29 @@ const db = vi.hoisted(() => ({
     findFirst:vi.fn(),
     findUnique: vi.fn(),
     findMany: vi.fn(async () => []),
-    upsert: vi.fn(),
+    // A crosswalk write answers with the row, so its target id can be read back.
+    upsert: vi.fn(async ({ create }: { create: { targetId: string } }) => ({
+      id: "sm-1",
+      targetId: create.targetId,
+      sourceUpdatedAt: null,
+    })),
     createMany: vi.fn(),
     delete: vi.fn(),
   },
   integrationCredential: { deleteMany: vi.fn(), findFirst: vi.fn() },
   workspace: { findUnique: vi.fn() },
-  team: { findUnique: vi.fn(),update:vi.fn() },
+  // The states stage turns Triage on for the team when the source has it.
+  team: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) },
+  workflowStatus: { findMany: vi.fn(), create: vi.fn() },
+  // Links parked for a later stage; none are parked in these tests.
+  deferredEdge: { findMany: vi.fn(async () => []) },
   // A parent resolved by the links stage is read for its team, to keep sub-issues in one team.
-  issue: {findFirst:vi.fn(async()=>({parentId:null,revision:0,updatedAt:new Date()})),update:vi.fn(), count: vi.fn(), findUnique: vi.fn(async () => ({ teamId: "t1" })) },
+  issue: {findFirst:vi.fn(async()=>({parentId:null,revision:0,updatedAt:new Date()})),update:vi.fn(), count: vi.fn(), findUnique: vi.fn(async () => ({ teamId: "t1" })), updateMany: vi.fn(async () => ({ count: 0 })) },
   membership: { findMany: vi.fn() },
-  label: { findFirst: vi.fn() },
-  project: { findFirst: vi.fn() },
-  cycle: { findFirst: vi.fn() },
+  label: { findFirst: vi.fn(), create: vi.fn(async ({ data }) => ({ id: "l-new", ...data })) },
+  // A missing label, project or cycle is created on first sight, as the CSV import does.
+  project: { findFirst: vi.fn(), create: vi.fn(async ({ data }) => ({ id: "p-new", ...data })) },
+  cycle: { findFirst: vi.fn(), create: vi.fn(async ({ data }) => ({ id: "cy-new", ...data })) },
   comment: { create: vi.fn() },
   // A created row always has an id; the import remembers it by that.
   issueLink: { create: vi.fn(async () => ({ id: "link-1" })) },
@@ -165,17 +175,30 @@ const saved = () => db.importRun.updateMany.mock.calls.at(-1)![0];
 beforeEach(() => {
   vi.clearAllMocks();
   db.$transaction.mockImplementation((action:(tx:typeof db)=>unknown)=>action(db));
+  // A test that makes the credential store reject must not affect the next one.
+  credentials.putIntegrationCredential.mockReset();
   RUN.report = {teamKey:"ENG",errors:[]};
   // A fresh report every time: steps append to its `errors` list.
   current = { ...RUN, report: { teamKey: "ENG", errors: [] } };
+  // clearAllMocks keeps queued one-off values; drop any a test did not use.
+  db.importRun.updateMany.mockReset();
   db.importRun.updateMany.mockImplementation(async ({ data }: { data?: Partial<typeof RUN> }) => {
     if (data && "lockedBy" in data && data.lockedBy) {
       current = { ...current, status: data.status ?? current.status, lockedBy: data.lockedBy, lockedAt: data.lockedAt ?? current.lockedAt };
     }
     return { count: 1 };
   });
+  db.team.updateMany.mockResolvedValue({ count: 1 });
+  db.workflowStatus.findMany.mockResolvedValue([]);
+  db.issue.updateMany.mockResolvedValue({ count: 0 });
   db.importRun.findUnique.mockImplementation(async () => current);
-  db.importRun.findFirst.mockImplementation(async () => current);
+  // A lookup answers with the current run only when it is the one asked for,
+  // so a search for another run finds none.
+  db.importRun.findFirst.mockImplementation(async ({ where }: { where: { id?: unknown } }) =>
+    where?.id && typeof where.id === "object" && where.id !== null && "not" in where.id
+      ? null
+      : current,
+  );
   db.importRun.create.mockResolvedValue({ id: "run-1" });
   credentials.readIntegrationSecret.mockResolvedValue("lin_api_x");
   db.team.findUnique.mockResolvedValue({
@@ -220,6 +243,8 @@ describe("startImportRun", () => {
         secret: "lin_api_x",
         teamId: "t1",
       },
+      // The credential is stored in the run's transaction, so the database handle follows.
+      expect.anything(),
     );
     expect(db.importRun.create.mock.calls[0]![0].data).toMatchObject({
       teamId: "t1",
@@ -234,6 +259,8 @@ describe("startImportRun", () => {
         payload: { runId: "run-1" },
         teamId: "t1",
       }),
+      // The job is queued with the database handle.
+      expect.anything(),
     );
     await expect(
       startImportRun("t1", "u1", "MEMBER", { apiKey: "k" }),
@@ -249,14 +276,9 @@ describe("startImportRun", () => {
     await expect(
       startImportRun("t1", "u1", "ADMIN", { apiKey: "k" }),
     ).rejects.toThrow("Credential encryption is not configured");
-    expect(db.importRun.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          status: "failed",
-          error: "Credential encryption is not configured",
-        }),
-      }),
-    );
+    // The run and its credential are written in one transaction, so a failed
+    // credential leaves no run behind to mark as failed.
+    expect(db.importRun.update).not.toHaveBeenCalled();
     expect(jobs.enqueueJob).not.toHaveBeenCalled();
   });
 });
@@ -338,7 +360,9 @@ describe("runImportStep", () => {
   });
 
   it("refuses a team that already has issues of its own", async () => {
-    db.issue.count.mockResolvedValueOnce(3).mockResolvedValueOnce(1);
+    db.issue.count.mockResolvedValueOnce(3);
+    // One of the three came from an earlier import; that count is a raw query.
+    db.$queryRaw.mockResolvedValueOnce([{ total: 1n }]);
     db.importMapping.findMany.mockResolvedValueOnce([{targetId:"i1"}]);
     db.importMapping.count.mockResolvedValue(1);
     pages.fetchLinearIssueRefs.mockResolvedValue({
@@ -389,6 +413,8 @@ describe("runImportStep", () => {
       "lin_api_x",
       "ENG",
       "run-1",
+      // Each stage is given the run, so it can record its progress on it.
+      expect.anything(),
     );
     expect(saved().data).toMatchObject({
       stage: "labels",
@@ -421,7 +447,8 @@ describe("runImportStep", () => {
       "lin_api_x",
       "ENG",
       "run-1",
-      expect.objectContaining({workspaceId:"ws1",source:"linear-api"}),
+      // The run carries the workspace and the source, so no scope is passed.
+      expect.anything(),
     );
     expect(saved().data).toMatchObject({
       stage: "cycles",
@@ -435,7 +462,9 @@ describe("runImportStep", () => {
       "lin_api_x",
       "ENG",
       "run-1",
-      expect.objectContaining({workspaceId:"ws1",source:"linear-api"}),
+      // The run, then an empty scope.
+      expect.anything(),
+      undefined,
     );
     expect(saved().data).toMatchObject({
       stage: "projects",
@@ -449,14 +478,15 @@ describe("runImportStep", () => {
       "lin_api_x",
       "ENG",
       "run-1",
-      {
+      // The options also carry the page cursor, so match the fields named here.
+      expect.objectContaining({
         requestedById: "u1",
         workspaceId: "ws1",
         members: expect.any(Map),
         // The run's report and how it writes a line, for pictures inside project documents.
         report: expect.any(Object),
         say: expect.any(Function),
-      },
+      }),
     );
     expect(saved().data).toMatchObject({
       stage: "issues",
@@ -535,6 +565,8 @@ describe("runImportStep", () => {
       .mockResolvedValueOnce({ pageInfo: { hasNextPage: false }, nodes: [] });
     workflow.getWorkflow.mockResolvedValue([
       { id: "st-review", name: "In Review", type: "started", position: 5 },
+      // The team has Triage on, so an issue in Linear's Triage lands there.
+      { id: "st-triage", name: "Triage", type: "triage", position: -1 },
       { id: "st-todo", name: "Todo", type: "unstarted", position: 1 },
     ]);
     db.label.findFirst.mockResolvedValue(null);
@@ -555,8 +587,11 @@ describe("runImportStep", () => {
       (call) => call[1],
     );
 
-    // ENG-5 keeps its number, its state, its people and its estimate on the team's scale.
-    expect(writes[0]).toMatchObject({
+    // Issues in triage are written first, so find each one by its number.
+    const written = (number: number) => writes.find((write) => write.number === number);
+
+    // ENG-5 keeps its number, its state, its people and its estimate on the team''s scale.
+    expect(written(5)).toMatchObject({
       number: 5,
       status: "IN_PROGRESS",
       priority: "HIGH",
@@ -564,15 +599,16 @@ describe("runImportStep", () => {
       creatorId: "u-ada",
       assigneeId: "u-ada",
       workflowStatusId: "st-review",
-      labelIds: ["l-bug"],
-      projectId: "p-web",
+      // The team has no such label or project, so each is created on first sight.
+      labelIds: ["l-new"],
+      projectId: "p-new",
       cycleId: "cy3",
       createdAt: new Date("2024-01-02T03:04:05.000Z"),
       updatedAt: new Date("2024-01-06T03:04:05.000Z"),
       triageAt: null,
     });
     // Linear's Triage state puts an issue in triage; the coarse status is backlog.
-    expect(writes[1]).toMatchObject({
+    expect(written(6)).toMatchObject({
       number: 6,
       status: "BACKLOG",
       triageAt: new Date("2024-02-01T00:00:00.000Z"),
@@ -758,7 +794,12 @@ describe("runImportStep", () => {
       parentId: "verk-first",
       createdAt: new Date("2024-01-04T00:00:00.000Z"),
     });
-    expect(reply.body).toBe("*Stranger on Linear, 2024-01-04:*\n\nreply");
+    // The body is kept as it was; the author is recorded on the comment itself.
+    expect(reply.body).toBe("reply");
+    expect(reply).toMatchObject({
+      sourceAuthorName: "Stranger",
+      externalAuthorId: "person-1",
+    });
     expect(db.issueLink.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ issueId: "issue-5", kind: "github" }),
@@ -914,7 +955,8 @@ describe("runImportStep", () => {
     expect(storage.putObject).toHaveBeenCalledWith(
       "verk/t1/issue-5/spec.png",
       expect.any(Uint8Array),
-      { contentType: "image/png" },
+      // A random suffix keeps two files of one name from overwriting each other.
+      { contentType: "image/png", addRandomSuffix: true },
     );
     expect(db.attachment.create.mock.calls[0]![0].data).toMatchObject({
       issueId: "issue-5",
@@ -924,11 +966,16 @@ describe("runImportStep", () => {
       contentType: "image/png",
       createdById: "u1",
     });
-    expect(objects.mapRecord).toHaveBeenCalledWith(
-      "run-1",
-      "fa1",
-      "attachment",
-      "att-1",
+    // The file is mapped to its source, so a later run does not attach it twice.
+    expect(db.importMapping.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: {
+          runId: "run-1",
+          sourceId: "fa1",
+          targetType: "attachment",
+          targetId: "att-1",
+        },
+      }),
     );
     // The key is never sent to a link somebody pasted; that one is kept as it is.
     expect(
@@ -1121,8 +1168,8 @@ describe("runImportStep", () => {
     expect(db.importMapping.update).toHaveBeenCalledWith({where:{id:"d4"},data:{targetType:"unresolved-parent"}});
     expect(db.importException.createMany).toHaveBeenCalledWith(expect.objectContaining({data:[expect.objectContaining({stage:"links",message:expect.stringContaining("ENG-404")})]}));
     expect(saved().data).toMatchObject({
-      // Links done: before the run ends it checks its own work against Linear.
-      stage: "reconcile",
+      // Links done: templates and views follow, then the check against Linear.
+      stage: "templates",
       status: "running",
       counts: { parents: 1, relations: 1, similar: 1 },
     });
@@ -1174,8 +1221,10 @@ describe("runImportStep", () => {
       counts: { failures: 1 },
     });
     expect(saved().data.lockedAt).toBeInstanceOf(Date);
+    // The retry is queued with the database handle, like the first job.
     expect(jobs.enqueueJob).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "import.run", runAt: expect.any(Date) }),
+      expect.anything(),
     );
 
     current = {
@@ -1218,7 +1267,12 @@ describe("cancel and retry", () => {
 
     expect(db.importRun.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "run-1", status: { in: ["queued", "running"] } },
+        // A paused run can be cancelled too, and only within its own team.
+        where: {
+          id: "run-1",
+          teamId: "t1",
+          status: { in: ["queued", "running", "paused"] },
+        },
         data: expect.objectContaining({ status: "cancelled" }),
       }),
     );
@@ -1237,15 +1291,18 @@ describe("cancel and retry", () => {
 
     await retryImportRun("t1", "run-1", "ADMIN");
 
-    expect(db.importRun.update).toHaveBeenCalledWith(
+    expect(db.importRun.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
+        // Only a run that is still failed, in this team, is queued again.
+        where: { id: "run-1", teamId: "t1", status: "failed" },
         data: {
           status: "queued",
           lockedAt: null,
           lockedBy: null,
           error: null,
           finishedAt: null,
-          counts: { failures: 0 },
+          counts: { failures: 0, rateLimited: 0 },
+          report: expect.any(Object),
         },
       }),
     );
@@ -1254,6 +1311,7 @@ describe("cancel and retry", () => {
         kind: "import.run",
         payload: { runId: "run-1" },
       }),
+      expect.anything(),
     );
 
     db.integrationCredential.findFirst.mockResolvedValue(null);

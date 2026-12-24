@@ -132,8 +132,11 @@ describe("Linear workspace schema", () => {
     });
     expect(Number(res.headers.get("Complexity"))).toBeGreaterThan(0);
     expect(db.issue.findFirst.mock.calls[0][0].where).toMatchObject({
-      teamId: "t",
-      number: 12,
+      // An issue is found by its current number or a former one.
+      OR: [
+        { teamId: "t", number: 12 },
+        { previousNumbers: { some: { teamId: "t", number: 12 } } },
+      ],
     });
     const [scope, , filter] = db.issue.findMany.mock.calls[0][0].where.AND;
     expect(scope.OR[0].teamId).toBe("t");

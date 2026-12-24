@@ -3,51 +3,64 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   membership: { findMany: vi.fn() },
   team: { findUnique: vi.fn() },
-  workflowStatus: { findMany: vi.fn(async () => []), createMany: vi.fn(async () => ({ count: 0 })) },
-  label: { findFirst: vi.fn() },
-  project: { findFirst: vi.fn() },
+  issue: { findUnique: vi.fn(), findFirstOrThrow: vi.fn(), update: vi.fn() },
+  label: { findFirst: vi.fn(), create: vi.fn() },
+  project: { findFirst: vi.fn(), create: vi.fn() },
+  milestone: { findFirst: vi.fn(), create: vi.fn() },
   cycle: { findFirst: vi.fn() },
+  comment: { create: vi.fn() },
+  issueLink: { create: vi.fn() },
 }));
-const issues = vi.hoisted(() => ({ createIssue: vi.fn() }));
-const subIssues = vi.hoisted(() => ({ setParent: vi.fn() }));
-const labels = vi.hoisted(() => ({ createLabel: vi.fn() }));
-const projects = vi.hoisted(() => ({ createProject: vi.fn() }));
-const importWrite = vi.hoisted(() => ({ createImportedIssue: vi.fn() }));
+const workflow = vi.hoisted(() => ({ getWorkflow: vi.fn() }));
+const jobs = vi.hoisted(() => ({ enqueueJob: vi.fn() }));
+const subIssues = vi.hoisted(() => ({ assertValidParent: vi.fn() }));
+const importWrite = vi.hoisted(() => ({
+  createImportedIssue: vi.fn(),
+  createUnnumberedImport: vi.fn(),
+}));
 const relations = vi.hoisted(() => ({ addRelation: vi.fn() }));
 
 vi.mock("@/lib/db", () => ({ prisma: db }));
+vi.mock("@/lib/auth", () => ({ auth: vi.fn(async () => null) }));
+vi.mock("@/lib/services/workflow", () => workflow);
+vi.mock("@/lib/services/jobs", () => jobs);
+vi.mock("@/lib/services/sub-issues", () => subIssues);
 vi.mock("@/lib/services/import-write", () => importWrite);
 vi.mock("@/lib/services/relations", () => relations);
-vi.mock("@/lib/auth", () => ({ auth: vi.fn(async () => null) }));
-vi.mock("@/lib/services/issues", () => issues);
-vi.mock("@/lib/services/sub-issues", () => subIssues);
-vi.mock("@/lib/services/labels", () => labels);
-vi.mock("@/lib/services/projects", () => projects);
 
-import { ConflictError } from "@/lib/errors";
 import { importLinearCsv } from "@/lib/services/import";
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   db.membership.findMany.mockResolvedValue([
     { user: { id: "u-ada", email: "Ada@Example.com" } },
   ]);
-  db.team.findUnique.mockResolvedValue({ estimateScale: "fibonacci" });
-  db.label.findFirst.mockResolvedValue(null);
-  db.project.findFirst.mockResolvedValue(null);
+  db.team.findUnique.mockResolvedValue({
+    workspaceId: "ws1",
+    estimateScale: "fibonacci",
+    key: "ENG",
+    slug: "engineering",
+    keyAliases: [{ key: "OLD" }],
+  });
+  workflow.getWorkflow.mockResolvedValue([
+    { id: "st-todo", name: "Todo", type: "unstarted", position: 0 },
+    { id: "st-doing", name: "In Progress", type: "started", position: 1 },
+  ]);
   db.cycle.findFirst.mockImplementation(
-    async ({ where }: { where: { name: { equals: string } } }) =>
-      where.name.equals === "Cycle 3" ? { id: "cy3" } : null,
+    async ({ where }: { where: { OR: { name?: { equals: string } }[] } }) =>
+      where.OR[0]?.name?.equals === "Cycle 3" ? { id: "cy3" } : null,
   );
-  labels.createLabel.mockImplementation(async (_t: string, d: { name: string }) => ({
-    id: `l-${d.name}`,
+  db.label.create.mockImplementation(async ({ data }: { data: { name: string } }) => ({
+    id: `l-${data.name}`,
   }));
-  projects.createProject.mockImplementation(async (_t: string, d: { name: string }) => ({
-    id: `p-${d.name}`,
+  db.project.create.mockImplementation(async ({ data }: { data: { name: string } }) => ({
+    id: `p-${data.name}`,
   }));
-  let n = 0;
-
-  issues.createIssue.mockImplementation(async () => ({ id: `i${(n += 1)}` }));
+  db.issue.findFirstOrThrow.mockResolvedValue({ updatedAt: new Date(0), revision: 0 });
+  importWrite.createImportedIssue.mockImplementation(
+    async (_t: string, input: { number: number }) => ({ id: `i${input.number}` }),
+  );
+  importWrite.createUnnumberedImport.mockResolvedValue({ id: "unnumbered" });
 });
 
 const csv = [
@@ -58,17 +71,21 @@ const csv = [
   "ENG-1,Epic,,In Progress,Urgent,4,,,,,,Nope",
 ].join("\n");
 
+const written = () =>
+  importWrite.createImportedIssue.mock.calls.map((call) => call[1]);
+
 describe("importLinearCsv", () => {
   it("creates each issue with its estimate, due date, cycle, labels and project", async () => {
     const result = await importLinearCsv("t1", "u1", csv);
 
     expect(result.created).toBe(2);
-    const [child, epic] = issues.createIssue.mock.calls.map((call) => call[2]);
+    const [child, epic] = written();
 
     expect(child).toMatchObject({
       title: "Child",
       description: "line one\nline two, with a comma",
       status: "TODO",
+      workflowStatusId: "st-todo",
       priority: "HIGH",
       estimate: "FIVE",
       assigneeId: "u-ada",
@@ -91,9 +108,13 @@ describe("importLinearCsv", () => {
   it("links a child to a parent that comes later in the file", async () => {
     await importLinearCsv("t1", "u1", csv);
 
-    // i1 is the child (first row), i2 the epic: the link is made after both exist.
-    expect(subIssues.setParent).toHaveBeenCalledTimes(1);
-    expect(subIssues.setParent).toHaveBeenCalledWith("t1", "i1", "i2", "MEMBER", "u1");
+    expect(subIssues.assertValidParent).toHaveBeenCalledWith("t1", "i2", "i1");
+    expect(db.issue.update).toHaveBeenCalledTimes(1);
+    // The source's update time is kept when the link is written.
+    expect(db.issue.update).toHaveBeenCalledWith({
+      where: { id: "i2", teamId: "t1", revision: 0 },
+      data: { parentId: "i1", updatedAt: new Date(0) },
+    });
   });
 
   it("reports a parent that is not in the file and keeps the issue", async () => {
@@ -104,35 +125,29 @@ describe("importLinearCsv", () => {
     );
 
     expect(result.created).toBe(1);
-    expect(subIssues.setParent).not.toHaveBeenCalled();
+    expect(db.issue.update).not.toHaveBeenCalled();
     expect(result.errors[0]).toMatch(/parent ENG-404 is not in this file/);
   });
 
   it("reports a failed link without losing the created issues", async () => {
-    subIssues.setParent.mockRejectedValueOnce(new Error("loop"));
+    subIssues.assertValidParent.mockRejectedValueOnce(new Error("loop"));
     const result = await importLinearCsv("t1", "u1", csv);
 
     expect(result.created).toBe(2);
     expect(result.errors.some((e) => /could not link parent ENG-1 \(loop\)/.test(e))).toBe(true);
   });
+
+  it("creates a row without an identifier under the team's next number", async () => {
+    const result = await importLinearCsv("t1", "u1", "ID,Title\n,No identifier\n");
+
+    expect(result).toMatchObject({ created: 1, preserved: 0 });
+    expect(importWrite.createImportedIssue).not.toHaveBeenCalled();
+    expect(importWrite.createUnnumberedImport).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("what the source recorded", () => {
-  const team = {
-    estimateScale: "fibonacci",
-    key: "ENG",
-    slug: "engineering",
-    keyAliases: [{ key: "OLD" }],
-  };
-
   it("keeps the number, creator and dates of an identifier that carries the team's key", async () => {
-    db.team.findUnique.mockResolvedValue(team);
-    importWrite.createImportedIssue.mockImplementation(
-      async (_t: string, input: { number: number }) => ({
-        id: `imported-${input.number}`,
-      }),
-    );
-
     const result = await importLinearCsv("t1", "u1", csv, {
       "ENG-2": {
         comments: [],
@@ -141,13 +156,8 @@ describe("what the source recorded", () => {
       },
     });
 
-    // Both rows carry an ENG identifier: neither goes through createIssue.
-    expect(issues.createIssue).not.toHaveBeenCalled();
-    expect(result.created).toBe(2);
-    expect(result.preserved).toBe(2);
-    const [child, epic] = importWrite.createImportedIssue.mock.calls.map(
-      (call) => call[1],
-    );
+    expect(result).toMatchObject({ created: 2, preserved: 2 });
+    const [child, epic] = written();
 
     expect(child).toMatchObject({
       number: 2,
@@ -155,31 +165,26 @@ describe("what the source recorded", () => {
       createdAt: new Date("2024-01-02T03:04:05.000Z"),
     });
     expect(epic).toMatchObject({ number: 1, creatorId: "u1" });
-    // The parents still link through the identifiers, whichever path created the rows.
-    expect(subIssues.setParent).toHaveBeenCalledWith("t1", "imported-2", "imported-1", "MEMBER", "u1");
   });
 
-  it("gives the issue the next free number when the source number is taken", async () => {
-    db.team.findUnique.mockResolvedValue(team);
-    importWrite.createImportedIssue.mockRejectedValue(
-      new ConflictError("taken", { id: "x" }),
-    );
+  // Skipping differs from ADR 0022, which says these rows get a new number.
+  it("skips a row whose number the team already uses, and says so", async () => {
+    db.issue.findUnique.mockResolvedValue({ id: "x" });
 
-    const result = await importLinearCsv("t1", "u1", "ID,Title\nENG-7,Taken\n", {});
+    const result = await importLinearCsv("t1", "u1", "ID,Title\nENG-7,Taken\n");
 
-    expect(result.created).toBe(1);
-    expect(result.preserved).toBe(0);
-    expect(issues.createIssue).toHaveBeenCalledTimes(1);
-    expect(result.errors[0]).toMatch(/ENG-7 is already used in this team/);
-  });
-
-  it("imports under a new number when the identifier belongs to another team", async () => {
-    db.team.findUnique.mockResolvedValue(team);
-
-    await importLinearCsv("t1", "u1", "ID,Title\nDES-3,Theirs\n", {});
-
+    expect(result).toMatchObject({ created: 0, preserved: 0 });
     expect(importWrite.createImportedIssue).not.toHaveBeenCalled();
-    expect(issues.createIssue).toHaveBeenCalledTimes(1);
+    expect(result.errors[0]).toMatch(/ENG-7: number already in use/);
+  });
+
+  it("skips a row whose identifier belongs to another team, and says so", async () => {
+    const result = await importLinearCsv("t1", "u1", "ID,Title\nDES-3,Theirs\n");
+
+    expect(result.created).toBe(0);
+    expect(importWrite.createImportedIssue).not.toHaveBeenCalled();
+    expect(importWrite.createUnnumberedImport).not.toHaveBeenCalled();
+    expect(result.errors[0]).toMatch(/DES-3: identifier does not match this team/);
   });
 
   it("maps Linear's blockedBy onto BLOCKED_BY and skips its 'similar' suggestions", async () => {
@@ -196,12 +201,13 @@ describe("what the source recorded", () => {
     expect(relations.addRelation).toHaveBeenCalledTimes(1);
     expect(relations.addRelation).toHaveBeenCalledWith(
       "t1",
-      "i1",
-      { toIssueId: "i2", type: "BLOCKED_BY" },
+      "i2",
+      { toIssueId: "i1", type: "BLOCKED_BY" },
       "u1",
+      undefined,
+      { replay: true },
     );
-    expect(result.relations).toBe(1);
-    expect(result.similar).toBe(1);
+    expect(result).toMatchObject({ relations: 1, similar: 1 });
     // "similar" is counted, not reported as a loss.
     expect(result.errors.some((e) => /no equivalent/.test(e))).toBe(false);
   });
