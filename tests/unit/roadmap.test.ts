@@ -39,14 +39,15 @@ function initiative(over: Partial<InitiativeInput> = {}): InitiativeInput {
 }
 
 describe("projectRollup and combine", () => {
-  it("is done over total, rounded", () => {
+  it("counts work in progress as a quarter done, to two decimals", () => {
+    // (1 done + 1 started / 4) / 3 = 0.4167
     expect(
       projectRollup(project({ issues: { total: 3, done: 1, started: 1 } })),
-    ).toEqual({ total: 3, done: 1, percent: 33 });
+    ).toEqual({ total: 3, done: 1, percent: 41.67 });
   });
 
-  it("treats an empty completed project as 100% and an empty open one as 0%", () => {
-    expect(projectRollup(project({ status: "COMPLETED" })).percent).toBe(100);
+  it("is 0% for a project with no work, whatever its status", () => {
+    expect(projectRollup(project({ status: "COMPLETED" })).percent).toBe(0);
     expect(projectRollup(project()).percent).toBe(0);
   });
 
@@ -166,8 +167,10 @@ describe("buildRoadmap", () => {
 
     expect(tree).toHaveLength(1);
     expect(tree[0]!.children.map((c) => c.id)).toEqual(["child"]);
-    expect(tree[0]!.rollup).toEqual({ total: 4, done: 2, percent: 50 });
-    expect(tree[0]!.children[0]!.rollup.percent).toBe(0);
+    // 2 done and 1 started of 4: (2 + 1 / 4) / 4 = 0.5625
+    expect(tree[0]!.rollup).toMatchObject({ total: 4, done: 2, percent: 56.25 });
+    // The child alone: (0 + 1 / 4) / 2 = 0.125
+    expect(tree[0]!.children[0]!.rollup.percent).toBe(12.5);
   });
 
   it("places an initiative at its target date, or at the latest project target under it", () => {
