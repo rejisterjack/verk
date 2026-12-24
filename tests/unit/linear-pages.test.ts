@@ -10,6 +10,7 @@ import {
   fetchLinearIssueRefs,
   fetchLinearLabels,
   fetchLinearProjects,
+  fetchLinearProjectStatuses,
   fetchLinearTeamMembers,
   fetchLinearWorkflowStates,
   fetchPreferencePage,
@@ -306,6 +307,7 @@ describe("Linear pages", () => {
       return linearResponse({...EMPTY,
         viewer:{id:"me"},organization:{id:"org"},
         customViews:last,
+        projectStatuses:last,
         teams:{nodes:[{id:"t1",key:"ENG",members:last,templates:last,projects:{...last,nodes:[{id:"p1",initiatives:more,attachments:more,projectMilestones:more,documents:more}]}}]},
         project:{initiatives:last,attachments:last,projectMilestones:last,documents:last},
         issue:{comments:last,attachments:last,relations:last,labels:last,subscribers:last,stateHistory:last},
@@ -322,6 +324,7 @@ describe("Linear pages", () => {
     await fetchLinearLabels("k", "ENG", fetchImpl);
     await fetchLinearCycles("k", "ENG", fetchImpl);
     await fetchLinearProjects("k", "ENG", {}, fetchImpl);
+    await fetchLinearProjectStatuses("k", fetchImpl);
     await fetchLinearTeamMembers("k", "ENG", fetchImpl);
     await fetchPreferencePage("k", "ENG", null, "templates", fetchImpl);
     await fetchPreferencePage("k", "ENG", null, "views", fetchImpl);
