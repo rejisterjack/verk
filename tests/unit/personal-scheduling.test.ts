@@ -268,12 +268,18 @@ describe("workspace notifications", () => {
     const ctx = {
       userId: "u",
       teamIds: ["t"],
+      // The service reads each team's role to decide what the member may see.
+      teams: new Map([["t", { role: "MEMBER" }]]),
       issues: { teamId: "t" },
     } as WorkspaceAccess;
-    expect(inboxScope(ctx, false, now).AND).toEqual([
-      { OR: [{ issueId: null }, { issue: ctx.issues }] },
-      { OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }] },
-    ]);
+    // The scope also carries a rule for planning notifications, so check the
+    // two conditions this test is about, not the whole list.
+    expect(inboxScope(ctx, false, now).AND).toEqual(
+      expect.arrayContaining([
+        { OR: [{ issueId: null }, { issue: ctx.issues }] },
+        { OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }] },
+      ]),
+    );
     expect(inboxScope(ctx, true, now).AND).toContainEqual({
       snoozedUntil: { gt: now },
     });
