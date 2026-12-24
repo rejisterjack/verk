@@ -5,7 +5,13 @@ const db = vi.hoisted(() => {
     sourceMapping: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), create: vi.fn() },
     projectInitiative: { createMany: vi.fn() },
     // Every source record is remembered as inventory, in batches, before it is imported.
-    projectState: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
+    // A created or updated status answers with the row, so it has an id to map.
+  projectState: {
+    findUnique: vi.fn(),
+    findFirst: vi.fn(),
+    create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: "ps-new", ...data })),
+    update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: "ps-new", ...data })),
+  },
     label: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
     cycle: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
     team: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
@@ -18,6 +24,8 @@ const db = vi.hoisted(() => {
     invite: { findFirst: vi.fn() },
   };
   mock.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn(mock));
+  // The import locks the workspace with a raw query before it writes.
+  mock.$queryRaw = vi.fn(async () => [{ id: "ws-1" }]);
   return mock as unknown as {
     $transaction: ReturnType<typeof vi.fn>;
     sourceMapping: { findUnique: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn>; upsert: ReturnType<typeof vi.fn> };
@@ -39,6 +47,7 @@ const pages = vi.hoisted(() => ({
   fetchLinearLabels: vi.fn(),
   fetchLinearCycles: vi.fn(),
   fetchLinearProjects: vi.fn(),
+  fetchLinearProjectStatuses: vi.fn(async () => []),
   fetchLinearTeamMembers: vi.fn(),
 }));
 const members = vi.hoisted(() => ({ createInvite: vi.fn() }));
@@ -439,6 +448,18 @@ describe("importLinearProjects", () => {
         },
       ],
     });
+    // The statuses come from their own page, not only from the projects.
+    pages.fetchLinearProjectStatuses.mockResolvedValue([
+      {
+        id: "st-1",
+        name: "In Review",
+        type: "started",
+        position: 2,
+        description: "Being reviewed",
+        color: "#f59e0b",
+      },
+      { id: "st-2", name: "On hold", type: "paused" },
+    ]);
 
     await importLinearProjects("t1", "lin_api_x", "ENG", "run-1", ctx);
 
@@ -498,8 +519,13 @@ describe("importLinearProjects", () => {
         },
       ],
     });
+    pages.fetchLinearProjectStatuses.mockResolvedValue([
+      { id: "st-1", name: "In Review", type: "started" },
+    ]);
+    // The earlier run linked the status to its source id.
     db.projectState.findUnique.mockResolvedValue({
       id: "ps-1",
+      sourceId: "st-1",
       name: "In Review",
       type: "started",
       position: 0,
@@ -522,6 +548,8 @@ describe("importLinearProjects", () => {
   });
 
   it("keeps only the coarse status when the source status carries no id", async () => {
+    // The status page holds nothing, so there is no status to look up.
+    pages.fetchLinearProjectStatuses.mockResolvedValue([]);
     pages.fetchLinearProjects.mockResolvedValue({
       pageInfo: { hasNextPage: false },
       nodes: [
@@ -535,9 +563,10 @@ describe("importLinearProjects", () => {
     expect(db.project.create.mock.calls[0]![0].data).toMatchObject({
       status: "IN_PROGRESS",
     });
-    expect(db.project.create.mock.calls[0]![0].data).not.toHaveProperty(
-      "statusId",
-    );
+    // No custom status to point at, so the field is written as empty.
+    expect(db.project.create.mock.calls[0]![0].data).toMatchObject({
+      statusId: null,
+    });
   });
 
   it("drops a start date that slipped past the target instead of refusing the project", async () => {
