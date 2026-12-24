@@ -28,7 +28,16 @@ const DEFAULTS = [
   { id: "in_progress", name: "In Progress", type: "started", position: 2, color: "#000000" },
   { id: "done", name: "Done", type: "completed", position: 3, color: "#000000" },
   { id: "canceled", name: "Canceled", type: "canceled", position: 4, color: "#000000" },
-  { id: "duplicate", name: "Duplicate", type: "canceled", position: 5, color: "#000000" },
+  // Duplicate is a state type of its own, as the app's own defaults define it,
+  // and the import finds a reserved row by its key.
+  {
+    id: "duplicate",
+    key: "duplicate",
+    name: "Duplicate",
+    type: "duplicate",
+    position: 5,
+    color: "#000000",
+  },
 ];
 
 beforeEach(() => {
@@ -87,21 +96,25 @@ describe("importLinearStates", () => {
       { name: "In Review", type: "started", color: "#8b5cf6", key: "in_review" },
       "ADMIN",
     );
+    // The team has no Triage state, so the source's is created as the reserved one.
     expect(result).toMatchObject({
-      created: [{ id: "new-in_review", name: "In Review" }],
+      created: [
+        { id: "new-in_review", name: "In Review" },
+        { id: "ws-triage", name: "Triage" },
+      ],
       existing: 6,
       updated: 3,
       triage: true,
     });
-    // The states the team already had keep their ids and take Linear's colour and place.
-    expect(db.workflowStatus.update).toHaveBeenCalledTimes(3);
+    // The states the team already had keep their ids and take Linear's colour
+    // and name; their order is applied afterwards, in a separate update.
     expect(db.workflowStatus.update).toHaveBeenCalledWith({
-      where: { id: "backlog" },
-      data: { color: "#111111", position: 0.1 },
+      where: { id: "backlog", teamId: "t1" },
+      data: { color: "#111111", name: "Backlog" },
     });
     expect(db.workflowStatus.update).toHaveBeenCalledWith({
-      where: { id: "done" },
-      data: { color: "#22c55e", position: 0.4 },
+      where: { id: "done", teamId: "t1" },
+      data: { color: "#22c55e", name: "Done" },
     });
     // No run: nothing is mapped.
     expect(db.importMapping.upsert).not.toHaveBeenCalled();
@@ -112,7 +125,8 @@ describe("importLinearStates", () => {
 
     await importLinearStates("t1", "lin_api_x", "ENG", "run-1");
 
-    expect(db.importMapping.upsert).toHaveBeenCalledTimes(4);
+    // Five states are mapped, Triage included: it is a state now, not only a flag.
+    expect(db.importMapping.upsert).toHaveBeenCalledTimes(5);
     expect(db.importMapping.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         create: {
@@ -123,12 +137,11 @@ describe("importLinearStates", () => {
         },
       }),
     );
-    // The Triage state is a flag, not a state, so it has no mapping row.
-    expect(
-      db.importMapping.upsert.mock.calls.some(
-        (call) => (call[0] as { create: { sourceId: string } }).create.sourceId === "l5",
-      ),
-    ).toBe(false);
+    expect(db.importMapping.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ sourceId: "l5", targetId: "ws-triage" }),
+      }),
+    );
   });
 
   it("keeps a state the team already has by name, and gives it Linear's colour and place", async () => {
@@ -141,8 +154,8 @@ describe("importLinearStates", () => {
     expect(workflow.createWorkflowStatus).not.toHaveBeenCalled();
     expect(result).toMatchObject({ created: [], updated: 1 });
     expect(db.workflowStatus.update).toHaveBeenCalledWith({
-      where: { id: "todo" },
-      data: { color: "#3b82f6", position: 0.2 },
+      where: { id: "todo", teamId: "t1" },
+      data: { color: "#3b82f6", name: "todo" },
     });
     expect(db.importMapping.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -167,15 +180,22 @@ describe("importLinearStates", () => {
       }),
     );
 
-    // A team without one gets it, as a canceled state.
+    // A team without one gets it. A reserved state is created directly, with
+    // its own type, not through the ordinary status creator.
     workflow.getWorkflow.mockResolvedValue([]);
     db.workflowStatus.update.mockClear();
     await importLinearStates("t1", "lin_api_x", "ENG");
 
-    expect(workflow.createWorkflowStatus).toHaveBeenCalledWith(
-      "t1",
-      { name: "Duplicate", type: "canceled", color: "#94a3b8", key: "duplicate" },
-      "ADMIN",
+    expect(workflow.createWorkflowStatus).not.toHaveBeenCalled();
+    expect(db.workflowStatus.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          teamId: "t1",
+          key: "duplicate",
+          name: "Duplicate",
+          type: "duplicate",
+        }),
+      }),
     );
     expect(db.workflowStatus.update).not.toHaveBeenCalled();
   });
