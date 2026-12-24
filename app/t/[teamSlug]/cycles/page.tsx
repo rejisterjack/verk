@@ -159,7 +159,7 @@ export default async function CyclesPage({
     <form
       action={async () => {
         "use server";
-        await advanceCycleAction(teamSlug);
+        await advanceCycleAction(teamSlug,activeCycle?.id ?? null);
       }}
     >
       <Button

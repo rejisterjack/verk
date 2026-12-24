@@ -310,6 +310,16 @@ export default async function ReleasePage({
           </section>
         </div>
         <aside className="min-w-0 space-y-4">
+          {row.rolloverPending && <p className={panel}>Unfinished issues will move when the next release is available in this pipeline.</p>}
+          {row.deliveries.length>0 && <section className={panel}>
+            <h2 className="mb-3 font-semibold">Deployments</h2>
+            <ol className="divide-y divide-separator">{row.deliveries.map(item=>
+              <li key={item.id} className="space-y-1 break-words py-2 text-xs">
+                <p>{item.environment} · {item.status} · {item.outcome.replaceAll("_"," ")}</p>
+                <p className="text-muted">{item.provider} · {item.repository} · <code>{item.commitSha.slice(0,12)}</code></p>
+                <time dateTime={item.occurredAt.toISOString()}>{item.occurredAt.toISOString().slice(0,16).replace("T"," ")} UTC</time>
+              </li>)}</ol>
+          </section>}
           <section className={panel}>
             <h2 className="mb-3 font-semibold">Issues ({row.issues.length})</h2>
             {row.issues.map(({ issue }) => (

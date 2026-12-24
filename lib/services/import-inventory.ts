@@ -2,6 +2,7 @@ import type { ImportRun } from "@/lib/generated/prisma/client";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db";
 import {
+  fetchLinearProjectStatuses,
   fetchLinearProjects,
   fetchLinearCycles,
   fetchLinearWorkflowStates,
@@ -10,7 +11,7 @@ import {
 } from "@/lib/import/linear-pages";
 import { nextLinearCursor } from "@/lib/import/linear-cursor";
 
-const kinds = ["state", "label", "cycle", "user", "project"] as const;
+const kinds = ["state", "label", "cycle", "user", "project-state", "project"] as const;
 type Kind = (typeof kinds)[number];
 type Source = {
   id: string;
@@ -79,6 +80,8 @@ async function current(
       return fetchLinearCycles(key, teamKey);
     case "user":
       return fetchLinearTeamMembers(key, teamKey);
+    case "project-state":
+      return fetchLinearProjectStatuses(key);
     case "project": {
       const rows: Source[] = [];
       const cursors = new Set<string>();
@@ -106,6 +109,10 @@ async function targets(kind: Kind, teamId: string, ids: string[]) {
       ).map((row) => ({ id: row.userId }));
     case "state":
       return prisma.workflowStatus.findMany({ where, select });
+    case "project-state":
+      return prisma.projectState.findMany({
+        where: { id: where.id, workspace: { teams: { some: { id: teamId } } } }, select,
+      });
     case "project":
       return prisma.project.findMany({ where, select });
     case "label":

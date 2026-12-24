@@ -29,6 +29,7 @@ export type ServerIssue = {
   title: string;
   description?: string;
   status: string;
+  workflowStatusId?: string | null;
   priority: string;
   estimate?: string;
   dueDate?: string | Date | null;
@@ -173,15 +174,17 @@ export async function hydrateIssuesFromServer(
   if (!isOfflineEnabled() || typeof window === "undefined") return;
 
   const db = getOfflineDb();
+  await db.transaction("rw",db.issues,async()=>{
   const teamRows = await db.issues.where("teamId").equals(teamId).toArray();
+  const byId=new Map(teamRows.map(row=>[row.id,row]));
   const pendingIds = new Set(
     teamRows
-      .filter((i) => i.syncStatus === "pending" || i.syncStatus === "conflict")
+      .filter((i) => i.syncStatus !== "synced")
       .map((i) => i.id),
   );
 
   const rows = issues
-    .filter((i) => !pendingIds.has(i.id))
+    .filter((i) => !pendingIds.has(i.id) && (!i.teamId || i.teamId===teamId) && (byId.get(i.id)?.revision??-1)<=(i.revision??0))
     .map((i) => toLocal(i, teamId, "synced"));
 
   // A cached row can outlive the issue it mirrors: it then keeps its old id
@@ -192,13 +195,8 @@ export async function hydrateIssuesFromServer(
     teamRows,
   );
 
-  await db.transaction("rw", db.issues, db.meta, async () => {
     if (staleIds.size) await db.issues.bulkDelete([...staleIds]);
     if (rows.length) await db.issues.bulkPut(rows);
-    await db.meta.put({
-      key: lastSyncKey(teamId),
-      value: new Date().toISOString(),
-    });
   });
 
   await evictOldest(teamId);
@@ -285,55 +283,63 @@ export async function getLocalIssue(
     .first();
 }
 
-export async function pullDelta(teamId: string, since?: string) {
-  if (!isOfflineEnabled() || typeof window === "undefined") return;
-  if (!navigator.onLine) return;
+const pulls=new Map<string,Promise<void>>();
+type SyncPage={issues:ServerIssue[];deletedIds:string[];through:string;next:{at:string;id:string}|null};
 
-  const db = getOfflineDb();
-  const meta = since ? since : (await db.meta.get(lastSyncKey(teamId)))?.value;
+export async function pullDelta(teamId:string,since?:string) {
+  if(!isOfflineEnabled() || typeof window==="undefined" || !navigator.onLine) return;
+  const active=pulls.get(teamId);
+  if(active) return active;
+  const pull=readDelta(teamId,since).finally(()=>pulls.delete(teamId));
+  pulls.set(teamId,pull);
+  return pull;
+}
 
-  const url = meta
-    ? `/api/teams/${teamId}/issues/sync?since=${encodeURIComponent(meta)}`
-    : `/api/teams/${teamId}/issues?take=100`;
-
-  const res = await fetch(url, { credentials: "same-origin" });
-
-  if (res.status === 401) {
-    const { markSessionExpired } = await import("@/lib/offline/sync-engine");
-
-    markSessionExpired(true);
-
-    return;
-  }
-  if (!res.ok) return;
-
-  const data = await res.json();
-
-  if (Array.isArray(data.issues)) {
-    await hydrateIssuesFromServer(teamId, data.issues);
-  }
-  if (Array.isArray(data.deletedIds) && data.deletedIds.length) {
-    await db.issues.bulkDelete(data.deletedIds);
-    notify();
-  }
-
-  // Paginate initial full sync
-  if (!meta && data.nextCursor) {
-    let cursor = data.nextCursor as string | undefined;
-
-    while (cursor) {
-      const page = await fetch(
-        `/api/teams/${teamId}/issues?take=100&cursor=${cursor}`,
-        { credentials: "same-origin" },
-      );
-
-      if (!page.ok) break;
-      const body = await page.json();
-
-      await hydrateIssuesFromServer(teamId, body.issues ?? []);
-      cursor = body.nextCursor;
+async function readDelta(teamId:string,since?:string) {
+  const db=getOfflineDb();
+  // Filtered server renders never advance the team cursor. Older clients wrote
+  // wall-clock timestamps on every render, so start the paged protocol afresh.
+  const key=lastSyncKey(teamId)+":v2";
+  const cursor=since??(await db.meta.get(key))?.value;
+  const start=cursor && Number.isFinite(Date.parse(cursor)) ? new Date(Math.max(0,Date.parse(cursor)-60000)).toISOString():new Date(0).toISOString();
+  const cached=await db.issues.where("teamId").equals(teamId).filter(row=>!isTmpIssueId(row.id)).primaryKeys();
+  let after:SyncPage["next"]=null;
+  let through:string|undefined;
+  do {
+    const cachedIds=cached.splice(0,500);
+    const response=await fetch("/api/teams/"+teamId+"/issues/sync",{
+      method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({since:start,through,after:after??undefined,cachedIds}),
+    });
+    if(response.status===401){
+      const {markSessionExpired}=await import("@/lib/offline/sync-engine");
+      markSessionExpired(true);
+      return;
     }
-  }
+    if(response.status===403 || response.status===404){
+      await db.transaction("rw",db.issues,db.meta,async()=>{
+        await db.issues.where("teamId").equals(teamId).delete();
+        await db.meta.delete(key);
+      });
+      notify();
+      return;
+    }
+    if(!response.ok) return;
+    const page:SyncPage=await response.json();
+    if(!Array.isArray(page.issues)||!Array.isArray(page.deletedIds)||!Number.isFinite(Date.parse(page.through))) return;
+    through=page.through;
+    if(page.deletedIds.length){
+      const removed=new Set(page.deletedIds);
+      await db.issues.where("teamId").equals(teamId).and(row=>removed.has(row.id)).delete();
+      notify();
+    }
+    if(page.issues.length) await hydrateIssuesFromServer(teamId,page.issues);
+    if(page.next && after?.id===page.next.id && after.at===page.next.at) return;
+    after=page.next;
+    // More than the cache cap can be present while local changes are pending.
+    if(!after && cached.length) after={at:through,id:"\uffff"};
+  }while(after);
+  if(through) await db.meta.put({key,value:through});
 }
 
 export async function createIssueLocal(

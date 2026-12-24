@@ -7,6 +7,7 @@ import { json } from "@/lib/mcp/tools/shared";
 import * as cyclesService from "@/lib/services/cycles";
 import * as labelsService from "@/lib/services/labels";
 import * as membersService from "@/lib/services/members";
+import { listProjectStates } from "@/lib/services/project-states";
 import * as projectsService from "@/lib/services/projects";
 
 /**
@@ -48,6 +49,19 @@ export function registerTeamTools(server: McpServer, ctx: McpContext): void {
   );
 
   server.registerTool(
+    "list_project_statuses",
+    {
+      title: "List project statuses",
+      description: "List workspace project statuses in lifecycle order. Use an active statusId with create_project or update_project. Issue statuses are separate.",
+      inputSchema: { includeArchived: z.boolean().optional() },
+    },
+    async (args) => {
+      requireWrite(ctx, "MEMBER", ["plans:read", "plans:write"]);
+      return json({ statuses: await listProjectStates(ctx.teamId, args) });
+    },
+  );
+
+  server.registerTool(
     "list_projects",
     {
       title: "List projects",
@@ -56,7 +70,8 @@ export function registerTeamTools(server: McpServer, ctx: McpContext): void {
       inputSchema: {},
     },
     async () => {
-      const projects = await projectsService.listProjects(ctx.teamId);
+      requireWrite(ctx, "GUEST", ["plans:read", "plans:write"]);
+      const projects = await projectsService.listProjects(ctx.teamId, ctx.serviceAccount ? null : ctx.userId, ctx.role);
 
       return {
         content: [
@@ -74,6 +89,7 @@ export function registerTeamTools(server: McpServer, ctx: McpContext): void {
         "Create a project and return it. name is required; startDate and targetDate are ISO dates (2026-03-01) and the start can't be after the target. Use when a new stream of work has to be opened. Don't use when it is a single task (create_issue) or a goal that spans projects (create_initiative).",
       inputSchema: {
         name: z.string(),
+        statusId: z.string().min(1).nullish(),
         summary: z.string().optional(),
         initiativeId: z.string().nullish(),
         initiativeIds: z.array(z.string()).max(100).optional(),
@@ -105,6 +121,7 @@ export function registerTeamTools(server: McpServer, ctx: McpContext): void {
       inputSchema: {
         id: z.string(),
         name: z.string().optional(),
+        statusId: z.string().min(1).nullish(),
         summary: z.string().optional(),
         initiativeId: z.string().nullish(),
         initiativeIds: z.array(z.string()).max(100).optional(),

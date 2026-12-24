@@ -3,6 +3,7 @@ import {
   initiativeUpdates,
   saveInitiativeUpdate,
 } from "./initiative-updates";
+import { listProjectStates } from "./project-states";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import type { McpContext } from "@/lib/mcp/context";
 import { requireWrite } from "@/lib/mcp/context";
@@ -225,6 +226,8 @@ export async function linearTools(ctx: McpContext, requestedTeam?: string) {
         initiativeId: true,
         initiativeLinks: { select: { initiativeId: true } },
         revision: true,
+        statusId: true,
+        customStatus: { select: { id: true, name: true, type: true, color: true } },
         status: true,
         startDate: true,
         targetDate: true,
@@ -523,7 +526,7 @@ export async function linearTools(ctx: McpContext, requestedTeam?: string) {
     a: Page & { project?: string; type?: string; includeArchived?: boolean },
     ref?: string,
   ) {
-    if (["project", "milestone", "cycle"].includes(kind)) requireRead("plans");
+    if (["project", "milestone", "cycle", "projectStatus"].includes(kind)) requireRead("plans");
     else if (!["team", "user"].includes(kind)) requireRead("issues");
     const select = <
       T extends { id: string; name?: string | null; email?: string | null },
@@ -543,6 +546,8 @@ export async function linearTools(ctx: McpContext, requestedTeam?: string) {
         return select([teamInfo], "teams");
       case "user":
         return ref ? member(ref) : select(await members(), "users");
+      case "projectStatus":
+        return select(await listProjectStates(teamId), "statuses");
       case "project":
         return select(await projects(), "projects");
       case "cycle":
@@ -860,6 +865,10 @@ export async function linearTools(ctx: McpContext, requestedTeam?: string) {
       state?: string;
     }) => {
       requireWrite({ ...ctx, role }, "MEMBER", ["plans:write"]);
+      const coarse = a.state?.toUpperCase().replaceAll(" ", "_");
+      const status = a.state && !["BACKLOG", "PLANNED", "IN_PROGRESS", "COMPLETED", "CANCELLED"].includes(coarse!)
+        ? { statusId: one(await listProjectStates(teamId), a.state, "Project status").id }
+        : { status: coarse };
       const data = {
         initiativeId: a.initiative
           ? await portfolioId(a.initiative)
@@ -878,11 +887,11 @@ export async function linearTools(ctx: McpContext, requestedTeam?: string) {
               : null,
         startDate: a.startDate,
         targetDate: a.targetDate,
-        status: a.state?.toUpperCase().replaceAll(" ", "_"),
+        ...status,
       };
       return a.id
-        ? updateProject(teamId, (await project(a.id)).id, data)
-        : createProject(teamId, data);
+        ? updateProject(teamId, (await project(a.id)).id, data, role)
+        : createProject(teamId, data, role);
     },
     saveMilestone: async (a: {
       id?: string;

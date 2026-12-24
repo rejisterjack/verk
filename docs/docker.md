@@ -194,17 +194,21 @@ Off by default; editors fall back to autosave. To turn it on:
   `docker compose run --rm tools bun run doctor`, `… bunx prisma migrate status`,
 
   `… bun scripts/storage-init.mts`.
-- **Backup and restore**: `bun run db:backup` shells out to `pg_dump`, which no
-  image carries; use the database container, whose `pg_dump` matches the server
-  version:
+- **Scheduled database backups** use the tools image with the PostgreSQL 17 client.
+  Enable them with `docker compose --profile backup up -d`. The runner creates
+  a dump and manifest in `verk-backups` at 05:00 UTC. It retries every 15 minutes
+  and catches up the most recent missed slot after downtime. Copy both files
+  off the host and back up object storage and deployment configuration separately.
+- **Manual backup and restore** can also use the database container.
   `docker compose exec -T db pg_dump -U verk -Fc --no-owner --no-acl verk > verk.dump`.
   Restore with `pg_restore` the same way, then follow the verification steps in
   [runbooks/backup-restore.md](runbooks/backup-restore.md). Files live in the
   `verk-storage` volume: any S3 client can copy the bucket, or snapshot the
   volume with
   `docker run --rm -v verk-storage:/data -v "$PWD":/out alpine tar czf /out/verk-storage.tgz -C /data .`
-- **Reset everything**: `docker compose down -v` deletes the three volumes —
-  database, files and Next.js cache. The next `docker compose up -d` builds
+- **Reset everything** with `docker compose down -v` only after preserving any needed
+  database, file and backup volumes elsewhere. This also removes the Next.js cache.
+  The next `docker compose up -d` builds
   nothing (the images remain), migrates a fresh, empty database and creates
   a fresh bucket.
 

@@ -1,6 +1,7 @@
 import { createProject, updateProject } from "./projects";
 import { linearCustomers } from "./linear-customers";
 import { linearPortfolio } from "./linear-portfolio";
+import { workProgress } from "./portfolio-progress";
 import type {
   Prisma,
   Issue,
@@ -117,11 +118,7 @@ export function linearApi(ctx: WorkspaceAccess) {
   const { userId, teamIds, workspace } = ctx;
   const accounts = linearCustomers(ctx, person, getIssue, project);
   const delivery = linearDelivery(ctx, team, person, issues);
-  const portfolio = linearPortfolio(ctx, team, person, projectNode, () => ({
-    ...dates(workspace),
-    urlKey: workspace.slug,
-    teams,
-  }));
+  const portfolio = linearPortfolio(ctx, team, person, projectNode, organization);
   const origin = (process.env.AUTH_URL ?? "").replace(/\/$/, "");
   const userScope = { memberships: { some: { teamId: { in: teamIds } } } };
 
@@ -311,6 +308,10 @@ export function linearApi(ctx: WorkspaceAccess) {
     return {
       ...dates(workspace),
       urlKey: workspace.slug,
+      projectStatuses: async () => (await prisma.projectState.findMany({
+        where: { workspaceId: workspace.id, archivedAt: null },
+        orderBy: [{ type: "asc" }, { position: "asc" }, { id: "asc" }],
+      })).map(dates),
       gitBranchFormat: null,
       logoUrl: null,
       teams,
@@ -434,20 +435,7 @@ export function linearApi(ctx: WorkspaceAccess) {
       targetDate: date(m.targetDate),
       project: () => project(m.projectId),
       issues: (a: Issues) => issues(a, { milestoneId: m.id }),
-      progress: async () => {
-        const groups = await prisma.issue.groupBy({
-          by: ["status"],
-          where: { milestoneId: m.id, archivedAt: null, AND: [ctx.issues] },
-          _count: true,
-        });
-        const total = groups.reduce(
-          (sum, g) => sum + (g.status === "CANCELLED" ? 0 : g._count),
-          0,
-        );
-        return total
-          ? (groups.find((g) => g.status === "DONE")?._count ?? 0) / total
-          : 0;
-      },
+      progress: async () => (await workProgress(ctx.issues, {milestoneId: m.id})).percent,
     };
   }
   async function milestone(id: string | null) {
@@ -629,12 +617,16 @@ export function linearApi(ctx: WorkspaceAccess) {
     };
   }
   function projectNode(p: Project): Node {
+    let scope: ReturnType<typeof workProgress> | undefined;
+    const stats = () => (scope ??= workProgress(ctx.issues, {projectId:p.id}));
     let recent: ReturnType<typeof updates> | undefined;
     const latest = async () =>
       (await (recent ??= updates({ first: 1 }, p.id))).nodes[0] ?? null;
     return {
       ...dates(p),
       description: p.summary,
+      progress: async () => (await stats()).progress,
+      scope: async () => (await stats()).points,
       lead: () => person(p.leadId),
       teams: (a: Page<typeof teamFilter>) =>
         connection(
@@ -668,20 +660,10 @@ export function linearApi(ctx: WorkspaceAccess) {
       health: async () => (await latest())?.health,
       status: async () => {
         if (p.statusId) {
-          const state = await prisma.projectState.findUnique({
-            where: { id: p.statusId },
-            select: {
-              id: true,
-              name: true,
-              type: true,
-              color: true,
-              description: true,
-              position: true,
-              indefinite: true,
-            },
+          const state = await prisma.projectState.findFirst({
+            where: { id: p.statusId, workspaceId: workspace.id },
           });
-
-          if (state) return state;
+          if (state) return dates(state);
         }
         const type =
           p.status === "BACKLOG"
@@ -695,6 +677,8 @@ export function linearApi(ctx: WorkspaceAccess) {
                   : "canceled";
 
         return {
+          createdAt: p.createdAt.toISOString(),
+          updatedAt: p.updatedAt.toISOString(),
           id: `${p.teamId}:${type}`,
           name: p.status,
           type,
@@ -1002,7 +986,12 @@ export function linearApi(ctx: WorkspaceAccess) {
     const number = Number(match?.[2]);
     const key =
       match && candidates.length === 1 && number <= 2147483647
-        ? { teamId: candidates[0]!.team.id, number }
+        ? {
+            OR: [
+              { teamId: candidates[0]!.team.id, number },
+              { previousNumbers: { some: { teamId: candidates[0]!.team.id, number } } },
+            ],
+          }
         : { id };
 
     return prisma.issue.findFirst({
@@ -1123,6 +1112,7 @@ export function linearApi(ctx: WorkspaceAccess) {
     return entry.role;
   }
   type ProjectInput = {
+    statusId?: string | null;
     name?: string;
     teamIds?: string[];
     description?: string | null;
@@ -1378,6 +1368,15 @@ export function linearApi(ctx: WorkspaceAccess) {
     issueLabelRetire: ({ id }: { id: string }) => saveLabel({}, id, true),
     issueLabelRestore: ({ id }: { id: string }) => saveLabel({}, id, false),
     issueLabels: (a: Page<NamedFilter>) => labels(a),
+    projectStatus: async ({ id }: { id: string }) => {
+      const row = await prisma.projectState.findFirst({ where: { id, workspaceId: workspace.id } });
+      return row ? dates(row) : fail("Project status not found", "NOT_FOUND");
+    },
+    projectStatuses: (a: PageArgs) => connection("ProjectStatus", a,
+      page => prisma.projectState.findMany({
+        ...page, where: { workspaceId: workspace.id, archivedAt: a.includeArchived ? undefined : null },
+        orderBy: pageOrder(a),
+      }), dates),
     projects,
     project: ({ id }: { id: string }) => project(id),
     cycles: (a: Page<NamedFilter>) => cycles(a),

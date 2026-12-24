@@ -234,6 +234,7 @@ export const OUTPUT_SCHEMAS: Record<string, z.ZodType> = {
   }),
   list_labels: listOf("labels", "Labels with their ids, names and colors"),
   list_members: listOf("members", "Members with their ids and roles"),
+  list_project_statuses: listOf("statuses", "Workspace project statuses in lifecycle order"),
   list_projects: listOf(
     "projects",
     "Projects with their ids, status and dates",

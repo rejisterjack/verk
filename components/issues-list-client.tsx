@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { IssuePeek } from "@/components/app/issue-peek";
+import { useIssueView } from "./issue-view-context";
 import {
   QuickPicker,
   type QuickPickerOption,
@@ -304,6 +305,7 @@ export function IssuesListClient({
   // the cursor (a bulk status change moves the row, a live update inserts one), and "J/K
   // follow what is on screen" has to mean the cursor stays on the same issue.
   const [focusId, setFocusId] = useState<string | null>(null);
+  const {remember,capture}=useIssueView(teamSlug,"list",issues,setFocusId);
   const focusIndex = focusId
     ? issues.findIndex((issue) => issue.id === focusId)
     : -1;
@@ -674,6 +676,7 @@ export function IssuesListClient({
             ? `/t/${teamSlug}/issues/${issue.number}`
             : `/t/${teamSlug}/issues/tmp/${issue.id}`;
 
+        remember(issue.number);
         router.push(href);
       } else if (e.key === "x" || e.key === "X") {
         if (readOnly) return;
@@ -702,7 +705,7 @@ export function IssuesListClient({
     window.addEventListener("keydown", onKey);
 
     return () => window.removeEventListener("keydown", onKey);
-  }, [issues, focusIndex, teamSlug, router, readOnly, lastClicked, archived]);
+  }, [issues, focusIndex, teamSlug, router, readOnly, lastClicked, archived, remember]);
 
   // No rows left. While a bulk change is still in flight, say so; once the
   // page's refresh lands, the page's own empty state takes over.
@@ -1060,6 +1063,8 @@ export function IssuesListClient({
 
       <div
         ref={scrollRef}
+        data-issue-view="list"
+        onClickCapture={capture}
         className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto"
       >
         <div className="divide-y divide-separator/60 border-b border-separator/60">

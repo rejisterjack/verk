@@ -34,19 +34,7 @@ type Input = {
 const missing = (): never => {
   throw new AuthError("Initiative or update not found", "NOT_FOUND", 404);
 };
-type Snapshot = { id: string; name: string; status: string };
-function snapshots(data: Prisma.JsonValue) {
-  return Array.isArray(data)
-    ? (data.filter(
-        (item) =>
-          item &&
-          typeof item === "object" &&
-          "id" in item &&
-          "name" in item &&
-          "status" in item,
-      ) as Snapshot[])
-    : [];
-}
+import { initiativeDiff } from "./portfolio-snapshots";
 export function linearPortfolio(
   ctx: WorkspaceAccess,
   team: (id: string) => unknown,
@@ -158,46 +146,7 @@ export function linearPortfolio(
         ),
     };
   }
-  async function diff(row: InitiativeUpdate) {
-    if (row.isDiffHidden || !row.projectSnapshot) return null;
-    const previous = await prisma.initiativeUpdate.findFirst({
-      where: {
-        initiativeId: row.initiativeId,
-        archivedAt: null,
-        OR: [
-          { createdAt: { lt: row.createdAt } },
-          { createdAt: row.createdAt, id: { lt: row.id } },
-        ],
-      },
-      orderBy,
-      select: { projectSnapshot: true },
-    });
-    const before = snapshots(previous?.projectSnapshot ?? null);
-    const after = snapshots(row.projectSnapshot);
-    const visible = await prisma.project.findMany({
-      where: {
-        AND: [ctx.projects],
-        id: { in: [...before, ...after].map((p) => p.id) },
-      },
-      select: { id: true },
-    });
-    const old = new Map(before.map((p) => [p.id, p])),
-      current = new Map(after.map((p) => [p.id, p]));
-    const projects = visible.flatMap(({ id }) => {
-      const prev = old.get(id),
-        next = current.get(id);
-      if (prev?.name === next?.name && prev?.status === next?.status) return [];
-      return [
-        {
-          id,
-          name: next?.name ?? prev?.name,
-          from: prev?.status ?? null,
-          to: next?.status ?? null,
-        },
-      ];
-    });
-    return { projects };
-  }
+  const diff = (row: InitiativeUpdate) => initiativeDiff(row, ctx.projects);
   function updateNode(row: InitiativeUpdate): Node {
     let pair: ReturnType<typeof diff> | undefined;
     const changes = () => (pair ??= diff(row));

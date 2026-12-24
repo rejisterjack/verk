@@ -1,5 +1,6 @@
 import {PlanningUpdatePreferences} from "@/components/planning-update-preferences";
 import { PlanningArchiveButton } from "@/components/planning-archive-button";
+import { revalidatePath } from "next/cache";
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 
@@ -205,6 +206,16 @@ export default async function ProjectDetailPage({
     redirect(`/t/${teamSlug}/projects/${projectId}`);
   }
 
+  async function editMilestone(data: FormData) {
+    "use server";
+    const current = await requireTeamBySlug(teamSlug, "MEMBER");
+    if (current.team.id !== teamId) notFound();
+    await projectsService.updateMilestone(teamId, projectId, String(data.get("id")), {
+      name: data.get("name"), targetDate: data.get("targetDate") || null,
+    });
+    revalidatePath("/t/" + teamSlug + "/projects/" + projectId);
+  }
+
   async function removeMilestone(formData: FormData) {
     "use server";
     const currentMember = await requireTeamBySlug(teamSlug, "MEMBER");
@@ -266,7 +277,7 @@ export default async function ProjectDetailPage({
             />
           </>
         }
-        description={`${project.status.replaceAll("_", " ")} · ${percent}% · ${project.issues.length} issues`}
+        description={`${project.customStatus?.name ?? project.status.replaceAll("_", " ")} · ${percent}% · ${project.issues.length} issues`}
         title={project.name}
       />
       <div className="flex flex-1 flex-col lg:flex-row">
@@ -448,11 +459,11 @@ export default async function ProjectDetailPage({
             <h2 id="updates" className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted">
               Updates
             </h2>
- {canEdit&&project.teamId===teamId&&!project.archivedAt&&<PlanningUpdatePreferences teamId={teamId} teamSlug={teamSlug} resource={{kind:"project",id:projectId}}/>}
+ {canEdit&&!project.archivedAt&&<PlanningUpdatePreferences teamId={teamId} teamSlug={teamSlug} resource={{kind:"project",id:projectId}}/>}
             {canEdit &&project.teamId===teamId&& <PostProjectUpdateForm action={postUpdate} />}
             <ul className="mt-3 divide-y divide-separator text-[13px]">
               {updates.map((update) => (
-                <li key={update.id} className="space-y-2 py-3">
+                <li id={update.id} key={update.id} className="space-y-2 py-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-foreground">
                       {
@@ -473,7 +484,7 @@ export default async function ProjectDetailPage({
                     {update.body}
                   </p>
                   {canEdit &&
-                    (canAdmin || update.authorId === teamCtx.user.id) && (
+                    ((canAdmin && project.teamId === teamId) || update.authorId === teamCtx.user.id) && (
                       <details>
                         <summary className="cursor-pointer text-xs text-muted">
                           Edit or archive
@@ -616,6 +627,16 @@ export default async function ProjectDetailPage({
                       ? ` · ${m.targetDate.toISOString().slice(0, 10)}`
                       : ""}
                   </span>
+                  {canEdit && project.teamId === teamId && !project.archivedAt && <>
+                  <details className="text-xs">
+                    <summary className="cursor-pointer">Edit</summary>
+                    <form action={editMilestone} className="mt-2 grid gap-2">
+                      <input name="id" type="hidden" value={m.id} />
+                      <input className="rounded-md border border-separator bg-background p-2" aria-label="Milestone name" name="name" required maxLength={120} defaultValue={m.name} />
+                      <input className="rounded-md border border-separator bg-background p-2" aria-label="Target date" type="date" name="targetDate" defaultValue={m.targetDate?.toISOString().slice(0,10)} />
+                      <Button type="submit">Save milestone</Button>
+                    </form>
+                  </details>
                   <form action={removeMilestone}>
                     <input name="id" type="hidden" value={m.id} />
                     <Button
@@ -627,10 +648,11 @@ export default async function ProjectDetailPage({
                       Delete
                     </Button>
                   </form>
+                  </>}
                 </li>
               ))}
             </ul>
-            <AddMilestoneForm action={addMilestone} />
+            {canEdit && project.teamId === teamId && !project.archivedAt && <AddMilestoneForm action={addMilestone} />}
           </section>
         </div>
         <aside className="w-full shrink-0 px-4 py-3 lg:w-72">

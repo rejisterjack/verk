@@ -1,13 +1,14 @@
 import {revalidatePath} from "next/cache";
 import {notFound} from "next/navigation";
 import {requireTeamBySlug} from "@/lib/rbac";
-import {setUpdatePreferences,updatePreferences,type UpdateTarget} from "@/lib/services/planning-subscriptions";
+import {planningDay,setUpdatePreferences,updatePreferences,type UpdateTarget} from "@/lib/services/planning-subscriptions";
 export async function PlanningUpdatePreferences({resource,teamId,teamSlug}:{resource:UpdateTarget;teamId:string;teamSlug:string}){
  const session=await requireTeamBySlug(teamSlug,"MEMBER");
  if(session.team.id!==teamId)notFound();
  const prefs=await updatePreferences(teamId,{role:session.membership.role,userId:session.user.id},resource);
- const today=new Date().toISOString().slice(0,10);
- const next=prefs?.nextAt?.toISOString().slice(0,10);
+ const zone=session.team.timezone;
+ const today=planningDay(new Date(),zone);
+ const next=prefs?.nextAt?planningDay(prefs.nextAt,zone):null;
  async function save(data:FormData){
  "use server";
  const actor=await requireTeamBySlug(teamSlug,"MEMBER");
@@ -25,7 +26,7 @@ export async function PlanningUpdatePreferences({resource,teamId,teamSlug}:{reso
  <label className="flex items-center gap-2"><input name="following" type="checkbox" defaultChecked={prefs?.following}/>Notify me when someone posts an update</label>
  <div className="grid gap-3 sm:grid-cols-2">
  <label>Remind me to post<select name="intervalWeeks" className={field} defaultValue={prefs?.intervalWeeks??0}><option value="0">Never</option><option value="1">Weekly</option><option value="2">Every two weeks</option><option value="4">Every four weeks</option><option value="13">Every thirteen weeks</option></select></label>
- <label>Next reminder (UTC)<input type="date" name="nextAt" min={today} defaultValue={next&&next>=today?next:""} className={field}/></label>
+ <label>Next reminder ({zone})<input type="date" name="nextAt" min={today} defaultValue={next&&next>=today?next:""} className={field}/></label>
  </div><p className="text-xs text-muted">Daily maintenance skips the reminder if someone already posted during the period. Leave the date blank to start a new period today.</p>
  <button className="rounded-md border border-separator bg-background px-3 py-1.5 hover:bg-default">Save preferences</button>
  </form></details>

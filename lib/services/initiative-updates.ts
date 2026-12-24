@@ -1,4 +1,6 @@
 import type { Prisma, Role } from "@/lib/generated/prisma/client";
+import { captureInitiative, initiativeDiff } from "./portfolio-snapshots";
+import { onTeam } from "./effective-access";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { AuthError } from "@/lib/errors";
@@ -45,8 +47,7 @@ export async function initiativeUpdates(
   args: { id?: string; initiativeId?: string; includeArchived?: boolean } = {},
 ) {
   const initiative = await initiativeScope(teamId, actor);
-  return prisma.initiativeUpdate.findMany({
-    omit: { projectSnapshot: true },
+  const rows = await prisma.initiativeUpdate.findMany({
     where: {
       id: args.id,
       initiativeId: args.initiativeId,
@@ -59,6 +60,11 @@ export async function initiativeUpdates(
     },
     orderBy,
   });
+  return Promise.all(rows.map(async row => {
+    const { projectSnapshot, ...item } = row;
+    const diff = projectSnapshot && !row.archivedAt ? await initiativeDiff(row, onTeam(teamId)) : null;
+    return { ...item, diff };
+  }));
 }
 export async function saveInitiativeUpdate(
   teamId: string,
@@ -116,6 +122,8 @@ export async function saveInitiativeUpdate(
         "CONFLICT",
         409,
       );
+    if (old?.archivedAt && (data.body !== undefined || data.health !== undefined || data.isDiffHidden !== undefined))
+      throw new AuthError("Restore this update before editing", "CONFLICT", 409);
     const editing =
       old &&
       ((data.body !== undefined && data.body !== old.body) ||
@@ -133,17 +141,7 @@ export async function saveInitiativeUpdate(
         : null;
     const projectSnapshot =
       !old || latest?.id === old.id
-        ? await tx.project.findMany({
-            where: {
-              archivedAt: null,
-              OR: [
-                { initiativeId },
-                { initiativeLinks: { some: { initiativeId } } },
-              ],
-            },
-            select: { id: true, name: true, status: true },
-            orderBy: { id: "asc" },
-          })
+        ? await captureInitiative(tx, initiativeId, scope)
         : undefined;
     const saved = old
       ? await tx.initiativeUpdate.update({
@@ -205,7 +203,8 @@ export async function saveInitiativeUpdate(
     );
     return { event, snapshot, author };
   });
-  await dispatchDomainEvent({ event: result.event, snapshot: result.snapshot });
+  // Never send unfiltered project snapshots to webhook subscribers.
+  await dispatchDomainEvent({ event: result.event, snapshot: {...result.snapshot, projectSnapshot: undefined} });
   const response = { ...result.snapshot, author: result.author };
   return { ...response, projectSnapshot: undefined };
 }

@@ -31,7 +31,7 @@ const ruleSchema = z
 export async function listTriageRules(teamId: string) {
   return prisma.triageRule.findMany({
     where: { teamId },
-    orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ position: "asc" }, { createdAt: "asc" },{id:"asc"}],
     include: {
       label: { select: { id: true, name: true } },
       addLabel: { select: { id: true, name: true } },
@@ -42,12 +42,17 @@ export async function listTriageRules(teamId: string) {
 
 export async function createTriageRule(teamId: string, input: unknown) {
   const data = ruleSchema.parse(input);
-  const last = await prisma.triageRule.aggregate({
+  if (!data.setAssigneeId && !data.addLabelId && !data.setStatus)
+    throw new AuthError("Choose an action for this rule","BAD_REQUEST",400);
+  await validateRouting(teamId,data);
+  return prisma.$transaction(async tx=>{
+  await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${teamId} FOR UPDATE`;
+  const last = await tx.triageRule.aggregate({
     where: { teamId },
     _max: { position: true },
   });
 
-  return prisma.triageRule.create({
+  return tx.triageRule.create({
     data: {
       teamId,
       position: (last._max.position ?? 0) + 1,
@@ -58,6 +63,40 @@ export async function createTriageRule(teamId: string, input: unknown) {
       setStatus: data.setStatus ?? null,
       addLabelId: data.addLabelId ?? null,
     },
+  });
+  });
+}
+
+export async function validateRouting(teamId:string,rule:{
+  labelId?:string|null;addLabelId?:string|null;setAssigneeId?:string|null;setCycleId?:string|null;
+}) {
+  const labels = [...new Set([rule.labelId,rule.addLabelId].filter((id): id is string=>!!id))];
+  if (labels.length && await prisma.label.count({where:{
+    id:{in:labels},isGroup:false,retiredAt:null,
+    OR:[{teamId},{teamId:null,workspace:{teams:{some:{id:teamId}}}}],
+  }}) !== labels.length) throw new AuthError("Choose an active label for this team","BAD_REQUEST",400);
+  if (rule.setAssigneeId && !await prisma.membership.count({
+    where:{teamId,userId:rule.setAssigneeId,role:{not:"GUEST"},user:{disabled:false}},
+  })) throw new AuthError("Choose an active member of this team","BAD_REQUEST",400);
+  if (rule.setCycleId && !await prisma.cycle.count({
+    where:{teamId,id:rule.setCycleId,archivedAt:null,completedAt:null},
+  })) throw new AuthError("Choose an open cycle on this team","BAD_REQUEST",400);
+}
+
+export async function moveTriageRule(teamId:string,ruleId:string,direction:"up"|"down") {
+  return prisma.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${teamId} FOR UPDATE`;
+    const rows = await tx.triageRule.findMany({
+      where:{teamId},orderBy:[{position:"asc"},{createdAt:"asc"},{id:"asc"}],select:{id:true,position:true},
+    });
+    const index=rows.findIndex(r=>r.id===ruleId);
+    if (index<0) throw new AuthError("Rule not found","NOT_FOUND",404);
+    const next = index+(direction==="up"?-1:1);
+    if (next<0 || next>=rows.length) return;
+    const moved=rows.splice(index,1)[0]!;
+    rows.splice(next,0,moved);
+    for (const [i,row] of rows.entries()) if (row.position!==i+1)
+      await tx.triageRule.update({where:{id:row.id},data:{position:i+1}});
   });
 }
 
@@ -76,12 +115,17 @@ export async function matchTriageRule(
 ) {
   const rules = await prisma.triageRule.findMany({
     where: { teamId, team: { triageEnabled: true } },
-    orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ position: "asc" }, { createdAt: "asc" },{id:"asc"}],
   });
+  const active = new Set((await prisma.membership.findMany({
+    where:{teamId,userId:{in:rules.flatMap(r=>r.setAssigneeId?[r.setAssigneeId]:[])},role:{not:"GUEST"},user:{disabled:false}},
+    select:{userId:true},
+  })).map(m=>m.userId));
   const title = issue.title.toLowerCase();
 
   return (
     rules.find((rule) => {
+      if (rule.setAssigneeId && !active.has(rule.setAssigneeId)) return false;
       if (
         rule.titleContains &&
         !title.includes(rule.titleContains.toLowerCase())

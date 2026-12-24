@@ -2,7 +2,6 @@
 
 import { FunnelIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { Button, Popover, PopoverContent, PopoverDialog } from "@heroui/react";
-import clsx from "clsx";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
@@ -80,15 +79,11 @@ export function IssueFilterChips({ fields }: { fields: FilterChipField[] }) {
         >
           <Button
             aria-label="Add filter"
-            className={clsx(
-              "h-7 gap-1.5 rounded-md px-2.5 text-[12px] font-medium",
-              "text-muted hover:text-foreground",
-            )}
+            className="h-7 rounded-md px-1.5 text-muted hover:text-foreground"
             size="sm"
             variant="outline"
           >
             <FunnelIcon className="size-3.5" />
-            <span>Filter</span>
           </Button>
           <PopoverContent
             className="w-56 max-w-[calc(100vw-2rem)]"
@@ -121,16 +116,33 @@ export function IssueFilterChips({ fields }: { fields: FilterChipField[] }) {
                     ))}
                   </>
                 ) : (
-                  available.map((field) => (
+                  <>
+                    {available.map((field) => (
+                      <button
+                        key={field.param}
+                        className="rounded-md px-2 py-1 text-left text-foreground hover:bg-default"
+                        type="button"
+                        onClick={() => setPicking(field)}
+                      >
+                        {field.label}
+                      </button>
+                    ))}
+                    {available.length > 0 ? (
+                      <div className="my-1 border-t border-separator" />
+                    ) : null}
                     <button
-                      key={field.param}
-                      className="rounded-md px-2 py-1 text-left text-foreground hover:bg-default"
+                      className="rounded-md px-2 py-1 text-left text-muted hover:bg-default hover:text-foreground"
                       type="button"
-                      onClick={() => setPicking(field)}
+                      onClick={() => {
+                        setOpen(false);
+                        window.dispatchEvent(
+                          new CustomEvent("verk:open-filter-builder"),
+                        );
+                      }}
                     >
-                      {field.label}
+                      Advanced filters…
                     </button>
-                  ))
+                  </>
                 )}
               </div>
             </PopoverDialog>

@@ -134,12 +134,13 @@ export async function scheduleNextCycleAction(teamSlug: string) {
   }
 }
 
-export async function advanceCycleAction(teamSlug: string) {
+export async function advanceCycleAction(teamSlug: string, sourceCycleId?:string|null) {
   const { team, membership } = await requireTeamBySlug(teamSlug);
 
   try {
     await cyclesService.advanceCycle(team.id, membership.role, {
       carryOver: true,
+      sourceCycleId,
     });
     revalidatePath(`/t/${teamSlug}/cycles`);
 

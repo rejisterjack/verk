@@ -51,6 +51,7 @@ export function registerLinearTools(server: McpServer, ctx: McpContext) {
     ["list_teams", "team"],
     ["list_users", "user"],
     ["list_projects", "project"],
+    ["list_project_statuses", "projectStatus"],
 
     ["list_issue_statuses", "status"],
     ["list_templates", "template"],
@@ -304,7 +305,7 @@ export function registerLinearTools(server: McpServer, ctx: McpContext) {
     "save_project",
     {
       description:
-        "Create a team project or update by id. State is Backlog, Planned, In Progress, Completed or Cancelled.",
+        "Create a team project or update by id. State accepts a custom status name or id from list_project_statuses, or Backlog, Planned, In Progress, Completed or Cancelled.",
       outputSchema,
       inputSchema: {
         initiatives: z.array(ref).max(100).optional(),

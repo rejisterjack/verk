@@ -1,4 +1,6 @@
-import { discussionScope } from "@/lib/services/guest-scope";
+import { accessFromTeam, grantOn, projectScope, workspaceIssueScope } from "@/lib/services/effective-access";
+import { projectScopes } from "@/lib/services/portfolio-progress";
+import { emptyScope, progressOf } from "@/lib/portfolio-progress";
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 
@@ -7,7 +9,6 @@ import {
   ProjectsDirectoryClient,
   type ProjectDirectoryItem,
 } from "@/components/projects-directory-client";
-import { prisma } from "@/lib/db";
 import { requireTeamBySlug, roleAtLeast } from "@/lib/rbac";
 import * as membersService from "@/lib/services/members";
 import { listProjectStates } from "@/lib/services/project-states";
@@ -30,39 +31,17 @@ export default async function ProjectsPage({
   const teamId = teamCtx.team.id;
   const canCreate = roleAtLeast(teamCtx.membership.role, "MEMBER");
 
-  const [projects, initiatives, members, issueStats, projectStates] =
+  const access = await accessFromTeam(teamId, teamCtx.user.id);
+  const visible = projectScope(grantOn(access, teamId));
+  if (!visible) notFound();
+  const [projects, initiatives, members, countsByProject, projectStates] =
     await Promise.all([
       projectsService.listProjects(teamId, teamCtx.user.id),
       projectsService.listInitiatives(teamId, teamCtx.membership),
       membersService.listMembers(teamId),
-      prisma.issue.groupBy({
-        by: ["projectId", "status"],
-        where: {
-          ...(await discussionScope(
-            teamId,
-            teamCtx.user.id,
-            teamCtx.membership.role,
-          )),
-          projectId: { not: null },
-          archivedAt: null,
-        },
-        _count: { _all: true },
-      }),
+      projectScopes(workspaceIssueScope(access), visible),
       listProjectStates(teamId),
     ]);
-
-  const countsByProject = new Map<string, { total: number; done: number }>();
-
-  for (const row of issueStats) {
-    if (!row.projectId) continue;
-    const entry = countsByProject.get(row.projectId) ?? { total: 0, done: 0 };
-
-    entry.total += row._count._all;
-    if (row.status === "DONE" || row.status === "CANCELLED") {
-      entry.done += row._count._all;
-    }
-    countsByProject.set(row.projectId, entry);
-  }
 
   async function createProject(formData: FormData) {
     "use server";
@@ -97,7 +76,10 @@ export default async function ProjectsPage({
   }
 
   const directoryItems: ProjectDirectoryItem[] = projects.map((project) => {
-    const stats = countsByProject.get(project.id);
+    const stats = progressOf(countsByProject.get(project.id) ?? emptyScope());
+    const linked = new Map<string, string>();
+    if (project.initiative) linked.set(project.initiative.id, project.initiative.name);
+    for (const {initiative} of project.initiativeLinks) linked.set(initiative.id, initiative.name);
 
     return {
       id: project.id,
@@ -116,10 +98,11 @@ export default async function ProjectsPage({
       targetDate: project.targetDate ? project.targetDate.toISOString() : null,
       updatedAt: project.updatedAt.toISOString(),
       lead: project.lead,
-      initiative: project.initiative,
+      initiatives: Array.from(linked, ([id,name]) => ({id,name})),
+      progress: stats.percent,
       milestoneCount: project.milestones.length,
-      issueCount: stats?.total ?? project._count.issues,
-      doneCount: stats?.done ?? 0,
+      issueCount: stats.total,
+      doneCount: stats.done,
     };
   });
 

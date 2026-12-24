@@ -236,6 +236,11 @@ export const planningPaths = {
       204,
     ),
   },
+  "/api/teams/{teamId}/customers/{customerId}/requests/{requestId}/updates/{updateId}": {
+    parameters:[...requestParams,param("updateId")],
+    patch:operation("editCustomerProgress","Withdraw a published update or correct it with a replacement message",
+      {action:{type:"string",enum:["correct","withdraw"]},revision:int,message:str,status:str},["action","revision"]),
+  },
   "/api/teams/{teamId}/customers/{customerId}/requests/{requestId}/share": {
     parameters: requestParams,
     post: operation(

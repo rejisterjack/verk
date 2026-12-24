@@ -162,10 +162,10 @@ export async function listProjectUpdates(
     where: {
       projectId,
       archivedAt: includeArchived ? undefined : null,
-      project: { teamId },
+      project: onTeam(teamId),
     },
     include: { author: { select: { id: true, name: true, email: true } } },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id:"desc" }],
   });
 }
 
@@ -176,7 +176,7 @@ export async function addProjectUpdate(
   input: unknown,
 ) {
   const project = await prisma.project.findFirst({
-    where: { id: projectId, ...onTeam(teamId) },
+    where: { id: projectId, ...onTeam(teamId), archivedAt: null },
   });
 
   if (!project) throw new AuthError("Project not found", "NOT_FOUND", 404);
@@ -239,7 +239,8 @@ export async function changeProjectUpdate(
   const data = statusEdit.parse(input);
   const result = await prisma.$transaction(async (tx) => {
     const row = await tx.projectUpdate.findFirst({
-      where: { id, projectId, project: { teamId } },
+      where: { id, projectId, project: { ...onTeam(teamId), archivedAt:null } },
+      include: {project:{select:{teamId:true}}},
     });
     if (!row) throw new AuthError("Update not found", "NOT_FOUND", 404);
     if (
@@ -251,7 +252,7 @@ export async function changeProjectUpdate(
         "CONFLICT",
         409,
       );
-    if (row.authorId !== userId && !roleAtLeast(role, "ADMIN"))
+    if (row.authorId !== userId && !(row.project.teamId === teamId && roleAtLeast(role, "ADMIN")))
       throw new AuthError(
         "Only the author or an admin can change this update",
         "FORBIDDEN",
@@ -451,6 +452,33 @@ export async function listActivity(
       actor: row.author,
     })),
   ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+}
+
+export async function listIssueChanges(
+  teamId: string,
+  issueId: string,
+  actor: { userId: string; role: Role },
+  before?: { at: Date; id: string },
+) {
+  const issue = await discussionScope(teamId, actor.userId, actor.role);
+  const changes = await prisma.issueActivity.findMany({
+    where: {
+      issueId, issue,
+      OR: before ? [
+        { createdAt: { lt: before.at } },
+        { createdAt: before.at, id: { lt: before.id } },
+      ] : undefined,
+    },
+    include: { actor: { select: { name: true, email: true } } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: 51,
+  });
+  const activity = changes.slice(0, 50);
+  const last = activity.at(-1);
+  return {
+    activity,
+    next: changes.length > 50 && last ? { at: last.createdAt.toISOString(), id: last.id } : null,
+  };
 }
 
 export async function listDocuments(teamId: string, userId?: string | null) {
@@ -1031,7 +1059,7 @@ export async function updateCustomerValue(
     kind: "customer",
     resourceId: updated.id,
     title: updated.name,
-    body: updated.domain,
+    body: updated.domains.join(" ")||updated.domain,
   });
 
   return updated;
@@ -1301,6 +1329,8 @@ export async function addDocumentComment(
 }
 
 export async function listPulse(teamId: string, userId: string) {
+  const restricted = await guestIssueScope(teamId,userId);
+  const projectIds = restricted?.projectId as {in:string[]} | undefined;
   const issue = { teamId, ...(await readableIssueScope(teamId, userId)) };
   const [activity, updates, comments] = await Promise.all([
     prisma.issueActivity.findMany({
@@ -1313,7 +1343,7 @@ export async function listPulse(teamId: string, userId: string) {
       take: 20,
     }),
     prisma.projectUpdate.findMany({
-      where: { archivedAt: null, project: { teamId } },
+      where: { archivedAt: null, project: { ...onTeam(teamId), id:projectIds, archivedAt:null } },
       include: {
         author: { select: { name: true, email: true } },
         project: { select: { id: true, name: true } },

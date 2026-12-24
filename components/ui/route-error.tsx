@@ -5,14 +5,14 @@ import { Button } from "@heroui/react";
 import { useEffect } from "react";
 import NextLink from "next/link";
 
-import { describeError } from "@/lib/api-fetch";
-
 /**
  * Fallback for Next's `error.tsx` files. `retry` re-fetches and re-renders the
  * segment that failed; the link is the way out when retrying doesn't help.
  *
  * `inset` fits inside the workspace shell (navigation stays usable); otherwise
- * the fallback is the whole screen.
+ * the fallback is the whole screen. The error itself is never rendered — its
+ * text can carry framework internals and file paths — only the digest goes on
+ * screen so a user can quote it against the logs; full details go to Sentry.
  */
 export function RouteError({
   error,
@@ -29,6 +29,13 @@ export function RouteError({
   retryLabel?: string;
   inset?: boolean;
 }) {
+  const digest =
+    error instanceof Error &&
+    "digest" in error &&
+    typeof error.digest === "string"
+      ? error.digest
+      : undefined;
+
   useEffect(() => {
     Sentry.captureException(error);
   }, [error]);
@@ -54,8 +61,10 @@ export function RouteError({
         <p className="mt-3 text-sm leading-relaxed text-muted">
           {inset
             ? "The rest of your workspace still works."
-            : "An unexpected error occurred while loading this view."}{" "}
-          <span className="text-foreground">{describeError(error)}</span>
+            : "An unexpected error occurred while loading this view."}
+          {digest ? (
+            <span className="text-foreground"> Error ID: {digest}.</span>
+          ) : null}
         </p>
       </div>
       <div className="mt-6 flex flex-wrap items-center justify-center gap-3">

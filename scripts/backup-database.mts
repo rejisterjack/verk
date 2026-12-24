@@ -10,22 +10,24 @@
  * database pointed at, the release that served and which secrets the deployment needed — by
  * name only. No row and no secret value is ever written to the manifest.
  *
- * The database facts come from `psql`. Where it is not available the dump is still taken and
- * the manifest says what it could not read. With `--scheduled` the backup is recorded as
+ * The manifest and dump read the same exported database snapshot.
+ * With `--scheduled` the backup is recorded as
  * scheduled; either way a record of it is left in the database when the table exists, which is
  * how the daily sweep tells whether backups are still being taken.
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdirSync,
-  readFileSync,
+  createReadStream,
   readdirSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { Client } from "pg";
 
 function argument(name: string) {
   const at = process.argv.indexOf(name);
@@ -65,29 +67,6 @@ if (!connection) throw new Error("DIRECT_URL or DATABASE_URL is required");
 
 const env = { ...process.env, PGDATABASE: connection };
 
-/** One query through `psql`, as rows of columns; null when psql is missing or the query fails. */
-function psql(sql: string): string[][] | null {
-  const result = spawnSync(
-    "psql",
-    [
-      "--no-psqlrc",
-      "--quiet",
-      "--tuples-only",
-      "--no-align",
-      "--field-separator",
-      "\t",
-      "--set",
-      "ON_ERROR_STOP=1",
-      "--command",
-      sql,
-    ],
-    { encoding: "utf8", env },
-  );
-
-  if (result.error || result.status !== 0) return null;
-  return result.stdout.split("\n").filter(Boolean).map((line) => line.split("\t"));
-}
-
 /** The tables a restore is counted by. The same list the verification reads. */
 const COUNTED = [
   "Workspace",
@@ -124,26 +103,37 @@ const SECRET_NAMES = [
   "SENTRY_DSN",
 ];
 
+async function backup(db: Client) {
+const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+const output = resolve(argument("--output") ?? `backups/verk-${timestamp}.dump`);
+const takenAt = new Date();
+const temporary = output + "." + randomUUID() + ".partial";
+const query = async (text: string) => (await db.query<unknown[]>({ text, rowMode: "array" })).rows;
+mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
+await db.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+const snapshot = await db.query<{ id: string }>("SELECT pg_export_snapshot() AS id");
+try {
+const tables = new Set((await query(
+  "SELECT tablename FROM pg_tables WHERE schemaname = current_schema()",
+)).map(row => String(row[0])));
 const counts: Record<string, number> = {};
-const counted = psql(
-  COUNTED.map(
+const included = COUNTED.filter(table => tables.has(table));
+const counted = included.length ? await query(
+  included.map(
     (table) => `SELECT '${table}', COUNT(*)::text FROM "${table}"`,
   ).join(" UNION ALL "),
-);
-
-if (counted)
-  for (const [table, count] of counted)
-    if (table) counts[table] = Number(count);
-else process.stderr.write("The rows by table could not be read; the manifest has no counts.\n");
+) : [];
+for (const [table, count] of counted) counts[String(table)] = Number(count);
 
 // Every storage key the database points at, as the app's own function would read it.
 const keys = new Set<string>();
-const addresses = psql(
-  'SELECT "url" FROM "Attachment" UNION SELECT "url" FROM "DocumentAsset" UNION SELECT "url" FROM "ProjectFile"',
-);
+const assetTables = ["Attachment", "DocumentAsset", "ProjectFile"].filter(table => tables.has(table));
+const addresses = assetTables.length
+  ? await query(assetTables.map(table => `SELECT "url" FROM "${table}"`).join(" UNION "))
+  : [];
 
 for (const [url] of addresses ?? []) {
-  if (!url?.startsWith("/api/files/")) continue;
+  if (typeof url !== "string" || !url.startsWith("/api/files/")) continue;
   try {
     keys.add(
       url
@@ -157,39 +147,35 @@ for (const [url] of addresses ?? []) {
   }
 }
 const sortedKeys = [...keys].sort();
-const migrationRow = psql(
-  'SELECT "migration_name" FROM "_prisma_migrations" WHERE "finished_at" IS NOT NULL AND "rolled_back_at" IS NULL ORDER BY "completed_at" DESC LIMIT 1',
-);
-const deploymentRow = psql(
+const migrationRow = tables.has("_prisma_migrations") ? await query(
+  'SELECT "migration_name" FROM "_prisma_migrations" WHERE "finished_at" IS NOT NULL AND "rolled_back_at" IS NULL ORDER BY "finished_at" DESC LIMIT 1',
+) : [];
+const deploymentRow = tables.has("DeploymentRevision") ? (await query(
   'SELECT "version", COALESCE("commit", \'\'), COALESCE("migration", \'\'), "configuration" FROM "DeploymentRevision" ORDER BY "recordedAt" DESC LIMIT 1',
-);
-const keyVersionRows = psql(
+) as string[][]) : [];
+const keyVersionRows = tables.has("IntegrationCredential") ? await query(
   'SELECT DISTINCT "keyVersion" FROM "IntegrationCredential" ORDER BY "keyVersion"',
-);
-
-const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-const output = resolve(
-  argument("--output") ?? `backups/verk-${timestamp}.dump`,
-);
-const takenAt = new Date();
-
-mkdirSync(dirname(output), { recursive: true });
+) : [];
+writeFileSync(temporary, "", { flag: "wx", mode: 0o600 });
 const result = spawnSync(
   "pg_dump",
-  ["--format=custom", "--no-owner", "--no-acl", `--file=${output}`],
+  ["--format=custom", "--no-owner", "--no-acl", `--snapshot=${snapshot.rows[0]!.id}`, `--file=${temporary}`],
   { stdio: "inherit", env },
 );
 
 if (result.error) throw result.error;
 if (result.status !== 0) throw new Error(`pg_dump exited ${result.status}`);
-const bytes = readFileSync(output);
-const sha256 = createHash("sha256").update(bytes).digest("hex");
+await db.query("COMMIT");
+const bytes = statSync(temporary).size;
+const digest = createHash("sha256");
+for await (const chunk of createReadStream(temporary)) digest.update(chunk);
+const sha256 = digest.digest("hex");
 const manifest = {
   version: 2,
   createdAt: takenAt.toISOString(),
   file: output,
   sha256,
-  bytes: bytes.length,
+  bytes,
   migration: migrationRow?.[0]?.[0] ?? null,
   counts,
   objects: {
@@ -213,15 +199,27 @@ const manifest = {
   },
 };
 
-writeFileSync(`${output}.json`, `${JSON.stringify(manifest, null, 2)}\n`, {
+writeFileSync(`${temporary}.json`, `${JSON.stringify(manifest, null, 2)}\n`, {
   mode: 0o600,
 });
+renameSync(temporary, output);
+renameSync(`${temporary}.json`, `${output}.json`);
 
 // The record lets the daily sweep tell whether backups are still being taken.
-const recorded = psql(
-  `INSERT INTO "BackupRecord" ("id", "sha256", "bytes", "takenAt", "kind", "manifest") VALUES ('${randomUUID()}', '${sha256}', ${bytes.length}, '${takenAt.toISOString()}', '${process.argv.includes("--scheduled") ? "scheduled" : "manual"}', '${JSON.stringify(manifest).replace(/'/g, "''")}')`,
+if (tables.has("BackupRecord")) await db.query(
+  'INSERT INTO "BackupRecord" ("id", "sha256", "bytes", "takenAt", "kind", "manifest") VALUES ($1,$2,$3,$4,$5,$6)',
+  [randomUUID(), sha256, bytes, takenAt, process.argv.includes("--scheduled") ? "scheduled" : "manual", JSON.stringify(manifest)],
 );
-
-if (!recorded)
-  process.stderr.write("The backup was not recorded in the database.\n");
 process.stdout.write(`Backup written to ${output}\nSHA-256: ${sha256}\n`);
+} finally {
+  for (const file of [temporary, temporary + ".json"]) {
+    try { unlinkSync(file); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+}
+}
+
+const db = new Client({ connectionString: connection });
+await db.connect();
+try { await backup(db); } finally { await db.end(); }

@@ -33,7 +33,16 @@ COPY . .
 RUN --mount=type=cache,target=/app/.next/cache \
     node node_modules/next/dist/bin/next build --webpack
 
-FROM toolchain AS tools-deps
+FROM node:22-trixie-slim AS tools-deps
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN groupadd --gid 1001 nodejs \
+ && useradd --uid 1001 --gid nodejs --home-dir /app --no-create-home --shell /usr/sbin/nologin nextjs \
+ && ln -s /usr/local/bin/bun /usr/local/bin/bunx \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends openssl postgresql-client-17 \
+ && rm -rf /var/lib/apt/lists/* \
+ && install -d -m 0700 -o nextjs -g nodejs /backups
 WORKDIR /app
 COPY package.json bun.lock prisma.config.ts ./
 COPY prisma ./prisma

@@ -4,15 +4,13 @@ import { NextRequest } from "next/server";
 
 import { prisma } from "@/lib/db";
 import {
-  domainOf,
   isAutomated,
-  isCompanyDomain,
   parseInbound,
   toIssue,
 } from "@/lib/email-intake";
 import { rateLimitShared } from "@/lib/rate-limit";
 import * as issuesService from "@/lib/services/issues";
-import { addCustomerRequest, createCustomer } from "@/lib/services/surface";
+import { recordIntakeDemand } from "@/lib/services/customer-requests";
 
 /**
  * Inbound email as a request: `POST /api/teams/{teamId}/email` with
@@ -72,7 +70,7 @@ export async function POST(
     return Response.json({ ignored: "automated" }, { status: 200 });
   }
   const owner = await prisma.membership.findFirst({
-    where: { teamId, role: "OWNER" },
+    where: { teamId, role: "OWNER",user:{disabled:false} },
     select: { userId: true },
   });
 
@@ -90,36 +88,9 @@ export async function POST(
     // A repeated delivery of the same message returns the issue made the first time.
     ...(mutationId ? { clientMutationId: mutationId } : {}),
   });
-  const domain = domainOf(fields.senderAddress);
-
-  if (isCompanyDomain(domain)) {
-    const customers = await prisma.customer.findMany({
-      where: { teamId, domain: { equals: domain, mode: "insensitive" } },
-      select: { id: true },
-      take: 1,
-    });
-    const customerId =
-      customers[0]?.id ??
-      (await createCustomer(teamId, { name: fields.customerName, domain })).id;
-
-    // Only record a request the first time; a retry returns the same issue.
-    const already = await prisma.customerRequest.findFirst({
-      where: { customerId, issueId: issue.id },
-      select: { id: true },
-    });
-
-    if (!already) {
-      await addCustomerRequest(
-        teamId,
-        customerId,
-        {
-          body: fields.title,
-          issueId: issue.id,
-        },
-        { userId: owner.userId, role: "MEMBER" },
-      );
-    }
-  }
+  await recordIntakeDemand(teamId,{userId:owner.userId,role:"MEMBER"},{
+    email:fields.senderAddress,name:fields.customerName,issueId:issue.id,body:fields.title,
+  });
 
   return Response.json({ number: issue.number, id: issue.id }, { status: 201 });
 }

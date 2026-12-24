@@ -23,7 +23,6 @@ import {
   LinkIcon,
 } from "@heroicons/react/24/outline";
 
-import { IssueActivityList } from "@/components/issue-activity";
 import { LabelChecklist } from "@/components/label-checklist";
 import { FavoriteButton } from "@/components/favorite-button";
 import { IssueAttachments } from "@/components/issue-attachments";
@@ -632,10 +631,7 @@ export function IssueEditor({
               </SectionBoundary>
             </>
           ) : null}
-          <SectionBoundary title="Activity">
-            <IssueActivityList issueId={issue.id} teamId={teamId} />
-          </SectionBoundary>
-          <SectionBoundary title="Comments">
+          <SectionBoundary title="Activity and discussion">
             <IssueComments
               currentUserId={currentUserId}
               issueId={issue.id}

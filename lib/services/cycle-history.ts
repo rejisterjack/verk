@@ -194,8 +194,16 @@ export async function readCycleScopeEvents(
   cycleId: string,
   db: HistoryDb = prisma,
 ): Promise<ScopeEventRow[]> {
+  const cycle = await db.cycle.findUnique({
+    where:{id:cycleId}, select:{completedAt:true,rollover:{select:{id:true,at:true}}},
+  });
+  const end = cycle?.rollover?.at ?? cycle?.completedAt;
+  // The transfer is a change to the receiving cycle. It must not erase the
+  // source cycle's final workload or convert an open issue into a cancellation.
   return db.cycleScopeEvent.findMany({
-    where: { cycleId },
+    where: { cycleId, ...(end ? {at:{lte:end}} : {}),
+      ...(cycle?.rollover ? { OR:[{advanceId:null},{advanceId:{not:cycle.rollover.id}}] } : {}),
+    },
     select: eventSelect,
     orderBy: [{ at: "asc" }, { id: "asc" }],
   });
@@ -207,7 +215,7 @@ export type CycleHistoryAnalytics = {
   scope: ReturnType<typeof scopeChangeFromHistory>;
   people: ReturnType<typeof peopleFromHistory>;
   completion: ReturnType<typeof completionFromHistory>;
-  totals: { issues: number; done: number };
+  totals: { issues: number; done: number; points:number };
   /** Issues the history knows in the cycle right now, in scope or not. */
   trackedIssues: number;
 };
@@ -253,6 +261,7 @@ export async function cycleHistoryAnalytics(
     people: peopleFromHistory(states, names),
     completion: completionFromHistory(states, cycle),
     totals: {
+      points:live.reduce((sum,state)=>sum+state.points,0),
       issues: live.length,
       done: live.filter((state) => state.status === "DONE").length,
     },
@@ -321,6 +330,7 @@ export async function velocityFromHistory(
 
 /** The issues a cycle's history has in scope right now, with their standing. */
 export async function cycleScopeNow(cycleId: string, now = new Date()) {
+  await ensureCycleScopeBackfilled(cycleId);
   const events = await readCycleScopeEvents(cycleId);
   const states = scopeReplay(events).at(new Date(now.getTime() + 1));
 

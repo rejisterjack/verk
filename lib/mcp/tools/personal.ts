@@ -40,7 +40,7 @@ export function registerPersonalTools(server: McpServer, ctx: McpContext) {
       description:
         "50 per page from page 0. Use when checking your team inbox. Don't use when listing assigned issues (list_issues).",
       inputSchema: {
-        view: z.enum(["all", "priority", "snoozed", "archived"]).optional(),
+        view: z.enum(["all", "priority", "standard", "snoozed", "archived"]).optional(),
         unread: z.boolean().optional(),
         page: z.number().int().min(0).max(10000).optional(),
       },

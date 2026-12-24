@@ -1,6 +1,8 @@
 import type { RelationType, Role } from "@/lib/generated/prisma/client";
 
 import { lifecycleStamps } from "@/lib/cycle-stats";
+import { recordStateTransition } from "./issue-state";
+import { missingRequiredFields } from "@/lib/required-fields";
 import { recordDomainEvent } from "@/lib/services/domain-events";
 import { dispatchDomainEvent } from "@/lib/services/event-handlers";
 import { z } from "zod";
@@ -168,7 +170,7 @@ export async function addRelation(
    * inside the team.
    */
   workspaceId?: string,
-  options?: { replay?: boolean; role?: Role },
+  options?: { replay?: boolean; role?: Role;triageRevision?:number },
 ) {
   const data = relationSchema.parse(input);
   const local =
@@ -263,6 +265,13 @@ export async function addRelation(
     if (isDuplicate) {
       // Both directions use the same lock order. Two simultaneous marks must agree.
       await tx.$queryRaw`SELECT id FROM "Issue" WHERE "teamId"=${teamId} AND id IN (${duplicateId},${canonicalId}) ORDER BY id FOR UPDATE`;
+      if(options?.triageRevision!==undefined) {
+        const count=await tx.issue.count({where:{...local,archivedAt:null,team:{triageEnabled:true},OR:[
+          {id:duplicateId,revision:options.triageRevision,triageAt:{lte:new Date()},assigneeId:null,status:"BACKLOG"},
+          {id:canonicalId},
+        ]}});
+        if(count!==2) throw new AuthError("The queue or canonical issue changed","CONFLICT",409);
+      }
       const conflict = await tx.issueRelation.findFirst({
         where: {
           type: "DUPLICATE",
@@ -284,6 +293,8 @@ export async function addRelation(
     const existing = await tx.issueRelation.findFirst({
       where: { fromIssueId, toIssueId: data.toIssueId, type },
     });
+    if(existing && options?.triageRevision!==undefined)
+      throw new AuthError("This duplicate link already exists","CONFLICT",409);
 
     const row =
       existing ??
@@ -382,6 +393,8 @@ async function markDuplicate(
       where: { teamId, type: "canceled" },
       orderBy: { position: "asc" },
     }));
+  const missing=missingRequiredFields(duplicateState?.requiredFields??[],before);
+  if(missing.length) throw new AuthError("Required before this status: "+missing.join(", "),"BAD_REQUEST",400);
   const changes = {
     status: "CANCELLED" as const,
     workflowStatusId: duplicateState?.id ?? null,
@@ -396,6 +409,7 @@ async function markDuplicate(
       revision: { increment: 1 },
     },
   });
+  if(duplicateState) await recordStateTransition(tx,duplicateId,duplicateState,new Date());
   if (actorId)
     await tx.issueActivity.create({
       data: {

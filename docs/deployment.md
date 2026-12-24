@@ -38,7 +38,7 @@ Cron routes answer 404 unless sent `Authorization: Bearer $CRON_SECRET`.
 | Route | Default schedule | Drains |
 | --- | --- | --- |
 | `/api/cron/cycles` | daily 06:00 (`vercel.json`) | cycle rollover, daily snapshots, due background jobs |
-| `/api/cron/jobs` | **unscheduled by default** | due background jobs and webhook retries |
+| `/api/cron/jobs` | **unscheduled by default** | due background jobs, webhook retries, inbox wake-ups, triage wake-ups and SLA escalations |
 
 Personal reminders and recurring issue creation use the durable job queue. Run `/api/cron/jobs` with the cron bearer credential every minute for minute-level delivery. The local Docker scheduler checks every five minutes. When processing resumes after downtime, a repeating series creates one overdue issue and schedules the next future date in its original time zone. Restored series stay paused until the owner or an admin resumes them.
 

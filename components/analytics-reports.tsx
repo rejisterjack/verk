@@ -129,6 +129,16 @@ export function AnalyticsReports({ payload }: { payload: Payload }) {
             </div>
           </div>
 
+          {projects.byStatus.length > 0 && (
+            <dl aria-label="Projects by status" className="flex flex-wrap gap-2 text-xs">
+              {projects.byStatus.map(({ status, customStatus, count }) => (
+                <div key={customStatus?.id ?? status} className="flex gap-2 rounded-md border border-separator bg-surface px-2 py-1">
+                  <dt>{customStatus?.name ?? status.toLowerCase().replaceAll("_", " ")}</dt>
+                  <dd className="font-medium tabular-nums">{count}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           {projects.blockedProjects.length ? (
             <div className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-[12px]">
               <p className="font-medium text-warning-soft-foreground">

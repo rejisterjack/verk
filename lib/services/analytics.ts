@@ -6,6 +6,7 @@ import {
   accessFromTeam,
   grantOn,
   projectScope,
+  issueScope,
 } from "@/lib/services/effective-access";
 import { estimatePoints } from "@/lib/estimate-points";
 import { logger } from "@/lib/logger";
@@ -290,18 +291,20 @@ async function liveRollups(
   teamId: string,
   velocity: number,
   visible: Prisma.ProjectWhereInput = { teamId },
+  issues: Prisma.IssueWhereInput = { visibility: "TEAM" },
 ) {
   const now = new Date();
   const [projects, initiatives, dependencies, activeCycle] = await Promise.all([
     prisma.project.findMany({
-      where: { AND: [visible] },
+      where: { AND: [visible], archivedAt: null },
       select: {
         id: true,
         name: true,
         status: true,
+        customStatus: { select: { id: true, name: true, type: true, position: true, color: true } },
         targetDate: true,
         issues: {
-          where: { archivedAt: null, completedAt: null },
+          where: { teamId, AND: [issues], archivedAt: null, status: { notIn: ["DONE", "CANCELLED"] } },
           select: { estimate: true },
         },
       },
@@ -320,7 +323,7 @@ async function liveRollups(
       take: 20,
     }),
     prisma.projectDependency.findMany({
-      where: { teamId },
+      where: { teamId, project: { AND: [visible], archivedAt: null }, dependsOn: { AND: [visible], archivedAt: null } },
       include: {
         dependsOn: { select: { status: true, targetDate: true, name: true } },
         project: { select: { name: true } },
@@ -358,8 +361,20 @@ async function liveRollups(
     0,
   );
 
+  const byStatus = new Map<string, {
+    status: string; customStatus: (typeof projects)[number]["customStatus"]; count: number;
+  }>();
+  for (const { status, customStatus } of projects) {
+    const id = customStatus?.id ?? status;
+    const bucket = byStatus.get(id) ?? { status, customStatus, count: 0 };
+    bucket.count++;
+    byStatus.set(id, bucket);
+  }
   return {
     projects: {
+      byStatus: [...byStatus.values()].sort((a,b) =>
+        (a.customStatus?.position ?? 0) - (b.customStatus?.position ?? 0) ||
+        (a.customStatus?.name ?? a.status).localeCompare(b.customStatus?.name ?? b.status)),
       total: projects.length,
       active: projects.filter((p) => p.status === "IN_PROGRESS").length,
       late: late.map((p) => ({ id: p.id, name: p.name })),
@@ -392,6 +407,7 @@ export async function teamAnalytics(
   const grant = opts.userId
     ? grantOn(await accessFromTeam(teamId, opts.userId), teamId)
     : undefined;
+  if (opts.userId && !grant) throw new AuthError("Team not found", "NOT_FOUND", 404);
   const visible = projectScope(grant);
 
   const days = Math.min(90, Math.max(1, opts.days ?? 30));
@@ -414,7 +430,7 @@ export async function teamAnalytics(
   }));
   const latest = series[series.length - 1] ?? null;
   const velocity = velocityPerDay(series);
-  const rollups = await liveRollups(teamId, velocity, visible ?? { teamId });
+  const rollups = await liveRollups(teamId, velocity, visible ?? { teamId }, grant ? issueScope(grant) ?? {} : undefined);
 
   return {
     generatedFrom: "snapshots",

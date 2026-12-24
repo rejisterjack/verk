@@ -41,6 +41,8 @@ type TeamRow = {
   triageEnabled: boolean;
   triageAutoApply: boolean | null;
   triageOwnerId: string | null;
+  triageRotation: unknown;
+  timezone:string;
   slackChannelId: string | null;
   slackWebhookUrl: string | null;
 };
@@ -212,16 +214,18 @@ registerEventHandlers("issue.created", [
       const { issue } = snapshot<IssueCreatedSnapshot>(context.snapshot);
       const team = await teamFor(context);
 
-      if (
-        issue.assigneeId ||
-        !team?.triageOwnerId ||
-        team.triageEnabled === false
-      )
-        return;
-      if (team.triageOwnerId === context.event.actorId) return;
+      if (issue.assigneeId || !team?.triageEnabled) return;
+      const {dutyOwner} = await import("./triage-queue");
+      const {discussionScope} = await import("./guest-scope");
+      const recipient = await dutyOwner(team,context.event.createdAt);
+      if (!recipient || recipient === context.event.actorId) return;
+      const queued = await prisma.issue.count({where:{
+        ...(await discussionScope(team.id,recipient)),id:issue.id,triageAt:{lte:new Date()},archivedAt:null,
+      }});
+      if (!queued) return;
       const { emailInboxNotices, filterUnmuted } =
         await import("@/lib/services/notifications");
-      const [owner] = await filterUnmuted([team.triageOwnerId], "ASSIGNED");
+      const [owner] = await filterUnmuted([recipient], "ASSIGNED");
 
       if (!owner) return;
       await prisma.notification.create({
@@ -289,7 +293,7 @@ registerEventHandlers("issue.updated", [
       const { before, after, changes } = snapshot<IssueUpdatedSnapshot>(raw);
       const actor = actorId(event);
 
-      if (!after || !actor || !event.resourceId) return;
+      if (!after || !event.resourceId || !after.assigneeId) return;
       if (!changes.assigneeId || changes.assigneeId === before.assigneeId)
         return;
       const { notifyIssueSubscribers } =
@@ -299,6 +303,8 @@ registerEventHandlers("issue.updated", [
         teamId: event.teamId,
         issueId: event.resourceId,
         actorId: actor,
+        recipientId:after.assigneeId,
+        eventId:event.id,
         type: "ASSIGNED",
         title: `Assigned: ${after.title}`,
       });
@@ -320,6 +326,7 @@ registerEventHandlers("issue.updated", [
         teamId: event.teamId,
         issueId: event.resourceId,
         actorId: actor ?? null,
+        eventId:event.id,
         type: "STATUS_CHANGED",
         title: `Status changed: ${after.title}`,
       });
@@ -483,7 +490,7 @@ for (const type of ["issue.archived", "issue.restored"] as const) {
     },
   ]);
 }
-for(const type of ["projectUpdate.created","initiativeUpdate.created"]){
+for(const type of ["projectUpdate.created","initiativeUpdate.created","projectUpdate.updated","initiativeUpdate.updated"]){
  registerEventHandlers(type,[{name:"planning-subscribers",run:async({event})=>{
  const {distributeUpdate}=await import("./planning-subscriptions");
  await distributeUpdate(event)
@@ -553,6 +560,7 @@ registerEventHandlers("comment.created", [
         teamId: event.teamId,
         issueId,
         actorId: actor,
+        eventId:event.id,
         type: "COMMENTED",
         title: `New comment on ${issueTitle}`,
         body: body.slice(0, 200),
@@ -567,7 +575,7 @@ registerEventHandlers("comment.created", [
       const actor = actorId(event);
 
       if (actor)
-        await notifyMentions(event.teamId, issueId, actor, body, issueTitle);
+        await notifyMentions(event.teamId, issueId, actor, body, issueTitle,event.id);
     },
   },
   {
@@ -723,20 +731,31 @@ async function notifyMentions(
   authorId: string,
   body: string,
   title: string,
+  eventId:string,
 ) {
   const members = await prisma.membership.findMany({
-    where: { teamId },
+    where: { teamId, user:{disabled:false} },
     include: { user: { select: { id: true, name: true, email: true } } },
   });
-  const text = body.toLowerCase();
+  const text = body.toLowerCase().replace(/```[\s\S]*?```|`[^`]*`/g," ");
+  const mentionedToken = (token:string) => {
+    let start = text.indexOf("@"+token);
+    while (start>=0) {
+      const left = text[start-1] ?? "";
+      const right = text[start+token.length+1] ?? "";
+      if (!/[\p{L}\p{N}_@]/u.test(left) && !/[\p{L}\p{N}_@-]/u.test(right)) return true;
+      start = text.indexOf("@"+token,start+1);
+    }
+    return false;
+  };
   const mentioned = members.filter((member) => {
     if (member.userId === authorId) return false;
     const email = member.user.email.toLowerCase();
     const name = (member.user.name ?? "").trim().toLowerCase();
 
     return (
-      text.includes(`@${email}`) ||
-      (name.length > 0 && text.includes(`@${name}`))
+      mentionedToken(email) ||
+      (name.length > 0 && mentionedToken(name))
     );
   });
 
@@ -754,8 +773,10 @@ async function notifyMentions(
 
   if (!recipients.length) return;
 
-  await prisma.notification.createMany({
+  const inserted = await prisma.notification.createManyAndReturn({
+    skipDuplicates:true,select:{userId:true},
     data: recipients.map((member) => ({
+      deliveryKey:[eventId,"MENTIONED",member.userId].join(":"),
       userId: member.userId,
       teamId,
       issueId,
@@ -766,7 +787,7 @@ async function notifyMentions(
   });
 
   await emailInboxNotices({
-    userIds: recipients.map((member) => member.userId),
+    userIds: inserted.map((member) => member.userId),
     type: "MENTIONED",
     title: `Mentioned: ${title}`,
     body: body.slice(0, 200),

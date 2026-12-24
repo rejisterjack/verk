@@ -131,6 +131,23 @@ services:
       storage:
         condition: service_healthy
 
+  backup:
+    container_name: verk-backup
+    image: verk-tools
+    profiles: ["backup"]
+    entrypoint: ["bun", "docker/backup-runner.mts"]
+    command: []
+    environment:
+      DIRECT_URL: postgresql://verk:verk@db:5432/verk
+      VERK_BACKUP_DIRECTORY: /backups
+    volumes:
+      - verk-backups:/backups
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    init: true
+    restart: unless-stopped
+
   collab:
     container_name: verk-collab
     image: verk-tools
@@ -152,3 +169,4 @@ volumes:
   verk-db:
   verk-storage:
   verk-cache:
+  verk-backups:

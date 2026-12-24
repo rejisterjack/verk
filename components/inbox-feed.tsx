@@ -13,6 +13,7 @@ import {
   type ServerIssue,
 } from "@/lib/offline/issue-repository";
 import { flushOutbox } from "@/lib/offline/sync-engine";
+import type { UpdateIssueLocalPatch } from "@/lib/offline/outbox-payload";
 
 type Item = Awaited<ReturnType<typeof workspaceInbox>>["items"][number];
 type Operation = Exclude<Parameters<typeof updateInbox>[3], "all">;
@@ -69,50 +70,41 @@ export function InboxFeed({
       }
     });
   }
-  function priority(item: Item, value: string) {
+  function editIssue(item: Item, patch: UpdateIssueLocalPatch) {
     const { issue, teamId } = item;
 
-    if (!item.editable || !issue || busy || value === issue.priority) return;
+    if (!item.editable || !issue || busy) return;
     start(async () => {
       try {
-        const response = await fetch(
-          "/api/teams/" + teamId + "/issues/" + issue.id,
-          { cache: "no-store" },
-        );
-
-        if (!response.ok) throw new Error();
-        const current = (await response.json()) as ServerIssue;
-
-        if (current.revision !== issue.revision) {
-          setFeedback("The issue has changed. Check its latest priority.");
-          router.refresh();
-
-          return;
-        }
         const local = await getLocalIssue(teamId, issue.id);
-
-        if (local && local.syncStatus !== "synced") {
-          setFeedback("Resolve pending changes on the issue first.");
-
+        if (local?.syncStatus === "conflict") {
+          setFeedback("Resolve the conflict on the issue before editing it here.");
           return;
         }
-        await hydrateIssuesFromServer(teamId, [current]);
-        if (!(await updateIssueLocal(teamId, issue.id, { priority: value })))
+        if ((!local || local.teamId !== teamId || local.revision < issue.revision) && local?.syncStatus !== "pending") {
+          // The server-rendered row has the revision the user saw. It is enough
+          // to enqueue an edit even when the network drops after page load.
+          const baseline: ServerIssue = {
+            ...issue, teamId, updatedAt: issue.updatedAt.toISOString(), createdAt: issue.createdAt.toISOString(),
+          };
+          await hydrateIssuesFromServer(teamId, [baseline]);
+        }
+        if (!(await updateIssueLocal(teamId, issue.id, patch)))
           throw new Error();
-        await flushOutbox();
+        if (navigator.onLine) await flushOutbox();
         const saved = await getLocalIssue(teamId, issue.id);
 
         setFeedback(
           saved?.syncStatus === "synced"
-            ? "Priority saved."
+            ? "Issue updated."
             : saved?.syncStatus === "conflict"
               ? "Resolve the conflict on the issue."
-              : "Priority queued for sync.",
+              : "Issue update queued for sync.",
         );
         router.refresh();
       } catch {
         setFeedback(
-          "Could not change priority here. Open the issue to check its status.",
+          "The issue could not be updated from the inbox.",
         );
       }
     });
@@ -203,7 +195,7 @@ export function InboxFeed({
               {group.length > 1 && (
                 <details className="text-xs text-muted">
                   <summary className="cursor-pointer">
-                    {group.length - 1} earlier updates on this page
+                    {group.length - 1} earlier updates
                   </summary>
                   {group.slice(1).map((row) => (
                     <div
@@ -270,7 +262,7 @@ export function InboxFeed({
                     className={buttons + " bg-surface"}
                     disabled={busy}
                     value={issue.priority}
-                    onChange={(e) => priority(n, e.target.value)}
+                    onChange={(e) => editIssue(n, { priority: e.target.value })}
                   >
                     <option value="NONE">No priority</option>
                     <option value="URGENT">Urgent</option>
@@ -278,6 +270,18 @@ export function InboxFeed({
                     <option value="MEDIUM">Medium</option>
                     <option value="LOW">Low</option>
                   </select>
+                )}
+                {issue && n.editable && (
+                  <form className="flex items-center gap-1" onSubmit={event => {
+                    event.preventDefault();
+                    const value = String(new FormData(event.currentTarget).get("dueDate") ?? "");
+                    editIssue(n, { dueDate: value || null });
+                  }}>
+                    <input className={buttons + " bg-surface"} aria-label={"Due date for " + issue.title}
+                      name="dueDate" type="date" disabled={busy}
+                      key={issue.revision} defaultValue={issue.dueDate?.toISOString().slice(0, 10)} />
+                    <button className={buttons} disabled={busy}>Save due date</button>
+                  </form>
                 )}
                 <button
                   className={buttons + " ml-auto"}

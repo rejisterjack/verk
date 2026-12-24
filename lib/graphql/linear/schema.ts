@@ -20,6 +20,7 @@ const connections = [
   "Comment",
   "Attachment",
   "Project",
+  "ProjectStatus",
   "ProjectMilestone",
   "Initiative",
   "InitiativeUpdate",
@@ -85,7 +86,7 @@ export const linearSchema = buildSchema(`
   }
   input ProjectFilter { id:EntityIdentifierIDComparator name:StringComparator }
   input CycleFilter { id:IDComparator name:StringComparator team:TeamFilter }
-  type Organization { id:ID! name:String! urlKey:String! gitBranchFormat:String logoUrl:String createdAt:DateTime! updatedAt:DateTime!
+  type Organization { projectStatuses:[ProjectStatus!]!  id:ID! name:String! urlKey:String! gitBranchFormat:String logoUrl:String createdAt:DateTime! updatedAt:DateTime!
     teams(${paging}, filter:TeamFilter, orderBy:PaginationOrderBy):TeamConnection!
     users(${paging}, includeDisabled:Boolean, orderBy:PaginationOrderBy):UserConnection! }
   type User { id:ID! name:String! email:String! displayName:String! avatarUrl:String initials:String! active:Boolean! isMe:Boolean! isAssignable:Boolean! isMentionable:Boolean!
@@ -116,7 +117,10 @@ export const linearSchema = buildSchema(`
     projects(${paging}):ProjectConnection! lastUpdate:InitiativeUpdate initiativeUpdates(${paging},filter:InitiativeUpdateFilter):InitiativeUpdateConnection! }
   type InitiativeUpdate {id:ID! slugId:String! body:String! createdAt:DateTime! updatedAt:DateTime! archivedAt:DateTime editedAt:DateTime
     url:String! initiative:Initiative! user:User! health:InitiativeUpdateHealthType! diff:JSONObject diffMarkdown:String isDiffHidden:Boolean! }
+  enum ProjectStatusType { backlog planned started paused completed canceled }
+  type ProjectStatus { id:ID! name:String! type:ProjectStatusType! color:String! description:String position:Float! indefinite:Boolean! archivedAt:DateTime createdAt:DateTime! updatedAt:DateTime! }
   type Project {
+    status:ProjectStatus! progress:Float! scope:Float!
     initiativeToProjects(${paging}):InitiativeToProjectConnection!
     teams(${paging}, filter:TeamFilter, orderBy:PaginationOrderBy):TeamConnection! lead:User
     needs(${paging},filter:CustomerNeedFilter):CustomerNeedConnection!
@@ -215,6 +219,7 @@ export const linearSchema = buildSchema(`
     release(id:String!):Release! releases(${paging},filter:ReleaseFilter):ReleaseConnection!
     releaseNote(id:String!):ReleaseNote! releaseNotes(${paging},filter:ReleaseNoteFilter):ReleaseNoteConnection!
     issueRelation(id:String!):IssueRelation! issueRelations(${paging}, orderBy:PaginationOrderBy):IssueRelationConnection!
+    projectStatus(id:String!):ProjectStatus! projectStatuses(${paging},orderBy:PaginationOrderBy):ProjectStatusConnection!
     projectMilestone(id:String!):ProjectMilestone! projectMilestones(${paging},filter:ProjectMilestoneFilter, orderBy:PaginationOrderBy):ProjectMilestoneConnection!
     projectUpdate(id:String!):ProjectUpdate! projectUpdates(${paging},filter:ProjectUpdateFilter, orderBy:PaginationOrderBy):ProjectUpdateConnection!
     projectRelation(id:String!):ProjectRelation! projectRelations(${paging}, orderBy:PaginationOrderBy):ProjectRelationConnection!
@@ -278,8 +283,8 @@ export const linearSchema = buildSchema(`
   input InitiativeCreateInput {leadTeamId:String name:String! targetDate:TimelessDate parentId:String}
   input InitiativeUpdateInput {name:String targetDate:TimelessDate parentId:String}
   type ProjectPayload {project:Project success:Boolean! lastSyncId:Float!}
-  input ProjectCreateInput {teamIds:[String!]! name:String! description:String leadId:String startDate:TimelessDate targetDate:TimelessDate initiativeIds:[String!]}
-  input ProjectUpdateInput {teamIds:[String!] name:String description:String leadId:String startDate:TimelessDate targetDate:TimelessDate initiativeIds:[String!]}
+  input ProjectCreateInput {statusId:String teamIds:[String!]! name:String! description:String leadId:String startDate:TimelessDate targetDate:TimelessDate initiativeIds:[String!]}
+  input ProjectUpdateInput {statusId:String teamIds:[String!] name:String description:String leadId:String startDate:TimelessDate targetDate:TimelessDate initiativeIds:[String!]}
   type InitiativeToProjectPayload {initiativeToProject:InitiativeToProject! lastSyncId:Float! success:Boolean!}
   input InitiativeToProjectCreateInput {initiativeId:String! projectId:String! sortOrder:Float}
   input InitiativeToProjectUpdateInput {sortOrder:Float}

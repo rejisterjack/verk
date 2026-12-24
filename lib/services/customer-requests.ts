@@ -8,6 +8,8 @@ import { randomToken, sha256 } from "@/lib/utils";
 import { discussionScope } from "./guest-scope";
 import { recordDomainEvent } from "./domain-events";
 import { dispatchDomainEvent } from "./event-handlers";
+import { isCompanyDomain,domainOf } from "@/lib/email-intake";
+import { domainToASCII } from "node:url";
 
 export type CustomerActor = {
   role: Role;
@@ -312,6 +314,7 @@ export async function changeRequest(
   input: unknown,
 ) {
   const scope = await issueAccess(teamId, actor);
+  const requestScope=await customerScope(teamId,actor);
   const data = updateSchema.parse(input);
   if (data.publish && !data.message)
     throw new AuthError(
@@ -323,12 +326,12 @@ export async function changeRequest(
     const where = {
       id: requestId,
       customerId,
-      customer: { teamId },
-      detachedIssueId: null,
-      OR: [{ issueId: null }, { issue: scope }],
+      ...requestScope,
     };
     const row = (await tx.customerRequest.findFirst({ where })) ?? notFound();
     if (row.revision !== data.revision) conflict();
+    if(data.publish && (data.archived || row.archivedAt || !await tx.customer.count({where:{id:customerId,teamId,archivedAt:null}})))
+      throw new AuthError("Restore the account and request before publishing","CONFLICT",409);
     const patch = {
       ...(await resolveLinks(tx, teamId, customerId, scope, {
         ...data,
@@ -414,6 +417,38 @@ export async function changeRequest(
   if (result.event) await dispatchDomainEvent({ event: result.event });
   return result.request;
 }
+const progressEdit=z.discriminatedUnion("action",[
+  z.object({action:z.literal("withdraw"),revision:z.number().int().nonnegative()}).strict(),
+  z.object({action:z.literal("correct"),revision:z.number().int().nonnegative(),message:body,status:status.optional()}).strict(),
+]);
+
+export async function editProgress(teamId:string,customerId:string,requestId:string,updateId:string,actor:CustomerActor,input:unknown) {
+  const data=progressEdit.parse(input);
+  const scope=await customerScope(teamId,actor);
+  const {event,revision}=await prisma.$transaction(async tx=>{
+    const request=await tx.customerRequest.updateMany({
+      where:{...scope,id:requestId,customerId,revision:data.revision,
+        ...(data.action==="correct"?{archivedAt:null,customer:{teamId,archivedAt:null}}:{})},
+      data:{revision:{increment:1}},
+    });
+    if(!request.count) conflict();
+    const previous=await tx.customerRequestUpdate.findFirst({where:{
+      id:updateId,requestId,published:true,withdrawnAt:null,
+      ...(actor.role==="MEMBER"?{authorId:actor.userId}:{}),
+    }}) ?? notFound();
+    await tx.customerRequestUpdate.update({where:{id:previous.id},data:{published:false,withdrawnAt:new Date()}});
+    const replacement=data.action==="correct"?await tx.customerRequestUpdate.create({
+      data:{requestId,authorId:actor.userId,status:data.status??previous.status,body:data.message,published:true,replacesId:previous.id},
+    }):null;
+    const event=await recordDomainEvent({teamId,actorId:actor.userId,resourceType:"customerRequest",resourceId:requestId,
+      type:replacement?"customerRequest.corrected":"customerRequest.withdrawn",
+      payload:{customerId,updateId,replacementId:replacement?.id??null}},tx);
+    return {event,revision:data.revision+1};
+  });
+  await dispatchDomainEvent({event});
+  return {revision};
+}
+
 export async function deleteCustomerRequest(
   teamId: string,
   requestId: string,
@@ -454,6 +489,13 @@ export async function shareProgress(
   const expiresAt = ttl ? new Date(Date.now() + ttl * 86400000) : null;
   const digest = token ? await sha256(token) : null;
   const event = await prisma.$transaction(async (tx) => {
+    // Lock the linked records before the request, in the same order as archive.
+    const row=await tx.customerRequest.findFirst({where:{...scope,id:requestId,customerId},select:{issueId:true,projectId:true,revision:true}})??notFound();
+    if(token) {
+      await tx.$queryRaw`SELECT id FROM "Customer" WHERE id=${customerId} FOR SHARE`;
+      if(row.issueId) await tx.$queryRaw`SELECT id FROM "Issue" WHERE id=${row.issueId} FOR SHARE`;
+      if(row.projectId) await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${row.projectId} FOR SHARE`;
+    }
     const result = await tx.customerRequest.updateMany({
       where: {
         id: requestId,
@@ -461,6 +503,9 @@ export async function shareProgress(
         ...scope,
         archivedAt: null,
         customer: { teamId, archivedAt: null },
+        revision:row.revision,issueId:row.issueId,projectId:row.projectId,
+        ...(token && row.issueId ? {issue:{archivedAt:null}}:{}),
+        ...(token && row.projectId ? {project:{archivedAt:null}}:{}),
       },
       data: { shareDigest: digest, shareExpiresAt: expiresAt },
     });
@@ -490,11 +535,12 @@ export async function publishedProgress(token: string) {
         detachedIssueId: null,
         archivedAt: null,
         customer: { archivedAt: null },
+        AND:[{OR:[{issueId:null},{issue:{archivedAt:null}}]},{OR:[{projectId:null},{project:{archivedAt:null}}]}],
       },
       select: {
         customer: { select: { team: { select: { name: true } } } },
         updates: {
-          where: { published: true },
+          where: { published: true,withdrawnAt:null },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           select: { status: true, body: true, createdAt: true },
         },
@@ -502,14 +548,21 @@ export async function publishedProgress(token: string) {
     })) ?? notFound();
   return { team: row.customer.team.name, updates: row.updates };
 }
+function normalizedDomain(value:string){
+  const raw=value.trim().toLowerCase().replace(/\.$/,"");
+  if(!raw || /[\s\/:@?#\\%]/.test(raw)) return "";
+  const ascii=domainToASCII(raw);
+  return ascii.length<=120 && ascii.split(".").every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ? ascii : "";
+}
+const domainSchema=z.string().transform(normalizedDomain).pipe(z.string().min(1,"Enter a valid domain"));
 const accountSchema = z
   .object({
     name: z.string().trim().min(1).max(120).optional(),
     domains: z
-      .array(z.string().trim().min(1).max(120).toLowerCase())
+      .array(domainSchema)
       .max(100)
       .optional(),
-    externalIds: z.array(id).max(100).optional(),
+    externalIds: z.array(z.string().trim().min(1).max(160)).max(100).optional(),
     size: z.number().int().min(0).max(2147483647).nullish(),
     logoUrl: z
       .string()
@@ -536,6 +589,9 @@ export async function saveCustomerAccount(
   if (!customerId && !data.name)
     throw new AuthError("A customer name is required", "BAD_REQUEST", 400);
   const saved = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${teamId} FOR UPDATE`;
+    if(externalIds?.length && await tx.customer.count({where:{teamId,id:customerId?{not:customerId}:undefined,externalIds:{hasSome:externalIds}}}))
+      throw new AuthError("An external ID already belongs to another account","CONFLICT",409);
     if (
       data.ownerId &&
       !(await tx.membership.count({
@@ -594,4 +650,50 @@ export async function saveCustomerAccount(
       body: c.domains.join(" "),
     });
   return c;
+}
+
+/** Match only unambiguous identities. Never merge unrelated companies based on
+ * a free mailbox, display name from mail headers, or a conflicting reference. */
+export async function recordIntakeDemand(teamId:string,actor:CustomerActor,input:{
+  issueId:string;name:string;body:string;email?:string;externalId?:string;
+}) {
+  const scope=await issueAccess(teamId,actor);
+  const email=input.email?.trim().toLowerCase();
+  const domain=email ? normalizedDomain(domainOf(email)) : "";
+  const externalId=input.externalId?.trim();
+  const name=input.name.trim().slice(0,120) || domain;
+  if(!name || (externalId && externalId.length>160)) return null;
+  const saved=await prisma.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${teamId} FOR UPDATE`;
+    const issue=await tx.issue.findFirst({where:{...scope,id:input.issueId,archivedAt:null},select:{id:true,priority:true}});
+    if(!issue) return null;
+    const contactMatches=email ? await tx.customerContact.findMany({
+      where:{customer:{teamId},email:{equals:email,mode:"insensitive"}},take:2,select:{id:true,customerId:true},
+    }):[];
+    if(contactMatches.length>1) return null;
+    const contact=contactMatches[0];
+    if(email && !contact && !isCompanyDomain(domain)) return null;
+    const identities:Prisma.CustomerWhereInput[]=[];
+    if(contact) identities.push({id:contact.customerId});
+    else if(domain) identities.push({domains:{has:domain}},{domain:{equals:domain,mode:"insensitive"}});
+    if(externalId) identities.push({externalIds:{has:externalId}});
+    if(!identities.length) identities.push({name:{equals:name,mode:"insensitive"}});
+    const matches=await tx.customer.findMany({where:{teamId,OR:identities},take:2});
+    if(matches.length>1 || matches[0]?.archivedAt || matches[0]?.status==="inactive") return null;
+    const customer=matches[0] ?? await tx.customer.create({data:{teamId,name,domains:domain?[domain]:[],domain,externalIds:externalId?[externalId]:[]}});
+    if(await tx.customerRequest.count({where:{customerId:customer.id,issueId:issue.id}})) return null;
+    const created=matches.length ? null : await recordDomainEvent({
+      teamId,actorId:actor.userId,type:"customer.created",resourceType:"customer",resourceId:customer.id,payload:{name},
+    },tx);
+    const request=await tx.customerRequest.create({data:{customerId:customer.id,creatorId:actor.userId,priority:issue.priority,contactId:contact?.id,
+      body:input.body.trim().slice(0,5000)||"Request",issueId:issue.id},select:{id:true}});
+    const event=await recordDomainEvent({teamId,actorId:actor.userId,type:"customerRequest.created",
+      resourceType:"customerRequest",resourceId:request.id,payload:{customerId:customer.id,issueId:issue.id,contactId:contact?.id,priority:issue.priority}},tx);
+    return {created,event,customer,request};
+  });
+  if(!saved) return null;
+  if(saved.created) await dispatchDomainEvent({event:saved.created,snapshot:saved.customer});
+  await dispatchDomainEvent({event:saved.event});
+  if(saved.created) await indexSearchDocument({teamId,kind:"customer",resourceId:saved.customer.id,title:saved.customer.name,body:domain});
+  return saved.request;
 }

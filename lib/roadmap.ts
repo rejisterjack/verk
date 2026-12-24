@@ -4,7 +4,10 @@
  * initiatives page and in tests.
  */
 
+import { emptyScope, progressOf, type ScopeTotals } from "./portfolio-progress";
+
 export type ProjectInput = {
+  reportedHealth?: Health;
   id: string;
   name: string;
   status: string;
@@ -12,7 +15,7 @@ export type ProjectInput = {
   startDate: Date | null;
   targetDate: Date | null;
   /** Issue counts by coarse status. */
-  issues: { total: number; done: number; started: number };
+  issues: Pick<ScopeTotals, "total" | "done" | "started"> & Partial<ScopeTotals>;
 };
 
 export type InitiativeInput = {
@@ -27,7 +30,7 @@ export type InitiativeInput = {
 export type Health = "ON_TRACK" | "AT_RISK" | "OFF_TRACK";
 
 export type Rollup = {
-  /** 0..100, counting finished work out of all work. */
+  /** Weighted percentage of eligible work. */
   percent: number;
   total: number;
   done: number;
@@ -35,19 +38,9 @@ export type Rollup = {
 
 const DAY = 86_400_000;
 
-/** Done out of total, ignoring cancelled projects. A project with no issues counts as 0 of 0. */
 export function projectRollup(project: ProjectInput): Rollup {
-  const { total, done } = project.issues;
-
-  return {
-    total,
-    done,
-    percent: total
-      ? Math.round((done / total) * 100)
-      : project.status === "COMPLETED"
-        ? 100
-        : 0,
-  };
+  const { total, done, percent } = progressOf({ ...emptyScope(), ...project.issues });
+  return { total, done, percent };
 }
 
 export function combine(parts: Rollup[]): Rollup {
@@ -158,6 +151,7 @@ export function buildRoadmap(
   }
   const seen = new Set<string>();
 
+  const descendants = new Map<string, Map<string, ProjectInput>>();
   function build(item: InitiativeInput): RoadmapNode {
     seen.add(item.id);
     const projects = item.projects.map((project) => {
@@ -171,27 +165,32 @@ export function buildRoadmap(
         start: project.startDate,
         target: project.targetDate,
         rollup,
-        health: suggestHealth({ ...project, rollup }, now),
+        health: project.reportedHealth ?? suggestHealth({ ...project, rollup }, now),
       };
     });
     // Guard against a cycle in parent links: never descend into a node twice.
     const children = (byParent.get(item.id) ?? [])
       .filter((child) => !seen.has(child.id))
       .map(build);
-    const rollup = combine([
-      ...projects.map((p) => p.rollup),
-      ...children.map((c) => c.rollup),
-    ]);
-    const targets = [item.targetDate, ...projects.map((p) => p.target)].filter(
+    const unique = new Map(item.projects.map(p => [p.id,p]));
+    for (const child of children)
+      for (const [id, project] of descendants.get(child.id)!) unique.set(id,project);
+    descendants.set(item.id, unique);
+    const scope = emptyScope();
+    for (const project of unique.values()) {
+      if (project.status === "CANCELLED") continue;
+      for (const key of Object.keys(scope) as (keyof ScopeTotals)[])
+        scope[key] += project.issues[key] ?? 0;
+    }
+    const rollup = progressOf(scope);
+    const targets = [...projects.map(p => p.target), ...children.map(c => c.target)].filter(
       (date): date is Date => date !== null,
     );
 
     return {
       id: item.id,
       name: item.name,
-      target: targets.length
-        ? new Date(Math.max(...targets.map((d) => d.getTime())))
-        : null,
+      target: item.targetDate ?? (targets.length ? new Date(Math.max(...targets.map(d => d.getTime()))) : null),
       rollup,
       health: worstHealth([
         ...projects.map((p) => p.health),

@@ -27,6 +27,8 @@ export async function listDependencies(teamId: string, userId?: string | null) {
   const rows = await prisma.projectDependency.findMany({
     where: {
       teamId,
+      project: { archivedAt: null },
+      dependsOn: { archivedAt: null },
       ...(allowed
         ? { projectId: { in: allowed }, dependsOnId: { in: allowed } }
         : {}),
@@ -57,8 +59,11 @@ export async function addDependency(
   role: Role,
 ) {
   assertRole(role, "MEMBER");
-  const projects = await prisma.project.findMany({
-    where: { teamId, id: { in: [projectId, dependsOnId] } },
+  return prisma.$transaction(async tx => {
+  // Serialize concurrent inverse edges before reading the dependency graph.
+  await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${teamId} FOR UPDATE`;
+  const projects = await tx.project.findMany({
+    where: { teamId, archivedAt: null, id: { in: [projectId, dependsOnId] } },
     select: { id: true },
   });
 
@@ -66,7 +71,7 @@ export async function addDependency(
   if (projects.length !== new Set([projectId, dependsOnId]).size) {
     throw new AuthError("Project not found", "NOT_FOUND", 404);
   }
-  const edges = await prisma.projectDependency.findMany({
+  const edges = await tx.projectDependency.findMany({
     where: { teamId },
     select: { projectId: true, dependsOnId: true },
   });
@@ -76,9 +81,10 @@ export async function addDependency(
     throw new AuthError(DEPENDENCY_MESSAGES[check.reason], "BAD_REQUEST", 400);
   }
 
-  return prisma.projectDependency.create({
+  return tx.projectDependency.create({
     data: { teamId, projectId, dependsOnId },
     select: { id: true, projectId: true, dependsOnId: true },
+  });
   });
 }
 
@@ -103,7 +109,7 @@ export async function dependencyReport(teamId: string, userId?: string | null) {
   const allowed = await visibleProjectIds(teamId, userId);
   const [projects, edges] = await Promise.all([
     prisma.project.findMany({
-      where: { teamId, ...(allowed ? { id: { in: allowed } } : {}) },
+      where: { teamId, archivedAt: null, ...(allowed ? { id: { in: allowed } } : {}) },
       select: {
         id: true,
         name: true,

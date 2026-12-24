@@ -1,9 +1,11 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import { prisma } from "@/lib/db";
 import { canSeeIssue } from "@/lib/services/guest-scope";
 import { IssueScheduling } from "@/components/issue-scheduling";
 import { IssueNavigation } from "@/components/issue-navigation";
+import { IssueMove } from "@/components/issue-move";
+import { movedIssueDestination } from "@/lib/services/issue-move";
 import { issueKeyFor } from "@/lib/team-key";
 import { issueSchedules } from "@/lib/services/issue-schedules";
 import { IssueEditor } from "@/components/issue-editor";
@@ -24,7 +26,7 @@ export default async function IssueDetailPage({
   const { teamSlug, issueNumber: issueNumberRaw } = await params;
   const issueNumber = Number(issueNumberRaw);
 
-  if (!Number.isFinite(issueNumber)) notFound();
+  if (!Number.isInteger(issueNumber) || issueNumber < 1 || issueNumber > 2147483647) notFound();
 
   let teamCtx;
 
@@ -36,7 +38,12 @@ export default async function IssueDetailPage({
   const { team, membership, user } = teamCtx;
   const issue = await issuesService.getIssueByNumber(team.id, issueNumber);
 
-  if (!issue || !(await canSeeIssue(team.id, user.id, issue))) notFound();
+  if (!issue) {
+    const destination = await movedIssueDestination(team.id, issueNumber, user.id);
+    if (destination) redirect(`/t/${destination.teamSlug}/issues/${destination.number}`);
+    notFound();
+  }
+  if (!(await canSeeIssue(team.id, user.id, issue))) notFound();
 
   const starred = await favoriteIds(user.id, team.id, "issue");
   const [cycles, members, projects, labels, workflows, neighbors, schedules] =
@@ -67,6 +74,14 @@ export default async function IssueDetailPage({
     : [];
 
   const isGuest = membership.role === "GUEST";
+  const destinations = isGuest || issue.archivedAt ? [] : await prisma.team.findMany({
+    where: {
+      id: { not: team.id }, workspaceId: team.workspaceId,
+      memberships: { some: { userId: user.id, role: { not: "GUEST" } } },
+    },
+    select: { id: true, name: true },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+  });
   const canDelete =
     !isGuest &&
     (membership.role === "ADMIN" ||
@@ -77,12 +92,14 @@ export default async function IssueDetailPage({
     <>
       <IssueNavigation
         identifier={issueKeyFor(team, issue.number)}
+        issueNumber={issue.number}
         project={issue.project}
         teamName={team.name}
         teamSlug={teamSlug}
         title={issue.title}
         {...neighbors}
       />
+      <IssueMove teamId={team.id} issueId={issue.id} targets={destinations} />
       {schedules && (
         <IssueScheduling
           issueId={issue.id}

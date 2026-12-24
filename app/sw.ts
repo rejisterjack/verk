@@ -17,6 +17,19 @@ declare global {
 
 declare const self: ServiceWorkerGlobalScope;
 
+self.addEventListener("notificationclick", (event) => {
+  const url = event.notification.data?.url;
+  if (typeof url !== "string" || !/^\/t\/[\w-]+\/inbox$/.test(url)) return;
+  event.notification.close();
+  event.waitUntil((async () => {
+    const target = new URL(url, self.location.origin).href;
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const existing = windows.find(client => client.url === target);
+    if (existing) await existing.focus();
+    else await self.clients.openWindow(target);
+  })());
+});
+
 /**
  * A per-session epoch derived from the request's cookies. Only the hash is used
  * (as a cache-key suffix) — the value itself never leaves the service worker —

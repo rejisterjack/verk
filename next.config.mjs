@@ -22,6 +22,9 @@ const isDev = process.env.NODE_ENV === "development";
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  // The dev-tools badge sits over the sidebar's Settings row at this viewport,
+  // so keep it off during development (errors still surface as the full overlay).
+  devIndicators: false,
   // The container image runs Next.js's standalone server (docs/docker.md): only
   // the traced output ships. Builds without this flag — Vercel, CI — are unchanged.
   ...(process.env.VERK_OUTPUT === "standalone" ? { output: "standalone" } : {}),

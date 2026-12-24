@@ -49,7 +49,7 @@ export default async function InitiativeUpdatesPage({
         id: data.get("id") ?? undefined,
         expectedUpdatedAt: data.get("updatedAt") ?? undefined,
         ...(archived === null
-          ? { body: data.get("body"), health: data.get("health") }
+          ? { body: data.get("body"), health: data.get("health"), isDiffHidden: data.has("hideDiff") }
           : { archived: archived === "yes" }),
       },
     );
@@ -98,6 +98,10 @@ export default async function InitiativeUpdatesPage({
             placeholder="What changed, and what needs attention?"
           />
         </label>
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" name="hideDiff" defaultChecked={row?.isDiffHidden} />
+          Hide project changes for this update
+        </label>
         <button className="rounded-md bg-accent px-3 py-2 font-medium text-accent-foreground">
           {row ? "Save changes" : "Post update"}
         </button>
@@ -123,6 +127,17 @@ export default async function InitiativeUpdatesPage({
           </span>
         </header>
         <p className="whitespace-pre-wrap break-words">{row.body}</p>
+        {!!row.diff?.projects.length && (
+          <details className="text-xs text-muted">
+            <summary className="cursor-pointer">Project changes ({row.diff.projects.length})</summary>
+            <ul className="mt-2 space-y-1">
+              {row.diff.projects.map(p => <li key={p.id}>
+                {p.previousName && p.previousName !== p.name ? p.previousName + " to " : ""}{p.name}
+                {" ? "}{p.from ?? "Added"} ? {p.to ?? "Removed"}
+              </li>)}
+            </ul>
+          </details>
+        )}
         {canEdit && (
           <div className="space-y-2">
             {!row.archivedAt && (

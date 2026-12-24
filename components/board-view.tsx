@@ -2,6 +2,7 @@
 
 import type { IssueStatus, Priority } from "@/lib/generated/prisma/client";
 import type { LocalIssue } from "@/lib/offline/db";
+import { useIssueView } from "./issue-view-context";
 import type { BoardGroupBy, BoardSortBy } from "@/lib/board-columns";
 import type { UpdateIssueLocalPatch } from "@/lib/offline/outbox-payload";
 
@@ -1376,6 +1377,7 @@ export function BoardView({
     [visibleColumns, byStatus],
   );
 
+  const {remember,capture}=useIssueView(teamSlug,"board",flatIssues,setFocusedId);
   const focusedIndex = useMemo(() => {
     if (!flatIssues.length || !focusedId) return -1;
 
@@ -1469,6 +1471,7 @@ export function BoardView({
         flatIssues[focusedIndex]?.number != null
       ) {
         e.preventDefault();
+        remember(flatIssues[focusedIndex]!.number);
         router.push(
           `/t/${teamSlug}/issues/${flatIssues[focusedIndex]!.number}`,
         );
@@ -1845,7 +1848,7 @@ export function BoardView({
           ];
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div data-issue-view="board" onClickCapture={capture} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       {issues.length === 0 && clearFiltersHref ? (
         <div className="mx-4 mt-3 flex shrink-0 items-center justify-between gap-3 rounded-lg border border-separator bg-surface px-3.5 py-2 text-[13px]">
           <span className="text-muted">

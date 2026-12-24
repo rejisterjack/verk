@@ -46,11 +46,13 @@ export function settleTriage(input: {
   const { enabled, triageStateId: triage, backlogStateId: backlog, before, after, namedState } =
     input;
 
-  if (!enabled || !triage)
+  if (!enabled)
+    return { workflowStatusId: triage && after.workflowStatusId === triage ? backlog : after.workflowStatusId, triageAt: null };
+  if (!triage)
     return { workflowStatusId: after.workflowStatusId, triageAt: after.triageAt };
 
-  if (after.workflowStatusId === triage)
-    return { workflowStatusId: triage, triageAt: after.triageAt ?? before.triageAt };
+  if (after.workflowStatusId === triage && after.status === "BACKLOG" && !after.assigneeId)
+    return { workflowStatusId: triage, triageAt: after.triageAt ?? before.triageAt ?? new Date() };
 
   if (namedState && after.workflowStatusId !== triage)
     return { workflowStatusId: after.workflowStatusId, triageAt: null };
@@ -123,18 +125,21 @@ export async function syncTriageState(db: Db, teamId: string) {
     });
     return;
   }
-  if (!triage) return;
+  if (!triage) {
+    await db.issue.updateMany({where:{teamId,triageAt:{not:null}},data:{triageAt:null,revision:{increment:1}}});
+    return;
+  }
   const backlog = defaultForType(rows as StatusRow[], "backlog");
 
-  if (backlog)
-    await db.issue.updateMany({
+  await db.issue.updateMany({
       where: { teamId, workflowStatusId: triage.id },
       data: {
-        workflowStatusId: backlog.id,
+        workflowStatusId: backlog?.id ?? null,
         triageAt: null,
         revision: { increment: 1 },
       },
     });
+  await db.issue.updateMany({where:{teamId,triageAt:{not:null}},data:{triageAt:null,revision:{increment:1}}});
   await db.workflowStatus.delete({ where: { id: triage.id } });
 }
 

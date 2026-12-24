@@ -582,11 +582,11 @@ export function AppSidebar({
 
   const planningActive =
     pathname.startsWith(`${base}/initiatives`) ||
-    pathname.startsWith(`${base}/roadmap`) ||
-    pathname.startsWith(`${base}/settings/views`) ||
-    pathname.startsWith(`${base}/settings/automations`);
+    pathname.startsWith(`${base}/views`) ||
+    pathname.startsWith(`${base}/automations`);
 
   const toolsActive =
+    pathname.startsWith(`${base}/roadmap`) ||
     pathname.startsWith(`${base}/timeline`) ||
     pathname.startsWith(`${base}/dashboards`) ||
     pathname.startsWith(`${base}/insights`) ||
@@ -626,7 +626,7 @@ export function AppSidebar({
     },
     {
       href: `${base}/docs`,
-      label: "Docs",
+      label: "Documents",
       icon: BookOpenIcon,
     },
   ];
@@ -669,19 +669,18 @@ export function AppSidebar({
     ...(!isGuest
       ? ([
           {
-            href: `${base}/settings/views`,
+            href: `${base}/views`,
             label: "Views",
             icon: FunnelIcon,
-            match: () => pathname.startsWith(`${base}/settings/views`),
+            match: () => pathname.startsWith(`${base}/views`),
           },
           ...(role === "ADMIN" || role === "OWNER"
             ? ([
                 {
-                  href: `${base}/settings/automations`,
+                  href: `${base}/automations`,
                   label: "Automations",
                   icon: ArrowPathIcon,
-                  match: () =>
-                    pathname.startsWith(`${base}/settings/automations`),
+                  match: () => pathname.startsWith(`${base}/automations`),
                 },
               ] satisfies NavItem[])
             : []),
@@ -692,15 +691,15 @@ export function AppSidebar({
       label: "Initiatives",
       icon: FlagIcon,
     },
+  ];
+
+  // Secondary tools live under More (Linear style) so primary nav stays calm.
+  const toolLinks: NavItem[] = [
     {
       href: `${base}/roadmap`,
       label: "Roadmap",
       icon: MapIcon,
     },
-  ];
-
-  // Secondary tools live under More (Linear style) so primary nav stays calm.
-  const toolLinks: NavItem[] = [
     {
       href: `${base}/timeline`,
       label: "Timeline",

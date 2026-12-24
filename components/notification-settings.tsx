@@ -1,7 +1,8 @@
 "use client";
 
 import { Switch } from "@heroui/react";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
+import { browserAlertKey, browserAlertChanged } from "@/lib/browser-alert-preference";
 
 import { saveNotificationPrefsAction } from "@/lib/actions/notifications";
 import {
@@ -13,28 +14,53 @@ import {
 export function NotificationSettings({
   teamSlug,
   initialMuted,
+  userId,
 }: {
   teamSlug: string;
-  initialMuted: NotificationTypeId[];
+  initialMuted: Record<"inbox" | "email" | "browser", NotificationTypeId[]>;
+  userId: string;
 }) {
-  const [muted, setMuted] = useState<Set<string>>(new Set(initialMuted));
+  const [channels, setChannels] = useState(initialMuted);
+  const [channel, setChannel] = useState<keyof typeof initialMuted>("inbox");
+  const [enabled, setEnabled] = useState(false);
+  const [supported, setSupported] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  useEffect(() => {
+    const available = "Notification" in window;
+    setSupported(available);
+    setEnabled(available && Notification.permission === "granted"
+      && localStorage.getItem(browserAlertKey(userId)) === "on");
+  }, [userId]);
 
-  function toggle(id: string, on: boolean) {
-    const next = new Set(muted);
+  async function toggleDevice() {
+    try {
+      if (!enabled && await Notification.requestPermission() !== "granted") {
+        setMessage("Allow notifications for Verk in your browser settings.");
+        return;
+      }
+      localStorage.setItem(browserAlertKey(userId), enabled ? "off" : "on");
+      setEnabled(!enabled);
+      window.dispatchEvent(new Event(browserAlertChanged));
+    } catch {
+      setMessage("Desktop alerts are unavailable on this device.");
+    }
+  }
+
+  function toggle(id: NotificationTypeId, on: boolean) {
+    const next = new Set(channels[channel]);
 
     if (on) next.delete(id);
     else next.add(id);
-    const previous = muted;
+    const previous = channels;
 
-    setMuted(next);
+    setChannels({ ...channels, [channel]: [...next] });
     setMessage(null);
     startTransition(async () => {
-      const result = await saveNotificationPrefsAction(teamSlug, [...next]);
+      const result = await saveNotificationPrefsAction(teamSlug, [...next], channel);
 
       if ("error" in result) {
-        setMuted(previous);
+        setChannels(previous);
         setMessage(result.error ?? "Could not save");
       } else {
         setMessage("Saved");
@@ -44,9 +70,27 @@ export function NotificationSettings({
 
   return (
     <div className="space-y-2 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <label>
+          Channel{" "}
+          <select className="rounded-md border border-separator bg-background px-2 py-1"
+            value={channel} onChange={e => setChannel(e.target.value as keyof typeof initialMuted)}>
+            <option value="inbox">Inbox</option>
+            <option value="email">Email</option>
+            <option value="browser">Desktop alerts</option>
+          </select>
+        </label>
+        {channel === "browser" && supported && (
+          <button className="rounded-md border border-separator px-2 py-1" type="button"
+            onClick={() => void toggleDevice()}>
+            {enabled ? "Turn off on this device" : "Enable on this device"}
+          </button>
+        )}
+      </div>
+      {channel === "browser" && <p className="text-xs text-muted">Desktop alerts arrive while Verk is open.</p>}
       <div className="divide-y divide-separator/70 rounded-lg border border-separator bg-surface/40">
         {NOTIFICATION_TYPES.map((type) => {
-          const on = !muted.has(type.id);
+          const on = !channels[channel].includes(type.id);
 
           return (
             <div

@@ -1,3 +1,5 @@
+import { projectScopes } from "./portfolio-progress";
+import { emptyScope } from "@/lib/portfolio-progress";
 import { prisma } from "@/lib/db";
 import {
   accessFromTeam,
@@ -30,9 +32,9 @@ export async function getRoadmap(teamId: string, userId?: string | null) {
   // Issues are read with the caller's own grant on the team each issue belongs to, never
   // with their role in this team: a shared project holds another team's issues too.
   const issueRead = access ? workspaceIssueScope(access) : { teamId };
-  const [initiatives, projects, counts] = await Promise.all([
+  const [initiatives, projects, byProject] = await Promise.all([
     prisma.initiative.findMany({
-      where: { teamId },
+      where: { OR: [{ teamId }, ...(access?.workspaceId ? [{ workspaceId:access.workspaceId }] : [])] },
       select: {
         id: true,
         name: true,
@@ -43,7 +45,7 @@ export async function getRoadmap(teamId: string, userId?: string | null) {
       orderBy: { createdAt: "asc" },
     }),
     prisma.project.findMany({
-      where: onTeamVisible,
+      where: { ...onTeamVisible, archivedAt:null },
       select: {
         id: true,
         name: true,
@@ -54,39 +56,12 @@ export async function getRoadmap(teamId: string, userId?: string | null) {
         startDate: true,
         targetDate: true,
         initiativeId: true,
+        initiativeLinks: { select: {initiativeId:true} },
+        updates: { where: {archivedAt:null}, select: {health:true}, orderBy: [{createdAt:"desc"},{id:"desc"}], take:1 },
       },
     }),
-    prisma.issue.groupBy({
-      by: ["projectId", "status"],
-      where: {
-        archivedAt: null,
-        projectId: { not: null },
-        project: onTeamVisible,
-        AND: [issueRead],
-      },
-      _count: { _all: true },
-    }),
+    projectScopes(issueRead, onTeamVisible),
   ]);
-  const byProject = new Map<
-    string,
-    { total: number; done: number; started: number }
-  >();
-
-  for (const row of counts) {
-    if (!row.projectId) continue;
-    // Cancelled work is not part of the plan, so it counts neither as done nor as left to do.
-    if (row.status === "CANCELLED") continue;
-    const entry = byProject.get(row.projectId) ?? {
-      total: 0,
-      done: 0,
-      started: 0,
-    };
-
-    entry.total += row._count._all;
-    if (row.status === "DONE") entry.done += row._count._all;
-    if (row.status === "IN_PROGRESS") entry.started += row._count._all;
-    byProject.set(row.projectId, entry);
-  }
   const toProject = (project: (typeof projects)[number]): ProjectInput => ({
     id: project.id,
     name: project.name,
@@ -94,16 +69,27 @@ export async function getRoadmap(teamId: string, userId?: string | null) {
     customStatus: project.customStatus,
     startDate: project.startDate,
     targetDate: project.targetDate,
-    issues: byProject.get(project.id) ?? { total: 0, done: 0, started: 0 },
+    issues: byProject.get(project.id) ?? emptyScope(),
+    reportedHealth: project.updates[0]?.health,
   });
-  const tree: InitiativeInput[] = initiatives.map((initiative) => ({
-    ...initiative,
-    projects: projects
-      .filter((p) => p.initiativeId === initiative.id)
-      .map(toProject),
+  const ids = new Set(initiatives.map(i => i.id));
+  const byInitiative = new Map<string, ProjectInput[]>();
+  const loose: ProjectInput[] = [];
+  for (const project of projects) {
+    const links = new Set(project.initiativeLinks.map(l => l.initiativeId));
+    if (project.initiativeId) links.add(project.initiativeId);
+    const visible = [...links].filter(id => ids.has(id));
+    const item = toProject(project);
+    if (!visible.length) loose.push(item);
+    for (const id of visible) {
+      const group = byInitiative.get(id) ?? [];
+      group.push(item);
+      byInitiative.set(id, group);
+    }
+  }
+  const tree: InitiativeInput[] = initiatives.map(initiative => ({
+    ...initiative, projects: byInitiative.get(initiative.id) ?? [],
   }));
-  const loose = projects.filter((p) => !p.initiativeId).map(toProject);
-
   return {
     roots: buildRoadmap(tree),
     loose: buildRoadmap([

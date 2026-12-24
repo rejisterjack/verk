@@ -631,6 +631,7 @@ model Team {
   cycleDefaultAssigneeId String?
   /// How many cycles to keep queued after the active one.
   upcomingCycles       Int     @default(1)
+  triageRotation       Json?
   triageOwnerId        String?
   isPrivate            Boolean @default(false)
   parentId             String?
@@ -831,6 +832,7 @@ model WorkflowStatus {
 }
 
 model InitiativeUpdate {
+  notices Notification[]
   projectSnapshot Json?
   isDiffHidden Boolean @default(false)
   id String @id @default(cuid())
@@ -1029,6 +1031,7 @@ model Milestone {
 }
 
 model Issue {
+  previousNumbers IssueNumberAlias[]
   reminders Reminder[]
   recurrence RecurringIssue?
   stateHistory IssueStateHistory[]
@@ -1048,7 +1051,11 @@ model Issue {
   phaseId                 String?
   summaryText             String?           @db.Text
   summaryHash             String?
+  triageElapsedHours      Float @default(0)
+  triageEscalatedAt       DateTime?
+  triageSnoozedAt         DateTime?
   triageAt                DateTime?
+  @@index([teamId,triageAt,triageEscalatedAt])
   order                   Float             @default(0)
   revision                Int               @default(0)
   assigneeId              String?
@@ -1117,6 +1124,18 @@ model Issue {
   @@index([projectId])
   @@index([workflowStatusId])
   @@index([phaseId])
+}
+
+model IssueNumberAlias {
+  teamId String
+  number Int
+  issueId String
+  movedAt DateTime @default(now())
+  issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, number])
+  @@index([teamId, movedAt])
+  @@index([issueId])
 }
 
 model IssueRelation {
@@ -1214,6 +1233,8 @@ model IssueSubscription {
 }
 
 model PlanningSubscription {
+  followedAt DateTime?
+  notices Notification[]
   id String @id @default(cuid())
   teamId String
   userId String
@@ -1235,6 +1256,20 @@ model PlanningSubscription {
   @@index([userId,teamId])
 }
 model Notification {
+  threadKey String @default("")
+  deliveryKey String? @unique
+  surfacedAt DateTime @default(now())
+  @@index([userId,archivedAt,threadKey,surfacedAt])
+  @@index([snoozedUntil])
+  planningSubscriptionId String?
+  planningSubscription PlanningSubscription? @relation(fields:[planningSubscriptionId],references:[id],onDelete:Cascade)
+  projectUpdateId String?
+  projectUpdate ProjectUpdate? @relation(fields:[projectUpdateId],references:[id],onDelete:Cascade)
+  initiativeUpdateId String?
+  initiativeUpdate InitiativeUpdate? @relation(fields:[initiativeUpdateId],references:[id],onDelete:Cascade)
+  @@index([planningSubscriptionId,createdAt])
+  @@index([projectUpdateId])
+  @@index([initiativeUpdateId])
   planningPath String?
   planningEventKey String? @unique
   archivedAt DateTime?
@@ -1442,6 +1477,7 @@ model Webhook {
 }
 
 model ProjectUpdate {
+  notices Notification[]
   archivedAt DateTime?
   @@index([projectId,archivedAt,createdAt])
   editedAt DateTime?
@@ -1696,6 +1732,10 @@ model CustomerContact {
   @@unique([customerId,email])
 }
 model CustomerRequestUpdate {
+  withdrawnAt DateTime?
+  replacesId String? @unique
+  replaces CustomerRequestUpdate? @relation("ProgressCorrection",fields:[replacesId],references:[id],onDelete:SetNull)
+  replacedBy CustomerRequestUpdate? @relation("ProgressCorrection")
   id String @id @default(cuid())
   requestId String
   request CustomerRequest @relation(fields:[requestId],references:[id],onDelete:Cascade)
@@ -1772,6 +1812,7 @@ enum DeliveryStage {
   canceled
 }
 model Pipeline {
+  deliveries ReleaseDelivery[]
   type DeliveryMode @default(scheduled)
   updatedAt DateTime @default(now()) @updatedAt
   defaultOwnerId String?
@@ -1800,6 +1841,9 @@ model Pipeline {
 }
 
 model Release {
+  deliveries ReleaseDelivery[]
+  rolloverPending Boolean @default(false)
+  @@index([pipelineId,rolloverPending])
   ownerId String?
   owner User? @relation("ReleaseOwner",fields:[ownerId],references:[id],onDelete:SetNull)
   creatorId String?
@@ -1837,6 +1881,26 @@ model Release {
   @@index([teamId])
   @@index([pipelineId])
   @@index([stageId])
+}
+
+model ReleaseDelivery {
+  id String @id @default(cuid())
+  pipelineId String
+  pipeline Pipeline @relation(fields:[pipelineId],references:[id],onDelete:Cascade)
+  releaseId String?
+  release Release? @relation(fields:[releaseId],references:[id],onDelete:SetNull)
+  provider String
+  repository String
+  environment String
+  eventId String
+  commitSha String
+  status String
+  outcome String
+  occurredAt DateTime
+  createdAt DateTime @default(now())
+  @@unique([pipelineId,provider,repository,eventId])
+  @@index([pipelineId,commitSha,occurredAt])
+  @@index([releaseId,occurredAt])
 }
 
 model ReleaseNote {
@@ -2419,6 +2483,8 @@ model AuditLog {
 model NotificationPreference {
   userId     String             @id
   mutedTypes NotificationType[]
+  emailMuted NotificationType[] @default([])
+  browserMuted NotificationType[] @default([])
   updatedAt  DateTime           @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

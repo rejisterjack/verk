@@ -4,6 +4,7 @@ import type {
   Role,
 } from "@/lib/generated/prisma/client";
 
+import { planningVisibility } from "./planning-visibility";
 import { readableIssueScope } from "./guest-scope";
 import { workspaceAccess, type WorkspaceAccess } from "./workspace-access";
 
@@ -11,6 +12,29 @@ import { lowerRole } from "@/lib/roles";
 import { prisma } from "@/lib/db";
 import { sendInboxEmail } from "@/lib/email";
 import { normalizeMuted, unmutedRecipients } from "@/lib/notification-prefs";
+
+export async function deliverySettings(userId:string) {
+  const row = await prisma.notificationPreference.findUnique({where:{userId}});
+  return {
+    inbox:normalizeMuted(row?.mutedTypes),
+    email:normalizeMuted(row?.emailMuted),
+    browser:normalizeMuted(row?.browserMuted),
+  };
+}
+
+export async function setDeliveryChannel(userId:string,channel:"email"|"browser",muted:unknown) {
+  const values = normalizeMuted(muted);
+  const data = channel==="email" ? {emailMuted:values} : {browserMuted:values};
+  await prisma.notificationPreference.upsert({where:{userId},create:{userId,mutedTypes:[],...data},update:data});
+  return values;
+}
+
+export async function wakeInbox(now=new Date(), userId?:string) {
+  return prisma.notification.updateMany({
+    where:{userId,archivedAt:null,snoozedUntil:{lte:now}},
+    data:{snoozedUntil:null,unsnoozedAt:now,readAt:null},
+  });
+}
 
 export async function getMutedTypes(userId: string) {
   const row = await prisma.notificationPreference.findUnique({
@@ -62,6 +86,8 @@ export async function ensureSubscribed(issueId: string, userId: string) {
 export async function notifyIssueSubscribers(opts: {
   teamId: string;
   issueId: string;
+  eventId?: string;
+  recipientId?:string;
   /** Left out, or null, when nobody did it: a team rule closing an issue. */
   actorId?: string | null;
   type: NotificationType;
@@ -72,7 +98,8 @@ export async function notifyIssueSubscribers(opts: {
     where: {
       issueId: opts.issueId,
       // The person who made the change does not hear about their own action.
-      ...(opts.actorId ? { userId: { not: opts.actorId } } : {}),
+      userId: { equals:opts.recipientId, not:opts.actorId ?? undefined },
+      user:{disabled:false,memberships:{some:{teamId:opts.teamId}}},
     },
     select: { userId: true },
   });
@@ -86,8 +113,10 @@ export async function notifyIssueSubscribers(opts: {
 
   if (!recipients.length) return;
 
-  await prisma.notification.createMany({
+  const inserted = await prisma.notification.createManyAndReturn({
+    skipDuplicates:true, select:{userId:true},
     data: recipients.map((userId) => ({
+      deliveryKey:opts.eventId ? [opts.eventId,opts.type,userId].join(":") : null,
       userId,
       teamId: opts.teamId,
       issueId: opts.issueId,
@@ -98,7 +127,7 @@ export async function notifyIssueSubscribers(opts: {
   });
 
   await emailInboxNotices({
-    userIds: recipients,
+    userIds: inserted.map(row=>row.userId),
     type: opts.type,
     title: opts.title,
     body: opts.body,
@@ -115,7 +144,12 @@ export async function emailInboxNotices(opts: {
 }) {
   if (!process.env.RESEND_API_KEY || !opts.userIds.length) return;
 
-  const recipients = await filterUnmuted(opts.userIds, opts.type);
+  const wanted = await filterUnmuted(opts.userIds,opts.type);
+  const muted = await prisma.notificationPreference.findMany({
+    where:{userId:{in:wanted},emailMuted:{has:opts.type}},select:{userId:true},
+  });
+  const excluded = new Set(muted.map(r=>r.userId));
+  const recipients = wanted.filter(id=>!excluded.has(id));
 
   if (!recipients.length) return;
 
@@ -187,6 +221,10 @@ export async function emailInboxNotices(opts: {
   );
 }
 
+function planningAccess(ctx: WorkspaceAccess) {
+  return planningVisibility(ctx.teamIds.filter(id => ctx.teams.get(id)?.role !== "GUEST"));
+}
+
 export function inboxScope(
   ctx: WorkspaceAccess,
   snoozed = false,
@@ -197,6 +235,7 @@ export function inboxScope(
     archivedAt: null,
     teamId: { in: ctx.teamIds },
     AND: [
+      planningAccess(ctx),
       { OR: [{ issueId: null }, { issue: ctx.issues }] },
       snoozed
         ? { snoozedUntil: { gt: now } }
@@ -213,6 +252,7 @@ export async function workspaceInbox(
     page: number;
     teamId?: string;
     roleCap?: Role;
+    grouped?: boolean;
   },
 ) {
   const ctx = await workspaceAccess({
@@ -223,12 +263,14 @@ export async function workspaceInbox(
     readOnly: true,
   });
   const now = new Date();
+  await wakeInbox(now,userId);
   const filter: Prisma.NotificationWhereInput = {
     ...(opts.view === "archived"
       ? {
           userId: ctx.userId,
           teamId: { in: ctx.teamIds },
           archivedAt: { not: null },
+          AND: [planningAccess(ctx)],
           OR: [{ issueId: null }, { issue: ctx.issues }],
         }
       : inboxScope(ctx, opts.view === "snoozed", now)),
@@ -236,11 +278,55 @@ export async function workspaceInbox(
     type:
       opts.view === "priority"
         ? { in: ["ASSIGNED", "MENTIONED", "REMINDER"] }
-        : undefined,
+        : opts.view === "standard" ? {notIn:["ASSIGNED","MENTIONED","REMINDER"]} : undefined,
   };
+  // Page conversation keys first so the last item of a group is never on a different page.
+  // Prisma's groupBy cannot order groups by an aggregate (`_max`/`_min` in `orderBy` throws),
+  // so group in JS over a pool of the most recent notifications. The pool is already in group
+  // order, so the first row seen per key is the row that sorts its group (max surfacedAt, or
+  // min snoozedUntil in the snoozed view). A notification without a threadKey is its own
+  // single-row group; pages past the pool simply cover fewer groups instead of failing.
+  let pageGroups: { key: string | null; rowId: string }[] | null = null;
+  if (opts.grouped) {
+    const pool = await prisma.notification.findMany({
+      where: filter,
+      orderBy:
+        opts.view === "snoozed"
+          ? [{ snoozedUntil: "asc" }, { id: "asc" }]
+          : [{ surfacedAt: "desc" }, { id: "desc" }],
+      select: { id: true, threadKey: true },
+      take: 2000,
+    });
+    const seen = new Set<string>();
+    const groups: { key: string | null; rowId: string }[] = [];
+    for (const row of pool) {
+      const groupKey = row.threadKey ?? `id:${row.id}`;
+      if (seen.has(groupKey)) continue;
+      seen.add(groupKey);
+      groups.push({ key: row.threadKey, rowId: row.id });
+    }
+    pageGroups = groups.slice(opts.page * 50, opts.page * 50 + 51);
+  }
+  const threadKeys = (pageGroups ?? [])
+    .map((group) => group.key)
+    .filter((key): key is string => key !== null);
+  const rowIds = (pageGroups ?? [])
+    .filter((group) => group.key === null)
+    .map((group) => group.rowId);
+  const inThreads: Prisma.NotificationWhereInput[] = threadKeys.length
+    ? [{ threadKey: { in: threadKeys } }]
+    : [];
+  const inIds: Prisma.NotificationWhereInput[] = rowIds.length
+    ? [{ id: { in: rowIds } }]
+    : [];
+  const rowsWhere: Prisma.NotificationWhereInput = !pageGroups
+    ? filter
+    : pageGroups.length === 0
+      ? { AND: [filter, { id: { in: [] } }] }
+      : { AND: [filter, { OR: [...inThreads, ...inIds] }] };
   const [rows, unread] = await Promise.all([
     prisma.notification.findMany({
-      where: filter,
+      where: rowsWhere,
       include: {
         issue: {
           select: {
@@ -248,8 +334,21 @@ export async function workspaceInbox(
             teamId: true,
             number: true,
             title: true,
+            description: true,
+            estimate: true,
+            order: true,
+            updatedAt: true,
+            createdAt: true,
+            cycleId: true,
+            projectId: true,
+            parentId: true,
+            creatorId: true,
+            labels: { select: { labelId: true } },
             status: true,
             priority: true,
+            dueDate: true,
+            workflowStatusId:true,
+            assigneeId:true,
             archivedAt: true,
             revision: true,
           },
@@ -258,9 +357,9 @@ export async function workspaceInbox(
       orderBy:
         opts.view === "snoozed"
           ? [{ snoozedUntil: "asc" }, { id: "asc" }]
-          : [{ createdAt: "desc" }, { id: "desc" }],
-      take: 51,
-      skip: opts.page * 50,
+          : [{ surfacedAt: "desc" }, { threadKey:"desc" }, { id: "desc" }],
+      take: pageGroups ? undefined : 51,
+      skip: pageGroups ? undefined : opts.page * 50,
     }),
     prisma.notification.count({
       where: { ...inboxScope(ctx, false, now), readAt: null },
@@ -269,8 +368,8 @@ export async function workspaceInbox(
 
   return {
     unread,
-    more: rows.length > 50,
-    items: rows.slice(0, 50).map((n) => {
+    more: (pageGroups ?? rows).length > 50,
+    items: (pageGroups ? rows : rows.slice(0,50)).map((n) => {
       const { team, role } = ctx.teams.get(n.teamId)!;
 
       return {
@@ -286,6 +385,30 @@ export async function inboxUnreadCount(userId: string, workspaceId: string) {
 
   return prisma.notification.count({
     where: { ...inboxScope(ctx), readAt: null },
+  });
+}
+
+export async function browserInbox(
+  userId: string, workspaceId: string, after: { at: Date; id: string },
+) {
+  const ctx = await workspaceAccess({ userId, workspaceId, readOnly: true });
+  const preferences = await prisma.notificationPreference.findUnique({
+    where: { userId }, select: { browserMuted: true, mutedTypes: true },
+  });
+  const excluded = [...new Set([...(preferences?.browserMuted ?? []), ...(preferences?.mutedTypes ?? [])])];
+  const now = new Date();
+  await wakeInbox(now, userId);
+  return prisma.notification.findMany({
+    where: {
+      AND: [inboxScope(ctx, false, now), {
+        OR: [{ surfacedAt: { gt: after.at } }, { surfacedAt: after.at, id: { gt: after.id } }],
+      }],
+      readAt: null,
+      type: { notIn: excluded },
+    },
+    select: { id: true, surfacedAt: true },
+    orderBy: [{ surfacedAt: "asc" }, { id: "asc" }],
+    take: 25,
   });
 }
 
@@ -308,7 +431,7 @@ export async function updateInbox(
 ) {
   if (
     !Array.isArray(ids) ||
-    ids.length > 50 ||
+    ids.length > 10000 ||
     ids.some((id) => typeof id !== "string")
   )
     throw new Error("Invalid selection");
@@ -327,6 +450,7 @@ export async function updateInbox(
   const where = {
     userId,
     id: { in: ids },
+    AND: [planningAccess(ctx)],
     teamId: { in: ctx.teamIds },
     OR: [{ issueId: null }, { issue: ctx.issues }],
   };
@@ -391,7 +515,10 @@ export async function listInbox(userId: string, teamId?: string, cap?: Role) {
       userId,
       archivedAt: null,
       teamId: { in: memberships.map((m) => m.teamId) },
-      AND: [{ OR: [{ issueId: null }, { issue: { OR: scopes } }] }],
+      AND: [
+        planningVisibility(memberships.filter(m => m.role !== "GUEST" && cap !== "GUEST").map(m => m.teamId)),
+        { OR: [{ issueId: null }, { issue: { OR: scopes } }] },
+      ],
       OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }],
     },
     include: {
@@ -429,7 +556,7 @@ export async function snoozeNotification(
 ) {
   return prisma.notification.updateMany({
     where: { id, userId },
-    data: { snoozedUntil: until, readAt: null },
+    data: { snoozedUntil: until, unsnoozedAt:null, readAt: null },
   });
 }
 

@@ -4,7 +4,7 @@ import type { Role } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { capacityOverflow } from "@/lib/capacity";
 import { monthRange } from "@/lib/dates";
-import { estimatePoints } from "@/lib/estimate-points";
+import { cycleScopeNow } from "./cycle-history";
 import { AuthError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
 import { readableIssueScope } from "@/lib/services/guest-scope";
@@ -27,20 +27,18 @@ export async function listCycleCapacity(teamId: string, cycleId: string) {
       orderBy: { createdAt: "asc" },
     }),
     prisma.cycleCapacity.findMany({ where: { cycleId } }),
-    prisma.issue.findMany({
-      where: { cycleId, archivedAt: null, canceledAt: null },
-      select: { assigneeId: true, estimate: true, completedAt: true },
-    }),
+    cycleScopeNow(cycleId),
   ]);
   // What each person actually holds in the cycle, next to what was planned for them.
   const workload = new Map<string, { assigned: number; done: number; open: number }>();
 
   for (const issue of issues) {
+    if (issue.status === "CANCELLED") continue;
     const key = issue.assigneeId ?? "";
     const entry = workload.get(key) ?? { assigned: 0, done: 0, open: 0 };
 
-    entry.assigned += estimatePoints(issue.estimate);
-    if (issue.completedAt) entry.done += estimatePoints(issue.estimate);
+    entry.assigned += issue.points;
+    if (issue.status === "DONE") entry.done += issue.points;
     else entry.open += 1;
     workload.set(key, entry);
   }
@@ -83,29 +81,31 @@ export async function saveCycleCapacity(
   role: Role,
 ) {
   assertRole(role, "MEMBER");
-  const cycle = await prisma.cycle.findFirst({
-    where: { id: cycleId, teamId },
-    select: { id: true },
+  if (!Number.isSafeInteger(points) || points<0 || !Number.isSafeInteger(daysOff) || daysOff<0)
+    throw new AuthError("Use non-negative whole numbers for capacity and days off","BAD_REQUEST",400);
+  return prisma.$transaction(async tx=>{
+  await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${teamId} FOR UPDATE`;
+  const cycle = await tx.cycle.findFirst({
+    where: { id: cycleId, teamId, archivedAt:null, completedAt:null },
+    select: { id: true,capacityPoints:true,startDate:true,endDate:true },
   });
 
   if (!cycle) throw new AuthError("Cycle not found", "NOT_FOUND", 404);
-  const member = await prisma.membership.findUnique({
-    where: { userId_teamId: { userId, teamId } },
+  if (daysOff > Math.ceil((cycle.endDate.getTime()-cycle.startDate.getTime())/86400000))
+    throw new AuthError("Days off exceed the cycle length","BAD_REQUEST",400);
+  const member = await tx.membership.findFirst({
+    where: { userId,teamId,user:{disabled:false} },
   });
 
   if (!member || member.role === "GUEST") {
     throw new AuthError("That person is not on this team", "BAD_REQUEST", 400);
   }
-  const existing = await prisma.cycleCapacity.findMany({ where: { cycleId } });
+  const existing = await tx.cycleCapacity.findMany({ where: { cycleId } });
   const next = [
     ...existing.filter((row) => row.userId !== userId),
     { userId, points, daysOff },
   ];
-  const full = await prisma.cycle.findFirst({
-    where: { id: cycleId },
-    select: { capacityPoints: true },
-  });
-  const overflow = capacityOverflow(full?.capacityPoints, next);
+  const overflow = capacityOverflow(cycle.capacityPoints, next);
 
   if (overflow) {
     throw new AuthError(
@@ -115,10 +115,11 @@ export async function saveCycleCapacity(
     );
   }
 
-  return prisma.cycleCapacity.upsert({
+  return tx.cycleCapacity.upsert({
     where: { cycleId_userId: { cycleId, userId } },
     create: { cycleId, userId, points, daysOff },
     update: { points, daysOff },
+  });
   });
 }
 

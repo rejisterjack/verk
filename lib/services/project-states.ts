@@ -39,6 +39,7 @@ export {
 type Db = Prisma.TransactionClient | typeof prisma;
 
 const FLOW_ORDER: Prisma.ProjectStateOrderByWithRelationInput[] = [
+  { type: "asc" },
   { position: "asc" },
   { createdAt: "asc" },
 ];

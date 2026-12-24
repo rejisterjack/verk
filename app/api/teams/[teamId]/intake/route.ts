@@ -10,7 +10,7 @@ import { NextRequest } from "next/server";
 
 import { prisma } from "@/lib/db";
 import * as issuesService from "@/lib/services/issues";
-import { addCustomerRequest, createCustomer } from "@/lib/services/surface";
+import { recordIntakeDemand } from "@/lib/services/customer-requests";
 
 export async function POST(
   request: NextRequest,
@@ -31,6 +31,7 @@ export async function POST(
   const body = (await request.json()) as {
     title?: string;
     customer?: string;
+    externalId?:string;
     detail?: string;
   };
   const title = body.title?.trim();
@@ -39,7 +40,7 @@ export async function POST(
     return Response.json({ error: "title required" }, { status: 400 });
   }
   const owner = await prisma.membership.findFirst({
-    where: { teamId, role: "OWNER" },
+    where: { teamId, role: "OWNER",user:{disabled:false} },
   });
 
   if (!owner) {
@@ -52,19 +53,9 @@ export async function POST(
   });
 
   if (body.customer?.trim()) {
-    const customer = await createCustomer(teamId, {
-      name: body.customer.trim(),
+    await recordIntakeDemand(teamId,{userId:owner.userId,role:"MEMBER"},{
+      name:body.customer,externalId:typeof body.externalId==="string"?body.externalId:undefined,issueId:issue.id,body:body.detail||title,
     });
-
-    await addCustomerRequest(
-      teamId,
-      customer.id,
-      {
-        body: body.detail || title,
-        issueId: issue.id,
-      },
-      { userId: owner.userId, role: "MEMBER" },
-    );
   }
 
   return Response.json({ number: issue.number, id: issue.id }, { status: 201 });

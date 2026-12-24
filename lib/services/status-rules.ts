@@ -1,5 +1,6 @@
 import type { IssueStatus } from "@/lib/generated/prisma/client";
 
+import { validateRouting } from "./triage-rules";
 import { z } from "zod";
 
 import { prisma } from "@/lib/db";
@@ -40,6 +41,7 @@ export async function createStatusRule(teamId: string, input: unknown) {
   ) {
     throw new AuthError("Choose an action for the rule", "BAD_REQUEST", 400);
   }
+  await validateRouting(teamId,data);
   const last = await prisma.statusRule.aggregate({
     where: { teamId },
     _max: { position: true },

@@ -13,6 +13,7 @@ import {
   LINEAR_ISSUE_REFS_QUERY,
   LINEAR_ISSUE_RELATIONS_QUERY,
   LINEAR_LABELS_QUERY,
+  LINEAR_PROJECT_STATUSES_QUERY,
   LINEAR_PROJECTS_QUERY,
   LINEAR_TEAM_MEMBERS_QUERY,
   LINEAR_WORKFLOW_STATES_QUERY,
@@ -527,6 +528,22 @@ export type LinearProjectNode = {
     updatedAt?: string;
   }>;
 };
+
+type LinearProjectStatus = NonNullable<LinearProjectNode["status"]> & { id: string };
+
+export async function fetchLinearProjectStatuses(apiKey: string, fetchImpl: LinearFetch = fetch) {
+  const rows: LinearProjectStatus[] = [];
+  const seen = new Set<string>();
+  let after: string | undefined;
+  do {
+    const data = await linearGraphQL<{ projectStatuses: IssuePage<LinearProjectStatus> }>(
+      apiKey, LINEAR_PROJECT_STATUSES_QUERY, { after: after ?? null }, fetchImpl,
+    );
+    rows.push(...data.projectStatuses.nodes);
+    after = nextLinearCursor(data.projectStatuses, seen);
+  } while (after);
+  return rows;
+}
 
 /**
  * One page of the team's projects with what hangs off them (lead, status, initiatives,

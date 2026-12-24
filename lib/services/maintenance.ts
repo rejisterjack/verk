@@ -1,3 +1,5 @@
+import { wakeInbox } from "./notifications";
+import { processTriage } from "./triage-queue";
 import {sendPlanningReminders} from "./planning-subscriptions";
 import { scheduleReleases } from "./releases";
 import { pruneDomainEvents } from "@/lib/services/domain-events";
@@ -18,6 +20,8 @@ import { backupStatus } from "@/lib/services/backup-integrity";
 import { logger } from "@/lib/logger";
 
 export async function runDailyMaintenance() {
+  await wakeInbox();
+  const triage = await processTriage();
   const planningReminders=await sendPlanningReminders();
   const releasesCreated = await scheduleReleases();
   const advanced = await advanceDueCycles();
@@ -72,7 +76,7 @@ export async function runDailyMaintenance() {
 
   return {
     advanced,
-    releasesCreated,planningReminders,
+    releasesCreated,planningReminders,triage,
     autoClosed: lifecycle.autoClosed,
     autoArchived: lifecycle.autoArchived,
     purged,

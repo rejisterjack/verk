@@ -56,3 +56,6 @@ public/swe-worker*
 pnpm-lock.yaml
 yarn.lock
 bun.lockb
+
+# Local database and uploaded files (bun run db:local)
+.data/

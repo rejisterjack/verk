@@ -13,6 +13,7 @@ import { ViewToolbar } from "@/components/page-header";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { serverTranslator } from "@/lib/server-locale";
 import { workspaceInbox, updateInbox } from "@/lib/services/notifications";
+import { planningPulse } from "@/lib/services/planning-pulse";
 import { listPulse } from "@/lib/services/surface";
 
 const DATE_TIME = new Intl.DateTimeFormat("en-US", {
@@ -25,10 +26,13 @@ const DATE_TIME = new Intl.DateTimeFormat("en-US", {
 const sections = [
   ["all", "Inbox"],
   ["priority", "Priority"],
+  ["standard", "Standard"],
   ["snoozed", "Snoozed"],
   ["archived", "Archived"],
   ["team", "This team"],
   ["pulse", "Pulse"],
+  ["following", "Following"],
+  ["weekly", "Weekly recap"],
 ] as const;
 
 export default async function InboxPage({
@@ -41,7 +45,8 @@ export default async function InboxPage({
   const { teamSlug } = await params;
   const query = await searchParams;
   const view = sections.find(([key]) => key === query.view)?.[0] ?? "all";
-  const showPulse = view === "pulse";
+  const following = view === "following" || view === "weekly";
+  const showPulse = view === "pulse" || following;
   const unreadOnly = query.filter === "unread" && !showPulse;
   const page = Math.max(
     0,
@@ -55,10 +60,12 @@ export default async function InboxPage({
   const [{ items, unread, more }, pulse] = await Promise.all([
     workspaceInbox(user.id, team.workspaceId, {
       view,
+      grouped:true,
       unread: unreadOnly,
       page,
       teamId: view === "team" ? team.id : undefined,
     }),
+    following ? planningPulse(team.id,user.id,view === "weekly",page) :
     showPulse ? listPulse(team.id, user.id) : Promise.resolve([]),
   ]);
 
@@ -158,23 +165,24 @@ export default async function InboxPage({
             pulse.length === 0 ? (
               <div className="rounded-lg border border-separator/80 bg-overlay">
                 <EmptyState
-                  description="Issue edits, comments, and project health updates from teammates will appear here."
-                  title="No recent team activity"
+                  description={following ? "Follow a project or initiative to receive its updates here." : "Issue edits, comments, and project health updates from teammates will appear here."}
+                  title={following ? "No updates for this period" : "No recent team activity"}
                 />
               </div>
             ) : (
               <section className="overflow-hidden rounded-lg border border-separator/80 bg-background">
                 <div className="flex items-center justify-between border-b border-separator/70 bg-surface/50 px-3 py-1.5">
                   <h2 className="text-[11px] font-medium text-muted">
-                    Team pulse
+                    {view === "weekly" ? "Last seven days" : following ? "Following" : "Team pulse"}
                   </h2>
                   <span className="text-[11px] tabular-nums text-muted">
                     Latest
                   </span>
                 </div>
                 <ul className="divide-y divide-separator/60">
-                  {pulse.map((item) => {
+                  {pulse.slice(0,20).map((item) => {
                     const href =
+                      item.kind === "planning" ? "/t/"+teamSlug+item.href :
                       item.kind === "issue"
                         ? `/t/${teamSlug}/issues/${item.href}`
                         : `/t/${teamSlug}/projects/${item.href}`;
@@ -205,6 +213,10 @@ export default async function InboxPage({
                             >
                               {item.detail}
                             </p>
+                            {item.kind === "planning" && <>
+                              <p className="mt-1 line-clamp-4 whitespace-pre-wrap break-words text-xs">{item.body}</p>
+                              {!!item.changes.length && <p className="mt-1 text-xs text-muted">{item.changes.join(", ")}</p>}
+                            </>}
                           </div>
                           <span className="shrink-0 text-[11px] tabular-nums text-muted">
                             {DATE_TIME.format(item.at)}
@@ -214,6 +226,10 @@ export default async function InboxPage({
                     );
                   })}
                 </ul>
+                {following && (page>0 || pulse.length>20) && <nav className="flex justify-between p-3 text-xs text-accent">
+                  {page>0 && <NextLink href={link(view,false,page-1)}>Newer</NextLink>}
+                  {pulse.length>20 && <NextLink href={link(view,false,page+1)}>Older</NextLink>}
+                </nav>}
               </section>
             )
           ) : items.length ? (

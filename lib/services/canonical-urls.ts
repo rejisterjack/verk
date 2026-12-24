@@ -12,6 +12,7 @@ import {
   settingsPath,
 } from "@/lib/canonical-urls";
 import { prisma } from "@/lib/db";
+import { movedIssueDestination } from "./issue-move";
 import {
   cyclePath,
   documentPath,
@@ -144,7 +145,8 @@ export async function resolveIssue(
       select: { number: true },
     });
 
-    return issue ? { teamSlug: team.slug, number: issue.number } : null;
+    return issue ? { teamSlug: team.slug, number: issue.number }
+      : movedIssueDestination(team.id, parsed.number, userId);
   }
 
   const candidates = idCandidates(identifier);

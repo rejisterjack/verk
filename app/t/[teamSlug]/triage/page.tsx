@@ -1,10 +1,7 @@
 import type { IssueStatus } from "@/lib/generated/prisma/client";
 
 import {
-  CheckIcon,
-  ClockIcon,
   FolderIcon,
-  XMarkIcon,
 } from "@heroicons/react/24/outline";
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -13,10 +10,12 @@ import { EmptyState } from "@/components/empty-state";
 import { ViewToolbar } from "@/components/page-header";
 import { PriorityIcon, StatusChip } from "@/components/status-chip";
 import { SubmitButton as Button } from "@/components/submit-button";
+import { TriageRotation } from "@/components/triage-rotation";
+import { queueClock } from "@/lib/triage-clock";
 import { TriageRulesForm } from "@/components/triage-rules-form";
 import { TriageSuggest } from "@/components/triage-suggest";
 import { SelectField } from "@/components/ui/select-field";
-import { triageIssueAction } from "@/lib/actions/issues";
+import { TriageDecision } from "@/components/triage-decision";
 import { suggestTriage } from "@/lib/ai";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { serverTranslator } from "@/lib/server-locale";
@@ -66,7 +65,7 @@ export default async function TriagePage({
   const { team, membership } = teamCtx;
 
   if (!team.triageEnabled) redirect(`/t/${teamSlug}/issues`);
-  const [{ issues }, rules, statusRuleList, labels, members] =
+  const [first, rules, statusRuleList, labels, members] =
     await Promise.all([
       issuesService.listIssues(
         team.id,
@@ -79,8 +78,32 @@ export default async function TriagePage({
       membersService.listMembers(team.id),
     ]);
 
+  const queued = [...first.issues];
+  let cursor = first.nextCursor;
+  const seen = new Set<string>();
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const page = await issuesService.listIssues(team.id,{triage:true,take:100,cursor},{userId:membership.userId});
+    queued.push(...page.issues);
+    cursor = page.nextCursor;
+  }
+  const now = new Date();
+  const issues = queued.map(issue=>({...issue,remaining:queueClock(team,issue,now).remaining}))
+    .sort((a,b)=>(a.remaining ?? Infinity)-(b.remaining ?? Infinity) || a.createdAt.getTime()-b.createdAt.getTime());
+  async function authorizeRules() {
+    "use server";
+    const current=await requireTeamBySlug(teamSlug,"ADMIN");
+    if (current.team.id !== team.id) notFound();
+  }
+  async function moveRule(formData:FormData) {
+    "use server";
+    await authorizeRules();
+    await triageRules.moveTriageRule(team.id,String(formData.get("ruleId")),formData.get("direction")==="up"?"up":"down");
+    redirect("/t/"+teamSlug+"/triage");
+  }
   async function addRule(formData: FormData) {
     "use server";
+    await authorizeRules();
     const blank = (name: string) => {
       const value = String(formData.get(name) ?? "").trim();
 
@@ -104,6 +127,7 @@ export default async function TriagePage({
 
   async function removeRule(formData: FormData) {
     "use server";
+    await authorizeRules();
     await triageRules.deleteTriageRule(
       team.id,
       String(formData.get("ruleId") ?? ""),
@@ -113,6 +137,7 @@ export default async function TriagePage({
 
   async function removeStatusRule(formData: FormData) {
     "use server";
+    await authorizeRules();
     await statusRules.deleteStatusRule(
       team.id,
       String(formData.get("ruleId") ?? ""),
@@ -204,6 +229,9 @@ export default async function TriagePage({
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <PriorityIcon priority={issue.priority} />
+                          {issue.remaining !== null && <span className={issue.remaining <= 0 ? "text-xs font-medium text-danger" : "text-xs text-muted"}>
+                            {Math.abs(issue.remaining).toFixed(1)} business hours {issue.remaining<=0?"over SLA":"left"}
+                          </span>}
                           <NextLink
                             className="font-mono text-[11px] font-medium tabular-nums text-muted transition-colors hover:text-accent"
                             href={`/t/${teamSlug}/issues/${issue.number}`}
@@ -269,6 +297,8 @@ export default async function TriagePage({
                       <TriageSuggest
                         apply={async (priority, suggestedLabels) => {
                           "use server";
+                          const current=await requireTeamBySlug(teamSlug,"MEMBER");
+                          if(current.team.id!==team.id) notFound();
                           const labelIds = labels
                             .filter((label) =>
                               suggestedLabels.some(
@@ -283,29 +313,17 @@ export default async function TriagePage({
                             team.id,
                             issue.id,
                             { priority },
-                            membership.role,
-                            teamCtx.user.id,
-                          );
-                          const { prisma } = await import("@/lib/db");
-
-                          await Promise.all(
-                            labelIds.map((labelId) =>
-                              prisma.issueLabel.upsert({
-                                where: {
-                                  issueId_labelId: {
-                                    issueId: issue.id,
-                                    labelId,
-                                  },
-                                },
-                                create: { issueId: issue.id, labelId },
-                                update: {},
-                              }),
-                            ),
+                            current.membership.role,
+                            current.user.id,
+                            undefined,
+                            {addedLabelIds:labelIds},
                           );
                           redirect(`/t/${teamSlug}/triage`);
                         }}
                         suggest={async () => {
                           "use server";
+                          const current=await requireTeamBySlug(teamSlug,"MEMBER");
+                          if(current.team.id!==team.id) notFound();
                           // Uses the model when configured, keyword rules otherwise; only labels
                           // that exist in this team can come back.
                           const result = await suggestTriage(
@@ -321,83 +339,7 @@ export default async function TriagePage({
                         }}
                       />
 
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <form
-                          action={triageIssueAction.bind(
-                            null,
-                            teamSlug,
-                            issue.id,
-                            "accept",
-                          )}
-                        >
-                          <Button size="sm" type="submit" variant="primary">
-                            <CheckIcon className="mr-1 size-3.5" />
-                            Accept
-                          </Button>
-                        </form>
-                        <form
-                          action={triageIssueAction.bind(
-                            null,
-                            teamSlug,
-                            issue.id,
-                            "snooze",
-                          )}
-                          className="flex items-center gap-1"
-                        >
-                          <select
-                            aria-label="Snooze until"
-                            className="h-7 rounded-md border border-separator bg-surface px-1.5 text-[12px]"
-                            defaultValue="1h"
-                            name="until"
-                          >
-                            <option value="1h">1 hour</option>
-                            <option value="1d">Tomorrow 9 AM</option>
-                            <option value="1w">Next week</option>
-                          </select>
-                          <Button size="sm" type="submit" variant="secondary">
-                            <ClockIcon className="mr-1 size-3.5" />
-                            Snooze
-                          </Button>
-                        </form>
-                        <form
-                          action={triageIssueAction.bind(
-                            null,
-                            teamSlug,
-                            issue.id,
-                            "duplicate",
-                          )}
-                          className="flex items-center gap-1"
-                        >
-                          <input
-                            required
-                            aria-label="Duplicate of issue number"
-                            className="h-7 w-20 rounded-md border border-separator bg-surface px-2 text-[12px]"
-                            name="canonical"
-                            placeholder="ENG-12"
-                          />
-                          <Button size="sm" type="submit" variant="ghost">
-                            Duplicate
-                          </Button>
-                        </form>
-                        <form
-                          action={triageIssueAction.bind(
-                            null,
-                            teamSlug,
-                            issue.id,
-                            "decline",
-                          )}
-                        >
-                          <Button
-                            className="text-danger-soft-foreground hover:bg-danger-soft hover:text-danger-soft-foreground"
-                            size="sm"
-                            type="submit"
-                            variant="ghost"
-                          >
-                            <XMarkIcon className="mr-1 size-3.5" />
-                            Decline
-                          </Button>
-                        </form>
-                      </div>
+                      {membership.role!=="GUEST" && <TriageDecision key={issue.revision} teamSlug={teamSlug} issueId={issue.id} revision={issue.revision}/>} 
                     </div>
                   </li>
                 ))}
@@ -406,8 +348,10 @@ export default async function TriagePage({
           </section>
 
           {/* Automation & Rules Sidebar */}
-          {membership.role !== "GUEST" ? (
-            <aside className="space-y-4">
+          <aside className="space-y-4">
+            <TriageRotation teamSlug={teamSlug} people={members.filter(m=>m.role!=="GUEST").map(m=>({id:m.user.id,label:m.user.name ?? m.user.email}))} />
+          {membership.role === "ADMIN" || membership.role === "OWNER" ? (
+            <>
               {/* Auto-triage rules */}
               <section className="space-y-3 rounded-xl border border-separator bg-overlay p-4 shadow-sm">
                 <div className="flex items-start justify-between gap-2">
@@ -472,6 +416,11 @@ export default async function TriagePage({
                               → {actionText}
                             </p>
                           </div>
+                          <form action={moveRule} className="flex gap-1">
+                            <input type="hidden" name="ruleId" value={rule.id}/>
+                            <button name="direction" value="up" aria-label={"Move rule up: "+matchText} className="rounded-md border border-separator px-2 py-1">&uarr;</button>
+                            <button name="direction" value="down" aria-label={"Move rule down: "+matchText} className="rounded-md border border-separator px-2 py-1">&darr;</button>
+                          </form>
                           <form action={removeRule}>
                             <input
                               name="ruleId"
@@ -563,6 +512,7 @@ export default async function TriagePage({
                 <form
                   action={async (formData) => {
                     "use server";
+                    await authorizeRules();
                     const value = (name: string) => {
                       const raw = String(formData.get(name) ?? "").trim();
 
@@ -620,8 +570,9 @@ export default async function TriagePage({
                   </div>
                 </form>
               </section>
-            </aside>
+            </>
           ) : null}
+          </aside>
         </div>
       </div>
     </div>

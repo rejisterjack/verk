@@ -10,6 +10,7 @@ import {
   saveCustomerAccount,
   addCustomerRequest,
   changeRequest,
+  editProgress,
   customerAccount,
   saveContact,
   deleteContact,
@@ -84,6 +85,8 @@ export default async function AccountPage({
             name: value(data, "name"),
             ownerId: value(data, "ownerId") || null,
             status: value(data, "status"),
+            tier:value(data,"tier"),
+            arr:Number(data.get("arr")),
             size: value(data, "size") ? Number(data.get("size")) : null,
             domains: list("domains"),
             externalIds: list("externalIds"),
@@ -139,6 +142,15 @@ export default async function AccountPage({
     revalidatePath(path);
     revalidatePath(path + "/demand");
     revalidatePath(path + "/" + customerId);
+  }
+  async function progress(data:FormData){
+    "use server";
+    const revision=Number(data.get("revision"));
+    await editProgress(teamId,customerId,value(data,"requestId"),value(data,"updateId"),await current(),
+      data.get("action")==="withdraw" ? {action:"withdraw",revision} : {
+        action:"correct",revision,message:value(data,"message"),status:value(data,"status"),
+      });
+    revalidatePath(path+"/"+customerId);
   }
   async function update(data: FormData) {
     "use server";
@@ -344,6 +356,8 @@ export default async function AccountPage({
               <option value="inactive">Inactive</option>
             </select>
           </label>
+          <label>Tier<input name="tier" className={field} maxLength={60} defaultValue={account.tier}/></label>
+          <label>Annual recurring revenue<input name="arr" required type="number" min={0} max={2147483647} step={1} className={field} defaultValue={account.arr}/></label>
           <button className={submit}>Save account</button>
           {admin && (
             <button
@@ -464,6 +478,7 @@ export default async function AccountPage({
                     Publish this message and status to anyone with the progress
                     link
                   </label>
+                  {r.shareExpiresAt && <p className="text-xs text-muted">Changing the linked issue or project revokes the progress link.</p>}
                   <button className={submit}>Save changes</button>
                 </form>
               )}
@@ -486,10 +501,29 @@ export default async function AccountPage({
                   <p className="text-xs text-muted">
                     {u.author?.name || u.author?.email || "Former member"} ·{" "}
                     {u.createdAt.toLocaleDateString()} ·{" "}
-                    {u.published ? "Published" : "Internal"} ·{" "}
+                    {u.withdrawnAt ? "Withdrawn" : u.published ? (u.replacesId?"Published correction":"Published") : "Internal"} ·{" "}
                     {u.status.toLowerCase().replaceAll("_", " ")}
                   </p>
                   <p className="whitespace-pre-wrap break-words">{u.body}</p>
+                  {u.published && (admin || actor.userId===u.authorId) && (
+                    <details className="mt-2">
+                      <summary className="cursor-pointer text-xs text-muted">Correct or withdraw update</summary>
+                      <form action={progress} className="mt-2 space-y-2">
+                        <input type="hidden" name="requestId" value={r.id}/>
+                        <input type="hidden" name="updateId" value={u.id}/>
+                        <input type="hidden" name="revision" value={r.revision}/>
+                        <p className="text-xs text-muted">The original will stay in the internal history and disappear from the customer link.</p>
+                        {!r.archivedAt && !account.archivedAt && <>
+                          <label className="block">Published status<select className={field} name="status" defaultValue={u.status}>
+                            {REQUEST_STATUSES.map(s=><option key={s} value={s}>{s.toLowerCase().replaceAll("_"," ")}</option>)}
+                          </select></label>
+                          <label className="block">Corrected message<textarea className={field} name="message" defaultValue={u.body} required maxLength={5000}/></label>
+                          <button className={submit} name="action" value="correct">Publish correction</button>
+                        </>}
+                        <button className="px-2 py-1 text-danger hover:underline" name="action" value="withdraw" formNoValidate>Withdraw update</button>
+                      </form>
+                    </details>
+                  )}
                 </div>
               ))}
             </article>

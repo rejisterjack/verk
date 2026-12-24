@@ -3,11 +3,13 @@ import NextLink from "next/link";
 import { useState } from "react";
 
 import { branchName } from "@/lib/github-events";
+import { useIssueOrigin } from "./issue-view-context";
 
 export function IssueNavigation({
   teamSlug,
   teamName,
   identifier,
+  issueNumber,
   title,
   previous,
   next,
@@ -16,12 +18,14 @@ export function IssueNavigation({
   teamSlug: string;
   teamName: string;
   identifier: string;
+  issueNumber: number;
   title: string;
   previous: number | null;
   next: number | null;
   project: { name: string; id: string } | null;
 }) {
   const base = "/t/" + teamSlug;
+  const view=useIssueOrigin(teamSlug,issueNumber);
   const [feedback, setFeedback] = useState("");
 
   async function copy(value: string) {
@@ -47,6 +51,7 @@ export function IssueNavigation({
       aria-label="Issue navigation"
       className="flex flex-wrap items-center gap-2 border-b border-separator px-4 py-2 text-xs text-muted"
     >
+      {view && <NextLink className="rounded-md px-2 py-1 hover:bg-default hover:text-foreground" href={view.href}>Back to view ({view.position} of {view.count})</NextLink>}
       <NextLink
         className="max-w-36 truncate hover:text-foreground"
         href={base + "/issues"}
@@ -85,15 +90,16 @@ export function IssueNavigation({
         <option value="Branch">Branch name</option>
         <option value="Markdown">Markdown link</option>
       </select>
-      {[
-        ["Previous", previous],
-        ["Next", next],
-      ].map(([label, number]) =>
+      {([
+        ["Previous", view ? view.previous : previous],
+        ["Next", view ? view.next : next],
+      ] as const).map(([label, number]) =>
         number ? (
           <NextLink
             key={label}
             className="rounded-md px-2 py-1 hover:bg-default hover:text-foreground"
             href={base + "/issues/" + number}
+            onNavigate={()=>view?.select(number)}
           >
             {label}
           </NextLink>

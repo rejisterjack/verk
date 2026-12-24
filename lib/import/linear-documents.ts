@@ -147,6 +147,14 @@ export const LINEAR_CYCLES_QUERY = `
  * `projectMilestones`; each connection names its size, because Linear multiplies a
  * connection's children by its page size when none is given.
  */
+export const LINEAR_PROJECT_STATUSES_QUERY = `
+  query($after: String) {
+    projectStatuses(first: 100, after: $after, includeArchived: true) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id name type position description color indefinite archivedAt createdAt updatedAt }
+    }
+  }`;
+
 export const LINEAR_PROJECTS_QUERY = `
   query($first: Int!, $after: String, $key: String!) {
     teams(first: 1, filter: { key: { eq: $key } }) {
@@ -371,6 +379,7 @@ export const LINEAR_DOCUMENTS = {
   workflowStates: LINEAR_WORKFLOW_STATES_QUERY,
   labels: LINEAR_LABELS_QUERY,
   cycles: LINEAR_CYCLES_QUERY,
+  projectStatuses: LINEAR_PROJECT_STATUSES_QUERY,
   projects: LINEAR_PROJECTS_QUERY,
   teamMembers: LINEAR_TEAM_MEMBERS_QUERY,
 } as const;

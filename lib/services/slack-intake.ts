@@ -3,7 +3,7 @@ import type { Role } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { fetchSlackUserEmail } from "@/lib/slack";
 import * as issuesService from "@/lib/services/issues";
-import { addCustomerRequest, createCustomer } from "@/lib/services/surface";
+import { recordIntakeDemand } from "@/lib/services/customer-requests";
 import { formatIssueKey, resolveTeamKey } from "@/lib/team-key";
 
 export type SlackContext = {
@@ -149,19 +149,7 @@ export async function createIssueFromSlack(
   );
 
   if (input.customer?.trim()) {
-    const customer = await createCustomer(context.team.id, {
-      name: input.customer.trim(),
-    });
-
-    await addCustomerRequest(
-      context.team.id,
-      customer.id,
-      {
-        body: input.description || input.title,
-        issueId: issue.id,
-      },
-      context,
-    );
+    await recordIntakeDemand(context.team.id,context,{name:input.customer,issueId:issue.id,body:input.description||input.title});
   }
 
   return {

@@ -2,12 +2,16 @@
 
 import {
   onlineManager,
+  useInfiniteQuery,
   useMutation,
-  useQuery,
+  type InfiniteData,
   useQueryClient,
 } from "@tanstack/react-query";
 import { Button, Label, TextArea, TextField, toast } from "@heroui/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { liveQuery } from "dexie";
+import { getOfflineDb } from "@/lib/offline/db";
+import { isOfflineEnabled } from "@/lib/offline/feature";
 
 import { ReactionBar } from "@/components/reaction-bar";
 import { QueryView } from "@/components/ui/states";
@@ -49,10 +53,20 @@ function HistoricalReactions({ comment }: { comment: Comment }) {
   );
 }
 
-type CommentsResponse = { comments: Comment[] };
+type Change = {
+  id: string;
+  createdAt: string;
+  field: string;
+  fromValue: string;
+  toValue: string;
+  actor: { name: string | null; email: string };
+};
+type Cursor = { at: string; id: string;kind:"discussion"|"change" };
+type ChangesResponse = { comments:Comment[];activity: Change[]; next: Cursor | null };
+type Feed = InfiniteData<ChangesResponse,Cursor|null>;
 
 /** Either handed to the offline outbox (shown at once, sent later) or posted. */
-type Posted = { queued: false } | { queued: true; comment: Comment };
+type Posted = { queued: boolean };
 
 export function IssueComments({
   teamId,
@@ -68,21 +82,58 @@ export function IssueComments({
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [replyBody, setReplyBody] = useState("");
   const path = `/api/teams/${teamId}/issues/${issueId}/comments`;
-  const key = issueKeys.comments(teamId, issueId);
-
-  const query = useQuery({
+  const key = [...issueKeys.comments(teamId,issueId),"timeline"];
+  const [pending,setPending]=useState<Comment[]>([]);
+  useEffect(()=>{
+    if(!isOfflineEnabled()) return;
+    let previous = new Set<string>();
+    const sub=liveQuery(()=>getOfflineDb().outbox.where("issueId").equals(issueId)
+      .filter(op=>op.teamId===teamId && (op.op==="comment"||op.op==="reaction")).toArray())
+      .subscribe(ops=>{
+        const active=new Set(ops.map(op=>op.clientMutationId));
+        if(Array.from(previous).some(id=>!active.has(id)))
+          void queryClient.invalidateQueries({queryKey:issueKeys.comments(teamId,issueId)});
+        previous=active;
+        setPending(ops.filter(op=>op.op==="comment").map(op=>({
+          id:"tmp-"+op.clientMutationId,body:String(op.payload.body),
+          parentId:typeof op.payload.parentId==="string"?op.payload.parentId:null,
+          createdAt:new Date(op.createdAt).toISOString(),
+          author:{id:"",name:op.status==="failed"?"You (sync failed)":"You (pending)",email:""},
+        })));
+      });
+    return ()=>sub.unsubscribe();
+  },[teamId,issueId,queryClient]);
+  const query = useInfiniteQuery({
     queryKey: key,
-    queryFn: () => apiFetch<CommentsResponse>(path),
+    initialPageParam: null as Cursor | null,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ view: "timeline" });
+      if (pageParam) {
+        params.set("beforeAt", pageParam.at);
+        params.set("beforeId", pageParam.id);
+        params.set("beforeKind",pageParam.kind);
+      }
+      return apiFetch<ChangesResponse>(
+        `/api/teams/${teamId}/issues/${issueId}/activity?${params}`,
+      );
+    },
+    getNextPageParam: page => page.next,
   });
-  const comments = query.data?.comments ?? [];
+  const comments=[...(query.data?.pages.flatMap(page=>page.comments)??[]),...pending];
+  const rows = [
+    ...comments.filter(comment => !comment.parentId).map(comment => ({
+      kind: "discussion" as const, at: comment.createdAt, id: comment.id, comment,
+    })),
+    ...((query.data?.pages ?? []).flatMap(page => page.activity).map(change => ({
+      kind: "change" as const, at: change.createdAt, id: change.id, change,
+    }))),
+  ].sort((a,b) => b.at.localeCompare(a.at) || a.kind.localeCompare(b.kind) || b.id.localeCompare(a.id));
 
   const post = useMutation({
     mutationFn: async (input: {
       text: string;
       parentId?: string;
     }): Promise<Posted> => {
-      const { isOfflineEnabled } = await import("@/lib/offline/feature");
-
       if (isOfflineEnabled()) {
         const { queueCommentLocal } =
           await import("@/lib/offline/issue-repository");
@@ -94,16 +145,7 @@ export function IssueComments({
           input.parentId ?? null,
         );
 
-        return {
-          queued: true,
-          comment: {
-            id: `tmp-${Date.now()}`,
-            parentId: input.parentId ?? null,
-            body: input.text,
-            createdAt: new Date().toISOString(),
-            author: { id: "", name: "You", email: "" },
-          },
-        };
+        return {queued:true};
       }
 
       await apiFetch(path, {
@@ -120,11 +162,6 @@ export function IssueComments({
       setReplyTo(null);
 
       if (result.queued) {
-        queryClient.setQueryData<CommentsResponse>(key, (current) =>
-          current
-            ? { comments: [...current.comments, result.comment] }
-            : current,
-        );
         // The outbox sends it from here: right away when online, later when not.
         toast.success("Comment added", {
           description: onlineManager.isOnline()
@@ -183,11 +220,12 @@ export function IssueComments({
                   ),
             },
       );
-    const previous = queryClient.getQueryData<CommentsResponse>(key);
+    await queryClient.cancelQueries({queryKey:key});
+    const previous = queryClient.getQueryData<Feed>(key);
 
     // The bar flips at once and is put back if the request fails.
-    queryClient.setQueryData<CommentsResponse>(key, (current) =>
-      current ? { comments: withToggled(current.comments) } : current,
+    queryClient.setQueryData<Feed>(key, (current) =>
+      current ? { ...current,pages:current.pages.map(page=>({...page,comments:withToggled(page.comments)})) } : current,
     );
 
     try {
@@ -403,18 +441,27 @@ export function IssueComments({
 
   return (
     <section className="mt-6 border-t border-separator pt-5">
-      <h2 className="text-[13px] font-semibold text-foreground">Comments</h2>
+      <h2 className="text-[13px] font-semibold text-foreground">Activity and discussion</h2>
       <QueryView
-        empty={<p className="mt-2 text-[12px] text-muted">No comments yet.</p>}
-        isEmpty={(data) => data.comments.length === 0}
-        loading={{ label: "Loading comments", rows: 2 }}
+        empty={<p className="mt-2 text-[12px] text-muted">
+          No activity yet.
+        </p>}
+        isEmpty={() => rows.length === 0}
+        loading={{ label: "Loading discussion", rows: 2 }}
         query={query}
       >
-        {(data) => (
+        {() => (
           <ul className="mt-3 space-y-3">
-            {data.comments
-              .filter((comment) => !comment.parentId)
-              .map((c) => (
+            {rows.map(row => {
+              if (row.kind === "change") {
+                const item = row.change;
+                return <li key={"change-"+row.id} className="px-2 text-xs text-muted">
+                  {item.actor.name ?? item.actor.email} changed {item.field} from {item.fromValue || "empty"} to {item.toValue || "empty"}
+                  {" · "}<time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
+                </li>;
+              }
+              const c = row.comment;
+              return (
                 <li
                   key={c.id}
                   className="rounded-lg border border-separator p-3 text-sm"
@@ -492,10 +539,15 @@ export function IssueComments({
                     </div>
                   ) : null}
                 </li>
-              ))}
+              );
+            })}
           </ul>
         )}
       </QueryView>
+      {query.hasNextPage && <Button size="sm" variant="ghost" isDisabled={query.isFetchingNextPage}
+        onPress={() => void query.fetchNextPage()}>
+        {query.isFetchingNextPage ? "Loading…" : "Load earlier activity"}
+      </Button>}
       <div className="mt-4 flex flex-col gap-2">
         <TextField name="body" value={body} onChange={setBody}>
           <Label className="!text-[12px] !font-medium !text-muted">

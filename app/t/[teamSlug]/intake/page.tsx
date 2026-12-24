@@ -6,11 +6,8 @@ import { ViewToolbar } from "@/components/page-header";
 import { requireTeamBySlug } from "@/lib/rbac";
 import * as issuesService from "@/lib/services/issues";
 import { listLabels } from "@/lib/services/labels";
-import {
-  addCustomerRequest,
-  createCustomer,
-  listTemplates,
-} from "@/lib/services/surface";
+import { listTemplates } from "@/lib/services/surface";
+import { recordIntakeDemand } from "@/lib/services/customer-requests";
 
 export default async function IntakePage({
   params,
@@ -55,17 +52,7 @@ export default async function IntakePage({
     });
 
     if (customerName) {
-      const customer = await createCustomer(teamId, { name: customerName });
-
-      await addCustomerRequest(
-        teamId,
-        customer.id,
-        {
-          body: detail || template?.title || "Request",
-          issueId: issue.id,
-        },
-        { userId, role: actor.membership.role },
-      );
+      await recordIntakeDemand(teamId,{userId,role:actor.membership.role},{name:customerName,issueId:issue.id,body:detail||template?.title||"Request"});
     }
     redirect(`/t/${teamSlug}/issues/${issue.number}`);
   }

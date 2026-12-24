@@ -342,7 +342,7 @@ export async function reindexTeam(
     }),
     prisma.customer.findMany({
       where: { archivedAt: null, teamId },
-      select: { id: true, name: true, domain: true },
+      select: { id: true, name: true, domain: true,domains:true },
     }),
     prisma.cycle.findMany({
       where: { teamId },
@@ -441,7 +441,7 @@ export async function reindexTeam(
         kind: "customer",
         resourceId: customer.id,
         title: customer.name,
-        body: customer.domain,
+        body: customer.domains.join(" ")||customer.domain,
       }),
     );
   }

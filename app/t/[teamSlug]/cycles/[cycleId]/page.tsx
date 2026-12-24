@@ -23,7 +23,7 @@ import { requireTeamBySlug } from "@/lib/rbac";
 import { cycleAnalytics } from "@/lib/services/cycle-analytics";
 import * as cyclesService from "@/lib/services/cycles";
 import { favoriteIds } from "@/lib/services/favorites";
-import { estimatePoints } from "@/lib/estimate-points";
+
 import { issueKeyFor } from "@/lib/team-key";
 
 export default async function CycleDetailPage({
@@ -50,12 +50,7 @@ export default async function CycleDetailPage({
     listCycleCapacity(teamCtx.team.id, cycleId),
   ]);
   const usePoints = analytics.points.some((p) => p.scope > 0);
-  const done = cycle.issues.filter((i) => i.status === "DONE").length;
-  const total = cycle.issues.length;
-  const points = cycle.issues.reduce(
-    (sum, issue) => sum + estimatePoints(issue.estimate),
-    0,
-  );
+  const {done, issues:total, points} = analytics.totals;
   const exceptions = (cycle.exceptionDates ?? []).map(
     (date) => date.toISOString().slice(0, 10),
   );

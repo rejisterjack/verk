@@ -21,10 +21,13 @@ const SHORT_DATE = new Intl.DateTimeFormat("en-US", {
 
 export default async function TeamDocsPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ teamSlug: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   const { teamSlug } = await params;
+  const tab = (await searchParams).tab === "mine" ? "mine" : "recent";
   let teamCtx;
 
   try {
@@ -49,6 +52,15 @@ export default async function TeamDocsPage({
     initiatives: initiatives.map((item) => ({ id: item.id, name: item.name })),
   };
   const canEdit = teamCtx.membership.role !== "GUEST";
+  // Linear's Documents tabs: everything recently updated, or only the viewer's own.
+  const visible =
+    tab === "mine"
+      ? docs.filter(
+          (doc) =>
+            doc.ownerId === teamCtx.user.id ||
+            doc.updatedById === teamCtx.user.id,
+        )
+      : docs;
   const workspace = teamCtx.team.workspaceId
     ? await prisma.workspace.findUnique({
         where: { id: teamCtx.team.workspaceId },
@@ -77,19 +89,49 @@ export default async function TeamDocsPage({
         description="Capture specs, architecture notes, and decisions for your team."
         title="Documents"
         titleAdornment={
-          docs.length > 0 ? (
+          visible.length > 0 ? (
             <span className="text-[12px] font-normal tabular-nums text-muted">
-              {docs.length}
+              {visible.length}
             </span>
           ) : null
         }
       />
 
+      <div className="flex items-center gap-2 border-b border-separator/70 px-4 py-2 md:px-6">
+        <nav
+          aria-label="Document views"
+          className="flex min-w-0 items-center gap-0.5 rounded-md border border-separator bg-surface p-0.5"
+        >
+          {(["recent", "mine"] as const).map((view) => (
+            <NextLink
+              key={view}
+              aria-current={tab === view ? "page" : undefined}
+              className={`inline-flex h-6 items-center rounded-md px-2.5 text-[12px] font-medium transition-colors ${
+                tab === view
+                  ? "bg-default text-foreground shadow-sm"
+                  : "text-muted hover:bg-default/50 hover:text-foreground"
+              }`}
+              href={
+                view === "recent"
+                  ? `/t/${teamSlug}/docs`
+                  : `/t/${teamSlug}/docs?tab=mine`
+              }
+            >
+              {view === "recent" ? "Recent" : "My documents"}
+            </NextLink>
+          ))}
+        </nav>
+      </div>
+
       <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6">
         <div className="mx-auto w-full max-w-6xl">
-          {docs.length === 0 ? (
+          {visible.length === 0 ? (
             <EmptyState
-              description="Keep specs, architecture notes, and team decisions linked directly to projects and initiatives."
+              description={
+                tab === "mine"
+                  ? "Documents you create or update appear here."
+                  : "Keep specs, architecture notes, and team decisions linked directly to projects and initiatives."
+              }
               title="No documents yet"
             />
           ) : (
@@ -101,7 +143,7 @@ export default async function TeamDocsPage({
                 <span className="w-16 shrink-0 text-right">Actions</span>
               </div>
               <ul className="divide-y divide-separator/60">
-                {docs.map((doc) => {
+                {visible.map((doc) => {
                   const location = doc.projectId
                     ? (projectName.get(doc.projectId) ?? "Project")
                     : doc.initiativeId

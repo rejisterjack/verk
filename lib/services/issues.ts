@@ -43,7 +43,7 @@ import {
   type StatusRow,
 } from "@/lib/workflow";
 import { getWorkflow, resolveStatus } from "@/lib/services/workflow";
-import { nextTriageAt, snoozeTriage } from "@/lib/triage";
+import { nextTriageAt } from "@/lib/triage";
 import { AuthError, ConflictError } from "@/lib/errors";
 import { assertRole } from "@/lib/rbac";
 import { parseAttachmentIds } from "@/lib/services/pending-uploads";
@@ -182,6 +182,31 @@ export async function listIssues(
   return { issues, nextCursor, ...(total === undefined ? {} : { total }) };
 }
 
+/** The caller supplies cache keys it already holds. Returning only denied keys
+ * avoids disclosing tombstones and restricted identifiers to new clients. */
+export async function pullIssuePage(teamId:string,userId:string,role:Role,request:{
+  since:Date; through?:Date; after?:{at:Date;id:string}; cachedIds:string[];
+}) {
+  const scope=await discussionScope(teamId,userId,role);
+  const through=new Date(Math.min(request.through?.getTime()??Date.now(),Date.now()));
+  const after=request.after;
+  const where={...scope,archivedAt:null};
+  const [page,retained]=await prisma.$transaction([
+    prisma.issue.findMany({
+      where:{...where,updatedAt:{gte:request.since,lte:through},...(after?{OR:[
+        {updatedAt:{gt:after.at}},{updatedAt:after.at,id:{gt:after.id}},
+      ]}:{})},
+      include:issueInclude,orderBy:[{updatedAt:"asc"},{id:"asc"}],take:201,
+    }),
+    prisma.issue.findMany({where:{...where,id:{in:request.cachedIds}},select:{id:true}}),
+  ],{isolationLevel:"RepeatableRead"});
+  const keep=new Set(retained.map(i=>i.id));
+  const issues=page.slice(0,200);
+  const last=issues.at(-1);
+  return {issues,deletedIds:request.cachedIds.filter(id=>!keep.has(id)),through:through.toISOString(),
+    next:page.length>200 && last ? {at:last.updatedAt.toISOString(),id:last.id}:null};
+}
+
 export async function syncIssues(
   teamId: string,
   sinceIso: string,
@@ -194,7 +219,7 @@ export async function syncIssues(
   }
   const scope = userId ? await readableIssueScope(teamId, userId) : null;
 
-  const [issues, deletions, archived] = await Promise.all([
+  const [issues, deletions, archived, moves] = await Promise.all([
     prisma.issue.findMany({
       where: {
         teamId,
@@ -218,6 +243,10 @@ export async function syncIssues(
       select: { id: true },
       take: 500,
     }),
+    prisma.issueNumberAlias.findMany({
+      where: { teamId, movedAt: { gt: since }, issue: { teamId: { not: teamId } } },
+      select: { issueId: true },
+    }),
   ]);
 
   return {
@@ -225,6 +254,7 @@ export async function syncIssues(
     deletedIds: [
       ...deletions.map((d) => d.issueId),
       ...archived.map((a) => a.id),
+      ...moves.map(m => m.issueId),
     ],
     serverTime: new Date().toISOString(),
   };
@@ -465,6 +495,7 @@ export async function createIssue(
 
     issueData.assigneeId = applied.assigneeId;
     if (applied.status) issueData.status = applied.status;
+    if (rule.setStatus) issueData.workflowStatusId = undefined;
     labelIds = applied.labelIds;
   }
 
@@ -571,6 +602,8 @@ export async function createIssue(
       });
       const initialState =
         states.find((row) => row.id === settled.workflowStatusId) ?? null;
+      const missing = missingRequiredFields(initialState?.requiredFields ?? [], issueData);
+      if (missing.length) throw new AuthError("Required before this status: "+missing.join(", "), "BAD_REQUEST",400);
       const maxOrder = await tx.issue.aggregate({
         where: { teamId, status: atCreate.status },
         _max: { order: true },
@@ -753,10 +786,11 @@ export async function snoozeIssueTriage(
   teamId: string,
   issueId: string,
   until: Date,
+  actor: { userId:string; role: Role },
 ) {
-  await snoozeTriage(teamId, issueId, until);
-
-  return getIssueById(teamId, issueId);
+  const { snoozeQueueItem } = await import("./triage-queue");
+  await snoozeQueueItem(teamId, issueId, until,actor.userId,actor.role);
+  return getIssueById(teamId, issueId, actor);
 }
 
 export async function updateIssue(
@@ -767,6 +801,7 @@ export async function updateIssue(
   userId: string,
   ifMatch?: string | null,
   labels?: LabelPatch,
+  triageDecision?:"accept"|"decline",
 ) {
   const existing = await prisma.issue.findFirst({
     // What the actor may read is what the actor may change.
@@ -860,7 +895,19 @@ export async function updateIssue(
       ? existing.workflowStatusId
       : data.workflowStatusId;
 
-  if (data.status || data.workflowStatusId !== undefined) {
+  if (data.status && data.status !== existing.status) {
+    const { matchStatusRule } = await import("@/lib/services/status-rules");
+    const rule = workflowRuleId
+      ? await prisma.statusRule.findFirst({where:{id:workflowRuleId,teamId}})
+      : await matchStatusRule(teamId,data.status);
+    if (rule?.setAssigneeId && data.assigneeId === undefined) data.assigneeId=rule.setAssigneeId;
+    if (rule?.setPriority && data.priority === undefined) data.priority=rule.setPriority;
+    if (rule?.setCycleId && data.cycleId === undefined) data.cycleId=rule.setCycleId;
+    ruleComment=rule?.commentBody ?? undefined;
+    ruleLabel=rule?.addLabelId ?? undefined;
+  }
+  if (data.status || data.workflowStatusId !== undefined ||
+    ["assigneeId","estimate","dueDate","startDate","projectId","cycleId"].some(key=>Object.hasOwn(data,key))) {
     const workflow = nextWorkflowId
       ? (statuses.find((row) => row.id === nextWorkflowId) ?? null)
       : null;
@@ -885,27 +932,6 @@ export async function updateIssue(
     }
   }
 
-  if (data.status && data.status !== existing.status) {
-    const { matchStatusRule } = await import("@/lib/services/status-rules");
-    const rule = workflowRuleId
-      ? await prisma.statusRule.findFirst({
-          where: { id: workflowRuleId, teamId },
-        })
-      : await matchStatusRule(teamId, data.status);
-
-    if (rule?.setAssigneeId && data.assigneeId === undefined) {
-      data.assigneeId = rule.setAssigneeId;
-    }
-    if (rule?.setPriority && data.priority === undefined) {
-      data.priority = rule.setPriority;
-    }
-    if (rule?.setCycleId && data.cycleId === undefined) {
-      data.cycleId = rule.setCycleId;
-    }
-    ruleComment = rule?.commentBody ?? undefined;
-    ruleLabel = rule?.addLabelId ?? undefined;
-  }
-
   // Triage is a state: settle it against what this write leaves, with the rule's assignee too.
   const triageState = triageStateOf(statuses);
   const backlogState = defaultForType(statuses, "backlog");
@@ -925,10 +951,9 @@ export async function updateIssue(
         ? existing.workflowStatusId
         : data.workflowStatusId,
   };
-  const namedState =
-    data.workflowStatusId !== undefined &&
+  const namedState = data.workflowStatusId !== undefined &&
     data.workflowStatusId !== triageState?.id &&
-    data.workflowStatusId !== backlogState?.id;
+    (parsed.workflowStatusId != null || data.workflowStatusId !== backlogState?.id);
 
   if (data.workflowStatusId && data.workflowStatusId === triageState?.id) {
     const refusal = triageRefusal(triageAfter);
@@ -951,6 +976,9 @@ export async function updateIssue(
     data.status = TYPE_TO_STATUS[settledState.type];
   }
   triageAt = settled.triageAt;
+  if (triageAt && existing.triageAt && existing.triageAt > new Date() &&
+      ((data.priority && data.priority !== existing.priority) || (data.description !== undefined && data.description !== existing.description)))
+    triageAt = new Date();
 
   if (expected != null && existing.revision !== expected) {
     const current = await getIssueById(teamId, issueId);
@@ -1005,6 +1033,7 @@ export async function updateIssue(
         id: issueId,
         teamId,
         ...(expected != null ? { revision: expected } : {}),
+        ...(triageDecision ? {archivedAt:null,triageAt:{lte:new Date()},assigneeId:null,status:"BACKLOG" as const,team:{triageEnabled:true}} : {}),
         ...(data.milestoneId && data.projectId === undefined
           ? { projectId: existing.projectId }
           : {}),
@@ -1014,6 +1043,7 @@ export async function updateIssue(
         assigneeId: data.assigneeId === undefined ? undefined : data.assigneeId,
         cycleId: data.cycleId === undefined ? undefined : data.cycleId,
         ...(triageAt !== undefined ? { triageAt } : {}),
+        ...(triageAt && triageAt <= new Date() && existing.triageSnoozedAt ? {triageSnoozedAt:null} : {}),
         ...(data.status
           ? lifecycleStamps(existing.status, data.status, existing, new Date())
           : {}),
@@ -1097,6 +1127,7 @@ export async function updateIssue(
           previousRevision: existing.revision,
           revision: existing.revision + 1,
           changes: data,
+          ...(triageDecision ? {triageDecision}:{}),
           // What the changed fields held before, so the fact alone can explain the change.
           before: {
             title: existing.title,
@@ -1246,6 +1277,9 @@ export async function reorderIssue(
   const target =
     states.find((row) => row.id === settled.workflowStatusId) ?? null;
   const statusAfter = target ? TYPE_TO_STATUS[target.type] : status;
+  const missing = missingRequiredFields(target?.requiredFields ?? [],existing);
+  if (missing.length && target?.id !== existing.workflowStatusId)
+    throw new AuthError("Required before this status: "+missing.join(", "),"BAD_REQUEST",400);
   const now = new Date();
 
   const updated = await prisma.$transaction(async (tx) => {
@@ -1299,6 +1333,7 @@ export async function reorderIssue(
  * `tests/unit/deleted-issues.test.ts` pins the list.
  */
 export const DELETED_ISSUE_INCLUDE = {
+  previousNumbers:true,
   readers: true,
   reminders: true,
   recurrence: true,
@@ -1323,6 +1358,7 @@ function deletionSnapshot(
   row: Prisma.IssueGetPayload<{ include: typeof DELETED_ISSUE_INCLUDE }>,
 ): Prisma.InputJsonValue {
   const {
+    previousNumbers,
     labels,
     comments,
     attachments,
@@ -1348,6 +1384,7 @@ function deletionSnapshot(
     JSON.stringify({
       version: 1,
       issue,
+      previousNumbers,
       labels,
       comments,
       attachments,
@@ -1692,6 +1729,7 @@ function restoreCutoff(now: Date): Date {
 /** A deletion as it is stored while the issue can still be brought back. */
 export type DeletedIssueSnapshot = {
   version: 1;
+  previousNumbers?:Prisma.IssueNumberAliasCreateManyInput[];
   issue: Record<string, unknown>;
   labels: Prisma.IssueLabelCreateManyInput[];
   comments: Array<
@@ -2135,6 +2173,17 @@ export async function restoreDeletedIssue(
     }
 
     await tx.issue.create({ data: issueRow });
+    if(snapshot.previousNumbers?.length) {
+      const previous=snapshot.previousNumbers;
+      const sources=await tx.team.findMany({where:{id:{in:previous.map(item=>item.teamId)},
+        workspaceId:(await tx.team.findUniqueOrThrow({where:{id:teamId},select:{workspaceId:true}})).workspaceId},select:{id:true}});
+      const teams=new Set(sources.map(source=>source.id));
+      const qualified=previous.filter(item=>teams.has(item.teamId)&&item.issueId===issueId);
+      const occupied=qualified.length ? await tx.issue.findMany({where:{OR:qualified.map(({teamId,number})=>({teamId,number}))},select:{teamId:true,number:true}}) : [];
+      const available=qualified.filter(item=>!occupied.some(row=>row.teamId===item.teamId && row.number===item.number));
+      const restored=available.length ? await tx.issueNumberAlias.createMany({data:available,skipDuplicates:true}) : {count:0};
+      lost("former issue identifier(s)",previous.length,restored.count);
+    }
     if (snapshot.readers?.length) {
       const members = await tx.membership.findMany({
         where: {
@@ -2201,7 +2250,7 @@ export async function restoreDeletedIssue(
         teamId,
         parentId: null,
       },
-      data: { parentId: issueId },
+      data: { parentId: issueId,revision:{increment:1} },
     });
 
     lost(

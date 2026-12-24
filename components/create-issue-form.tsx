@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { LabelChecklist } from "@/components/label-checklist";
 import { SimilarIssuesHint } from "@/components/similar-issues-hint";
+import { useTeamKey } from "@/components/team-key-provider";
 import { DatePickerField } from "@/components/ui/date-picker-field";
 import { SelectField } from "@/components/ui/select-field";
 import { ComposerDraft } from "@/lib/composer-draft";
@@ -156,6 +157,7 @@ export function CreateIssueForm({
   triggerLabel?: string;
 }) {
   const router = useRouter();
+  const teamKey = useTeamKey(teamSlug);
   const session = useRef(new ComposerDraft());
   const [files, setFiles] = useState<File[]>([]);
   const [published, setPublished] = useState<{
@@ -584,7 +586,7 @@ export function CreateIssueForm({
                         <Input
                           // eslint-disable-next-line jsx-a11y/no-autofocus -- focus title when create modal opens
                           autoFocus
-                          className="border-0 bg-transparent px-0 text-[18px] font-semibold shadow-none"
+                          className="min-h-8 border-0 bg-transparent px-0 text-sm font-semibold shadow-none"
                           placeholder="Issue title"
                         />
                         <FieldError />
@@ -706,7 +708,7 @@ export function CreateIssueForm({
                           <Label>Parent issue</Label>
                           <Input
                             autoComplete="off"
-                            placeholder="ENG-12"
+                            placeholder={`${teamKey}-12`}
                             variant="secondary"
                           />
                         </TextField>

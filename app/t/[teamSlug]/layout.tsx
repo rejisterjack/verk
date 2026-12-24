@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { inboxUnreadCount } from "@/lib/services/notifications";
+import { BrowserInboxAlerts } from "@/components/browser-inbox-alerts";
 import { AppSidebar } from "@/components/app-sidebar";
 import { AppearanceSync } from "@/components/appearance-sync";
 import { ClarityIdentify } from "@/components/clarity-identify";
@@ -62,6 +63,7 @@ export default async function TeamLayout({
 
   return (
     <TeamKeyProvider teamKey={resolveTeamKey(team)}>
+      <BrowserInboxAlerts teamId={team.id} teamSlug={teamSlug} workspaceId={team.workspaceId} userId={session.user.id} />
       <KeyboardShell
         estimateScale={team.estimateScale}
         teamId={team.id}

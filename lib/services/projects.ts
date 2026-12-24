@@ -9,7 +9,9 @@ import {
   emitDomainEvent,
   recordDomainEvent,
 } from "@/lib/services/domain-events";
-import { guestIssueScope, discussionScope, onTeam } from "@/lib/services/guest-scope";
+import { measureWork } from "@/lib/portfolio-progress";
+import { discussionScope, onTeam } from "@/lib/services/guest-scope";
+import { accessFromTeam, grantOn, issueScope as visibleIssues, projectScope } from "./effective-access";
 import { resolveProjectStatus } from "@/lib/services/project-states";
 
 const projectStatusSchema = z.enum([
@@ -60,19 +62,14 @@ function assertDateOrder(start?: Date | null, target?: Date | null) {
   }
 }
 
-export async function listProjects(teamId: string, userId?: string | null) {
-  const guestScope = await guestIssueScope(teamId, userId);
- const issueScope:Prisma.IssueWhereInput=userId?await discussionScope(teamId,userId):{teamId,visibility:"TEAM"};
-  const allowed = guestScope
-    ? (guestScope.projectId as { in: string[] }).in
-    : null;
+export async function listProjects(teamId: string, userId?: string | null, roleCap?: Role) {
+  const grant = userId ? grantOn(await accessFromTeam(teamId, userId, { roleCap }), teamId) : undefined;
+  if (userId && !grant) throw new AuthError("Team not found", "NOT_FOUND", 404);
+  const issueScope: Prisma.IssueWhereInput = grant
+    ? { teamId, ...visibleIssues(grant) }
+    : { teamId, visibility: "TEAM" };
   const projects = await prisma.project.findMany({
-    // A project is on a team when the team owns it or is linked to it (`ProjectTeam`).
-    where: {
-      ...onTeam(teamId),
-      archivedAt: null,
-      ...(allowed ? { id: { in: allowed } } : {}),
-    },
+    where: { ...(projectScope(grant) ?? onTeam(teamId)), archivedAt: null },
     include: {
       team: { select: { id: true, name: true, slug: true } },
       contributors: {
@@ -101,9 +98,11 @@ export async function getProject(
   projectId: string,
   userId: string,
 ) {
+  const grant = grantOn(await accessFromTeam(teamId, userId), teamId);
+  if (!grant) return null;
   const issueScope = await discussionScope(teamId, userId);
   return prisma.project.findFirst({
-    where: { id: projectId, ...onTeam(teamId) },
+    where: { id: projectId, ...projectScope(grant) },
     include: {
       team: { select: { id: true, name: true, slug: true } },
       contributors: {
@@ -127,6 +126,8 @@ export async function getProject(
           title: true,
           status: true,
           priority: true,
+          estimate: true,
+          triageAt: true,
           milestoneId: true,
           assignee: { select: { id: true, name: true, email: true } },
         },
@@ -596,9 +597,16 @@ export async function updateInitiative(
         data.parentId,
       );
     }
+    // The newest published update owns health. Preserve a manual choice as the fallback.
+    await tx.$queryRaw`SELECT id FROM "Initiative" WHERE id=${initiativeId} FOR UPDATE`;
+    const latest = data.health ? await tx.initiativeUpdate.findFirst({
+      where: { initiativeId, archivedAt: null },
+      orderBy: [{createdAt: "desc"}, {id:"desc"}],
+      select: { health:true },
+    }) : null;
     const updated = await tx.initiative.update({
       where: { id: initiativeId },
-      data,
+      data: latest ? { ...data, health: latest.health, healthBeforeUpdates: data.health } : data,
     });
     const event = await recordDomainEvent(
       {
@@ -641,10 +649,10 @@ export async function setInitiativeHealth(
   initiativeId: string,
   health: "ON_TRACK" | "AT_RISK" | "OFF_TRACK",
 ) {
-  return prisma.initiative.updateMany({
-    where: { id: initiativeId, teamId },
-    data: { health },
-  });
+  const current = await prisma.initiative.findFirst({ where: {id: initiativeId, teamId}, select: {id:true} });
+  if (!current) return { count: 0 };
+  await updateInitiative(teamId, initiativeId, {health});
+  return { count: 1 };
 }
 
 export async function createMilestone(
@@ -715,13 +723,8 @@ export async function deleteMilestone(
   await prisma.milestone.delete({ where: { id: milestoneId } });
 }
 
-export function projectProgress(issues: { status: string }[]) {
-  if (!issues.length) return 0;
-  const done = issues.filter(
-    (i) => i.status === "DONE" || i.status === "CANCELLED",
-  ).length;
-
-  return Math.round((done / issues.length) * 100);
+export function projectProgress(issues: Parameters<typeof measureWork>[0]) {
+  return measureWork(issues).percent;
 }
 
 /** Project files and additional initiatives belong to the owning team's scope. */

@@ -109,20 +109,25 @@ export async function applyCycleAssignmentRules(
 
   if (team.cycleAutoAssignDueDate) {
     // Open work outside every cycle and outside the triage queue, due inside this cycle.
-    const due = await prisma.issue.findMany({
+    let after: string | undefined;
+    for (;;) {
+    const due: Prisma.IssueGetPayload<{select: typeof rowSelect}>[] = await prisma.issue.findMany({
       where: {
         teamId,
         cycleId: null,
+        id:after?{gt:after}:undefined,
         archivedAt: null,
         triageAt: null,
         status: { in: ["BACKLOG", "TODO", "IN_PROGRESS"] },
         dueDate: { gte: cycle.startDate, lte: cycle.endDate },
       },
       select: rowSelect,
-      orderBy: { dueDate: "asc" },
+      orderBy: { id: "asc" },
       take: 200,
     });
 
+    if(!due.length) break;
+    after=due[due.length-1]!.id;
     for (const issue of due) {
       try {
         if (
@@ -139,6 +144,7 @@ export async function applyCycleAssignmentRules(
     }
   }
 
+  }
   if (team.cycleDefaultAssigneeId) {
     const member = await prisma.membership.findFirst({
       where: {
@@ -151,19 +157,26 @@ export async function applyCycleAssignmentRules(
     });
 
     if (member) {
-      const open = await prisma.issue.findMany({
+      let after:string|undefined;
+      for (;;) {
+      const open: Prisma.IssueGetPayload<{select: typeof rowSelect}>[] = await prisma.issue.findMany({
         where: {
           teamId,
           cycleId: cycle.id,
+          id:after?{gt:after}:undefined,
+          triageAt:null,
+          visibility:"TEAM",
           archivedAt: null,
           assigneeId: null,
           status: { in: ["BACKLOG", "TODO", "IN_PROGRESS"] },
         },
         select: rowSelect,
-        orderBy: { createdAt: "asc" },
+        orderBy: { id: "asc" },
         take: 200,
       });
 
+      if(!open.length) break;
+      after=open[open.length-1]!.id;
       for (const issue of open) {
         try {
           if (
@@ -187,6 +200,7 @@ export async function applyCycleAssignmentRules(
     }
   }
 
+  }
   return { addedToCycle, assigned, cycleId: cycle.id };
 }
 

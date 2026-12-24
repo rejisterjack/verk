@@ -30,7 +30,8 @@ export type ProjectDirectoryItem = {
   targetDate: string | null;
   updatedAt: string;
   lead: { id: string; name: string | null; email: string } | null;
-  initiative: { id: string; name: string } | null;
+  initiatives: { id: string; name: string }[];
+  progress: number;
   milestoneCount: number;
   issueCount: number;
   doneCount: number;
@@ -195,13 +196,13 @@ export function ProjectsDirectoryClient({
       ) {
         return false;
       }
-      if (initiativeFilter === "__none__" && project.initiative) {
+      if (initiativeFilter === "__none__" && project.initiatives.length) {
         return false;
       }
       if (
         initiativeFilter !== "__all__" &&
         initiativeFilter !== "__none__" &&
-        project.initiative?.id !== initiativeFilter
+        !project.initiatives.some(i => i.id === initiativeFilter)
       ) {
         return false;
       }
@@ -210,7 +211,7 @@ export function ProjectsDirectoryClient({
       return (
         project.name.toLowerCase().includes(q) ||
         project.summary.toLowerCase().includes(q) ||
-        (project.initiative?.name.toLowerCase().includes(q) ?? false) ||
+        project.initiatives.some(i => i.name.toLowerCase().includes(q)) ||
         (project.lead?.name?.toLowerCase().includes(q) ?? false) ||
         (project.lead?.email.toLowerCase().includes(q) ?? false)
       );
@@ -227,8 +228,8 @@ export function ProjectsDirectoryClient({
         return ta - tb;
       }
       if (sortBy === "progress") {
-        const pa = a.issueCount ? a.doneCount / a.issueCount : -1;
-        const pb = b.issueCount ? b.doneCount / b.issueCount : -1;
+        const pa = a.issueCount ? a.progress : -1;
+        const pb = b.issueCount ? b.progress : -1;
 
         return pb - pa;
       }
@@ -495,9 +496,8 @@ export function ProjectsDirectoryClient({
               <ul className="divide-y divide-separator/60">
                 {visibleProjects.map((project) => {
                   const statusMeta = STATUS_META[project.status];
-                  const pct = project.issueCount
-                    ? Math.round((project.doneCount / project.issueCount) * 100)
-                    : 0;
+                  const pct = project.progress;
+                  const linked = project.initiatives.map(i => i.name).join(", ");
                   const targetLabel = formatShortDate(project.targetDate);
                   const startLabel = formatShortDate(project.startDate);
                   const overdue = isOverdue(project, todayIso);
@@ -537,12 +537,12 @@ export function ProjectsDirectoryClient({
 
                         {/* Initiative */}
                         <div className="hidden w-36 shrink-0 xl:block">
-                          {project.initiative ? (
+                          {linked ? (
                             <span
                               className="inline-flex max-w-full items-center truncate rounded-full border border-separator bg-background px-2 py-0.5 text-[11px] font-medium text-muted"
-                              title={project.initiative.name}
+                              title={linked}
                             >
-                              {project.initiative.name}
+                              {linked}
                             </span>
                           ) : (
                             <span className="text-[11px] text-muted">—</span>

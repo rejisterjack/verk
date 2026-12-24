@@ -28,6 +28,7 @@ import { prisma } from "@/lib/db";
 import {
   fetchLinearCycles,
   fetchLinearLabels,
+  fetchLinearProjectStatuses,
   fetchLinearProjects,
   fetchLinearTeamMembers,
 } from "@/lib/import/linear-pages";
@@ -353,7 +354,7 @@ async function ensureProjectState(
   runId: string,
   workspaceId: string | null,
   source: NonNullable<LinearProjectNode["status"]>,
-): Promise<string | null> {
+) {
   const type = source.type.toLowerCase();
 
   if (!workspaceId || !source.id || !isProjectStateType(type)) return null;
@@ -368,43 +369,32 @@ async function ensureProjectState(
     indefinite: source.indefinite ?? false,
     archivedAt: date(source.archivedAt),
   };
-  let row = await prisma.projectState.findUnique({
-    where: { workspaceId_sourceId: { workspaceId, sourceId: source.id } },
+  const row = await prisma.$transaction(async (tx) => {
+    // Imports of several teams can encounter the same workspace flow simultaneously.
+    await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id = ${workspaceId} FOR UPDATE`;
+    const existing = await tx.projectState.findUnique({
+      where: { workspaceId_sourceId: { workspaceId, sourceId: source.id! } },
+    }) ?? await tx.projectState.findFirst({
+      where: { workspaceId, sourceId: null, type: kind, name: { equals: data.name, mode: "insensitive" } },
+    });
+    const updatedAt = date(source.updatedAt) ?? undefined;
+    if (!existing) return tx.projectState.create({
+      data: { workspaceId, sourceId: source.id, ...data, createdAt: date(source.createdAt) ?? undefined, updatedAt },
+    });
+    if (existing.sourceId && !changed(existing, data)) return existing;
+    if (existing.sourceId && updatedAt && existing.updatedAt > updatedAt) return existing;
+    const saved = await tx.projectState.update({
+      where: { id: existing.id },
+      data: { ...data, sourceId: source.id, updatedAt },
+    });
+    if (existing.type !== kind) await tx.project.updateMany({
+      where: { statusId: saved.id },
+      data: { status: STATE_CATEGORY[kind], revision: { increment: 1 } },
+    });
+    return saved;
   });
-
-  if (!row) {
-    // A status somebody already made with this name and type is the same status; claim it.
-    row = await prisma.projectState.findFirst({
-      where: {
-        workspaceId,
-        sourceId: null,
-        type: kind,
-        name: { equals: data.name, mode: "insensitive" },
-      },
-    });
-    if (row) {
-      row = await prisma.projectState.update({
-        where: { id: row.id },
-        data: { sourceId: source.id },
-      });
-    } else {
-      row = await prisma.projectState.create({
-        data: {
-          workspaceId,
-          sourceId: source.id,
-          ...data,
-          createdAt: date(source.createdAt) ?? undefined,
-        },
-      });
-    }
-    await mapRecord(runId, source.id, "project-state", row.id);
-  } else if (changed(row, data)) {
-    row = await prisma.projectState.update({
-      where: { id: row.id },
-      data: { ...data, updatedAt: date(source.updatedAt) ?? undefined },
-    });
-  }
-  return row.id;
+  await mapRecord(runId, source.id, "project-state", row.id);
+  return row;
 }
 
 export async function importLinearProjects(
@@ -444,6 +434,14 @@ export async function importLinearProjects(
   let after = ctx.page?.after ?? undefined;
   const cursors = new Set<string>(after ? [after] : []);
   const scope = { workspaceId: ctx.workspaceId, source: "linear-api" };
+  if (!after && ctx.workspaceId) {
+    const statuses = await fetchLinearProjectStatuses(apiKey);
+    await rememberInventory(runId, "project-state", statuses);
+    for (const status of statuses) {
+      if (!(await ensureProjectState(runId, ctx.workspaceId, status)))
+        say("Unsupported project status " + status.id + " (" + status.type + ")");
+    }
+  }
 
   do {
     const page = await fetchLinearProjects(apiKey, teamKey, { after });
@@ -474,10 +472,10 @@ export async function importLinearProjects(
 
       // A project whose start slipped past its target keeps its target; the start is dropped.
       if (startDate && targetDate && startDate > targetDate) startDate = null;
-      const stateId = node.status
+      const state = node.status
         ? await ensureProjectState(runId, ctx.workspaceId, node.status)
         : null;
-      const sourceType = (node.status?.type ?? "").toLowerCase();
+      const sourceType = state?.type ?? (node.status?.type ?? "").toLowerCase();
       const data = {
         name,
         summary: text(node.description, 10_000),
@@ -487,7 +485,7 @@ export async function importLinearProjects(
           STATE_CATEGORY[sourceType as ProjectStateKind] ??
           PROJECT_STATUS[sourceType] ??
           "BACKLOG",
-        ...(stateId ? { statusId: stateId } : {}),
+        statusId: state?.id ?? null,
         leadId: node.lead?.email
           ? (ctx.members.get(node.lead.email.toLowerCase()) ?? null)
           : null,

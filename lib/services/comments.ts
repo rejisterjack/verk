@@ -20,6 +20,7 @@ export async function listComments(
   issueId: string,
   userId: string,
   role?: Role,
+  roots?:string[],
 ) {
   const access = await discussionScope(teamId, userId, role);
   const issue = await prisma.issue.findFirst({
@@ -29,7 +30,11 @@ export async function listComments(
   if (!issue) throw new AuthError("Issue not found", "NOT_FOUND", 404);
 
   const comments = await prisma.comment.findMany({
-    where: { issueId, issue: access },
+    where: { issueId, issue: access, ...(roots ? { OR:[
+      {id:{in:roots}},
+      {parentId:{in:roots}},
+      {parent:{issueId,parentId:{in:roots}}},
+    ]} : {}) },
     include: {
       author: { select: { id: true, name: true, email: true, image: true } },
       reactions: { select: { userId: true, emoji: true } },
@@ -45,6 +50,38 @@ export async function listComments(
       author: { id, name: comment.sourceAuthorName, email: "", image: null },
     };
   });
+}
+
+/** Page by root thread or field change. A thread always travels with its replies.
+ * A change sorts before a thread with the same timestamp. Each branch uses its
+ * own database ID ordering so even imported timestamps with many ties are safe. */
+export async function issueTimeline(teamId:string,issueId:string,userId:string,role:Role,
+  before?:{at:Date;kind:"discussion"|"change";id:string}) {
+  const issue=await discussionScope(teamId,userId,role);
+  const window=(kind:"discussion"|"change")=> {
+    if(!before) return {};
+    if(kind===before.kind) return {OR:[
+      {createdAt:{lt:before.at}},{createdAt:before.at,id:{lt:before.id}},
+    ]};
+    return {createdAt:kind==="discussion"?{lte:before.at}:{lt:before.at}};
+  };
+  const limit=50;
+  const [threads,changes]=await prisma.$transaction([
+    prisma.comment.findMany({where:{issueId,issue,parentId:null,...window("discussion")},
+      select:{id:true,createdAt:true},orderBy:[{createdAt:"desc"},{id:"desc"}],take:limit+1}),
+    prisma.issueActivity.findMany({where:{issueId,issue,...window("change")},
+      include:{actor:{select:{name:true,email:true}}},orderBy:[{createdAt:"desc"},{id:"desc"}],take:limit+1}),
+  ],{isolationLevel:"RepeatableRead"});
+  const ordered=[
+    ...changes.map(row=>({...row,kind:"change" as const})),
+    ...threads.map(row=>({...row,kind:"discussion" as const})),
+  ].sort((a,b)=>b.createdAt.getTime()-a.createdAt.getTime());
+  const page=ordered.slice(0,limit);
+  const roots=page.filter(row=>row.kind==="discussion").map(row=>row.id);
+  const comments=await listComments(teamId,issueId,userId,role,roots);
+  const last=page.at(-1);
+  return {comments,activity:page.filter(row=>row.kind==="change"),
+    next:ordered.length>limit && last ? {at:last.createdAt.toISOString(),kind:last.kind,id:last.id}:null};
 }
 
 export async function addComment(
@@ -87,6 +124,7 @@ export async function addComment(
   }
 
   let commentEvent: DomainEvent | undefined;
+  let wakeEvent: DomainEvent | undefined;
   const comment = await prisma.$transaction(async (tx) => {
     await tx.issueSubscription.upsert({
       where: { issueId_userId: { issueId, userId: authorId } },
@@ -109,15 +147,18 @@ export async function addComment(
     if (issue.triageAt && issue.triageAt > new Date()) {
       const now = new Date();
 
-      await tx.issue.updateMany({
+      const changed = await tx.issue.updateMany({
         where: {
           id: issueId,
           teamId,
           triageAt: { gt: now },
+          archivedAt:null,
+          status:"BACKLOG",assigneeId:null,
           team: { triageEnabled: true },
         },
-        data: { triageAt: now, revision: { increment: 1 } },
+        data: { triageAt: now, triageSnoozedAt:null, revision: { increment: 1 } },
       });
+      if (changed.count) wakeEvent = await recordDomainEvent({teamId,actorId:authorId,type:"triage.awakened",resourceType:"issue",resourceId:issueId,payload:{reason:"comment",commentId:created.id}},tx);
     }
     commentEvent = await recordDomainEvent(
       {
@@ -140,6 +181,7 @@ export async function addComment(
   });
 
   // Inbox, mentions, webhooks, Slack and automations all react to the stored event.
+  if (wakeEvent) await dispatchDomainEvent({event:wakeEvent});
   if (commentEvent) {
     await dispatchDomainEvent({
       event: commentEvent,

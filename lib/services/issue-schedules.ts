@@ -94,6 +94,23 @@ async function queue(
   );
 }
 
+export async function transferIssueSchedules(
+  tx: Tx, issueId: string, teamId: string, workspaceId: string, visibleUserIds: string[],
+) {
+  await tx.reminder.deleteMany({ where: { issueId, userId: { notIn: visibleUserIds } } });
+  const reminders = await tx.reminder.updateManyAndReturn({
+    where: { issueId }, data: { revision: { increment: 1 } },
+    select: { id: true, revision: true, remindAt: true },
+  });
+  for (const reminder of reminders)
+    await queue(tx, "issue.remind", teamId, workspaceId, reminder, reminder.remindAt);
+  // A repeating issue can start producing work in a new team. Require its owner
+  // to resume it there once they've checked the new template.
+  await tx.recurringIssue.updateMany({
+    where: { issueId }, data: { paused: true, revision: { increment: 1 } },
+  });
+}
+
 export async function issueSchedules(
   teamId: string,
   userId: string,

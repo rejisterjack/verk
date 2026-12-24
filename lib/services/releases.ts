@@ -184,7 +184,7 @@ async function checkOwner(tx: Tx, teamId: string, userId?: string | null) {
   if (
     userId &&
     !(await tx.membership.findFirst({
-      where: { teamId, userId, user: { disabled: false } },
+      where: { teamId, userId,role:{not:"GUEST"}, user: { disabled: false } },
       select: { id: true },
     }))
   )
@@ -300,6 +300,7 @@ export async function releaseDetail(
         creator: author,
         stage: true,
         pipeline: { include: pipelineStages },
+        deliveries:{orderBy:[{occurredAt:"desc"},{id:"desc"}],take:100},
         issues: {
           where: { issue: scope },
           include: {
@@ -372,6 +373,7 @@ async function finish(tx: Tx, lane: Lane, row: Release, actorId?: string) {
       where: {
         teamId: lane.teamId,
         visibility: "TEAM",
+        archivedAt:null,
         status: "DONE",
         releases: { some: { releaseId: row.id } },
       },
@@ -408,28 +410,38 @@ async function finish(tx: Tx, lane: Lane, row: Release, actorId?: string) {
       };
     }
   }
-  if (lane.rollover) {
+  if (lane.rollover) await rollRelease(tx,lane,row,actorId);
+  return generated;
+}
+
+async function rollRelease(tx:Tx,lane:Lane,row:Release,actorId?:string) {
+    const remaining = await tx.issueRelease.findMany({
+      where: {
+        releaseId: row.id,
+        issue: { teamId:lane.teamId,archivedAt: null, status: { notIn: ["DONE", "CANCELLED"] } },
+      },
+      select: { issueId: true },
+    });
     const next = await tx.release.findFirst({
       where: {
         pipelineId: lane.id,
         archivedAt: null,
         completedAt: null,
         canceledAt: null,
+        id:{not:row.id},
         ...(row.targetDate
-          ? { targetDate: { gt: row.targetDate } }
+          ? { OR:[{targetDate:{gt:row.targetDate}},{targetDate:null,createdAt:{gt:row.createdAt}}] }
           : { createdAt: { gt: row.createdAt } }),
       },
       orderBy: [{ targetDate: "asc" }, { createdAt: "asc" }],
     });
-    if (next) {
-      const remaining = await tx.issueRelease.findMany({
-        where: {
-          releaseId: row.id,
-          issue: { archivedAt: null, status: { notIn: ["DONE", "CANCELLED"] } },
-        },
-        select: { issueId: true },
-      });
-      if (remaining.length) {
+    const pending=remaining.length>0 && !next;
+    if(pending!==row.rolloverPending) {
+      await tx.release.update({where:{id:row.id},data:{rolloverPending:pending}});
+      row.rolloverPending=pending;
+      if(pending) await history(tx,row.id,"rollover.waiting",{count:remaining.length},actorId);
+    }
+    if (next && remaining.length) {
         await tx.issueRelease.createMany({
           data: remaining.map((i) => ({
             ...i,
@@ -458,10 +470,7 @@ async function finish(tx: Tx, lane: Lane, row: Release, actorId?: string) {
           { from: row.id, count: remaining.length },
           actorId,
         );
-      }
     }
-  }
-  return generated;
 }
 
 type Patch = Partial<z.infer<typeof dataSchema>>;
@@ -476,6 +485,13 @@ async function persist(
 ): Promise<Change> {
   if (patch.revision !== undefined && previous?.revision !== patch.revision)
     stale();
+  if(patch.commitSha && previous?.commitSha!==patch.commitSha) {
+    if(previous?.deliveryKey?.startsWith("commit:")) bad("A deployment's commit cannot be reassigned");
+    if(await tx.release.count({where:{pipelineId:lane.id,commitSha:patch.commitSha,id:previous?{not:previous.id}:undefined}}))
+      bad("This commit already identifies a release in this pipeline");
+  }
+  if(previous?.deliveryKey?.startsWith("commit:") && patch.commitSha===null)
+    bad("A deployment's commit cannot be removed");
   const stageId =
     patch.stageId ??
     previous?.stageId ??
@@ -508,6 +524,7 @@ async function persist(
     targetDate,
     ownerId,
     stageId: stage.id,
+    ...(stage.type!=="completed"?{rolloverPending:false}:{}),
     archivedAt:
       patch.archived === undefined
         ? undefined
@@ -572,6 +589,13 @@ async function persist(
     row.completedAt && !previous?.completedAt
       ? await finish(tx, lane, row, who)
       : undefined;
+  if(lane.rollover && !row.completedAt && !row.canceledAt && !row.archivedAt){
+    const waiting=await tx.release.findMany({
+      where:{pipelineId:lane.id,rolloverPending:true,completedAt:{not:null},archivedAt:null},
+      orderBy:[{completedAt:"asc"},{id:"asc"}],
+    });
+    for(const source of waiting) await rollRelease(tx,lane,source,who);
+  }
   const event = await recordDomainEvent(
     {
       teamId: row.teamId,
@@ -807,7 +831,9 @@ export async function saveReleaseNote(
           WHERE "teamId"=${teamId} AND "pipelineId"=${pipelineId} AND "archivedAt" IS NULL
         )
         SELECT d.id FROM dates d CROSS JOIN dates a CROSS JOIN dates b
-        WHERE a.id=${from} AND b.id=${to} AND d.at_time BETWEEN least(a.at_time,b.at_time) AND greatest(a.at_time,b.at_time)
+        WHERE a.id=${from} AND b.id=${to} AND (
+          ((a.at_time,a.id)<=(d.at_time,d.id) AND (d.at_time,d.id)<=(b.at_time,b.id)) OR
+          ((b.at_time,b.id)<=(d.at_time,d.id) AND (d.at_time,d.id)<=(a.at_time,a.id)))
         ORDER BY d.at_time,d.id LIMIT 101`;
       if (rows.length > 100) bad("A release note can cover up to 100 releases");
       selection = rows.map((row) => row.id);

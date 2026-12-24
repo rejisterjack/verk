@@ -85,7 +85,7 @@ registerEventHandlers(
   { before: "automations" },
 );
 
-for (const type of ["issue.archived", "issue.restored"] as const) {
+for (const type of ["issue.archived", "issue.restored", "issue.transferred_in"] as const) {
   registerEventHandlers(type, [
     {
       name: "search-index",

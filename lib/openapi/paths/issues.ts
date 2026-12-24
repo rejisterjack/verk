@@ -5,6 +5,32 @@
 import { issueIdRef, jsonBody, teamIdRef } from "../schemas";
 
 export const issuePaths = {
+  "/api/teams/{teamId}/issues/{issueId}/triage":{
+    parameters:[teamIdRef,issueIdRef],
+    post:{operationId:"decideTriage",summary:"Accept, decline, snooze or mark a waiting issue as a duplicate",
+      requestBody:jsonBody({type:"object",required:["action","revision"],properties:{
+        action:{type:"string",enum:["accept","decline","snooze","duplicate"]},revision:{type:"integer",minimum:0},
+        canonical:{type:"string",description:"Issue number or team identifier for duplicate decisions"},
+        until:{type:"string",description:"1h, 1d, 1w or an ISO timestamp with zone for snooze decisions"},
+      }}),
+      responses:{"200":{description:"Applied decision"},"409":{description:"Queue item changed"}}},
+  },
+  "/api/teams/{teamId}/issues/{issueId}/move":{
+    parameters:[teamIdRef,issueIdRef],
+    post:{operationId:"moveIssue",summary:"Preview or confirm an issue move in an authenticated user session",
+      requestBody:jsonBody({type:"object",required:["action","input"],properties:{
+        action:{type:"string",enum:["preview","move"]},input:{type:"object",required:["targetTeamId"],properties:{
+          targetTeamId:{type:"string"},revision:{type:"integer"},acknowledgedPlan:{type:"string",description:"Unchanged plan returned by preview"},
+        }},
+      }}),
+      responses:{"200":{description:"Move plan or destination"},"409":{description:"Preview changed or blocked"}}},
+  },
+  "/api/teams/{teamId}/notifications/desktop":{
+    parameters:[teamIdRef],
+    get:{operationId:"desktopNotifications",summary:"Read a session's desktop notification count and cursor",
+      parameters:[{in:"query",name:"at",schema:{type:"string",format:"date-time"}},{in:"query",name:"id",schema:{type:"string"}}],
+      responses:{"200":{description:"Delivery count and next cursor"}}},
+  },
   "/api/teams/{teamId}/issues": {
     parameters: [teamIdRef],
     get: {
@@ -137,6 +163,12 @@ export const issuePaths = {
   },
   "/api/teams/{teamId}/issues/sync": {
     parameters: [teamIdRef],
+    post:{operationId:"pullIssuePage",summary:"Page by server timestamp and issue ID and reconcile authorized cache keys",
+      requestBody:jsonBody({type:"object",required:["since"],properties:{
+        since:{type:"string",format:"date-time"},through:{type:"string",format:"date-time"},
+        cachedIds:{type:"array",maxItems:500,items:{type:"string"}},
+        after:{type:"object",required:["at","id"],properties:{at:{type:"string",format:"date-time"},id:{type:"string"}}},
+      }}),responses:{"200":{description:"Changed issues, revoked keys and continuation cursor"}}},
     get: {
       operationId: "syncIssues",
       summary:
@@ -152,6 +184,12 @@ export const issuePaths = {
     get: {
       operationId: "listIssueActivity",
       summary: "The issue's activity timeline",
+      parameters:[
+        {in:"query",name:"view",schema:{type:"string",enum:["changes","timeline"]}},
+        {in:"query",name:"beforeAt",schema:{type:"string",format:"date-time"}},
+        {in:"query",name:"beforeId",schema:{type:"string"}},
+        {in:"query",name:"beforeKind",schema:{type:"string",enum:["discussion","change"]}},
+      ],
       responses: { "200": { description: "Activity entries" } },
     },
   },

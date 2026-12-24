@@ -1,9 +1,10 @@
 import { prisma } from "@/lib/db";
 import { daysBetween, startOfUtcDay } from "@/lib/cycle-stats";
-import { estimatePoints } from "@/lib/estimate-points";
+
 import { AuthError } from "@/lib/errors";
 import {
   cycleHistoryAnalytics,
+  cycleScopeNow,
   ensureCycleScopeBackfilled,
   velocityFromHistory,
 } from "@/lib/services/cycle-history";
@@ -15,6 +16,7 @@ const cycleSelect = {
   endDate: true,
   exceptionDates: true,
   scopeBackfilledAt: true,
+  completedAt:true,
   pausedAt: true,
   pausedMs: true,
 } as const;
@@ -58,7 +60,7 @@ export async function teamVelocity(
   opts: { last?: number; now?: Date } = {},
 ) {
   const cycles = await prisma.cycle.findMany({
-    where: { teamId, archivedAt: null },
+    where: { teamId, archivedAt: null, startDate:{lte:opts.now ?? new Date()} },
     orderBy: { endDate: "desc" },
     take: opts.last ?? 6,
     select: cycleSelect,
@@ -73,7 +75,7 @@ export async function teamVelocity(
   // Only finished cycles feed the average, since an open cycle is not done.
   const finished = cycles
     .map((cycle, index) => ({ cycle, point: points[index]! }))
-    .filter(({ cycle }) => cycle.endDate.getTime() < now.getTime());
+    .filter(({ cycle }) => cycle.completedAt || (!cycle.pausedAt && cycle.endDate.getTime() < now.getTime()));
   const average = finished.length
     ? Math.round(
         finished.reduce((sum, { point }) => sum + point.completed, 0) /
@@ -100,21 +102,13 @@ export async function snapshotActiveCycles(now = new Date()) {
   });
 
   for (const cycle of cycles) {
-    const issues = await prisma.issue.findMany({
-      where: { cycleId: cycle.id, archivedAt: null, canceledAt: null },
-      select: { estimate: true, startedAt: true, completedAt: true },
-    });
+    const issues = (await cycleScopeNow(cycle.id,now)).filter(i=>i.status !== "CANCELLED");
     const data = {
-      scopePoints: issues.reduce(
-        (sum, i) => sum + estimatePoints(i.estimate),
-        0,
-      ),
-      scopeIssues: issues.length,
-      donePoints: issues
-        .filter((i) => i.completedAt)
-        .reduce((sum, i) => sum + estimatePoints(i.estimate), 0),
-      doneIssues: issues.filter((i) => i.completedAt).length,
-      startedIssues: issues.filter((i) => i.startedAt && !i.completedAt).length,
+      scopePoints:issues.reduce((sum,i)=>sum+i.points,0),
+      scopeIssues:issues.length,
+      donePoints:issues.reduce((sum,i)=>sum+(i.status === "DONE"?i.points:0),0),
+      doneIssues:issues.filter(i=>i.status === "DONE").length,
+      startedIssues:issues.filter(i=>i.status === "IN_PROGRESS").length,
     };
 
     await prisma.cycleSnapshot.upsert({

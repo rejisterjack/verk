@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { ConflictError } from "@/lib/errors";
+import { decideTriage } from "@/lib/services/triage-queue";
+import { AuthError,ConflictError } from "@/lib/errors";
+import { ZodError } from "zod";
 import { requireTeamBySlug } from "@/lib/rbac";
 import { formToDraftFields } from "@/lib/drafts";
 import { finishComposer, resolveParent } from "@/lib/services/drafts";
@@ -195,61 +197,23 @@ export async function updateIssueAction(
   }
 }
 
-export async function triageIssueAction(
-  teamSlug: string,
-  issueId: string,
-  action: "accept" | "decline" | "snooze" | "duplicate",
-  formData?: FormData,
-) {
-  const { team, membership, user } = await requireTeamBySlug(teamSlug);
-
-  if (action === "snooze") {
-    // Linear snoozes to a time of your choosing: an hour, tomorrow morning or next week.
-    const choice = String(formData?.get("until") ?? "1h");
-    const until = new Date();
-
-    if (choice === "1d") {
-      until.setDate(until.getDate() + 1);
-      until.setHours(9, 0, 0, 0);
-    } else if (choice === "1w") {
-      until.setDate(until.getDate() + 7);
-      until.setHours(9, 0, 0, 0);
-    } else {
-      until.setTime(Date.now() + 60 * 60 * 1000);
-    }
-    await issuesService.snoozeIssueTriage(team.id, issueId, until);
-  } else if (action === "duplicate") {
-    // "Mark as duplicate" asks which issue to merge into; the issue is canceled as a duplicate.
-    const raw = String(formData?.get("canonical") ?? "").trim();
-    const number = Number(raw.replace(/^.*?(\d+)$/, "$1"));
-    const canonical = Number.isInteger(number)
-      ? await issuesService.getIssueByNumber(team.id, number)
-      : null;
-
-    if (!canonical || canonical.id === issueId) {
-      throw new Error(`Issue "${raw}" was not found`);
-    }
-    const { markIssueAsDuplicate } = await import("@/lib/services/relations");
-
-    await markIssueAsDuplicate(
-      team.id,
-      issueId,
-      canonical.id,
-      membership.role,
-      user.id,
-    );
-  } else {
-    await issuesService.updateIssue(
-      team.id,
-      issueId,
-      { status: action === "accept" ? "TODO" : "CANCELLED" },
-      membership.role,
-      user.id,
-    );
+export async function triageIssueAction(teamSlug:string,issueId:string,revision:number,_previous:string|null,formData:FormData) {
+  const {team,user,membership}=await requireTeamBySlug(teamSlug,"MEMBER");
+  const action=formData.get("action");
+  try {
+    await decideTriage(team.id,issueId,user.id,membership.role,{
+      action,revision,...(action==="duplicate"?{canonical:formData.get("canonical")}:
+        action==="snooze"?{until:formData.get("until")}:{})
+    });
+  }catch(error){
+    if(error instanceof AuthError) return error.message;
+    if(error instanceof ZodError) return "Check the issue identifier or snooze time.";
+    throw error;
   }
-
-  revalidatePath(`/t/${teamSlug}/triage`);
-  revalidatePath(`/t/${teamSlug}/issues`);
+  revalidatePath("/t/"+teamSlug+"/triage");
+  revalidatePath("/t/"+teamSlug+"/issues");
+  revalidatePath("/t/"+teamSlug+"/board");
+  return null;
 }
 
 export async function deleteIssueAction(teamSlug: string, issueNumber: number) {

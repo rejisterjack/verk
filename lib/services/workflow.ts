@@ -63,18 +63,33 @@ export async function getWorkflow(teamId: string) {
     orderBy: { position: "asc" },
   });
 
-  if (rows.length === 0) {
-    const team = await prisma.team.findUnique({
-      where: { id: teamId },
-      select: { triageEnabled: true },
-    });
+  const missing = DEFAULTS.filter(
+    (d) => !rows.some((row) => row.key === d.key || row.type === d.type),
+  );
+  // A team created through the intake-era flow can carry only its Triage
+  // column; heal the standard workflow back in so boards, defaults and the
+  // create dialog work without a manual reset.
+  if (rows.length === 0 || missing.length > 0) {
+    const seedAll = rows.length === 0;
+    const team = seedAll
+      ? await prisma.team.findUnique({
+          where: { id: teamId },
+          select: { triageEnabled: true },
+        })
+      : null;
 
     await prisma.workflowStatus.createMany({
       data: [
-        ...(team?.triageEnabled
+        ...(team?.triageEnabled && !rows.some((row) => row.type === "triage")
           ? [{ ...TRIAGE_STATE, teamId, position: -1 }]
           : []),
-        ...DEFAULTS.map((d, position) => ({ ...d, teamId, position })),
+        ...(seedAll
+          ? DEFAULTS.map((d, position) => ({ ...d, teamId, position }))
+          : missing.map((d, position) => ({
+              ...d,
+              teamId,
+              position: position + 1,
+            }))),
       ],
       skipDuplicates: true,
     });

@@ -174,6 +174,10 @@ export async function updateTeam(
     if (!current) throw new AuthError("Team not found", "NOT_FOUND", 404);
     // The key changes through its own path: uniqueness, and the old key kept as an alias.
     if (key !== undefined) await changeTeamKey(tx, current, key);
+    for (const memberId of [rest.triageOwnerId,rest.cycleDefaultAssigneeId]) {
+      if (memberId && !await tx.membership.count({where:{teamId,userId:memberId,role:{not:"GUEST"},user:{disabled:false}}}))
+        throw new AuthError("Choose an active member of this team","BAD_REQUEST",400);
+    }
     if (rest.parentId !== undefined)
       await assertNestable(tx, current, rest.parentId);
     const saved = await tx.team.update({

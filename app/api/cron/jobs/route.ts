@@ -12,6 +12,8 @@ import {
   runWithContext,
   sanitizeRequestId,
 } from "@/lib/request-context";
+import { wakeInbox } from "@/lib/services/notifications";
+import { processTriage } from "@/lib/services/triage-queue";
 import { runDueJobs } from "@/lib/services/jobs";
 
 export async function GET(request: Request) {
@@ -31,5 +33,7 @@ export async function GET(request: Request) {
     runDueJobs({ maxJobs: 100, budgetMs: 20_000 }),
   );
 
-  return Response.json(result, { headers: { [REQUEST_ID_HEADER]: requestId } });
+  await wakeInbox();
+  const triage = await processTriage();
+  return Response.json({...result,triage}, { headers: { [REQUEST_ID_HEADER]: requestId } });
 }

@@ -7,9 +7,24 @@
  */
 
 import { NextRequest } from "next/server";
+import { z } from "zod";
 
 import { authenticateRequest, jsonError } from "@/lib/api-auth";
 import * as issuesService from "@/lib/services/issues";
+
+const stamp=z.iso.datetime().transform(value=>new Date(value));
+const key=z.string().min(1).max(160);
+const page=z.object({since:stamp,through:stamp.optional(),after:z.object({at:stamp,id:key}).optional(),
+  cachedIds:z.array(key).max(500).default([])}).strict();
+
+export async function POST(request:NextRequest,context:{params:Promise<{teamId:string}>}){
+  try{
+    const {teamId}=await context.params;
+    const actor=await authenticateRequest(request,teamId,"GUEST");
+    const cursor=page.parse(await request.json());
+    return Response.json(await issuesService.pullIssuePage(teamId,actor.user.id!,actor.role,cursor),{headers:{"Cache-Control":"private, no-store"}});
+  }catch(error){return jsonError(error);}
+}
 
 export async function GET(
   request: NextRequest,

@@ -10,6 +10,7 @@ import { PriorityIcon, StatusIcon } from "@/components/status-chip";
 import { useTeamKey } from "@/components/team-key-provider";
 import { PRIORITY_LABELS, STATUS_LABELS } from "@/lib/labels";
 import { formatIssueKey } from "@/lib/team-key";
+import { useIssueView } from "./issue-view-context";
 
 export type TableIssue = {
   id: string;
@@ -136,6 +137,9 @@ export function IssuesTableView({
       return (av < bv ? -1 : 1) * sort.dir;
     });
   }, [initial, edits, sort]);
+  const {capture}=useIssueView(teamSlug,"table",rows,(_id,saved)=>{
+    if(saved && COLUMNS.some(column=>column.key===saved.key)) setSort({key:saved.key as SortKey,dir:saved.dir});
+  },sort);
 
   async function update(
     issue: TableIssue,
@@ -170,7 +174,7 @@ export function IssuesTableView({
   }
 
   return (
-    <div className="verk-scroll-thin min-h-0 flex-1 overflow-auto">
+    <div data-issue-view="table" onClickCapture={capture} className="verk-scroll-thin min-h-0 flex-1 overflow-auto">
       {error ? (
         <p className="px-3 py-1.5 text-[12px] text-danger" role="alert">
           {error}

@@ -3,7 +3,7 @@
 import { Button, Input } from "@heroui/react";
 import clsx from "clsx";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { SelectField } from "@/components/ui/select-field";
 import { saveFilterViewAction } from "@/lib/actions/views";
@@ -493,6 +493,17 @@ export function FilterBuilder({
   const active = cleanFilter(initial ?? EMPTY_FILTER);
   const count = active ? countConditions(active) : 0;
 
+  // "Advanced filters…" in the quick-filter popover opens this builder, so the
+  // toolbar keeps a single filter entry like Linear's funnel menu.
+  useEffect(() => {
+    const openHandler = () => setOpen(true);
+
+    window.addEventListener("verk:open-filter-builder", openHandler);
+
+    return () =>
+      window.removeEventListener("verk:open-filter-builder", openHandler);
+  }, []);
+
   function go(next: Filter | null) {
     const query = new URLSearchParams(params.toString());
 
@@ -541,18 +552,20 @@ export function FilterBuilder({
 
   return (
     <div className="relative">
-      <Button
-        aria-expanded={open}
-        className={clsx(
-          "h-7 rounded-md px-2.5 text-[12px]",
-          count ? "border-accent text-accent" : "text-muted",
-        )}
-        size="sm"
-        variant="outline"
-        onPress={() => setOpen((value) => !value)}
-      >
-        Filters{count ? ` · ${count}` : ""}
-      </Button>
+      {count > 0 || open ? (
+        <Button
+          aria-expanded={open}
+          className={clsx(
+            "h-7 rounded-md px-2.5 text-[12px]",
+            count ? "border-accent text-accent" : "text-muted",
+          )}
+          size="sm"
+          variant="outline"
+          onPress={() => setOpen((value) => !value)}
+        >
+          Filters{count ? ` · ${count}` : ""}
+        </Button>
+      ) : null}
       {open ? (
         <div
           aria-label="Filter builder"
