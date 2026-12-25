@@ -39,6 +39,12 @@ export function Layout() {
     );
   };
 
+  useEffect(() => {
+    const onToggleTheme = () => toggleTheme();
+    window.addEventListener("verk:toggle-theme", onToggleTheme);
+    return () => window.removeEventListener("verk:toggle-theme", onToggleTheme);
+  }, [dark]);
+
   const handleLogout = async () => {
     await apiFetch("/api/auth/logout", { method: "POST" });
     qc.clear();

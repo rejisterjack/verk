@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
@@ -54,6 +54,252 @@ fn focus_and_navigate(app: &AppHandle, route: &str) {
         let _ = win.set_focus();
         let _ = win.emit("verk://navigate", route);
     }
+}
+
+fn open_main_window(app: &AppHandle, server_url: &str) {
+    let label = format!("window-{}", verk_domain::new_id());
+    if let Ok(parsed) = server_url.parse() {
+        let _ = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
+            .title("Verk")
+            .inner_size(1200.0, 800.0)
+            .center()
+            .build();
+    }
+}
+
+fn emit_to_main(app: &AppHandle, event: &str, payload: &str) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        let _ = win.emit(event, payload);
+    }
+}
+
+fn menu_section(id: &str) -> Option<&'static str> {
+    match id {
+        "menu-go-issues" => Some("issues"),
+        "menu-go-board" => Some("board"),
+        "menu-go-triage" => Some("triage"),
+        "menu-go-inbox" => Some("inbox"),
+        "menu-go-search" => Some("search"),
+        "menu-go-cycles" => Some("cycles"),
+        "menu-go-projects" => Some("projects"),
+        "menu-go-roadmap" => Some("roadmap"),
+        "menu-go-docs" => Some("docs"),
+        "menu-go-customers" => Some("customers"),
+        "menu-go-agents" => Some("agents"),
+        "menu-settings" => Some("settings"),
+        _ => None,
+    }
+}
+
+fn open_external_url(url: &str) {
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let result = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(url).spawn();
+
+    if let Err(error) = result {
+        warn!(%error, %url, "Could not open external URL");
+    }
+}
+
+fn build_application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let about = AboutMetadata {
+        name: Some("Verk".into()),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        short_version: Some(env!("CARGO_PKG_VERSION").into()),
+        copyright: Some("Copyright © 2026 Verk contributors".into()),
+        website: Some("https://github.com/rejisterjack/verk".into()),
+        website_label: Some("Verk on GitHub".into()),
+        ..Default::default()
+    };
+
+    let app_menu = Submenu::with_items(
+        app,
+        "Verk",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, Some("About Verk"), Some(about))?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "menu-settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, Some("Hide Verk"))?,
+            &PredefinedMenuItem::hide_others(app, Some("Hide Others"))?,
+            &PredefinedMenuItem::show_all(app, Some("Show All"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, Some("Quit Verk"))?,
+        ],
+    )?;
+
+    let file_menu = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &MenuItem::with_id(
+                app,
+                "menu-new-window",
+                "New Window",
+                true,
+                Some("CmdOrCtrl+N"),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "menu-quick-capture",
+                "Quick Capture…",
+                true,
+                Some("CmdOrCtrl+Shift+V"),
+            )?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(
+                app,
+                "menu-backup",
+                "Back Up Database Now",
+                true,
+                None::<&str>,
+            )?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::close_window(app, Some("Close Window"))?,
+        ],
+    )?;
+
+    let edit_menu = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            #[cfg(target_os = "macos")]
+            &PredefinedMenuItem::paste_and_match_style(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+
+    let view_menu = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[
+            &MenuItem::with_id(
+                app,
+                "menu-command-palette",
+                "Command Palette…",
+                true,
+                Some("CmdOrCtrl+K"),
+            )?,
+            &MenuItem::with_id(app, "menu-reload", "Reload", true, Some("CmdOrCtrl+R"))?,
+            &MenuItem::with_id(
+                app,
+                "menu-toggle-theme",
+                "Toggle Light / Dark Theme",
+                true,
+                Some("CmdOrCtrl+Shift+L"),
+            )?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::fullscreen(app, Some("Enter Full Screen"))?,
+        ],
+    )?;
+
+    let go_menu = Submenu::with_items(
+        app,
+        "Go",
+        true,
+        &[
+            &MenuItem::with_id(app, "menu-go-issues", "Issues", true, Some("CmdOrCtrl+1"))?,
+            &MenuItem::with_id(app, "menu-go-board", "Board", true, Some("CmdOrCtrl+2"))?,
+            &MenuItem::with_id(app, "menu-go-triage", "Triage", true, Some("CmdOrCtrl+3"))?,
+            &MenuItem::with_id(app, "menu-go-inbox", "Inbox", true, Some("CmdOrCtrl+4"))?,
+            &MenuItem::with_id(app, "menu-go-search", "Search", true, Some("CmdOrCtrl+F"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "menu-go-cycles", "Cycles", true, Some("CmdOrCtrl+5"))?,
+            &MenuItem::with_id(
+                app,
+                "menu-go-projects",
+                "Projects",
+                true,
+                Some("CmdOrCtrl+6"),
+            )?,
+            &MenuItem::with_id(app, "menu-go-roadmap", "Roadmap", true, Some("CmdOrCtrl+7"))?,
+            &MenuItem::with_id(
+                app,
+                "menu-go-docs",
+                "Docs & Knowledge",
+                true,
+                Some("CmdOrCtrl+8"),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "menu-go-customers",
+                "Customers",
+                true,
+                Some("CmdOrCtrl+9"),
+            )?,
+            &MenuItem::with_id(app, "menu-go-agents", "Coding Agents", true, None::<&str>)?,
+        ],
+    )?;
+
+    let window_menu = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, Some("Zoom"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+            #[cfg(target_os = "macos")]
+            &PredefinedMenuItem::bring_all_to_front(app, None)?,
+        ],
+    )?;
+
+    let help_menu = Submenu::with_items(
+        app,
+        "Help",
+        true,
+        &[
+            &MenuItem::with_id(
+                app,
+                "menu-user-guide",
+                "Verk User Guide",
+                true,
+                None::<&str>,
+            )?,
+            &MenuItem::with_id(
+                app,
+                "menu-report-issue",
+                "Report an Issue…",
+                true,
+                None::<&str>,
+            )?,
+        ],
+    )?;
+
+    Menu::with_items(
+        app,
+        &[
+            &app_menu,
+            &file_menu,
+            &edit_menu,
+            &view_menu,
+            &go_menu,
+            &window_menu,
+            &help_menu,
+        ],
+    )
 }
 
 fn open_quick_capture_window(app: &AppHandle, server_url: &str) {
@@ -359,39 +605,7 @@ pub fn run() {
             });
 
             // Native Application Menu
-            let file_menu = Submenu::with_items(
-                app,
-                "File",
-                true,
-                &[
-                    &MenuItem::with_id(
-                        app,
-                        "menu-new-window",
-                        "New Window",
-                        true,
-                        Some("CmdOrCtrl+N"),
-                    )?,
-                    &MenuItem::with_id(
-                        app,
-                        "menu-quick-capture",
-                        "Quick Capture",
-                        true,
-                        Some("CmdOrCtrl+Shift+V"),
-                    )?,
-                    &PredefinedMenuItem::separator(app)?,
-                    &MenuItem::with_id(
-                        app,
-                        "menu-backup",
-                        "Backup Database Now",
-                        true,
-                        None::<&str>,
-                    )?,
-                    &PredefinedMenuItem::separator(app)?,
-                    &MenuItem::with_id(app, "menu-quit", "Quit Verk", true, Some("CmdOrCtrl+Q"))?,
-                ],
-            )?;
-            let menu = Menu::with_items(app, &[&file_menu])?;
-            app.set_menu(menu)?;
+            app.set_menu(build_application_menu(app.handle())?)?;
 
             // System Tray Icon & Menu
             let tray_show = MenuItem::with_id(app, "tray-show", "Show Verk", true, None::<&str>)?;
@@ -441,17 +655,7 @@ pub fn run() {
 
             let url_menu = url_for_tray.clone();
             app.on_menu_event(move |app, event| match event.id.as_ref() {
-                "menu-new-window" => {
-                    let label = format!("window-{}", verk_domain::new_id());
-                    if let Ok(parsed) = url_menu.parse() {
-                        let _ =
-                            WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
-                                .title("Verk")
-                                .inner_size(1200.0, 800.0)
-                                .center()
-                                .build();
-                    }
-                }
+                "menu-new-window" => open_main_window(app, &url_menu),
                 "menu-quick-capture" => open_quick_capture_window(app, &url_menu),
                 "menu-backup" => {
                     if let Some(st) = app.try_state::<DesktopState>() {
@@ -462,8 +666,22 @@ pub fn run() {
                         });
                     }
                 }
-                "menu-quit" => app.exit(0),
-                _ => {}
+                "menu-command-palette" => {
+                    emit_to_main(app, "verk://menu-action", "command-palette")
+                }
+                "menu-reload" => emit_to_main(app, "verk://menu-action", "reload"),
+                "menu-toggle-theme" => emit_to_main(app, "verk://menu-action", "toggle-theme"),
+                "menu-user-guide" => open_external_url(
+                    "https://github.com/rejisterjack/verk/blob/dev/docs/desktop-user-guide.md",
+                ),
+                "menu-report-issue" => {
+                    open_external_url("https://github.com/rejisterjack/verk/issues/new")
+                }
+                id => {
+                    if let Some(section) = menu_section(id) {
+                        emit_to_main(app, "verk://navigate-section", section);
+                    }
+                }
             });
 
             info!("Verk Desktop host ready");
@@ -494,5 +712,32 @@ pub fn run() {
     let _ = shutdown_tx.send(());
     if let Err(e) = app_res {
         eprintln!("Verk Desktop exited with error: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{menu_section, route_from_deep_link};
+
+    #[test]
+    fn deep_links_map_to_application_routes() {
+        assert_eq!(route_from_deep_link("verk://home"), "/");
+        assert_eq!(route_from_deep_link("verk://new"), "/quick-capture");
+        assert_eq!(
+            route_from_deep_link("verk://issue/ENG-42"),
+            "/resolve/issue/ENG-42"
+        );
+        assert_eq!(
+            route_from_deep_link("verk://t/acme/issues"),
+            "/t/acme/issues"
+        );
+    }
+
+    #[test]
+    fn menu_ids_map_to_supported_sections() {
+        assert_eq!(menu_section("menu-go-issues"), Some("issues"));
+        assert_eq!(menu_section("menu-go-agents"), Some("agents"));
+        assert_eq!(menu_section("menu-settings"), Some("settings"));
+        assert_eq!(menu_section("menu-unknown"), None);
     }
 }

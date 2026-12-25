@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { NativeMenuBridge } from "./components/NativeMenuBridge";
 import { LoginPage, OnboardingPage, RegisterPage } from "./pages/AuthPages";
 import { CyclesPage, DocsPage } from "./pages/DocsAndCyclesPages";
 import { IssuesPage } from "./pages/IssuesPage";
@@ -20,6 +21,7 @@ import { DeletedIssuesPage, SavedViewsPage } from "./pages/ViewsAndDeletedPage";
 export function App() {
   return (
     <BrowserRouter>
+      <NativeMenuBridge />
       <Routes>
         <Route element={<LoginPage />} path="/login" />
         <Route element={<RegisterPage />} path="/register" />

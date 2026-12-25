@@ -24,7 +24,12 @@ export function CommandPalette({
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const onNativeOpen = () => setOpen(true);
+    window.addEventListener("verk:command-palette", onNativeOpen);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("verk:command-palette", onNativeOpen);
+    };
   }, []);
 
   const searchQuery = useQuery({
