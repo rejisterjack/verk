@@ -1,0 +1,350 @@
+use std::path::{Path, PathBuf};
+
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
+use sqlx::{Connection, Executor, SqliteConnection};
+use verk_db::{Database, record_issue_workflow_change, sync_search_document_fts};
+use verk_domain::{DomainError, new_id};
+
+const INITIAL_SCHEMA: &str = include_str!("../migrations/0001_initial.sql");
+const SYNTHETIC_PREVIOUS_DESKTOP_DATA: &str =
+    include_str!("fixtures/synthetic_previous_desktop.sql");
+
+struct SyntheticPreviousDesktop {
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl SyntheticPreviousDesktop {
+    async fn create() -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("verk-synthetic-previous-desktop-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("verk.db");
+        let mut conn = raw_connection(&path, true).await;
+        conn.execute(INITIAL_SCHEMA).await.unwrap();
+        conn.execute(SYNTHETIC_PREVIOUS_DESKTOP_DATA).await.unwrap();
+        drop(conn);
+        Self { dir, path }
+    }
+}
+
+impl Drop for SyntheticPreviousDesktop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+async fn raw_connection(path: &Path, create: bool) -> SqliteConnection {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(create)
+        .foreign_keys(true)
+        .journal_mode(SqliteJournalMode::Wal);
+    SqliteConnection::connect_with(&options).await.unwrap()
+}
+
+async fn migration_rows(db: &Database) -> Vec<(String, String)> {
+    sqlx::query_as(r#"SELECT "id", "checksum" FROM "_verk_migrations" ORDER BY "id""#)
+        .fetch_all(db.reader())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn migrations_are_checksum_pinned_and_idempotent() {
+    let db = Database::open_in_memory().await.unwrap();
+    let first = migration_rows(&db).await;
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].0, "0001_initial");
+    assert_eq!(first[0].1.len(), 64);
+    assert_eq!(first[1].0, "0002_api_key_scopes");
+    assert_eq!(first[1].1.len(), 64);
+
+    db.migrate().await.unwrap();
+    let second = migration_rows(&db).await;
+    assert_eq!(first, second);
+}
+
+#[tokio::test]
+async fn synthetic_previous_desktop_upgrade_preserves_data_and_runtime_behaviour() {
+    let fixture = SyntheticPreviousDesktop::create().await;
+    let db = Database::open(&fixture.path).await.unwrap();
+
+    let migrations = migration_rows(&db).await;
+    assert_eq!(
+        migrations
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        ["0001_initial", "0002_api_key_scopes"]
+    );
+    assert!(
+        migrations.iter().all(|(_, checksum)| checksum.len() == 64),
+        "the synthetic pre-checksum migration row must adopt its checksum"
+    );
+
+    let preserved: (String, String, String, i64, String) = sqlx::query_as(
+        r#"
+        SELECT i."title", i."description", d."title", d."revision", a."scopes"
+        FROM "Issue" i
+        JOIN "Document" d ON d."id" = 'fixture-document'
+        JOIN "ApiKey" a ON a."id" = 'fixture-api-key'
+        WHERE i."id" = 'fixture-issue'
+        "#,
+    )
+    .fetch_one(db.reader())
+    .await
+    .unwrap();
+    assert_eq!(
+        preserved,
+        (
+            "Preserved fixture issue".to_string(),
+            "Synthetic upgrade body".to_string(),
+            "Preserved fixture document".to_string(),
+            4,
+            r#"["*"]"#.to_string(),
+        )
+    );
+
+    let original_fts_hits: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM "SearchDocumentFts" WHERE "SearchDocumentFts" MATCH 'alpha'"#,
+    )
+    .fetch_one(db.reader())
+    .await
+    .unwrap();
+    assert_eq!(original_fts_hits, 1);
+
+    let rollback_error = db
+        .with_write_tx(|conn| {
+            Box::pin(async move {
+                sqlx::query(r#"UPDATE "Issue" SET "title" = 'Rolled back title' WHERE "id" = 'fixture-issue'"#)
+                    .execute(&mut *conn)
+                    .await
+                    .unwrap();
+                record_issue_workflow_change(
+                    conn,
+                    "fixture-issue",
+                    "fixture-team",
+                    "IN_PROGRESS",
+                    None,
+                    false,
+                )
+                .await?;
+                sync_search_document_fts(
+                    conn,
+                    "fixture-search",
+                    "fixture-team",
+                    "issue",
+                    "Rolledbackterm",
+                    "body",
+                )
+                .await?;
+                Err::<(), _>(DomainError::Internal("synthetic rollback".to_string()))
+            })
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(rollback_error.to_string(), "synthetic rollback");
+
+    let rolled_back_title: String =
+        sqlx::query_scalar(r#"SELECT "title" FROM "Issue" WHERE "id" = 'fixture-issue'"#)
+            .fetch_one(db.reader())
+            .await
+            .unwrap();
+    assert_eq!(rolled_back_title, "Preserved fixture issue");
+    let rolled_back_history: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM "IssueStateHistory" WHERE "issueId" = 'fixture-issue'"#,
+    )
+    .fetch_one(db.reader())
+    .await
+    .unwrap();
+    assert_eq!(rolled_back_history, 0);
+    let rolled_back_fts_hits: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM "SearchDocumentFts" WHERE "SearchDocumentFts" MATCH 'Rolledbackterm'"#,
+    )
+    .fetch_one(db.reader())
+    .await
+    .unwrap();
+    assert_eq!(rolled_back_fts_hits, 0);
+
+    db.with_write_tx(|conn| {
+        Box::pin(async move {
+            record_issue_workflow_change(
+                conn,
+                "fixture-issue",
+                "fixture-team",
+                "IN_PROGRESS",
+                None,
+                false,
+            )
+            .await?;
+            sync_search_document_fts(
+                conn,
+                "fixture-search",
+                "fixture-team",
+                "issue",
+                "Upgraded searchable beta",
+                "Synthetic searchable body",
+            )
+            .await?;
+            Ok(())
+        })
+    })
+    .await
+    .unwrap();
+
+    let history: (String, String, Option<i64>) = sqlx::query_as(
+        r#"
+        SELECT "name", "type", "endedAt"
+        FROM "IssueStateHistory"
+        WHERE "issueId" = 'fixture-issue'
+        "#,
+    )
+    .fetch_one(db.reader())
+    .await
+    .unwrap();
+    assert_eq!(
+        history,
+        ("IN_PROGRESS".to_string(), "started".to_string(), None)
+    );
+
+    let fts_hits: (i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+          (SELECT count(*) FROM "SearchDocumentFts" WHERE "SearchDocumentFts" MATCH 'alpha'),
+          (SELECT count(*) FROM "SearchDocumentFts" WHERE "SearchDocumentFts" MATCH 'beta')
+        "#,
+    )
+    .fetch_one(db.reader())
+    .await
+    .unwrap();
+    assert_eq!(fts_hits, (0, 1));
+
+    let before_rerun = migration_rows(&db).await;
+    db.migrate().await.unwrap();
+    assert_eq!(migration_rows(&db).await, before_rerun);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            r#"SELECT count(*) FROM "Issue" WHERE "id" = 'fixture-issue'"#
+        )
+        .fetch_one(db.reader())
+        .await
+        .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn synthetic_previous_desktop_upgrade_survives_wal_reopen() {
+    let fixture = SyntheticPreviousDesktop::create().await;
+    {
+        let db = Database::open(&fixture.path).await.unwrap();
+        sqlx::query("PRAGMA wal_autocheckpoint = 0")
+            .execute(db.writer())
+            .await
+            .unwrap();
+        db.with_write_tx(|conn| {
+            Box::pin(async move {
+                sqlx::query(
+                    r#"UPDATE "Document" SET "body" = 'Committed in WAL', "revision" = 5 WHERE "id" = 'fixture-document'"#,
+                )
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+                Ok(())
+            })
+        })
+        .await
+        .unwrap();
+        let wal_path = fixture.path.with_extension("db-wal");
+        assert!(
+            std::fs::metadata(wal_path).unwrap().len() > 0,
+            "the committed upgrade write must be present in WAL before reopen"
+        );
+    }
+
+    let reopened = Database::open(&fixture.path).await.unwrap();
+    let document: (String, i64) = sqlx::query_as(
+        r#"SELECT "body", "revision" FROM "Document" WHERE "id" = 'fixture-document'"#,
+    )
+    .fetch_one(reopened.reader())
+    .await
+    .unwrap();
+    assert_eq!(document, ("Committed in WAL".to_string(), 5));
+    let integrity = reopened.verify_integrity().await.unwrap();
+    assert!(integrity.ok, "{}", integrity.integrity_check);
+}
+
+#[tokio::test]
+async fn corrupt_database_is_refused() {
+    let dir = std::env::temp_dir().join(format!("verk-corrupt-migration-test-{}", new_id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("verk.db");
+    std::fs::write(&path, b"QA-003 deterministic non-SQLite corruption").unwrap();
+
+    let result = Database::open(&path).await;
+    assert!(
+        result.is_err(),
+        "a corrupt SQLite file must not be recreated or accepted"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"QA-003 deterministic non-SQLite corruption",
+        "refusal must not overwrite the corrupt input"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn modified_or_future_migration_state_is_rejected() {
+    let db = Database::open_in_memory().await.unwrap();
+    sqlx::query(
+        r#"UPDATE "_verk_migrations" SET "checksum" = 'tampered' WHERE "id" = '0001_initial'"#,
+    )
+    .execute(db.writer())
+    .await
+    .unwrap();
+    let error = db.migrate().await.unwrap_err().to_string();
+    assert!(error.contains("has been modified"), "{error}");
+
+    sqlx::query(r#"UPDATE "_verk_migrations" SET "checksum" = NULL WHERE "id" = '0001_initial'"#)
+        .execute(db.writer())
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"INSERT INTO "_verk_migrations" ("id", "appliedAt", "checksum") VALUES ('9999_future', 0, 'x')"#,
+    )
+    .execute(db.writer())
+    .await
+    .unwrap();
+    let error = db.migrate().await.unwrap_err().to_string();
+    assert!(error.contains("unknown migration 9999_future"), "{error}");
+}
+
+#[tokio::test]
+async fn synthetic_previous_desktop_with_future_schema_is_refused_on_open() {
+    let fixture = SyntheticPreviousDesktop::create().await;
+    let mut conn = raw_connection(&fixture.path, false).await;
+    sqlx::query(
+        r#"INSERT INTO "_verk_migrations" ("id", "appliedAt") VALUES ('9999_future', 1700000000001)"#,
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    drop(conn);
+
+    let result = Database::open(&fixture.path).await;
+    let error = match result {
+        Ok(_) => panic!("a database from a future schema must be refused"),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("unknown migration 9999_future"), "{error}");
+
+    let mut conn = raw_connection(&fixture.path, false).await;
+    let issue_title: String =
+        sqlx::query_scalar(r#"SELECT "title" FROM "Issue" WHERE "id" = 'fixture-issue'"#)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(issue_title, "Preserved fixture issue");
+}

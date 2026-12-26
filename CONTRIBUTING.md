@@ -1,28 +1,31 @@
 # Contributing to Verk
 
+Verk is a local-first desktop app: a Rust backend with SQLite, a Vite + React 19 UI, and a Tauri 2 shell. Read [AGENTS.md](AGENTS.md) for the architecture rules and invariants.
+
 ## Setup
 
-```bash
-cp .env.example .env
-npm install
-npm run db:migrate
-npm run db:seed
-npm run dev
+Requirements: stable Rust and Bun 1.4+. The native app also needs the platform prerequisites in [docs/desktop-user-guide.md](docs/desktop-user-guide.md).
+
+```sh
+bun --cwd ui install
+bun run build:ui
+bun run dev:server      # http://localhost:23817
+bun run build:desktop   # native app and installer
 ```
 
 ## Checks
 
-```bash
-npm run lint
-npx tsc --noEmit
-npm test
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+bun --cwd ui build
 ```
 
-## Scope
+## Pull requests
 
-Keep PRs focused on the core product: issues, cycles, teams/RBAC, board/list, MCP, and the Vercel+Neon deploy story. Avoid adding Docker or unrelated product surface area.
+Open pull requests against `dev`. Keep each one focused, add tests for behavior changes, and update the docs and [CHANGELOG.md](CHANGELOG.md) where the change is visible. Commit messages follow `feat(scope): ...`, `fix(scope): ...`, `docs: ...`.
 
-## UI conventions
+## Reporting security issues
 
-- The whole UI is [HeroUI v3](https://heroui.com) — no raw HTML buttons, selects, checkboxes or textareas. Use `Button`, `SelectField` (`components/ui/select-field`), `Checkbox`, `Input`/`TextField`.
-- Server Components (pages with server actions) must import HeroUI form controls from `components/ui/form-controls` (a `"use client"` re-export) — importing `@heroui/react` directly in a server file breaks the production build.
+Do not open a public issue for a security problem. See [SECURITY.md](SECURITY.md).

@@ -1,0 +1,24 @@
+[package]
+name = "verk-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "verk"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+directories.workspace = true
+serde_json.workspace = true
+syn = { version = "2.0", features = ["full"] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+verk-db.workspace = true
+verk-domain.workspace = true
+verk-server.workspace = true
+verk-services.workspace = true

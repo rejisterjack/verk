@@ -1,0 +1,14 @@
+{
+  "name": "@verk/sdk",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "bunx tsc --noEmit --strict --lib ES2022,DOM verk.ts generated-types.ts"
+  },
+  "devDependencies": {
+    "graphql": "^16",
+    "typescript": "^5.9.3"
+  }
+}

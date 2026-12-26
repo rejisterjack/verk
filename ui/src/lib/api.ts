@@ -1,0 +1,152 @@
+export interface User {
+  id: string;
+  email: string;
+  name: string | null;
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  slug: string;
+  key: string;
+  workspaceId: string;
+  role: string;
+  triageEnabled: boolean;
+  cyclesEnabled: boolean;
+  estimateScale: string;
+}
+
+export interface Issue {
+  id: string;
+  teamId: string;
+  number: number;
+  identifier: string;
+  title: string;
+  description: string;
+  status: string;
+  workflowStatusId: string | null;
+  priority: string;
+  priorityValue: number;
+  priorityLabel: string;
+  estimate: string;
+  order: number;
+  revision: number;
+  assigneeId: string | null;
+  projectId: string | null;
+  cycleId: string | null;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  labels: Array<{ id: string; name: string; color: string }>;
+}
+
+export interface ApiErrorShape {
+  error: string;
+  code: string;
+  currentRevision?: number;
+}
+
+// Only product copy crosses the presentation boundary.
+function messageFor(status: number, body: ApiErrorShape) {
+  switch (body.error) {
+    case "Two-factor authentication code required":
+      return "Enter the code from your authenticator app.";
+    case "Invalid two-factor code":
+      return "Check your code and try again.";
+    case "Two-factor code was already used":
+      return "Wait for the next code and try again.";
+    case "An account with that email already exists":
+      return "You already have an account. Sign in with this email.";
+    case "Invalid email or password":
+    case "Invalid credentials":
+      return "Check your email and password and try again.";
+    case "Team slug already in use":
+      return "That team URL is taken. Choose another.";
+  }
+  switch (status) {
+    case 400:
+    case 422:
+      return "Check the information you entered and try again.";
+    case 401:
+      return "Please sign in again to continue.";
+    case 403:
+      return "You don’t have permission to do that. Ask a team admin for access.";
+    case 404:
+      return "This item is no longer available.";
+    case 409:
+      return body.currentRevision != null
+        ? "Someone else edited this item. Review the latest version before saving."
+        : "An item with these details already exists.";
+    case 413:
+      return "That file is too large. Choose a smaller file.";
+    case 429:
+      return "Too many attempts. Wait a moment and try again.";
+    default:
+      return "Verk couldn’t complete this request. Please try again.";
+  }
+}
+
+export function userMessage(error: unknown, fallback = "Something went wrong. Please try again.") {
+  return error instanceof VerkApiError ? error.message : fallback;
+}
+
+export class VerkApiError extends Error {
+  needsCode: boolean;
+  status: number;
+  code: string;
+  currentRevision?: number;
+
+  constructor(status: number, body: ApiErrorShape) {
+    super(messageFor(status, body));
+    this.needsCode = status === 401 && body.error === "Two-factor authentication code required";
+    this.status = status;
+    this.code = body.code || "UNKNOWN";
+    this.currentRevision = body.currentRevision;
+  }
+}
+
+export async function apiFetch<T>(
+  path: string,
+  init: RequestInit & { ifMatchRevision?: number } = {},
+): Promise<T> {
+  const { ifMatchRevision, headers, ...rest } = init;
+  const h = new Headers(headers);
+  if (!h.has("Content-Type") && rest.body && !(rest.body instanceof FormData)) {
+    h.set("Content-Type", "application/json");
+  }
+  if (ifMatchRevision !== undefined) {
+    h.set("If-Match", `"${ifMatchRevision}"`);
+  }
+  const resp = await fetch(path, {
+    credentials: "include",
+    headers: h,
+    ...rest,
+  });
+  if (!resp.ok) {
+    const body: ApiErrorShape = await resp
+      .json()
+      .catch(() => ({ error: resp.statusText, code: "HTTP_ERROR" }));
+    throw new VerkApiError(resp.status, body);
+  }
+  const ct = resp.headers.get("content-type") ?? "";
+  if (ct.includes("application/json")) {
+    return (await resp.json()) as T;
+  }
+  return (await resp.text()) as unknown as T;
+}
+
+/** Optional Tauri v2 IPC bridge — gracefully returns null when running in a normal browser. */
+export async function invokeTauri<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T | null> {
+  const internals = (
+    window as unknown as {
+      __TAURI_INTERNALS__?: {
+        invoke: <R>(c: string, a?: Record<string, unknown>) => Promise<R>;
+      };
+    }
+  ).__TAURI_INTERNALS__;
+  if (!internals?.invoke) return null;
+  return internals.invoke<T>(cmd, args);
+}

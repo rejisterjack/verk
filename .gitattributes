@@ -1,0 +1,14 @@
+# One line ending everywhere, whatever the contributor's core.autocrlf says.
+# Without this a Windows checkout writes CRLF and prettier reports every line
+# of every file as "Delete ␍", which buries real lint findings.
+* text=auto eol=lf
+
+# Binary assets: never converted, never diffed as text.
+*.png binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+
+# Preserve the exact bytes of the pinned third-party contract fixture.
+crates/services/tests/fixtures/linear/schema.graphql -text

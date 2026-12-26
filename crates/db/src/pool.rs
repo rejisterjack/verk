@@ -1,0 +1,438 @@
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::{Executor, SqliteConnection, SqlitePool};
+use tokio::sync::{Mutex, OwnedMutexGuard};
+use tracing::{info, warn};
+use verk_domain::{DomainError, DomainResult, now_ms};
+
+const INITIAL_SCHEMA_SQL: &str = include_str!("../migrations/0001_initial.sql");
+const API_KEY_SCOPES_SQL: &str = include_str!("../migrations/0002_api_key_scopes.sql");
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        id: "0001_initial",
+        sql: INITIAL_SCHEMA_SQL,
+    },
+    Migration {
+        id: "0002_api_key_scopes",
+        sql: API_KEY_SCOPES_SQL,
+    },
+];
+
+struct Migration {
+    id: &'static str,
+    sql: &'static str,
+}
+
+fn migration_checksum(sql: &str) -> String {
+    format!("{:x}", Sha256::digest(sql.as_bytes()))
+}
+
+/// One-writer, many-reader SQLite database handle.
+///
+/// All write transactions acquire `write_lock` and start with `BEGIN IMMEDIATE`
+/// on the single writer connection, matching `docs/desktop-plan.md` Phase 3 rules.
+#[derive(Clone)]
+pub struct Database {
+    reader: SqlitePool,
+    writer: SqlitePool,
+    write_lock: Arc<Mutex<()>>,
+    path: Option<PathBuf>,
+    _lifetime_lock: Option<Arc<std::fs::File>>,
+}
+
+/// An active serialized SQLite write transaction (`BEGIN IMMEDIATE`).
+pub struct WriteTx {
+    conn: sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    _guard: OwnedMutexGuard<()>,
+    committed: bool,
+}
+
+impl WriteTx {
+    pub fn conn(&mut self) -> &mut SqliteConnection {
+        &mut self.conn
+    }
+
+    pub async fn commit(mut self) -> DomainResult<()> {
+        sqlx::query("COMMIT")
+            .execute(&mut *self.conn)
+            .await
+            .map_err(|e| DomainError::Internal(format!("Failed to commit transaction: {e}")))?;
+        self.committed = true;
+        Ok(())
+    }
+
+    pub async fn rollback(mut self) -> DomainResult<()> {
+        sqlx::query("ROLLBACK")
+            .execute(&mut *self.conn)
+            .await
+            .map_err(|e| DomainError::Internal(format!("Failed to rollback transaction: {e}")))?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for WriteTx {
+    fn drop(&mut self) {
+        if !self.committed {
+            // Connection returns to pool; roll back any uncommitted transaction asynchronously.
+            // Because max_connections=1 and the mutex is held until Drop completes, we detach
+            // a rollback on the runtime if available; better yet, callers always commit or rollback.
+            warn!("WriteTx dropped without explicit commit or rollback");
+        }
+    }
+}
+
+impl Database {
+    // SQLite locking alone cannot protect a path while files are being renamed.
+    // Keep a shared lock for every open database and exclude offline activation.
+    fn lifetime_lock(path: &Path, exclusive: bool) -> DomainResult<std::fs::File> {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".lock");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(name)
+            .map_err(|e| DomainError::Internal(format!("Cannot open database lock: {e}")))?;
+        let result = if exclusive {
+            file.try_lock()
+        } else {
+            file.try_lock_shared()
+        };
+        result.map_err(|_| {
+            DomainError::conflict("Database is in use. Stop Verk before restoring.", None)
+        })?;
+        Ok(file)
+    }
+
+    pub fn lock_offline(path: &Path) -> DomainResult<std::fs::File> {
+        Self::lifetime_lock(path, true)
+    }
+
+    /// Opens a persistent SQLite database at `db_path` (creating parent directories if needed).
+    pub async fn open(db_path: &Path) -> DomainResult<Self> {
+        if let Some(parent) = db_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                DomainError::Internal(format!("Failed to create database directory: {e}"))
+            })?;
+        }
+
+        let lock = Self::lifetime_lock(db_path, false)?;
+        let sync_mode = match std::env::var("VERK_DB_SYNC")
+            .unwrap_or_else(|_| "normal".to_string())
+            .to_lowercase()
+            .as_str()
+        {
+            "full" => SqliteSynchronous::Full,
+            "extra" => SqliteSynchronous::Extra,
+            _ => SqliteSynchronous::Normal,
+        };
+
+        let writer_opts = SqliteConnectOptions::new()
+            .filename(db_path)
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(sync_mode)
+            .busy_timeout(Duration::from_secs(10));
+
+        let writer = SqlitePoolOptions::new()
+            .max_connections(1)
+            .min_connections(1)
+            .connect_with(writer_opts)
+            .await
+            .map_err(|e| DomainError::Internal(format!("Failed to open writer pool: {e}")))?;
+
+        let reader_opts = SqliteConnectOptions::new()
+            .filename(db_path)
+            .create_if_missing(false)
+            .foreign_keys(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(sync_mode)
+            .busy_timeout(Duration::from_secs(10))
+            .read_only(true);
+
+        let reader = SqlitePoolOptions::new()
+            .max_connections(8)
+            .min_connections(1)
+            .connect_with(reader_opts)
+            .await
+            .map_err(|e| DomainError::Internal(format!("Failed to open reader pool: {e}")))?;
+
+        let db = Self {
+            reader,
+            writer,
+            write_lock: Arc::new(Mutex::new(())),
+            path: Some(db_path.to_path_buf()),
+            _lifetime_lock: Some(Arc::new(lock)),
+        };
+
+        db.migrate().await?;
+        info!(path = %db_path.display(), "SQLite database opened and migrated");
+        Ok(db)
+    }
+
+    /// Opens an in-memory SQLite database (for fast unit & concurrency tests).
+    pub async fn open_in_memory() -> DomainResult<Self> {
+        let opts = SqliteConnectOptions::from_str("sqlite::memory:")
+            .map_err(|e| DomainError::Internal(e.to_string()))?
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(10));
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(opts)
+            .await
+            .map_err(|e| DomainError::Internal(format!("Failed to open memory sqlite: {e}")))?;
+
+        let db = Self {
+            reader: pool.clone(),
+            writer: pool,
+            write_lock: Arc::new(Mutex::new(())),
+            path: None,
+            _lifetime_lock: None,
+        };
+        db.migrate().await?;
+        Ok(db)
+    }
+
+    pub fn reader(&self) -> &SqlitePool {
+        &self.reader
+    }
+
+    pub fn writer(&self) -> &SqlitePool {
+        &self.writer
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// Runs `f` inside a serialized `BEGIN IMMEDIATE` write transaction, committing on `Ok`
+    /// and rolling back automatically on `Err`.
+    pub async fn with_write_tx<F, T>(&self, f: F) -> DomainResult<T>
+    where
+        F: for<'c> FnOnce(
+            &'c mut SqliteConnection,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = DomainResult<T>> + Send + 'c>,
+        >,
+    {
+        let mut tx = self.begin_write().await?;
+        match f(tx.conn()).await {
+            Ok(val) => {
+                tx.commit().await?;
+                Ok(val)
+            }
+            Err(err) => {
+                let _ = tx.rollback().await;
+                Err(err)
+            }
+        }
+    }
+
+    /// Begins a serialized `BEGIN IMMEDIATE` write transaction.
+    pub async fn begin_write(&self) -> DomainResult<WriteTx> {
+        let guard = self.write_lock.clone().lock_owned().await;
+        let mut conn =
+            self.writer.acquire().await.map_err(|e| {
+                DomainError::Internal(format!("Failed to acquire writer conn: {e}"))
+            })?;
+
+        // Clean up any dangling transaction if a previous WriteTx panicked/dropped without commit.
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| DomainError::Internal(format!("Failed to BEGIN IMMEDIATE: {e}")))?;
+
+        Ok(WriteTx {
+            conn,
+            _guard: guard,
+            committed: false,
+        })
+    }
+
+    /// Applies embedded additive migrations if not yet applied.
+    pub async fn migrate(&self) -> DomainResult<()> {
+        let _guard = self.write_lock.lock().await;
+        let mut conn =
+            self.writer.acquire().await.map_err(|e| {
+                DomainError::Internal(format!("Failed to acquire migration conn: {e}"))
+            })?;
+
+        sqlx::query(
+            r#"
+            CREATE TABLE IF NOT EXISTS "_verk_migrations" (
+                "id" TEXT NOT NULL PRIMARY KEY,
+                "appliedAt" INTEGER NOT NULL,
+                "checksum" TEXT
+            )
+            "#,
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| DomainError::Internal(format!("Failed to create migrations table: {e}")))?;
+
+        let has_checksum: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM pragma_table_info('_verk_migrations') WHERE name = 'checksum'"#,
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if has_checksum == 0 {
+            sqlx::query(r#"ALTER TABLE "_verk_migrations" ADD COLUMN "checksum" TEXT"#)
+                .execute(&mut *conn)
+                .await
+                .map_err(|e| {
+                    DomainError::Internal(format!("Failed to add migration checksums: {e}"))
+                })?;
+        }
+
+        let applied: Vec<(String, Option<String>)> =
+            sqlx::query_as(r#"SELECT "id", "checksum" FROM "_verk_migrations" ORDER BY "id""#)
+                .fetch_all(&mut *conn)
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+        for (id, _) in &applied {
+            if !MIGRATIONS.iter().any(|migration| migration.id == id) {
+                return Err(DomainError::Internal(format!(
+                    "Database contains unknown migration {id}; this application may be older than the database"
+                )));
+            }
+        }
+
+        for migration in MIGRATIONS {
+            let checksum = migration_checksum(migration.sql);
+            if let Some((_, recorded)) = applied.iter().find(|(id, _)| id == migration.id) {
+                if let Some(recorded) = recorded {
+                    if recorded != &checksum {
+                        return Err(DomainError::Internal(format!(
+                            "Applied migration {} has been modified",
+                            migration.id
+                        )));
+                    }
+                } else {
+                    // Databases created before checksum support adopt the immutable baseline once.
+                    sqlx::query(r#"UPDATE "_verk_migrations" SET "checksum" = ? WHERE "id" = ?"#)
+                        .bind(&checksum)
+                        .bind(migration.id)
+                        .execute(&mut *conn)
+                        .await
+                        .map_err(|e| DomainError::Internal(e.to_string()))?;
+                }
+                continue;
+            }
+
+            sqlx::query("BEGIN IMMEDIATE")
+                .execute(&mut *conn)
+                .await
+                .map_err(|e| DomainError::Internal(format!("Failed to start migration: {e}")))?;
+            let result = async {
+                conn.execute(migration.sql).await.map_err(|e| {
+                    DomainError::Internal(format!("Failed to apply {}.sql: {e}", migration.id))
+                })?;
+                sqlx::query(
+                    r#"INSERT INTO "_verk_migrations" ("id", "appliedAt", "checksum") VALUES (?, ?, ?)"#,
+                )
+                .bind(migration.id)
+                .bind(now_ms())
+                .bind(&checksum)
+                .execute(&mut *conn)
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+                Ok::<(), DomainError>(())
+            }
+            .await;
+            match result {
+                Ok(()) => sqlx::query("COMMIT")
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|e| {
+                        DomainError::Internal(format!("Failed to commit migration: {e}"))
+                    })?,
+                Err(error) => {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return Err(error);
+                }
+            };
+        }
+
+        Ok(())
+    }
+
+    /// Verifies SQLite structural and foreign-key integrity (Phase 6 hardening).
+    pub async fn verify_integrity(&self) -> DomainResult<IntegrityReport> {
+        let integrity: (String,) = sqlx::query_as("PRAGMA integrity_check")
+            .fetch_one(&self.reader)
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+        let fk_violations: Vec<(String, i64, String, i64)> =
+            sqlx::query_as("PRAGMA foreign_key_check")
+                .fetch_all(&self.reader)
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+        let table_count: (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        )
+        .fetch_one(&self.reader)
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+        Ok(IntegrityReport {
+            ok: integrity.0 == "ok" && fk_violations.is_empty(),
+            integrity_check: integrity.0,
+            foreign_key_violations: fk_violations.len(),
+            table_count: table_count.0,
+        })
+    }
+
+    /// Creates a consistent hot backup using SQLite `VACUUM INTO`.
+    pub async fn backup_to(&self, dest: &Path) -> DomainResult<()> {
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| DomainError::Internal(format!("Failed to create backup dir: {e}")))?;
+        }
+        if dest.symlink_metadata().is_ok() {
+            return Err(DomainError::conflict(
+                "Backup destination already exists",
+                None,
+            ));
+        }
+        let _guard = self.write_lock.lock().await;
+        let dest_str = dest.to_string_lossy().replace('\'', "''");
+        let sql = format!("VACUUM INTO '{dest_str}'");
+        sqlx::query(&sql)
+            .execute(&self.writer)
+            .await
+            .map_err(|e| DomainError::Internal(format!("SQLite VACUUM INTO failed: {e}")))?;
+        Ok(())
+    }
+
+    /// Checkpoints WAL into the main database file (run on graceful shutdown / pre-upgrade).
+    pub async fn checkpoint_wal(&self) -> DomainResult<()> {
+        let _guard = self.write_lock.lock().await;
+        let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(&self.writer)
+            .await;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntegrityReport {
+    pub ok: bool,
+    pub integrity_check: String,
+    pub foreign_key_violations: usize,
+    pub table_count: i64,
+}

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Verk</title>
+    <link rel="icon" type="image/png" sizes="256x256" href="/icon-256.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/icon-256.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#0A0D14" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem("verk.theme");
+          var accent = localStorage.getItem("verk.accent") || "teal";
+          var density = localStorage.getItem("verk.density") || "comfortable";
+          var contrast = localStorage.getItem("verk.contrast") || "normal";
+          var root = document.documentElement;
+          if (theme) {
+            var prefersDark =
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches;
+            var isDark = theme === "dark" || (theme === "system" && prefersDark);
+            root.classList.toggle("dark", isDark);
+            root.setAttribute("data-theme", isDark ? "dark" : "light");
+          }
+          if (accent && accent !== "teal") root.setAttribute("data-accent", accent);
+          if (density === "compact") root.setAttribute("data-density", "compact");
+          if (contrast === "high") root.setAttribute("data-contrast", "high");
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-background text-foreground antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

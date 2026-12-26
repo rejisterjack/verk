@@ -1,0 +1,80 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const help = `Verk packaged desktop smoke
+
+Usage:
+  bun scripts/desktop-smoke.mts --help
+  bun scripts/desktop-smoke.mts --matrix
+  bun scripts/desktop-smoke.mts --executable <path> [--port 23817] [--timeout 30000]
+
+The smoke test launches the packaged executable with an isolated VERK_DATA_DIR,
+waits for the loopback health endpoint, records the reported version, and then
+terminates the process. It never reuses a developer database.
+`;
+
+const args = process.argv.slice(2);
+if (args.includes("--help") || args.length === 0) {
+  process.stdout.write(help);
+  process.exit(0);
+}
+if (args.includes("--matrix")) {
+  process.stdout.write(`${JSON.stringify({
+    schemaVersion: 1,
+    required: [
+      { platform: "windows", packages: ["nsis", "msi"], journeys: ["fresh-install", "upgrade", "rollback", "deep-link", "uninstall"] },
+      { platform: "macos", packages: ["dmg"], journeys: ["fresh-install", "upgrade", "rollback", "deep-link", "uninstall"] },
+      { platform: "linux", packages: ["deb", "appimage"], journeys: ["fresh-install", "upgrade", "rollback", "deep-link", "uninstall"] },
+    ],
+  }, null, 2)}\n`);
+  process.exit(0);
+}
+
+function value(flag: string): string | undefined {
+  const index = args.indexOf(flag);
+  return index >= 0 ? args[index + 1] : undefined;
+}
+
+const executable = value("--executable");
+if (!executable) throw new Error("--executable is required");
+const port = Number(value("--port") ?? "23817");
+const timeout = Number(value("--timeout") ?? "30000");
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
+if (!Number.isFinite(timeout) || timeout < 1000) throw new Error("Invalid --timeout");
+
+const dataDir = await mkdtemp(join(tmpdir(), "verk-desktop-smoke-"));
+
+const child = Bun.spawn([executable], {
+  env: {
+    ...process.env,
+    VERK_DATA_DIR: dataDir,
+    VERK_PORT: String(port),
+  },
+  stdout: "pipe",
+  stderr: "pipe",
+});
+
+const deadline = Date.now() + timeout;
+let health: unknown;
+try {
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error(`Desktop exited early with ${child.exitCode}`);
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+      if (response.ok) {
+        health = await response.json();
+        break;
+      }
+    } catch {
+      // Startup races are expected until the embedded server binds.
+    }
+    await Bun.sleep(100);
+  }
+  if (!health) throw new Error(`Desktop health endpoint did not become ready within ${timeout}ms`);
+  process.stdout.write(`${JSON.stringify({ executable, port, health })}\n`);
+} finally {
+  child.kill();
+  await child.exited;
+  await rm(dataDir, { recursive: true, force: true });
+}

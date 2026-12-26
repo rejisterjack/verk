@@ -1,0 +1,347 @@
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tower::ServiceExt;
+use verk_domain::sign_webhook_payload;
+use verk_server::build_router;
+use verk_services::AppServices;
+
+async fn call_app(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    cookie: Option<&str>,
+    extra_headers: &[(&str, &str)],
+    body: Option<String>,
+) -> (StatusCode, Option<String>, String) {
+    let mut b = Request::builder().method(method).uri(uri);
+    if let Some(c) = cookie {
+        b = b.header(header::COOKIE, c);
+    }
+    for (k, v) in extra_headers {
+        b = b.header(*k, *v);
+    }
+    let req = if let Some(s) = body {
+        b.header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(s))
+            .unwrap()
+    } else {
+        b.body(Body::empty()).unwrap()
+    };
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let st = resp.status();
+    let ck = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.split(';').next().unwrap_or(s).to_string());
+    let text = String::from_utf8(
+        axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    (st, ck, text)
+}
+
+#[tokio::test]
+async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
+    let mut services = AppServices::initialize_in_memory().await.unwrap();
+    Arc::make_mut(&mut services.config)
+        .inbound_security
+        .github_webhook_secret = Some("unused".to_string());
+    let app = build_router(services.clone());
+
+    // Register & create two teams
+    let (st, cookie, _) = call_app(
+        &app,
+        "POST",
+        "/api/auth/register",
+        None,
+        &[],
+        Some(
+            json!({ "name": "Ops", "email": "ops@verk.local", "password": "password123" })
+                .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let cookie = cookie.unwrap();
+
+    let (_, _, t1_txt) = call_app(
+        &app,
+        "POST",
+        "/api/teams",
+        Some(&cookie),
+        &[],
+        Some(json!({ "name": "Alpha", "key": "ALP" }).to_string()),
+    )
+    .await;
+    let t1: Value = serde_json::from_str(&t1_txt).unwrap();
+    let t1_id = t1["team"]["id"].as_str().unwrap().to_string();
+
+    let (_, _, t2_txt) = call_app(
+        &app,
+        "POST",
+        "/api/teams",
+        Some(&cookie),
+        &[],
+        Some(json!({ "name": "Beta", "key": "BET" }).to_string()),
+    )
+    .await;
+    let t2: Value = serde_json::from_str(&t2_txt).unwrap();
+    let t2_id = t2["team"]["id"].as_str().unwrap().to_string();
+
+    // 1. MCP create_issue with idempotencyKey -> replay returns identical issue ID
+    let mcp_req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "create_issue",
+            "arguments": {
+                "title": "Idempotent MCP task",
+                "status": "TODO",
+                "idempotencyKey": "idem-key-001"
+            }
+        }
+    })
+    .to_string();
+    let (st, _, r1_txt) = call_app(
+        &app,
+        "POST",
+        &format!("/api/mcp/teams/{t1_id}"),
+        Some(&cookie),
+        &[],
+        Some(mcp_req.clone()),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let r1: Value = serde_json::from_str(&r1_txt).unwrap();
+    let id1 = r1["result"]["structuredContent"]["id"].as_str().unwrap();
+
+    let (_, _, r2_txt) = call_app(
+        &app,
+        "POST",
+        &format!("/api/mcp/teams/{t1_id}"),
+        Some(&cookie),
+        &[],
+        Some(mcp_req),
+    )
+    .await;
+    let r2: Value = serde_json::from_str(&r2_txt).unwrap();
+    assert_eq!(
+        r2["result"]["structuredContent"]["id"].as_str().unwrap(),
+        id1
+    );
+
+    // 2. Bulk update issue status -> DONE
+    let (st, _, bulk_txt) = call_app(
+        &app,
+        "POST",
+        &format!("/api/teams/{t1_id}/issues/bulk"),
+        Some(&cookie),
+        &[],
+        Some(
+            json!({ "issueIds": [id1], "action": "update", "patch": { "priority": "URGENT" } })
+                .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let bulk: Value = serde_json::from_str(&bulk_txt).unwrap();
+    assert_eq!(bulk["succeeded"], 1);
+
+    // 3. GitHub PR webhook links ALP-1
+    let gh_payload = json!({
+        "action": "opened",
+        "pull_request": {
+            "title": "Fix ALP-1 edge case",
+            "body": "Closes ALP-1",
+            "html_url": "https://github.com/acme/repo/pull/42",
+            "merged": false,
+            "head": { "ref": "fix/alp-1" }
+        }
+    })
+    .to_string();
+    let sig = sign_webhook_payload("unused", &gh_payload);
+    let (st, _, gh_txt) = call_app(
+        &app,
+        "POST",
+        "/api/github/webhook",
+        None,
+        &[
+            ("x-github-event", "pull_request"),
+            ("x-hub-signature-256", &sig),
+        ],
+        Some(gh_payload),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let gh: Value = serde_json::from_str(&gh_txt).unwrap();
+    assert_eq!(gh["linked"], 1);
+
+    let mut tx = services.db.begin_write().await.unwrap();
+    sqlx::query(
+        r#"UPDATE "Team" SET "githubMergeCompletes"=1, "githubRepo"='acme/repo' WHERE "id"=?"#,
+    )
+    .bind(&t1_id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    for (repo, completed) in [("acme/other", 0), ("acme/repo", 1), ("acme/repo", 0)] {
+        let payload = json!({
+            "action": "closed",
+            "repository": { "full_name": repo },
+            "pull_request": {
+                "title": "Fix ALP-1 edge case",
+                "html_url": "https://github.com/acme/repo/pull/42",
+                "merged": true
+            }
+        })
+        .to_string();
+        let sig = sign_webhook_payload("unused", &payload);
+        let (status, _, text) = call_app(
+            &app,
+            "POST",
+            "/api/github/webhook",
+            None,
+            &[
+                ("x-github-event", "pull_request"),
+                ("x-hub-signature-256", &sig),
+            ],
+            Some(payload),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let result: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(result["linked"], 0);
+        assert_eq!(result["completed"], completed, "{text}");
+    }
+    let (_, _, text) = call_app(
+        &app,
+        "GET",
+        &format!("/api/teams/{t1_id}/issues/{id1}"),
+        Some(&cookie),
+        &[],
+        None,
+    )
+    .await;
+    let result: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result["issue"]["status"], "DONE");
+    assert_eq!(result["issue"]["revision"], 2);
+    let (_, _, text) = call_app(
+        &app,
+        "GET",
+        &format!("/api/teams/{t1_id}/workflow"),
+        Some(&cookie),
+        &[],
+        None,
+    )
+    .await;
+    let workflow: Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        workflow["statuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|column| column["id"] == result["issue"]["workflowStatusId"]
+                && column["type"] == "completed")
+    );
+
+    // 4. Move ALP-1 -> Beta team (becomes BET-1, the old team must not expose the moved record)
+    let (st, _, move_txt) = call_app(
+        &app,
+        "POST",
+        &format!("/api/teams/{t1_id}/issues/{id1}/move"),
+        Some(&cookie),
+        &[],
+        Some(json!({ "targetTeamId": t2_id }).to_string()),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let moved: Value = serde_json::from_str(&move_txt).unwrap();
+    assert_eq!(moved["identifier"], "BET-1");
+
+    for old in ["ALP-1", id1] {
+        let (status, _, _) = call_app(
+            &app,
+            "GET",
+            &format!("/api/teams/{t1_id}/issues/{old}"),
+            Some(&cookie),
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (_, _, text) = call_app(
+        &app,
+        "GET",
+        &format!("/api/teams/{t2_id}/issues/{id1}"),
+        Some(&cookie),
+        &[],
+        None,
+    )
+    .await;
+    let transferred: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(transferred["issue"]["status"], "DONE");
+    let (_, _, text) = call_app(
+        &app,
+        "GET",
+        &format!("/api/teams/{t2_id}/workflow"),
+        Some(&cookie),
+        &[],
+        None,
+    )
+    .await;
+    let workflow: Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        workflow["statuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |column| column["id"] == transferred["issue"]["workflowStatusId"]
+                    && column["type"] == "completed"
+            )
+    );
+
+    // 5. Public Ask link rotate & anonymous submission into triage
+    let (st, _, ask_txt) = call_app(
+        &app,
+        "POST",
+        &format!("/api/teams/{t1_id}/ask"),
+        Some(&cookie),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let ask_token = serde_json::from_str::<Value>(&ask_txt).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (st, _, sub_txt) = call_app(
+        &app,
+        "POST",
+        &format!("/api/ask/{ask_token}"),
+        None,
+        &[],
+        Some(json!({ "title": "Customer bug report", "description": "Details", "email": "ext@customer.io" }).to_string()),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(serde_json::from_str::<Value>(&sub_txt).unwrap()["ok"], true);
+
+    // 6. SAML 2.0 SP Metadata XML
+    let (st, _, saml_xml) = call_app(&app, "GET", "/api/auth/saml/metadata", None, &[], None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(saml_xml.contains("EntityDescriptor"));
+    assert!(saml_xml.contains("/api/auth/saml/acs"));
+}

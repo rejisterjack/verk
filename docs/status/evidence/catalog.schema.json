@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Verk parity evidence catalog",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "evidence", "replacementContracts", "acceptedGaps"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "command", "testName", "coveredRowIds", "commit", "platform", "artifactPath"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "command": { "type": "string", "minLength": 1 },
+          "testName": { "type": "string", "minLength": 1 },
+          "coveredRowIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "platform": { "type": "string", "minLength": 1 },
+          "artifactPath": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "replacementContracts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "target", "rationale"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "target": { "type": "string", "minLength": 1 },
+          "rationale": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "acceptedGaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "decision", "rationale"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "decision": { "const": "accepted_gap" },
+          "rationale": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

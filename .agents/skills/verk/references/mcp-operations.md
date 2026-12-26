@@ -18,26 +18,25 @@ Verk exposes a stateless Streamable HTTP endpoint at:
 https://<your-verk-host>/api/mcp
 ```
 
-Create a team-scoped key in **Settings → API keys** and send it as:
-
-```text
-Authorization: Bearer verk_...
-```
-
-A generic client configuration is:
+Give an interactive host the URL alone. Cline, Claude Code, Cursor, VS Code, Codex and Windsurf register themselves (OAuth 2.1 with dynamic client registration), open Verk for the person to sign in, and the person chooses the team and read-only or read-write access. Per-host steps: `docs/mcp.md`.
 
 ```json
 {
   "mcpServers": {
     "verk": {
-      "url": "https://<your-verk-host>/api/mcp",
-      "headers": {
-        "Authorization": "Bearer verk_..."
-      }
+      "url": "https://<your-verk-host>/api/mcp"
     }
   }
 }
 ```
+
+For an unattended agent, create a team-scoped key in **Settings → API keys** and send it as:
+
+```text
+Authorization: Bearer verk_...
+```
+
+A host that must never write uses `https://<your-verk-host>/api/mcp/readonly`.
 
 Use the client's secret or environment-variable facility instead of committing the key. Verk also publishes deployment-specific discovery at `/.well-known/verk-agent.json`.
 
@@ -55,10 +54,10 @@ For Cursor, place the JSON configuration in `.cursor/mcp.json` for one project o
 In this repository, a configured server can be checked with:
 
 ```sh
-VERK_BASE_URL=https://<your-verk-host> VERK_API_KEY=verk_... npm run mcp:smoke
+VERK_BASE_URL=https://<your-verk-host> VERK_API_KEY=verk_... bun run mcp:smoke
 ```
 
-The endpoint is normally limited to 20 requests per minute per client IP. A `401` means the bearer header/key is missing or invalid; `429` means slow down. Do not retry mutations blindly after an ambiguous transport failure—read the target first because the write may have succeeded.
+The endpoint has two request budgets: 240 requests per minute per key and 600 per client IP by default (tunable with `MCP_RATE_LIMIT_PER_KEY` / `MCP_RATE_LIMIT_PER_IP`). Over either budget is HTTP 429 with a `Retry-After` header. A `401` means the bearer header/key is missing or invalid. Do not retry mutations blindly after an ambiguous transport failure—read the target first because the write may have succeeded.
 
 ## Roles and scope
 
@@ -72,13 +71,20 @@ Do not try another surface to bypass a role failure; REST, GraphQL, UI, and MCP 
 
 ## Tool routing
 
-Use `tools/list` before relying on this grouping. The current server has 47 tools and two resources.
+Use `tools/list` before relying on this grouping. The current server has 81 tools and ten resources.
 
+- Personal member credentials support `list_notifications`, `update_notifications`, `get_issue_schedule`, `update_issue_schedule` and `list_issue_state_history` within one team.
+
+- **Orient in one call:** `get_team` returns the workflow statuses, labels, members, projects and cycles together. A host with a small tool budget can take one part of the surface with `?tools=` on the URL: `issues`, `agent`, `planning`, `knowledge` or `admin`.
 - **Find and read work:** `search`, `list_issues`, `get_issue`, `list_comments`, `list_sub_issues`, `find_similar_issues`, plus resources `verk://backlog` and `verk://cycles`.
-- **Create and change issues:** `create_issue`, `update_issue`, `archive_issue`, `restore_issue`, `bulk_update_issues`, `add_comment`, `delete_comment`, `add_relation`, `create_sub_issue`, `set_parent_issue`.
-- **Resolve planning IDs:** `list_cycles`, `list_members`, `list_projects`, `list_labels`, `list_statuses`, `list_initiatives`, `list_releases`, `list_documents`, `list_customers`, `list_views`.
+- **Knowledge and phases:** `search_knowledge`, `get_knowledge_page`, `list_phases`, `evaluate_phase`, plus resources `verk://workspace/{workspaceId}/knowledge`, `verk://knowledge/{pageId}`, `verk://phase/{phaseId}`, `verk://issue/{issueId}`.
+- **Agent context plane:** `request_context`, `context_delta`, `pin_context`, `manage_review`, `propose_change`, `proposal_status`, plus read-only resources `verk://context/{snapshotId}`, `verk://project/{projectId}/context`, `verk://phase/{phaseId}/context`, `verk://issue/{issueId}/context` (latest existing snapshot — request_context builds new packs).
+- **Create and change issues:** `create_issue`, `bulk_create_issues`, `update_issue`, `archive_issue`, `restore_issue`, `bulk_update_issues`, `add_comment`, `delete_comment`, `add_relation`, `create_sub_issue`, `set_parent_issue`.
+- **A way back from a batch:** `begin_run`, `end_run`, `undo_run` — while a run is open each issue write is recorded with how to put it back; `undo_run` reverses the latest run newest-first and skips anything a person changed since.
+- **Resolve planning IDs:** `list_cycles`, `list_members`, `list_projects`, `list_project_statuses`, `list_labels`, `list_statuses`, `list_initiatives`, `list_releases`, `list_documents`, `list_customers`, `list_views`.
 - **Change planning data:** `create_project`, `update_project`, `create_status`, `create_initiative`, `update_initiative`, `create_release`, `set_issue_release`, `save_document`, `add_customer_request`, `set_customer_value`.
-- **Dependencies and oversight:** `list_project_dependencies`, `add_project_dependency`, `remove_project_dependency`, `list_automations`, `list_audit_log`.
+- **Dependencies:** `list_project_dependencies`, `add_project_dependency`, `remove_project_dependency`.
+- **Admin operations (an `ADMIN` key):** `list_automations`, `create_automation`, `set_automation_enabled`, `delete_automation`; `list_webhooks`, `create_webhook`, `set_webhook_enabled`, `delete_webhook`, `list_webhook_deliveries`, `retry_webhook_delivery`; `list_jobs`, `get_diagnostics`, `list_audit_log`.
 - **AI assistance:** `summarize_issue` is read-only; `suggest_triage` only suggests and never applies a change.
 - **Coding-agent leases:** `claim_issue`, `agent_heartbeat`, `report_result`, `release_issue`.
 
@@ -101,7 +107,7 @@ Use `search` for natural terms, issue keys/numbers, phrases, exclusions, or cros
 
 Resolve the issue to its ID, read its current state, and send only the requested fields. Passing `null` clears supported optional relationships; omitting a field leaves it unchanged. `labelIds` on `update_issue` is the complete desired label set. The bulk tool accepts at most 200 issue IDs and may return mixed success/failure, which must be reported.
 
-Archiving hides an issue and schedules permanent removal after 30 days unless restored. Treat bulk `delete`, `delete_comment`, duplicate relations, and parent/dependency changes as destructive or structurally significant.
+Archiving hides an issue and keeps it in the archive until somebody deletes it. Deleting takes the issue out of the team; an admin or whoever deleted it can restore it as it was for 30 days. Treat bulk `delete`, `delete_comment`, duplicate relations, and parent/dependency changes as destructive or structurally significant.
 
 ### Relationships
 

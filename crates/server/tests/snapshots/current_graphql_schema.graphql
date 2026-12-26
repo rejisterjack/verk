@@ -1,0 +1,98 @@
+input GqlCreateIssueInput {
+	title: String!
+	description: String
+	status: String
+	priority: String
+	priorityValue: Int
+	assigneeId: String
+	cycleId: String
+	projectId: String
+}
+
+type GqlIssue {
+	id: String!
+	number: Int!
+	identifier: String!
+	title: String!
+	description: String!
+	status: String!
+	priority: String!
+	priorityValue: Int!
+	priorityLabel: String!
+	estimate: String!
+	revision: Int!
+	assigneeId: String
+	projectId: String
+	cycleId: String
+	createdAt: String!
+	updatedAt: String!
+}
+
+type GqlIssuePayload {
+	success: Boolean!
+	issue: GqlIssue
+}
+
+type GqlJsonItem {
+	id: String!
+	name: String!
+	data: String!
+}
+
+type GqlSuccessPayload {
+	success: Boolean!
+}
+
+input GqlUpdateIssueInput {
+	title: String
+	description: String
+	status: String
+	priority: String
+	priorityValue: Int
+	revision: Int
+}
+
+type MutationRoot {
+	createIssue(input: GqlCreateIssueInput!): GqlIssue!
+	issueCreate(input: GqlCreateIssueInput!): GqlIssuePayload!
+	updateIssue(id: String!, input: GqlUpdateIssueInput!): GqlIssue!
+	issueUpdate(id: String!, input: GqlUpdateIssueInput!): GqlIssuePayload!
+	issueArchive(id: String!): GqlSuccessPayload!
+	issueUnarchive(id: String!): GqlSuccessPayload!
+	addComment(issueId: String!, body: String!): GqlJsonItem!
+	createProject(name: String!): GqlJsonItem!
+	createCycle(name: String!, startDate: String!, endDate: String!): GqlJsonItem!
+	createLabel(name: String!, color: String!): GqlJsonItem!
+	createInitiative(name: String!): GqlJsonItem!
+	createRelease(name: String!): GqlJsonItem!
+}
+
+type QueryRoot {
+	viewer: GqlJsonItem!
+	team: GqlJsonItem!
+	teams: [GqlJsonItem!]!
+	issue(id: String, number: Int): GqlIssue
+	issues(status: String, priority: String, search: String, first: Int): [GqlIssue!]!
+	searchIssues(term: String!, first: Int): [GqlJsonItem!]!
+	projects: [GqlJsonItem!]!
+	cycles: [GqlJsonItem!]!
+	labels: [GqlJsonItem!]!
+	workflowStatuses: [GqlJsonItem!]!
+	members: [GqlJsonItem!]!
+	initiatives: [GqlJsonItem!]!
+	releases: [GqlJsonItem!]!
+	views: [GqlJsonItem!]!
+}
+
+"""
+Directs the executor to include this field or fragment only when the `if` argument is true.
+"""
+directive @include(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+"""
+Directs the executor to skip this field or fragment when the `if` argument is true.
+"""
+directive @skip(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+schema {
+	query: QueryRoot
+	mutation: MutationRoot
+}

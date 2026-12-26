@@ -1,0 +1,765 @@
+/**
+ * Verk TypeScript SDK — a zero-runtime-dependency client for the Verk REST API.
+ * Copy this file and generated-types.ts into a project; there is nothing to install. See sdk/README.md for
+ * usage, and GET /api/openapi on a Verk host for the full machine-readable catalog.
+ */
+
+import type { CreateIssueInput, IssueDto, UpdateIssueInput } from "./generated-types";
+
+export type VerkIssue = IssueDto;
+export type IssueInput = CreateIssueInput;
+
+export type VerkRequestOptions = {
+  /** Cancels this request when the signal aborts. */
+  signal?: AbortSignal;
+  /** Request timeout in milliseconds. Use 0 to disable the timeout. */
+  timeoutMs?: number;
+};
+
+export type VerkClientOptions = {
+  /** Default request timeout in milliseconds. Defaults to 30 seconds; use 0 to disable. */
+  timeoutMs?: number;
+};
+
+export class VerkApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code?: string,
+    public readonly details?: unknown,
+    public readonly currentRevision?: number,
+  ) {
+    super(message);
+  }
+}
+
+export class VerkTimeoutError extends Error {
+  readonly name = "VerkTimeoutError";
+
+  constructor(public readonly timeoutMs: number) {
+    super(`Verk API request timed out after ${timeoutMs}ms`);
+  }
+}
+
+export class VerkClient {
+  private readonly baseUrl: string;
+  private readonly timeoutMs: number;
+
+  constructor(
+    baseUrl: string,
+    private readonly token: string | null,
+    private readonly fetcher: typeof fetch = fetch,
+    options: VerkClientOptions = {},
+  ) {
+    this.baseUrl = baseUrl.replace(/\/$/, "");
+    this.timeoutMs = this.validateTimeout(options.timeoutMs ?? 30_000);
+  }
+
+  private validateTimeout(timeoutMs: number) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
+      throw new RangeError("timeoutMs must be a finite, non-negative number");
+    }
+    return timeoutMs;
+  }
+
+  private async request<T>(
+    path: string,
+    init: RequestInit = {},
+    options: VerkRequestOptions = {},
+    binary = false,
+  ): Promise<T> {
+    const timeoutMs = this.validateTimeout(options.timeoutMs ?? this.timeoutMs);
+    const controller = new AbortController();
+    let timeoutError: VerkTimeoutError | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const abort = () => controller.abort(options.signal?.reason);
+
+    if (options.signal?.aborted) {
+      abort();
+    } else {
+      options.signal?.addEventListener("abort", abort, { once: true });
+    }
+    if (timeoutMs > 0) {
+      timeout = setTimeout(() => {
+        timeoutError = new VerkTimeoutError(timeoutMs);
+        controller.abort(timeoutError);
+      }, timeoutMs);
+    }
+
+    try {
+      const response = await this.fetcher(`${this.baseUrl}${path}`, {
+        ...init,
+        headers: {
+          Accept: binary ? "application/zip" : "application/json",
+          ...(this.token === null ? {} : { Authorization: `Bearer ${this.token}` }),
+          ...(init.body ? { "Content-Type": "application/json" } : {}),
+          ...init.headers,
+        },
+        credentials: this.token === null ? "same-origin" : "omit",
+        redirect: "error",
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const error = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+          details?: unknown;
+          currentRevision?: number;
+        };
+
+        throw new VerkApiError(
+          error.error ?? `Verk API returned ${response.status}`,
+          response.status,
+          error.code,
+          error.details,
+          error.currentRevision,
+        );
+      }
+      if (response.status === 204) return undefined as T;
+
+      if (binary) return (await response.arrayBuffer()) as T;
+      return (await response.json()) as T;
+    } catch (error) {
+      throw timeoutError ?? error;
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  listIssues(
+    teamId: string,
+    query: { limit?: number; offset?: number; search?: string } = {},
+    options: VerkRequestOptions = {},
+  ) {
+    const params = new URLSearchParams();
+
+    if (query.limit) params.set("limit", String(query.limit));
+    if (query.offset) params.set("offset", String(query.offset));
+    if (query.search) params.set("search", query.search);
+
+    return this.request<{ issues: VerkIssue[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/issues?${params}`,
+      {},
+      options,
+    );
+  }
+
+  getIssue(teamId: string, issueId: string, options: VerkRequestOptions = {}) {
+    return this.request<{ issue: VerkIssue }>(
+      `/api/teams/${encodeURIComponent(teamId)}/issues/${encodeURIComponent(issueId)}`,
+      {},
+      options,
+    ).then(({ issue }) => issue);
+  }
+
+  createIssue(teamId: string, input: IssueInput, options: VerkRequestOptions = {}) {
+    return this.request<{ issue: VerkIssue }>(
+      `/api/teams/${encodeURIComponent(teamId)}/issues`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    ).then(({ issue }) => issue);
+  }
+
+  updateIssue(
+    teamId: string,
+    issueId: string,
+    patch: UpdateIssueInput,
+    revision: number,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ issue: VerkIssue }>(
+      `/api/teams/${encodeURIComponent(teamId)}/issues/${encodeURIComponent(issueId)}`,
+      {
+        method: "PATCH",
+        headers: { "If-Match": `"${revision}"` },
+        body: JSON.stringify(patch),
+      },
+      options,
+    ).then(({ issue }) => issue);
+  }
+
+  search(teamId: string, query: string, limit?: number, options: VerkRequestOptions = {}) {
+    const params = new URLSearchParams({ q: query });
+
+    if (limit) params.set("limit", String(limit));
+
+    return this.request<{
+      results: Array<Record<string, unknown>>;
+    }>(`/api/teams/${encodeURIComponent(teamId)}/search?${params}`, {}, options);
+  }
+
+  // ---- Phases, context packs, and expanded proposals (stage 3/4 operations) -------------
+
+  listPhases(teamId: string, projectId: string, options: VerkRequestOptions = {}) {
+    return this.request<{ phases: VerkPhase[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/projects/${encodeURIComponent(projectId)}/phases`,
+      {},
+      options,
+    );
+  }
+
+  createPhase(
+    teamId: string,
+    projectId: string,
+    input: {
+      name: string;
+      goal?: string;
+      startDate?: string;
+      endDate?: string;
+    },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ phase: VerkPhase }>(
+      `/api/teams/${encodeURIComponent(teamId)}/projects/${encodeURIComponent(projectId)}/phases`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    ).then(({ phase }) => phase);
+  }
+
+  transitionPhase(
+    teamId: string,
+    projectId: string,
+    phaseId: string,
+    input: { to: VerkPhaseStatus; reason?: string; override?: boolean },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request(
+      `/api/teams/${encodeURIComponent(teamId)}/phases/${encodeURIComponent(phaseId)}/transition`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action: "transition", ...input }),
+      },
+      options,
+    );
+  }
+
+  requestContext(
+    teamId: string,
+    input: {
+      kind: VerkContextTargetKind;
+      targetId: string;
+      tokenBudget?: number;
+    },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<VerkContextPack>(
+      `/api/teams/${encodeURIComponent(teamId)}/agent/context`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  getContextSnapshot(teamId: string, snapshotId: string, options: VerkRequestOptions = {}) {
+    return this.request<VerkContextPack & {
+      items: (VerkContextSource & { reason: string; content: string })[];
+    }>(
+      `/api/teams/${encodeURIComponent(teamId)}/agent/context/${encodeURIComponent(snapshotId)}`,
+      {}, options,
+    );
+  }
+
+  getPhaseReport(
+    teamId: string,
+    _projectId: string,
+    phaseId: string,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<Record<string, unknown>>(
+      `/api/teams/${encodeURIComponent(teamId)}/phases/${encodeURIComponent(phaseId)}/evaluate`,
+      {},
+      options,
+    );
+  }
+
+  // ---- Knowledge governance ----------------------------------------------------------------
+
+  /** The token is shown once in the response; it is stored hashed server-side. */
+  createShareLink(
+    workspaceId: string,
+    pageId: string,
+    input: {
+      scope?: "VIEW" | "COMMENT";
+      expiresAt?: string;
+    },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{
+      id: string;
+      token: string;
+      prefix: string;
+      scope: "VIEW" | "COMMENT";
+      expiresAt: string | null;
+    }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/pages/${encodeURIComponent(pageId)}/share-links`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  revokeShareLink(
+    workspaceId: string,
+    pageId: string,
+    linkId: string,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<void>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/pages/${encodeURIComponent(pageId)}/share-links`,
+      { method: "DELETE", body: JSON.stringify({ id: linkId }) },
+      options,
+    );
+  }
+
+  listPhaseTemplates(workspaceId: string, options: VerkRequestOptions = {}) {
+    return this.request<{ templates: PhaseTemplate[] }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/phase-templates`,
+      {},
+      options,
+    );
+  }
+
+  createPhaseTemplate(
+    workspaceId: string,
+    input: TemplateInput,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ template: PhaseTemplate }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/phase-templates`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    ).then(({ template }) => template);
+  }
+
+  updatePhaseTemplate(
+    workspaceId: string,
+    templateId: string,
+    input: Partial<TemplateInput>,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ template: PhaseTemplate }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/phase-templates/${encodeURIComponent(templateId)}`,
+      { method: "PATCH", body: JSON.stringify(input) },
+      options,
+    ).then(({ template }) => template);
+  }
+
+  deletePhaseTemplate(workspaceId: string, templateId: string, options: VerkRequestOptions = {}) {
+    return this.request<{ deleted: boolean }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/phase-templates/${encodeURIComponent(templateId)}`,
+      { method: "DELETE" },
+      options,
+    );
+  }
+
+  instantiatePhaseTemplate(
+    teamId: string,
+    projectId: string,
+    templateId: string,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ phaseIds: string[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/projects/${encodeURIComponent(projectId)}/phases/from-template`,
+      { method: "POST", body: JSON.stringify({ templateId }) },
+      options,
+    );
+  }
+
+  createProtectedProposal(
+    teamId: string,
+    input: {
+      kind: VerkChangeProposalKind;
+      payload: Record<string, unknown>;
+      reason?: string;
+      baseRevision?: number;
+    },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{
+      id: string;
+      status: "PENDING";
+      kind: "issue.update";
+      baseRevision: number;
+      createdAt: string;
+    }>(
+      `/api/teams/${encodeURIComponent(teamId)}/proposals`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  listProposals(
+    teamId: string,
+    status?: VerkProposalStatus,
+    options: VerkRequestOptions = {},
+  ) {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    return this.request<{ proposals: IssueProposal[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/proposals?${params}`,
+      {}, options,
+    );
+  }
+
+  reviewProposal(
+    teamId: string,
+    proposalId: string,
+    decision: "APPROVED" | "REJECTED",
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ id: string; status: "APPLIED" | "FAILED" | "REJECTED"; error?: string | null }>(
+      `/api/teams/${encodeURIComponent(teamId)}/proposals/${encodeURIComponent(proposalId)}`,
+      { method: "PATCH", body: JSON.stringify({ decision }) },
+      options,
+    );
+  }
+
+  getIssueSchedule(teamId: string, issueId: string, options: VerkRequestOptions = {}) {
+    return this.request<IssueSchedule>(
+      `/api/teams/${encodeURIComponent(teamId)}/issues/${encodeURIComponent(issueId)}/schedule`,
+      {},
+      options,
+    );
+  }
+
+  updateIssueSchedule(
+    teamId: string,
+    issueId: string,
+    input: ScheduleAction,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<IssueSchedule>(
+      `/api/teams/${encodeURIComponent(teamId)}/issues/${encodeURIComponent(issueId)}/schedule`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  applyPhaseTemplate(
+    teamId: string,
+    projectId: string,
+    input: { templateId: string },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{
+      templateId: string;
+      phaseIds: string[];
+      phases: Pick<VerkPhase, "id" | "name" | "goal" | "status" | "position" | "slug">[];
+    }>(
+      `/api/teams/${encodeURIComponent(teamId)}/projects/${encodeURIComponent(projectId)}/phases/from-template`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  previewCsv(teamId: string, input: CsvSource, options: VerkRequestOptions = {}) {
+    return this.request<CsvPreview>(
+      `/api/teams/${encodeURIComponent(teamId)}/import/csv/preview`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  importCsv(teamId: string, input: CsvSource, options: VerkRequestOptions = {}) {
+    return this.request<
+      CsvPreview | { runId: string; created: number; skipped: number; checkpointId: string }
+    >(
+      `/api/teams/${encodeURIComponent(teamId)}/import/csv`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  listImportRuns(teamId: string, options: VerkRequestOptions = {}) {
+    return this.request<{
+      runs: Array<{
+        id: string;
+        source: string;
+        stage: string;
+        status: string;
+        counts: Record<string, number> | null;
+        error: string | null;
+      }>;
+    }>(`/api/teams/${encodeURIComponent(teamId)}/import/runs`, {}, options);
+  }
+
+  startLinearImport(
+    teamId: string,
+    input: { sourceTeamId: string; apiKey: string },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ id: string }>(
+      `/api/teams/${encodeURIComponent(teamId)}/import/runs`,
+      { method: "POST", body: JSON.stringify({ ...input, source: "linear" }) },
+      options,
+    );
+  }
+
+  controlLinearImport(
+    teamId: string,
+    runId: string,
+    action: "pause" | "resume" | "cancel" | "retry",
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ ok: boolean }>(
+      `/api/teams/${encodeURIComponent(teamId)}/import/runs/${encodeURIComponent(runId)}/control`,
+      { method: "POST", body: JSON.stringify({ action }) },
+      options,
+    );
+  }
+
+  startTeamExport(teamId: string, options: VerkRequestOptions = {}) {
+    return this.request<{ runId: string; jobId: string; expiresAt: string }>(
+      `/api/teams/${encodeURIComponent(teamId)}/export/linear`,
+      { method: "POST" },
+      options,
+    );
+  }
+
+  listTeamExports(teamId: string, options: VerkRequestOptions = {}) {
+    return this.request<{ exports: TeamExport[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/export/linear`,
+      {},
+      options,
+    );
+  }
+
+  downloadTeamExport(teamId: string, runId: string, options: VerkRequestOptions = {}) {
+    return this.request<ArrayBuffer>(
+      `/api/teams/${encodeURIComponent(teamId)}/export/linear/${encodeURIComponent(runId)}`,
+      {}, options, true,
+    );
+  }
+
+  listCustomers(teamId: string, options: VerkRequestOptions = {}) {
+    return this.request<{ customers: CustomerSummary[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/customers`,
+      {},
+      options,
+    );
+  }
+
+  getCustomer(teamId: string, customerId: string, options: VerkRequestOptions = {}) {
+    return this.request<{
+      customer: CustomerSummary & {
+        revision: number;
+        contacts: CustomerContact[];
+        requests: CustomerRequest[];
+      };
+    }>(
+      `/api/teams/${encodeURIComponent(teamId)}/customers/${encodeURIComponent(customerId)}`,
+      {},
+      options,
+    );
+  }
+
+  listCustomerContacts(teamId: string, customerId: string, options: VerkRequestOptions = {}) {
+    return this.request<{ contacts: CustomerContact[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/customers/${encodeURIComponent(customerId)}/contacts`,
+      {},
+      options,
+    );
+  }
+
+  getCustomerRequest(
+    teamId: string,
+    customerId: string,
+    requestId: string,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<CustomerRequest & { updates: CustomerUpdate[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/customers/${encodeURIComponent(customerId)}/requests/${encodeURIComponent(requestId)}`,
+      {},
+      options,
+    );
+  }
+
+  listCustomerRequestUpdates(
+    teamId: string,
+    customerId: string,
+    requestId: string,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ updates: CustomerUpdate[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/customers/${encodeURIComponent(customerId)}/requests/${encodeURIComponent(requestId)}/updates`,
+      {},
+      options,
+    );
+  }
+
+  updateCustomerRequest(
+    teamId: string,
+    customerId: string,
+    requestId: string,
+    input: { updateBody?: string; published?: boolean; status?: string; body?: string },
+    revision: number,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<CustomerRequest & { updates: CustomerUpdate[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/customers/${encodeURIComponent(customerId)}/requests/${encodeURIComponent(requestId)}`,
+      { method: "PATCH", headers: { "If-Match": `"${revision}"` }, body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  archiveCustomerRequest(
+    teamId: string,
+    customerId: string,
+    requestId: string,
+    revision: number,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ id: string; archivedAt: string; revision: number }>(
+      `/api/teams/${encodeURIComponent(teamId)}/customers/${encodeURIComponent(customerId)}/requests/${encodeURIComponent(requestId)}`,
+      { method: "DELETE", headers: { "If-Match": `"${revision}"` } },
+      options,
+    );
+  }
+}
+
+export type VerkPhaseStatus = "PLANNED" | "ACTIVE" | "COMPLETED" | "CANCELLED";
+
+export type VerkPhase = {
+  id: string;
+  projectId: string;
+  name: string;
+  slug: string;
+  goal: string;
+  status: VerkPhaseStatus;
+  position: number;
+  revision: number;
+  startDate: string | null;
+  endDate: string | null;
+  requirementStats: { total: number; satisfied: number };
+  issueCount: number;
+};
+
+export type VerkContextTargetKind = "issue" | "team" | "project" | "cycle";
+
+export type VerkContextSource = {
+  rank: number;
+  sourceType: string;
+  sourceId: string;
+  revision: string | null;
+  contentHash: string | null;
+  tokenEstimate: number;
+  elided: boolean;
+};
+
+export type VerkContextPack = {
+  id: string;
+  kind: VerkContextTargetKind;
+  targetId: string;
+  contentHash: string;
+  tokenEstimate: number;
+  tokenBudget: number;
+  markdown: string;
+  createdAt: string;
+  manifest: { kind: VerkContextTargetKind; targetId: string; items: VerkContextSource[] };
+};
+
+export type VerkChangeProposalKind = "issue.update";
+
+export type IssueProposal = {
+  id: string;
+  kind: VerkChangeProposalKind;
+  status: VerkProposalStatus;
+  issue: { identifier: string; title: string; revision: number };
+  payload: Record<string, unknown>;
+  reason: string | null;
+  baseRevision: number;
+  lastError: string | null;
+  createdAt: string;
+};
+
+export type VerkProposalStatus = "PENDING" | "APPROVED" | "REJECTED" | "APPLIED" | "FAILED";
+
+export type IssueSchedule = {
+  issueId: string;
+  reminders: { id: string; note: string; remindAt: string; revision: number }[];
+  canRepeat: boolean;
+  repeat: null | {
+    id: string;
+    revision: number;
+    userId: string;
+    frequency: Frequency;
+    every: number;
+    nextAt: string;
+    endsAt: string | null;
+    timeZone: string;
+    paused: boolean;
+    canManage: boolean;
+  };
+};
+type Frequency = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
+export type ScheduleAction =
+  | { action: "remind"; at: string; note?: string }
+  | { action: "reschedule"; id: string; revision: number; at: string }
+  | { action: "cancel"; id: string }
+  | {
+      action: "repeat";
+      at: string;
+      frequency: Frequency;
+      every: number;
+      timeZone: string;
+      endsAt?: string | null;
+    }
+  | { action: "pause" | "resume" | "stop"; id: string; revision: number };
+export type CsvSource = {
+  csv: string;
+  mapping?: {
+    title: string;
+    status?: string;
+    description?: string;
+    priority?: string;
+    sourceId?: string;
+  };
+};
+export type CsvPreview = {
+  ready: boolean;
+  totalRows: number;
+  validRows: number;
+  headers: string[];
+  errors: { row: number; field: string; message: string; code: string }[];
+};
+export type CustomerSummary = {
+  id: string;
+  name: string;
+  domain: string;
+  tier: string;
+  arr: number;
+  status: string;
+};
+export type CustomerContact = { id: string; name: string; email: string };
+export type CustomerRequest = {
+  id: string;
+  customerId: string;
+  body: string;
+  status: string;
+  revision: number;
+  archivedAt: string | null;
+};
+export type CustomerUpdate = { id: string; body: string; published: boolean; createdAt: string };
+
+export type TemplateInput = {
+  name: string;
+  description?: string;
+  phases: Array<{ name: string; goal?: string }>;
+};
+export type PhaseTemplate = {
+  id: string;
+  name: string;
+  description: string;
+  phases: Array<{ name: string; goal: string }>;
+  createdById: string;
+  createdAt: string;
+  updatedAt: string;
+};
+export type TeamExport = {
+  id: string;
+  status: string;
+  createdAt: string;
+  expiresAt: string;
+  size: number | null;
+  sha256: string | null;
+};

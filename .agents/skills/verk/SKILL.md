@@ -33,12 +33,12 @@ Before writing Next.js code, read the relevant guide in `node_modules/next/dist/
 Run the repository gates before declaring a source change complete:
 
 ```sh
-npx tsc --noEmit
-npx eslint <changed files>
-npx vitest run
+bunx tsc --noEmit
+bunx eslint <changed files>
+bunx vitest run
 ```
 
-For UI or accessibility changes, also live-verify computed styles and run an appropriate Lighthouse snapshot. If development changes alter MCP behavior, run the focused MCP tests and, when a configured local server and key are available, `npm run mcp:smoke`.
+For UI or accessibility changes, also live-verify computed styles and run an appropriate Lighthouse snapshot. If development changes alter MCP behavior, run the focused MCP tests and, when a configured local server and key are available, `bun run mcp:smoke`.
 
 ## Completion
 

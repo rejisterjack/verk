@@ -17,11 +17,11 @@ The application uses Next.js App Router, React 19, HeroUI v3, Tailwind CSS v4, P
 - `components/`: client/server UI, including `board-view.tsx` and shared controls.
 - `lib/services/`: authoritative domain operations and authorization-aware queries. Reuse these from routes and MCP.
 - `lib/actions/`: UI-facing server actions.
-- `lib/mcp/server.ts`: MCP tool registration and schemas.
+- `lib/mcp/tools/*.ts`: MCP tool definitions by domain; `lib/mcp/server.ts` composes them into the `?tools=` toolsets.
 - `lib/graphql/schema.ts`: GraphQL surface over shared services.
 - `lib/offline/`: IndexedDB cache, outbox, reconciliation, conflict handling, and sync.
 - `lib/validators/`: shared request validation.
-- `prisma/schema.prisma` and `prisma/seed.ts`: persisted model and demo data.
+- `prisma/schema.prisma`: the persisted model. The database is never seeded (ADR 0016).
 - `tests/unit/`, `tests/e2e/`, and `scripts/mcp-smoke.ts`: verification.
 
 Keep route handlers thin. Put reusable business behavior in a service and keep UI, REST, GraphQL, MCP, automation, and offline paths behaviorally aligned. Enforce team boundaries, effective API-key roles, and guest project scope in every read and write path.
@@ -38,7 +38,7 @@ Use the established radius scale: `rounded-md` controls, `rounded-lg` cards, `ro
 - New move/edit operations supersede older queued move/edit operations for the same issue; additive comments, labels, and drafts do not.
 - A move conflict rebases once; a second conflict is parked for manual resolution. Parked operations never re-enter the queue.
 - Retry scheduling uses `nextAttemptAt`; never sleep inside the queue loop.
-- Reconciliation evicts stale seeded IDs when a number now maps to a different server ID. Preserve the 404-drop behavior.
+- Reconciliation evicts stale cached IDs when a number now maps to a different server ID. Preserve the 404-drop behavior.
 - Reorder PATCH bodies must remain exactly `{status, order}`. Extra business keys select the generic update path and can desynchronize `workflowStatusId`.
 - Board column identity prefers `workflowStatusId`. Sync acknowledgements preserve the operation's top-level `columnKey`.
 - Board drag-and-drop keeps self-drop no-op, bounded collision cancellation, Escape cancellation, and the keyboard sensor controls.
@@ -47,18 +47,18 @@ Use the established radius scale: `rounded-md` controls, `rounded-lg` cards, `ro
 
 ## MCP changes
 
-Register tools in `lib/mcp/server.ts` with specific descriptions and Zod input schemas. Reuse services instead of querying Prisma directly unless the established service cannot express the operation. Apply `requireWrite(ctx)` for member writes and `requireWrite(ctx, "ADMIN")` for admin-only tools. Guard guest-visible reads with the same scope used elsewhere.
+Register tools in the matching domain module under `lib/mcp/tools/` (`issues`, `comments`, `bulk`, `discovery`, `team`, `planning`, `operations`, `admin`, `agent`, `runs`, `knowledge`, `resources`) with specific descriptions and Zod input schemas; `lib/mcp/server.ts` composes them into the `?tools=` toolsets. Reuse services instead of querying Prisma directly unless the established service cannot express the operation. Apply `requireWrite(ctx)` for member writes and `requireWrite(ctx, "ADMIN")` for admin-only tools. Guard guest-visible reads with the same scope used elsewhere.
 
-Update `tests/unit/mcp-tools.test.ts` and role tests when the surface or authorization changes. Keep the README MCP inventory and this skill's routing reference accurate if tools are added, removed, or renamed. Exercise `npm run mcp:smoke` against an explicitly configured non-production or disposable instance when end-to-end protocol verification is warranted.
+Update `tests/unit/mcp-tools.test.ts` and role tests when the surface or authorization changes. Keep the README MCP inventory and this skill's routing reference accurate if tools are added, removed, or renamed. Exercise `bun run mcp:smoke` against an explicitly configured non-production or disposable instance when end-to-end protocol verification is warranted.
 
 ## Verification
 
 Run focused tests while iterating, then the required gates:
 
 ```sh
-npx tsc --noEmit
-npx eslint <changed files>
-npx vitest run
+bunx tsc --noEmit
+bunx eslint <changed files>
+bunx vitest run
 ```
 
-For UI work, verify the actual browser state and computed styles with stale caches/service workers disabled. Run Lighthouse for accessibility-relevant changes. Restore demo data if verification moved it.
+For UI work, verify the actual browser state and computed styles with stale caches/service workers disabled. Run Lighthouse for accessibility-relevant changes. The database is never seeded: create any data a check needs through the UI, the API or MCP, and remove what should not stay.

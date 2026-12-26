@@ -1,0 +1,67 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Verk",
+  "version": "0.2.0",
+  "identifier": "dev.verk.desktop",
+  "build": {
+    "devUrl": "http://localhost:23817",
+    "frontendDist": "../../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Verk",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 900,
+        "minHeight": 600,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' http://localhost:23817 http://127.0.0.1:23817; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://localhost:23817 http://127.0.0.1:23817 data: blob:; font-src 'self' data:; connect-src 'self' http://localhost:23817 http://127.0.0.1:23817 ws://localhost:23817 ws://127.0.0.1:23817"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": false,
+    "category": "Productivity",
+    "shortDescription": "Plan projects and track issues with your team",
+    "longDescription": "Organize issues, plan projects, write documents and follow customer requests in one workspace.",
+    "copyright": "Copyright 2026 Verk",
+    "licenseFile": "../../LICENSE",
+    "targets": ["nsis", "msi", "dmg", "appimage", "deb"],
+    "resources": {
+      "../../ui/dist/": "ui/",
+      "linux/dev.verk.desktop.metainfo.xml": "linux/dev.verk.desktop.metainfo.xml"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["verk"]
+      }
+    },
+    "updater": {
+      "pubkey": "",
+      "endpoints": []
+    }
+  }
+}
