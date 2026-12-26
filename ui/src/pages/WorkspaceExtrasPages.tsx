@@ -29,8 +29,8 @@ export function ForgotPasswordPage() {
   };
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-background px-6 py-16">
-      <div className="w-full max-w-[360px] rounded-xl border border-separator bg-surface p-6">
+    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-16">
+      <div className="my-auto w-full max-w-[360px] rounded-xl border border-separator bg-surface p-6">
         <h1 className="text-[20px] font-semibold text-foreground">Reset your password</h1>
         <p className="mt-1 text-[13px] text-muted">
           Enter your email to generate a one-time recovery token for your local Verk account.
@@ -108,8 +108,8 @@ export function ResetPasswordPage() {
   };
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-background px-6 py-16">
-      <div className="w-full max-w-[360px] rounded-xl border border-separator bg-surface p-6">
+    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-16">
+      <div className="my-auto w-full max-w-[360px] rounded-xl border border-separator bg-surface p-6">
         <h1 className="text-[20px] font-semibold text-foreground">Choose a new password</h1>
         {error && (
           <div
@@ -172,8 +172,8 @@ export function InviteAcceptPage({ scope }: { scope: "team" | "workspace" }) {
   };
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-background px-6 py-16">
-      <div className="w-full max-w-[380px] rounded-xl border border-separator bg-surface p-6">
+    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-16">
+      <div className="my-auto w-full max-w-[380px] rounded-xl border border-separator bg-surface p-6">
         <h1 className="text-[20px] font-semibold text-foreground">
           Accept {scope === "workspace" ? "workspace" : "team"} invitation
         </h1>
@@ -241,8 +241,8 @@ export function PublicAskPage() {
   };
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-background px-6 py-16">
-      <div className="w-full max-w-[480px] rounded-xl border border-separator bg-surface p-6">
+    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-16">
+      <div className="my-auto w-full max-w-[480px] rounded-xl border border-separator bg-surface p-6">
         <h1 className="text-[20px] font-semibold text-foreground">
           {infoQuery.data?.heading || `Submit a request${infoQuery.data?.teamName ? ` · ${infoQuery.data.teamName}` : ""}`}
         </h1>
@@ -338,8 +338,8 @@ export function CustomerProgressPage() {
   };
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-background px-6 py-16">
-      <div className="w-full max-w-[460px] rounded-xl border border-separator bg-surface p-6">
+    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-16">
+      <div className="my-auto w-full max-w-[460px] rounded-xl border border-separator bg-surface p-6">
         <h1 className="text-[20px] font-semibold text-foreground">Customer request progress</h1>
         <form className="mt-4 flex gap-2" onSubmit={onLookup}>
           <input
@@ -424,7 +424,7 @@ export function MyIssuesPage() {
         icon={<IconIssues size={15} />}
         title="My Issues"
       />
-      <div className="flex-1 overflow-auto p-6">
+      <div className="verk-scroll-thin flex-1 overflow-auto p-6">
         {query.isLoading ? (
           <SkeletonRows count={6} />
         ) : !query.data?.issues?.length ? (
@@ -494,7 +494,7 @@ export function CanonicalWorkspaceRedirect({ target }: { target: string }) {
   }, [identifier, navigate, target, teamKey]);
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-background text-[13px] text-muted">
+    <div className="flex h-dvh items-center justify-center overflow-hidden overscroll-none bg-background text-[13px] text-muted">
       Opening Verk…
     </div>
   );

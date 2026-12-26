@@ -158,7 +158,7 @@ export function CustomersPage() {
               title="No customers yet"
             />
           ) : (
-            <div className="overflow-x-auto border-y border-separator">
+            <div className="verk-scroll-thin overflow-x-auto border-y border-separator">
               <table className="w-full text-left text-[12px]">
                 <thead className="border-b border-separator bg-surface/70 text-[12px] font-medium text-muted">
                   <tr>
@@ -216,7 +216,7 @@ export function CustomersPage() {
 
         {/* Customer Inspector */}
         {selected && (
-          <aside className="animate-verk-slide-in flex overflow-y-auto w-full max-w-[380px] shrink-0 flex-col border-l border-separator bg-surface p-4 shadow-dialog sm:w-96">
+          <aside className="animate-verk-slide-in verk-scroll-thin flex w-full max-w-[380px] shrink-0 flex-col overflow-y-auto border-l border-separator bg-surface p-4 shadow-dialog sm:w-96">
             <div className="flex items-start justify-between gap-2 border-b border-separator pb-3">
               <div className="flex items-center gap-2.5">
                 <Avatar name={selected.name} size="lg" />

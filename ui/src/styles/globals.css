@@ -78,6 +78,14 @@
   --shadow-card: 0 1px 2px oklch(0.25 0.02 250 / 0.06);
   --shadow-popover: 0 4px 12px oklch(0.25 0.02 250 / 0.1), 0 1px 3px oklch(0.25 0.02 250 / 0.06);
   --shadow-dialog: 0 24px 48px oklch(0.22 0.02 250 / 0.18), 0 8px 16px oklch(0.22 0.02 250 / 0.08);
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: color-mix(in oklab, var(--foreground) 22%, transparent);
+  --scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 38%, transparent);
+  --scrollbar-thumb-active: color-mix(in oklab, var(--foreground) 54%, transparent);
+  --control-border: color-mix(in oklab, var(--muted) 65%, var(--separator));
+  --icon-check: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'></polyline></svg>");
+  --icon-dash: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'><line x1='5' y1='12' x2='19' y2='12'></line></svg>");
+  --icon-chevron-down: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235a606c' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'></polyline></svg>");
   color-scheme: light;
 }
 
@@ -115,6 +123,12 @@
   --shadow-card: 0 1px 2px oklch(0.08 0.01 250 / 0.4);
   --shadow-popover: 0 8px 20px oklch(0.06 0.01 250 / 0.45), 0 2px 6px oklch(0.06 0.01 250 / 0.3);
   --shadow-dialog: 0 24px 56px oklch(0.04 0.01 250 / 0.65), 0 8px 20px oklch(0.04 0.01 250 / 0.4);
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: color-mix(in oklab, var(--foreground) 22%, transparent);
+  --scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 38%, transparent);
+  --scrollbar-thumb-active: color-mix(in oklab, var(--foreground) 54%, transparent);
+  --control-border: color-mix(in oklab, var(--muted) 65%, var(--separator));
+  --icon-chevron-down: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a6adb8' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'></polyline></svg>");
   color-scheme: dark;
 }
 
@@ -180,10 +194,14 @@
 :root[data-contrast="high"] {
   --muted: oklch(0.36 0.02 250);
   --separator: oklch(0.66 0.015 95);
+  --scrollbar-thumb: color-mix(in oklab, var(--foreground) 40%, transparent);
+  --scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 60%, transparent);
 }
 .dark[data-contrast="high"] {
   --muted: oklch(0.82 0.02 250);
   --separator: oklch(0.45 0.02 250);
+  --scrollbar-thumb: color-mix(in oklab, var(--foreground) 40%, transparent);
+  --scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 60%, transparent);
 }
 
 @theme inline {
@@ -232,6 +250,10 @@
   body,
   #root {
     height: 100%;
+    width: 100%;
+    margin: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
   }
 
   body {
@@ -356,30 +378,395 @@
   }
 }
 
-/* Sleek thin scrollbars */
+/* Sleek thin scrollbars across all scrollable elements (never raw OS white bars).
+   Chromium / WebView2 / Safari use ::-webkit-scrollbar for rounded pill thumbs
+   with zero arrow buttons; Firefox uses scrollbar-width / scrollbar-color fallback. */
+.verk-scroll-thin {
+  overscroll-behavior: contain;
+}
+
+*::-webkit-scrollbar,
 .verk-scroll-thin::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
+
+*::-webkit-scrollbar-track,
 .verk-scroll-thin::-webkit-scrollbar-track {
-  background: transparent;
+  background: var(--scrollbar-track);
 }
+
+*::-webkit-scrollbar-button,
 .verk-scroll-thin::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
 }
+
+*::-webkit-scrollbar-corner,
+.verk-scroll-thin::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb,
 .verk-scroll-thin::-webkit-scrollbar-thumb {
-  background: color-mix(in oklab, var(--foreground) 16%, transparent);
+  background-color: var(--scrollbar-thumb);
   border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
+
+*::-webkit-scrollbar-thumb:hover,
 .verk-scroll-thin::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in oklab, var(--foreground) 30%, transparent);
+  background-color: var(--scrollbar-thumb-hover);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
+
+*::-webkit-scrollbar-thumb:active,
+.verk-scroll-thin::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-active);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
 @supports not selector(::-webkit-scrollbar) {
-  .verk-scroll-thin {
+  *,
+  .verk-scroll-thin,
+  select::picker(select) {
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklab, var(--foreground) 18%, transparent) transparent;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+}
+
+/* Custom accessible checkboxes & radio buttons */
+input[type="checkbox"] {
+  --checkbox-size: 0.9375rem;
+  --checkbox-icon-size: 0.65rem;
+  --checkbox-icon: var(--icon-check);
+
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  inline-size: var(--checkbox-size);
+  block-size: var(--checkbox-size);
+  margin: 0;
+  border: 1.5px solid var(--control-border);
+  border-radius: 0.25rem;
+  background-color: var(--field-background);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+input[type="checkbox"]::before {
+  content: "";
+  inline-size: var(--checkbox-icon-size);
+  block-size: var(--checkbox-icon-size);
+  background-color: var(--accent-foreground);
+  -webkit-mask: var(--checkbox-icon) no-repeat center / contain;
+  mask: var(--checkbox-icon) no-repeat center / contain;
+  transform: scale(0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  input[type="checkbox"]::before {
+    transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+input[type="checkbox"]:hover:not(:disabled):not(:checked):not(:indeterminate) {
+  border-color: var(--accent);
+  background-color: color-mix(in oklab, var(--accent) 8%, var(--field-background));
+}
+
+input[type="checkbox"]:is(:checked, :indeterminate) {
+  border-color: var(--accent);
+  background-color: var(--accent);
+}
+
+input[type="checkbox"]:indeterminate {
+  --checkbox-icon: var(--icon-dash);
+}
+
+input[type="checkbox"]:is(:checked, :indeterminate)::before {
+  transform: scale(1);
+}
+
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--accent) 80%, transparent);
+  outline-offset: 2px;
+}
+
+input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+input[type="radio"] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  margin: 0;
+  border: 1.5px solid var(--control-border);
+  border-radius: 9999px;
+  background-color: var(--field-background);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+input[type="radio"]::before {
+  content: "";
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: 9999px;
+  background-color: var(--accent-foreground);
+  transform: scale(0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  input[type="radio"]::before {
+    transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+input[type="radio"]:hover:not(:disabled):not(:checked) {
+  border-color: var(--accent);
+  background-color: color-mix(in oklab, var(--accent) 8%, var(--field-background));
+}
+
+input[type="radio"]:checked {
+  border-color: var(--accent);
+  background-color: var(--accent);
+}
+
+input[type="radio"]:checked::before {
+  transform: scale(1);
+}
+
+input[type="radio"]:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--accent) 80%, transparent);
+  outline-offset: 2px;
+}
+
+input[type="radio"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+@media (forced-colors: active) {
+  input[type="checkbox"],
+  input[type="radio"] {
+    border-color: ButtonText;
+    background-color: Field;
+  }
+
+  input[type="checkbox"]:is(:checked, :indeterminate),
+  input[type="radio"]:checked {
+    border-color: Highlight;
+    background-color: Highlight;
+  }
+
+  input[type="checkbox"]::before,
+  input[type="radio"]::before {
+    background-color: HighlightText;
+  }
+}
+
+/* Native date/time inputs pickers match active color scheme cleanly */
+:is(input[type="date"], input[type="time"], input[type="datetime-local"])::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  border-radius: 0.25rem;
+  opacity: 0.7;
+  transition: opacity 140ms ease;
+}
+
+:is(input[type="date"], input[type="time"], input[type="datetime-local"])::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+/* Custom accessible selects (base-select in Chromium 135+/WebView2/Safari 27+ with fallback) */
+select:not(.verk-select-overlay):not(.opacity-0) {
+  color: var(--foreground);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+select:not(.verk-select-overlay):not(.opacity-0):not(.bg-transparent) {
+  background-color: var(--field-background);
+  border-color: var(--separator);
+}
+
+select:not(.verk-select-overlay):not(.opacity-0):not(.bg-transparent):hover:not(:disabled) {
+  border-color: var(--control-border);
+}
+
+select.bg-transparent {
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+select:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+select option {
+  background-color: var(--overlay);
+  color: var(--foreground);
+}
+
+@supports (appearance: base-select) {
+  select,
+  select::picker(select) {
+    appearance: base-select;
+  }
+
+  select:not(.verk-select-overlay):not(.opacity-0) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-inline: 0.625rem 0.5rem;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  select:not(.verk-select-overlay):not(.opacity-0).bg-transparent {
+    border: 0;
+    background-color: transparent;
+    padding-inline: 0.125rem;
+    gap: 0.375rem;
+  }
+
+  select:not(.verk-select-overlay):not(.opacity-0):not(.bg-transparent) {
+    border-width: 1px;
+    border-style: solid;
+  }
+
+  select:not(.verk-select-overlay):not(.opacity-0)::picker-icon {
+    content: "";
+    display: inline-block;
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+    flex-shrink: 0;
+    background-color: var(--muted);
+    -webkit-mask: var(--icon-chevron-down) no-repeat center / contain;
+    mask: var(--icon-chevron-down) no-repeat center / contain;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    select:not(.verk-select-overlay):not(.opacity-0)::picker-icon {
+      transition: rotate 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  }
+
+  select:not(.verk-select-overlay):not(.opacity-0):open::picker-icon {
+    rotate: 180deg;
+    background-color: var(--foreground);
+  }
+
+  select:not(.verk-select-overlay):not(.opacity-0):not(.bg-transparent):open {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  /* Icon-overlay select (e.g. IssuesPage list-row priority trigger): keep trigger
+     transparent without opacity:0 so ::picker(select) stays fully opaque & themed. */
+  select.verk-select-overlay {
+    display: block;
+    color: transparent;
+    background-color: transparent;
+    border: 0;
+    padding: 0;
+    box-shadow: none;
+    cursor: pointer;
+  }
+
+  select.verk-select-overlay::picker-icon {
+    display: none;
+  }
+
+  select::picker(select) {
+    margin-block-start: 0.25rem;
+    padding: 0.25rem;
+    border: 1px solid var(--separator);
+    border-radius: var(--radius-card);
+    background-color: var(--overlay);
+    color: var(--foreground);
+    box-shadow: var(--shadow-popover);
+    min-inline-size: max(anchor-size(width), 9rem);
+    max-block-size: min(18rem, 45dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  select.verk-select-overlay::picker(select),
+  select.opacity-0::picker(select) {
+    min-inline-size: 9rem;
+  }
+
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.375rem 0.5rem;
+    border-radius: var(--radius-control);
+    font-size: 0.75rem;
+    line-height: 1.35;
+    color: var(--foreground);
+    background-color: transparent;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  select option:hover,
+  select option:focus-visible {
+    background-color: var(--default);
+    outline: none;
+  }
+
+  select option:checked {
+    background-color: var(--accent-soft);
+    color: var(--accent-soft-foreground);
+    font-weight: 500;
+  }
+
+  select option::checkmark {
+    order: 2;
+    margin-inline-start: auto;
+    color: var(--accent);
+    font-size: 0.75rem;
+  }
+}
+
+@supports not (appearance: base-select) {
+  select.verk-select-overlay {
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  select:not(.verk-select-overlay):not(.opacity-0) {
+    appearance: none;
+    background-image: var(--icon-chevron-down);
+    background-repeat: no-repeat;
+    background-position: right 0.5rem center;
+    background-size: 0.875rem 0.875rem;
+    padding-inline-end: 1.75rem;
   }
 }
 
@@ -458,6 +845,9 @@ button:disabled {
 }
 .workspace {
   container: workspace / inline-size;
+}
+.workspace > * {
+  min-height: 0;
 }
 .workspace > div > header {
   flex-shrink: 0;
@@ -571,7 +961,7 @@ button:disabled {
   .workspace :is(input, select, button[type="submit"]) {
     min-height: 34px;
   }
-  .workspace input[type="checkbox"] {
+  .workspace :is(input[type="checkbox"], input[type="radio"]) {
     min-height: 0;
   }
 }
@@ -772,6 +1162,11 @@ button:disabled {
   background: var(--field-background);
   font-size: 14px;
   font-weight: 400;
+}
+@supports not (appearance: base-select) {
+  .creation-form select {
+    padding-inline-end: 1.75rem;
+  }
 }
 .creation-form :is(select, input):focus-visible {
   outline: 2px solid var(--accent);

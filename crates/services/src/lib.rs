@@ -28,6 +28,7 @@ pub mod portfolio_and_templates;
 pub mod reporting;
 pub mod schedules;
 pub mod secrets;
+pub mod skill_bundle;
 pub mod storage;
 pub mod teams;
 pub mod views_search;

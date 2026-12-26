@@ -109,7 +109,7 @@ export function TriagePage() {
   }, [active, decideMut, items]);
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       <PageHeader
         actions={
           <div className="hidden items-center gap-2 text-[11px] text-muted sm:flex">
@@ -130,13 +130,15 @@ export function TriagePage() {
       />
 
       {triageQuery.isError ? (
-        <LoadError query={triageQuery} />
+        <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
+          <LoadError query={triageQuery} />
+        </div>
       ) : triageQuery.isLoading ? (
-        <div className="p-5">
+        <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
           <SkeletonRows count={5} />
         </div>
       ) : items.length === 0 ? (
-        <div className="p-5">
+        <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
           <EmptyState
             description="All incoming requests have been reviewed. Nice work keeping the queue spotless."
             icon={<IconTriage size={18} />}
@@ -301,7 +303,7 @@ export function InboxPage() {
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       <PageHeader
         actions={
           <div className="flex items-center gap-2">
@@ -339,13 +341,15 @@ export function InboxPage() {
       />
 
       {inboxQuery.isError ? (
-        <LoadError query={inboxQuery} />
+        <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
+          <LoadError query={inboxQuery} />
+        </div>
       ) : inboxQuery.isLoading ? (
-        <div className="p-5">
+        <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
           <SkeletonRows count={5} />
         </div>
       ) : items.length === 0 ? (
-        <div className="p-5">
+        <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
           <EmptyState
             description={
               filter === "unread"

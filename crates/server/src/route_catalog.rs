@@ -318,6 +318,8 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/mcp", GET => mcp::mcp_probe_get, POST => mcp::mcp_root_post);
     route!(builder, "/api/mcp/readonly", GET => mcp::mcp_probe_get, POST => mcp::mcp_readonly_post);
     route!(builder, "/api/mcp/teams/{teamId}", GET => mcp::mcp_probe_get, POST => mcp::mcp_team_post);
+    route!(builder, "/api/mcp/skill.md", GET => rest_completion::mcp_skill_md_get);
+    route!(builder, "/api/mcp/skill.zip", GET => rest_completion::mcp_skill_zip_get);
 
     // Well-known discovery, OAuth 2.1 MCP client lookup & connected apps, SAML, Passkeys, SSO, sessions
     route!(builder, "/.well-known/oauth-authorization-server", GET => rest_completion::oauth_authorization_server_metadata);

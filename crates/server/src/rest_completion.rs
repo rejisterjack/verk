@@ -113,10 +113,38 @@ pub async fn verk_agent_well_known(State(services): State<AppServices>) -> Json<
         "version": env!("CARGO_PKG_VERSION"),
         "mcpEndpoint": format!("{base}/api/mcp"),
         "mcpReadonlyEndpoint": format!("{base}/api/mcp/readonly"),
+        "skillMdEndpoint": format!("{base}/api/mcp/skill.md"),
+        "skillZipEndpoint": format!("{base}/api/mcp/skill.zip"),
         "graphqlEndpoint": format!("{base}/api/graphql"),
         "openapiEndpoint": format!("{base}/api/openapi"),
         "llmsTxt": format!("{base}/llms.txt"),
     }))
+}
+
+pub async fn mcp_skill_md_get() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
+            (header::CONTENT_DISPOSITION, "inline; filename=\"SKILL.md\""),
+        ],
+        verk_services::skill_bundle::VERK_SKILL_MD,
+    )
+        .into_response()
+}
+
+pub async fn mcp_skill_zip_get() -> ApiResult<Response> {
+    let bytes = verk_services::skill_bundle::build_skill_zip()?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"verk-skill.zip\"",
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 // ---------------------------------------------------------------------------

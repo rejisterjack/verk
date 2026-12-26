@@ -255,6 +255,7 @@ fn menu_section(id: &str) -> Option<&'static str> {
         "menu-go-docs" => Some("docs"),
         "menu-go-customers" => Some("customers"),
         "menu-go-agents" => Some("agents"),
+        "menu-go-mcp" => Some("mcp"),
         "menu-settings" => Some("settings"),
         _ => None,
     }
@@ -618,17 +619,85 @@ async fn setup_mcp_client(
     let target = match client.to_lowercase().as_str() {
         "cursor" => home.join(".cursor").join("mcp.json"),
         "claude" => home.join(".claude").join("mcp.json"),
+        "claude-code" => home.join(".claude.json"),
         "codex" => home.join(".codex").join("mcp.json"),
         "vscode" => home.join(".vscode").join("mcp.json"),
         "windsurf" => home
             .join(".codeium")
             .join("windsurf")
             .join("mcp_config.json"),
+        "postqode" => home.join(".postqode").join("mcp.json"),
         other => return Err(format!("Unsupported MCP client: {other}")),
     };
 
     write_mcp_client_config(&target, &state.server_url, api_key.as_deref().unwrap_or(""))?;
     Ok(target.display().to_string())
+}
+
+/// Writes the canonical Verk AI Agent skill bundle (`SKILL.md` + `references/*.md` + `agents/openai.yaml`)
+/// into `target_dir` safely without traversing symlinked parent directories.
+pub fn write_verk_skill_bundle(target_dir: &Path) -> Result<usize, String> {
+    reject_symlinked_parents(target_dir)?;
+    if target_dir
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return Err("Refusing to write into a symlinked skill directory".to_string());
+    }
+    std::fs::create_dir_all(target_dir).map_err(|e| e.to_string())?;
+    let mut written = 0usize;
+    for (rel_path, content) in verk_services::skill_bundle::skill_bundle_files() {
+        let dest = target_dir.join(rel_path);
+        reject_symlinked_parents(&dest)?;
+        if dest
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            return Err(format!(
+                "Refusing to overwrite symlinked skill file {rel_path}"
+            ));
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let temp = dest.with_extension(format!("tmp-{}", verk_domain::new_id()));
+        let write_result = (|| -> Result<(), String> {
+            let mut options = OpenOptions::new();
+            options.create_new(true).write(true);
+            let mut file = options.open(&temp).map_err(|e| e.to_string())?;
+            file.write_all(content.as_bytes())
+                .map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())?;
+            std::fs::rename(&temp, &dest).map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        if write_result.is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+        write_result?;
+        written += 1;
+    }
+    Ok(written)
+}
+
+/// One-click installer for the Verk AI agent skill (`SKILL.md` + references).
+#[tauri::command]
+async fn install_verk_skill(target: String) -> Result<String, String> {
+    let home = directories::BaseDirs::new()
+        .map(|b| b.home_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let dest = match target.to_lowercase().as_str() {
+        "cursor" => home.join(".cursor").join("skills").join("verk"),
+        "claude" => home.join(".claude").join("skills").join("verk"),
+        "codex" => home.join(".codex").join("skills").join("verk"),
+        "postqode" => home.join(".postqode").join("skills").join("verk"),
+        "agents" => home.join(".agents").join("skills").join("verk"),
+        other => return Err(format!("Unsupported skill target: {other}")),
+    };
+
+    let count = write_verk_skill_bundle(&dest)?;
+    Ok(format!("Installed {count} files to {}", dest.display()))
 }
 
 pub fn run() {
@@ -869,6 +938,7 @@ pub fn run() {
             trigger_local_backup,
             rollback_last_upgrade,
             setup_mcp_client,
+            install_verk_skill,
         ])
         .run(tauri::generate_context!());
 

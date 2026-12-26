@@ -191,7 +191,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
                 {plan.validRows} of {plan.totalRows} rows valid
               </p>
               {plan.errors.length > 0 && (
-                <ul className="max-h-44 overflow-auto break-words text-danger">
+                <ul className="verk-scroll-thin max-h-44 overflow-auto break-words text-danger">
                   {plan.errors.map((err, index) => (
                     <li key={index}>
                       Row {err.row} · {err.field} · {err.message}

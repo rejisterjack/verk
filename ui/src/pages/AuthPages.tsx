@@ -11,7 +11,7 @@ function AuthShell({ children, wide = false }: { children: ReactNode; wide?: boo
   const { isDark, toggleTheme } = useAppearance();
 
   return (
-    <main className="auth-page relative flex min-h-dvh items-center justify-center px-6 py-16">
+    <main className="auth-page verk-scroll-thin relative flex h-dvh flex-col items-center overflow-y-auto px-6 py-16">
       <div
         aria-hidden="true"
         className="auth-lines pointer-events-none absolute inset-0 overflow-hidden text-accent"
@@ -43,7 +43,7 @@ function AuthShell({ children, wide = false }: { children: ReactNode; wide?: boo
       </button>
 
       <div
-        className={`auth-form animate-verk-rise relative w-full ${wide ? "max-w-sm" : "max-w-[340px]"}`}
+        className={`auth-form animate-verk-rise relative my-auto w-full ${wide ? "max-w-sm" : "max-w-[340px]"}`}
       >
         <img alt="" className="mx-auto mb-5 size-11 rounded-xl shadow-popover" src="/icon.svg" />
         {children}

@@ -76,6 +76,9 @@ const CanonicalWorkspaceRedirect = lazy(() =>
 const OAuthAuthorizePage = lazy(() =>
   import("./pages/OAuthAuthorizePage").then((m) => ({ default: m.OAuthAuthorizePage })),
 );
+const McpHubPage = lazy(() =>
+  import("./pages/McpHubPage").then((m) => ({ default: m.McpHubPage })),
+);
 
 function RouteFallback() {
   return (
@@ -160,6 +163,7 @@ export function App() {
             <Route element={<DocsPage />} path="docs" />
             <Route element={<CustomersPage />} path="customers" />
             <Route element={<AnalyticsPage />} path="insights" />
+            <Route element={<McpHubPage />} path="mcp" />
             <Route element={<AgentsPage />} path="agents" />
             <Route element={<DeletedIssuesPage />} path="deleted" />
             <Route element={<AccountPage />} path="account" />

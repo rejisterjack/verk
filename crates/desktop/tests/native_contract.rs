@@ -100,6 +100,18 @@ fn readiness_probe_and_deep_links_are_deterministic() {
         "http://127.0.0.1:23817/api/mcp"
     );
     assert!(parsed["mcpServers"]["verk"].get("headers").is_none());
+
+    // Verk AI agent skill bundle installer writes SKILL.md + references atomically.
+    let skill_dir = root.join("skills").join("verk");
+    let count = verk_desktop_lib::write_verk_skill_bundle(&skill_dir).unwrap();
+    assert!(count >= 5);
+    assert!(skill_dir.join("SKILL.md").is_file());
+    assert!(
+        skill_dir
+            .join("references")
+            .join("mcp-operations.md")
+            .is_file()
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 

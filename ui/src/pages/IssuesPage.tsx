@@ -887,7 +887,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                               >
                                 <PriorityIcon priority={issue.priority} size={14} />
                                 <select
-                                  className="absolute inset-0 size-full opacity-0"
+                                  className="verk-select-overlay absolute inset-0 size-full"
                                   aria-label={`Change priority for ${issue.identifier}`}
                                   value={issue.priority}
                                   onChange={(event) =>

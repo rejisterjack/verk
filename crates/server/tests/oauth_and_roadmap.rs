@@ -586,4 +586,39 @@ async fn mcp_oauth21_discovery_pkce_refresh_and_connected_app_revoke() {
     )
     .await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // 11. Verk AI Agent Skill distribution endpoints serve SKILL.md and verk-skill.zip
+    let md_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/mcp/skill.md")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(md_resp.status(), StatusCode::OK);
+    let md_bytes = axum::body::to_bytes(md_resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&md_bytes).contains("# Verk"));
+
+    let zip_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/mcp/skill.zip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(zip_resp.status(), StatusCode::OK);
+    let zip_bytes = axum::body::to_bytes(zip_resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    assert!(zip_bytes.starts_with(b"PK"));
 }

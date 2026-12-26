@@ -30,7 +30,7 @@ export function PublicSharePage() {
   });
 
   return (
-    <main className="min-h-screen px-5 py-10 text-foreground sm:px-8 sm:py-16">
+    <main className="verk-scroll-thin h-dvh overflow-y-auto px-5 py-10 text-foreground sm:px-8 sm:py-16">
       <div className="mx-auto max-w-3xl">
         <header className="mb-10 flex items-center justify-between border-b border-separator pb-4">
           <div className="flex items-center gap-2.5">

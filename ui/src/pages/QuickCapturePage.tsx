@@ -58,8 +58,8 @@ export function QuickCapturePage() {
   };
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-surface p-2">
-      <div className="animate-verk-rise w-full max-w-lg overflow-hidden rounded-xl border border-separator bg-overlay shadow-popover">
+    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-surface p-2">
+      <div className="animate-verk-rise my-auto w-full max-w-lg overflow-hidden rounded-xl border border-separator bg-overlay shadow-popover">
         {/* Composer Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator bg-surface/60 px-4 py-2.5">
           <div className="flex items-center gap-2">

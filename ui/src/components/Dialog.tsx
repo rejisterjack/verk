@@ -28,7 +28,7 @@ export function Dialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <section className="animate-verk-rise max-h-[78dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-separator bg-overlay p-5 shadow-dialog">
+      <section className="animate-verk-rise verk-scroll-thin max-h-[78dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-separator bg-overlay p-5 shadow-dialog">
         <div className="mb-4 flex items-center justify-between">
           <h2 id={heading} className="text-[16px] font-semibold">
             {title}

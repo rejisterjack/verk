@@ -245,7 +245,7 @@ export function Layout() {
 
   if (meQuery.isLoading) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-background text-muted">
+      <div className="flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden overscroll-none bg-background text-muted">
         <img alt="Verk" className="h-8 w-8 rounded-lg animate-verk-pulse-soft" src="/icon.svg" />
         <span className="text-[12px] font-medium">Loading workspace…</span>
       </div>
@@ -254,7 +254,7 @@ export function Layout() {
 
   if (meQuery.isError && !(meQuery.error instanceof VerkApiError && meQuery.error.status === 401)) {
     return (
-      <main className="flex h-dvh flex-col items-center justify-center gap-4">
+      <main className="flex h-dvh flex-col items-center justify-center gap-4 overflow-hidden overscroll-none">
         <h1 className="text-[18px] font-semibold">Couldn’t open your workspace</h1>
         <button
           className="rounded-md bg-accent px-4 py-2 text-accent-foreground"
@@ -272,7 +272,7 @@ export function Layout() {
   if (identifier) {
     if (!/^[a-z0-9_]+-[1-9]\d*$/i.test(identifier) || linkedTeams.length !== 1 || !activeTeam) {
       return (
-        <main className="flex h-dvh flex-col items-center justify-center gap-3">
+        <main className="flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden overscroll-none">
           <h1 className="font-semibold">Could not match this issue to a team</h1>
           <p className="text-sm text-muted">Check the issue key and your team access.</p>
           <NavLink className="text-accent underline" to={teams[0] ? `/t/${teams[0].slug}/issues` : "/onboarding"}>Open Verk</NavLink>
@@ -329,7 +329,7 @@ export function Layout() {
   };
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-surface select-none">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-surface select-none">
       {/* Team Switcher Header */}
       <div className="relative flex h-[var(--toolbar-h)] shrink-0 items-center justify-between gap-1 border-b border-separator/80 px-2.5">
         <div ref={teamMenuRef} className="relative min-w-0 flex-1">
@@ -434,7 +434,7 @@ export function Layout() {
       {/* Scrollable Navigation Groups */}
       <nav
         aria-label="Workspace navigation"
-        className="workspace-nav verk-scroll-thin flex-1 space-y-2 overflow-y-auto px-2.5 py-2"
+        className="workspace-nav verk-scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-2.5 py-2"
       >
         {groups.map((group) => {
           const isCollapsed = Boolean(collapsedGroups[group.id]);
@@ -586,12 +586,12 @@ export function Layout() {
   );
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-background text-foreground">
+    <div className="flex h-dvh w-full overflow-hidden overscroll-none bg-background text-foreground">
       {/* Desktop Sidebar */}
       {!sidebarCollapsed && (
         <aside
           aria-label="Sidebar"
-          className="hidden w-[var(--sidebar-w)] shrink-0 border-r border-separator md:block"
+          className="hidden h-full w-[var(--sidebar-w)] shrink-0 overflow-hidden border-r border-separator md:block"
         >
           {sidebarContent}
         </aside>
@@ -613,7 +613,7 @@ export function Layout() {
           />
           <aside
             aria-label="Mobile navigation"
-            className="animate-verk-drawer-in relative z-10 w-64 max-w-[85vw] border-r border-separator bg-surface shadow-dialog"
+            className="animate-verk-drawer-in relative z-10 h-full w-64 max-w-[85vw] overflow-hidden border-r border-separator bg-surface shadow-dialog"
           >
             {sidebarContent}
           </aside>
@@ -621,7 +621,7 @@ export function Layout() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Compact mobile bar / collapsed desktop restore bar */}
         <div
           className={`flex h-10 shrink-0 items-center justify-between border-b border-separator bg-surface/80 px-3 ${
@@ -660,7 +660,7 @@ export function Layout() {
           </button>
         </div>
 
-        <main className="workspace verk-scroll-thin flex-1 overflow-y-auto bg-background">
+        <main className="workspace flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none bg-background">
           <Outlet key={activeTeam.id} context={{ team: activeTeam, user: meQuery.data?.user }} />
         </main>
       </div>
@@ -678,7 +678,7 @@ export function Layout() {
           role="dialog"
         >
           <div
-            className="animate-verk-rise max-h-[90dvh] overflow-y-auto w-full max-w-md rounded-xl border border-separator bg-overlay p-5 shadow-dialog"
+            className="animate-verk-rise verk-scroll-thin max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-separator bg-overlay p-5 shadow-dialog"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-separator pb-3">
