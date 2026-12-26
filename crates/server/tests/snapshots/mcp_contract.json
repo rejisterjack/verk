@@ -1,0 +1,1619 @@
+{
+  "protocolVersion": "2025-06-18",
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get team"
+      },
+      "description": "Get authenticated team settings and key.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_team",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Get team",
+      "toolsets": [
+        "full",
+        "core",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List statuses"
+      },
+      "description": "List workflow statuses for the team.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_statuses",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List statuses",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List members"
+      },
+      "description": "List team members and their roles.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_members",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List members",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List labels"
+      },
+      "description": "List team labels.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_labels",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List labels",
+      "toolsets": [
+        "full",
+        "linear",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List issues"
+      },
+      "description": "List issues in the team with optional filters.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "search": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_issues",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List issues",
+      "toolsets": [
+        "full",
+        "core",
+        "linear",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get issue"
+      },
+      "description": "Get an issue by id, number, or key (e.g. ENG-42).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "get_issue",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Get issue",
+      "toolsets": [
+        "full",
+        "core",
+        "linear",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Create issue"
+      },
+      "description": "Create a new issue in the team.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "assigneeId": {
+            "type": "string"
+          },
+          "cycleId": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "name": "create_issue",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Create issue",
+      "toolsets": [
+        "full",
+        "core"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Update issue"
+      },
+      "description": "Update an existing issue with optional revision check.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "update_issue",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Update issue",
+      "toolsets": [
+        "full",
+        "core"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Archive issue"
+      },
+      "description": "Archive an issue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "archive_issue",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Archive issue",
+      "toolsets": [
+        "full",
+        "core"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Restore issue"
+      },
+      "description": "Restore an archived issue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "restore_issue",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Restore issue",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Delete issue"
+      },
+      "description": "Soft-delete an issue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "delete_issue",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Delete issue",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List comments"
+      },
+      "description": "List comments on an issue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "list_comments",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List comments",
+      "toolsets": [
+        "full",
+        "core",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Add comment"
+      },
+      "description": "Add a comment to an issue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue",
+          "body"
+        ],
+        "type": "object"
+      },
+      "name": "add_comment",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Add comment",
+      "toolsets": [
+        "full",
+        "core"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Create label"
+      },
+      "description": "Create a new label.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "create_label",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Create label",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Add relation"
+      },
+      "description": "Relate two issues (BLOCKS, RELATED, DUPLICATE, etc.).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fromIssue": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "toIssue": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fromIssue",
+          "toIssue",
+          "type"
+        ],
+        "type": "object"
+      },
+      "name": "add_relation",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Add relation",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List relations"
+      },
+      "description": "List relations for an issue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "list_relations",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List relations",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Search"
+      },
+      "description": "Full-text search across team issues, comments, and projects.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "search",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Search",
+      "toolsets": [
+        "full",
+        "core",
+        "linear",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Find similar issues"
+      },
+      "description": "Search for existing issues matching a title before creating duplicates.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "name": "find_similar_issues",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Find similar issues",
+      "toolsets": [
+        "full",
+        "core",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List views"
+      },
+      "description": "List saved views.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_views",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List views",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List triage"
+      },
+      "description": "List issues in the triage queue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_triage",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List triage",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Triage issue"
+      },
+      "description": "Accept, decline, duplicate, or snooze a triage issue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issueId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issueId",
+          "decision"
+        ],
+        "type": "object"
+      },
+      "name": "triage_issue",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Triage issue",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List automations"
+      },
+      "description": "List team automation rules (Admin).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_automations",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List automations",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List cycles"
+      },
+      "description": "List team cycles.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_cycles",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List cycles",
+      "toolsets": [
+        "full",
+        "linear",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Create cycle"
+      },
+      "description": "Create a cycle.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "endDate": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startDate": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "startDate",
+          "endDate"
+        ],
+        "type": "object"
+      },
+      "name": "create_cycle",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Create cycle",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List projects"
+      },
+      "description": "List team projects.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_projects",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List projects",
+      "toolsets": [
+        "full",
+        "linear",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Create project"
+      },
+      "description": "Create a project.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "create_project",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Create project",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List phases"
+      },
+      "description": "List phases of a project.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "type": "object"
+      },
+      "name": "list_phases",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List phases",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List initiatives"
+      },
+      "description": "List team initiatives.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_initiatives",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List initiatives",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Create initiative"
+      },
+      "description": "Create an initiative.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "create_initiative",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Create initiative",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List releases"
+      },
+      "description": "List team releases.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_releases",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List releases",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Create release"
+      },
+      "description": "Create a release.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "create_release",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Create release",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List documents"
+      },
+      "description": "List team documents.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_documents",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List documents",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Create document"
+      },
+      "description": "Create a team document.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "name": "create_document",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Create document",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Update document"
+      },
+      "description": "Update a document with baseBody conflict protection.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "baseBody": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "update_document",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Update document",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List knowledge spaces"
+      },
+      "description": "List workspace knowledge spaces.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_knowledge_spaces",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List knowledge spaces",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List customers"
+      },
+      "description": "List team customers.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_customers",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List customers",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Create customer"
+      },
+      "description": "Create a customer record.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "arr": {
+            "type": "integer"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "create_customer",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Create customer",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List inbox"
+      },
+      "description": "List inbox notifications for the caller.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_inbox",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List inbox",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get analytics"
+      },
+      "description": "Get team issue analytics.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_analytics",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Get analytics",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get flow report"
+      },
+      "description": "Get cycle time and flow metrics.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_flow_report",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Get flow report",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List claims"
+      },
+      "description": "List active coding-agent claims.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_claims",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List claims",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Claim issue"
+      },
+      "description": "Claim an issue for coding-agent work.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "leaseMinutes": {
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "claim_issue",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Claim issue",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Heartbeat claim"
+      },
+      "description": "Extend lease on a claimed issue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "leaseMinutes": {
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "heartbeat_claim",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Heartbeat claim",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Release claim"
+      },
+      "description": "Release a claimed issue back to Todo.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "release_claim",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Release claim",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Submit result"
+      },
+      "description": "Record coding-agent completion result on a claimed issue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "type": "boolean"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "resultUrl": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "name": "submit_result",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Submit result",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Request context"
+      },
+      "description": "Generate a bounded Markdown context snapshot.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "tokenBudget": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "targetId"
+        ],
+        "type": "object"
+      },
+      "name": "request_context",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Request context",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Whoami"
+      },
+      "description": "Return authenticated user, team, and workspace.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "whoami",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Whoami",
+      "toolsets": [
+        "full",
+        "linear",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Save issue"
+      },
+      "description": "Linear-compatible create or update issue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "save_issue",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Save issue",
+      "toolsets": [
+        "full",
+        "linear"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Save comment"
+      },
+      "description": "Linear-compatible create comment.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issueId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issueId",
+          "body"
+        ],
+        "type": "object"
+      },
+      "name": "save_comment",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Save comment",
+      "toolsets": [
+        "full",
+        "linear"
+      ]
+    }
+  ],
+  "toolsetCounts": {
+    "core": 10,
+    "full": 49,
+    "linear": 9,
+    "readonly": 26
+  }
+}

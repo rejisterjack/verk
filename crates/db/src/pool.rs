@@ -3,6 +3,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{Executor, SqliteConnection, SqlitePool};
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -10,6 +11,26 @@ use tracing::{info, warn};
 use verk_domain::{DomainError, DomainResult, now_ms};
 
 const INITIAL_SCHEMA_SQL: &str = include_str!("../migrations/0001_initial.sql");
+const API_KEY_SCOPES_SQL: &str = include_str!("../migrations/0002_api_key_scopes.sql");
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        id: "0001_initial",
+        sql: INITIAL_SCHEMA_SQL,
+    },
+    Migration {
+        id: "0002_api_key_scopes",
+        sql: API_KEY_SCOPES_SQL,
+    },
+];
+
+struct Migration {
+    id: &'static str,
+    sql: &'static str,
+}
+
+fn migration_checksum(sql: &str) -> String {
+    format!("{:x}", Sha256::digest(sql.as_bytes()))
+}
 
 /// One-writer, many-reader SQLite database handle.
 ///
@@ -220,7 +241,8 @@ impl Database {
             r#"
             CREATE TABLE IF NOT EXISTS "_verk_migrations" (
                 "id" TEXT NOT NULL PRIMARY KEY,
-                "appliedAt" INTEGER NOT NULL
+                "appliedAt" INTEGER NOT NULL,
+                "checksum" TEXT
             )
             "#,
         )
@@ -228,23 +250,88 @@ impl Database {
         .await
         .map_err(|e| DomainError::Internal(format!("Failed to create migrations table: {e}")))?;
 
-        let existing: Option<(String,)> =
-            sqlx::query_as(r#"SELECT "id" FROM "_verk_migrations" WHERE "id" = '0001_initial'"#)
-                .fetch_optional(&mut *conn)
+        let has_checksum: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM pragma_table_info('_verk_migrations') WHERE name = 'checksum'"#,
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if has_checksum == 0 {
+            sqlx::query(r#"ALTER TABLE "_verk_migrations" ADD COLUMN "checksum" TEXT"#)
+                .execute(&mut *conn)
+                .await
+                .map_err(|e| {
+                    DomainError::Internal(format!("Failed to add migration checksums: {e}"))
+                })?;
+        }
+
+        let applied: Vec<(String, Option<String>)> =
+            sqlx::query_as(r#"SELECT "id", "checksum" FROM "_verk_migrations" ORDER BY "id""#)
+                .fetch_all(&mut *conn)
                 .await
                 .map_err(|e| DomainError::Internal(e.to_string()))?;
+        for (id, _) in &applied {
+            if !MIGRATIONS.iter().any(|migration| migration.id == id) {
+                return Err(DomainError::Internal(format!(
+                    "Database contains unknown migration {id}; this application may be older than the database"
+                )));
+            }
+        }
 
-        if existing.is_none() {
-            conn.execute(INITIAL_SCHEMA_SQL).await.map_err(|e| {
-                DomainError::Internal(format!("Failed to apply 0001_initial.sql: {e}"))
-            })?;
-            sqlx::query(
-                r#"INSERT INTO "_verk_migrations" ("id", "appliedAt") VALUES ('0001_initial', ?)"#,
-            )
-            .bind(now_ms())
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        for migration in MIGRATIONS {
+            let checksum = migration_checksum(migration.sql);
+            if let Some((_, recorded)) = applied.iter().find(|(id, _)| id == migration.id) {
+                if let Some(recorded) = recorded {
+                    if recorded != &checksum {
+                        return Err(DomainError::Internal(format!(
+                            "Applied migration {} has been modified",
+                            migration.id
+                        )));
+                    }
+                } else {
+                    // Databases created before checksum support adopt the immutable baseline once.
+                    sqlx::query(r#"UPDATE "_verk_migrations" SET "checksum" = ? WHERE "id" = ?"#)
+                        .bind(&checksum)
+                        .bind(migration.id)
+                        .execute(&mut *conn)
+                        .await
+                        .map_err(|e| DomainError::Internal(e.to_string()))?;
+                }
+                continue;
+            }
+
+            sqlx::query("BEGIN IMMEDIATE")
+                .execute(&mut *conn)
+                .await
+                .map_err(|e| DomainError::Internal(format!("Failed to start migration: {e}")))?;
+            let result = async {
+                conn.execute(migration.sql).await.map_err(|e| {
+                    DomainError::Internal(format!("Failed to apply {}.sql: {e}", migration.id))
+                })?;
+                sqlx::query(
+                    r#"INSERT INTO "_verk_migrations" ("id", "appliedAt", "checksum") VALUES (?, ?, ?)"#,
+                )
+                .bind(migration.id)
+                .bind(now_ms())
+                .bind(&checksum)
+                .execute(&mut *conn)
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+                Ok::<(), DomainError>(())
+            }
+            .await;
+            match result {
+                Ok(()) => sqlx::query("COMMIT")
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|e| {
+                        DomainError::Internal(format!("Failed to commit migration: {e}"))
+                    })?,
+                Err(error) => {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return Err(error);
+                }
+            };
         }
 
         Ok(())

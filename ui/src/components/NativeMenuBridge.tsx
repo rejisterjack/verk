@@ -1,3 +1,4 @@
+import { destinations } from "./navigation";
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
@@ -24,13 +25,11 @@ export function NativeMenuBridge() {
     const unlistenNavigate = listen<string>("verk://navigate", (event) => {
       navigate(event.payload);
     });
-    const unlistenSection = listen<string>(
-      "verk://navigate-section",
-      (event) => {
-        const base = teamBase(pathname.current);
-        if (base) navigate(`${base}/${event.payload}`);
-      },
-    );
+    const unlistenSection = listen<string>("verk://navigate-section", (event) => {
+      const base = teamBase(pathname.current);
+      if (base && destinations.some((item) => item.path === event.payload))
+        navigate(`${base}/${event.payload}`);
+    });
     const unlistenAction = listen<string>("verk://menu-action", (event) => {
       switch (event.payload) {
         case "command-palette":

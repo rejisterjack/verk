@@ -26,7 +26,7 @@ Include the affected route or component, your operating system and Verk version,
 ## Out of scope
 
 
-- Vulnerabilities caused by local configuration, such as `WEBHOOK_ALLOW_PRIVATE` or a non-loopback `VERK_HOST`.
+- Vulnerabilities caused by explicitly unsafe local configuration such as `WEBHOOK_ALLOW_PRIVATE`. The server host is not configurable and remains bound to `127.0.0.1`.
 - Issues that require physical access to an unlocked, signed-in session.
 - Unsupported forks.
 

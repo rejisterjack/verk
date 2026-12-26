@@ -10,13 +10,22 @@ use verk_services::oauth_and_privacy::{
     complete_password_reset, erase_account, exchange_oauth_token, issue_oauth_code,
     list_oauth_apps, request_password_reset, revoke_oauth_token, update_profile,
 };
+use verk_services::phase_templates::{
+    CreatePhaseTemplateInput, InstantiatePhaseTemplateInput, UpdatePhaseTemplateInput,
+    create_phase_template, delete_phase_template, instantiate_phase_template, list_phase_templates,
+    update_phase_template,
+};
+use verk_services::planning::update_project;
+use verk_services::planning_extra::{
+    add_phase_requirement, satisfy_phase_requirement, transition_phase_checked,
+};
 use verk_services::portfolio_and_templates::{
     add_project_dependency, create_initiative_update, create_page_template, create_pipeline,
     export_audit_csv, get_roadmap, list_initiative_updates, list_page_templates, list_pipelines,
     list_project_dependencies,
 };
 
-use crate::extractors::{ApiResult, authenticate_request, authenticate_team};
+use crate::extractors::{ApiResult, authenticate_request, authenticate_team, parse_if_match};
 
 // --- OAuth 2.0 PKCE + Password Reset + Profile + Account Erasure ---
 
@@ -118,13 +127,14 @@ pub async fn account_erase_post(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let auth = authenticate_request(&services, &headers).await?;
-    erase_account(
+    let result = erase_account(
         &services.db,
         &auth.principal.user_id,
         body["confirmation"].as_str().unwrap_or(""),
+        body["password"].as_str().unwrap_or(""),
     )
     .await?;
-    Ok(Json(json!({ "erased": true })))
+    Ok(Json(result))
 }
 
 // --- Roadmap, Dependencies, Initiative Updates, Pipelines, Templates, Audit CSV, Exports ---
@@ -169,9 +179,9 @@ pub async fn initiative_updates_list(
     Path((team_id, initiative_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let _actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
     Ok(Json(json!({
-        "updates": list_initiative_updates(&services.db, &initiative_id).await?
+        "updates": list_initiative_updates(&services.db, &actor, &initiative_id).await?
     })))
 }
 
@@ -253,6 +263,151 @@ pub async fn page_templates_create(
     Ok((StatusCode::CREATED, Json(json!({ "template": tpl }))))
 }
 
+pub async fn phase_templates_list(
+    State(services): State<AppServices>,
+    Path(workspace_id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let auth = authenticate_request(&services, &headers).await?;
+    Ok(Json(json!({
+        "templates": list_phase_templates(&services.db, &auth.principal, &workspace_id).await?
+    })))
+}
+
+pub async fn phase_templates_create(
+    State(services): State<AppServices>,
+    Path(workspace_id): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<CreatePhaseTemplateInput>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let auth = authenticate_request(&services, &headers).await?;
+    let template =
+        create_phase_template(&services.db, &auth.principal, &workspace_id, input).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "template": template }))))
+}
+
+pub async fn phase_template_update(
+    State(services): State<AppServices>,
+    Path((workspace_id, template_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(input): Json<UpdatePhaseTemplateInput>,
+) -> ApiResult<Json<Value>> {
+    let auth = authenticate_request(&services, &headers).await?;
+    let template = update_phase_template(
+        &services.db,
+        &auth.principal,
+        &workspace_id,
+        &template_id,
+        input,
+    )
+    .await?;
+    Ok(Json(json!({ "template": template })))
+}
+
+pub async fn phase_template_delete(
+    State(services): State<AppServices>,
+    Path((workspace_id, template_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let auth = authenticate_request(&services, &headers).await?;
+    delete_phase_template(&services.db, &auth.principal, &workspace_id, &template_id).await?;
+    Ok(Json(json!({ "deleted": true })))
+}
+
+pub async fn project_phases_from_template(
+    State(services): State<AppServices>,
+    Path((team_id, project_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(input): Json<InstantiatePhaseTemplateInput>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    let phases = instantiate_phase_template(
+        &services.db,
+        &actor,
+        &project_id,
+        &input.template_id,
+        services.config.webhook_allow_private,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(phases)))
+}
+
+pub async fn planning_phase_transition_post(
+    State(services): State<AppServices>,
+    Path((team_id, phase_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    let expected_revision =
+        parse_if_match(&headers).or_else(|| body.get("revision").and_then(Value::as_i64));
+    Ok(Json(
+        transition_phase_checked(
+            &services.db,
+            &actor,
+            &phase_id,
+            body.get("to").and_then(Value::as_str).unwrap_or(""),
+            expected_revision,
+            body.get("override")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            body.get("overrideReason").and_then(Value::as_str),
+            services.config.webhook_allow_private,
+        )
+        .await?,
+    ))
+}
+
+pub async fn planning_project_patch(
+    State(services): State<AppServices>,
+    Path((team_id, project_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    let expected_revision =
+        parse_if_match(&headers).or_else(|| body.get("revision").and_then(Value::as_i64));
+    Ok(Json(
+        update_project(&services.db, &actor, &project_id, body, expected_revision).await?,
+    ))
+}
+
+pub async fn planning_phase_requirements_post(
+    State(services): State<AppServices>,
+    Path((team_id, phase_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    let expected_revision =
+        parse_if_match(&headers).or_else(|| body.get("revision").and_then(Value::as_i64));
+    let requirement = add_phase_requirement(
+        &services.db,
+        &actor,
+        &phase_id,
+        body.get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("EVIDENCE"),
+        body.get("label").and_then(Value::as_str).unwrap_or(""),
+        body.get("issueId").and_then(Value::as_str),
+        expected_revision,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(requirement)))
+}
+
+pub async fn planning_phase_requirement_satisfy_post(
+    State(services): State<AppServices>,
+    Path((team_id, requirement_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    let expected_revision = parse_if_match(&headers);
+    Ok(Json(
+        satisfy_phase_requirement(&services.db, &actor, &requirement_id, expected_revision).await?,
+    ))
+}
+
 pub async fn audit_export_csv_get(
     State(services): State<AppServices>,
     Path(team_id): Path<String>,
@@ -284,9 +439,9 @@ pub async fn export_linear_post(
         &services.db,
         EnqueueJobInput {
             kind: "export.linear".to_string(),
-            payload: json!({ "runId": run_id }),
-            team_id: Some(actor.team_id),
-            workspace_id: Some(actor.workspace_id),
+            payload: json!({ "runId": run_id, "teamId": actor.team_id }),
+            team_id: Some(actor.team_id.clone()),
+            workspace_id: Some(actor.workspace_id.clone()),
             run_at_ms: None,
             max_attempts: None,
             dedupe_key: None,

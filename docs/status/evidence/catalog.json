@@ -1,0 +1,7 @@
+{
+  "$schema": "./catalog.schema.json",
+  "schemaVersion": 1,
+  "evidence": [],
+  "replacementContracts": [],
+  "acceptedGaps": []
+}

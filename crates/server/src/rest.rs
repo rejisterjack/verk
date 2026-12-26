@@ -4,11 +4,12 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use verk_domain::{DomainError, Role, new_id, now_ms};
+use verk_domain::{DomainError, Role, new_id, now_ms, parse_iso_to_ms};
 use verk_services::AppServices;
 use verk_services::agents::{
-    claim_issue, create_context_snapshot, create_service_account, heartbeat_claim, list_claims,
-    release_claim, submit_claim_result,
+    claim_issue, create_context_snapshot, create_service_account, get_context_snapshot,
+    heartbeat_claim, list_claims, list_service_accounts, release_claim, revoke_service_account,
+    submit_claim_result, update_service_account,
 };
 use verk_services::auth::{
     change_password, create_api_key, list_api_keys, list_user_sessions, login_with_password,
@@ -31,11 +32,12 @@ use verk_services::issues::{
 };
 use verk_services::jobs::{list_jobs, run_due_jobs};
 use verk_services::knowledge::{
-    create_document, create_share_link, create_space, list_documents, list_spaces, update_document,
+    create_document, create_share_link, create_space, list_documents, list_share_links,
+    list_spaces, resolve_document_actor, resolve_workspace_knowledge_actor, revoke_share_link,
+    update_document,
 };
-use verk_services::operations::{
-    build_diagnostics_bundle, create_backup, export_account_data, team_diagnostics,
-};
+use verk_services::oauth_and_privacy::export_account_data;
+use verk_services::operations::{build_team_diagnostics_bundle, team_diagnostics};
 use verk_services::planning::{
     archive_project, create_cycle, create_initiative, create_project, create_project_phase,
     create_release, get_cycle_history, list_cycles, list_initiatives, list_project_phases,
@@ -46,16 +48,18 @@ use verk_services::reporting::{
 };
 use verk_services::teams::{
     CreateTeamInput, create_team, get_preferences, get_team, invite_team_member, list_my_teams,
-    list_my_workspaces, list_team_members, save_member_preferences, set_guest_projects,
-    update_member_role, update_team,
+    list_my_workspaces, list_team_invites, list_team_members, remove_team_member,
+    resend_team_invite, save_member_preferences, set_guest_projects, update_member_role,
+    update_team,
 };
 use verk_services::views_search::{
-    create_view, delete_view, list_favorites, list_views, search_team, toggle_favorite,
+    create_view, delete_view, list_favorites, list_views, reorder_favorites, search_team,
+    set_favorite_folder, toggle_favorite,
 };
 use verk_services::workflow::{
     create_automation, create_workflow_status, decide_triage_issue, delete_automation,
     delete_workflow_status, list_automations, list_triage_queue, list_workflow_statuses,
-    toggle_automation,
+    update_automation,
 };
 
 use crate::extractors::{
@@ -87,18 +91,27 @@ pub async fn mcp_server_card(State(services): State<AppServices>) -> Json<Value>
     Json(json!({
         "name": "verk",
         "version": env!("CARGO_PKG_VERSION"),
+        "protocolVersion": "2025-06-18",
         "transport": "streamable-http",
         "endpoint": format!("{}/api/mcp", services.config.base_url),
         "readonlyEndpoint": format!("{}/api/mcp/readonly", services.config.base_url),
         "auth": { "type": "bearer", "prefix": "verk_" },
+        "toolsets": crate::mcp::toolset_counts(),
+        "capabilities": {
+            "tools": ["list", "call"],
+            "resources": ["list", "read", "templates/list"],
+            "prompts": ["list", "get"]
+        }
     }))
 }
 
 pub async fn llms_txt() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-        "# Verk Desktop\nLocal-first issue tracker & knowledge workspace with REST, GraphQL, and Streamable HTTP MCP at /api/mcp.\n",
-    )
+    let counts = crate::mcp::toolset_counts();
+    let body = format!(
+        "# Verk Desktop\nLocal-first issue tracker and knowledge workspace.\nMCP endpoint: /api/mcp (Streamable HTTP, protocol 2025-06-18).\nRead-only endpoint: /api/mcp/readonly.\nCurrent tools: full {}, core {}, linear {}, readonly {}.\nToolsets use ?tools=core, ?tools=linear, or ?tools=readonly; unknown toolsets are rejected.\nDiscovery: /.well-known/mcp/server-card.json.\n",
+        counts["full"], counts["core"], counts["linear"], counts["readonly"]
+    );
+    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], body)
 }
 
 // --- Auth & Account ---
@@ -305,13 +318,31 @@ pub async fn team_invites_create(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
     let email = body["email"].as_str().unwrap_or("");
-    let role: Role = body["role"]
-        .as_str()
-        .unwrap_or("MEMBER")
-        .parse()
-        .unwrap_or(Role::Member);
+    let role: Role = body["role"].as_str().unwrap_or("MEMBER").parse()?;
     let invite = invite_team_member(&services.db, &actor, email, role).await?;
     Ok((StatusCode::CREATED, Json(invite)))
+}
+
+pub async fn team_invites_list(
+    State(services): State<AppServices>,
+    Path(team_id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    Ok(Json(json!({
+        "invites": list_team_invites(&services.db, &actor).await?
+    })))
+}
+
+pub async fn team_invite_resend(
+    State(services): State<AppServices>,
+    Path((team_id, invite_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    Ok(Json(
+        resend_team_invite(&services.db, &actor, &invite_id).await?,
+    ))
 }
 
 pub async fn team_member_patch(
@@ -321,6 +352,17 @@ pub async fn team_member_patch(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    if body.get("guestProjectIds").is_some()
+        && body
+            .get("role")
+            .and_then(Value::as_str)
+            .is_some_and(|role| !role.eq_ignore_ascii_case("GUEST"))
+    {
+        return Err(DomainError::validation(
+            "guestProjectIds may only be set when the resulting role is GUEST",
+        )
+        .into());
+    }
     if let Some(role_str) = body.get("role").and_then(|v| v.as_str()) {
         let role: Role = role_str.parse()?;
         update_member_role(&services.db, &actor, &membership_id, role).await?;
@@ -328,10 +370,24 @@ pub async fn team_member_patch(
     if let Some(pids) = body.get("guestProjectIds").and_then(|v| v.as_array()) {
         let ids: Vec<String> = pids
             .iter()
-            .filter_map(|v| v.as_str().map(ToOwned::to_owned))
-            .collect();
+            .map(|v| {
+                v.as_str()
+                    .map(ToOwned::to_owned)
+                    .ok_or_else(|| DomainError::validation("guestProjectIds must contain strings"))
+            })
+            .collect::<Result<_, _>>()?;
         set_guest_projects(&services.db, &actor, &membership_id, ids).await?;
     }
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn team_member_delete(
+    State(services): State<AppServices>,
+    Path((team_id, membership_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    remove_team_member(&services.db, &actor, &membership_id).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -710,11 +766,18 @@ pub async fn workflow_create(
 pub async fn workflow_delete(
     State(services): State<AppServices>,
     Path((team_id, status_id)): Path<(String, String)>,
+    Query(query): Query<WorkflowDeleteQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
-    delete_workflow_status(&services.db, &actor, &status_id).await?;
+    delete_workflow_status(&services.db, &actor, &status_id, query.move_to.as_deref()).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowDeleteQuery {
+    pub move_to: Option<String>,
 }
 
 pub async fn triage_list(
@@ -779,10 +842,21 @@ pub async fn automations_patch(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
-    if let Some(enabled) = body.get("enabled").and_then(|v| v.as_bool()) {
-        toggle_automation(&services.db, &actor, &automation_id, enabled).await?;
-    }
-    Ok(Json(json!({ "ok": true })))
+    let conditions = body
+        .get("conditions")
+        .map(|value| (!value.is_null()).then(|| value.clone()));
+    let automation = update_automation(
+        &services.db,
+        &actor,
+        &automation_id,
+        body.get("name").and_then(Value::as_str),
+        body.get("trigger").and_then(Value::as_str),
+        conditions,
+        body.get("actions").cloned(),
+        body.get("enabled").and_then(Value::as_bool),
+    )
+    .await?;
+    Ok(Json(json!({ "automation": automation })))
 }
 
 pub async fn automations_delete(
@@ -818,7 +892,7 @@ pub async fn views_create(
     let view = create_view(
         &services.db,
         &actor,
-        body["name"].as_str().unwrap_or("Saved view"),
+        body["name"].as_str().unwrap_or(""),
         body.get("filter").cloned().unwrap_or_else(|| json!({})),
         body.get("layout").and_then(|v| v.as_str()),
         body.get("pinned").and_then(|v| v.as_bool()).unwrap_or(true),
@@ -856,10 +930,37 @@ pub async fn favorites_toggle(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
+    if let Some(ids) = body.get("orderedIds").and_then(Value::as_array) {
+        let ids: Vec<String> = ids
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .map(ToOwned::to_owned)
+                    .ok_or_else(|| DomainError::validation("orderedIds must contain strings"))
+            })
+            .collect::<Result<_, _>>()?;
+        reorder_favorites(&services.db, &actor, &ids).await?;
+        return Ok(Json(json!({ "ok": true })));
+    }
+    if let Some(favorite_id) = body.get("favoriteId").and_then(Value::as_str)
+        && body.get("folder").is_some()
+    {
+        let folder = body.get("folder").and_then(Value::as_str);
+        set_favorite_folder(&services.db, &actor, favorite_id, folder).await?;
+        return Ok(Json(json!({ "ok": true })));
+    }
     let kind = body["kind"].as_str().unwrap_or("issue");
     let target = body["targetId"].as_str().unwrap_or("");
     Ok(Json(
-        toggle_favorite(&services.db, &actor, kind, target).await?,
+        toggle_favorite(
+            &services.db,
+            &actor,
+            kind,
+            target,
+            body.get("folder").and_then(Value::as_str),
+        )
+        .await?,
     ))
 }
 
@@ -1117,9 +1218,17 @@ pub async fn knowledge_spaces_list(
     Path(workspace_id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let _auth = authenticate_request(&services, &headers).await?;
+    let auth = authenticate_request(&services, &headers).await?;
+    let actor = resolve_workspace_knowledge_actor(
+        &services.db,
+        auth.principal,
+        &workspace_id,
+        auth.scoped_team_id.as_deref(),
+        auth.key_role_cap,
+    )
+    .await?;
     Ok(Json(
-        json!({ "spaces": list_spaces(&services.db, &workspace_id).await? }),
+        json!({ "spaces": list_spaces(&services.db, &actor).await? }),
     ))
 }
 
@@ -1129,10 +1238,18 @@ pub async fn knowledge_spaces_create(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let _auth = authenticate_request(&services, &headers).await?;
+    let auth = authenticate_request(&services, &headers).await?;
+    let actor = resolve_workspace_knowledge_actor(
+        &services.db,
+        auth.principal,
+        &workspace_id,
+        auth.scoped_team_id.as_deref(),
+        auth.key_role_cap,
+    )
+    .await?;
     let space = create_space(
         &services.db,
-        &workspace_id,
+        &actor,
         body["name"].as_str().unwrap_or(""),
         body.get("description").and_then(|v| v.as_str()),
         body.get("visibility").and_then(|v| v.as_str()),
@@ -1143,19 +1260,89 @@ pub async fn knowledge_spaces_create(
 
 pub async fn knowledge_share_link_create(
     State(services): State<AppServices>,
-    Path((_workspace_id, page_id)): Path<(String, String)>,
+    Path((workspace_id, page_id)): Path<(String, String)>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let auth = authenticate_request(&services, &headers).await?;
+    let actor = resolve_document_actor(
+        &services.db,
+        auth.principal,
+        &workspace_id,
+        &page_id,
+        auth.scoped_team_id.as_deref(),
+        auth.key_role_cap,
+    )
+    .await?;
+    let expires_at = match body.get("expiresAt") {
+        Some(Value::String(value)) => Some(parse_iso_to_ms(value).ok_or_else(|| {
+            DomainError::validation("expiresAt must be a valid ISO-8601 timestamp")
+        })?),
+        Some(Value::Null) | None => body
+            .get("expiresInDays")
+            .and_then(|value| value.as_i64())
+            .map(|days| now_ms() + days * 86_400_000),
+        Some(_) => {
+            return Err(
+                DomainError::validation("expiresAt must be a valid ISO-8601 timestamp").into(),
+            );
+        }
+    };
     let link = create_share_link(
         &services.db,
-        &auth.principal,
+        &actor,
         &page_id,
-        body.get("expiresInDays").and_then(|v| v.as_i64()),
+        body.get("scope").and_then(|v| v.as_str()).unwrap_or("VIEW"),
+        expires_at,
     )
     .await?;
     Ok((StatusCode::CREATED, Json(link)))
+}
+
+pub async fn knowledge_share_links_list(
+    State(services): State<AppServices>,
+    Path((workspace_id, page_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let auth = authenticate_request(&services, &headers).await?;
+    let actor = resolve_document_actor(
+        &services.db,
+        auth.principal,
+        &workspace_id,
+        &page_id,
+        auth.scoped_team_id.as_deref(),
+        auth.key_role_cap,
+    )
+    .await?;
+    Ok(Json(json!({
+        "shareLinks": list_share_links(&services.db, &actor, &page_id).await?
+    })))
+}
+
+pub async fn knowledge_share_link_revoke(
+    State(services): State<AppServices>,
+    Path((workspace_id, page_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<StatusCode> {
+    let auth = authenticate_request(&services, &headers).await?;
+    let actor = resolve_document_actor(
+        &services.db,
+        auth.principal,
+        &workspace_id,
+        &page_id,
+        auth.scoped_team_id.as_deref(),
+        auth.key_role_cap,
+    )
+    .await?;
+    revoke_share_link(
+        &services.db,
+        &actor,
+        &page_id,
+        body.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // --- Customers, Asks, Inbox ---
@@ -1446,6 +1633,7 @@ pub async fn agent_claim_result(
             body.get("complete")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            body.get("force").and_then(|v| v.as_bool()).unwrap_or(false),
         )
         .await?,
     ))
@@ -1469,6 +1657,28 @@ pub async fn agent_context_create(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(snap)))
+}
+
+pub async fn agent_context_get(
+    State(services): State<AppServices>,
+    Path((team_id, snapshot_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    Ok(Json(
+        get_context_snapshot(&services.db, &actor, &snapshot_id).await?,
+    ))
+}
+
+pub async fn service_accounts_list(
+    State(services): State<AppServices>,
+    Path(team_id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    Ok(Json(json!({
+        "serviceAccounts": list_service_accounts(&services.db, &actor).await?
+    })))
 }
 
 pub async fn service_accounts_create(
@@ -1501,6 +1711,47 @@ pub async fn service_accounts_create(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(sa)))
+}
+
+pub async fn service_accounts_update(
+    State(services): State<AppServices>,
+    Path((team_id, account_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    let role = body
+        .get("role")
+        .and_then(Value::as_str)
+        .map(str::parse)
+        .transpose()?;
+    let scopes = body.get("scopes").and_then(Value::as_array).map(|values| {
+        values
+            .iter()
+            .filter_map(|value| value.as_str().map(ToOwned::to_owned))
+            .collect()
+    });
+    Ok(Json(
+        update_service_account(
+            &services.db,
+            &actor,
+            &account_id,
+            body.get("name").and_then(Value::as_str),
+            role,
+            scopes,
+        )
+        .await?,
+    ))
+}
+
+pub async fn service_accounts_revoke(
+    State(services): State<AppServices>,
+    Path((team_id, account_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    revoke_service_account(&services.db, &actor, &account_id).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 // --- Import / Export ---
@@ -1628,21 +1879,9 @@ pub async fn scim_users_list(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let expected = std::env::var("SCIM_TOKEN").unwrap_or_default();
-    if expected.is_empty() {
-        return Err(ApiError(DomainError::Unavailable(
-            "SCIM is disabled (SCIM_TOKEN not set)".to_string(),
-        )));
-    }
-    let supplied = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        .unwrap_or("");
-    if !verk_domain::constant_time_eq(expected.as_bytes(), supplied.as_bytes()) {
-        return Err(ApiError(DomainError::unauthorized("Invalid SCIM token")));
-    }
-    Ok(Json(scim_list_users(&services.db).await?))
+    let workspace_id =
+        crate::rest_inbound::verify_scim_guard(&services.config.inbound_security, &headers)?;
+    Ok(Json(scim_list_users(&services.db, workspace_id).await?))
 }
 
 // --- Operations, Diagnostics, Backups, Jobs, Files ---
@@ -1670,12 +1909,13 @@ pub async fn diagnostics_bundle_get(
     Path(team_id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let _actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
-    let zip_bytes = build_diagnostics_bundle(
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    let zip_bytes = build_team_diagnostics_bundle(
         &services.db,
         &services.config,
         &services.storage,
         &services.secrets,
+        &actor,
     )
     .await?;
     Ok((
@@ -1697,8 +1937,7 @@ pub async fn backups_create(
     headers: HeaderMap,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let _actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
-    let record = create_backup(&services.db, &services.config.backups_dir, "manual").await?;
-    Ok((StatusCode::CREATED, Json(record)))
+    Err(DomainError::forbidden("Team administrators cannot create whole-database backups").into())
 }
 
 pub async fn jobs_list_get(

@@ -1,6 +1,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 use verk_domain::Role;
 use verk_server::build_router;
@@ -337,8 +338,21 @@ async fn backup_and_restore_round_trip() {
     let rec: Value = create_backup(&services.db, &cfg.backups_dir, "test")
         .await
         .unwrap();
-    let backup_path = std::path::PathBuf::from(rec["path"].as_str().unwrap());
+    let backup_path = cfg
+        .backups_dir
+        .join(rec["filename"].as_str().expect("opaque backup filename"));
     assert!(backup_path.exists());
+    let backup_bytes = std::fs::read(&backup_path).unwrap();
+    let expected_digest = Sha256::digest(&backup_bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    assert_eq!(
+        rec["sha256"].as_str().unwrap(),
+        expected_digest,
+        "backup digest must cover the complete file"
+    );
+    assert!(rec.get("path").is_none(), "backup metadata must be opaque");
 
     let restored_target = dir.join("restored.db");
     restore_backup(&backup_path, &restored_target)
@@ -357,6 +371,15 @@ async fn backup_and_restore_round_trip() {
     .await
     .unwrap();
     assert_eq!(login.user.email, "bk@verk.local");
+
+    let live_contents = b"live database sentinel";
+    let live_target = dir.join("live.db");
+    std::fs::write(&live_target, live_contents).unwrap();
+    let err = restore_backup(&backup_path, &live_target)
+        .await
+        .expect_err("live database replacement must be refused");
+    assert_eq!(err.status_code(), 409);
+    assert_eq!(std::fs::read(&live_target).unwrap(), live_contents);
 
     drop(reopened);
     drop(services);

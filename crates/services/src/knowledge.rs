@@ -11,6 +11,279 @@ use yrs::{Doc, GetString, ReadTxn, Text, Transact};
 
 use crate::storage::FileStorage;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KnowledgeCapability {
+    View,
+    Comment,
+    Edit,
+    Manage,
+}
+
+impl KnowledgeCapability {
+    fn parse(value: &str) -> DomainResult<Self> {
+        match value {
+            "VIEW" => Ok(Self::View),
+            "COMMENT" => Ok(Self::Comment),
+            "EDIT" => Ok(Self::Edit),
+            "MANAGE" => Ok(Self::Manage),
+            _ => Err(DomainError::Internal(format!(
+                "Invalid knowledge capability: {value}"
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct WorkspaceKnowledgeActor {
+    pub principal: Principal,
+    pub workspace_id: String,
+    pub role: Role,
+    pub team_ids: Vec<String>,
+    pub scoped_team_id: Option<String>,
+}
+
+pub async fn resolve_workspace_knowledge_actor(
+    db: &Database,
+    principal: Principal,
+    workspace_id_or_slug: &str,
+    scoped_team_id: Option<&str>,
+    key_role_cap: Option<Role>,
+) -> DomainResult<WorkspaceKnowledgeActor> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        r#"
+        SELECT w."id", wm."role"
+        FROM "Workspace" w
+        JOIN "WorkspaceMember" wm ON wm."workspaceId" = w."id"
+        WHERE wm."userId" = ? AND (w."id" = ? OR w."slug" = ?)
+        LIMIT 1
+        "#,
+    )
+    .bind(&principal.user_id)
+    .bind(workspace_id_or_slug)
+    .bind(workspace_id_or_slug)
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((workspace_id, role)) = row else {
+        return Err(DomainError::forbidden("Not a member of this workspace"));
+    };
+    let mut role: Role = role.parse()?;
+    if let Some(cap) = key_role_cap
+        && cap < role
+    {
+        role = cap;
+    }
+
+    let mut team_ids: Vec<String> = sqlx::query_scalar(
+        r#"
+        SELECT m."teamId"
+        FROM "Membership" m
+        JOIN "Team" t ON t."id" = m."teamId"
+        WHERE m."userId" = ? AND t."workspaceId" = ?
+        "#,
+    )
+    .bind(&principal.user_id)
+    .bind(&workspace_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    if let Some(scoped) = scoped_team_id {
+        if !team_ids.iter().any(|id| id == scoped) {
+            return Err(DomainError::forbidden(
+                "Credential is scoped to a different workspace or team",
+            ));
+        }
+        team_ids.retain(|id| id == scoped);
+    }
+
+    Ok(WorkspaceKnowledgeActor {
+        principal,
+        workspace_id,
+        role,
+        team_ids,
+        scoped_team_id: scoped_team_id.map(ToOwned::to_owned),
+    })
+}
+
+pub async fn resolve_document_actor(
+    db: &Database,
+    principal: Principal,
+    workspace_id: &str,
+    document_id: &str,
+    scoped_team_id: Option<&str>,
+    key_role_cap: Option<Role>,
+) -> DomainResult<TeamActor> {
+    let row: Option<(String, Option<String>)> = sqlx::query_as(
+        r#"SELECT "teamId", "workspaceId" FROM "Document" WHERE "id" = ? AND "archivedAt" IS NULL"#,
+    )
+    .bind(document_id)
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((team_id, document_workspace_id)) = row else {
+        return Err(DomainError::not_found("Document not found"));
+    };
+    if document_workspace_id.as_deref() != Some(workspace_id) {
+        return Err(DomainError::not_found("Document not found"));
+    }
+    if scoped_team_id.is_some_and(|scoped| scoped != team_id) {
+        return Err(DomainError::not_found("Document not found"));
+    }
+    crate::auth::resolve_team_actor(db, principal, &team_id, Role::Guest, key_role_cap).await
+}
+
+async fn space_capability(
+    db: &Database,
+    actor: &TeamActor,
+    space_id: &str,
+) -> DomainResult<KnowledgeCapability> {
+    let row: Option<(String, Option<String>, String, String)> = sqlx::query_as(
+        r#"
+        SELECT "workspaceId", "teamId", "visibility", "defaultCapability"
+        FROM "KnowledgeSpace" WHERE "id" = ?
+        "#,
+    )
+    .bind(space_id)
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((workspace_id, team_id, visibility, default_capability)) = row else {
+        return Err(DomainError::not_found("Knowledge space not found"));
+    };
+    if workspace_id != actor.workspace_id
+        || team_id
+            .as_deref()
+            .is_some_and(|team_id| team_id != actor.team_id)
+    {
+        return Err(DomainError::not_found("Knowledge space not found"));
+    }
+    if actor.role >= Role::Admin {
+        return Ok(KnowledgeCapability::Manage);
+    }
+
+    let mut capability = if actor.role >= Role::Member && visibility == "WORKSPACE" {
+        Some(KnowledgeCapability::parse(&default_capability)?)
+    } else {
+        None
+    };
+    let grants: Vec<String> = sqlx::query_scalar(
+        r#"
+        SELECT "capability" FROM "KnowledgeSpaceGrant"
+        WHERE "spaceId" = ? AND ("expiresAt" IS NULL OR "expiresAt" > ?)
+          AND (("subjectType" = 'USER' AND "subjectId" = ?)
+            OR ("subjectType" = 'TEAM' AND "subjectId" = ?)
+            OR ("subjectType" = 'SERVICE_ACCOUNT' AND "subjectId" = ?))
+        "#,
+    )
+    .bind(space_id)
+    .bind(now_ms())
+    .bind(&actor.principal.user_id)
+    .bind(&actor.team_id)
+    .bind(actor.principal.service_account_id.as_deref().unwrap_or(""))
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    for grant in grants {
+        let grant = KnowledgeCapability::parse(&grant)?;
+        capability = Some(capability.map_or(grant, |current| current.max(grant)));
+    }
+    capability.ok_or_else(|| DomainError::not_found("Knowledge space not found"))
+}
+
+pub async fn document_capability(
+    db: &Database,
+    actor: &TeamActor,
+    document_id: &str,
+) -> DomainResult<KnowledgeCapability> {
+    let row: Option<(
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT "teamId", "workspaceId", "spaceId", "projectId", "ownerId", "inheritAccess"
+        FROM "Document" WHERE "id" = ? AND "archivedAt" IS NULL
+        "#,
+    )
+    .bind(document_id)
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((team_id, workspace_id, space_id, project_id, owner_id, inherit_access)) = row else {
+        return Err(DomainError::not_found("Document not found"));
+    };
+    if team_id != actor.team_id || workspace_id.as_deref() != Some(&actor.workspace_id) {
+        return Err(DomainError::not_found("Document not found"));
+    }
+    if actor.role == Role::Guest
+        && project_id
+            .as_ref()
+            .is_none_or(|id| !actor.guest_project_ids.contains(id))
+    {
+        return Err(DomainError::not_found("Document not found"));
+    }
+    if actor.role >= Role::Admin || owner_id.as_deref() == Some(&actor.principal.user_id) {
+        return Ok(KnowledgeCapability::Manage);
+    }
+
+    let mut capability = if actor.role >= Role::Member && space_id.is_none() {
+        Some(KnowledgeCapability::Edit)
+    } else if inherit_access != 0 {
+        match space_id.as_deref() {
+            Some(space_id) => space_capability(db, actor, space_id).await.ok(),
+            None if actor.role == Role::Guest => Some(KnowledgeCapability::View),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let grants: Vec<String> = sqlx::query_scalar(
+        r#"
+        SELECT "capability" FROM "DocumentGrant"
+        WHERE "documentId" = ? AND ("expiresAt" IS NULL OR "expiresAt" > ?)
+          AND (("subjectType" = 'USER' AND "subjectId" = ?)
+            OR ("subjectType" = 'TEAM' AND "subjectId" = ?)
+            OR ("subjectType" = 'SERVICE_ACCOUNT' AND "subjectId" = ?))
+        "#,
+    )
+    .bind(document_id)
+    .bind(now_ms())
+    .bind(&actor.principal.user_id)
+    .bind(&actor.team_id)
+    .bind(actor.principal.service_account_id.as_deref().unwrap_or(""))
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    for grant in grants {
+        let grant = KnowledgeCapability::parse(&grant)?;
+        capability = Some(capability.map_or(grant, |current| current.max(grant)));
+    }
+    capability.ok_or_else(|| DomainError::not_found("Document not found"))
+}
+
+pub async fn require_document_capability(
+    db: &Database,
+    actor: &TeamActor,
+    document_id: &str,
+    required: KnowledgeCapability,
+) -> DomainResult<()> {
+    let scope = match required {
+        KnowledgeCapability::View | KnowledgeCapability::Comment => "knowledge:read",
+        KnowledgeCapability::Edit | KnowledgeCapability::Manage => "knowledge:write",
+    };
+    actor.principal.require_scope(scope)?;
+    if document_capability(db, actor, document_id).await? < required {
+        return Err(DomainError::forbidden(
+            "Insufficient knowledge document capability",
+        ));
+    }
+    Ok(())
+}
+
 // --- Team Documents ---
 
 pub async fn list_documents(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
@@ -27,10 +300,10 @@ pub async fn list_documents(db: &Database, actor: &TeamActor) -> DomainResult<Ve
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    Ok(rows
-        .into_iter()
-        .map(|(id, title, body, lifecycle, rev, project_id, updated)| {
-            serde_json::json!({
+    let mut documents = Vec::new();
+    for (id, title, body, lifecycle, rev, project_id, updated) in rows {
+        if document_capability(db, actor, &id).await.is_ok() {
+            documents.push(serde_json::json!({
                 "id": id,
                 "title": title,
                 "body": body,
@@ -38,9 +311,10 @@ pub async fn list_documents(db: &Database, actor: &TeamActor) -> DomainResult<Ve
                 "revision": rev,
                 "projectId": project_id,
                 "updatedAt": ms_to_iso(updated),
-            })
-        })
-        .collect())
+            }));
+        }
+    }
+    Ok(documents)
 }
 
 pub async fn create_document(
@@ -55,6 +329,25 @@ pub async fn create_document(
     let clean = title.trim();
     if clean.is_empty() {
         return Err(DomainError::validation("Document title is required"));
+    }
+    if let Some(project_id) = project_id {
+        let belongs_to_team: Option<i64> =
+            sqlx::query_scalar(r#"SELECT 1 FROM "Project" WHERE "id" = ? AND "teamId" = ?"#)
+                .bind(project_id)
+                .bind(&actor.team_id)
+                .fetch_optional(db.reader())
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if belongs_to_team.is_none() {
+            return Err(DomainError::not_found("Project not found"));
+        }
+    }
+    if let Some(space_id) = space_id
+        && space_capability(db, actor, space_id).await? < KnowledgeCapability::Edit
+    {
+        return Err(DomainError::forbidden(
+            "EDIT capability is required to create a document in this space",
+        ));
     }
     let id = new_id();
     let rev_id = new_id();
@@ -136,9 +429,15 @@ pub async fn update_document(
     base_body: Option<&str>,
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
+    require_document_capability(db, actor, doc_id, KnowledgeCapability::Edit).await?;
+    if expected_revision.is_none() && base_body.is_none() {
+        return Err(DomainError::validation(
+            "Document writes require revision or baseBody",
+        ));
+    }
     let mut tx = db.begin_write().await?;
-    let current: Option<(String, String, i64)> = sqlx::query_as(
-        r#"SELECT "title", "body", "revision" FROM "Document" WHERE "id" = ? AND "teamId" = ?"#,
+    let current: Option<(String, String, String, i64)> = sqlx::query_as(
+        r#"SELECT "title", "body", "lifecycle", "revision" FROM "Document" WHERE "id" = ? AND "teamId" = ?"#,
     )
     .bind(doc_id)
     .bind(&actor.team_id)
@@ -146,7 +445,7 @@ pub async fn update_document(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    let Some((cur_title, cur_body, cur_rev)) = current else {
+    let Some((cur_title, cur_body, cur_lifecycle, cur_rev)) = current else {
         return Err(DomainError::not_found("Document not found"));
     };
 
@@ -179,8 +478,10 @@ pub async fn update_document(
     sqlx::query(
         r#"
         UPDATE "Document"
-        SET "title" = ?, "body" = ?, "revision" = ?, "updatedById" = ?, "updatedAt" = ?
-        WHERE "id" = ?
+        SET "title" = ?, "body" = ?, "revision" = ?, "updatedById" = ?, "updatedAt" = ?,
+            "lifecycle" = CASE WHEN "lifecycle" IN ('APPROVED', 'IN_REVIEW') THEN 'DRAFT' ELSE "lifecycle" END,
+            "reviewDueAt" = CASE WHEN "lifecycle" IN ('APPROVED', 'IN_REVIEW') THEN NULL ELSE "reviewDueAt" END
+        WHERE "id" = ? AND "teamId" = ? AND "revision" = ?
         "#,
     )
     .bind(next_title)
@@ -189,6 +490,8 @@ pub async fn update_document(
     .bind(&actor.principal.user_id)
     .bind(now)
     .bind(doc_id)
+    .bind(&actor.team_id)
+    .bind(cur_rev)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -225,64 +528,105 @@ pub async fn update_document(
         "title": next_title,
         "body": next_body,
         "revision": next_rev,
+        "lifecycle": if matches!(cur_lifecycle.as_str(), "APPROVED" | "IN_REVIEW") { "DRAFT" } else { cur_lifecycle.as_str() },
         "updatedAt": ms_to_iso(now),
     }))
 }
 
 // --- Knowledge Spaces & Share Links ---
 
-pub async fn list_spaces(db: &Database, workspace_id: &str) -> DomainResult<Vec<Value>> {
-    let rows: Vec<(String, String, String, String, String, String, i64)> = sqlx::query_as(
+pub async fn list_spaces(
+    db: &Database,
+    actor: &WorkspaceKnowledgeActor,
+) -> DomainResult<Vec<Value>> {
+    let rows: Vec<(String, Option<String>, String, String, String, String, String, i64)> = sqlx::query_as(
         r#"
-        SELECT "id", "name", "slug", "description", "visibility", "defaultCapability", "createdAt"
+        SELECT "id", "teamId", "name", "slug", "description", "visibility", "defaultCapability", "createdAt"
         FROM "KnowledgeSpace"
         WHERE "workspaceId" = ?
         ORDER BY "name" ASC
         "#,
     )
-    .bind(workspace_id)
+    .bind(&actor.workspace_id)
     .fetch_all(db.reader())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    Ok(rows
-        .into_iter()
-        .map(|(id, name, slug, desc, vis, cap, created)| {
-            serde_json::json!({
-                "id": id,
-                "name": name,
-                "slug": slug,
-                "description": desc,
-                "visibility": vis,
-                "defaultCapability": cap,
-                "createdAt": ms_to_iso(created),
-            })
-        })
-        .collect())
+    let mut spaces = Vec::new();
+    for (id, team_id, name, slug, desc, vis, cap, created) in rows {
+        if team_id
+            .as_ref()
+            .is_some_and(|team_id| !actor.team_ids.contains(team_id))
+        {
+            continue;
+        }
+        let granted: Option<i64> = sqlx::query_scalar(
+            r#"
+            SELECT 1 FROM "KnowledgeSpaceGrant"
+            WHERE "spaceId" = ? AND ("expiresAt" IS NULL OR "expiresAt" > ?)
+              AND (("subjectType" = 'USER' AND "subjectId" = ?)
+                OR ("subjectType" = 'TEAM' AND "subjectId" IN (SELECT value FROM json_each(?)))
+                OR ("subjectType" = 'SERVICE_ACCOUNT' AND "subjectId" = ?))
+            LIMIT 1
+            "#,
+        )
+        .bind(&id)
+        .bind(now_ms())
+        .bind(&actor.principal.user_id)
+        .bind(serde_json::to_string(&actor.team_ids).unwrap_or_else(|_| "[]".to_string()))
+        .bind(actor.principal.service_account_id.as_deref().unwrap_or(""))
+        .fetch_optional(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if vis == "RESTRICTED" && actor.role < Role::Admin && granted.is_none() {
+            continue;
+        }
+        spaces.push(serde_json::json!({
+            "id": id,
+            "name": name,
+            "slug": slug,
+            "description": desc,
+            "visibility": vis,
+            "defaultCapability": cap,
+            "createdAt": ms_to_iso(created),
+        }));
+    }
+    Ok(spaces)
 }
 
 pub async fn create_space(
     db: &Database,
-    workspace_id: &str,
+    actor: &WorkspaceKnowledgeActor,
     name: &str,
     description: Option<&str>,
     visibility: Option<&str>,
 ) -> DomainResult<Value> {
+    assert_role(actor.role, Role::Member)?;
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err(DomainError::validation("Knowledge space name is required"));
+    }
     let id = new_id();
-    let slug = slugify(name);
+    let slug = slugify(clean);
     let vis = visibility.unwrap_or("WORKSPACE").to_uppercase();
+    if !matches!(vis.as_str(), "WORKSPACE" | "RESTRICTED") {
+        return Err(DomainError::validation(
+            "Space visibility must be WORKSPACE or RESTRICTED",
+        ));
+    }
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     sqlx::query(
         r#"
         INSERT INTO "KnowledgeSpace"
-            ("id", "workspaceId", "name", "slug", "description", "visibility", "defaultCapability", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, 'EDIT', ?, ?)
+            ("id", "workspaceId", "teamId", "name", "slug", "description", "visibility", "defaultCapability", "createdAt", "updatedAt")
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'VIEW', ?, ?)
         "#,
     )
     .bind(&id)
-    .bind(workspace_id)
-    .bind(name.trim())
+    .bind(&actor.workspace_id)
+    .bind(actor.scoped_team_id.as_deref())
+    .bind(clean)
     .bind(&slug)
     .bind(description.unwrap_or(""))
     .bind(&vis)
@@ -291,11 +635,27 @@ pub async fn create_space(
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(
+        r#"
+        INSERT INTO "KnowledgeSpaceGrant"
+            ("id", "spaceId", "subjectType", "subjectId", "capability", "grantedById", "workspaceId", "createdAt")
+        VALUES (?, ?, 'USER', ?, 'MANAGE', ?, ?, ?)
+        "#,
+    )
+    .bind(new_id())
+    .bind(&id)
+    .bind(&actor.principal.user_id)
+    .bind(&actor.principal.user_id)
+    .bind(&actor.workspace_id)
+    .bind(now)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
 
     Ok(serde_json::json!({
         "id": id,
-        "name": name.trim(),
+        "name": clean,
         "slug": slug,
         "description": description.unwrap_or(""),
         "visibility": vis,
@@ -304,31 +664,64 @@ pub async fn create_space(
 
 pub async fn create_share_link(
     db: &Database,
-    principal: &Principal,
+    actor: &TeamActor,
     document_id: &str,
-    expires_in_days: Option<i64>,
+    scope: &str,
+    expires_at: Option<i64>,
 ) -> DomainResult<Value> {
+    require_document_capability(db, actor, document_id, KnowledgeCapability::Manage).await?;
+    let scope = scope.to_uppercase();
+    if !matches!(scope.as_str(), "VIEW" | "COMMENT") {
+        return Err(DomainError::validation(
+            "Share scope must be VIEW or COMMENT",
+        ));
+    }
+    let now = now_ms();
+    const MAX_SHARE_LIFETIME_MS: i64 = 365 * 86_400_000;
+    if expires_at
+        .is_some_and(|expires_at| expires_at <= now || expires_at > now + MAX_SHARE_LIFETIME_MS)
+    {
+        return Err(DomainError::validation(
+            "Share expiry must be within the next 365 days",
+        ));
+    }
+
+    let mut tx = db.begin_write().await?;
+    let approved: Option<i64> = sqlx::query_scalar(
+        r#"
+        SELECT 1 FROM "Document"
+        WHERE "id" = ? AND "teamId" = ? AND "lifecycle" = 'APPROVED'
+          AND "approvedRevisionId" IS NOT NULL AND "approvedRevisionId" = "currentRevisionId"
+        "#,
+    )
+    .bind(document_id)
+    .bind(&actor.team_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if approved.is_none() {
+        return Err(DomainError::validation(
+            "Only the current approved document revision can be shared",
+        ));
+    }
     let token = random_token(24);
     let hash = sha256_hex(&token);
     let prefix = token.chars().take(8).collect::<String>();
     let id = new_id();
-    let now = now_ms();
-    let expires_at = expires_in_days.map(|d| now + d * 86_400_000);
-
-    let mut tx = db.begin_write().await?;
     sqlx::query(
         r#"
         INSERT INTO "DocumentShareLink"
             ("id", "documentId", "tokenHash", "tokenPrefix", "scope", "expiresAt", "createdById", "createdAt")
-        VALUES (?, ?, ?, ?, 'VIEW', ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(&id)
     .bind(document_id)
     .bind(&hash)
     .bind(&prefix)
+    .bind(&scope)
     .bind(expires_at)
-    .bind(&principal.user_id)
+    .bind(&actor.principal.user_id)
     .bind(now)
     .execute(tx.conn())
     .await
@@ -339,8 +732,68 @@ pub async fn create_share_link(
         "id": id,
         "token": token,
         "prefix": prefix,
+        "scope": scope,
         "expiresAt": expires_at.map(ms_to_iso),
     }))
+}
+
+pub async fn list_share_links(
+    db: &Database,
+    actor: &TeamActor,
+    document_id: &str,
+) -> DomainResult<Vec<Value>> {
+    require_document_capability(db, actor, document_id, KnowledgeCapability::Manage).await?;
+    let rows: Vec<(String, String, String, Option<i64>, Option<i64>, i64, Option<i64>, i64)> =
+        sqlx::query_as(
+            r#"
+            SELECT "id", "tokenPrefix", "scope", "expiresAt", "revokedAt", "accessCount", "lastAccessAt", "createdAt"
+            FROM "DocumentShareLink" WHERE "documentId" = ? ORDER BY "createdAt" DESC
+            "#,
+        )
+        .bind(document_id)
+        .fetch_all(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, prefix, scope, expires, revoked, count, last_access, created)| {
+                serde_json::json!({
+                    "id": id,
+                    "prefix": prefix,
+                    "scope": scope,
+                    "expiresAt": expires.map(ms_to_iso),
+                    "revokedAt": revoked.map(ms_to_iso),
+                    "accessCount": count,
+                    "lastAccessAt": last_access.map(ms_to_iso),
+                    "createdAt": ms_to_iso(created),
+                })
+            },
+        )
+        .collect())
+}
+
+pub async fn revoke_share_link(
+    db: &Database,
+    actor: &TeamActor,
+    document_id: &str,
+    link_id: &str,
+) -> DomainResult<()> {
+    require_document_capability(db, actor, document_id, KnowledgeCapability::Manage).await?;
+    let mut tx = db.begin_write().await?;
+    let result = sqlx::query(
+        r#"UPDATE "DocumentShareLink" SET "revokedAt" = ? WHERE "id" = ? AND "documentId" = ? AND "revokedAt" IS NULL"#,
+    )
+    .bind(now_ms())
+    .bind(link_id)
+    .bind(document_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if result.rows_affected() == 0 {
+        return Err(DomainError::not_found("Share link not found"));
+    }
+    tx.commit().await
 }
 
 /// Collaborative CRDT helper powered by `yrs` (Yjs in Rust): merges concurrent text edits
@@ -431,4 +884,75 @@ pub async fn run_space_export_job(
 
     let key = format!("exports/knowledge/{space_id}/{job_id}.zip");
     storage.put(&key, &buf.into_inner()).await
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaleDetectionResult {
+    pub scanned: usize,
+    pub events_created: usize,
+    pub already_recorded: usize,
+}
+
+/// Records one `knowledge.review.overdue` fact per document and due period, then dispatches
+/// its effects only after the fact commits. It never changes document lifecycle state.
+pub async fn detect_stale_documents(
+    db: &Database,
+    team_id: &str,
+    due_before_ms: i64,
+    webhook_allow_private: bool,
+) -> DomainResult<StaleDetectionResult> {
+    let rows: Vec<(String, Option<String>, i64)> = sqlx::query_as(
+        r#"
+        SELECT "id", "workspaceId", "reviewDueAt"
+        FROM "Document"
+        WHERE "teamId" = ? AND "archivedAt" IS NULL
+          AND "reviewDueAt" IS NOT NULL AND "reviewDueAt" <= ?
+        ORDER BY "id" ASC
+        "#,
+    )
+    .bind(team_id)
+    .bind(due_before_ms)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    let mut result = StaleDetectionResult {
+        scanned: rows.len(),
+        ..Default::default()
+    };
+    for (document_id, workspace_id, review_due_at) in rows {
+        let payload = serde_json::json!({ "reviewDueAt": review_due_at });
+        let payload_text = serde_json::to_string(&payload).unwrap_or_default();
+        let mut tx = db.begin_write().await?;
+        let exists: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM "DomainEvent" WHERE "teamId" = ? AND "type" = 'knowledge.review.overdue' AND "resourceId" = ? AND "payload" = ?"#,
+        )
+        .bind(team_id)
+        .bind(&document_id)
+        .bind(&payload_text)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if exists != 0 {
+            tx.rollback().await?;
+            result.already_recorded += 1;
+            continue;
+        }
+        let event = crate::events::record_domain_event_tx(
+            tx.conn(),
+            team_id,
+            workspace_id.as_deref(),
+            "knowledge.review.overdue",
+            None,
+            "document",
+            Some(&document_id),
+            payload,
+        )
+        .await?;
+        tx.commit().await?;
+        result.events_created += 1;
+        let _ = crate::events::dispatch_domain_event(db, webhook_allow_private, &event).await;
+    }
+    Ok(result)
 }

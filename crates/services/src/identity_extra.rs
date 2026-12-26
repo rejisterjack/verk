@@ -6,7 +6,7 @@ use verk_domain::{
     random_token, sha256_hex,
 };
 
-use crate::auth::verify_totp;
+use crate::auth::verify_totp_step;
 use crate::secrets::SecretStore;
 
 const B32_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -64,11 +64,11 @@ pub async fn confirm_two_factor(
     let Some((secret,)) = row else {
         return Err(DomainError::validation("Start 2FA setup first"));
     };
-    if !verify_totp(&secret, code) {
+    let Some(step) = verify_totp_step(&secret, code) else {
         return Err(DomainError::validation(
             "Invalid 6-digit authenticator code",
         ));
-    }
+    };
 
     let recovery_codes: Vec<String> = (0..8)
         .map(|_| format!("{}-{}", random_token(2), random_token(2)))
@@ -78,10 +78,11 @@ pub async fn confirm_two_factor(
 
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        r#"UPDATE "TwoFactor" SET "enabledAt" = ?, "recoveryHashes" = ? WHERE "userId" = ?"#,
+        r#"UPDATE "TwoFactor" SET "enabledAt" = ?, "recoveryHashes" = ?, "lastStep" = ? WHERE "userId" = ?"#,
     )
     .bind(now)
     .bind(serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".to_string()))
+    .bind(step)
     .bind(&principal.user_id)
     .execute(tx.conn())
     .await

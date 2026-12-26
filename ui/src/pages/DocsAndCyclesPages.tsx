@@ -1,7 +1,38 @@
+import { CreateDialog } from "../components/Dialog";
+import { useReportError } from "../components/Toast";
+import { LoadError } from "../components/UI";
+import { useSearchParams } from "react-router-dom";
+import { useEffect } from "react";
+import { userMessage } from "../lib/api";
 import { type FormEvent, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Team } from "../lib/api";
+import { MarkdownView } from "../lib/markdown";
+import {
+  IconCalendar,
+  IconClock,
+  IconCycles,
+  IconDocs,
+  IconExternal,
+  IconLink,
+  IconPause,
+  IconPlay,
+  IconPlus,
+  IconSearch,
+  IconSplit,
+  IconUndo,
+} from "../components/Icons";
+import { useToast } from "../components/Toast";
+import {
+  Badge,
+  Button,
+  CopyButton,
+  EmptyState,
+  formatRelativeTime,
+  PageHeader,
+  SkeletonRows,
+} from "../components/UI";
 
 interface DocItem {
   id: string;
@@ -15,18 +46,21 @@ interface DocItem {
 export function DocsPage() {
   const { team } = useOutletContext<{ team: Team }>();
   const qc = useQueryClient();
+  const { toast } = useToast();
+  const reportError = useReportError();
   const [newTitle, setNewTitle] = useState("");
+  const [docSearch, setDocSearch] = useState("");
   const [selected, setSelected] = useState<DocItem | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editBody, setEditBody] = useState("");
   const [baseBody, setBaseBody] = useState("");
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [editorMode, setEditorMode] = useState<"write" | "split" | "preview">("split");
+  const [showHistory, setShowHistory] = useState(false);
   const [shareToken, setShareToken] = useState<string | null>(null);
 
   const docsQuery = useQuery({
     queryKey: ["documents", team.id],
-    queryFn: () =>
-      apiFetch<{ documents: DocItem[] }>(`/api/teams/${team.id}/documents`),
+    queryFn: () => apiFetch<{ documents: DocItem[] }>(`/api/teams/${team.id}/documents`),
   });
 
   const revsQuery = useQuery({
@@ -44,43 +78,59 @@ export function DocsPage() {
       }>(`/api/teams/${team.id}/documents/${selected!.id}/revisions`),
   });
 
+  const selectDoc = (d: DocItem) => {
+    setSelected(d);
+    setEditTitle(d.title);
+    setEditBody(d.body);
+    setBaseBody(d.body);
+    setShareToken(null);
+  };
+
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    const doc = docsQuery.data?.documents.find((d) => d.id === params.get("document"));
+    if (doc && doc.id !== selected?.id) selectDoc(doc);
+    if (!params.has("document") && selected) setSelected(null);
+  }, [params, docsQuery.data, selected?.id]);
+
   const createMut = useMutation({
     mutationFn: () =>
       apiFetch<{ document: DocItem }>(`/api/teams/${team.id}/documents`, {
         method: "POST",
-        body: JSON.stringify({ title: newTitle, body: "# " + newTitle + "\n" }),
+        body: JSON.stringify({ title: newTitle.trim(), body: `# ${newTitle.trim()}\n\n` }),
       }),
     onSuccess: (res) => {
       setNewTitle("");
+      setParams({ document: res.document.id });
       selectDoc(res.document);
       void qc.invalidateQueries({ queryKey: ["documents", team.id] });
+      toast({ title: "Document created", description: res.document.title, tone: "success" });
     },
   });
 
   const saveMut = useMutation({
     mutationFn: () =>
-      apiFetch<{ document: DocItem }>(
-        `/api/teams/${team.id}/documents/${selected!.id}`,
-        {
-          method: "PATCH",
-          ifMatchRevision: selected!.revision,
-          body: JSON.stringify({
-            title: editTitle,
-            body: editBody,
-            baseBody,
-          }),
-        },
-      ),
+      apiFetch<{ document: DocItem }>(`/api/teams/${team.id}/documents/${selected!.id}`, {
+        method: "PATCH",
+        ifMatchRevision: selected!.revision,
+        body: JSON.stringify({
+          title: editTitle,
+          body: editBody,
+          baseBody,
+        }),
+      }),
     onSuccess: (res) => {
-      setStatusMsg(`Saved revision v${res.document.revision}`);
       selectDoc(res.document);
       void qc.invalidateQueries({ queryKey: ["documents", team.id] });
       void qc.invalidateQueries({ queryKey: ["doc-revs", team.id, res.document.id] });
+      toast({ title: "Document saved", tone: "success" });
     },
     onError: (err) => {
-      setStatusMsg(
-        `Conflict: ${err instanceof Error ? err.message : "Save failed"}`,
-      );
+      toast({
+        title: "Couldn’t save document",
+        description: userMessage(err, "Could not save document"),
+        tone: "warning",
+      });
     },
   });
 
@@ -91,20 +141,12 @@ export function DocsPage() {
         { method: "POST" },
       ),
     onSuccess: (res) => {
-      setStatusMsg(`Restored to v${res.document.revision}`);
       selectDoc(res.document);
       void qc.invalidateQueries({ queryKey: ["documents", team.id] });
       void qc.invalidateQueries({ queryKey: ["doc-revs", team.id, res.document.id] });
+      toast({ title: "Version restored", tone: "success" });
     },
   });
-
-  const selectDoc = (d: DocItem) => {
-    setSelected(d);
-    setEditTitle(d.title);
-    setEditBody(d.body);
-    setBaseBody(d.body);
-    setShareToken(null);
-  };
 
   const createShare = async () => {
     if (!selected) return;
@@ -113,133 +155,243 @@ export function DocsPage() {
       { method: "POST", body: JSON.stringify({ expiresInDays: 7 }) },
     );
     setShareToken(res.token);
+    toast({ title: "Public share link created", tone: "success" });
   };
 
-  const docs = docsQuery.data?.documents ?? [];
+  const docs = (docsQuery.data?.documents ?? []).filter((d) =>
+    docSearch.trim() ? d.title.toLowerCase().includes(docSearch.trim().toLowerCase()) : true,
+  );
+  const isDirty = Boolean(selected && (editTitle !== selected.title || editBody !== selected.body));
+  const shareUrl = shareToken ? `${window.location.origin}/share/${shareToken}` : "";
 
   return (
-    <div className="flex h-full">
-      <div className="flex w-72 shrink-0 flex-col border-r border-separator bg-surface p-4">
-        <h1 className="text-sm font-semibold">Docs & Knowledge</h1>
-        <form
-          className="mt-3 flex gap-1.5"
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            if (newTitle.trim()) createMut.mutate();
-          }}
-        >
-          <input
-            className="flex-1 rounded-md border border-separator bg-background px-2.5 py-1.5 text-xs focus:border-accent focus:outline-none"
-            onChange={(e) => setNewTitle(e.target.value)}
-            placeholder="New page title…"
-            value={newTitle}
-          />
-          <button
-            className="rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-accent-foreground"
-            type="submit"
+    <div className="doc-layout flex h-full overflow-hidden">
+      {/* Sidebar Document List */}
+      <aside className="flex w-64 shrink-0 flex-col border-r border-separator bg-surface/60">
+        <div className="border-b border-separator p-3">
+          <div className="flex items-center gap-2">
+            <IconDocs className="text-muted" size={14} />
+            <h1 className="text-[13px] font-semibold text-foreground">Documents</h1>
+          </div>
+          <form
+            className="mt-2.5 flex gap-1.5"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              if (newTitle.trim()) createMut.mutate();
+            }}
           >
-            New
-          </button>
-        </form>
-
-        <div className="mt-3 flex-1 space-y-1 overflow-y-auto">
-          {docs.map((d) => (
-            <button
-              key={d.id}
-              className={`block w-full rounded-md px-2.5 py-2 text-left text-xs ${
-                selected?.id === d.id
-                  ? "bg-default font-medium text-foreground"
-                  : "text-muted hover:bg-default/60 hover:text-foreground"
-              }`}
-              onClick={() => selectDoc(d)}
-              type="button"
-            >
-              <div className="truncate">{d.title}</div>
-              <div className="mt-0.5 font-mono text-[10px] text-muted">
-                v{d.revision} · {d.lifecycle}
-              </div>
-            </button>
-          ))}
+            <input
+              aria-label="New document title"
+              className="h-7 flex-1 rounded-md border border-separator bg-field-background px-2.5 text-[12px] text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
+              onChange={(e) => setNewTitle(e.target.value)}
+              placeholder="New document title…"
+              value={newTitle}
+            />
+            <Button loading={createMut.isPending} size="sm" type="submit" variant="primary">
+              <IconPlus size={12} />
+              New
+            </Button>
+          </form>
+          <div className="relative mt-2 flex items-center">
+            <IconSearch className="pointer-events-none absolute left-2 text-muted" size={12} />
+            <input
+              aria-label="Filter documents"
+              className="h-7 w-full rounded-md border border-separator bg-field-background pr-2 pl-7 text-[12px] text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
+              onChange={(e) => setDocSearch(e.target.value)}
+              placeholder="Filter docs…"
+              value={docSearch}
+            />
+          </div>
         </div>
-      </div>
 
-      <div className="flex flex-1 flex-col overflow-hidden p-6">
+        <div className="verk-scroll-thin flex-1 space-y-0.5 overflow-y-auto p-2">
+          {docs.map((d) => {
+            const active = selected?.id === d.id;
+            return (
+              <button
+                key={d.id}
+                className={`block w-full rounded-lg px-2.5 py-2 text-left transition-colors ${
+                  active
+                    ? "bg-overlay font-medium text-foreground shadow-card border border-separator"
+                    : "border border-transparent text-muted hover:bg-default/60 hover:text-foreground"
+                }`}
+                onClick={() => setParams({ document: d.id })}
+                type="button"
+              >
+                <div className="truncate text-[12px]">{d.title}</div>
+                <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-muted">
+                  <span>{formatRelativeTime(d.updatedAt)}</span>
+                </div>
+              </button>
+            );
+          })}
+          {docsQuery.isError ? (
+            <LoadError query={docsQuery} />
+          ) : (
+            docs.length === 0 && (
+              <p className="px-3 py-6 text-center text-[12px] text-muted">No documents found.</p>
+            )
+          )}
+        </div>
+      </aside>
+
+      {/* Main Editor Canvas */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
         {selected ? (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator pb-3">
-              <input
-                className="flex-1 bg-transparent text-base font-semibold text-foreground focus:outline-none"
-                onChange={(e) => setEditTitle(e.target.value)}
-                value={editTitle}
-              />
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs text-muted">
-                  v{selected.revision}
-                </span>
-                <button
-                  className="rounded-md border border-separator bg-surface px-2.5 py-1 text-xs hover:bg-default"
-                  onClick={() => void createShare()}
-                  type="button"
-                >
-                  Share link
-                </button>
-                <button
-                  className="rounded-md bg-accent px-3 py-1 text-xs font-medium text-accent-foreground"
-                  onClick={() => saveMut.mutate()}
-                  type="button"
-                >
-                  Save
-                </button>
+            <header className="flex min-h-[var(--toolbar-h)] flex-wrap items-center justify-between gap-2 border-b border-separator bg-background/95 px-5 py-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <input
+                  aria-label="Document title"
+                  className="min-w-0 flex-1 rounded-md bg-transparent px-1 py-0.5 text-[15px] font-semibold tracking-tight text-foreground focus:bg-field-background focus:outline-none"
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  value={editTitle}
+                />
+                <Badge mono tone={isDirty ? "warning" : "neutral"}>
+                  {isDirty ? "Unsaved" : "Saved"}
+                </Badge>
               </div>
-            </div>
 
-            {statusMsg && (
-              <div className="mt-2 text-xs text-accent">{statusMsg}</div>
-            )}
-            {shareToken && (
-              <div className="mt-2 rounded-md border border-accent/40 bg-accent/10 px-3 py-1.5 font-mono text-xs">
-                Public share endpoint: /api/share/{shareToken}
-              </div>
-            )}
-
-            <div className="mt-4 flex flex-1 gap-4 overflow-hidden">
-              <textarea
-                className="flex-1 resize-none rounded-lg border border-separator bg-overlay p-4 font-mono text-xs leading-relaxed text-foreground focus:border-accent focus:outline-none"
-                onChange={(e) => setEditBody(e.target.value)}
-                placeholder="Write Markdown…"
-                value={editBody}
-              />
-
-              <div className="w-60 shrink-0 overflow-y-auto rounded-lg border border-separator bg-surface p-3">
-                <div className="text-xs font-semibold text-muted">
-                  Revision History
-                </div>
-                <div className="mt-2 space-y-1.5">
-                  {(revsQuery.data?.revisions ?? []).map((r) => (
-                    <div
-                      key={r.id}
-                      className="rounded-md border border-separator bg-overlay p-2 text-xs"
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex rounded-md border border-separator bg-surface p-0.5">
+                  {(
+                    [
+                      { id: "write", label: "Write" },
+                      { id: "split", label: "Split", icon: <IconSplit size={11} /> },
+                      { id: "preview", label: "Preview" },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        editorMode === m.id
+                          ? "bg-overlay text-foreground shadow-card"
+                          : "text-muted hover:text-foreground"
+                      }`}
+                      onClick={() => setEditorMode(m.id)}
+                      type="button"
                     >
-                      <div className="flex items-center justify-between font-mono text-[11px]">
-                        <span>v{r.revisionNumber}</span>
-                        <span className="text-muted">{r.kind}</span>
-                      </div>
-                      <button
-                        className="mt-1 text-[11px] text-accent hover:underline"
-                        onClick={() => restoreMut.mutate(r.id)}
-                        type="button"
-                      >
-                        Restore
-                      </button>
-                    </div>
+                      {"icon" in m && m.icon}
+                      {m.label}
+                    </button>
                   ))}
                 </div>
+
+                <Button
+                  onClick={() => setShowHistory((h) => !h)}
+                  size="sm"
+                  variant={showHistory ? "secondary" : "ghost"}
+                >
+                  <IconClock size={12} />
+                  History
+                </Button>
+                <Button
+                  onClick={() => void createShare().catch(reportError)}
+                  size="sm"
+                  variant="secondary"
+                >
+                  <IconLink size={12} />
+                  Share
+                </Button>
+                <Button
+                  disabled={!isDirty}
+                  loading={saveMut.isPending}
+                  onClick={() => saveMut.mutate()}
+                  size="sm"
+                  variant="primary"
+                >
+                  Save
+                </Button>
               </div>
+            </header>
+
+            {shareToken && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-accent/25 bg-accent-soft px-5 py-2 text-[12px] text-accent-soft-foreground">
+                <div className="flex min-w-0 items-center gap-2">
+                  <IconLink size={13} />
+                  <span className="truncate">Link ready · Valid for 7 days</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <CopyButton label="Copy link" value={shareUrl} />
+                  <a
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-accent/25 bg-overlay px-2 text-[11px] font-medium text-foreground hover:bg-default"
+                    href={shareUrl}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    <IconExternal size={11} />
+                    Open
+                  </a>
+                </div>
+              </div>
+            )}
+
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              <div className="doc-editor mx-auto flex w-full max-w-6xl min-w-0 flex-1 gap-5 overflow-hidden p-5">
+                {editorMode !== "preview" && (
+                  <textarea
+                    aria-label="Markdown editor"
+                    className="verk-scroll-thin min-w-0 flex-1 resize-none rounded-md bg-background p-3 text-[14px] leading-7 text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
+                    onChange={(e) => setEditBody(e.target.value)}
+                    placeholder="Write Markdown…"
+                    value={editBody}
+                  />
+                )}
+                {editorMode !== "write" && (
+                  <div className="verk-scroll-thin min-w-0 flex-1 overflow-y-auto p-3">
+                    <MarkdownView content={editBody} emptyLabel="Nothing to preview yet." />
+                  </div>
+                )}
+              </div>
+
+              {showHistory && (
+                <aside className="verk-scroll-thin animate-verk-slide-in w-64 shrink-0 overflow-y-auto border-l border-separator bg-surface p-3">
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                      Revision History
+                    </span>
+                    <Badge mono tone="neutral">
+                      {revsQuery.data?.revisions.length ?? 0}
+                    </Badge>
+                  </div>
+                  <div className="space-y-1.5">
+                    {(revsQuery.data?.revisions ?? []).map((r) => (
+                      <div
+                        key={r.id}
+                        className="rounded-lg border border-separator bg-overlay p-2.5 shadow-card"
+                      >
+                        <div className="flex items-center justify-between font-mono text-[11px]">
+                          <span className="font-semibold text-foreground">
+                            Version {r.revisionNumber}
+                          </span>
+                          <span className="text-muted">{r.kind}</span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-muted">
+                          {formatRelativeTime(r.createdAt)}
+                        </div>
+                        <Button
+                          className="mt-2 w-full"
+                          onClick={() => restoreMut.mutate(r.id)}
+                          size="xs"
+                          variant="subtle"
+                        >
+                          <IconUndo size={11} />
+                          Restore
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </aside>
+              )}
             </div>
           </>
         ) : (
-          <div className="flex flex-1 items-center justify-center text-xs text-muted">
-            Select or create a document to start editing.
+          <div className="flex flex-1 items-center justify-center p-8">
+            <EmptyState
+              description="Create a document or choose one from the list to start writing."
+              icon={<IconDocs size={20} />}
+              title="Select or create a document"
+            />
           </div>
         )}
       </div>
@@ -247,11 +399,26 @@ export function DocsPage() {
   );
 }
 
+function cycleProgress(startIso: string, endIso: string): { pct: number; label: string } {
+  const start = new Date(startIso).getTime();
+  const end = new Date(endIso).getTime();
+  const now = Date.now();
+  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) {
+    return { pct: 0, label: "Scheduled" };
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(((now - start) / (end - start)) * 100)));
+  const daysLeft = Math.ceil((end - now) / 86_400_000);
+  if (daysLeft < 0) return { pct: 100, label: `Ended ${Math.abs(daysLeft)}d ago` };
+  if (daysLeft === 0) return { pct, label: "Ends today" };
+  return { pct, label: `${daysLeft}d left` };
+}
+
 export function CyclesPage() {
   const { team } = useOutletContext<{ team: Team }>();
   const qc = useQueryClient();
+  const { toast } = useToast();
+  const reportError = useReportError();
   const [name, setName] = useState("");
-  const [banner, setBanner] = useState<string | null>(null);
   const [historyCycleId, setHistoryCycleId] = useState<string | null>(null);
 
   const cyclesQuery = useQuery({
@@ -289,17 +456,16 @@ export function CyclesPage() {
   const createMut = useMutation({
     mutationFn: () => {
       const start = new Date().toISOString().slice(0, 10);
-      const end = new Date(Date.now() + 14 * 86_400_000)
-        .toISOString()
-        .slice(0, 10);
+      const end = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
       return apiFetch(`/api/teams/${team.id}/cycles`, {
         method: "POST",
-        body: JSON.stringify({ name, startDate: start, endDate: end }),
+        body: JSON.stringify({ name: name.trim(), startDate: start, endDate: end }),
       });
     },
     onSuccess: () => {
       setName("");
       void qc.invalidateQueries({ queryKey: ["cycles", team.id] });
+      toast({ title: "Cycle created", tone: "success" });
     },
   });
 
@@ -312,135 +478,188 @@ export function CyclesPage() {
       { method: "POST" },
     );
     if (action === "advance") {
-      setBanner(
-        `Cycle advanced: carried ${res.carried ?? 0} unfinished issue(s) to the next cycle.`,
-      );
+      toast({
+        title: "Cycle advanced",
+        description: `Carried ${res.carried ?? 0} unfinished issue(s) to the next cycle.`,
+        tone: "success",
+      });
     } else {
-      setBanner(`Cycle ${action}d.`);
+      toast({ title: `Cycle ${action}d`, tone: "default" });
     }
     void qc.invalidateQueries({ queryKey: ["cycles", team.id] });
   };
 
+  const cycles = cyclesQuery.data?.cycles ?? [];
+
   return (
-    <div className="p-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-base font-semibold">Cycles</h1>
-          <p className="text-xs text-muted">
-            Activate, pause/resume, or advance cycles with automatic rollover tracking.
-          </p>
-        </div>
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (name.trim()) createMut.mutate();
-          }}
-        >
-          <input
-            className="rounded-md border border-separator bg-overlay px-3 py-1.5 text-xs"
-            onChange={(e) => setName(e.target.value)}
-            placeholder="New cycle name…"
-            value={name}
+    <div className="flex h-full flex-col">
+      <PageHeader
+        actions={
+          <CreateDialog
+            title="New cycle"
+            submit="Create cycle"
+            pending={createMut.isPending}
+            onCreate={() => createMut.mutateAsync()}
+          >
+            <label>
+              Name
+              <input
+                required
+                pattern=".*\S.*"
+                data-initial-focus
+                aria-label="New cycle name"
+                onChange={(e) => setName(e.target.value)}
+                placeholder="New cycle name…"
+                value={name}
+              />
+            </label>
+            <p className="text-muted">This cycle starts today and lasts two weeks.</p>
+          </CreateDialog>
+        }
+        count={cycles.length}
+        icon={<IconCycles size={15} />}
+        title="Cycles"
+      />
+
+      <div className="verk-scroll-thin flex-1 overflow-auto p-5">
+        {cyclesQuery.isError ? (
+          <LoadError query={cyclesQuery} />
+        ) : cyclesQuery.isLoading ? (
+          <SkeletonRows count={4} />
+        ) : cycles.length === 0 ? (
+          <EmptyState
+            description="Create your first cycle to plan sprint scope, track progress, and carry over unfinished work automatically."
+            icon={<IconCycles size={18} />}
+            title="No cycles yet"
           />
-          <button
-            className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
-            type="submit"
-          >
-            Create cycle
-          </button>
-        </form>
-      </div>
-
-      {banner && (
-        <div className="mt-3 rounded-md border border-accent/40 bg-accent/10 px-3 py-2 text-xs text-accent">
-          {banner}
-        </div>
-      )}
-
-      <div className="mt-4 space-y-2">
-        {(cyclesQuery.data?.cycles ?? []).map((c) => (
-          <div
-            key={c.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-separator bg-overlay px-4 py-3 text-xs"
-          >
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-foreground">{c.name}</span>
-                {c.isActive && (
-                  <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[10px] text-accent">
-                    ACTIVE
-                  </span>
-                )}
-                {c.pausedAt && (
-                  <span className="rounded-full bg-warning/15 px-2 py-0.5 font-mono text-[10px] text-warning">
-                    PAUSED
-                  </span>
-                )}
-              </div>
-              <div className="mt-0.5 font-mono text-[11px] text-muted">
-                {c.startDate.slice(0, 10)} → {c.endDate.slice(0, 10)}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {!c.isActive && (
-                <button
-                  className="rounded-md border border-separator bg-surface px-2 py-1 hover:bg-default"
-                  onClick={() => void lifecycleAction(c.id, "activate")}
-                  type="button"
+        ) : (
+          <div className="responsive-grid grid gap-3 md:grid-cols-2">
+            {cycles.map((c) => {
+              const prog = cycleProgress(c.startDate, c.endDate);
+              return (
+                <div
+                  key={c.id}
+                  className={`flex flex-col rounded-xl border bg-overlay p-4 shadow-card transition-colors ${
+                    c.isActive ? "border-accent/60" : "border-separator"
+                  }`}
                 >
-                  Activate
-                </button>
-              )}
-              <button
-                className="rounded-md border border-separator bg-surface px-2 py-1 hover:bg-default"
-                onClick={() =>
-                  void lifecycleAction(c.id, c.pausedAt ? "resume" : "pause")
-                }
-                type="button"
-              >
-                {c.pausedAt ? "Resume" : "Pause"}
-              </button>
-              <button
-                className="rounded-md bg-accent px-2.5 py-1 font-medium text-accent-foreground"
-                onClick={() => void lifecycleAction(c.id, "advance")}
-                type="button"
-              >
-                Advance & Rollover
-              </button>
-              <button
-                className="rounded-md border border-separator bg-surface px-2 py-1 text-muted hover:bg-default"
-                onClick={() =>
-                  setHistoryCycleId(historyCycleId === c.id ? null : c.id)
-                }
-                type="button"
-              >
-                Scope History
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-[14px] font-semibold text-foreground">{c.name}</h2>
+                        {c.isActive && (
+                          <Badge dot mono tone="accent">
+                            Active
+                          </Badge>
+                        )}
+                        {c.pausedAt && (
+                          <Badge dot mono tone="warning">
+                            Paused
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-muted">
+                        <IconCalendar size={11} />
+                        <span>
+                          {c.startDate.slice(0, 10)} → {c.endDate.slice(0, 10)}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="font-mono text-[11px] font-medium text-muted">
+                      {prog.label}
+                    </span>
+                  </div>
 
-      {historyCycleId && (
-        <div className="mt-6 rounded-xl border border-separator bg-surface p-4">
-          <h2 className="text-xs font-semibold">Cycle Scope Events</h2>
-          <div className="mt-2 space-y-1 font-mono text-[11px]">
-            {(historyQuery.data?.events ?? []).map((ev) => (
-              <div key={ev.id} className="flex justify-between text-muted">
-                <span>
-                  #{ev.issueNumber} · {ev.kind} ({ev.status ?? "-"}) [{ev.reason ?? "-"}]
-                </span>
-                <span>{ev.at.slice(0, 19)}</span>
-              </div>
-            ))}
-            {(historyQuery.data?.events ?? []).length === 0 && (
-              <div className="text-muted">No scope events recorded yet.</div>
-            )}
+                  {/* Progress Track */}
+                  <div className="mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-default">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        c.pausedAt ? "bg-warning" : c.isActive ? "bg-accent" : "bg-muted/60"
+                      }`}
+                      style={{ width: `${prog.pct}%` }}
+                    />
+                  </div>
+
+                  {/* Actions */}
+                  <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-separator/70 pt-3">
+                    {!c.isActive && (
+                      <Button
+                        onClick={() => void lifecycleAction(c.id, "activate").catch(reportError)}
+                        size="xs"
+                        variant="secondary"
+                      >
+                        <IconPlay size={11} />
+                        Activate
+                      </Button>
+                    )}
+                    <Button
+                      onClick={() =>
+                        void lifecycleAction(c.id, c.pausedAt ? "resume" : "pause").catch(
+                          reportError,
+                        )
+                      }
+                      size="xs"
+                      variant="secondary"
+                    >
+                      {c.pausedAt ? <IconPlay size={11} /> : <IconPause size={11} />}
+                      {c.pausedAt ? "Resume" : "Pause"}
+                    </Button>
+                    <Button
+                      onClick={() => void lifecycleAction(c.id, "advance").catch(reportError)}
+                      size="xs"
+                      variant="primary"
+                    >
+                      Advance & Rollover
+                    </Button>
+                    <Button
+                      className="ml-auto"
+                      onClick={() => setHistoryCycleId(historyCycleId === c.id ? null : c.id)}
+                      size="xs"
+                      variant="ghost"
+                    >
+                      <IconClock size={11} />
+                      Scope History
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </div>
-      )}
+        )}
+
+        {historyCycleId && (
+          <section className="animate-verk-rise mt-6 rounded-lg border border-separator bg-background p-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[13px] font-semibold text-foreground">Cycle Scope Events</h2>
+              <Button onClick={() => setHistoryCycleId(null)} size="xs" variant="ghost">
+                Close
+              </Button>
+            </div>
+            <div className="relative mt-3 space-y-2 pl-4 before:absolute before:top-2 before:bottom-2 before:left-[5px] before:w-px before:bg-separator">
+              {(historyQuery.data?.events ?? []).map((ev) => (
+                <div
+                  key={ev.id}
+                  className="relative flex items-center justify-between gap-3 rounded-lg border border-separator bg-surface/60 px-3 py-2 font-mono text-[11px]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1/2 -left-[15px] h-2 w-2 -translate-y-1/2 rounded-full border border-separator bg-overlay"
+                  />
+                  <span className="text-foreground">
+                    #{ev.issueNumber} · {ev.kind.replaceAll("_", " ").toLowerCase()}{" "}
+                    {ev.status?.replaceAll("_", " ").toLowerCase()}{" "}
+                    {ev.reason?.replaceAll("_", " ").toLowerCase()}
+                  </span>
+                  <span className="text-muted">{new Date(ev.at).toLocaleString()}</span>
+                </div>
+              ))}
+              {(historyQuery.data?.events ?? []).length === 0 && (
+                <p className="text-[12px] text-muted">No scope events recorded yet.</p>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
     </div>
   );
 }

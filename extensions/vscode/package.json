@@ -7,7 +7,25 @@
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Other"],
   "main": "./extension.js",
+  "scripts": {
+    "test": "node --test extension.test.js"
+  },
   "contributes": {
+    "configuration": {
+      "title": "Verk",
+      "properties": {
+        "verk.baseUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:23817",
+          "description": "Verk server URL. HTTPS is required except for loopback addresses."
+        },
+        "verk.teamId": {
+          "type": "string",
+          "default": "",
+          "description": "Team ID used when creating issues."
+        }
+      }
+    },
     "commands": [
       { "command": "verk.signIn", "title": "Verk: Sign in with API key" },
       { "command": "verk.createIssue", "title": "Verk: Create issue" }

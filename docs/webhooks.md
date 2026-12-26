@@ -9,38 +9,27 @@ store it then.
 
 ## Event catalog
 
-New hooks subscribe to the **default set** automatically; the knowledge, phase,
-and agent families are opt-in, so an existing automation's expectations never
-change shape underneath it.
+New hooks subscribe to the **default set** when no event list is supplied.
+Explicit subscriptions must use the supported names below (or `*` for all
+events); unknown names are rejected when the hook is created.
 
-**Default set (10) — the issue-centric events:**
+**Default set (4) — the stable issue-centric events:**
 
 | Event | Fired when |
 | --- | --- |
 | `issue.created` / `issue.updated` | an issue is created or changed |
 | `issue.deleted` | an issue is deleted for good |
-| `issue.archived` / `issue.restored` | an issue is archived or restored |
 | `comment.created` | a comment is posted |
-| `attachment.created` / `attachment.deleted` | a file is attached or removed |
-| `project.updated` | a project changes |
-| `cycle.advanced` | a cycle rolls over |
 
-**Knowledge workspace (15, opt-in):** `knowledge.page.created`,
-`knowledge.page.archived`, `knowledge.page.deprecated`,
-`knowledge.page.restored`, `knowledge.review.requested`,
-`knowledge.review.approved`, `knowledge.review.rejected`,
-`knowledge.review.overdue`, `knowledge.save.conflict`,
-`knowledge.share.created`, `knowledge.share.revoked`,
-`knowledge.share.denied`, `knowledge.asset.created`,
-`knowledge.asset.deleted`, `knowledge.export.ready`. Knowledge payloads carry
-**ids and metadata only — never page bodies, passcodes, or storage URLs**.
+**Supported opt-in events (14):** `attachment.created`, `cycle.activated`,
+`cycle.advanced`, `cycle.paused`, `cycle.resumed`, `issue.archived`,
+`issue.restored`, `issue.transferred_in`, `issue.transferred_out`,
+`knowledge.review.overdue`, `phase.transitioned`, `phaseTemplate.instantiated`,
+`project.created`, and `projectUpdate.created`.
 
-**Project phases (8, opt-in):** `phase.created`, `phase.updated`,
-`phase.deleted`, `phase.transitioned`, `phase.requirement.added`,
-`phase.requirement.removed`, `phase.approval.recorded`,
-`phase.gate.blocked`.
-
-**Agent control plane (1, opt-in):** `agent.claim.compensated`.
+This catalog describes the events emitted by the current Rust service layer. It
+does not advertise the larger legacy event inventory until those producers and
+payload contracts are implemented.
 
 ## Payload shape
 
@@ -62,7 +51,7 @@ Every delivery is a JSON POST of `{ event, payload, teamId }`:
 }
 ```
 
-`comment.*` payloads carry `{ issueId, body }` and `attachment.*` carry
+`comment.created` payloads carry `{ issueId, body }` and `attachment.created` carries
 `{ issueId, name }`. A believable sample for every event is one call away:
 `GET /api/teams/{teamId}/hooks` (admin key) returns `{ events, samples }`, so a
 trigger can be tested before any real event fires.
@@ -88,11 +77,11 @@ underneath an existing hook.
 }
 ```
 
-`action` is `create`, `update` or `remove`; `type` is `Issue`, `Comment`,
-`Attachment`, `Project` or `Cycle`. An issue's `data` keeps its stored fields
+`action` is `create`, `update` or `remove`; mapped `type` values are `Issue`,
+`Comment`, `Attachment`, `ProjectUpdate` or `Cycle`. An issue's `data` keeps its stored fields
 (`status`, and the original priority name as `verkPriority`) next to Linear's.
-Knowledge, phase and agent events have no Linear equivalent, so they are sent
-in the Verk body even to a Linear-compatible hook.
+Supported events without a mapping are sent in the Verk body even to a
+Linear-compatible hook.
 
 On an `issue.updated`, the envelope also carries `updatedFrom`: the previous
 value of each field the update really changed (`{ "priority": "NONE" }` after a

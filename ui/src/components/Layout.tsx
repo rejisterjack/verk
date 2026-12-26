@@ -1,21 +1,127 @@
-import { useEffect, useState } from "react";
-import { NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
+import { destinations, sections } from "./navigation";
+import { useModalFocus } from "./useModalFocus";
+import { VerkApiError } from "../lib/api";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Navigate, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, invokeTauri, type Team, type User } from "../lib/api";
+import { useAppearance } from "../lib/appearance";
 import { CommandPalette } from "./CommandPalette";
+import {
+  IconChevronDown,
+  IconChevronRight,
+  IconKeyboard,
+  IconSettings,
+  IconLogout,
+  IconMenu,
+  IconMonitor,
+  IconMoon,
+  IconPlus,
+  IconSearch,
+  IconSidebar,
+  IconSun,
+  IconX,
+} from "./Icons";
+import { Avatar, Kbd } from "./UI";
 
 interface MeResponse {
   user: User;
   teams: Team[];
 }
 
+interface NavGroup {
+  id: string;
+  label: string;
+  items: Array<{
+    to: string;
+    label: string;
+    icon: ReactNode;
+    badge?: number;
+    badgeTone?: "accent" | "warning";
+    shortcut?: string;
+  }>;
+}
+
+const SHORTCUTS: Array<{ group: string; items: Array<{ keys: string[]; desc: string }> }> = [
+  {
+    group: "General",
+    items: [
+      { keys: ["⌘", "K"], desc: "Open command palette" },
+      { keys: ["/"], desc: "Jump to search" },
+      { keys: ["["], desc: "Toggle sidebar" },
+      { keys: ["?"], desc: "Show keyboard shortcuts" },
+      { keys: ["Esc"], desc: "Close dialog or inspector" },
+    ],
+  },
+  {
+    group: "Navigation",
+    items: destinations
+      .filter((item) => item.shortcut.startsWith("G "))
+      .map((item) => ({
+        keys: item.shortcut.split(" "),
+        desc: `Go to ${item.label}`,
+      })),
+  },
+  {
+    group: "Issues & Triage",
+    items: [
+      { keys: ["C"], desc: "New issue in list or board" },
+      { keys: ["J", "K"], desc: "Move selection down / up" },
+      { keys: ["Enter"], desc: "Open selected issue" },
+      { keys: ["X"], desc: "Toggle bulk checkbox" },
+    ],
+  },
+];
+
+function isEditableTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+}
+
 export function Layout() {
   const { teamSlug } = useParams<{ teamSlug: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [dark, setDark] = useState(
-    () => document.documentElement.classList.contains("dark"),
-  );
+  const { prefs, isDark, toggleTheme, update } = useAppearance();
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("verk.sidebar") === "hidden";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("verk.sidebar", sidebarCollapsed ? "hidden" : "visible");
+    } catch {
+      /* Session only */
+    }
+  }, [sidebarCollapsed]);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [teamMenuOpen, setTeamMenuOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("verk.groups") || "{}") ?? {};
+    } catch {
+      return {};
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("verk.groups", JSON.stringify(collapsedGroups));
+    } catch {
+      /* Session only */
+    }
+  }, [collapsedGroups]);
+  const shortcutsRef = useModalFocus(shortcutsOpen, () => setShortcutsOpen(false));
+  const drawerRef = useModalFocus(mobileNavOpen, () => setMobileNavOpen(false));
+  const teamMenuRef = useRef<HTMLDivElement>(null);
+  const pendingChord = useRef<string | null>(null);
+  const chordTimer = useRef<number | null>(null);
 
   const meQuery = useQuery({
     queryKey: ["me"],
@@ -23,27 +129,107 @@ export function Layout() {
     retry: false,
   });
 
+  // Close mobile drawer on route change
   useEffect(() => {
-    if (meQuery.isError) {
-      navigate("/login", { replace: true });
-    }
-  }, [meQuery.isError, navigate]);
+    setMobileNavOpen(false);
+  }, [location.pathname]);
 
-  const toggleTheme = () => {
-    const next = !dark;
-    setDark(next);
-    document.documentElement.classList.toggle("dark", next);
-    document.documentElement.setAttribute(
-      "data-theme",
-      next ? "dark" : "light",
-    );
-  };
+  // Close team menu on outside click
+  useEffect(() => {
+    if (!teamMenuOpen) return;
+    const onClick = (e: MouseEvent) => {
+      if (teamMenuRef.current && !teamMenuRef.current.contains(e.target as Node)) {
+        setTeamMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onClick);
+    return () => window.removeEventListener("mousedown", onClick);
+  }, [teamMenuOpen]);
 
+  // Listen to native menu theme toggle
   useEffect(() => {
     const onToggleTheme = () => toggleTheme();
     window.addEventListener("verk:toggle-theme", onToggleTheme);
     return () => window.removeEventListener("verk:toggle-theme", onToggleTheme);
-  }, [dark]);
+  }, [toggleTheme]);
+
+  const teams = meQuery.data?.teams ?? [];
+  const activeTeam = teams.find((t) => t.slug === teamSlug || t.id === teamSlug) ?? teams[0];
+
+  // Live sidebar counters (quiet, cached)
+  const inboxQuery = useQuery({
+    queryKey: ["inbox", activeTeam?.id],
+    enabled: Boolean(activeTeam?.id),
+    staleTime: 30_000,
+    queryFn: () =>
+      apiFetch<{ notifications: Array<{ readAt: string | null }> }>(
+        `/api/teams/${activeTeam!.id}/inbox`,
+      ),
+  });
+
+  const triageQuery = useQuery({
+    queryKey: ["triage", activeTeam?.id],
+    enabled: Boolean(activeTeam?.id),
+    staleTime: 30_000,
+    queryFn: () =>
+      apiFetch<{ issues: Array<{ id: string }> }>(`/api/teams/${activeTeam!.id}/triage`),
+  });
+
+  const unreadCount = (inboxQuery.data?.notifications ?? []).filter((n) => !n.readAt).length;
+  const triageCount = (triageQuery.data?.issues ?? []).length;
+
+  // Global keyboard shortcuts (G-chords, [, /, ?)
+  useEffect(() => {
+    if (!activeTeam) return;
+    const base = `/t/${activeTeam.slug}`;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Escape") setTeamMenuOpen(false);
+      if (isEditableTarget(e.target) || document.querySelector('[aria-modal="true"]')) return;
+
+      const key = e.key.toLowerCase();
+
+      if (pendingChord.current === "g") {
+        pendingChord.current = null;
+        if (chordTimer.current) window.clearTimeout(chordTimer.current);
+        const dest = destinations.find((item) => item.shortcut === `G ${key.toUpperCase()}`);
+        if (dest) {
+          e.preventDefault();
+          navigate(`${base}/${dest.path}`);
+        }
+        return;
+      }
+
+      if (key === "g") {
+        pendingChord.current = "g";
+        if (chordTimer.current) window.clearTimeout(chordTimer.current);
+        chordTimer.current = window.setTimeout(() => {
+          pendingChord.current = null;
+        }, 900);
+        return;
+      }
+
+      if (key === "[") {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => !prev);
+      } else if (e.key === "/") {
+        e.preventDefault();
+        navigate(`${base}/search`);
+      } else if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+      } else if (e.key === "Escape" && shortcutsOpen) {
+        setShortcutsOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      if (chordTimer.current) window.clearTimeout(chordTimer.current);
+    };
+  }, [activeTeam, navigate, shortcutsOpen]);
 
   const handleLogout = async () => {
     await apiFetch("/api/auth/logout", { method: "POST" });
@@ -53,122 +239,473 @@ export function Layout() {
 
   if (meQuery.isLoading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-background text-muted">
-        Loading Verk…
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-background text-muted">
+        <img alt="Verk" className="h-8 w-8 rounded-lg animate-verk-pulse-soft" src="/icon.svg" />
+        <span className="text-[12px] font-medium">Loading workspace…</span>
       </div>
     );
   }
 
-  const teams = meQuery.data?.teams ?? [];
-  const activeTeam =
-    teams.find((t) => t.slug === teamSlug || t.id === teamSlug) ?? teams[0];
+  if (meQuery.isError && !(meQuery.error instanceof VerkApiError && meQuery.error.status === 401)) {
+    return (
+      <main className="flex h-dvh flex-col items-center justify-center gap-4">
+        <h1 className="text-[18px] font-semibold">Couldn’t open your workspace</h1>
+        <button
+          className="rounded-md bg-accent px-4 py-2 text-accent-foreground"
+          onClick={() => void meQuery.refetch()}
+        >
+          Try again
+        </button>
+      </main>
+    );
+  }
+  if (meQuery.isError) {
+    return <Navigate replace to="/login" />;
+  }
 
   if (!activeTeam) {
-    navigate("/onboarding", { replace: true });
-    return null;
+    return <Navigate replace to="/onboarding" />;
   }
 
   const base = `/t/${activeTeam.slug}`;
-  const navItems = [
-    { to: `${base}/issues`, label: "Issues" },
-    { to: `${base}/board`, label: "Board" },
-    { to: `${base}/triage`, label: "Triage" },
-    { to: `${base}/inbox`, label: "Inbox" },
-    { to: `${base}/search`, label: "Search" },
-    { to: `${base}/cycles`, label: "Cycles" },
-    { to: `${base}/projects`, label: "Projects" },
-    { to: `${base}/roadmap`, label: "Roadmap" },
-    { to: `${base}/initiatives`, label: "Initiatives" },
-    { to: `${base}/releases`, label: "Releases" },
-    { to: `${base}/views`, label: "Views" },
-    { to: `${base}/docs`, label: "Docs & Knowledge" },
-    { to: `${base}/customers`, label: "Customers" },
-    { to: `${base}/insights`, label: "Analytics" },
-    { to: `${base}/agents`, label: "Coding Agents" },
-    { to: `${base}/deleted`, label: "Recently Deleted" },
-    { to: `${base}/account`, label: "Account & Privacy" },
-    { to: `${base}/settings`, label: "Settings & Desktop" },
-  ];
 
-  return (
-    <div className="flex h-screen bg-background text-foreground">
-      <aside
-        aria-label="Sidebar"
-        className="flex w-56 shrink-0 flex-col border-r border-separator bg-surface"
-      >
-        <div className="flex items-center justify-between border-b border-separator px-3 py-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <img
-              alt="Verk"
-              className="h-6 w-6 shrink-0 rounded-md"
-              src="/icon.svg"
-            />
-            <span className="truncate font-semibold">{activeTeam.name}</span>
-          </div>
+  const groupItems = (group: string): NavGroup["items"] =>
+    destinations
+      .filter((item) => item.group === group)
+      .map(({ path, label, Icon, shortcut }) => ({
+        label,
+        shortcut,
+        icon: <Icon size={15} />,
+        to: `${base}/${path}`,
+        badge: path === "inbox" ? unreadCount : path === "triage" ? triageCount : undefined,
+        badgeTone: path === "triage" ? "warning" : "accent",
+      }));
+  const groups = sections
+    .filter((name) => name !== "More")
+    .map((name) => ({
+      id: name,
+      label: name,
+      items: groupItems(name),
+    }));
+  const utilityItems = groupItems("More").filter((item) => item.to.endsWith("/deleted"));
+
+  const cycleTheme = () => {
+    const order = ["light", "dark", "system"] as const;
+    const next = order[(order.indexOf(prefs.theme) + 1) % order.length];
+    update({ theme: next });
+  };
+
+  const themeIcon =
+    prefs.theme === "system" ? (
+      <IconMonitor size={13} />
+    ) : isDark ? (
+      <IconMoon size={13} />
+    ) : (
+      <IconSun size={13} />
+    );
+
+  const openQuickCapture = () => {
+    if ("__TAURI_INTERNALS__" in window) {
+      void invokeTauri("open_quick_capture").catch(() => navigate("/quick-capture"));
+    } else navigate("/quick-capture");
+  };
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col bg-surface select-none">
+      {/* Team Switcher Header */}
+      <div className="relative flex h-[var(--toolbar-h)] shrink-0 items-center justify-between gap-1 border-b border-separator/80 px-2.5">
+        <div ref={teamMenuRef} className="relative min-w-0 flex-1">
           <button
-            className="rounded-md px-1.5 py-1 text-xs text-muted hover:bg-default hover:text-foreground"
-            onClick={toggleTheme}
-            title="Toggle light/dark theme"
+            aria-expanded={teamMenuOpen}
+            aria-haspopup="menu"
+            className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-default/80"
+            onClick={() => setTeamMenuOpen((o) => !o)}
             type="button"
           >
-            {dark ? "Light" : "Dark"}
+            <img alt="Verk" className="h-5 w-5 shrink-0 rounded-md" src="/icon.svg" />
+            <span className="truncate text-[13px] font-semibold tracking-tight text-foreground">
+              {activeTeam.name}
+            </span>
+            <IconChevronDown className="ml-auto text-muted" size={12} />
           </button>
-        </div>
 
-        <div className="p-2">
-          <button
-            className="w-full rounded-md bg-accent px-3 py-1.5 text-left text-xs font-medium text-accent-foreground hover:opacity-90"
-            onClick={() => {
-              void invokeTauri("open_quick_capture").then((res) => {
-                if (res === null) navigate("/quick-capture");
-              });
-            }}
-            type="button"
-          >
-            + Quick Capture
-          </button>
-        </div>
-
-        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-1">
-          {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              className={({ isActive }) =>
-                `block rounded-md px-2.5 py-1.5 text-xs transition-colors ${
-                  isActive
-                    ? "bg-default font-medium text-foreground"
-                    : "text-muted hover:bg-default/60 hover:text-foreground"
-                }`
-              }
-              to={item.to}
+          {teamMenuOpen && (
+            <div
+              className="animate-verk-fade-in absolute top-full left-0 z-40 mt-1.5 w-56 rounded-xl border border-separator bg-overlay p-1.5 shadow-popover"
+              role="menu"
             >
-              {item.label}
-            </NavLink>
-          ))}
-        </nav>
+              <div className="px-2 py-1 text-[11px] font-medium text-muted">Teams</div>
+              {teams.map((t) => (
+                <button
+                  key={t.id}
+                  className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12px] transition-colors ${
+                    t.id === activeTeam.id
+                      ? "bg-default font-medium text-foreground"
+                      : "text-foreground hover:bg-default/60"
+                  }`}
+                  onClick={() => {
+                    setTeamMenuOpen(false);
+                    navigate(`/t/${t.slug}/issues`);
+                  }}
+                  role="menuitem"
+                  type="button"
+                >
+                  <span className="truncate">{t.name}</span>
+                  <span className="font-mono text-[11px] text-muted">{t.key}</span>
+                </button>
+              ))}
+              <div className="my-1 border-t border-separator" />
+              <button
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[12px] text-muted transition-colors hover:bg-default/60 hover:text-foreground"
+                onClick={() => {
+                  setTeamMenuOpen(false);
+                  navigate("/onboarding");
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <IconPlus size={12} />
+                <span>Create new team</span>
+              </button>
+            </div>
+          )}
+        </div>
 
-        <div className="border-t border-separator p-3 text-xs">
-          <div className="truncate font-medium">
-            {meQuery.data?.user.name || meQuery.data?.user.email}
+        <button
+          aria-label="Collapse sidebar"
+          className="hidden h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-default/80 hover:text-foreground md:inline-flex"
+          onClick={() => setSidebarCollapsed(true)}
+          title="Collapse sidebar ([)"
+          type="button"
+        >
+          <IconSidebar size={14} />
+        </button>
+
+        <button
+          aria-label="Close navigation"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-default/80 hover:text-foreground md:hidden"
+          onClick={() => setMobileNavOpen(false)}
+          type="button"
+        >
+          <IconX size={14} />
+        </button>
+      </div>
+
+      {/* Quick Actions: Search + Capture */}
+      <div className="flex items-center gap-1.5 px-2.5 pt-2.5 pb-1.5">
+        <button
+          className="flex h-7 flex-1 items-center gap-2 rounded-md border border-separator bg-field-background px-2 text-[12px] text-muted shadow-card transition-colors hover:border-foreground/20 hover:text-foreground"
+          onClick={() => window.dispatchEvent(new CustomEvent("verk:command-palette"))}
+          type="button"
+        >
+          <IconSearch size={12} />
+          <span className="flex-1 text-left">Search…</span>
+          <Kbd>⌘K</Kbd>
+        </button>
+        <button
+          aria-label="Quick capture new issue"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground shadow-card transition-opacity hover:opacity-90"
+          onClick={openQuickCapture}
+          title="Quick Capture"
+          type="button"
+        >
+          <IconPlus size={14} />
+        </button>
+      </div>
+
+      {/* Scrollable Navigation Groups */}
+      <nav
+        aria-label="Workspace navigation"
+        className="workspace-nav verk-scroll-thin flex-1 space-y-2 overflow-y-auto px-2.5 py-2"
+      >
+        {groups.map((group) => {
+          const isCollapsed = Boolean(collapsedGroups[group.id]);
+          return (
+            <div key={group.id}>
+              <button
+                aria-expanded={!isCollapsed}
+                className="flex w-full items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:text-foreground"
+                onClick={() =>
+                  setCollapsedGroups((prev) => ({
+                    ...prev,
+                    [group.id]: !prev[group.id],
+                  }))
+                }
+                type="button"
+              >
+                {isCollapsed ? <IconChevronRight size={11} /> : <IconChevronDown size={11} />}
+                <span>{group.label}</span>
+              </button>
+              {!isCollapsed && (
+                <div className="mt-0.5 space-y-px">
+                  {group.items.map((item) => (
+                    <NavLink
+                      key={item.to}
+                      title={item.shortcut ? `${item.label}  ${item.shortcut}` : item.label}
+                      className={({ isActive }) =>
+                        `group flex h-[26px] items-center gap-2 rounded-md px-2 text-[12px] transition-colors ${
+                          isActive
+                            ? "bg-default font-medium text-foreground shadow-card"
+                            : "text-foreground hover:bg-default/60"
+                        }`
+                      }
+                      to={item.to}
+                    >
+                      {({ isActive }) => (
+                        <>
+                          <span
+                            className={
+                              isActive
+                                ? "text-foreground"
+                                : "text-muted group-hover:text-foreground"
+                            }
+                          >
+                            {item.icon}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                          {typeof item.badge === "number" && item.badge > 0 && (
+                            <span
+                              className={`rounded-full px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none ${
+                                item.badgeTone === "warning"
+                                  ? "bg-warning-soft text-warning-soft-foreground"
+                                  : "bg-accent-soft text-accent-soft-foreground"
+                              }`}
+                            >
+                              {item.badge > 99 ? "99+" : item.badge}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </NavLink>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        <div className="border-t border-separator/70 pt-1.5">
+          <div className="space-y-px">
+            {utilityItems.map((item) => (
+              <NavLink
+                key={item.to}
+                className={({ isActive }) =>
+                  `group flex h-[26px] items-center gap-2 rounded-md px-2 text-[12px] transition-colors ${
+                    isActive
+                      ? "bg-default font-medium text-foreground shadow-card"
+                      : "text-foreground hover:bg-default/60"
+                  }`
+                }
+                to={item.to}
+              >
+                <span className="text-muted group-hover:text-foreground">{item.icon}</span>
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+              </NavLink>
+            ))}
           </div>
-          <div className="mt-1 flex items-center justify-between text-muted">
-            <span className="font-mono text-[11px]">{activeTeam.role}</span>
+        </div>
+      </nav>
+
+      {/* Bottom Profile & Theme Dock */}
+      <div className="shrink-0 border-t border-separator/80 p-2">
+        <div className="flex items-center gap-2 rounded-md px-1.5 py-1">
+          <NavLink
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md hover:bg-default"
+            title="Account"
+            to={`${base}/account`}
+          >
+            <span className="sr-only">Account</span>
+            <Avatar name={meQuery.data?.user.name || meQuery.data?.user.email || "U"} size="md" />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[12px] font-medium leading-tight text-foreground">
+                {meQuery.data?.user.name || meQuery.data?.user.email}
+              </div>
+              <div className="text-[11px] capitalize leading-tight text-muted">
+                {activeTeam.role.toLowerCase()}
+              </div>
+            </div>
+          </NavLink>
+          <div className="flex items-center gap-0.5">
+            <NavLink
+              to={`${base}/settings`}
+              className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-default hover:text-foreground aria-[current=page]:text-accent"
+              aria-label="Settings"
+              title="Settings (G S)"
+            >
+              <IconSettings size={14} />
+            </NavLink>
             <button
-              className="rounded-md px-1.5 py-0.5 hover:bg-default hover:text-foreground"
-              onClick={handleLogout}
+              aria-label={`Theme: ${prefs.theme}`}
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
+              onClick={cycleTheme}
+              title={`Theme: ${prefs.theme} (click to cycle)`}
               type="button"
             >
-              Sign out
+              {themeIcon}
+            </button>
+            <button
+              aria-label="Keyboard shortcuts"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
+              onClick={() => setShortcutsOpen(true)}
+              title="Keyboard shortcuts (?)"
+              type="button"
+            >
+              <IconKeyboard size={13} />
+            </button>
+            <button
+              aria-label="Sign out"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-danger-soft hover:text-danger-soft-foreground"
+              onClick={() => void handleLogout()}
+              title="Sign out"
+              type="button"
+            >
+              <IconLogout size={13} />
             </button>
           </div>
         </div>
-      </aside>
+      </div>
+    </div>
+  );
 
-      <main className="flex-1 overflow-y-auto bg-background">
-        <Outlet context={{ team: activeTeam, user: meQuery.data?.user }} />
-      </main>
+  return (
+    <div className="flex h-dvh overflow-hidden bg-background text-foreground">
+      {/* Desktop Sidebar */}
+      {!sidebarCollapsed && (
+        <aside
+          aria-label="Sidebar"
+          className="hidden w-[var(--sidebar-w)] shrink-0 border-r border-separator md:block"
+        >
+          {sidebarContent}
+        </aside>
+      )}
+
+      {/* Mobile Drawer Sidebar */}
+      {mobileNavOpen && (
+        <div
+          ref={drawerRef}
+          aria-label="Navigation"
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex md:hidden"
+        >
+          <div
+            aria-hidden="true"
+            className="animate-verk-fade-in fixed inset-0 bg-foreground/25 backdrop-blur-xs"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside
+            aria-label="Mobile navigation"
+            className="animate-verk-drawer-in relative z-10 w-64 max-w-[85vw] border-r border-separator bg-surface shadow-dialog"
+          >
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Compact mobile bar / collapsed desktop restore bar */}
+        <div
+          className={`flex h-10 shrink-0 items-center justify-between border-b border-separator bg-surface/80 px-3 ${
+            sidebarCollapsed ? "flex" : "flex md:hidden"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <button
+              aria-label="Open sidebar"
+              className="hidden h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-default hover:text-foreground md:inline-flex"
+              onClick={() => setSidebarCollapsed(false)}
+              title="Expand sidebar ([)"
+              type="button"
+            >
+              <IconSidebar size={14} />
+            </button>
+            <button
+              aria-label="Open menu"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-default hover:text-foreground md:hidden"
+              onClick={() => setMobileNavOpen(true)}
+              type="button"
+            >
+              <IconMenu size={15} />
+            </button>
+            <img alt="Verk" className="h-4 w-4 rounded-sm" src="/icon.svg" />
+            <span className="text-[12px] font-semibold text-foreground">{activeTeam.name}</span>
+          </div>
+          <button
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-separator bg-field-background px-2 text-[11px] text-muted hover:text-foreground"
+            onClick={() => window.dispatchEvent(new CustomEvent("verk:command-palette"))}
+            type="button"
+          >
+            <IconSearch size={11} />
+            <span>Search</span>
+            <Kbd>⌘K</Kbd>
+          </button>
+        </div>
+
+        <main className="workspace verk-scroll-thin flex-1 overflow-y-auto bg-background">
+          <Outlet key={activeTeam.id} context={{ team: activeTeam, user: meQuery.data?.user }} />
+        </main>
+      </div>
 
       <CommandPalette onToggleTheme={toggleTheme} team={activeTeam} />
+
+      {/* Keyboard Shortcuts Modal */}
+      {shortcutsOpen && (
+        <div
+          ref={shortcutsRef}
+          aria-labelledby="shortcuts-title"
+          aria-modal="true"
+          className="animate-verk-fade-in fixed inset-0 z-50 flex items-center justify-center bg-foreground/25 p-4 backdrop-blur-xs"
+          onClick={() => setShortcutsOpen(false)}
+          role="dialog"
+        >
+          <div
+            className="animate-verk-rise max-h-[90dvh] overflow-y-auto w-full max-w-md rounded-xl border border-separator bg-overlay p-5 shadow-dialog"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-separator pb-3">
+              <div className="flex items-center gap-2">
+                <IconKeyboard className="text-muted" size={15} />
+                <h2 className="text-[14px] font-semibold" id="shortcuts-title">
+                  Keyboard Shortcuts
+                </h2>
+              </div>
+              <button
+                aria-label="Close shortcuts"
+                className="rounded-md p-1 text-muted hover:bg-default hover:text-foreground"
+                onClick={() => setShortcutsOpen(false)}
+                type="button"
+              >
+                <IconX size={14} />
+              </button>
+            </div>
+            <div className="mt-4 space-y-4">
+              {SHORTCUTS.map((section) => (
+                <div key={section.group}>
+                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    {section.group}
+                  </div>
+                  <div className="space-y-1.5">
+                    {section.items.map((item) => (
+                      <div
+                        key={item.desc}
+                        className="flex items-center justify-between text-[12px]"
+                      >
+                        <span className="text-foreground">{item.desc}</span>
+                        <span className="flex items-center gap-1">
+                          {item.keys.map((k, idx) => (
+                            <Kbd key={idx}>{k}</Kbd>
+                          ))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

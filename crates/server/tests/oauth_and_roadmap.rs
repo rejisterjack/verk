@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 use verk_server::build_router;
 use verk_services::AppServices;
+use verk_services::oauth_and_privacy::issue_password_reset_token;
 
 async fn req_json(
     app: &axum::Router,
@@ -46,7 +47,7 @@ async fn req_json(
 #[tokio::test]
 async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
     let services = AppServices::initialize_in_memory().await.unwrap();
-    let app = build_router(services);
+    let app = build_router(services.clone());
 
     // Register user & create team
     let (st, cookie, _) = req_json(
@@ -228,7 +229,11 @@ async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    let reset_tok = forgot["localResetToken"].as_str().unwrap();
+    assert_eq!(forgot, json!({ "ok": true }));
+    let reset_tok = issue_password_reset_token(&services.db, "alice@verk.local")
+        .await
+        .unwrap()
+        .unwrap();
 
     let (st, _, _) = req_json(
         &app,
@@ -237,6 +242,43 @@ async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
         None,
         None,
         Some(json!({ "token": reset_tok, "newPassword": "newpassword456" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, _) = req_json(&app, "GET", "/api/auth/me", Some(&cookie), None, None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    let (st, new_cookie, _) = req_json(
+        &app,
+        "POST",
+        "/api/auth/login",
+        None,
+        None,
+        Some(json!({ "email": "alice@verk.local", "password": "newpassword456" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let new_cookie = new_cookie.unwrap();
+
+    let (st, _, _) = req_json(
+        &app,
+        "POST",
+        "/api/account/erase",
+        Some(&new_cookie),
+        None,
+        Some(json!({ "confirmation": "DELETE MY ACCOUNT", "password": "wrong-password" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    let (st, _, _) = req_json(
+        &app,
+        "POST",
+        "/api/account/erase",
+        Some(&new_cookie),
+        None,
+        Some(json!({ "confirmation": "DELETE MY ACCOUNT", "password": "newpassword456" })),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
@@ -250,5 +292,5 @@ async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
         Some(json!({ "email": "alice@verk.local", "password": "newpassword456" })),
     )
     .await;
-    assert_eq!(st, StatusCode::OK);
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
 }

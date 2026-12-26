@@ -1,49 +1,145 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { CreateDialog } from "../components/Dialog";
+import { LoadError } from "../components/UI";
+import { resultPath } from "../components/navigation";
+import { useState } from "react";
+import { useNavigate, useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiFetch, invokeTauri, type Team } from "../lib/api";
+import { apiFetch, type Team } from "../lib/api";
+import {
+  healthTone,
+  IconDocs,
+  IconDownload,
+  IconInitiatives,
+  IconInsights,
+  IconIssues,
+  IconProjects,
+  IconReleases,
+  IconSearch,
+  PriorityIcon,
+  priorityLabel,
+  StatusIcon,
+  statusLabel,
+} from "../components/Icons";
+import { useToast } from "../components/Toast";
+import { Badge, EmptyState, PageHeader, SkeletonRows } from "../components/UI";
 
 export function SearchPage() {
   const { team } = useOutletContext<{ team: Team }>();
+  const navigate = useNavigate();
   const [q, setQ] = useState("");
+  const [kindFilter, setKindFilter] = useState<string>("all");
+
   const res = useQuery({
     queryKey: ["search", team.id, q],
+    enabled: Boolean(q.trim()),
     queryFn: () =>
-      apiFetch<{ results: Array<{ id: string; kind: string; identifier?: string; title: string; snippet: string }> }>(
-        `/api/teams/${team.id}/search?q=${encodeURIComponent(q)}`,
-      ),
+      apiFetch<{
+        results: Array<{
+          id: string;
+          kind: string;
+          identifier?: string;
+          title: string;
+          snippet: string;
+        }>;
+      }>(`/api/teams/${team.id}/search?q=${encodeURIComponent(q)}`),
   });
 
+  const base = `/t/${team.slug}`;
+  const allHits = res.data?.results ?? [];
+  const hits =
+    kindFilter === "all"
+      ? allHits
+      : allHits.filter((h) => h.kind.toLowerCase().includes(kindFilter));
+
+  const openHit = (hit: { id: string; kind: string }) => {
+    navigate(resultPath(base, hit));
+  };
+
   return (
-    <div className="p-6">
-      <h1 className="text-base font-semibold">Search (SQLite FTS5)</h1>
-      <p className="mt-0.5 text-xs text-muted">
-        Supports filters like <code className="font-mono">type:issue</code> or quoted phrases.
-      </p>
-      <input
-        className="mt-4 w-full max-w-xl rounded-md border border-separator bg-overlay px-3 py-2 text-sm focus:border-accent focus:outline-none"
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Search issues, comments, projects…"
-        value={q}
-      />
-      <div className="mt-4 space-y-2">
-        {(res.data?.results ?? []).map((hit) => (
-          <div
-            key={hit.id}
-            className="rounded-lg border border-separator bg-overlay p-3"
-          >
-            <div className="flex items-center gap-2 text-xs">
-              <span className="rounded-full bg-default px-2 py-0.5 font-mono text-[11px] text-muted">
-                {hit.kind}
-              </span>
-              {hit.identifier && (
-                <span className="font-mono text-muted">{hit.identifier}</span>
-              )}
-              <span className="font-medium text-foreground">{hit.title}</span>
-            </div>
-            {hit.snippet && <p className="mt-1 text-xs text-muted">{hit.snippet}</p>}
+    <div className="flex h-full flex-col">
+      <PageHeader count={hits.length} icon={<IconSearch size={15} />} title="Search" />
+
+      <div className="verk-scroll-thin flex-1 overflow-auto p-5">
+        <div className="mx-auto max-w-3xl space-y-5 pt-5">
+          <div className="relative flex items-center">
+            <IconSearch className="pointer-events-none absolute left-3.5 text-muted" size={16} />
+            <input
+              aria-label="Search workspace"
+              autoFocus
+              className="h-11 w-full rounded-xl border border-separator bg-overlay pr-4 pl-10 text-[14px] text-foreground shadow-card placeholder:text-muted focus:border-accent focus:outline-none"
+              onChange={(e) => setQ(e.target.value)}
+              placeholder='Search issues, comments, projects… (try type:issue or "quoted phrase")'
+              value={q}
+            />
           </div>
-        ))}
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(["all", "issue", "comment", "project", "doc"] as const).map((k) => (
+              <button
+                key={k}
+                className={`rounded-full border px-3 py-1 text-[11px] font-medium capitalize transition-colors ${
+                  kindFilter === k
+                    ? "border-accent/40 bg-accent-soft text-accent-soft-foreground"
+                    : "border-separator bg-overlay text-muted hover:text-foreground"
+                }`}
+                onClick={() => setKindFilter(k)}
+                type="button"
+              >
+                {k === "all" ? `All (${allHits.length})` : k}
+              </button>
+            ))}
+          </div>
+
+          {res.isError ? (
+            <LoadError query={res} />
+          ) : res.isLoading ? (
+            <SkeletonRows count={5} />
+          ) : hits.length === 0 ? (
+            <EmptyState
+              description={
+                q.trim()
+                  ? `No results found for “${q}”. Try broader keywords or remove a filter.`
+                  : "Find issues, comments, documents and projects."
+              }
+              icon={<IconSearch size={18} />}
+              title={q.trim() ? "No matches found" : "Search your workspace"}
+            />
+          ) : (
+            <div className="divide-y divide-separator">
+              {hits.map((hit) => {
+                const icon = hit.kind.includes("project") ? (
+                  <IconProjects className="text-muted" size={14} />
+                ) : hit.kind.includes("doc") ? (
+                  <IconDocs className="text-muted" size={14} />
+                ) : (
+                  <IconIssues className="text-muted" size={14} />
+                );
+                return (
+                  <button
+                    key={hit.id}
+                    className="block w-full border-b border-separator p-4 text-left transition-colors hover:bg-surface"
+                    onClick={() => openHit(hit)}
+                    type="button"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      {icon}
+                      <Badge mono tone="neutral">
+                        {hit.kind}
+                      </Badge>
+                      {hit.identifier && (
+                        <span className="font-mono text-[12px] text-muted">{hit.identifier}</span>
+                      )}
+                      <span className="text-[13px] font-medium text-foreground">{hit.title}</span>
+                    </div>
+                    {hit.snippet && (
+                      <p className="mt-1.5 line-clamp-2 text-[12px] text-muted">{hit.snippet}</p>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -64,14 +160,13 @@ export function SimpleResourcePage({
 }) {
   const { team } = useOutletContext<{ team: Team }>();
   const qc = useQueryClient();
+  const { toast } = useToast();
   const [name, setName] = useState("");
 
   const query = useQuery({
     queryKey: [endpoint, team.id],
     queryFn: () =>
-      apiFetch<Record<string, Array<Record<string, unknown>>>>(
-        `/api/teams/${team.id}/${endpoint}`,
-      ),
+      apiFetch<Record<string, Array<Record<string, unknown>>>>(`/api/teams/${team.id}/${endpoint}`),
   });
 
   const createMut = useMutation({
@@ -79,68 +174,89 @@ export function SimpleResourcePage({
       apiFetch(`/api/teams/${team.id}/${endpoint}`, {
         method: "POST",
         body: JSON.stringify({
-          name,
-          title: name,
+          name: name.trim(),
+          title: name.trim(),
           ...extraFields,
         }),
       }),
     onSuccess: () => {
       setName("");
       void qc.invalidateQueries({ queryKey: [endpoint, team.id] });
+      toast({ title: `Added to ${title}`, tone: "success" });
     },
   });
 
   const items = query.data?.[listKey] ?? [];
-
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (name.trim()) createMut.mutate();
-  };
+  const icon = endpoint === "releases" ? <IconReleases size={15} /> : <IconInitiatives size={15} />;
 
   return (
-    <div className="p-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-base font-semibold">{title}</h1>
-        {createLabel && (
-          <form className="flex gap-2" onSubmit={handleSubmit}>
-            <input
-              className="rounded-md border border-separator bg-overlay px-3 py-1.5 text-xs focus:border-accent focus:outline-none"
-              onChange={(e) => setName(e.target.value)}
-              placeholder={`${createLabel}…`}
-              value={name}
-            />
-            <button
-              className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
-              type="submit"
+    <div className="flex h-full flex-col">
+      <PageHeader
+        actions={
+          createLabel ? (
+            <CreateDialog
+              title={endpoint === "releases" ? "New release" : "New initiative"}
+              submit="Add"
+              pending={createMut.isPending}
+              onCreate={() => createMut.mutateAsync()}
             >
-              Add
-            </button>
-          </form>
-        )}
-      </div>
+              <label>
+                Name
+                <input
+                  required
+                  pattern=".*\S.*"
+                  data-initial-focus
+                  aria-label={createLabel}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={`${createLabel}…`}
+                  value={name}
+                />
+              </label>
+            </CreateDialog>
+          ) : undefined
+        }
+        count={items.length}
+        icon={icon}
+        title={title}
+      />
 
-      <div className="mt-4 space-y-2">
-        {items.map((item, idx) => (
-          <div
-            key={String(item.id ?? item.issueId ?? idx)}
-            className="flex items-center justify-between rounded-lg border border-separator bg-overlay px-4 py-3 text-xs"
-          >
-            <div>
-              <div className="font-medium text-foreground">
-                {String(item.name ?? item.title ?? item.identifier ?? item.issueId ?? "Item")}
-              </div>
-              <div className="mt-0.5 font-mono text-[11px] text-muted">
-                {String(item.status ?? item.state ?? item.type ?? item.health ?? item.domain ?? "")}
-              </div>
-            </div>
-            <span className="font-mono text-[11px] text-muted">
-              {String(item.createdAt ?? item.updatedAt ?? "").slice(0, 10)}
-            </span>
-          </div>
-        ))}
-        {items.length === 0 && (
-          <div className="rounded-lg border border-separator bg-surface p-6 text-center text-xs text-muted">
-            No {title.toLowerCase()} yet.
+      <div className="verk-scroll-thin flex-1 overflow-auto p-5">
+        {query.isError ? (
+          <LoadError query={query} />
+        ) : query.isLoading ? (
+          <SkeletonRows count={4} />
+        ) : items.length === 0 ? (
+          <EmptyState
+            description={`Create your first entry to start tracking ${title.toLowerCase()} across your team.`}
+            icon={icon}
+            title={`No ${title.toLowerCase()} yet`}
+          />
+        ) : (
+          <div className="resource-grid">
+            {items.map((item, idx) => {
+              const badgeVal = String(item.status ?? item.state ?? item.type ?? item.health ?? "");
+              const dateVal = String(item.createdAt ?? item.updatedAt ?? "").slice(0, 10);
+              return (
+                <div
+                  key={String(item.id ?? item.issueId ?? idx)}
+                  className="flex flex-col rounded-lg border border-separator bg-background p-4 transition-colors hover:border-foreground/20"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[13px] font-semibold text-foreground">
+                      {String(item.name ?? item.title ?? item.identifier ?? "Untitled")}
+                    </span>
+                    {badgeVal && (
+                      <Badge dot mono tone={healthTone(badgeVal)}>
+                        {badgeVal.toLowerCase().replaceAll("_", " ")}
+                      </Badge>
+                    )}
+                  </div>
+                  {dateVal && (
+                    <span className="mt-3 font-mono text-[11px] text-muted">{dateVal}</span>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -170,231 +286,139 @@ export function AnalyticsPage() {
       ),
   });
 
-  return (
-    <div className="p-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-base font-semibold">Analytics & Flow</h1>
-        <a
-          className="rounded-md border border-separator bg-overlay px-3 py-1.5 text-xs font-medium hover:bg-default"
-          href={`/api/teams/${team.id}/export`}
-        >
-          Export CSV
-        </a>
-      </div>
-      <div className="mt-4 grid grid-cols-3 gap-4">
-        <div className="rounded-lg border border-separator bg-overlay p-4">
-          <div className="text-xs text-muted">Total Issues</div>
-          <div className="mt-1 font-mono text-2xl font-semibold">
-            {analytics.data?.totalIssues ?? 0}
-          </div>
-        </div>
-        <div className="rounded-lg border border-separator bg-overlay p-4">
-          <div className="text-xs text-muted">Completion Rate</div>
-          <div className="mt-1 font-mono text-2xl font-semibold text-success">
-            {(analytics.data?.completionRate ?? 0).toFixed(1)}%
-          </div>
-        </div>
-        <div className="rounded-lg border border-separator bg-overlay p-4">
-          <div className="text-xs text-muted">Avg Cycle Time</div>
-          <div className="mt-1 font-mono text-2xl font-semibold">
-            {(flow.data?.averageCycleTimeHours ?? 0).toFixed(1)}h
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function SettingsPage() {
-  const { team } = useOutletContext<{ team: Team }>();
-  const qc = useQueryClient();
-  const [keyName, setKeyName] = useState("Cursor MCP");
-  const [createdKey, setCreatedKey] = useState<string | null>(null);
-  const [mcpStatus, setMcpStatus] = useState<string | null>(null);
-  const [backupMsg, setBackupMsg] = useState<string | null>(null);
-  const [desktopStatus, setDesktopStatus] = useState<{
-    version: string;
-    dataDir: string;
-    runInBackground: boolean;
-    autostartEnabled: boolean;
-    keyringAvailable: boolean;
-  } | null>(null);
-
-  useEffect(() => {
-    void invokeTauri<typeof desktopStatus>("get_desktop_status").then((st) => {
-      if (st) setDesktopStatus(st);
-    });
-  }, []);
-
-  const keysQuery = useQuery({
-    queryKey: ["api-keys", team.id],
-    queryFn: () =>
-      apiFetch<{ apiKeys: Array<{ id: string; name: string; prefix: string; role: string }> }>(
-        `/api/teams/${team.id}/api-keys`,
-      ),
-  });
-
-  const diagQuery = useQuery({
-    queryKey: ["diagnostics", team.id],
-    queryFn: () => apiFetch<Record<string, unknown>>(`/api/teams/${team.id}/diagnostics`),
-  });
-
-  const createKey = async () => {
-    const res = await apiFetch<{ key: string }>(`/api/teams/${team.id}/api-keys`, {
-      method: "POST",
-      body: JSON.stringify({ name: keyName, role: "MEMBER" }),
-    });
-    setCreatedKey(res.key);
-    void qc.invalidateQueries({ queryKey: ["api-keys", team.id] });
-  };
-
-  const installMcp = async (client: string) => {
-    if (!createdKey) {
-      setMcpStatus("Create an API key above first so we can write it into the client config.");
-      return;
-    }
-    const path = await invokeTauri<string>("setup_mcp_client", {
-      client,
-      apiKey: createdKey,
-    });
-    setMcpStatus(
-      path
-        ? `Configured ${client} MCP at ${path}`
-        : `Run CLI: verk setup-mcp --client ${client} --api-key <key> --write`,
-    );
-  };
-
-  const runBackup = async () => {
-    const res = await apiFetch<{ path: string; bytes: number }>(
-      `/api/teams/${team.id}/backups`,
-      { method: "POST" },
-    );
-    setBackupMsg(`Backup saved to ${res.path} (${res.bytes} bytes)`);
-  };
+  const total = analytics.data?.totalIssues ?? 0;
+  const completed = analytics.data?.completedIssues ?? 0;
+  const rate = analytics.data?.completionRate ?? 0;
+  const avgCycle = flow.data?.averageCycleTimeHours ?? 0;
+  const byStatus = Object.entries(analytics.data?.byStatus ?? {});
+  const byPriority = Object.entries(analytics.data?.byPriority ?? {});
+  const maxStatus = Math.max(1, ...byStatus.map(([, v]) => v));
+  const maxPriority = Math.max(1, ...byPriority.map(([, v]) => v));
 
   return (
-    <div className="max-w-3xl space-y-6 p-6">
-      <h1 className="text-base font-semibold">Settings & Native Desktop</h1>
-
-      {/* API Keys & One-Click MCP Setup */}
-      <section className="rounded-xl border border-separator bg-overlay p-4">
-        <h2 className="text-sm font-semibold">API Keys & One-Click MCP Setup</h2>
-        <p className="mt-1 text-xs text-muted">
-          Connect Cursor, Claude Desktop, Codex, or VS Code to{" "}
-          <code className="font-mono">http://localhost:23817/api/mcp</code>.
-        </p>
-        <div className="mt-3 flex gap-2">
-          <input
-            className="flex-1 rounded-md border border-separator bg-background px-3 py-1.5 text-xs"
-            onChange={(e) => setKeyName(e.target.value)}
-            value={keyName}
-          />
-          <button
-            className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
-            onClick={createKey}
-            type="button"
-          >
-            Create API key
-          </button>
-        </div>
-
-        {createdKey && (
-          <div className="mt-3 rounded-md border border-accent/40 bg-accent/10 p-3 font-mono text-xs">
-            <div className="text-muted">Copy now (shown once):</div>
-            <div className="mt-1 break-all font-semibold text-foreground">{createdKey}</div>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {["cursor", "claude", "codex", "vscode", "windsurf"].map((c) => (
-                <button
-                  key={c}
-                  className="rounded-md border border-separator bg-overlay px-2.5 py-1 text-xs hover:bg-default"
-                  onClick={() => void installMcp(c)}
-                  type="button"
-                >
-                  Configure {c}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {mcpStatus && <p className="mt-2 text-xs text-success">{mcpStatus}</p>}
-
-        <div className="mt-3 space-y-1.5">
-          {(keysQuery.data?.apiKeys ?? []).map((k) => (
-            <div
-              key={k.id}
-              className="flex items-center justify-between rounded-md border border-separator bg-surface px-3 py-2 text-xs"
-            >
-              <span>
-                <strong>{k.name}</strong>{" "}
-                <span className="font-mono text-muted">({k.prefix}…)</span>
-              </span>
-              <span className="font-mono text-muted">{k.role}</span>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Native Desktop Controls */}
-      {desktopStatus && (
-        <section className="rounded-xl border border-separator bg-overlay p-4">
-          <h2 className="text-sm font-semibold">Desktop Integration</h2>
-          <div className="mt-2 space-y-2 text-xs">
-            <div className="text-muted">
-              Data folder: <code className="font-mono">{desktopStatus.dataDir}</code>
-            </div>
-            <label className="flex items-center gap-2">
-              <input
-                checked={desktopStatus.runInBackground}
-                onChange={(e) => {
-                  const val = e.target.checked;
-                  void invokeTauri("set_background_mode", { enabled: val });
-                  setDesktopStatus({ ...desktopStatus, runInBackground: val });
-                }}
-                type="checkbox"
-              />
-              Keep running in system tray when closing main window
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                checked={desktopStatus.autostartEnabled}
-                onChange={(e) => {
-                  const val = e.target.checked;
-                  void invokeTauri("set_autostart", { enabled: val });
-                  setDesktopStatus({ ...desktopStatus, autostartEnabled: val });
-                }}
-                type="checkbox"
-              />
-              Start Verk automatically at login
-            </label>
-          </div>
-        </section>
-      )}
-
-      {/* Backup & Diagnostics */}
-      <section className="rounded-xl border border-separator bg-overlay p-4">
-        <h2 className="text-sm font-semibold">Backup, Recovery & Diagnostics</h2>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button
-            className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
-            onClick={runBackup}
-            type="button"
-          >
-            Backup SQLite Database Now
-          </button>
+    <div className="flex h-full flex-col">
+      <PageHeader
+        actions={
           <a
-            className="rounded-md border border-separator bg-surface px-3 py-1.5 text-xs font-medium hover:bg-default"
-            href={`/api/teams/${team.id}/diagnostics/bundle`}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-separator bg-overlay px-2.5 text-[12px] font-medium text-foreground shadow-card transition-colors hover:bg-default"
+            href={`/api/teams/${team.id}/export`}
           >
-            Download Redacted Diagnostics ZIP
+            <IconDownload size={12} />
+            Export CSV
           </a>
-        </div>
-        {backupMsg && <p className="mt-2 font-mono text-xs text-success">{backupMsg}</p>}
-        {diagQuery.data && (
-          <pre className="mt-3 max-h-60 overflow-auto rounded-md border border-separator bg-surface p-3 font-mono text-[11px] text-muted">
-            {JSON.stringify(diagQuery.data, null, 2)}
-          </pre>
+        }
+        icon={<IconInsights size={15} />}
+        title="Analytics"
+      />
+
+      <div className="verk-scroll-thin flex-1 space-y-5 overflow-auto p-5">
+        {analytics.isError ? (
+          <LoadError query={analytics} />
+        ) : analytics.isLoading ? (
+          <SkeletonRows count={4} />
+        ) : !total ? (
+          <EmptyState
+            title="No activity yet"
+            description="As your team works on issues, you’ll see progress and completion trends here."
+            icon={<IconInsights size={20} />}
+          />
+        ) : (
+          <>
+            {/* KPI Grid */}
+            <div className="metrics grid grid-cols-2 gap-4 lg:grid-cols-4">
+              <div className="rounded-lg border border-separator bg-background p-4">
+                <div className="text-[12px] font-medium text-muted">Total Issues</div>
+                <div className="mt-1.5 tabular-nums text-[26px] font-semibold tracking-tight text-foreground">
+                  {total}
+                </div>
+              </div>
+              <div className="rounded-lg border border-separator bg-background p-4">
+                <div className="text-[12px] font-medium text-muted">Completed</div>
+                <div className="mt-1.5 tabular-nums text-[26px] font-semibold tracking-tight text-foreground">
+                  {completed}
+                </div>
+              </div>
+              <div className="rounded-lg border border-separator bg-background p-4">
+                <div className="text-[12px] font-medium text-muted">Completion Rate</div>
+                <div className="mt-1.5 tabular-nums text-[26px] font-semibold tracking-tight text-success">
+                  {rate.toFixed(1)}%
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                  <div
+                    className="h-full rounded-full bg-success transition-all"
+                    style={{ width: `${Math.min(100, Math.max(0, rate))}%` }}
+                  />
+                </div>
+              </div>
+              <div className="rounded-lg border border-separator bg-background p-4">
+                <div className="text-[12px] font-medium text-muted">Average cycle time</div>
+                <div className="mt-1.5 tabular-nums text-[26px] font-semibold tracking-tight text-foreground">
+                  {avgCycle.toFixed(1)}h
+                </div>
+              </div>
+            </div>
+
+            {/* Breakdown Charts */}
+            <div className="responsive-grid grid gap-4 md:grid-cols-2">
+              <section className="rounded-lg border border-separator bg-background p-4">
+                <h2 className="text-[13px] font-semibold text-foreground">By status</h2>
+                <div className="mt-3 space-y-2.5">
+                  {byStatus.length === 0 ? (
+                    <p className="text-[12px] text-muted">No status data yet.</p>
+                  ) : (
+                    byStatus.map(([status, count]) => (
+                      <div key={status} className="space-y-1">
+                        <div className="flex items-center justify-between text-[12px]">
+                          <span className="flex items-center gap-2 font-medium text-foreground">
+                            <StatusIcon size={13} status={status} />
+                            {statusLabel(status)}
+                          </span>
+                          <span className="font-mono text-[11px] text-muted">{count}</span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-surface">
+                          <div
+                            className="h-full rounded-full bg-accent transition-all"
+                            style={{ width: `${(count / maxStatus) * 100}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+
+              <section className="rounded-lg border border-separator bg-background p-4">
+                <h2 className="text-[13px] font-semibold text-foreground">By priority</h2>
+                <div className="mt-3 space-y-2.5">
+                  {byPriority.length === 0 ? (
+                    <p className="text-[12px] text-muted">No priority data yet.</p>
+                  ) : (
+                    byPriority.map(([priority, count]) => (
+                      <div key={priority} className="space-y-1">
+                        <div className="flex items-center justify-between text-[12px]">
+                          <span className="flex items-center gap-2 font-medium text-foreground">
+                            <PriorityIcon priority={priority} size={13} />
+                            {priorityLabel(priority)}
+                          </span>
+                          <span className="font-mono text-[11px] text-muted">{count}</span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-surface">
+                          <div
+                            className="h-full rounded-full bg-accent/75 transition-all"
+                            style={{ width: `${(count / maxPriority) * 100}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+            </div>
+          </>
         )}
-      </section>
+      </div>
     </div>
   );
 }
+
+export { SettingsHubPage as SettingsPage } from "./SettingsHubPage";

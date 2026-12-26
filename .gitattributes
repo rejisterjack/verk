@@ -10,3 +10,5 @@
 *.woff binary
 *.woff2 binary
 
+# Preserve the exact bytes of the pinned third-party contract fixture.
+crates/services/tests/fixtures/linear/schema.graphql -text

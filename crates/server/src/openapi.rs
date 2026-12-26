@@ -1,8 +1,8 @@
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 /// Builds the canonical OpenAPI 3.1.0 specification served at `GET /api/openapi`.
 pub fn build_openapi_document(base_url: &str) -> Value {
-    json!({
+    let mut document = json!({
         "openapi": "3.1.0",
         "info": {
             "title": "Verk Desktop API",
@@ -142,6 +142,10 @@ pub fn build_openapi_document(base_url: &str) -> Value {
             "/api/teams/{teamId}/audit/export": { "get": { "tags": ["Reporting"], "summary": "Export audit log CSV (Admin)" } },
             "/api/teams/{teamId}/api-keys": { "get": { "tags": ["Agents"], "summary": "List API keys" }, "post": { "tags": ["Agents"], "summary": "Create team API key (Admin)" } },
             "/api/teams/{teamId}/agent/claims": { "get": { "tags": ["Agents"], "summary": "List active coding-agent claims" }, "post": { "tags": ["Agents"], "summary": "Claim issue for coding agent" } },
+            "/api/teams/{teamId}/agent/context": { "post": { "tags": ["Agents"], "summary": "Create a bounded target-specific context snapshot" } },
+            "/api/teams/{teamId}/agent/context/{snapshotId}": { "get": { "tags": ["Agents"], "summary": "Retrieve a context snapshot and immutable item manifest" } },
+            "/api/teams/{teamId}/service-accounts": { "get": { "tags": ["Agents"], "summary": "List team service accounts (Admin)" }, "post": { "tags": ["Agents"], "summary": "Create a service account (Admin)" } },
+            "/api/teams/{teamId}/service-accounts/{serviceAccountId}": { "patch": { "tags": ["Agents"], "summary": "Update a service account (Admin)" }, "delete": { "tags": ["Agents"], "summary": "Revoke a service account (Admin)" } },
             "/api/teams/{teamId}/webhooks": { "get": { "tags": ["Integrations"], "summary": "List outbound webhooks (Admin)" }, "post": { "tags": ["Integrations"], "summary": "Create outbound webhook (Admin)" } },
             "/api/teams/{teamId}/diagnostics": { "get": { "tags": ["Operations"], "summary": "Admin diagnostics report (zero credentials)" } },
             "/api/teams/{teamId}/diagnostics/bundle": { "get": { "tags": ["Operations"], "summary": "Download redacted diagnostics ZIP bundle" } },
@@ -153,5 +157,123 @@ pub fn build_openapi_document(base_url: &str) -> Value {
             "/api/mcp": { "post": { "tags": ["MCP"], "summary": "Streamable HTTP MCP JSON-RPC 2.0 endpoint (?tools=all|core|linear|readonly)" } },
             "/api/mcp/readonly": { "post": { "tags": ["MCP"], "summary": "Read-only Streamable HTTP MCP endpoint" } }
         }
+    });
+
+    let detailed_paths = document["paths"]
+        .as_object_mut()
+        .expect("OpenAPI paths must be an object")
+        .clone();
+    let mut paths = Map::new();
+
+    for route in crate::route_catalog::route_catalog() {
+        let path = route.openapi_path();
+        let method = route.method.as_openapi_str();
+        let mut operation = detailed_paths
+            .get(path.as_ref())
+            .and_then(Value::as_object)
+            .and_then(|path_item| path_item.get(method))
+            .cloned()
+            .unwrap_or_else(|| generic_operation(path.as_ref()));
+
+        operation
+            .as_object_mut()
+            .expect("OpenAPI operation must be an object")
+            .insert(
+                "operationId".to_string(),
+                Value::String(operation_id(route.method.as_openapi_str(), path.as_ref())),
+            );
+        ensure_operation_contract(&mut operation, path.as_ref());
+
+        paths
+            .entry(path.into_owned())
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .expect("OpenAPI path item must be an object")
+            .insert(method.to_string(), operation);
+    }
+
+    document["paths"] = Value::Object(paths);
+    document
+}
+
+fn ensure_operation_contract(operation: &mut Value, path: &str) {
+    let object = operation
+        .as_object_mut()
+        .expect("OpenAPI operation must be an object");
+    object.entry("responses").or_insert_with(|| {
+        json!({
+            "default": {
+                "description": "Operation response"
+            }
+        })
+    });
+
+    let mut parameters = object
+        .remove("parameters")
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default();
+    for name in path_parameters(path) {
+        let exists = parameters
+            .iter()
+            .any(|parameter| parameter["in"] == "path" && parameter["name"].as_str() == Some(name));
+        if !exists {
+            parameters.push(json!({
+                "name": name,
+                "in": "path",
+                "required": true,
+                "schema": { "type": "string" }
+            }));
+        }
+    }
+    if !parameters.is_empty() {
+        object.insert("parameters".to_string(), Value::Array(parameters));
+    }
+}
+
+fn path_parameters(path: &str) -> Vec<&str> {
+    path.split('{')
+        .skip(1)
+        .filter_map(|part| part.split_once('}').map(|(name, _)| name))
+        .collect()
+}
+
+fn generic_operation(path: &str) -> Value {
+    json!({
+        "tags": [generic_tag(path)],
+        "summary": "Verk API operation",
+        "responses": {
+            "default": {
+                "description": "Operation response"
+            }
+        }
     })
+}
+
+fn generic_tag(path: &str) -> &'static str {
+    if path.starts_with("/api/mcp") || path == "/.well-known/mcp/server-card.json" {
+        "MCP"
+    } else if path.contains("/graphql") {
+        "GraphQL"
+    } else if path.starts_with("/api/auth") || path.starts_with("/api/oauth") {
+        "Auth"
+    } else if path.starts_with("/api/files") {
+        "Files"
+    } else if path.starts_with("/api/") {
+        "API"
+    } else {
+        "Discovery"
+    }
+}
+
+fn operation_id(method: &str, path: &str) -> String {
+    let mut id = String::with_capacity(method.len() + path.len() + 1);
+    id.push_str(method);
+    for character in path.chars() {
+        if character.is_ascii_alphanumeric() {
+            id.push(character.to_ascii_lowercase());
+        } else if !id.ends_with('_') {
+            id.push('_');
+        }
+    }
+    id.trim_end_matches('_').to_string()
 }

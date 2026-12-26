@@ -1,13 +1,43 @@
-import { type FormEvent, useState } from "react";
+import { CreateDialog } from "../components/Dialog";
+import { useReportError } from "../components/Toast";
+import { LoadError } from "../components/UI";
+import { useSearchParams } from "react-router-dom";
+import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Team } from "../lib/api";
+import { MarkdownView } from "../lib/markdown";
+import {
+  healthLabel,
+  healthTone,
+  IconAgents,
+  IconBolt,
+  IconCalendar,
+  IconCheck,
+  IconProjects,
+  IconX,
+  StatusIcon,
+  statusLabel,
+} from "../components/Icons";
+import { useToast } from "../components/Toast";
+import {
+  Badge,
+  Button,
+  CopyButton,
+  EmptyState,
+  formatRelativeTime,
+  PageHeader,
+  SkeletonRows,
+} from "../components/UI";
 
 export function ProjectsPage() {
   const { team } = useOutletContext<{ team: Team }>();
   const qc = useQueryClient();
+  const { toast } = useToast();
   const [name, setName] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const selectedId = params.get("project");
+  const setSelectedId = (id: string | null) => setParams(id ? { project: id } : {});
   const [milestoneName, setMilestoneName] = useState("");
   const [updateBody, setUpdateBody] = useState("");
   const [updateHealth, setUpdateHealth] = useState("ON_TRACK");
@@ -48,11 +78,12 @@ export function ProjectsPage() {
     mutationFn: () =>
       apiFetch(`/api/teams/${team.id}/projects`, {
         method: "POST",
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name: name.trim() }),
       }),
     onSuccess: () => {
       setName("");
       void qc.invalidateQueries({ queryKey: ["projects", team.id] });
+      toast({ title: "Project created", tone: "success" });
     },
   });
 
@@ -60,11 +91,12 @@ export function ProjectsPage() {
     mutationFn: () =>
       apiFetch(`/api/teams/${team.id}/projects/${selectedId}/milestones`, {
         method: "POST",
-        body: JSON.stringify({ name: milestoneName }),
+        body: JSON.stringify({ name: milestoneName.trim() }),
       }),
     onSuccess: () => {
       setMilestoneName("");
       void qc.invalidateQueries({ queryKey: ["milestones", team.id, selectedId] });
+      toast({ title: "Milestone added", tone: "success" });
     },
   });
 
@@ -72,11 +104,12 @@ export function ProjectsPage() {
     mutationFn: () =>
       apiFetch(`/api/teams/${team.id}/projects/${selectedId}/updates`, {
         method: "POST",
-        body: JSON.stringify({ body: updateBody, health: updateHealth }),
+        body: JSON.stringify({ body: updateBody.trim(), health: updateHealth }),
       }),
     onSuccess: () => {
       setUpdateBody("");
       void qc.invalidateQueries({ queryKey: ["proj-updates", team.id, selectedId] });
+      toast({ title: "Status update posted", tone: "success" });
     },
   });
 
@@ -84,154 +117,230 @@ export function ProjectsPage() {
   const active = projects.find((p) => p.id === selectedId);
 
   return (
-    <div className="flex h-full">
-      <div className="flex-1 overflow-auto p-6">
-        <div className="flex items-center justify-between">
-          <h1 className="text-base font-semibold">Projects</h1>
-          <form
-            className="flex gap-2"
-            onSubmit={(e: FormEvent) => {
-              e.preventDefault();
-              if (name.trim()) createProject.mutate();
-            }}
+    <div className="flex h-full flex-col">
+      <PageHeader
+        actions={
+          <CreateDialog
+            title="New project"
+            submit="Create"
+            pending={createProject.isPending}
+            onCreate={() => createProject.mutateAsync()}
           >
-            <input
-              className="rounded-md border border-separator bg-overlay px-3 py-1.5 text-xs"
-              onChange={(e) => setName(e.target.value)}
-              placeholder="New project name…"
-              value={name}
-            />
-            <button
-              className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
-              type="submit"
-            >
-              Create
-            </button>
-          </form>
-        </div>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {projects.map((p) => (
-            <button
-              key={p.id}
-              className={`rounded-lg border p-4 text-left transition-colors ${
-                selectedId === p.id
-                  ? "border-accent bg-overlay"
-                  : "border-separator bg-overlay hover:border-accent/60"
-              }`}
-              onClick={() => setSelectedId(p.id)}
-              type="button"
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-foreground">{p.name}</span>
-                <span className="rounded-full bg-surface px-2 py-0.5 font-mono text-[10px] text-muted">
-                  {p.status}
-                </span>
-              </div>
-              {p.summary && (
-                <p className="mt-1 line-clamp-2 text-xs text-muted">{p.summary}</p>
-              )}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {active && (
-        <aside className="flex w-96 shrink-0 flex-col gap-4 overflow-y-auto border-l border-separator bg-surface p-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold">{active.name}</h2>
-            <button
-              className="text-xs text-muted hover:text-foreground"
-              onClick={() => setSelectedId(null)}
-              type="button"
-            >
-              Close
-            </button>
-          </div>
-
-          <section>
-            <h3 className="text-xs font-semibold text-muted">Milestones</h3>
-            <div className="mt-2 space-y-1.5">
-              {(milestonesQuery.data?.milestones ?? []).map((m) => (
-                <div
-                  key={m.id}
-                  className="rounded-md border border-separator bg-overlay px-2.5 py-1.5 text-xs"
-                >
-                  {m.name}
-                </div>
-              ))}
-            </div>
-            <form
-              className="mt-2 flex gap-1.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (milestoneName.trim()) addMilestone.mutate();
-              }}
-            >
+            <label>
+              Name
               <input
-                className="flex-1 rounded-md border border-separator bg-background px-2 py-1 text-xs"
-                onChange={(e) => setMilestoneName(e.target.value)}
-                placeholder="Add milestone…"
-                value={milestoneName}
+                required
+                pattern=".*\S.*"
+                data-initial-focus
+                aria-label="New project name"
+                onChange={(e) => setName(e.target.value)}
+                placeholder="New project name…"
+                value={name}
               />
-              <button
-                className="rounded-md bg-accent px-2.5 py-1 text-xs text-accent-foreground"
-                type="submit"
-              >
-                Add
-              </button>
-            </form>
-          </section>
+            </label>
+          </CreateDialog>
+        }
+        count={projects.length}
+        icon={<IconProjects size={15} />}
+        title="Projects"
+      />
 
-          <section className="border-t border-separator pt-3">
-            <h3 className="text-xs font-semibold text-muted">Status Updates</h3>
-            <form
-              className="mt-2 space-y-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (updateBody.trim()) addUpdate.mutate();
-              }}
-            >
-              <select
-                className="w-full rounded-md border border-separator bg-background px-2 py-1 text-xs"
-                onChange={(e) => setUpdateHealth(e.target.value)}
-                value={updateHealth}
-              >
-                <option value="ON_TRACK">On Track</option>
-                <option value="AT_RISK">At Risk</option>
-                <option value="OFF_TRACK">Off Track</option>
-              </select>
-              <textarea
-                className="h-16 w-full resize-none rounded-md border border-separator bg-background p-2 text-xs"
-                onChange={(e) => setUpdateBody(e.target.value)}
-                placeholder="Write a project update…"
-                value={updateBody}
-              />
-              <button
-                className="w-full rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-accent-foreground"
-                type="submit"
-              >
-                Post Update
-              </button>
-            </form>
+      <div className="detail-split flex min-h-0 flex-1 overflow-hidden">
+        <div className="verk-scroll-thin flex-1 overflow-auto p-5">
+          {projectsQuery.isError ? (
+            <LoadError query={projectsQuery} />
+          ) : projectsQuery.isLoading ? (
+            <SkeletonRows count={4} />
+          ) : projects.length === 0 ? (
+            <EmptyState
+              description="Group related issues into projects with milestones, target dates, and regular health updates."
+              icon={<IconProjects size={18} />}
+              title="No projects yet"
+            />
+          ) : (
+            <div className="resource-grid">
+              {projects.map((p) => {
+                const isSelected = selectedId === p.id;
 
-            <div className="mt-3 space-y-2">
-              {(updatesQuery.data?.updates ?? []).map((u) => (
-                <div
-                  key={u.id}
-                  className="rounded-md border border-separator bg-overlay p-2.5 text-xs"
-                >
-                  <div className="flex items-center justify-between font-mono text-[10px]">
-                    <span className="text-accent">{u.health}</span>
-                    <span className="text-muted">{u.createdAt.slice(0, 10)}</span>
-                  </div>
-                  <p className="mt-1 whitespace-pre-wrap text-foreground">{u.body}</p>
-                </div>
-              ))}
+                return (
+                  <button
+                    key={p.id}
+                    className={`flex min-w-0 flex-col rounded-lg border p-4 text-left transition-colors ${
+                      isSelected
+                        ? "border-accent bg-overlay ring-1 ring-accent/25"
+                        : "border-separator bg-overlay hover:border-foreground/25 hover:bg-surface"
+                    }`}
+                    onClick={() => setSelectedId(p.id)}
+                    type="button"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <StatusIcon size={14} status={p.status} />
+                        <span className="truncate text-[13px] font-semibold text-foreground">
+                          {p.name}
+                        </span>
+                      </div>
+                      <Badge mono tone={healthTone(p.status)}>
+                        {statusLabel(p.status)}
+                      </Badge>
+                    </div>
+                    {p.summary && (
+                      <p className="mt-2 line-clamp-2 text-[12px] text-muted">{p.summary}</p>
+                    )}
+                    <div className="mt-auto pt-4">
+                      <div className="flex items-center text-[12px] text-muted">
+                        <span className="inline-flex items-center gap-1">
+                          <IconCalendar size={11} />
+                          {p.targetDate ? p.targetDate.slice(0, 10) : "No target"}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-          </section>
-        </aside>
-      )}
+          )}
+        </div>
+
+        {/* Project Detail Drawer */}
+        {active && (
+          <aside className="verk-scroll-thin animate-verk-slide-in flex w-full max-w-[400px] shrink-0 flex-col gap-5 overflow-y-auto border-l border-separator bg-surface p-4 shadow-dialog sm:w-96">
+            <div className="flex items-start justify-between gap-2 border-b border-separator pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <StatusIcon size={15} status={active.status} />
+                  <h2 className="text-[15px] font-semibold text-foreground">{active.name}</h2>
+                </div>
+                <div className="mt-1 flex items-center gap-2">
+                  <Badge mono tone={healthTone(active.status)}>
+                    {statusLabel(active.status)}
+                  </Badge>
+                  {active.targetDate && (
+                    <span className="font-mono text-[11px] text-muted">
+                      Due {active.targetDate.slice(0, 10)}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                aria-label="Close project drawer"
+                className="rounded-md p-1 text-muted hover:bg-default hover:text-foreground"
+                onClick={() => setSelectedId(null)}
+                type="button"
+              >
+                <IconX size={14} />
+              </button>
+            </div>
+
+            <section>
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                Milestones
+              </h3>
+              <div className="mt-2 space-y-1.5">
+                {(milestonesQuery.data?.milestones ?? []).map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex items-center gap-2 rounded-lg border border-separator bg-overlay px-3 py-2 text-[12px] shadow-card"
+                  >
+                    <IconCheck className="text-accent" size={12} />
+                    <span className="flex-1 truncate font-medium text-foreground">{m.name}</span>
+                    {m.targetDate && (
+                      <span className="font-mono text-[11px] text-muted">
+                        {m.targetDate.slice(0, 10)}
+                      </span>
+                    )}
+                  </div>
+                ))}
+                {(milestonesQuery.data?.milestones.length ?? 0) === 0 && (
+                  <p className="text-[12px] text-muted">No milestones yet.</p>
+                )}
+              </div>
+              <form
+                className="mt-2.5 flex gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (milestoneName.trim()) addMilestone.mutate();
+                }}
+              >
+                <input
+                  className="h-7 flex-1 rounded-md border border-separator bg-field-background px-2.5 text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
+                  onChange={(e) => setMilestoneName(e.target.value)}
+                  placeholder="Add milestone…"
+                  value={milestoneName}
+                />
+                <Button
+                  loading={addMilestone.isPending}
+                  size="sm"
+                  type="submit"
+                  variant="secondary"
+                >
+                  Add
+                </Button>
+              </form>
+            </section>
+
+            <section className="border-t border-separator pt-4">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                Status Updates
+              </h3>
+              <form
+                className="mt-2.5 space-y-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (updateBody.trim()) addUpdate.mutate();
+                }}
+              >
+                <select
+                  className="h-7 w-full rounded-md border border-separator bg-field-background px-2 text-[12px] focus:border-accent focus:outline-none"
+                  onChange={(e) => setUpdateHealth(e.target.value)}
+                  value={updateHealth}
+                >
+                  <option value="ON_TRACK">On Track</option>
+                  <option value="AT_RISK">At Risk</option>
+                  <option value="OFF_TRACK">Off Track</option>
+                </select>
+                <textarea
+                  className="h-20 w-full resize-none rounded-lg border border-separator bg-field-background p-2.5 text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
+                  onChange={(e) => setUpdateBody(e.target.value)}
+                  placeholder="Write a project update…"
+                  value={updateBody}
+                />
+                <Button
+                  className="w-full"
+                  disabled={!updateBody.trim()}
+                  loading={addUpdate.isPending}
+                  size="sm"
+                  type="submit"
+                  variant="primary"
+                >
+                  Post update
+                </Button>
+              </form>
+
+              <div className="mt-3 space-y-2">
+                {(updatesQuery.data?.updates ?? []).map((u) => (
+                  <div
+                    key={u.id}
+                    className="rounded-lg border border-separator bg-overlay p-3 shadow-card"
+                  >
+                    <div className="flex items-center justify-between">
+                      <Badge dot tone={healthTone(u.health)}>
+                        {healthLabel(u.health)}
+                      </Badge>
+                      <span className="text-[11px] text-muted">
+                        {formatRelativeTime(u.createdAt)}
+                      </span>
+                    </div>
+                    <p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed text-foreground">
+                      {u.body}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </aside>
+        )}
+      </div>
     </div>
   );
 }
@@ -239,8 +348,12 @@ export function ProjectsPage() {
 export function AgentsPage() {
   const { team } = useOutletContext<{ team: Team }>();
   const qc = useQueryClient();
+  const { toast } = useToast();
+  const reportError = useReportError();
   const [issueRef, setIssueRef] = useState("");
   const [snapshotMd, setSnapshotMd] = useState<string | null>(null);
+  const [snapView, setSnapView] = useState<"rendered" | "raw">("rendered");
+  const [generating, setGenerating] = useState(false);
 
   const claimsQuery = useQuery({
     queryKey: ["agent-claims", team.id],
@@ -260,11 +373,12 @@ export function AgentsPage() {
     mutationFn: () =>
       apiFetch(`/api/teams/${team.id}/agent/claims`, {
         method: "POST",
-        body: JSON.stringify({ issue: issueRef, note: "Claimed from desktop" }),
+        body: JSON.stringify({ issue: issueRef.trim(), note: "Work in progress" }),
       }),
     onSuccess: () => {
       setIssueRef("");
       void qc.invalidateQueries({ queryKey: ["agent-claims", team.id] });
+      toast({ title: "Issue claimed", tone: "success" });
     },
   });
 
@@ -276,92 +390,166 @@ export function AgentsPage() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["agent-claims", team.id] });
+      toast({ title: "Claim released", tone: "default" });
     },
   });
 
   const generateSnapshot = async () => {
-    const res = await apiFetch<{ markdown: string }>(
-      `/api/teams/${team.id}/agent/context`,
-      {
+    setGenerating(true);
+    try {
+      const res = await apiFetch<{ markdown: string }>(`/api/teams/${team.id}/agent/context`, {
         method: "POST",
         body: JSON.stringify({ kind: "team", targetId: team.id, tokenBudget: 16000 }),
-      },
-    );
-    setSnapshotMd(res.markdown);
+      });
+      setSnapshotMd(res.markdown.replace(/^# Context Snapshot .+/, "# Team brief"));
+      toast({ title: "Agent brief generated", tone: "success" });
+    } finally {
+      setGenerating(false);
+    }
   };
 
+  const claims = claimsQuery.data?.claims ?? [];
+  const issueNames = useQuery({
+    queryKey: ["claim-issues", team.id],
+    enabled: claims.length > 0,
+    queryFn: () =>
+      apiFetch<{ issues: Array<{ id: string; identifier: string; title: string }> }>(
+        `/api/teams/${team.id}/issues`,
+      ),
+    select: (result) =>
+      new Map(result.issues.map((item) => [item.id, `${item.identifier} · ${item.title}`])),
+  });
+
   return (
-    <div className="space-y-6 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-base font-semibold">Coding Agents & Context Plane</h1>
-          <p className="text-xs text-muted">
-            Manage active agent claims or generate a bounded Markdown context brief.
-          </p>
-        </div>
-        <button
-          className="rounded-md border border-separator bg-overlay px-3 py-1.5 text-xs font-medium hover:bg-default"
-          onClick={() => void generateSnapshot()}
-          type="button"
-        >
-          Generate Agent Brief Snapshot
-        </button>
-      </div>
-
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (issueRef.trim()) claimMut.mutate();
-        }}
-      >
-        <input
-          className="w-64 rounded-md border border-separator bg-overlay px-3 py-1.5 font-mono text-xs"
-          onChange={(e) => setIssueRef(e.target.value)}
-          placeholder="Issue key (e.g. ENG-1)…"
-          value={issueRef}
-        />
-        <button
-          className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
-          type="submit"
-        >
-          Claim Issue
-        </button>
-      </form>
-
-      <div className="space-y-2">
-        {(claimsQuery.data?.claims ?? []).map((c) => (
-          <div
-            key={c.issueId}
-            className="flex items-center justify-between rounded-lg border border-separator bg-overlay px-4 py-3 text-xs"
+    <div className="flex h-full flex-col">
+      <PageHeader
+        actions={
+          <Button
+            loading={generating}
+            onClick={() => void generateSnapshot().catch(reportError)}
+            size="sm"
+            variant="secondary"
           >
-            <div>
-              <div className="font-mono font-medium">{c.issueId}</div>
-              <div className="text-muted">
-                {c.note || "Active lease"} · expires {c.leaseExpiresAt.slice(0, 19)}
-              </div>
+            <IconBolt size={12} />
+            Create team brief
+          </Button>
+        }
+        count={claims.length}
+        icon={<IconAgents size={15} />}
+        title="Coding agents"
+      />
+
+      <div className="verk-scroll-thin flex-1 space-y-5 overflow-auto p-5">
+        {/* Claim Form */}
+        <section className="rounded-lg border border-separator bg-background p-4">
+          <h2 className="text-[13px] font-semibold text-foreground">Claim an issue</h2>
+          <p className="mt-0.5 text-[12px] text-muted">
+            Reserve an issue so other agents know it’s being worked on.
+          </p>
+          <form
+            className="mt-3 flex flex-wrap gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (issueRef.trim()) claimMut.mutate();
+            }}
+          >
+            <input
+              aria-label="Issue key"
+              className="h-8 w-64 rounded-md border border-separator bg-field-background px-3 font-mono text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
+              onChange={(e) => setIssueRef(e.target.value)}
+              placeholder="Issue key (e.g. ENG-1)…"
+              value={issueRef}
+            />
+            <Button loading={claimMut.isPending} size="md" type="submit" variant="primary">
+              Claim issue
+            </Button>
+          </form>
+        </section>
+
+        {/* Active Claims */}
+        <section>
+          <h2 className="mb-2.5 text-[12px] font-semibold uppercase tracking-wider text-muted">
+            Active claims ({claims.length})
+          </h2>
+          {claimsQuery.isError ? (
+            <LoadError query={claimsQuery} />
+          ) : claims.length === 0 ? (
+            <EmptyState
+              description="When an agent starts work, its issue and claim expiry will appear here."
+              icon={<IconAgents size={18} />}
+              title="No active agent claims"
+            />
+          ) : (
+            <div className="space-y-2">
+              {claims.map((c) => (
+                <div
+                  key={issueNames.data?.get(c.issueId) ?? "Claimed issue"}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-separator bg-overlay px-4 py-3 shadow-card"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[13px] font-semibold text-foreground">
+                        {issueNames.data?.get(c.issueId) ?? "Claimed issue"}
+                      </span>
+                      <Badge dot mono tone="accent">
+                        {c.state}
+                      </Badge>
+                    </div>
+                    <div className="mt-0.5 text-[12px] text-muted">
+                      {c.note || "In progress"} · expires{" "}
+                      <span className="font-mono">
+                        {new Date(c.leaseExpiresAt).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                  <Button onClick={() => releaseMut.mutate(c.issueId)} size="sm" variant="danger">
+                    Force release
+                  </Button>
+                </div>
+              ))}
             </div>
-            <button
-              className="rounded-md border border-danger/40 bg-danger/10 px-2.5 py-1 text-xs text-danger"
-              onClick={() => releaseMut.mutate(c.issueId)}
-              type="button"
-            >
-              Force Release
-            </button>
-          </div>
-        ))}
-        {(claimsQuery.data?.claims ?? []).length === 0 && (
-          <div className="rounded-lg border border-separator bg-surface p-6 text-center text-xs text-muted">
-            No active coding-agent claims.
-          </div>
+          )}
+        </section>
+
+        {/* Generated Brief Snapshot */}
+        {snapshotMd && (
+          <section className="animate-verk-rise overflow-hidden rounded-xl border border-separator bg-overlay shadow-card">
+            <div className="flex items-center justify-between border-b border-separator bg-surface/60 px-4 py-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[12px] font-semibold text-foreground">
+                  Agent Context Brief
+                </span>
+                <div className="inline-flex rounded-md border border-separator bg-overlay p-0.5">
+                  {(["rendered", "raw"] as const).map((v) => (
+                    <button
+                      key={v}
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-medium capitalize ${
+                        snapView === v
+                          ? "bg-default text-foreground"
+                          : "text-muted hover:text-foreground"
+                      }`}
+                      onClick={() => setSnapView(v)}
+                      type="button"
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <CopyButton label="Copy Markdown" value={snapshotMd} />
+            </div>
+            <div className="verk-scroll-thin max-h-96 overflow-auto p-4">
+              {snapView === "rendered" ? (
+                <MarkdownView content={snapshotMd} />
+              ) : (
+                <pre className="font-mono text-[12px] leading-relaxed text-foreground">
+                  {snapshotMd}
+                </pre>
+              )}
+            </div>
+          </section>
         )}
       </div>
-
-      {snapshotMd && (
-        <pre className="max-h-72 overflow-auto rounded-lg border border-separator bg-surface p-4 font-mono text-xs">
-          {snapshotMd}
-        </pre>
-      )}
     </div>
   );
 }

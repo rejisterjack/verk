@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 2,
+  "reviewedBaseline": "docs/parity.md",
+  "catalogSnapshot": null,
+  "evidenceCatalog": "docs/status/evidence/catalog.json",
+  "defaultTaskIds": ["QA-005"],
+  "surfaceTaskIds": {
+    "pages": ["FND-009"],
+    "api_http_handlers": ["FND-004"],
+    "server_actions": ["SUR-004"],
+    "mcp_verk": ["SUR-002"],
+    "mcp_linear": ["SUR-002"],
+    "background_jobs": ["JOB-001"],
+    "domain_events": ["SUR-005"],
+    "outbound_webhook_events": ["SUR-005"],
+    "graphql_team": ["SUR-001"],
+    "graphql_linear": ["SUR-001"]
+  },
+  "areaTaskIds": {
+    "1": ["BE-001", "CLI-003"],
+    "2": ["SUR-004"],
+    "3": ["BE-002", "CLI-003"],
+    "4": ["BE-003", "CLI-003"],
+    "5": ["BE-004", "CLI-004"],
+    "6": ["BE-006", "CLI-005"],
+    "7": ["BE-008", "CLI-006"],
+    "8": ["BE-009", "CLI-006"],
+    "9": ["BE-010", "CLI-006"],
+    "10": ["BE-011", "CLI-006"],
+    "11": ["BE-012", "BE-013"],
+    "12": ["BE-014", "QA-004"]
+  },
+  "rowOverrides": {}
+}

@@ -9,6 +9,7 @@ use futures::{SinkExt, StreamExt};
 use tokio::sync::broadcast;
 use verk_domain::Role;
 use verk_services::AppServices;
+use verk_services::knowledge::{KnowledgeCapability, require_document_capability};
 use yrs::updates::decoder::Decode;
 use yrs::{Doc, ReadTxn, Transact, Update};
 
@@ -78,7 +79,8 @@ pub async fn document_collab_ws(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<impl IntoResponse, ApiError> {
-    let _actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    require_document_capability(&services.db, &actor, &doc_id, KnowledgeCapability::Edit).await?;
     Ok(ws.on_upgrade(move |socket| handle_collab_socket(socket, doc_id)))
 }
 

@@ -1,14 +1,67 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { LoadError } from "../components/UI";
+import { useReportError } from "../components/Toast";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
 import { apiFetch, invokeTauri, type Team } from "../lib/api";
+import { ACCENT_OPTIONS, type ThemeMode, useAppearance } from "../lib/appearance";
+import {
+  IconBolt,
+  IconCheck,
+  IconDatabase,
+  IconDownload,
+  IconKey,
+  IconMonitor,
+  IconMoon,
+  IconPalette,
+  IconPlus,
+  IconSettings,
+  IconShield,
+  IconSun,
+  IconUsers,
+  StatusIcon,
+} from "../components/Icons";
+import { useToast } from "../components/Toast";
+import { Avatar, Badge, Button, CopyButton, PageHeader, Switch } from "../components/UI";
 
-type Tab = "workflow" | "members" | "automations" | "import" | "security" | "desktop";
+function hookHost(url: string) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "Webhook";
+  }
+}
+
+type Tab =
+  | "appearance"
+  | "integrations"
+  | "desktop"
+  | "workflow"
+  | "members"
+  | "automations"
+  | "import"
+  | "security";
 
 export function SettingsHubPage() {
   const { team } = useOutletContext<{ team: Team }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<Tab>("desktop");
+  const { toast } = useToast();
+  const reportError = useReportError();
+  const { prefs, update } = useAppearance();
+  const canAdminister = team.role === "OWNER" || team.role === "ADMIN";
+
+  const requested = searchParams.get("tab");
+  const adminTabs: Tab[] = ["integrations", "workflow", "members", "automations", "import"];
+  const requestedTab = [
+    "desktop",
+    ...adminTabs,
+    "security",
+  ].includes(requested ?? "")
+    ? (requested as Tab)
+    : "appearance";
+  const tab = !canAdminister && adminTabs.includes(requestedTab) ? "appearance" : requestedTab;
 
   // Workflow & Labels
   const [statusName, setStatusName] = useState("");
@@ -18,7 +71,7 @@ export function SettingsHubPage() {
   // Members
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("MEMBER");
-  const [inviteMsg, setInviteMsg] = useState<string | null>(null);
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
 
   // Automations & Webhooks
   const [autoName, setAutoName] = useState("");
@@ -31,10 +84,12 @@ export function SettingsHubPage() {
   const [csvReport, setCsvReport] = useState<string | null>(null);
 
   // Security / 2FA
-  const [twoFaSecret, setTwoFaSecret] = useState<{ secret: string; otpauthUrl: string } | null>(null);
+  const [twoFaSecret, setTwoFaSecret] = useState<{
+    secret: string;
+    otpauthUrl: string;
+  } | null>(null);
   const [twoFaCode, setTwoFaCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
-  const [secMsg, setSecMsg] = useState<string | null>(null);
 
   // API Keys, MCP & Desktop
   const [keyName, setKeyName] = useState("Cursor MCP");
@@ -48,20 +103,36 @@ export function SettingsHubPage() {
     autostartEnabled: boolean;
     keyringAvailable: boolean;
   } | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  const [updateState, setUpdateState] = useState<
+    | "idle"
+    | "checking"
+    | "current"
+    | "available"
+    | "backing-up"
+    | "downloading"
+    | "downloaded"
+    | "installing"
+    | "installed"
+  >("idle");
+  const [downloadedBytes, setDownloadedBytes] = useState(0);
+  const [downloadBytesTotal, setDownloadBytesTotal] = useState<number | null>(null);
 
   useEffect(() => {
-    void invokeTauri<typeof desktopStatus>("get_desktop_status").then((st) => {
-      if (st) setDesktopStatus(st);
-    });
+    void invokeTauri<typeof desktopStatus>("get_desktop_status")
+      .then((st) => {
+        if (st) setDesktopStatus(st);
+      })
+      .catch(() => setDesktopStatus(null));
   }, []);
 
   const workflowQ = useQuery({
     queryKey: ["workflow", team.id],
     enabled: tab === "workflow",
     queryFn: () =>
-      apiFetch<{ statuses: Array<{ id: string; name: string; type: string; color: string }> }>(
-        `/api/teams/${team.id}/workflow`,
-      ),
+      apiFetch<{
+        statuses: Array<{ id: string; name: string; type: string; color: string }>;
+      }>(`/api/teams/${team.id}/workflow`),
   });
   const labelsQ = useQuery({
     queryKey: ["labels", team.id],
@@ -75,40 +146,40 @@ export function SettingsHubPage() {
     queryKey: ["members", team.id],
     enabled: tab === "members",
     queryFn: () =>
-      apiFetch<{ members: Array<{ id: string; email: string; name: string | null; role: string }> }>(
-        `/api/teams/${team.id}/members`,
-      ),
+      apiFetch<{
+        members: Array<{ id: string; email: string; name: string | null; role: string }>;
+      }>(`/api/teams/${team.id}/members`),
   });
   const autosQ = useQuery({
     queryKey: ["automations", team.id],
     enabled: tab === "automations",
     queryFn: () =>
-      apiFetch<{ automations: Array<{ id: string; name: string; trigger: string; enabled: boolean; runCount: number }> }>(
-        `/api/teams/${team.id}/automations`,
-      ),
+      apiFetch<{
+        automations: Array<{
+          id: string;
+          name: string;
+          trigger: string;
+          enabled: boolean;
+          runCount: number;
+        }>;
+      }>(`/api/teams/${team.id}/automations`),
   });
   const hooksQ = useQuery({
     queryKey: ["webhooks", team.id],
     enabled: tab === "automations",
     queryFn: () =>
-      apiFetch<{ webhooks: Array<{ id: string; url: string; format: string; enabled: boolean }> }>(
-        `/api/teams/${team.id}/webhooks`,
-      ),
+      apiFetch<{
+        webhooks: Array<{ id: string; url: string; format: string; enabled: boolean }>;
+      }>(`/api/teams/${team.id}/webhooks`),
   });
   const keysQ = useQuery({
     queryKey: ["api-keys", team.id],
-    enabled: tab === "desktop",
+    enabled: tab === "integrations",
     queryFn: () =>
-      apiFetch<{ apiKeys: Array<{ id: string; name: string; prefix: string; role: string }> }>(
-        `/api/teams/${team.id}/api-keys`,
-      ),
+      apiFetch<{
+        apiKeys: Array<{ id: string; name: string; prefix: string; role: string }>;
+      }>(`/api/teams/${team.id}/api-keys`),
   });
-  const diagQ = useQuery({
-    queryKey: ["diagnostics", team.id],
-    enabled: tab === "desktop",
-    queryFn: () => apiFetch<Record<string, unknown>>(`/api/teams/${team.id}/diagnostics`),
-  });
-
   const addStatusMut = useMutation({
     mutationFn: () =>
       apiFetch(`/api/teams/${team.id}/workflow`, {
@@ -118,6 +189,7 @@ export function SettingsHubPage() {
     onSuccess: () => {
       setStatusName("");
       void qc.invalidateQueries({ queryKey: ["workflow", team.id] });
+      toast({ title: "Workflow status added", tone: "success" });
     },
   });
 
@@ -130,554 +202,961 @@ export function SettingsHubPage() {
     onSuccess: () => {
       setLabelName("");
       void qc.invalidateQueries({ queryKey: ["labels", team.id] });
+      toast({ title: "Label created", tone: "success" });
     },
   });
 
-  const tabs: Array<{ id: Tab; label: string }> = [
-    { id: "desktop", label: "API Keys, MCP & Desktop" },
-    { id: "workflow", label: "Workflow & Labels" },
-    { id: "members", label: "Members" },
-    { id: "automations", label: "Automations & Webhooks" },
-    { id: "import", label: "CSV Import / Export" },
-    { id: "security", label: "Security & 2FA" },
+  const failedSection = [workflowQ, labelsQ, membersQ, autosQ, hooksQ, keysQ].find(
+    (query) => query.isEnabled && query.isError,
+  );
+  const allTabs: Array<{ id: Tab; label: string; icon: ReactNode; admin?: boolean }> = [
+    { id: "appearance", label: "Appearance", icon: <IconPalette size={13} /> },
+    { id: "desktop", label: "App & backups", icon: <IconMonitor size={13} /> },
+    { id: "workflow", label: "Workflow & Labels", icon: <IconSettings size={13} />, admin: true },
+    { id: "members", label: "Members", icon: <IconUsers size={13} />, admin: true },
+    { id: "automations", label: "Automations", icon: <IconBolt size={13} />, admin: true },
+    { id: "import", label: "CSV Import / Export", icon: <IconDatabase size={13} />, admin: true },
+    { id: "security", label: "Security & 2FA", icon: <IconShield size={13} /> },
+    { id: "integrations", label: "Advanced integrations", icon: <IconKey size={13} />, admin: true },
+  ];
+  const tabs = allTabs.filter((item) => canAdminister || !item.admin);
+
+  const themeChoices: Array<{ id: ThemeMode; label: string; desc: string; icon: ReactNode }> = [
+    { id: "light", label: "Light", desc: "Warm white", icon: <IconSun size={16} /> },
+    { id: "dark", label: "Dark", desc: "Soft charcoal", icon: <IconMoon size={16} /> },
+    { id: "system", label: "System", desc: "Match device", icon: <IconMonitor size={16} /> },
   ];
 
   return (
-    <div className="max-w-4xl space-y-6 p-6">
-      <div>
-        <h1 className="text-base font-semibold">Settings & Operations</h1>
-        <div className="mt-3 flex flex-wrap gap-1 border-b border-separator pb-2">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              className={`rounded-md px-3 py-1.5 text-xs ${
-                tab === t.id
-                  ? "bg-default font-medium text-foreground"
-                  : "text-muted hover:bg-default/60 hover:text-foreground"
-              }`}
-              onClick={() => setTab(t.id)}
-              type="button"
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      </div>
+    <div className="flex h-full flex-col">
+      <PageHeader icon={<IconSettings size={15} />} title="Settings" />
 
-      {tab === "desktop" && (
-        <div className="space-y-4">
-          <section className="rounded-xl border border-separator bg-overlay p-4">
-            <h2 className="text-sm font-semibold">API Keys & One-Click MCP Setup</h2>
-            <div className="mt-3 flex gap-2">
-              <input
-                className="flex-1 rounded-md border border-separator bg-background px-3 py-1.5 text-xs"
-                onChange={(e) => setKeyName(e.target.value)}
-                value={keyName}
-              />
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        {/* Side Tab Rail */}
+        <nav
+          aria-label="Settings sections"
+          className="verk-scroll-thin flex shrink-0 gap-1 overflow-x-auto border-b border-separator bg-surface/50 p-2 lg:w-52 lg:flex-col lg:border-r lg:border-b-0 lg:p-3"
+        >
+          {tabs.map((t) => {
+            const active = tab === t.id;
+            return (
               <button
-                className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
-                onClick={async () => {
-                  const res = await apiFetch<{ key: string }>(`/api/teams/${team.id}/api-keys`, {
-                    method: "POST",
-                    body: JSON.stringify({ name: keyName, role: "MEMBER" }),
-                  });
-                  setCreatedKey(res.key);
-                  void qc.invalidateQueries({ queryKey: ["api-keys", team.id] });
-                }}
+                key={t.id}
+                className={`flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12px] transition-colors lg:w-full ${
+                  active
+                    ? "bg-default font-medium text-foreground border border-transparent"
+                    : "border border-transparent text-muted hover:bg-default/60 hover:text-foreground"
+                }`}
+                aria-current={active ? "page" : undefined}
+                onClick={() => setSearchParams({ tab: t.id })}
                 type="button"
               >
-                Create API key
+                <span className={active ? "text-accent" : "text-muted"}>{t.icon}</span>
+                <span>{t.label}</span>
               </button>
-            </div>
+            );
+          })}
+        </nav>
 
-            {createdKey && (
-              <div className="mt-3 rounded-md border border-accent/40 bg-accent/10 p-3 font-mono text-xs">
-                <div className="break-all font-semibold">{createdKey}</div>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {["cursor", "claude", "codex", "vscode", "windsurf"].map((c) => (
-                    <button
-                      key={c}
-                      className="rounded-md border border-separator bg-overlay px-2.5 py-1 text-xs hover:bg-default"
+        {/* Active Panel */}
+        <div className="verk-scroll-thin flex-1 overflow-y-auto p-5 md:p-6">
+          <div className="settings-content">
+            {failedSection && <LoadError query={failedSection} />}
+            {tab === "appearance" && (
+              <>
+                <section className="rounded-lg border border-separator bg-background p-5">
+                  <h2 className="text-[14px] font-semibold text-foreground">Theme</h2>
+                  <p className="mt-0.5 text-[12px] text-muted">
+                    Choose how Verk looks on this device.
+                  </p>
+                  <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
+                    {themeChoices.map((choice) => {
+                      const active = prefs.theme === choice.id;
+                      return (
+                        <button
+                          key={choice.id}
+                          aria-pressed={active}
+                          className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition-all ${
+                            active
+                              ? "border-accent bg-accent-soft/45 ring-1 ring-accent/25"
+                              : "border-separator bg-surface/50 hover:border-foreground/20 hover:bg-overlay"
+                          }`}
+                          onClick={() => update({ theme: choice.id })}
+                          type="button"
+                        >
+                          <div
+                            className="theme-preview"
+                            aria-hidden="true"
+                            data-preview={choice.id}
+                          >
+                            <div />
+                            <div>
+                              <i />
+                              <i />
+                              <i />
+                            </div>
+                          </div>
+                          <div className="flex w-full items-center justify-between">
+                            <span className={active ? "text-accent" : "text-muted"}>
+                              {choice.icon}
+                            </span>
+                            {active && <IconCheck className="text-accent" size={14} />}
+                          </div>
+                          <div className="mt-2.5 text-[13px] font-semibold text-foreground">
+                            {choice.label}
+                          </div>
+                          <div className="text-[11px] text-muted">{choice.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="rounded-lg border border-separator bg-background p-5">
+                  <h2 className="text-[14px] font-semibold text-foreground">Accent Color</h2>
+                  <p className="mt-0.5 text-[12px] text-muted">
+                    Used for primary actions, links and selected items.
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {ACCENT_OPTIONS.map((opt) => {
+                      const active = prefs.accent === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          aria-pressed={active}
+                          className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[12px] font-medium transition-all ${
+                            active
+                              ? "border-accent bg-accent-soft text-accent-soft-foreground"
+                              : "border-separator bg-surface/60 text-foreground hover:bg-default"
+                          }`}
+                          onClick={() => update({ accent: opt.id })}
+                          type="button"
+                        >
+                          <span
+                            aria-hidden="true"
+                            data-accent={opt.id}
+                            className="accent-swatch size-3 rounded-full bg-accent ring-1 ring-foreground/15"
+                          />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="space-y-4 rounded-lg border border-separator bg-background p-5">
+                  <h2 className="text-[14px] font-semibold text-foreground">
+                    Display & Accessibility
+                  </h2>
+                  <Switch
+                    checked={prefs.density === "compact"}
+                    description="Fit more items on screen with smaller rows and controls."
+                    id="pref-compact"
+                    label="Compact density"
+                    onChange={(next) => update({ density: next ? "compact" : "comfortable" })}
+                  />
+                  <div className="border-t border-separator/70 pt-4">
+                    <Switch
+                      checked={prefs.contrast === "high"}
+                      description="Increase contrast for secondary text and dividers."
+                      id="pref-contrast"
+                      label="High contrast"
+                      onChange={(next) => update({ contrast: next ? "high" : "normal" })}
+                    />
+                  </div>
+                </section>
+              </>
+            )}
+
+            {tab === "integrations" && (
+              <>
+                <section className="rounded-lg border border-separator bg-background p-5">
+                  <h2 className="text-[14px] font-semibold text-foreground">API keys & MCP</h2>
+                  <p className="mt-0.5 text-[12px] text-muted">
+                    Create a key to connect your editor or coding assistant. Keep it private.
+                  </p>
+                  <div className="mt-4 flex gap-2">
+                    <input
+                      aria-label="API key name"
+                      className="h-8 flex-1 rounded-md border border-separator bg-field-background px-3 text-[12px] focus:border-accent focus:outline-none"
+                      onChange={(e) => setKeyName(e.target.value)}
+                      value={keyName}
+                    />
+                    <Button
                       onClick={async () => {
-                        const path = await invokeTauri<string>("setup_mcp_client", {
-                          client: c,
-                          apiKey: createdKey,
-                        });
-                        setMcpStatus(
-                          path
-                            ? `Configured ${c} MCP at ${path}`
-                            : `Run CLI: verk setup-mcp --client ${c} --api-key ${createdKey} --write`,
-                        );
+                        try {
+                          const res = await apiFetch<{ key: string }>(
+                            `/api/teams/${team.id}/api-keys`,
+                            {
+                              method: "POST",
+                              body: JSON.stringify({ name: keyName, role: "MEMBER" }),
+                            },
+                          );
+                          setMcpStatus(null);
+                          setCreatedKey(res.key);
+                          void qc.invalidateQueries({ queryKey: ["api-keys", team.id] });
+                          toast({ title: "API key created", tone: "success" });
+                        } catch (error) {
+                          reportError(error);
+                        }
                       }}
-                      type="button"
+                      size="md"
+                      variant="primary"
                     >
-                      Configure {c}
-                    </button>
+                      <IconPlus size={12} />
+                      Create key
+                    </Button>
+                  </div>
+
+                  {createdKey && (
+                    <div className="mt-4 rounded-xl border border-accent/25 bg-accent-soft p-3.5 text-[12px]">
+                      <div className="font-medium text-accent-soft-foreground">
+                        Copy your key now and keep it somewhere safe.
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-accent/20 bg-overlay px-3 py-2 font-mono text-[12px] text-foreground">
+                        <span aria-label="Hidden key">••••••••••••</span>
+                        <CopyButton label="Copy key" value={createdKey} />
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {["cursor", "claude", "codex", "vscode", "windsurf"].map((c) => (
+                          <Button
+                            key={c}
+                            onClick={async () => {
+                              try {
+                                const path = await invokeTauri<string>("setup_mcp_client", {
+                                  client: c,
+                                  apiKey: createdKey,
+                                });
+                                setMcpStatus(
+                                  path
+                                    ? `Connected ${c}.`
+                                    : "Open Verk on your desktop to finish setup.",
+                                );
+                              } catch (error) {
+                                reportError(error);
+                              }
+                            }}
+                            size="xs"
+                            variant="secondary"
+                          >
+                            Configure {c}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {mcpStatus && (
+                    <p className="mt-2 font-mono text-[12px] text-success">{mcpStatus}</p>
+                  )}
+
+                  <div className="mt-4 space-y-1.5">
+                    {(keysQ.data?.apiKeys ?? []).map((k) => (
+                      <div
+                        key={k.id}
+                        className="flex items-center justify-between rounded-lg border border-separator bg-surface/60 px-3 py-2 text-[12px]"
+                      >
+                        <div className="flex items-center gap-2">
+                          <IconKey className="text-muted" size={12} />
+                          <span className="font-medium text-foreground">{k.name}</span>
+                          <span className="font-mono text-muted">({k.prefix}…)</span>
+                        </div>
+                        <Badge mono tone="neutral">
+                          {k.role}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </>
+            )}
+            {tab === "desktop" && (
+              <>
+                {desktopStatus && (
+                  <section className="space-y-4 rounded-lg border border-separator bg-background p-5">
+                    <div>
+                      <h2 className="text-[14px] font-semibold text-foreground">
+                        Desktop preferences
+                      </h2>
+                    </div>
+                    <Switch
+                      checked={desktopStatus.runInBackground}
+                      id="desk-bg"
+                      label="Keep running in system tray on window close"
+                      onChange={async (val) => {
+                        try {
+                          await invokeTauri("set_background_mode", { enabled: val });
+                          setDesktopStatus({ ...desktopStatus, runInBackground: val });
+                        } catch (error) {
+                          reportError(error);
+                        }
+                      }}
+                    />
+                    <Switch
+                      checked={desktopStatus.autostartEnabled}
+                      id="desk-auto"
+                      label="Start Verk automatically at login"
+                      onChange={async (val) => {
+                        try {
+                          await invokeTauri("set_autostart", { enabled: val });
+                          setDesktopStatus({ ...desktopStatus, autostartEnabled: val });
+                        } catch (error) {
+                          reportError(error);
+                        }
+                      }}
+                    />
+                    <div className="border-t border-separator/70 pt-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-[13px] font-semibold text-foreground">App updates</h3>
+                          <p className="mt-0.5 text-[12px] text-muted">
+                            Installed version {desktopStatus.version}. Updates are never downloaded
+                            or installed without your approval.
+                          </p>
+                        </div>
+                        <Button
+                          disabled={[
+                            "checking",
+                            "backing-up",
+                            "downloading",
+                            "installing",
+                          ].includes(updateState)}
+                          onClick={async () => {
+                            try {
+                              setUpdateState("checking");
+                              setDownloadedBytes(0);
+                              setDownloadBytesTotal(null);
+                              if (availableUpdate) await availableUpdate.close();
+                              const candidate = await check({ timeout: 15_000 });
+                              setAvailableUpdate(candidate);
+                              setUpdateState(candidate ? "available" : "current");
+                            } catch (error) {
+                              setUpdateState("idle");
+                              reportError(error);
+                            }
+                          }}
+                          size="sm"
+                          variant="secondary"
+                        >
+                          {updateState === "checking" ? "Checking…" : "Check for updates"}
+                        </Button>
+                      </div>
+
+                      {updateState === "current" && (
+                        <p className="mt-3 text-[12px] text-success">
+                          You’re running the latest available version.
+                        </p>
+                      )}
+
+                      {availableUpdate && (
+                        <div className="mt-3 rounded-lg border border-separator bg-surface/60 p-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="text-[12px] font-semibold text-foreground">
+                                Version {availableUpdate.version}
+                              </div>
+                              <div className="text-[11px] text-muted">
+                                Replaces {availableUpdate.currentVersion}
+                                {availableUpdate.date
+                                  ? ` · ${new Date(availableUpdate.date).toLocaleDateString()}`
+                                  : ""}
+                              </div>
+                            </div>
+                            {updateState === "available" && (
+                              <Button
+                                onClick={async () => {
+                                  try {
+                                    setUpdateState("backing-up");
+                                    await apiFetch(`/api/teams/${team.id}/backups`, {
+                                      method: "POST",
+                                    });
+                                    setUpdateState("downloading");
+                                    await availableUpdate.download((event: DownloadEvent) => {
+                                      if (event.event === "Started") {
+                                        setDownloadedBytes(0);
+                                        setDownloadBytesTotal(event.data.contentLength ?? null);
+                                      } else if (event.event === "Progress") {
+                                        setDownloadedBytes(
+                                          (bytes) => bytes + event.data.chunkLength,
+                                        );
+                                      } else {
+                                        setUpdateState("downloaded");
+                                      }
+                                    });
+                                  } catch (error) {
+                                    setUpdateState("available");
+                                    reportError(error);
+                                  }
+                                }}
+                                size="sm"
+                                variant="primary"
+                              >
+                                Back up and download
+                              </Button>
+                            )}
+                            {updateState === "downloaded" && (
+                              <Button
+                                onClick={async () => {
+                                  try {
+                                    setUpdateState("installing");
+                                    await availableUpdate.install();
+                                    setUpdateState("installed");
+                                  } catch (error) {
+                                    setUpdateState("downloaded");
+                                    reportError(error);
+                                  }
+                                }}
+                                size="sm"
+                                variant="primary"
+                              >
+                                Install update
+                              </Button>
+                            )}
+                          </div>
+                          {availableUpdate.body && (
+                            <p className="mt-2 whitespace-pre-wrap text-[12px] text-muted">
+                              {availableUpdate.body}
+                            </p>
+                          )}
+                          {updateState === "backing-up" && (
+                            <p className="mt-2 text-[12px] text-muted">
+                              Creating a verified local backup before download…
+                            </p>
+                          )}
+                          {updateState === "downloading" && (
+                            <p className="mt-2 text-[12px] text-muted">
+                              Downloaded {Math.ceil(downloadedBytes / 1024).toLocaleString()} KB
+                              {downloadBytesTotal
+                                ? ` of ${Math.ceil(downloadBytesTotal / 1024).toLocaleString()} KB`
+                                : ""}
+                            </p>
+                          )}
+                          {updateState === "installing" && (
+                            <p className="mt-2 text-[12px] text-muted">
+                              Installing the verified update…
+                            </p>
+                          )}
+                          {updateState === "installed" && (
+                            <p className="mt-2 text-[12px] text-success">
+                              Update installed. Restart Verk to use the new version.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                )}
+
+                <section className="rounded-lg border border-separator bg-background p-5">
+                  <h2 className="text-[14px] font-semibold text-foreground">Backups & support</h2>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button
+                      onClick={async () => {
+                        try {
+                          const res = await apiFetch<{ path: string; bytes: number }>(
+                            `/api/teams/${team.id}/backups`,
+                            { method: "POST" },
+                          );
+                          setBackupMsg(
+                            `Backup saved on this device · ${Math.ceil(res.bytes / 1024).toLocaleString()} KB`,
+                          );
+                          toast({ title: "Backup created", tone: "success" });
+                        } catch (error) {
+                          reportError(error);
+                        }
+                      }}
+                      size="md"
+                      variant="primary"
+                    >
+                      <IconDatabase size={13} />
+                      Create backup
+                    </Button>
+                    <a
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-separator bg-surface px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
+                      href={`/api/teams/${team.id}/diagnostics/bundle`}
+                    >
+                      <IconDownload size={13} />
+                      Download support report
+                    </a>
+                  </div>
+                  {backupMsg && (
+                    <p className="mt-2 font-mono text-[12px] text-success">{backupMsg}</p>
+                  )}
+                </section>
+              </>
+            )}
+
+            {tab === "workflow" && (
+              <div className="responsive-grid grid gap-4 md:grid-cols-2">
+                <section className="rounded-lg border border-separator bg-background p-5">
+                  <h2 className="text-[14px] font-semibold text-foreground">Workflow Statuses</h2>
+                  <form
+                    className="mt-3 flex gap-1.5"
+                    onSubmit={(e: FormEvent) => {
+                      e.preventDefault();
+                      if (statusName.trim()) addStatusMut.mutate();
+                    }}
+                  >
+                    <input
+                      className="h-8 flex-1 rounded-md border border-separator bg-field-background px-2.5 text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
+                      onChange={(e) => setStatusName(e.target.value)}
+                      placeholder="e.g. QA Review…"
+                      aria-label="Status name"
+                      value={statusName}
+                    />
+                    <select
+                      className="h-8 rounded-md border border-separator bg-field-background px-2 text-[12px]"
+                      onChange={(e) => setStatusType(e.target.value)}
+                      aria-label="Workflow category"
+                      value={statusType}
+                    >
+                      <option value="backlog">backlog</option>
+                      <option value="unstarted">unstarted</option>
+                      <option value="started">started</option>
+                      <option value="completed">completed</option>
+                      <option value="canceled">canceled</option>
+                    </select>
+                    <Button size="md" type="submit" variant="primary">
+                      Add
+                    </Button>
+                  </form>
+                  <div className="mt-3 space-y-1.5">
+                    {(workflowQ.data?.statuses ?? []).map((s) => (
+                      <div
+                        key={s.id}
+                        className="flex items-center justify-between rounded-lg border border-separator bg-surface/60 px-3 py-2 text-[12px]"
+                      >
+                        <span className="flex items-center gap-2 font-medium text-foreground">
+                          <StatusIcon size={13} status={s.type} />
+                          {s.name}
+                        </span>
+                        <Badge mono tone="neutral">
+                          {s.type}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="rounded-lg border border-separator bg-background p-5">
+                  <h2 className="text-[14px] font-semibold text-foreground">Labels</h2>
+                  <form
+                    className="mt-3 flex gap-1.5"
+                    onSubmit={(e: FormEvent) => {
+                      e.preventDefault();
+                      if (labelName.trim()) addLabelMut.mutate();
+                    }}
+                  >
+                    <input
+                      className="h-8 flex-1 rounded-md border border-separator bg-field-background px-2.5 text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
+                      onChange={(e) => setLabelName(e.target.value)}
+                      placeholder="New label name…"
+                      aria-label="Label name"
+                      value={labelName}
+                    />
+                    <Button size="md" type="submit" variant="primary">
+                      Add
+                    </Button>
+                  </form>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {(labelsQ.data?.labels ?? []).map((l) => (
+                      <Badge key={l.id} dot tone="neutral">
+                        {l.name}
+                      </Badge>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {tab === "members" && (
+              <section className="rounded-lg border border-separator bg-background p-5">
+                <h2 className="text-[14px] font-semibold text-foreground">
+                  Team Members & Invites
+                </h2>
+                <form
+                  className="mt-3 flex flex-wrap gap-2"
+                  onSubmit={async (e) => {
+                    try {
+                      e.preventDefault();
+                      const res = await apiFetch<{ token: string }>(
+                        `/api/teams/${team.id}/invites`,
+                        {
+                          method: "POST",
+                          body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
+                        },
+                      );
+                      setInviteToken(res.token);
+                      setInviteEmail("");
+                      toast({ title: "Invitation created", tone: "success" });
+                    } catch (error) {
+                      reportError(error);
+                    }
+                  }}
+                >
+                  <input
+                    className="h-8 flex-1 rounded-md border border-separator bg-field-background px-3 text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="teammate@company.com"
+                    required
+                    type="email"
+                    aria-label="Email address"
+                    value={inviteEmail}
+                  />
+                  <select
+                    className="h-8 rounded-md border border-separator bg-field-background px-2 text-[12px]"
+                    onChange={(e) => setInviteRole(e.target.value)}
+                    aria-label="Invitation role"
+                    value={inviteRole}
+                  >
+                    <option value="ADMIN">Admin</option>
+                    <option value="MEMBER">Member</option>
+                    <option value="GUEST">Guest</option>
+                  </select>
+                  <Button size="md" type="submit" variant="primary">
+                    Invite
+                  </Button>
+                </form>
+
+                {inviteToken && (
+                  <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-accent/25 bg-accent-soft px-3 py-2 font-mono text-[11px] text-accent-soft-foreground">
+                    <span className="truncate">Invitation ready</span>
+                    <CopyButton label="Copy invitation code" value={inviteToken} />
+                  </div>
+                )}
+
+                <div className="mt-4 space-y-1.5">
+                  {(membersQ.data?.members ?? []).map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between rounded-lg border border-separator bg-surface/60 px-3 py-2 text-[12px]"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Avatar name={m.name || m.email} size="sm" />
+                        <div>
+                          <div className="font-medium text-foreground">{m.name || m.email}</div>
+                          <div className="text-[11px] text-muted">{m.email}</div>
+                        </div>
+                      </div>
+                      <Badge mono tone="neutral">
+                        {m.role}
+                      </Badge>
+                    </div>
                   ))}
                 </div>
-              </div>
+              </section>
             )}
-            {mcpStatus && <p className="mt-2 text-xs text-success">{mcpStatus}</p>}
 
-            <div className="mt-3 space-y-1.5">
-              {(keysQ.data?.apiKeys ?? []).map((k) => (
-                <div
-                  key={k.id}
-                  className="flex items-center justify-between rounded-md border border-separator bg-surface px-3 py-2 text-xs"
-                >
-                  <span>
-                    <strong>{k.name}</strong>{" "}
-                    <span className="font-mono text-muted">({k.prefix}…)</span>
-                  </span>
-                  <span className="font-mono text-muted">{k.role}</span>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {desktopStatus && (
-            <section className="rounded-xl border border-separator bg-overlay p-4 text-xs">
-              <h2 className="text-sm font-semibold">Native Desktop Controls</h2>
-              <div className="mt-2 space-y-2">
-                <div className="text-muted">
-                  Data folder: <code className="font-mono">{desktopStatus.dataDir}</code>
-                </div>
-                <label className="flex items-center gap-2">
-                  <input
-                    checked={desktopStatus.runInBackground}
-                    onChange={(e) => {
-                      const val = e.target.checked;
-                      void invokeTauri("set_background_mode", { enabled: val });
-                      setDesktopStatus({ ...desktopStatus, runInBackground: val });
+            {tab === "automations" && (
+              <>
+                <section className="rounded-lg border border-separator bg-background p-5">
+                  <h2 className="text-[14px] font-semibold text-foreground">Automations</h2>
+                  <form
+                    className="mt-3 flex flex-wrap gap-2"
+                    onSubmit={async (e) => {
+                      try {
+                        e.preventDefault();
+                        await apiFetch(`/api/teams/${team.id}/automations`, {
+                          method: "POST",
+                          body: JSON.stringify({
+                            name: autoName,
+                            trigger: autoTrigger,
+                            actions: [{ type: "set_priority", priority: "HIGH" }],
+                          }),
+                        });
+                        setAutoName("");
+                        void qc.invalidateQueries({ queryKey: ["automations", team.id] });
+                        toast({ title: "Automation rule added", tone: "success" });
+                      } catch (error) {
+                        reportError(error);
+                      }
                     }}
-                    type="checkbox"
-                  />
-                  Keep running in system tray on window close
-                </label>
-                <label className="flex items-center gap-2">
-                  <input
-                    checked={desktopStatus.autostartEnabled}
-                    onChange={(e) => {
-                      const val = e.target.checked;
-                      void invokeTauri("set_autostart", { enabled: val });
-                      setDesktopStatus({ ...desktopStatus, autostartEnabled: val });
-                    }}
-                    type="checkbox"
-                  />
-                  Start Verk automatically at login
-                </label>
-              </div>
-            </section>
-          )}
+                  >
+                    <input
+                      className="h-8 flex-1 rounded-md border border-separator bg-field-background px-3 text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
+                      onChange={(e) => setAutoName(e.target.value)}
+                      placeholder="Automation rule name…"
+                      required
+                      aria-label="Automation name"
+                      value={autoName}
+                    />
+                    <select
+                      className="h-8 rounded-md border border-separator bg-field-background px-2 text-[12px]"
+                      onChange={(e) => setAutoTrigger(e.target.value)}
+                      aria-label="Trigger"
+                      value={autoTrigger}
+                    >
+                      <option value="issue_created">On issue created</option>
+                      <option value="status_changed">On status changed</option>
+                      <option value="comment_created">On comment created</option>
+                    </select>
+                    <Button size="md" type="submit" variant="primary">
+                      Add rule
+                    </Button>
+                  </form>
+                  <div className="mt-3 space-y-1.5">
+                    {(autosQ.data?.automations ?? []).map((a) => (
+                      <div
+                        key={a.id}
+                        className="flex items-center justify-between rounded-lg border border-separator bg-surface/60 px-3 py-2 text-[12px]"
+                      >
+                        <div>
+                          <span className="font-medium text-foreground">{a.name}</span>{" "}
+                          <span className="font-mono text-[11px] text-muted">
+                            · {a.trigger.replaceAll("_", " ")} · {a.runCount} runs
+                          </span>
+                        </div>
+                        <Badge dot mono tone={a.enabled ? "success" : "neutral"}>
+                          {a.enabled ? "ON" : "OFF"}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                </section>
 
-          <section className="rounded-xl border border-separator bg-overlay p-4">
-            <h2 className="text-sm font-semibold">Backup, Recovery & Diagnostics</h2>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
-                onClick={async () => {
-                  const res = await apiFetch<{ path: string; bytes: number }>(
-                    `/api/teams/${team.id}/backups`,
-                    { method: "POST" },
-                  );
-                  setBackupMsg(`Saved ${res.path} (${res.bytes} bytes)`);
-                }}
-                type="button"
-              >
-                Backup SQLite Now
-              </button>
-              <a
-                className="rounded-md border border-separator bg-surface px-3 py-1.5 text-xs font-medium hover:bg-default"
-                href={`/api/teams/${team.id}/diagnostics/bundle`}
-              >
-                Download Redacted Diagnostics ZIP
-              </a>
-            </div>
-            {backupMsg && <p className="mt-2 font-mono text-xs text-success">{backupMsg}</p>}
-            {diagQ.data && (
-              <pre className="mt-3 max-h-56 overflow-auto rounded-md border border-separator bg-surface p-3 font-mono text-[11px] text-muted">
-                {JSON.stringify(diagQ.data, null, 2)}
-              </pre>
+                <section className="rounded-lg border border-separator bg-background p-5">
+                  <h2 className="text-[14px] font-semibold text-foreground">Outbound Webhooks</h2>
+                  <p className="mt-0.5 text-[12px] text-muted">
+                    Notify connected apps when issues change.
+                  </p>
+                  <form
+                    className="mt-3 flex flex-wrap gap-2"
+                    onSubmit={async (e) => {
+                      try {
+                        e.preventDefault();
+                        await apiFetch(`/api/teams/${team.id}/webhooks`, {
+                          method: "POST",
+                          body: JSON.stringify({ url: hookUrl, format: hookFormat }),
+                        });
+                        setHookUrl("");
+                        void qc.invalidateQueries({ queryKey: ["webhooks", team.id] });
+                        toast({ title: "Webhook created", tone: "success" });
+                      } catch (error) {
+                        reportError(error);
+                      }
+                    }}
+                  >
+                    <input
+                      className="h-8 flex-1 rounded-md border border-separator bg-field-background px-3 font-mono text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
+                      onChange={(e) => setHookUrl(e.target.value)}
+                      placeholder="https://hooks.example.com/verk"
+                      required
+                      type="url"
+                      aria-label="Webhook URL"
+                      value={hookUrl}
+                    />
+                    <select
+                      className="h-8 rounded-md border border-separator bg-field-background px-2 text-[12px]"
+                      onChange={(e) => setHookFormat(e.target.value)}
+                      aria-label="Webhook format"
+                      value={hookFormat}
+                    >
+                      <option value="verk">Verk format</option>
+                      <option value="linear">Linear format</option>
+                    </select>
+                    <Button size="md" type="submit" variant="primary">
+                      Create
+                    </Button>
+                  </form>
+                  <div className="mt-3 space-y-1.5">
+                    {(hooksQ.data?.webhooks ?? []).map((w) => (
+                      <div
+                        key={w.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-separator bg-surface/60 px-3 py-2 font-mono text-[12px]"
+                      >
+                        <span className="truncate text-foreground">{hookHost(w.url)}</span>
+                        <Badge mono tone="neutral">
+                          {w.format}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </>
             )}
-          </section>
-        </div>
-      )}
 
-      {tab === "workflow" && (
-        <div className="grid gap-4 md:grid-cols-2">
-          <section className="rounded-xl border border-separator bg-overlay p-4">
-            <h2 className="text-sm font-semibold">Workflow Statuses</h2>
-            <form
-              className="mt-3 flex gap-1.5"
-              onSubmit={(e: FormEvent) => {
-                e.preventDefault();
-                if (statusName.trim()) addStatusMut.mutate();
-              }}
-            >
-              <input
-                className="flex-1 rounded-md border border-separator bg-background px-2.5 py-1.5 text-xs"
-                onChange={(e) => setStatusName(e.target.value)}
-                placeholder="Status name (e.g. QA Review)…"
-                value={statusName}
-              />
-              <select
-                className="rounded-md border border-separator bg-background px-2 py-1.5 text-xs"
-                onChange={(e) => setStatusType(e.target.value)}
-                value={statusType}
-              >
-                <option value="backlog">backlog</option>
-                <option value="unstarted">unstarted</option>
-                <option value="started">started</option>
-                <option value="completed">completed</option>
-                <option value="canceled">canceled</option>
-              </select>
-              <button
-                className="rounded-md bg-accent px-2.5 py-1.5 text-xs text-accent-foreground"
-                type="submit"
-              >
-                Add
-              </button>
-            </form>
-            <div className="mt-3 space-y-1.5">
-              {(workflowQ.data?.statuses ?? []).map((s) => (
-                <div
-                  key={s.id}
-                  className="flex items-center justify-between rounded-md border border-separator bg-surface px-3 py-1.5 text-xs"
-                >
-                  <span>{s.name}</span>
-                  <span className="font-mono text-[11px] text-muted">{s.type}</span>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="rounded-xl border border-separator bg-overlay p-4">
-            <h2 className="text-sm font-semibold">Labels</h2>
-            <form
-              className="mt-3 flex gap-1.5"
-              onSubmit={(e: FormEvent) => {
-                e.preventDefault();
-                if (labelName.trim()) addLabelMut.mutate();
-              }}
-            >
-              <input
-                className="flex-1 rounded-md border border-separator bg-background px-2.5 py-1.5 text-xs"
-                onChange={(e) => setLabelName(e.target.value)}
-                placeholder="New label name…"
-                value={labelName}
-              />
-              <button
-                className="rounded-md bg-accent px-2.5 py-1.5 text-xs text-accent-foreground"
-                type="submit"
-              >
-                Add
-              </button>
-            </form>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {(labelsQ.data?.labels ?? []).map((l) => (
-                <span
-                  key={l.id}
-                  className="rounded-full border border-separator bg-surface px-2.5 py-1 text-xs"
-                >
-                  {l.name}
-                </span>
-              ))}
-            </div>
-          </section>
-        </div>
-      )}
-
-      {tab === "members" && (
-        <section className="rounded-xl border border-separator bg-overlay p-4">
-          <h2 className="text-sm font-semibold">Team Members & Invites</h2>
-          <form
-            className="mt-3 flex flex-wrap gap-2"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const res = await apiFetch<{ token: string }>(`/api/teams/${team.id}/invites`, {
-                method: "POST",
-                body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
-              });
-              setInviteMsg(`Invite token generated for ${inviteEmail}: ${res.token}`);
-              setInviteEmail("");
-            }}
-          >
-            <input
-              className="flex-1 rounded-md border border-separator bg-background px-3 py-1.5 text-xs"
-              onChange={(e) => setInviteEmail(e.target.value)}
-              placeholder="teammate@company.com"
-              required
-              type="email"
-              value={inviteEmail}
-            />
-            <select
-              className="rounded-md border border-separator bg-background px-2 py-1.5 text-xs"
-              onChange={(e) => setInviteRole(e.target.value)}
-              value={inviteRole}
-            >
-              <option value="ADMIN">ADMIN</option>
-              <option value="MEMBER">MEMBER</option>
-              <option value="GUEST">GUEST</option>
-            </select>
-            <button
-              className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
-              type="submit"
-            >
-              Invite
-            </button>
-          </form>
-          {inviteMsg && (
-            <p className="mt-2 break-all font-mono text-[11px] text-success">{inviteMsg}</p>
-          )}
-          <div className="mt-4 space-y-1.5">
-            {(membersQ.data?.members ?? []).map((m) => (
-              <div
-                key={m.id}
-                className="flex items-center justify-between rounded-md border border-separator bg-surface px-3 py-2 text-xs"
-              >
-                <span>
-                  <strong>{m.name || m.email}</strong>{" "}
-                  <span className="text-muted">({m.email})</span>
-                </span>
-                <span className="font-mono text-muted">{m.role}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {tab === "automations" && (
-        <div className="space-y-4">
-          <section className="rounded-xl border border-separator bg-overlay p-4">
-            <h2 className="text-sm font-semibold">Automations</h2>
-            <form
-              className="mt-3 flex gap-2"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                await apiFetch(`/api/teams/${team.id}/automations`, {
-                  method: "POST",
-                  body: JSON.stringify({
-                    name: autoName,
-                    trigger: autoTrigger,
-                    actions: [{ type: "set_priority", priority: "HIGH" }],
-                  }),
-                });
-                setAutoName("");
-                void qc.invalidateQueries({ queryKey: ["automations", team.id] });
-              }}
-            >
-              <input
-                className="flex-1 rounded-md border border-separator bg-background px-3 py-1.5 text-xs"
-                onChange={(e) => setAutoName(e.target.value)}
-                placeholder="Automation rule name…"
-                required
-                value={autoName}
-              />
-              <select
-                className="rounded-md border border-separator bg-background px-2 py-1.5 text-xs"
-                onChange={(e) => setAutoTrigger(e.target.value)}
-                value={autoTrigger}
-              >
-                <option value="issue_created">On issue created</option>
-                <option value="status_changed">On status changed</option>
-                <option value="comment_created">On comment created</option>
-              </select>
-              <button
-                className="rounded-md bg-accent px-3 py-1.5 text-xs text-accent-foreground"
-                type="submit"
-              >
-                Add Rule
-              </button>
-            </form>
-            <div className="mt-3 space-y-1.5">
-              {(autosQ.data?.automations ?? []).map((a) => (
-                <div
-                  key={a.id}
-                  className="flex items-center justify-between rounded-md border border-separator bg-surface px-3 py-2 text-xs"
-                >
-                  <span>
-                    <strong>{a.name}</strong> · <span className="font-mono text-muted">{a.trigger}</span> ({a.runCount} runs)
-                  </span>
-                  <span className="font-mono text-muted">{a.enabled ? "ON" : "OFF"}</span>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="rounded-xl border border-separator bg-overlay p-4">
-            <h2 className="text-sm font-semibold">Outbound Webhooks (Verk & Linear Envelopes)</h2>
-            <form
-              className="mt-3 flex gap-2"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                await apiFetch(`/api/teams/${team.id}/webhooks`, {
-                  method: "POST",
-                  body: JSON.stringify({ url: hookUrl, format: hookFormat }),
-                });
-                setHookUrl("");
-                void qc.invalidateQueries({ queryKey: ["webhooks", team.id] });
-              }}
-            >
-              <input
-                className="flex-1 rounded-md border border-separator bg-background px-3 py-1.5 font-mono text-xs"
-                onChange={(e) => setHookUrl(e.target.value)}
-                placeholder="https://hooks.example.com/verk"
-                required
-                type="url"
-                value={hookUrl}
-              />
-              <select
-                className="rounded-md border border-separator bg-background px-2 py-1.5 text-xs"
-                onChange={(e) => setHookFormat(e.target.value)}
-                value={hookFormat}
-              >
-                <option value="verk">Verk format</option>
-                <option value="linear">Linear format</option>
-              </select>
-              <button
-                className="rounded-md bg-accent px-3 py-1.5 text-xs text-accent-foreground"
-                type="submit"
-              >
-                Create
-              </button>
-            </form>
-            <div className="mt-3 space-y-1.5">
-              {(hooksQ.data?.webhooks ?? []).map((w) => (
-                <div
-                  key={w.id}
-                  className="flex items-center justify-between rounded-md border border-separator bg-surface px-3 py-2 font-mono text-xs"
-                >
-                  <span className="truncate">{w.url}</span>
-                  <span className="text-muted">{w.format}</span>
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
-      )}
-
-      {tab === "import" && (
-        <section className="rounded-xl border border-separator bg-overlay p-4">
-          <h2 className="text-sm font-semibold">CSV Import & Export</h2>
-          <textarea
-            className="mt-3 h-36 w-full rounded-md border border-separator bg-background p-3 font-mono text-xs"
-            onChange={(e) => setCsvText(e.target.value)}
-            value={csvText}
-          />
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              className="rounded-md border border-separator bg-surface px-3 py-1.5 text-xs hover:bg-default"
-              onClick={async () => {
-                const prev = await apiFetch<{ headers: string[]; totalRows: number }>(
-                  `/api/teams/${team.id}/import/csv/preview`,
-                  { method: "POST", body: JSON.stringify({ csv: csvText }) },
-                );
-                setCsvReport(
-                  `Preview: ${prev.totalRows} row(s), columns: ${prev.headers.join(", ")}`,
-                );
-              }}
-              type="button"
-            >
-              Preview CSV
-            </button>
-            <button
-              className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
-              onClick={async () => {
-                const res = await apiFetch<{ created: number; skipped: number }>(
-                  `/api/teams/${team.id}/import/csv`,
-                  { method: "POST", body: JSON.stringify({ csv: csvText }) },
-                );
-                setCsvReport(`Imported ${res.created} issue(s) (${res.skipped} skipped).`);
-                void qc.invalidateQueries({ queryKey: ["issues", team.id] });
-              }}
-              type="button"
-            >
-              Import Issues
-            </button>
-            <a
-              className="rounded-md border border-separator bg-surface px-3 py-1.5 text-xs hover:bg-default"
-              href={`/api/teams/${team.id}/export`}
-            >
-              Export All Issues CSV
-            </a>
-          </div>
-          {csvReport && <p className="mt-2 text-xs text-success">{csvReport}</p>}
-        </section>
-      )}
-
-      {tab === "security" && (
-        <section className="rounded-xl border border-separator bg-overlay p-4">
-          <h2 className="text-sm font-semibold">Two-Factor Authentication (TOTP)</h2>
-          <p className="mt-1 text-xs text-muted">
-            Protect your local account with any RFC 6238 authenticator app.
-          </p>
-          <div className="mt-3 flex gap-2">
-            <button
-              className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
-              onClick={async () => {
-                const res = await apiFetch<{ secret: string; otpauthUrl: string }>(
-                  "/api/account/two-factor/begin",
-                  { method: "POST" },
-                );
-                setTwoFaSecret(res);
-                setSecMsg(null);
-              }}
-              type="button"
-            >
-              Begin 2FA Setup
-            </button>
-            <button
-              className="rounded-md border border-danger/40 bg-danger/10 px-3 py-1.5 text-xs text-danger"
-              onClick={async () => {
-                await apiFetch("/api/account/two-factor/disable", { method: "POST" });
-                setTwoFaSecret(null);
-                setRecoveryCodes(null);
-                setSecMsg("2FA disabled.");
-              }}
-              type="button"
-            >
-              Disable 2FA
-            </button>
-          </div>
-
-          {twoFaSecret && (
-            <div className="mt-3 space-y-2 rounded-md border border-separator bg-surface p-3 text-xs">
-              <div>
-                Secret: <code className="font-mono font-semibold">{twoFaSecret.secret}</code>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  className="w-40 rounded-md border border-separator bg-background px-2.5 py-1 font-mono text-xs"
-                  onChange={(e) => setTwoFaCode(e.target.value)}
-                  placeholder="6-digit code"
-                  value={twoFaCode}
+            {tab === "import" && (
+              <section className="rounded-lg border border-separator bg-background p-5">
+                <h2 className="text-[14px] font-semibold text-foreground">CSV Import & Export</h2>
+                <textarea
+                  aria-label="CSV data"
+                  className="mt-3 h-40 w-full rounded-lg border border-separator bg-field-background p-3 font-mono text-[12px] leading-relaxed focus:border-accent focus:outline-none"
+                  onChange={(e) => setCsvText(e.target.value)}
+                  value={csvText}
                 />
-                <button
-                  className="rounded-md bg-accent px-3 py-1 text-xs text-accent-foreground"
-                  onClick={async () => {
-                    const res = await apiFetch<{ recoveryCodes: string[] }>(
-                      "/api/account/two-factor/confirm",
-                      { method: "POST", body: JSON.stringify({ code: twoFaCode }) },
-                    );
-                    setRecoveryCodes(res.recoveryCodes);
-                    setSecMsg("2FA enabled! Save your recovery codes below.");
-                  }}
-                  type="button"
-                >
-                  Confirm
-                </button>
-              </div>
-            </div>
-          )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button
+                    onClick={async () => {
+                      try {
+                        const prev = await apiFetch<{ headers: string[]; totalRows: number }>(
+                          `/api/teams/${team.id}/import/csv/preview`,
+                          { method: "POST", body: JSON.stringify({ csv: csvText }) },
+                        );
+                        setCsvReport(
+                          `Preview: ${prev.totalRows} row(s), columns: ${prev.headers.join(", ")}`,
+                        );
+                      } catch (error) {
+                        reportError(error);
+                      }
+                    }}
+                    size="md"
+                    variant="secondary"
+                  >
+                    Preview CSV
+                  </Button>
+                  <Button
+                    onClick={async () => {
+                      try {
+                        const res = await apiFetch<{ created: number; skipped: number }>(
+                          `/api/teams/${team.id}/import/csv`,
+                          { method: "POST", body: JSON.stringify({ csv: csvText }) },
+                        );
+                        setCsvReport(`Imported ${res.created} issue(s) (${res.skipped} skipped).`);
+                        void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+                        toast({ title: `Imported ${res.created} issue(s)`, tone: "success" });
+                      } catch (error) {
+                        reportError(error);
+                      }
+                    }}
+                    size="md"
+                    variant="primary"
+                  >
+                    Import issues
+                  </Button>
+                  <a
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-separator bg-surface px-3 text-[12px] font-medium text-foreground hover:bg-default"
+                    href={`/api/teams/${team.id}/export`}
+                  >
+                    <IconDownload size={12} />
+                    Export all CSV
+                  </a>
+                </div>
+                {csvReport && (
+                  <p className="mt-3 rounded-lg border border-success/25 bg-success-soft px-3 py-2 text-[12px] text-success-soft-foreground">
+                    {csvReport}
+                  </p>
+                )}
+              </section>
+            )}
 
-          {recoveryCodes && (
-            <pre className="mt-3 rounded-md border border-accent/40 bg-accent/10 p-3 font-mono text-xs">
-              {recoveryCodes.join("\n")}
-            </pre>
-          )}
-          {secMsg && <p className="mt-2 text-xs text-success">{secMsg}</p>}
-        </section>
-      )}
+            {tab === "security" && (
+              <section className="rounded-lg border border-separator bg-background p-5">
+                <h2 className="text-[14px] font-semibold text-foreground">
+                  Two-Factor Authentication (TOTP)
+                </h2>
+                <p className="mt-0.5 text-[12px] text-muted">
+                  Use an authenticator app to protect your account when signing in.
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Button
+                    onClick={async () => {
+                      try {
+                        const res = await apiFetch<{ secret: string; otpauthUrl: string }>(
+                          "/api/account/two-factor/begin",
+                          { method: "POST" },
+                        );
+                        setTwoFaSecret(res);
+                      } catch (error) {
+                        reportError(error);
+                      }
+                    }}
+                    size="md"
+                    variant="primary"
+                  >
+                    <IconShield size={13} />
+                    Begin 2FA setup
+                  </Button>
+                  <Button
+                    onClick={async () => {
+                      try {
+                        await apiFetch("/api/account/two-factor/disable", {
+                          method: "POST",
+                        });
+                        setTwoFaSecret(null);
+                        setRecoveryCodes(null);
+                        toast({ title: "2FA disabled", tone: "default" });
+                      } catch (error) {
+                        reportError(error);
+                      }
+                    }}
+                    size="md"
+                    variant="danger"
+                  >
+                    Disable 2FA
+                  </Button>
+                </div>
+
+                {twoFaSecret && (
+                  <div className="mt-4 space-y-3 rounded-xl border border-separator bg-surface/60 p-4 text-[12px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <details>
+                          <summary>Show setup key</summary>
+                          <code className="break-all font-mono">{twoFaSecret.secret}</code>
+                        </details>
+                      </div>
+                      <CopyButton label="Copy" value={twoFaSecret.secret} />
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        className="h-8 w-40 rounded-md border border-separator bg-field-background px-2.5 font-mono text-[12px] focus:border-accent focus:outline-none"
+                        onChange={(e) => setTwoFaCode(e.target.value)}
+                        placeholder="6-digit code"
+                        aria-label="Authenticator code"
+                        value={twoFaCode}
+                      />
+                      <Button
+                        onClick={async () => {
+                          try {
+                            const res = await apiFetch<{ recoveryCodes: string[] }>(
+                              "/api/account/two-factor/confirm",
+                              {
+                                method: "POST",
+                                body: JSON.stringify({ code: twoFaCode }),
+                              },
+                            );
+                            setRecoveryCodes(res.recoveryCodes);
+                            toast({ title: "2FA enabled", tone: "success" });
+                          } catch (error) {
+                            reportError(error);
+                          }
+                        }}
+                        size="md"
+                        variant="primary"
+                      >
+                        Confirm
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {recoveryCodes && (
+                  <div className="mt-4 rounded-xl border border-accent/25 bg-accent-soft p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[12px] font-semibold text-accent-soft-foreground">
+                        Recovery codes (store safely)
+                      </span>
+                      <CopyButton label="Copy all" value={recoveryCodes.join("\n")} />
+                    </div>
+                    <details>
+                      <summary>Show recovery codes</summary>
+                      <div className="mt-2 grid grid-cols-2 gap-1.5 font-mono text-[12px] text-foreground">
+                        {recoveryCodes.map((code) => (
+                          <div
+                            key={code}
+                            className="rounded-md border border-accent/20 bg-overlay px-2.5 py-1 text-center"
+                          >
+                            {code}
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

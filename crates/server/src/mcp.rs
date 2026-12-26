@@ -15,7 +15,9 @@ use verk_services::issues::{
     create_issue, create_label, delete_issue, get_issue, list_comments, list_issues, list_labels,
     list_relations, update_issue,
 };
-use verk_services::knowledge::{create_document, list_documents, list_spaces, update_document};
+use verk_services::knowledge::{
+    WorkspaceKnowledgeActor, create_document, list_documents, list_spaces, update_document,
+};
 use verk_services::planning::{
     create_cycle, create_initiative, create_project, create_release, list_cycles, list_initiatives,
     list_project_phases, list_projects, list_releases,
@@ -42,12 +44,142 @@ pub struct JsonRpcRequest {
     pub params: Option<Value>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Toolset {
+    Full,
+    Core,
+    Linear,
+    Readonly,
+}
+
+impl Toolset {
+    fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value {
+            None | Some("") => Ok(Self::Full),
+            Some("core") => Ok(Self::Core),
+            Some("linear") => Ok(Self::Linear),
+            Some("readonly") => Ok(Self::Readonly),
+            Some(other) => Err(format!(
+                "Unknown MCP toolset '{other}'. Expected one of: core, linear, readonly"
+            )),
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Core => "core",
+            Self::Linear => "linear",
+            Self::Readonly => "readonly",
+        }
+    }
+}
+
 struct ToolDef {
     name: &'static str,
     description: &'static str,
     read_only: bool,
     destructive: bool,
     schema: Value,
+}
+
+impl ToolDef {
+    fn is_in(&self, toolset: Toolset) -> bool {
+        match toolset {
+            Toolset::Full => true,
+            Toolset::Readonly => self.read_only,
+            Toolset::Core => matches!(
+                self.name,
+                "get_team"
+                    | "list_issues"
+                    | "get_issue"
+                    | "list_comments"
+                    | "search"
+                    | "find_similar_issues"
+                    | "create_issue"
+                    | "update_issue"
+                    | "add_comment"
+                    | "archive_issue"
+            ),
+            Toolset::Linear => matches!(
+                self.name,
+                "whoami"
+                    | "save_issue"
+                    | "save_comment"
+                    | "list_issues"
+                    | "get_issue"
+                    | "list_projects"
+                    | "list_cycles"
+                    | "list_labels"
+                    | "search"
+            ),
+        }
+    }
+
+    fn title(&self) -> String {
+        let mut words = self.name.split('_');
+        let first = words.next().unwrap_or_default();
+        let mut title = String::with_capacity(self.name.len());
+        if let Some(initial) = first.chars().next() {
+            title.extend(initial.to_uppercase());
+            title.push_str(&first[initial.len_utf8()..]);
+        }
+        for word in words {
+            title.push(' ');
+            title.push_str(word);
+        }
+        title
+    }
+
+    fn idempotent(&self) -> bool {
+        self.read_only
+            || matches!(
+                self.name,
+                "update_issue"
+                    | "archive_issue"
+                    | "restore_issue"
+                    | "delete_issue"
+                    | "triage_issue"
+                    | "update_document"
+                    | "release_claim"
+            )
+    }
+
+    fn input_schema(&self) -> Value {
+        let mut schema = self.schema.clone();
+        if let Some(object) = schema.as_object_mut() {
+            object.insert("additionalProperties".to_string(), Value::Bool(false));
+            if !self.read_only
+                && let Some(properties) =
+                    object.get_mut("properties").and_then(Value::as_object_mut)
+            {
+                properties.entry("idempotencyKey").or_insert_with(|| {
+                    json!({
+                        "type": "string",
+                        "description": "Deduplicates retries of this write with the same arguments."
+                    })
+                });
+            }
+        }
+        schema
+    }
+
+    fn protocol_value(&self) -> Value {
+        json!({
+            "name": self.name,
+            "title": self.title(),
+            "description": self.description,
+            "inputSchema": self.input_schema(),
+            "outputSchema": { "type": "object" },
+            "annotations": {
+                "title": self.title(),
+                "readOnlyHint": self.read_only,
+                "destructiveHint": self.destructive,
+                "idempotentHint": self.idempotent(),
+                "openWorldHint": false
+            }
+        })
+    }
 }
 
 fn all_tool_defs() -> Vec<ToolDef> {
@@ -288,7 +420,7 @@ fn all_tool_defs() -> Vec<ToolDef> {
             description: "Update a document with baseBody conflict protection.",
             read_only: false,
             destructive: false,
-            schema: json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"},"baseBody":{"type":"string"}}}),
+            schema: json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"},"revision":{"type":"integer"},"baseBody":{"type":"string"}}}),
         },
         ToolDef {
             name: "list_knowledge_spaces",
@@ -399,6 +531,99 @@ fn all_tool_defs() -> Vec<ToolDef> {
     ]
 }
 
+fn tools_for(toolset: Toolset, readonly_endpoint: bool) -> Vec<ToolDef> {
+    all_tool_defs()
+        .into_iter()
+        .filter(|tool| tool.is_in(toolset) && (!readonly_endpoint || tool.read_only))
+        .collect()
+}
+
+pub fn toolset_counts() -> Value {
+    json!({
+        "full": tools_for(Toolset::Full, false).len(),
+        "core": tools_for(Toolset::Core, false).len(),
+        "linear": tools_for(Toolset::Linear, false).len(),
+        "readonly": tools_for(Toolset::Readonly, false).len(),
+    })
+}
+
+/// Stable, authentication-independent description of the exact MCP tool contract.
+pub fn tool_contract_snapshot() -> Value {
+    let tools = all_tool_defs()
+        .into_iter()
+        .map(|tool| {
+            let memberships: Vec<&str> = [
+                Toolset::Full,
+                Toolset::Core,
+                Toolset::Linear,
+                Toolset::Readonly,
+            ]
+            .into_iter()
+            .filter(|toolset| tool.is_in(*toolset))
+            .map(Toolset::name)
+            .collect();
+            let mut value = tool.protocol_value();
+            value
+                .as_object_mut()
+                .expect("tool protocol value is an object")
+                .insert("toolsets".to_string(), json!(memberships));
+            value
+        })
+        .collect::<Vec<_>>();
+
+    json!({
+        "protocolVersion": "2025-06-18",
+        "toolsetCounts": toolset_counts(),
+        "tools": tools,
+    })
+}
+
+fn validate_tool_arguments(def: &ToolDef, args: &Value) -> Result<(), DomainError> {
+    let arguments = args
+        .as_object()
+        .ok_or_else(|| DomainError::validation("Tool arguments must be a JSON object"))?;
+    let schema = def.input_schema();
+    let properties = schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .expect("tool input schemas declare object properties");
+
+    if let Some(required) = schema.get("required").and_then(Value::as_array) {
+        for field in required.iter().filter_map(Value::as_str) {
+            if !arguments.contains_key(field) || arguments[field].is_null() {
+                return Err(DomainError::validation(format!(
+                    "Missing required argument: {field}"
+                )));
+            }
+        }
+    }
+
+    for (name, value) in arguments {
+        let Some(property) = properties.get(name) else {
+            return Err(DomainError::validation(format!(
+                "Unknown argument for {}: {name}",
+                def.name
+            )));
+        };
+        let valid_type = match property.get("type").and_then(Value::as_str) {
+            Some("string") => value.is_string(),
+            Some("integer") => value.is_i64() || value.is_u64(),
+            Some("boolean") => value.is_boolean(),
+            Some("array") => value.is_array(),
+            Some("object") => value.is_object(),
+            Some(_) | None => true,
+        };
+        if !valid_type {
+            return Err(DomainError::validation(format!(
+                "Argument {name} for {} has the wrong type",
+                def.name
+            )));
+        }
+    }
+
+    Ok(())
+}
+
 async fn execute_tool(
     services: &AppServices,
     actor: &TeamActor,
@@ -415,6 +640,7 @@ async fn execute_tool(
             "Write tools are disabled on the read-only MCP endpoint",
         ));
     }
+    validate_tool_arguments(def, &args)?;
 
     // Check idempotency key for write tools
     let idem_key = args
@@ -777,7 +1003,14 @@ async fn execute_tool(
             .await?
         }
         "list_knowledge_spaces" => {
-            json!({ "spaces": list_spaces(&services.db, &actor.workspace_id).await? })
+            let workspace_actor = WorkspaceKnowledgeActor {
+                principal: actor.principal.clone(),
+                workspace_id: actor.workspace_id.clone(),
+                role: actor.role,
+                team_ids: vec![actor.team_id.clone()],
+                scoped_team_id: Some(actor.team_id.clone()),
+            };
+            json!({ "spaces": list_spaces(&services.db, &workspace_actor).await? })
         }
         "list_customers" => json!({ "customers": list_customers(&services.db, actor).await? }),
         "create_customer" => {
@@ -829,6 +1062,7 @@ async fn execute_tool(
                 args.get("complete")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
+                false,
             )
             .await?
         }
@@ -857,6 +1091,118 @@ async fn execute_tool(
     Ok(result)
 }
 
+fn prompt_defs(toolset: Toolset, readonly_endpoint: bool) -> Vec<Value> {
+    let tool_available = |name: &str| {
+        tools_for(toolset, readonly_endpoint)
+            .iter()
+            .any(|tool| tool.name == name)
+    };
+    let mut prompts = Vec::new();
+    if tool_available("list_triage") {
+        prompts.push(json!({
+            "name": "triage_inbox",
+            "description": "Review open triage issues and suggest priorities.",
+            "arguments": [{
+                "name": "focus",
+                "description": "Optional area to emphasize while reviewing triage.",
+                "required": false
+            }]
+        }));
+    }
+    if tool_available("list_issues") && tool_available("claim_issue") {
+        prompts.push(json!({
+            "name": "work_next_issue",
+            "description": "Pick an unclaimed Todo issue, claim it, and summarize next steps.",
+            "arguments": [{
+                "name": "priority",
+                "description": "Optional priority to prefer (URGENT, HIGH, MEDIUM, LOW, or NO_PRIORITY).",
+                "required": false
+            }]
+        }));
+    }
+    prompts
+}
+
+fn prompt_messages(
+    name: &str,
+    arguments: Option<&serde_json::Map<String, Value>>,
+) -> Result<Value, DomainError> {
+    let arguments = arguments.cloned().unwrap_or_default();
+    match name {
+        "triage_inbox" => {
+            let focus = match arguments.get("focus") {
+                Some(Value::String(value)) => Some(value.trim()),
+                Some(_) => {
+                    return Err(DomainError::validation(
+                        "Prompt argument focus must be a string",
+                    ));
+                }
+                None => None,
+            };
+            if arguments.keys().any(|key| key != "focus") {
+                return Err(DomainError::validation(
+                    "Unknown argument for prompt triage_inbox",
+                ));
+            }
+            let suffix = focus
+                .filter(|value| !value.is_empty())
+                .map(|value| format!(" Emphasize: {value}."))
+                .unwrap_or_default();
+            Ok(json!({
+                "description": "Review the current triage queue.",
+                "messages": [{
+                    "role": "user",
+                    "content": {
+                        "type": "text",
+                        "text": format!("Call list_triage, review every returned issue, and propose a priority and next action for each. Do not mutate any issue.{suffix}")
+                    }
+                }]
+            }))
+        }
+        "work_next_issue" => {
+            let priority = match arguments.get("priority") {
+                Some(Value::String(value)) => Some(value.trim()),
+                Some(_) => {
+                    return Err(DomainError::validation(
+                        "Prompt argument priority must be a string",
+                    ));
+                }
+                None => None,
+            };
+            if arguments.keys().any(|key| key != "priority") {
+                return Err(DomainError::validation(
+                    "Unknown argument for prompt work_next_issue",
+                ));
+            }
+            let filter = priority
+                .filter(|value| !value.is_empty())
+                .map(|value| format!(" Prefer priority {value}."))
+                .unwrap_or_default();
+            Ok(json!({
+                "description": "Select and claim the next issue to work.",
+                "messages": [{
+                    "role": "user",
+                    "content": {
+                        "type": "text",
+                        "text": format!("Call list_issues for Todo work, select one unclaimed issue, call claim_issue, then summarize the issue and the first implementation steps.{filter}")
+                    }
+                }]
+            }))
+        }
+        _ => Err(DomainError::not_found(format!(
+            "Unknown MCP prompt: {name}"
+        ))),
+    }
+}
+
+fn rpc_error(id: Value, code: i64, message: impl Into<String>) -> Json<Value> {
+    Json(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message.into() }
+    }))
+}
+
 async fn handle_mcp_rpc(
     services: &AppServices,
     actor: &TeamActor,
@@ -865,74 +1211,30 @@ async fn handle_mcp_rpc(
     req: JsonRpcRequest,
 ) -> Json<Value> {
     let id = req.id.clone().unwrap_or(Value::Null);
-    let effective_readonly = readonly || toolset == Some("readonly");
-
-    let tool_in_set = |name: &str, read_only: bool| -> bool {
-        if effective_readonly && !read_only {
-            return false;
-        }
-        match toolset {
-            Some("core") => matches!(
-                name,
-                "get_team"
-                    | "list_issues"
-                    | "get_issue"
-                    | "list_comments"
-                    | "search"
-                    | "find_similar_issues"
-                    | "create_issue"
-                    | "update_issue"
-                    | "add_comment"
-                    | "archive_issue"
-            ),
-            Some("linear") => matches!(
-                name,
-                "whoami"
-                    | "save_issue"
-                    | "save_comment"
-                    | "list_issues"
-                    | "get_issue"
-                    | "list_projects"
-                    | "list_cycles"
-                    | "list_labels"
-                    | "search"
-            ),
-            _ => true,
-        }
+    let selected_toolset = match Toolset::parse(toolset) {
+        Ok(toolset) => toolset,
+        Err(message) => return rpc_error(id, -32602, message),
     };
+    let effective_readonly = readonly || selected_toolset == Toolset::Readonly;
+    let selected_tools = tools_for(selected_toolset, readonly);
 
     match req.method.as_str() {
         "initialize" => Json(json!({
             "jsonrpc": "2.0",
             "id": id,
             "result": {
-                "protocolVersion": "2025-03-26",
+                "protocolVersion": "2025-06-18",
                 "serverInfo": { "name": "verk", "version": env!("CARGO_PKG_VERSION") },
                 "capabilities": {
                     "tools": { "listChanged": false },
-                    "resources": { "listChanged": false },
+                    "resources": { "subscribe": false, "listChanged": false },
                     "prompts": { "listChanged": false }
                 }
             }
         })),
         "notifications/initialized" => Json(json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
         "tools/list" => {
-            let tools: Vec<Value> = all_tool_defs()
-                .into_iter()
-                .filter(|t| tool_in_set(t.name, t.read_only))
-                .map(|t| {
-                    json!({
-                        "name": t.name,
-                        "description": t.description,
-                        "inputSchema": t.schema,
-                        "annotations": {
-                            "readOnlyHint": t.read_only,
-                            "destructiveHint": t.destructive,
-                            "openWorldHint": false
-                        }
-                    })
-                })
-                .collect();
+            let tools: Vec<Value> = selected_tools.iter().map(ToolDef::protocol_value).collect();
             Json(json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -949,6 +1251,16 @@ async fn handle_mcp_rpc(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            if !selected_tools.iter().any(|tool| tool.name == tool_name) {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "content": [{ "type": "text", "text": format!("Tool '{tool_name}' is not available in the selected toolset") }],
+                        "isError": true
+                    }
+                }));
+            }
             match execute_tool(services, actor, effective_readonly, tool_name, arguments).await {
                 Ok(val) => Json(json!({
                     "jsonrpc": "2.0",
@@ -978,21 +1290,98 @@ async fn handle_mcp_rpc(
                 ]
             }
         })),
+        "resources/templates/list" => Json(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "resourceTemplates": [{
+                    "uriTemplate": "verk://issue/{issue}",
+                    "name": "Issue",
+                    "description": "A team-visible issue addressed by id, number, or key.",
+                    "mimeType": "application/json"
+                }]
+            }
+        })),
+        "resources/read" => {
+            let uri = req
+                .params
+                .as_ref()
+                .and_then(|params| params.get("uri"))
+                .and_then(Value::as_str);
+            let Some(uri) = uri else {
+                return rpc_error(id, -32602, "resources/read requires a string uri");
+            };
+            let value = if uri == format!("verk://team/{}", actor.team_slug) {
+                get_team(&services.db, actor).await
+            } else if let Some(issue) = uri.strip_prefix("verk://issue/") {
+                if issue.is_empty() || issue.contains('/') {
+                    Err(DomainError::validation("Invalid Verk issue resource URI"))
+                } else {
+                    get_issue(&services.db, actor, issue)
+                        .await
+                        .and_then(|issue| {
+                            serde_json::to_value(issue)
+                                .map_err(|error| DomainError::Internal(error.to_string()))
+                        })
+                }
+            } else {
+                Err(DomainError::not_found(format!(
+                    "Unknown or inaccessible MCP resource: {uri}"
+                )))
+            };
+            match value {
+                Ok(value) => Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "contents": [{
+                            "uri": uri,
+                            "mimeType": "application/json",
+                            "text": serde_json::to_string_pretty(&value).unwrap_or_default()
+                        }]
+                    }
+                })),
+                Err(error) => rpc_error(id, -32602, error.to_string()),
+            }
+        }
         "prompts/list" => Json(json!({
             "jsonrpc": "2.0",
             "id": id,
             "result": {
-                "prompts": [
-                    { "name": "triage_inbox", "description": "Review open triage issues and suggest priorities." },
-                    { "name": "work_next_issue", "description": "Pick an unclaimed Todo issue, claim it, and summarize next steps." }
-                ]
+                "prompts": prompt_defs(selected_toolset, readonly)
             }
         })),
-        other => Json(json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "error": { "code": -32601, "message": format!("Method not found: {other}") }
-        })),
+        "prompts/get" => {
+            let params = req.params.as_ref().and_then(Value::as_object);
+            let name = params
+                .and_then(|params| params.get("name"))
+                .and_then(Value::as_str);
+            let Some(name) = name else {
+                return rpc_error(id, -32602, "prompts/get requires a string name");
+            };
+            if !prompt_defs(selected_toolset, readonly)
+                .iter()
+                .any(|prompt| prompt["name"] == name)
+            {
+                return rpc_error(
+                    id,
+                    -32602,
+                    format!("Prompt '{name}' is not available in the selected toolset"),
+                );
+            }
+            let arguments = match params.and_then(|params| params.get("arguments")) {
+                Some(Value::Object(arguments)) => Some(arguments),
+                Some(_) => {
+                    return rpc_error(id, -32602, "Prompt arguments must be a JSON object");
+                }
+                None => None,
+            };
+            match prompt_messages(name, arguments) {
+                Ok(result) => Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
+                Err(error) => rpc_error(id, -32602, error.to_string()),
+            }
+        }
+        other => rpc_error(id, -32601, format!("Method not found: {other}")),
     }
 }
 

@@ -80,6 +80,18 @@ pub async fn add_project_dependency(
     let id = new_id();
     let now = now_ms();
     let mut tx = db.begin_write().await?;
+    let project_count: (i64,) = sqlx::query_as(
+        r#"SELECT count(*) FROM "Project" WHERE "teamId" = ? AND "archivedAt" IS NULL AND "id" IN (?, ?)"#,
+    )
+    .bind(&actor.team_id)
+    .bind(project_id)
+    .bind(depends_on_id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if project_count.0 != 2 {
+        return Err(DomainError::not_found("Project not found"));
+    }
     sqlx::query(
         r#"
         INSERT INTO "ProjectDependency" ("id", "teamId", "projectId", "dependsOnId", "createdAt")
@@ -118,17 +130,20 @@ pub async fn get_roadmap(db: &Database, actor: &TeamActor) -> DomainResult<Value
 
 pub async fn list_initiative_updates(
     db: &Database,
+    actor: &TeamActor,
     initiative_id: &str,
 ) -> DomainResult<Vec<Value>> {
     let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
         r#"
-        SELECT "id", "body", "health", "createdAt"
-        FROM "InitiativeUpdate"
-        WHERE "initiativeId" = ? AND "archivedAt" IS NULL
-        ORDER BY "createdAt" DESC
+        SELECT iu."id", iu."body", iu."health", iu."createdAt"
+        FROM "InitiativeUpdate" iu
+        JOIN "Initiative" i ON i."id" = iu."initiativeId"
+        WHERE iu."initiativeId" = ? AND i."teamId" = ? AND iu."archivedAt" IS NULL
+        ORDER BY iu."createdAt" DESC
         "#,
     )
     .bind(initiative_id)
+    .bind(&actor.team_id)
     .fetch_all(db.reader())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -149,14 +164,31 @@ pub async fn create_initiative_update(
     health: Option<&str>,
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
+    let clean_body = body.trim();
+    if clean_body.is_empty() {
+        return Err(DomainError::validation(
+            "Initiative update body is required",
+        ));
+    }
     let h = match health.unwrap_or("ON_TRACK").to_uppercase().as_str() {
+        "ON_TRACK" => "ON_TRACK",
         "AT_RISK" => "AT_RISK",
         "OFF_TRACK" => "OFF_TRACK",
-        _ => "ON_TRACK",
+        _ => return Err(DomainError::validation("Invalid initiative health")),
     };
     let id = new_id();
     let now = now_ms();
     let mut tx = db.begin_write().await?;
+    let initiative: Option<(String,)> =
+        sqlx::query_as(r#"SELECT "id" FROM "Initiative" WHERE "id" = ? AND "teamId" = ?"#)
+            .bind(initiative_id)
+            .bind(&actor.team_id)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if initiative.is_none() {
+        return Err(DomainError::not_found("Initiative not found"));
+    }
     sqlx::query(
         r#"
         INSERT INTO "InitiativeUpdate"
@@ -167,7 +199,7 @@ pub async fn create_initiative_update(
     .bind(&id)
     .bind(initiative_id)
     .bind(&actor.principal.user_id)
-    .bind(body.trim())
+    .bind(clean_body)
     .bind(h)
     .bind(now)
     .bind(now)
@@ -175,15 +207,22 @@ pub async fn create_initiative_update(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    let _ = sqlx::query(r#"UPDATE "Initiative" SET "health" = ?, "updatedAt" = ? WHERE "id" = ?"#)
-        .bind(h)
-        .bind(now)
-        .bind(initiative_id)
-        .execute(tx.conn())
-        .await;
+    let result = sqlx::query(
+        r#"UPDATE "Initiative" SET "health" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+    )
+    .bind(h)
+    .bind(now)
+    .bind(initiative_id)
+    .bind(&actor.team_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if result.rows_affected() == 0 {
+        return Err(DomainError::not_found("Initiative not found"));
+    }
 
     tx.commit().await?;
-    Ok(json!({ "id": id, "body": body.trim(), "health": h, "createdAt": ms_to_iso(now) }))
+    Ok(json!({ "id": id, "body": clean_body, "health": h, "createdAt": ms_to_iso(now) }))
 }
 
 pub async fn list_pipelines(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {

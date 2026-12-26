@@ -11,6 +11,96 @@ tokio::task_local! {
     static EFFECTS_HELD: bool;
 }
 
+/// Event names currently produced or consumed by the Rust service layer.
+/// This is a contract inventory, not a claim that every legacy event exists.
+pub const DOMAIN_EVENT_TYPES: &[&str] = &[
+    "attachment.created",
+    "comment.created",
+    "comment.deleted",
+    "comment.updated",
+    "cycle.activated",
+    "cycle.advanced",
+    "cycle.paused",
+    "cycle.resumed",
+    "document.archived",
+    "document.created",
+    "document.deleted",
+    "document.updated",
+    "issue.archived",
+    "issue.created",
+    "issue.deleted",
+    "issue.labeled",
+    "issue.restored",
+    "issue.transferred_in",
+    "issue.transferred_out",
+    "issue.updated",
+    "knowledge.review.overdue",
+    "phase.transitioned",
+    "phaseTemplate.instantiated",
+    "project.created",
+    "project.deleted",
+    "project.updated",
+    "projectUpdate.created",
+];
+
+/// Event names that can currently be selected for outbound webhooks.
+/// This is limited to events emitted by the current service layer.
+pub const WEBHOOK_EVENT_TYPES: &[&str] = &[
+    "attachment.created",
+    "comment.created",
+    "cycle.activated",
+    "cycle.advanced",
+    "cycle.paused",
+    "cycle.resumed",
+    "issue.archived",
+    "issue.created",
+    "issue.deleted",
+    "issue.restored",
+    "issue.transferred_in",
+    "issue.transferred_out",
+    "issue.updated",
+    "knowledge.review.overdue",
+    "phase.transitioned",
+    "phaseTemplate.instantiated",
+    "project.created",
+    "projectUpdate.created",
+];
+
+/// Subscription used when webhook creation omits an explicit event list.
+pub const DEFAULT_WEBHOOK_EVENTS: &[&str] = &[
+    "comment.created",
+    "issue.created",
+    "issue.deleted",
+    "issue.updated",
+];
+
+pub fn is_supported_event(event_type: &str) -> bool {
+    DOMAIN_EVENT_TYPES.binary_search(&event_type).is_ok()
+}
+
+pub fn is_supported_webhook_event(event_type: &str) -> bool {
+    WEBHOOK_EVENT_TYPES.binary_search(&event_type).is_ok()
+}
+
+pub fn validate_webhook_event_names(events: &[String]) -> DomainResult<()> {
+    let mut invalid: Vec<&str> = events
+        .iter()
+        .map(String::as_str)
+        .filter(|event| *event != "*" && !is_supported_webhook_event(event))
+        .collect();
+    invalid.sort_unstable();
+    invalid.dedup();
+
+    if invalid.is_empty() {
+        Ok(())
+    } else {
+        Err(DomainError::validation(format!(
+            "Unsupported webhook event(s): {}",
+            invalid.join(", ")
+        )))
+    }
+}
+
 /// Runs an async block with all outbound event effects held (webhooks, notifications, automations),
 /// keeping only internal index/activity updates — matching `lib/services/event-handlers.ts::runWithoutEffects`.
 pub async fn run_without_effects<F, T>(fut: F) -> T

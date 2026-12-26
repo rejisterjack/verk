@@ -22,14 +22,21 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' http://localhost:23817 http://127.0.0.1:23817; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://localhost:23817 http://127.0.0.1:23817 data: blob:; font-src 'self' data:; connect-src 'self' http://localhost:23817 http://127.0.0.1:23817 ws://localhost:23817"
+      "csp": "default-src 'self' http://localhost:23817 http://127.0.0.1:23817; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://localhost:23817 http://127.0.0.1:23817 data: blob:; font-src 'self' data:; connect-src 'self' http://localhost:23817 http://127.0.0.1:23817 ws://localhost:23817 ws://127.0.0.1:23817"
     }
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
+    "category": "Office",
+    "shortDescription": "Plan projects and track issues with your team",
+    "longDescription": "Organize issues, plan projects, write documents and follow customer requests in one workspace.",
+    "copyright": "Copyright 2026 Verk",
+    "licenseFile": "../../LICENSE",
     "targets": ["nsis", "msi", "dmg", "appimage", "deb"],
     "resources": {
-      "../../ui/dist/": "ui/"
+      "../../ui/dist/": "ui/",
+      "linux/dev.verk.desktop.metainfo.xml": "linux/dev.verk.desktop.metainfo.xml"
     },
     "icon": [
       "icons/32x32.png",

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "scopeId": "verk-desktop-rewrite-current-branch",
+  "authoritativeInputs": [
+    "docs/status/PROJECT_STATUS_REPORT.md",
+    "docs/status/project-status.json",
+    "docs/parity.md",
+    "docs/status/implementation-plan.json"
+  ],
+  "legacyBaseline": {
+    "requestedTag": "v0.1.0-reference",
+    "tagAvailableInAuditCheckout": false,
+    "resolvedCommit": "aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e",
+    "inventory": "docs/parity.md",
+    "inventorySha256": "5fbca84609503c3f893592b0caaabd1aec66e9cde1548e66b34d37d5244f4921",
+    "rowCount": 952
+  },
+  "mobile": {
+    "included": false,
+    "decision": "accepted_gap",
+    "reason": "No mobile application exists in this repository; mobile remains out of scope unless separately approved."
+  },
+  "inferredGaps": {
+    "G01": "Requested MONOREPO status filenames are absent; PROJECT_STATUS artifacts are authoritative.",
+    "G02": "OpenAPI is manually assembled and materially smaller than the Axum router.",
+    "G03": "CLI ExportTypes is a handwritten fixed block without drift enforcement.",
+    "G04": "GraphQL and MCP inventories, schemas, metadata, resources, and prompts lack exhaustive snapshots.",
+    "G05": "Six declared background job kinds complete successfully without doing work.",
+    "G06": "The active Vite UI has no Vitest, Testing Library, or Playwright infrastructure.",
+    "G07": "The SDK contains unregistered or mismatched knowledge, context, template, review, grant, sharing, and proposal routes.",
+    "G08": "The VS Code API key is stored in ordinary configuration and the extension has no tests.",
+    "G09": "Desktop helper tests exist, but packaged native behavior evidence is absent.",
+    "G10": "Updater plugin/configuration and update-manifest verification are absent.",
+    "G11": "macOS signing/notarization and Windows Authenticode evidence are absent.",
+    "G12": "No retained installer, fresh-install, upgrade, rollback, or cutover evidence exists.",
+    "G13": "Knowledge share-link revocation and response shape are incomplete or inconsistent.",
+    "G14": "Phase-template schema and SDK intent exist without complete router/service parity.",
+    "G15": "Identity lacks full SAML login, passkeys, and social/OIDC sign-in.",
+    "G16": "No mobile app exists; mobile remains explicitly out of repository scope unless approved separately.",
+    "G17": "docs/parity.md is a manually maintained 952-row inventory with every row unverified.",
+    "G18": "CI and release workflows do not enforce the complete contract, client, and package evidence set."
+  }
+}

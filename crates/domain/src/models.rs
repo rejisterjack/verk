@@ -15,6 +15,30 @@ pub struct Principal {
     pub scopes: Vec<String>,
 }
 
+impl Principal {
+    pub fn has_scope(&self, required: &str) -> bool {
+        self.scopes.iter().any(|scope| {
+            scope == "*"
+                || scope == required
+                || (scope == "read" && required.ends_with(":read"))
+                || (scope == "write"
+                    && (required.ends_with(":read") || required.ends_with(":write")))
+                || (required.ends_with(":read")
+                    && scope.strip_suffix(":write") == required.strip_suffix(":read"))
+        })
+    }
+
+    pub fn require_scope(&self, required: &str) -> Result<(), crate::error::DomainError> {
+        if self.has_scope(required) {
+            Ok(())
+        } else {
+            Err(crate::error::DomainError::forbidden(format!(
+                "Credential requires scope {required}"
+            )))
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AuthVia {

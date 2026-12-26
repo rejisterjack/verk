@@ -7,7 +7,7 @@ import { VerkClient } from "./verk";
 
 const verk = new VerkClient("https://your-verk-host", "verk_your_team_key");
 
-const page = await verk.listIssues("team_id", { take: 25 });
+const page = await verk.listIssues("team_id", { limit: 25 });
 const issue = await verk.createIssue("team_id", {
   title: "Ship the SDK guide",
   priority: "HIGH",
@@ -26,7 +26,7 @@ Issues and pages carry a `revision`. Pass it to `updateIssue` and the client sen
 
 ## Error handling
 
-Every non-2xx response throws `VerkApiError` with `status`, `code` (the machine code, such as `STALE_REVISION`, `CONFLICT`, or `FORBIDDEN`), and `details`:
+Every non-2xx response throws `VerkApiError` with `status`, `code` (the machine code, such as `STALE_REVISION`, `CONFLICT`, or `FORBIDDEN`), `details`, and the server's `currentRevision` when available:
 
 ```ts
 import { VerkApiError } from "./verk";

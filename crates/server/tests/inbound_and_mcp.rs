@@ -1,6 +1,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use tower::ServiceExt;
 use verk_domain::sign_webhook_payload;
 use verk_server::build_router;
@@ -47,7 +48,10 @@ async fn call_app(
 
 #[tokio::test]
 async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let mut services = AppServices::initialize_in_memory().await.unwrap();
+    Arc::make_mut(&mut services.config)
+        .inbound_security
+        .github_webhook_secret = Some("unused".to_string());
     let app = build_router(services);
 
     // Register & create two teams

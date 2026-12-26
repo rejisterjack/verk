@@ -1,0 +1,2836 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-25",
+  "title": "Verk Monorepo Implementation Plan",
+  "scope": "Complete dependency-ordered implementation plan for all Partial, Pending, Broken, and inferred gaps in the current-branch audit; no product source changes are included.",
+  "authoritativeInputs": [
+    "docs/status/audit-scope.json",
+    "docs/status/PROJECT_STATUS_REPORT.md",
+    "docs/status/project-status.json",
+    "docs/parity.md",
+    "docs/status/parity-ledger.json"
+  ],
+  "inputCorrections": [
+    {
+      "requested": "docs/status/MONOREPO_STATUS_REPORT.md and docs/status/monorepo-status.json",
+      "used": "docs/status/PROJECT_STATUS_REPORT.md and docs/status/project-status.json",
+      "reason": "The requested filenames do not exist in the audited checkout."
+    }
+  ],
+  "sourceStatusCounts": {
+    "Partial": 21,
+    "Pending": 2,
+    "Broken": 0,
+    "nonDone": 23
+  },
+  "assumptions": [
+    "The v0.1.0-reference tag and docs/parity.md remain the legacy comparison baseline.",
+    "Done capabilities are not reimplemented, but inferred cross-cutting verification work may exercise them.",
+    "Mobile implementation is out of scope because no mobile application exists in this repository.",
+    "Network I/O must never occur inside a SQLite write transaction and the one-way crate DAG remains mandatory."
+  ],
+  "phaseSummary": [
+    {
+      "phase": 1,
+      "name": "Contract foundations and migration control",
+      "taskCount": 10,
+      "estimatePersonDays": 30.5
+    },
+    {
+      "phase": 2,
+      "name": "Public surface parity and contract verification",
+      "taskCount": 5,
+      "estimatePersonDays": 22.0
+    },
+    {
+      "phase": 3,
+      "name": "Background jobs and maintenance",
+      "taskCount": 7,
+      "estimatePersonDays": 22.0
+    },
+    {
+      "phase": 4,
+      "name": "Feature-area backend closure",
+      "taskCount": 14,
+      "estimatePersonDays": 77.0
+    },
+    {
+      "phase": 5,
+      "name": "Client surfaces and product journeys",
+      "taskCount": 8,
+      "estimatePersonDays": 51.0
+    },
+    {
+      "phase": 6,
+      "name": "Cross-cutting hardening and CI",
+      "taskCount": 5,
+      "estimatePersonDays": 21.0
+    },
+    {
+      "phase": 7,
+      "name": "Distribution, updater, and cutover",
+      "taskCount": 6,
+      "estimatePersonDays": 25.0
+    }
+  ],
+  "capabilityCatalog": {
+    "P0-C3": "Vite and React 19 SPA shell",
+    "P0-C4": "Tauri 2 native host",
+    "P1-C1": "Row-level legacy parity ledger",
+    "P1-C2": "OpenAPI catalog",
+    "P1-C3": "Generated UI TypeScript contracts",
+    "P1-C4": "Pinned Linear API contract verification",
+    "P2-C4": "GraphQL and MCP over shared services",
+    "P3-C4": "Ordered domain events and durable job runner",
+    "P4-A1": "Teams, workspaces, invites, members, and controls",
+    "P4-A3": "Workflow statuses, triage, and automations",
+    "P4-A4": "Saved views, favorites, my issues, and FTS search",
+    "P4-A5": "Cycles, projects, phases, initiatives, roadmap, and releases",
+    "P4-A6": "Documents, knowledge spaces, revisions, reviews, and collaboration",
+    "P4-A7": "Customers, requests, asks, contacts, and inbox",
+    "P4-A8": "Analytics, flow, dashboards, exports, and audit",
+    "P4-A9": "API keys, claims, context, MCP, GraphQL, and OAuth",
+    "P4-A10": "CSV and Linear import/export",
+    "P4-A11": "Webhooks, SCIM, SAML, and source-control intake",
+    "P4-A12": "Diagnostics, backups, workspace controls, privacy, and governance",
+    "P5-C1": "SPA product coverage and accessibility",
+    "P5-C2": "Desktop menus, tray, deep links, shortcuts, and lifecycle",
+    "P5-C3": "CLI, TypeScript SDK, and VS Code extension",
+    "P7-C1": "Signed cross-platform installers, updater, and cutover"
+  },
+  "inferredGapCatalog": {
+    "G01": "Requested MONOREPO status filenames are absent; PROJECT_STATUS artifacts are authoritative.",
+    "G02": "OpenAPI is manually assembled and materially smaller than the Axum router.",
+    "G03": "CLI ExportTypes is a handwritten fixed block without drift enforcement.",
+    "G04": "GraphQL and MCP inventories, schemas, metadata, resources, and prompts lack exhaustive snapshots.",
+    "G05": "Six declared background job kinds complete successfully without doing work.",
+    "G06": "The active Vite UI has no Vitest, Testing Library, or Playwright infrastructure.",
+    "G07": "The SDK contains unregistered or mismatched knowledge, context, template, review, grant, sharing, and proposal routes.",
+    "G08": "The VS Code API key is stored in ordinary configuration and the extension has no tests.",
+    "G09": "Desktop helper tests exist, but packaged native behavior evidence is absent.",
+    "G10": "Updater plugin/configuration and update-manifest verification are absent.",
+    "G11": "macOS signing/notarization and Windows Authenticode evidence are absent.",
+    "G12": "No retained installer, fresh-install, upgrade, rollback, or cutover evidence exists.",
+    "G13": "Knowledge share-link revocation and response shape are incomplete or inconsistent.",
+    "G14": "Phase-template schema and SDK intent exist without complete router/service parity.",
+    "G15": "Identity lacks full SAML login, passkeys, and social/OIDC sign-in.",
+    "G16": "No mobile app exists; mobile remains explicitly out of repository scope unless approved separately.",
+    "G17": "docs/parity.md is a manually maintained 952-row inventory with every row unverified.",
+    "G18": "CI and release workflows do not enforce the complete contract, client, and package evidence set."
+  },
+  "tasks": [
+    {
+      "id": "FND-001",
+      "order": 1,
+      "phase": 1,
+      "phaseName": "Contract foundations and migration control",
+      "title": "Record authoritative audit inputs and accepted scope",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 0.5,
+      "dependsOn": [],
+      "sourceCapabilities": [
+        "P1-C1"
+      ],
+      "inferredGaps": [
+        "G01",
+        "G16"
+      ],
+      "objective": "Record authoritative audit inputs and accepted scope.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "docs/status/PROJECT_STATUS_REPORT.md"
+        },
+        {
+          "action": "modify",
+          "path": "docs/status/project-status.json"
+        },
+        {
+          "action": "create",
+          "path": "docs/status/audit-scope.json"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "python3 -m json.tool docs/status/audit-scope.json"
+      ]
+    },
+    {
+      "id": "FND-002",
+      "order": 2,
+      "phase": 1,
+      "phaseName": "Contract foundations and migration control",
+      "title": "Generate the current Axum route inventory",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 2,
+      "dependsOn": [
+        "FND-001"
+      ],
+      "sourceCapabilities": [
+        "P1-C2"
+      ],
+      "inferredGaps": [
+        "G02"
+      ],
+      "objective": "Generate the current Axum route inventory.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/server/src/lib.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/src/route_catalog.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/route_catalog.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test route_catalog"
+      ]
+    },
+    {
+      "id": "FND-003",
+      "order": 3,
+      "phase": 1,
+      "phaseName": "Contract foundations and migration control",
+      "title": "Generate the row-level parity ledger",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 4,
+      "dependsOn": [
+        "FND-001",
+        "FND-002"
+      ],
+      "sourceCapabilities": [
+        "P1-C1"
+      ],
+      "inferredGaps": [
+        "G17"
+      ],
+      "objective": "Generate the row-level parity ledger.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "docs/parity.md"
+        },
+        {
+          "action": "create",
+          "path": "scripts/generate-parity-ledger.mts"
+        },
+        {
+          "action": "create",
+          "path": "docs/status/parity-ledger.json"
+        },
+        {
+          "action": "create",
+          "path": "docs/status/parity-mapping.json"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun scripts/generate-parity-ledger.mts --check"
+      ]
+    },
+    {
+      "id": "FND-004",
+      "order": 4,
+      "phase": 1,
+      "phaseName": "Contract foundations and migration control",
+      "title": "Make OpenAPI exhaustive and route-backed",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "FND-002"
+      ],
+      "sourceCapabilities": [
+        "P1-C2"
+      ],
+      "inferredGaps": [
+        "G02"
+      ],
+      "objective": "Make OpenAPI exhaustive and route-backed.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/server/src/openapi.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/openapi_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test openapi_contract"
+      ]
+    },
+    {
+      "id": "FND-005",
+      "order": 5,
+      "phase": 1,
+      "phaseName": "Contract foundations and migration control",
+      "title": "Generate shared TypeScript contracts from canonical schemas",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 4,
+      "dependsOn": [
+        "FND-004"
+      ],
+      "sourceCapabilities": [
+        "P1-C3",
+        "P5-C3"
+      ],
+      "inferredGaps": [
+        "G03"
+      ],
+      "objective": "Generate shared TypeScript contracts from canonical schemas.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/cli/src/main.rs"
+        },
+        {
+          "action": "modify",
+          "path": "ui/src/lib/generated-types.ts"
+        },
+        {
+          "action": "create",
+          "path": "sdk/generated-types.ts"
+        },
+        {
+          "action": "create",
+          "path": "crates/cli/tests/export_types.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-cli --test export_types && bun --cwd ui typecheck"
+      ]
+    },
+    {
+      "id": "FND-006",
+      "order": 6,
+      "phase": 1,
+      "phaseName": "Contract foundations and migration control",
+      "title": "Add contract drift and generated-file checks",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "FND-003",
+        "FND-004",
+        "FND-005"
+      ],
+      "sourceCapabilities": [
+        "P1-C1",
+        "P1-C2",
+        "P1-C3"
+      ],
+      "inferredGaps": [
+        "G02",
+        "G03",
+        "G18"
+      ],
+      "objective": "Add contract drift and generated-file checks.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "package.json"
+        },
+        {
+          "action": "modify",
+          "path": ".github/workflows/desktop.yml"
+        },
+        {
+          "action": "create",
+          "path": "scripts/check-contract-drift.mts"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun scripts/check-contract-drift.mts"
+      ]
+    },
+    {
+      "id": "FND-007",
+      "order": 7,
+      "phase": 1,
+      "phaseName": "Contract foundations and migration control",
+      "title": "Restore pinned Linear contract fixtures",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "FND-001"
+      ],
+      "sourceCapabilities": [
+        "P1-C4",
+        "P4-A10"
+      ],
+      "inferredGaps": [],
+      "objective": "Restore pinned Linear contract fixtures.",
+      "files": [
+        {
+          "action": "create",
+          "path": "crates/services/tests/fixtures/linear/schema.graphql"
+        },
+        {
+          "action": "create",
+          "path": "crates/services/tests/fixtures/linear/README.md"
+        },
+        {
+          "action": "create",
+          "path": "crates/services/tests/fixtures/linear/LICENSE"
+        },
+        {
+          "action": "create",
+          "path": "crates/services/tests/linear_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-services --test linear_contract"
+      ]
+    },
+    {
+      "id": "FND-008",
+      "order": 8,
+      "phase": 1,
+      "phaseName": "Contract foundations and migration control",
+      "title": "Establish UI unit and component test infrastructure",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "FND-005"
+      ],
+      "sourceCapabilities": [
+        "P0-C3",
+        "P5-C1"
+      ],
+      "inferredGaps": [
+        "G06"
+      ],
+      "objective": "Establish UI unit and component test infrastructure.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "ui/package.json"
+        },
+        {
+          "action": "create",
+          "path": "ui/vitest.config.ts"
+        },
+        {
+          "action": "create",
+          "path": "ui/src/test/setup.ts"
+        },
+        {
+          "action": "create",
+          "path": "ui/src/App.test.tsx"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun --cwd ui test && bun --cwd ui build"
+      ]
+    },
+    {
+      "id": "FND-009",
+      "order": 9,
+      "phase": 1,
+      "phaseName": "Contract foundations and migration control",
+      "title": "Establish deterministic browser journey infrastructure",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 4,
+      "dependsOn": [
+        "FND-008"
+      ],
+      "sourceCapabilities": [
+        "P0-C3",
+        "P5-C1"
+      ],
+      "inferredGaps": [
+        "G06"
+      ],
+      "objective": "Establish deterministic browser journey infrastructure.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "ui/package.json"
+        },
+        {
+          "action": "create",
+          "path": "ui/playwright.config.ts"
+        },
+        {
+          "action": "create",
+          "path": "ui/e2e/global.setup.ts"
+        },
+        {
+          "action": "create",
+          "path": "ui/e2e/global.teardown.ts"
+        },
+        {
+          "action": "create",
+          "path": "ui/e2e/smoke.spec.ts"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun --cwd ui test:e2e"
+      ]
+    },
+    {
+      "id": "FND-010",
+      "order": 10,
+      "phase": 1,
+      "phaseName": "Contract foundations and migration control",
+      "title": "Pin status-to-plan coverage validation",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 2,
+      "dependsOn": [
+        "FND-003",
+        "FND-006"
+      ],
+      "sourceCapabilities": [
+        "P1-C1"
+      ],
+      "inferredGaps": [
+        "G01",
+        "G17"
+      ],
+      "objective": "Pin status-to-plan coverage validation.",
+      "files": [
+        {
+          "action": "create",
+          "path": "scripts/check-status-plan-coverage.mts"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun scripts/check-status-plan-coverage.mts"
+      ]
+    },
+    {
+      "id": "SUR-001",
+      "order": 11,
+      "phase": 2,
+      "phaseName": "Public surface parity and contract verification",
+      "title": "Snapshot and test the full GraphQL schema",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 4,
+      "dependsOn": [
+        "FND-004"
+      ],
+      "sourceCapabilities": [
+        "P2-C4",
+        "P4-A9"
+      ],
+      "inferredGaps": [
+        "G04"
+      ],
+      "objective": "Snapshot and test the full GraphQL schema.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/server/src/graphql.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/graphql_contract.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/snapshots/graphql-schema.graphql"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test graphql_contract"
+      ]
+    },
+    {
+      "id": "SUR-002",
+      "order": 12,
+      "phase": 2,
+      "phaseName": "Public surface parity and contract verification",
+      "title": "Snapshot MCP tools, schemas, annotations, and toolsets",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "FND-004"
+      ],
+      "sourceCapabilities": [
+        "P2-C4",
+        "P4-A9"
+      ],
+      "inferredGaps": [
+        "G04"
+      ],
+      "objective": "Snapshot MCP tools, schemas, annotations, and toolsets.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/server/src/mcp.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/tests/inbound_and_mcp.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/mcp_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test mcp_contract"
+      ]
+    },
+    {
+      "id": "SUR-003",
+      "order": 13,
+      "phase": 2,
+      "phaseName": "Public surface parity and contract verification",
+      "title": "Complete MCP resources, prompts, and discovery",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "SUR-002"
+      ],
+      "sourceCapabilities": [
+        "P2-C4",
+        "P4-A9"
+      ],
+      "inferredGaps": [
+        "G04"
+      ],
+      "objective": "Complete MCP resources, prompts, and discovery.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/server/src/mcp.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest.rs"
+        },
+        {
+          "action": "modify",
+          "path": "docs/agent-quickstart.md"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test mcp_contract"
+      ]
+    },
+    {
+      "id": "SUR-004",
+      "order": 14,
+      "phase": 2,
+      "phaseName": "Public surface parity and contract verification",
+      "title": "Add cross-surface service parity tests",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "SUR-001",
+        "SUR-002"
+      ],
+      "sourceCapabilities": [
+        "P2-C4",
+        "P4-A9"
+      ],
+      "inferredGaps": [
+        "G04"
+      ],
+      "objective": "Add cross-surface service parity tests.",
+      "files": [
+        {
+          "action": "create",
+          "path": "crates/server/tests/surface_parity.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test surface_parity"
+      ]
+    },
+    {
+      "id": "SUR-005",
+      "order": 15,
+      "phase": 2,
+      "phaseName": "Public surface parity and contract verification",
+      "title": "Verify webhook and domain-event inventories",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "FND-003"
+      ],
+      "sourceCapabilities": [
+        "P3-C4",
+        "P4-A11"
+      ],
+      "inferredGaps": [
+        "G18"
+      ],
+      "objective": "Verify webhook and domain-event inventories.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/events.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/integrations.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/services/tests/event_inventory.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-services --test event_inventory"
+      ]
+    },
+    {
+      "id": "JOB-001",
+      "order": 16,
+      "phase": 3,
+      "phaseName": "Background jobs and maintenance",
+      "title": "Define job payloads, outcomes, and disabled-provider semantics",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 2,
+      "dependsOn": [
+        "FND-005"
+      ],
+      "sourceCapabilities": [
+        "P3-C4"
+      ],
+      "inferredGaps": [
+        "G05"
+      ],
+      "objective": "Define job payloads, outcomes, and disabled-provider semantics.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/jobs.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/config.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/services/tests/jobs_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-services --test jobs_contract"
+      ]
+    },
+    {
+      "id": "JOB-002",
+      "order": 17,
+      "phase": 3,
+      "phaseName": "Background jobs and maintenance",
+      "title": "Implement search document repair",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "JOB-001"
+      ],
+      "sourceCapabilities": [
+        "P3-C4",
+        "P4-A4"
+      ],
+      "inferredGaps": [
+        "G05"
+      ],
+      "objective": "Implement search document repair.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/jobs.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/views_search.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-services --test jobs_contract search_repair"
+      ]
+    },
+    {
+      "id": "JOB-003",
+      "order": 18,
+      "phase": 3,
+      "phaseName": "Background jobs and maintenance",
+      "title": "Implement document embedding with explicit provider configuration",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 4,
+      "dependsOn": [
+        "JOB-001"
+      ],
+      "sourceCapabilities": [
+        "P3-C4",
+        "P4-A4"
+      ],
+      "inferredGaps": [
+        "G05"
+      ],
+      "objective": "Implement document embedding with explicit provider configuration.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/jobs.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/config.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/services/src/embeddings.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-services --test jobs_contract embed_document"
+      ]
+    },
+    {
+      "id": "JOB-004",
+      "order": 19,
+      "phase": 3,
+      "phaseName": "Background jobs and maintenance",
+      "title": "Implement team embedding fan-out and deduplication",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "JOB-003"
+      ],
+      "sourceCapabilities": [
+        "P3-C4",
+        "P4-A4"
+      ],
+      "inferredGaps": [
+        "G05"
+      ],
+      "objective": "Implement team embedding fan-out and deduplication.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/jobs.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-services --test jobs_contract embed_team"
+      ]
+    },
+    {
+      "id": "JOB-005",
+      "order": 20,
+      "phase": 3,
+      "phaseName": "Background jobs and maintenance",
+      "title": "Implement knowledge review reminders",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "JOB-001"
+      ],
+      "sourceCapabilities": [
+        "P3-C4",
+        "P4-A6"
+      ],
+      "inferredGaps": [
+        "G05"
+      ],
+      "objective": "Implement knowledge review reminders.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/jobs.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/knowledge_extra.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-services --test jobs_contract review_reminders"
+      ]
+    },
+    {
+      "id": "JOB-006",
+      "order": 21,
+      "phase": 3,
+      "phaseName": "Background jobs and maintenance",
+      "title": "Implement stale knowledge detection",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "JOB-001"
+      ],
+      "sourceCapabilities": [
+        "P3-C4",
+        "P4-A6"
+      ],
+      "inferredGaps": [
+        "G05"
+      ],
+      "objective": "Implement stale knowledge detection.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/jobs.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/knowledge.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-services --test jobs_contract stale_detect"
+      ]
+    },
+    {
+      "id": "JOB-007",
+      "order": 22,
+      "phase": 3,
+      "phaseName": "Background jobs and maintenance",
+      "title": "Implement safe revision compaction",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 4,
+      "dependsOn": [
+        "JOB-001"
+      ],
+      "sourceCapabilities": [
+        "P3-C4",
+        "P4-A6"
+      ],
+      "inferredGaps": [
+        "G05"
+      ],
+      "objective": "Implement safe revision compaction.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/jobs.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/knowledge_extra.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-services --test jobs_contract compact_revisions"
+      ]
+    },
+    {
+      "id": "BE-001",
+      "order": 23,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Close team, workspace, invite, membership, and control contracts",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "FND-004"
+      ],
+      "sourceCapabilities": [
+        "P4-A1"
+      ],
+      "inferredGaps": [],
+      "objective": "Close team, workspace, invite, membership, and control contracts.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/teams.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/phase4_areas1_4.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest_phase4.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/teams_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test teams_contract"
+      ]
+    },
+    {
+      "id": "BE-002",
+      "order": 24,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Complete workflow, triage-rule, and automation behavior",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "SUR-005"
+      ],
+      "sourceCapabilities": [
+        "P4-A3"
+      ],
+      "inferredGaps": [],
+      "objective": "Complete workflow, triage-rule, and automation behavior.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/workflow.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest_phase4.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/workflow_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test workflow_contract"
+      ]
+    },
+    {
+      "id": "BE-003",
+      "order": 25,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Complete saved-view filters, favorites, and personal issue views",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "JOB-002"
+      ],
+      "sourceCapabilities": [
+        "P4-A4"
+      ],
+      "inferredGaps": [],
+      "objective": "Complete saved-view filters, favorites, and personal issue views.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/views_search.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest_phase4.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/views_search_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test views_search_contract"
+      ]
+    },
+    {
+      "id": "BE-004",
+      "order": 26,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Complete planning detail and portfolio operations",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 6,
+      "dependsOn": [
+        "FND-004"
+      ],
+      "sourceCapabilities": [
+        "P4-A5"
+      ],
+      "inferredGaps": [],
+      "objective": "Complete planning detail and portfolio operations.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/planning.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/planning_extra.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/portfolio_and_templates.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest_wave2.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/planning_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test planning_contract"
+      ]
+    },
+    {
+      "id": "BE-005",
+      "order": 27,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Implement phase-template CRUD and instantiation",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "BE-004"
+      ],
+      "sourceCapabilities": [
+        "P4-A5",
+        "P5-C3"
+      ],
+      "inferredGaps": [
+        "G14"
+      ],
+      "objective": "Implement phase-template CRUD and instantiation.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/db/migrations/0001_initial.sql"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/portfolio_and_templates.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/lib.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest_wave2.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test planning_contract phase_template"
+      ]
+    },
+    {
+      "id": "BE-006",
+      "order": 28,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Complete knowledge ACLs, search, page, review, and export contracts",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 7,
+      "dependsOn": [
+        "JOB-005",
+        "JOB-006",
+        "JOB-007"
+      ],
+      "sourceCapabilities": [
+        "P4-A6"
+      ],
+      "inferredGaps": [],
+      "objective": "Complete knowledge ACLs, search, page, review, and export contracts.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/knowledge.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/knowledge_extra.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/lib.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/knowledge_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test knowledge_contract"
+      ]
+    },
+    {
+      "id": "BE-007",
+      "order": 29,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Fix knowledge share-link creation and revocation",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "BE-006"
+      ],
+      "sourceCapabilities": [
+        "P4-A6",
+        "P5-C3"
+      ],
+      "inferredGaps": [
+        "G13"
+      ],
+      "objective": "Fix knowledge share-link creation and revocation.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/knowledge.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/knowledge_extra.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/lib.rs"
+        },
+        {
+          "action": "modify",
+          "path": "sdk/verk.ts"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test knowledge_contract share_link"
+      ]
+    },
+    {
+      "id": "BE-008",
+      "order": 30,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Complete customer, contact, request, intake, progress, and inbox contracts",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "FND-004"
+      ],
+      "sourceCapabilities": [
+        "P4-A7"
+      ],
+      "inferredGaps": [],
+      "objective": "Complete customer, contact, request, intake, progress, and inbox contracts.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/customers_inbox.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/phase4_areas5_12.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest_phase4_b.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/customers_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test customers_contract"
+      ]
+    },
+    {
+      "id": "BE-009",
+      "order": 31,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Complete analytics, flow, dashboard, report, export, and audit contracts",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "FND-004"
+      ],
+      "sourceCapabilities": [
+        "P4-A8"
+      ],
+      "inferredGaps": [],
+      "objective": "Complete analytics, flow, dashboard, report, export, and audit contracts.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/reporting.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/governance.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest_extra.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/reporting_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test reporting_contract"
+      ]
+    },
+    {
+      "id": "BE-010",
+      "order": 32,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Complete agent context snapshots, proposals, and public API contracts",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 6,
+      "dependsOn": [
+        "SUR-004"
+      ],
+      "sourceCapabilities": [
+        "P4-A9"
+      ],
+      "inferredGaps": [],
+      "objective": "Complete agent context snapshots, proposals, and public API contracts.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/agents.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/governance.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/lib.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/agents_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test agents_contract"
+      ]
+    },
+    {
+      "id": "BE-011",
+      "order": 33,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Complete CSV and Linear import/export workflows",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "FND-007",
+        "JOB-001"
+      ],
+      "sourceCapabilities": [
+        "P1-C4",
+        "P4-A10"
+      ],
+      "inferredGaps": [],
+      "objective": "Complete CSV and Linear import/export workflows.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/import_export.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest_wave2.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/import_export_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test import_export_contract"
+      ]
+    },
+    {
+      "id": "BE-012",
+      "order": 34,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Complete SCIM and integration administration contracts",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "SUR-005"
+      ],
+      "sourceCapabilities": [
+        "P4-A11"
+      ],
+      "inferredGaps": [],
+      "objective": "Complete SCIM and integration administration contracts.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/integrations.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/webhooks_inbound.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest_inbound.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/identity_integrations_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test identity_integrations_contract scim"
+      ]
+    },
+    {
+      "id": "BE-013",
+      "order": 35,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Implement SAML login, passkeys, and social/OIDC sign-in",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 10,
+      "dependsOn": [
+        "BE-012"
+      ],
+      "sourceCapabilities": [
+        "P4-A11"
+      ],
+      "inferredGaps": [
+        "G15"
+      ],
+      "objective": "Implement SAML login, passkeys, and social/OIDC sign-in.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/db/migrations/0001_initial.sql"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/auth.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/identity_extra.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/config.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/lib.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test identity_integrations_contract identity"
+      ]
+    },
+    {
+      "id": "BE-014",
+      "order": 36,
+      "phase": 4,
+      "phaseName": "Feature-area backend closure",
+      "title": "Complete privacy, governance, controls, and diagnostics contracts",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "BE-001",
+        "BE-010"
+      ],
+      "sourceCapabilities": [
+        "P4-A12"
+      ],
+      "inferredGaps": [],
+      "objective": "Complete privacy, governance, controls, and diagnostics contracts.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/services/src/oauth_and_privacy.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/governance.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/services/src/operations.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/src/rest_extra.rs"
+        },
+        {
+          "action": "create",
+          "path": "crates/server/tests/governance_contract.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test governance_contract"
+      ]
+    },
+    {
+      "id": "CLI-001",
+      "order": 37,
+      "phase": 5,
+      "phaseName": "Client surfaces and product journeys",
+      "title": "Synchronize the TypeScript SDK with canonical OpenAPI",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 6,
+      "dependsOn": [
+        "BE-005",
+        "BE-007",
+        "BE-010",
+        "BE-011",
+        "FND-005"
+      ],
+      "sourceCapabilities": [
+        "P5-C3"
+      ],
+      "inferredGaps": [
+        "G07"
+      ],
+      "objective": "Synchronize the TypeScript SDK with canonical OpenAPI.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "sdk/verk.ts"
+        },
+        {
+          "action": "modify",
+          "path": "sdk/README.md"
+        },
+        {
+          "action": "create",
+          "path": "sdk/verk.test.ts"
+        },
+        {
+          "action": "create",
+          "path": "sdk/package.json"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun --cwd sdk test && bun scripts/check-contract-drift.mts"
+      ]
+    },
+    {
+      "id": "CLI-002",
+      "order": 38,
+      "phase": 5,
+      "phaseName": "Client surfaces and product journeys",
+      "title": "Secure and test the VS Code extension",
+      "status": "Completed",
+      "type": "implementation",
+      "estimatePersonDays": 4,
+      "dependsOn": [
+        "CLI-001"
+      ],
+      "sourceCapabilities": [
+        "P5-C3"
+      ],
+      "inferredGaps": [
+        "G08"
+      ],
+      "objective": "Secure and test the VS Code extension.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "extensions/vscode/extension.js"
+        },
+        {
+          "action": "modify",
+          "path": "extensions/vscode/package.json"
+        },
+        {
+          "action": "modify",
+          "path": "extensions/vscode/README.md"
+        },
+        {
+          "action": "create",
+          "path": "extensions/vscode/extension.test.js"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun --cwd extensions/vscode test && node --check extensions/vscode/extension.js"
+      ]
+    },
+    {
+      "id": "CLI-003",
+      "order": 39,
+      "phase": 5,
+      "phaseName": "Client surfaces and product journeys",
+      "title": "Build team, workflow, view, and settings SPA journeys",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 7,
+      "dependsOn": [
+        "BE-001",
+        "BE-002",
+        "BE-003",
+        "FND-009"
+      ],
+      "sourceCapabilities": [
+        "P0-C3",
+        "P4-A1",
+        "P4-A3",
+        "P4-A4",
+        "P5-C1"
+      ],
+      "inferredGaps": [
+        "G06"
+      ],
+      "objective": "Build team, workflow, view, and settings SPA journeys.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "ui/src/App.tsx"
+        },
+        {
+          "action": "modify",
+          "path": "ui/src/pages/SettingsHubPage.tsx"
+        },
+        {
+          "action": "modify",
+          "path": "ui/src/pages/ViewsAndDeletedPage.tsx"
+        },
+        {
+          "action": "create",
+          "path": "ui/e2e/team-settings.spec.ts"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun --cwd ui test && bun --cwd ui test:e2e"
+      ]
+    },
+    {
+      "id": "CLI-004",
+      "order": 40,
+      "phase": 5,
+      "phaseName": "Client surfaces and product journeys",
+      "title": "Build planning, phase-template, and release SPA journeys",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 7,
+      "dependsOn": [
+        "BE-004",
+        "BE-005",
+        "FND-009"
+      ],
+      "sourceCapabilities": [
+        "P4-A5",
+        "P5-C1"
+      ],
+      "inferredGaps": [],
+      "objective": "Build planning, phase-template, and release SPA journeys.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "ui/src/App.tsx"
+        },
+        {
+          "action": "modify",
+          "path": "ui/src/pages/ProjectsAndAgentsPages.tsx"
+        },
+        {
+          "action": "modify",
+          "path": "ui/src/pages/RoadmapPage.tsx"
+        },
+        {
+          "action": "create",
+          "path": "ui/e2e/planning.spec.ts"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun --cwd ui test:e2e planning.spec.ts"
+      ]
+    },
+    {
+      "id": "CLI-005",
+      "order": 41,
+      "phase": 5,
+      "phaseName": "Client surfaces and product journeys",
+      "title": "Build knowledge and public-sharing SPA journeys",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 8,
+      "dependsOn": [
+        "BE-006",
+        "BE-007",
+        "FND-009"
+      ],
+      "sourceCapabilities": [
+        "P4-A6",
+        "P5-C1"
+      ],
+      "inferredGaps": [
+        "G13"
+      ],
+      "objective": "Build knowledge and public-sharing SPA journeys.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "ui/src/App.tsx"
+        },
+        {
+          "action": "modify",
+          "path": "ui/src/pages/DocsAndCyclesPages.tsx"
+        },
+        {
+          "action": "create",
+          "path": "ui/src/pages/PublicSharePage.tsx"
+        },
+        {
+          "action": "create",
+          "path": "ui/e2e/knowledge.spec.ts"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun --cwd ui test:e2e knowledge.spec.ts"
+      ]
+    },
+    {
+      "id": "CLI-006",
+      "order": 42,
+      "phase": 5,
+      "phaseName": "Client surfaces and product journeys",
+      "title": "Build customer, reporting, agent, import, and governance SPA journeys",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 9,
+      "dependsOn": [
+        "BE-008",
+        "BE-009",
+        "BE-010",
+        "BE-011",
+        "BE-014",
+        "FND-009"
+      ],
+      "sourceCapabilities": [
+        "P4-A7",
+        "P4-A8",
+        "P4-A9",
+        "P4-A10",
+        "P4-A12",
+        "P5-C1"
+      ],
+      "inferredGaps": [],
+      "objective": "Build customer, reporting, agent, import, and governance SPA journeys.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "ui/src/App.tsx"
+        },
+        {
+          "action": "modify",
+          "path": "ui/src/pages/CustomersPage.tsx"
+        },
+        {
+          "action": "modify",
+          "path": "ui/src/pages/PlanningAndOpsPages.tsx"
+        },
+        {
+          "action": "modify",
+          "path": "ui/src/pages/ProjectsAndAgentsPages.tsx"
+        },
+        {
+          "action": "create",
+          "path": "ui/e2e/admin-journeys.spec.ts"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun --cwd ui test:e2e admin-journeys.spec.ts"
+      ]
+    },
+    {
+      "id": "CLI-007",
+      "order": 43,
+      "phase": 5,
+      "phaseName": "Client surfaces and product journeys",
+      "title": "Add SPA accessibility and Lighthouse evidence",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 4,
+      "dependsOn": [
+        "CLI-003",
+        "CLI-004",
+        "CLI-005",
+        "CLI-006"
+      ],
+      "sourceCapabilities": [
+        "P5-C1"
+      ],
+      "inferredGaps": [
+        "G06"
+      ],
+      "objective": "Add SPA accessibility and Lighthouse evidence.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "ui/package.json"
+        },
+        {
+          "action": "create",
+          "path": "ui/lighthouse.config.cjs"
+        },
+        {
+          "action": "create",
+          "path": "docs/status/evidence/accessibility.md"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun --cwd ui build && bun --cwd ui test:a11y"
+      ]
+    },
+    {
+      "id": "CLI-008",
+      "order": 44,
+      "phase": 5,
+      "phaseName": "Client surfaces and product journeys",
+      "title": "Add desktop native unit seams and packaged smoke tests",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 6,
+      "dependsOn": [
+        "CLI-003"
+      ],
+      "sourceCapabilities": [
+        "P0-C4",
+        "P5-C2"
+      ],
+      "inferredGaps": [
+        "G09"
+      ],
+      "objective": "Add desktop native unit seams and packaged smoke tests.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/desktop/src/lib.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/desktop/Cargo.toml"
+        },
+        {
+          "action": "create",
+          "path": "crates/desktop/tests/native_contract.rs"
+        },
+        {
+          "action": "create",
+          "path": "scripts/desktop-smoke.mts"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-desktop && bun scripts/desktop-smoke.mts --help"
+      ]
+    },
+    {
+      "id": "QA-001",
+      "order": 45,
+      "phase": 6,
+      "phaseName": "Cross-cutting hardening and CI",
+      "title": "Enforce the complete CI verification matrix",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 4,
+      "dependsOn": [
+        "FND-006",
+        "SUR-004",
+        "JOB-007",
+        "CLI-002",
+        "CLI-007",
+        "CLI-008"
+      ],
+      "sourceCapabilities": [
+        "P0-C3",
+        "P0-C4",
+        "P2-C4",
+        "P3-C4",
+        "P5-C1",
+        "P5-C2",
+        "P5-C3"
+      ],
+      "inferredGaps": [
+        "G18"
+      ],
+      "objective": "Enforce the complete CI verification matrix.",
+      "files": [
+        {
+          "action": "modify",
+          "path": ".github/workflows/desktop.yml"
+        },
+        {
+          "action": "modify",
+          "path": "package.json"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo fmt --all -- --check && cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings && cargo test --workspace --exclude verk-desktop && bun --cwd ui build"
+      ]
+    },
+    {
+      "id": "QA-002",
+      "order": 46,
+      "phase": 6,
+      "phaseName": "Cross-cutting hardening and CI",
+      "title": "Add cross-surface authorization matrices",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 6,
+      "dependsOn": [
+        "BE-013",
+        "BE-014",
+        "CLI-001"
+      ],
+      "sourceCapabilities": [
+        "P2-C4",
+        "P4-A9",
+        "P4-A11",
+        "P4-A12"
+      ],
+      "inferredGaps": [],
+      "objective": "Add cross-surface authorization matrices.",
+      "files": [
+        {
+          "action": "create",
+          "path": "crates/server/tests/authorization_matrix.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test authorization_matrix"
+      ]
+    },
+    {
+      "id": "QA-003",
+      "order": 47,
+      "phase": 6,
+      "phaseName": "Cross-cutting hardening and CI",
+      "title": "Add representative migration-upgrade fixtures",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "BE-005",
+        "BE-013"
+      ],
+      "sourceCapabilities": [
+        "P1-C1",
+        "P7-C1"
+      ],
+      "inferredGaps": [],
+      "objective": "Add representative migration-upgrade fixtures.",
+      "files": [
+        {
+          "action": "create",
+          "path": "crates/db/tests/fixtures/v0_1_reference.db"
+        },
+        {
+          "action": "create",
+          "path": "crates/db/tests/migration_upgrade.rs"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-db --test migration_upgrade"
+      ]
+    },
+    {
+      "id": "QA-004",
+      "order": 48,
+      "phase": 6,
+      "phaseName": "Cross-cutting hardening and CI",
+      "title": "Retain security, redaction, backup, recovery, and performance evidence",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "QA-001",
+        "QA-002",
+        "QA-003"
+      ],
+      "sourceCapabilities": [
+        "P4-A12",
+        "P7-C1"
+      ],
+      "inferredGaps": [
+        "G12",
+        "G18"
+      ],
+      "objective": "Retain security, redaction, backup, recovery, and performance evidence.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/server/tests/security_audit.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/tests/hardening.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/server/tests/perf_budget.rs"
+        },
+        {
+          "action": "create",
+          "path": "docs/status/evidence/hardening.md"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo test -p verk-server --test security_audit --test hardening --test perf_budget"
+      ]
+    },
+    {
+      "id": "QA-005",
+      "order": 49,
+      "phase": 6,
+      "phaseName": "Cross-cutting hardening and CI",
+      "title": "Gate release readiness on a zero-unexplained-gap ledger",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "FND-010",
+        "QA-004"
+      ],
+      "sourceCapabilities": [
+        "P1-C1",
+        "P7-C1"
+      ],
+      "inferredGaps": [
+        "G17",
+        "G18"
+      ],
+      "objective": "Gate release readiness on a zero-unexplained-gap ledger.",
+      "files": [
+        {
+          "action": "create",
+          "path": "scripts/check-release-readiness.mts"
+        },
+        {
+          "action": "modify",
+          "path": ".github/workflows/release-desktop.yml"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun scripts/check-release-readiness.mts"
+      ]
+    },
+    {
+      "id": "REL-001",
+      "order": 50,
+      "phase": 7,
+      "phaseName": "Distribution, updater, and cutover",
+      "title": "Configure the Tauri updater and signed manifests",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 5,
+      "dependsOn": [
+        "CLI-008",
+        "QA-005"
+      ],
+      "sourceCapabilities": [
+        "P7-C1"
+      ],
+      "inferredGaps": [
+        "G10"
+      ],
+      "objective": "Configure the Tauri updater and signed manifests.",
+      "files": [
+        {
+          "action": "modify",
+          "path": "crates/desktop/Cargo.toml"
+        },
+        {
+          "action": "modify",
+          "path": "crates/desktop/src/lib.rs"
+        },
+        {
+          "action": "modify",
+          "path": "crates/desktop/tauri.conf.json"
+        },
+        {
+          "action": "modify",
+          "path": ".github/workflows/release-desktop.yml"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "cargo check -p verk-desktop"
+      ]
+    },
+    {
+      "id": "REL-002",
+      "order": 51,
+      "phase": 7,
+      "phaseName": "Distribution, updater, and cutover",
+      "title": "Configure macOS signing and notarization",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 4,
+      "dependsOn": [
+        "REL-001"
+      ],
+      "sourceCapabilities": [
+        "P7-C1"
+      ],
+      "inferredGaps": [
+        "G11"
+      ],
+      "objective": "Configure macOS signing and notarization.",
+      "files": [
+        {
+          "action": "modify",
+          "path": ".github/workflows/release-desktop.yml"
+        },
+        {
+          "action": "create",
+          "path": "docs/runbooks/macos-signing.md"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun scripts/check-release-readiness.mts"
+      ]
+    },
+    {
+      "id": "REL-003",
+      "order": 52,
+      "phase": 7,
+      "phaseName": "Distribution, updater, and cutover",
+      "title": "Configure Windows Authenticode signing",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 4,
+      "dependsOn": [
+        "REL-001"
+      ],
+      "sourceCapabilities": [
+        "P7-C1"
+      ],
+      "inferredGaps": [
+        "G11"
+      ],
+      "objective": "Configure Windows Authenticode signing.",
+      "files": [
+        {
+          "action": "modify",
+          "path": ".github/workflows/release-desktop.yml"
+        },
+        {
+          "action": "create",
+          "path": "docs/runbooks/windows-signing.md"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun scripts/check-release-readiness.mts"
+      ]
+    },
+    {
+      "id": "REL-004",
+      "order": 53,
+      "phase": 7,
+      "phaseName": "Distribution, updater, and cutover",
+      "title": "Verify Linux packages, metadata, and checksums",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 3,
+      "dependsOn": [
+        "REL-001"
+      ],
+      "sourceCapabilities": [
+        "P7-C1"
+      ],
+      "inferredGaps": [
+        "G12"
+      ],
+      "objective": "Verify Linux packages, metadata, and checksums.",
+      "files": [
+        {
+          "action": "modify",
+          "path": ".github/workflows/release-desktop.yml"
+        },
+        {
+          "action": "create",
+          "path": "scripts/verify-desktop-artifacts.mts"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun scripts/verify-desktop-artifacts.mts --help"
+      ]
+    },
+    {
+      "id": "REL-005",
+      "order": 54,
+      "phase": 7,
+      "phaseName": "Distribution, updater, and cutover",
+      "title": "Run fresh-install, upgrade, rollback, deep-link, and uninstall smoke tests",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 7,
+      "dependsOn": [
+        "REL-002",
+        "REL-003",
+        "REL-004",
+        "QA-003"
+      ],
+      "sourceCapabilities": [
+        "P0-C4",
+        "P5-C2",
+        "P7-C1"
+      ],
+      "inferredGaps": [
+        "G09",
+        "G12"
+      ],
+      "objective": "Run fresh-install, upgrade, rollback, deep-link, and uninstall smoke tests.",
+      "files": [
+        {
+          "action": "modify",
+          "path": ".github/workflows/release-desktop.yml"
+        },
+        {
+          "action": "create",
+          "path": "docs/status/evidence/installer-smoke.md"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun scripts/desktop-smoke.mts --matrix"
+      ]
+    },
+    {
+      "id": "REL-006",
+      "order": 55,
+      "phase": 7,
+      "phaseName": "Distribution, updater, and cutover",
+      "title": "Document release cutover and rollback decision",
+      "status": "Planned",
+      "type": "implementation",
+      "estimatePersonDays": 2,
+      "dependsOn": [
+        "REL-005"
+      ],
+      "sourceCapabilities": [
+        "P1-C1",
+        "P7-C1"
+      ],
+      "inferredGaps": [
+        "G12",
+        "G17"
+      ],
+      "objective": "Document release cutover and rollback decision.",
+      "files": [
+        {
+          "action": "create",
+          "path": "docs/runbooks/desktop-cutover.md"
+        },
+        {
+          "action": "create",
+          "path": "docs/status/RELEASE_READINESS.md"
+        }
+      ],
+      "implementationSteps": [
+        "Confirm the canonical service and authorization boundary before adding surface-specific behavior.",
+        "Implement the listed contract and keep REST, GraphQL, MCP, SDK, UI, and desktop callers aligned where applicable.",
+        "Add focused automated evidence and update generated inventories without weakening existing invariants."
+      ],
+      "acceptanceCriteria": [
+        "Every listed modify path remains the implementation seam and every create path is added with deterministic coverage.",
+        "Authorization, optimistic concurrency, loopback-only networking, transaction, trigger, and secret-redaction invariants remain intact.",
+        "The focused verification command passes and the parity ledger links the task evidence to its source capabilities."
+      ],
+      "verificationCommands": [
+        "bun scripts/check-release-readiness.mts"
+      ]
+    }
+  ]
+}

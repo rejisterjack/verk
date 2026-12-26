@@ -3,6 +3,9 @@ name = "verk-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+description = "Local-first project management for teams and coding agents"
+repository = "https://github.com/rejisterjack/verk"
 
 [lib]
 name = "verk_desktop_lib"
@@ -27,6 +30,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "=2.14.1"
 tauri-plugin-window-state = "2"
 tokio.workspace = true
 tracing.workspace = true

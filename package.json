@@ -12,7 +12,12 @@
     "build:desktop": "cd crates/desktop && bunx @tauri-apps/cli@2 build",
     "check:rust": "cargo fmt --all -- --check && cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
     "test:rust": "cargo test --workspace --exclude verk-desktop",
-    "export-types": "cargo run -p verk-cli -- export-types --output ui/src/lib/generated-types.ts",
+    "export-types": "cargo run -p verk-cli -- export-types",
+    "generate:parity-ledger": "bun scripts/generate-parity-ledger.mts",
+    "check:status-plan": "bun scripts/check-status-plan-coverage.mts",
+    "check:contract-drift": "bun scripts/check-contract-drift.mts",
+    "contracts:check": "bun scripts/check-contract-drift.mts",
+    "release:check": "bun scripts/check-release-readiness.mts",
     "doctor": "cargo run -p verk-cli -- doctor"
   }
 }

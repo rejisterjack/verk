@@ -9,6 +9,45 @@ use verk_domain::{
 
 use crate::auth::hash_password;
 
+fn parse_redacted_json(raw: &str, fallback: Value) -> Value {
+    fn contains_secret(key: &str) -> bool {
+        let normalized = key
+            .chars()
+            .filter(|character| character.is_ascii_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>();
+        normalized.contains("password")
+            || normalized.contains("secret")
+            || normalized.contains("token")
+            || normalized.contains("hash")
+            || normalized.contains("ciphertext")
+            || normalized.contains("privatekey")
+            || normalized.contains("recoverycode")
+            || matches!(normalized.as_str(), "iv" | "authtag" | "sessionstate")
+    }
+
+    fn redact(value: Value) -> Value {
+        match value {
+            Value::Object(values) => Value::Object(
+                values
+                    .into_iter()
+                    .filter_map(|(key, value)| {
+                        (!contains_secret(&key)).then(|| (key, redact(value)))
+                    })
+                    .collect(),
+            ),
+            Value::Array(values) => Value::Array(values.into_iter().map(redact).collect()),
+            other => other,
+        }
+    }
+
+    serde_json::from_str(raw).map(redact).unwrap_or(fallback)
+}
+
+fn optional_iso(timestamp: Option<i64>) -> Option<String> {
+    timestamp.map(ms_to_iso)
+}
+
 // --- OAuth 2.0 Apps, Authorization Codes & PKCE Token Exchange ---
 
 pub async fn list_oauth_apps(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
@@ -52,6 +91,7 @@ pub async fn issue_oauth_code(
     scope: &str,
     team_id: &str,
 ) -> DomainResult<String> {
+    let requested_scopes = normalize_oauth_scopes(scope)?;
     let app_row: Option<(String, String)> =
         sqlx::query_as(r#"SELECT "id", "redirectUris" FROM "OAuthApp" WHERE "clientId" = ?"#)
             .bind(client_id)
@@ -86,7 +126,7 @@ pub async fn issue_oauth_code(
     .bind(&principal.user_id)
     .bind(redirect_uri)
     .bind(code_challenge)
-    .bind(scope)
+    .bind(requested_scopes.join(" "))
     .bind(team_id)
     .bind(expires)
     .execute(tx.conn())
@@ -168,8 +208,8 @@ pub async fn exchange_oauth_token(
         r#"
         INSERT INTO "ApiKey"
             ("id", "teamId", "name", "keyHash", "prefix", "role", "createdById",
-             "oauthAppId", "expiresAt", "refreshTokenHash", "refreshExpiresAt", "createdAt")
-        VALUES (?, ?, 'OAuth Token', ?, ?, 'MEMBER', ?, ?, ?, ?, ?, ?)
+             "oauthAppId", "expiresAt", "refreshTokenHash", "refreshExpiresAt", "scopes", "createdAt")
+        VALUES (?, ?, 'OAuth Token', ?, ?, 'MEMBER', ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(new_id())
@@ -181,6 +221,7 @@ pub async fn exchange_oauth_token(
     .bind(access_exp)
     .bind(&refresh_hash)
     .bind(refresh_exp)
+    .bind(serde_json::to_string(&normalize_oauth_scopes(&scope)?).map_err(|e| DomainError::Internal(e.to_string()))?)
     .bind(now)
     .execute(tx.conn())
     .await
@@ -195,6 +236,38 @@ pub async fn exchange_oauth_token(
         "expires_in": 86400,
         "scope": scope,
     }))
+}
+
+fn normalize_oauth_scopes(scope: &str) -> DomainResult<Vec<String>> {
+    const ALLOWED: &[&str] = &[
+        "read",
+        "write",
+        "issues:read",
+        "issues:write",
+        "knowledge:read",
+        "knowledge:write",
+        "plans:read",
+        "plans:write",
+        "review",
+    ];
+    let mut scopes = scope
+        .split_whitespace()
+        .map(ToOwned::to_owned)
+        .collect::<Vec<_>>();
+    scopes.sort();
+    scopes.dedup();
+    if scopes.is_empty() {
+        scopes.push("read".to_string());
+    }
+    if let Some(unknown) = scopes
+        .iter()
+        .find(|scope| !ALLOWED.contains(&scope.as_str()))
+    {
+        return Err(DomainError::validation(format!(
+            "Unsupported OAuth scope: {unknown}"
+        )));
+    }
+    Ok(scopes)
 }
 
 pub async fn revoke_oauth_token(db: &Database, token: &str) -> DomainResult<()> {
@@ -216,6 +289,16 @@ pub async fn revoke_oauth_token(db: &Database, token: &str) -> DomainResult<()> 
 // --- Password Reset Tokens ---
 
 pub async fn request_password_reset(db: &Database, email: &str) -> DomainResult<Value> {
+    let _ = issue_password_reset_token(db, email).await?;
+    Ok(json!({ "ok": true }))
+}
+
+/// Creates the one-time token for a trusted delivery adapter. HTTP handlers must
+/// call `request_password_reset`, which deliberately discards this secret.
+pub async fn issue_password_reset_token(
+    db: &Database,
+    email: &str,
+) -> DomainResult<Option<String>> {
     let clean = email.trim().to_lowercase();
     let user_exists: Option<(String,)> =
         sqlx::query_as(r#"SELECT "id" FROM "User" WHERE lower("email") = ?"#)
@@ -226,7 +309,7 @@ pub async fn request_password_reset(db: &Database, email: &str) -> DomainResult<
 
     if user_exists.is_none() {
         // Never reveal whether an email exists
-        return Ok(json!({ "ok": true }));
+        return Ok(None);
     }
 
     let token = random_token(24);
@@ -244,7 +327,7 @@ pub async fn request_password_reset(db: &Database, email: &str) -> DomainResult<
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
 
-    Ok(json!({ "ok": true, "localResetToken": token }))
+    Ok(Some(token))
 }
 
 pub async fn complete_password_reset(
@@ -281,6 +364,11 @@ pub async fn complete_password_reset(
         tx.commit().await?;
         return Err(DomainError::validation("Invalid reset token"));
     };
+    let user_id: String = sqlx::query_scalar(r#"SELECT "id" FROM "User" WHERE lower("email") = ?"#)
+        .bind(email)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     sqlx::query(
         r#"UPDATE "User" SET "passwordHash" = ?, "passwordChangedAt" = ?, "updatedAt" = ? WHERE lower("email") = ?"#,
@@ -292,12 +380,994 @@ pub async fn complete_password_reset(
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(r#"DELETE FROM "Session" WHERE "userId" = ?"#)
+        .bind(&user_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     tx.commit().await?;
     Ok(())
 }
 
 // --- Account Profile & Privacy Erasure ---
+
+/// Everything Verk stores about one person, excluding password material, session tokens,
+/// credential values, hashes, encrypted payloads, and passkey key material.
+pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<Value> {
+    let user: Option<(
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        Option<String>,
+        i64,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT "id", "email", "name", "image", "emailVerified", "passwordChangedAt",
+               "disabled", "externalId", "createdAt", "updatedAt"
+        FROM "User"
+        WHERE "id" = ?
+        "#,
+    )
+    .bind(user_id)
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((
+        id,
+        email,
+        name,
+        image,
+        email_verified,
+        password_changed,
+        disabled,
+        external_id,
+        created,
+        updated,
+    )) = user
+    else {
+        return Err(DomainError::not_found("User not found"));
+    };
+
+    let sessions: Vec<(String, i64)> = sqlx::query_as(
+        r#"SELECT "id", "expires" FROM "Session" WHERE "userId" = ? ORDER BY "expires" DESC"#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let sessions = sessions
+        .into_iter()
+        .map(|(id, expires)| json!({ "id": id, "expiresAt": ms_to_iso(expires) }))
+        .collect::<Vec<_>>();
+
+    let tracked_sessions: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        i64,
+        Option<i64>,
+    )> = sqlx::query_as(
+        r#"
+        SELECT "id", "userAgent", "browser", "os", "deviceType", "ip", "createdAt",
+               "lastSeenAt", "expiresAt", "revokedAt"
+        FROM "TrackedSession"
+        WHERE "userId" = ?
+        ORDER BY "lastSeenAt" DESC
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let tracked_sessions = tracked_sessions
+        .into_iter()
+        .map(
+            |(
+                id,
+                user_agent,
+                browser,
+                os,
+                device_type,
+                ip,
+                created,
+                last_seen,
+                expires,
+                revoked,
+            )| {
+                json!({
+                    "id": id,
+                    "userAgent": user_agent,
+                    "browser": browser,
+                    "os": os,
+                    "deviceType": device_type,
+                    "ip": ip,
+                    "createdAt": ms_to_iso(created),
+                    "lastSeenAt": ms_to_iso(last_seen),
+                    "expiresAt": ms_to_iso(expires),
+                    "revokedAt": optional_iso(revoked),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+
+    let team_memberships: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT m."id", m."teamId", t."name", t."slug", t."workspaceId", m."role",
+               m."guestProjectIds", m."createdAt", m."updatedAt"
+        FROM "Membership" m
+        JOIN "Team" t ON t."id" = m."teamId"
+        WHERE m."userId" = ?
+        ORDER BY m."createdAt" ASC
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let team_memberships = team_memberships
+        .into_iter()
+        .map(
+            |(
+                id,
+                team_id,
+                team_name,
+                team_slug,
+                workspace_id,
+                role,
+                guest_projects,
+                created,
+                updated,
+            )| {
+                json!({
+                    "id": id,
+                    "teamId": team_id,
+                    "teamName": team_name,
+                    "teamSlug": team_slug,
+                    "workspaceId": workspace_id,
+                    "role": role,
+                    "guestProjectIds": parse_redacted_json(&guest_projects, json!([])),
+                    "createdAt": ms_to_iso(created),
+                    "updatedAt": ms_to_iso(updated),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+    let workspace_memberships: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
+        r#"
+            SELECT wm."id", wm."workspaceId", w."name", w."slug", wm."role", wm."createdAt"
+            FROM "WorkspaceMember" wm
+            JOIN "Workspace" w ON w."id" = wm."workspaceId"
+            WHERE wm."userId" = ?
+            ORDER BY wm."createdAt" ASC
+            "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let workspace_memberships = workspace_memberships
+        .into_iter()
+        .map(|(id, workspace_id, name, slug, role, created)| {
+            json!({
+                "id": id,
+                "workspaceId": workspace_id,
+                "workspaceName": name,
+                "workspaceSlug": slug,
+                "role": role,
+                "createdAt": ms_to_iso(created),
+            })
+        })
+        .collect::<Vec<_>>();
+
+    let issues: Vec<(
+        String,
+        String,
+        Option<String>,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT i."id", t."slug", t."key", i."number", i."title", i."description",
+               i."status", i."priority", i."createdAt", i."updatedAt"
+        FROM "Issue" i
+        JOIN "Team" t ON t."id" = i."teamId"
+        WHERE i."creatorId" = ?
+        ORDER BY i."createdAt" DESC
+        LIMIT 20000
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let issues = issues
+        .into_iter()
+        .map(
+            |(
+                id,
+                team_slug,
+                team_key,
+                number,
+                title,
+                description,
+                status,
+                priority,
+                created,
+                updated,
+            )| {
+                json!({
+                    "id": id,
+                    "teamSlug": team_slug,
+                    "identifier": format!("{}-{number}", team_key.unwrap_or_default()),
+                    "title": title,
+                    "description": description,
+                    "status": status,
+                    "priority": priority,
+                    "createdAt": ms_to_iso(created),
+                    "updatedAt": ms_to_iso(updated),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+    let comments: Vec<(
+        String,
+        String,
+        String,
+        Option<String>,
+        i64,
+        String,
+        i64,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+            SELECT c."id", c."issueId", t."slug", t."key", i."number", c."body",
+                   c."createdAt", c."updatedAt"
+            FROM "Comment" c
+            JOIN "Issue" i ON i."id" = c."issueId"
+            JOIN "Team" t ON t."id" = i."teamId"
+            WHERE c."authorId" = ?
+            ORDER BY c."createdAt" DESC
+            LIMIT 20000
+            "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let comments = comments
+        .into_iter()
+        .map(
+            |(id, issue_id, team_slug, team_key, number, body, created, updated)| {
+                json!({
+                    "id": id,
+                    "issueId": issue_id,
+                    "teamSlug": team_slug,
+                    "issueIdentifier": format!("{}-{number}", team_key.unwrap_or_default()),
+                    "body": body,
+                    "createdAt": ms_to_iso(created),
+                    "updatedAt": ms_to_iso(updated),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+    let drafts: Vec<(String, String, String, String, i64, i64)> = sqlx::query_as(
+        r#"
+        SELECT "id", "teamId", "title", "fields", "createdAt", "updatedAt"
+        FROM "IssueDraft"
+        WHERE "userId" = ?
+        ORDER BY "updatedAt" DESC
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let drafts = drafts
+        .into_iter()
+        .map(|(id, team_id, title, fields, created, updated)| {
+            json!({
+                "id": id,
+                "teamId": team_id,
+                "title": title,
+                "fields": parse_redacted_json(&fields, json!({})),
+                "createdAt": ms_to_iso(created),
+                "updatedAt": ms_to_iso(updated),
+            })
+        })
+        .collect::<Vec<_>>();
+    let document_revisions: Vec<(
+        String,
+        String,
+        String,
+        String,
+        i64,
+        String,
+        String,
+        Option<String>,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT "id", "documentId", "title", "body", "revisionNumber", "kind",
+               "changeSource", "changeSummary", "createdAt"
+        FROM "DocumentRevision"
+        WHERE "authorId" = ?
+        ORDER BY "createdAt" DESC
+        LIMIT 20000
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let document_revisions = document_revisions
+        .into_iter()
+        .map(
+            |(id, document_id, title, body, revision, kind, source, summary, created)| {
+                json!({
+                    "id": id,
+                    "documentId": document_id,
+                    "title": title,
+                    "body": body,
+                    "revisionNumber": revision,
+                    "kind": kind,
+                    "changeSource": source,
+                    "changeSummary": summary,
+                    "createdAt": ms_to_iso(created),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+    let document_comments: Vec<(String, String, String, i64, Option<i64>, Option<String>)> =
+        sqlx::query_as(
+            r#"
+            SELECT "id", "documentId", "body", "createdAt", "resolvedAt", "anchor"
+            FROM "DocumentComment"
+            WHERE "authorId" = ?
+            ORDER BY "createdAt" DESC
+            LIMIT 20000
+            "#,
+        )
+        .bind(user_id)
+        .fetch_all(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let document_comments = document_comments
+        .into_iter()
+        .map(|(id, document_id, body, created, resolved, anchor)| {
+            json!({
+                "id": id,
+                "documentId": document_id,
+                "body": body,
+                "anchor": anchor.and_then(|raw| serde_json::from_str::<Value>(&raw).ok()),
+                "createdAt": ms_to_iso(created),
+                "resolvedAt": optional_iso(resolved),
+            })
+        })
+        .collect::<Vec<_>>();
+    let initiative_updates: Vec<(
+        String,
+        String,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+            SELECT "id", "initiativeId", "body", "health", "editedAt", "archivedAt",
+                   "createdAt", "updatedAt"
+            FROM "InitiativeUpdate"
+            WHERE "authorId" = ?
+            ORDER BY "createdAt" DESC
+            LIMIT 20000
+            "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let initiative_updates = initiative_updates
+        .into_iter()
+        .map(
+            |(id, initiative_id, body, health, edited, archived, created, updated)| {
+                json!({
+                    "id": id,
+                    "initiativeId": initiative_id,
+                    "body": body,
+                    "health": health,
+                    "editedAt": optional_iso(edited),
+                    "archivedAt": optional_iso(archived),
+                    "createdAt": ms_to_iso(created),
+                    "updatedAt": ms_to_iso(updated),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+    let project_updates: Vec<(
+        String,
+        String,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+            SELECT "id", "projectId", "body", "health", "editedAt", "archivedAt",
+                   "createdAt", "updatedAt"
+            FROM "ProjectUpdate"
+            WHERE "authorId" = ?
+            ORDER BY "createdAt" DESC
+            LIMIT 20000
+            "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let project_updates = project_updates
+        .into_iter()
+        .map(
+            |(id, project_id, body, health, edited, archived, created, updated)| {
+                json!({
+                    "id": id,
+                    "projectId": project_id,
+                    "body": body,
+                    "health": health,
+                    "editedAt": optional_iso(edited),
+                    "archivedAt": optional_iso(archived),
+                    "createdAt": ms_to_iso(created),
+                    "updatedAt": ms_to_iso(updated),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+
+    let notifications: Vec<(
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        Option<i64>,
+    )> = sqlx::query_as(
+        r#"
+        SELECT "id", "teamId", "issueId", "type", "title", "body", "readAt",
+               "snoozedUntil", "archivedAt", "createdAt", "updatedAt"
+        FROM "Notification"
+        WHERE "userId" = ?
+        ORDER BY "createdAt" DESC
+        LIMIT 20000
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let notifications = notifications
+        .into_iter()
+        .map(
+            |(
+                id,
+                team_id,
+                issue_id,
+                kind,
+                title,
+                body,
+                read,
+                snoozed,
+                archived,
+                created,
+                updated,
+            )| {
+                json!({
+                    "id": id,
+                    "teamId": team_id,
+                    "issueId": issue_id,
+                    "type": kind,
+                    "title": title,
+                    "body": body,
+                    "readAt": optional_iso(read),
+                    "snoozedUntil": optional_iso(snoozed),
+                    "archivedAt": optional_iso(archived),
+                    "createdAt": ms_to_iso(created),
+                    "updatedAt": optional_iso(updated),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+    let notification_preference: Option<(String, String, String, i64)> = sqlx::query_as(
+        r#"
+        SELECT "mutedTypes", "emailMuted", "browserMuted", "updatedAt"
+        FROM "NotificationPreference"
+        WHERE "userId" = ?
+        "#,
+    )
+    .bind(user_id)
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let notification_preference =
+        notification_preference.map(|(muted, email, browser, updated)| {
+            json!({
+                "mutedTypes": parse_redacted_json(&muted, json!([])),
+                "emailMuted": parse_redacted_json(&email, json!([])),
+                "browserMuted": parse_redacted_json(&browser, json!([])),
+                "updatedAt": ms_to_iso(updated),
+            })
+        });
+    let workspace_preferences: Vec<(String, String, i64)> = sqlx::query_as(
+        r#"
+        SELECT "workspaceId", "values", "updatedAt"
+        FROM "WorkspaceMemberPreference"
+        WHERE "userId" = ?
+        ORDER BY "workspaceId" ASC
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let workspace_preferences = workspace_preferences
+        .into_iter()
+        .map(|(workspace_id, values, updated)| {
+            json!({
+                "workspaceId": workspace_id,
+                "values": parse_redacted_json(&values, json!({})),
+                "updatedAt": ms_to_iso(updated),
+            })
+        })
+        .collect::<Vec<_>>();
+
+    let api_keys: Vec<(
+        String,
+        String,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        Option<i64>,
+        String,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT "id", "teamId", "name", "role", "lastUsedAt", "revokedAt", "oauthAppId",
+               "expiresAt", "scopes", "createdAt"
+        FROM "ApiKey"
+        WHERE "createdById" = ?
+        ORDER BY "createdAt" DESC
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let api_keys = api_keys
+        .into_iter()
+        .map(
+            |(
+                id,
+                team_id,
+                name,
+                role,
+                last_used,
+                revoked,
+                oauth_app_id,
+                expires,
+                scopes,
+                created,
+            )| {
+                json!({
+                    "id": id,
+                    "teamId": team_id,
+                    "name": name,
+                    "role": role,
+                    "oauthAppId": oauth_app_id,
+                    "scopes": parse_redacted_json(&scopes, json!([])),
+                    "lastUsedAt": optional_iso(last_used),
+                    "revokedAt": optional_iso(revoked),
+                    "expiresAt": optional_iso(expires),
+                    "createdAt": ms_to_iso(created),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+    let integration_credentials: Vec<(
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        i64,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT "id", "workspaceId", "teamId", "provider", "name", "keyVersion",
+               "lastUsedAt", "rotatedAt", "createdAt", "updatedAt"
+        FROM "IntegrationCredential"
+        WHERE "createdById" = ?
+        ORDER BY "createdAt" DESC
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let integration_credentials = integration_credentials
+        .into_iter()
+        .map(
+            |(
+                id,
+                workspace_id,
+                team_id,
+                provider,
+                name,
+                key_version,
+                last_used,
+                rotated,
+                created,
+                updated,
+            )| {
+                json!({
+                    "id": id,
+                    "workspaceId": workspace_id,
+                    "teamId": team_id,
+                    "provider": provider,
+                    "name": name,
+                    "keyVersion": key_version,
+                    "lastUsedAt": optional_iso(last_used),
+                    "rotatedAt": optional_iso(rotated),
+                    "createdAt": ms_to_iso(created),
+                    "updatedAt": ms_to_iso(updated),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+    let service_accounts: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT "id", "workspaceId", "name", "role", "scopes", "allowedTeamIds",
+               "allowedSpaceIds", "expiresAt", "lastUsedAt", "revokedAt", "createdAt", "updatedAt"
+        FROM "ServiceAccount"
+        WHERE "createdById" = ?
+        ORDER BY "createdAt" DESC
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let service_accounts = service_accounts
+        .into_iter()
+        .map(
+            |(
+                id,
+                workspace_id,
+                name,
+                role,
+                scopes,
+                teams,
+                spaces,
+                expires,
+                last_used,
+                revoked,
+                created,
+                updated,
+            )| {
+                json!({
+                    "id": id,
+                    "workspaceId": workspace_id,
+                    "name": name,
+                    "role": role,
+                    "scopes": parse_redacted_json(&scopes, json!([])),
+                    "allowedTeamIds": parse_redacted_json(&teams, json!([])),
+                    "allowedSpaceIds": parse_redacted_json(&spaces, json!([])),
+                    "expiresAt": optional_iso(expires),
+                    "lastUsedAt": optional_iso(last_used),
+                    "revokedAt": optional_iso(revoked),
+                    "createdAt": ms_to_iso(created),
+                    "updatedAt": ms_to_iso(updated),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+    let oauth_apps: Vec<(
+        String,
+        Option<String>,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<i64>,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT "id", "teamId", "isDynamic", "name", "clientId", "redirectUris",
+               "grantTypes", "responseTypes", "tokenEndpointAuthMethod", "lastUsedAt", "createdAt"
+        FROM "OAuthApp"
+        WHERE "createdById" = ?
+        ORDER BY "createdAt" DESC
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let oauth_apps = oauth_apps
+        .into_iter()
+        .map(
+            |(
+                id,
+                team_id,
+                dynamic,
+                name,
+                client_id,
+                redirects,
+                grants,
+                responses,
+                auth_method,
+                last_used,
+                created,
+            )| {
+                json!({
+                    "id": id,
+                    "teamId": team_id,
+                    "isDynamic": dynamic != 0,
+                    "name": name,
+                    "clientId": client_id,
+                    "redirectUris": parse_redacted_json(&redirects, json!([])),
+                    "grantTypes": parse_redacted_json(&grants, json!([])),
+                    "responseTypes": parse_redacted_json(&responses, json!([])),
+                    "authenticationMethod": auth_method,
+                    "lastUsedAt": optional_iso(last_used),
+                    "createdAt": ms_to_iso(created),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+    let two_factor: Option<(Option<i64>, i64)> =
+        sqlx::query_as(r#"SELECT "enabledAt", "createdAt" FROM "TwoFactor" WHERE "userId" = ?"#)
+            .bind(user_id)
+            .fetch_optional(db.reader())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let two_factor = two_factor.map(|(enabled, created)| {
+        json!({
+            "enabled": enabled.is_some(),
+            "enabledAt": optional_iso(enabled),
+            "createdAt": ms_to_iso(created),
+        })
+    });
+
+    let passkeys: Vec<(String, String, String, String, i64, i64, Option<i64>)> = sqlx::query_as(
+        r#"
+        SELECT "id", "name", "transports", "deviceType", "backedUp", "createdAt", "lastUsedAt"
+        FROM "Passkey"
+        WHERE "userId" = ?
+        ORDER BY "createdAt" DESC
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let passkeys = passkeys
+        .into_iter()
+        .map(
+            |(id, name, transports, device_type, backed_up, created, last_used)| {
+                json!({
+                    "id": id,
+                    "name": name,
+                    "transports": parse_redacted_json(&transports, json!([])),
+                    "deviceType": device_type,
+                    "backedUp": backed_up != 0,
+                    "createdAt": ms_to_iso(created),
+                    "lastUsedAt": optional_iso(last_used),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+    let external_accounts: Vec<(String, String, String, String, Option<i64>, Option<String>)> =
+        sqlx::query_as(
+            r#"
+            SELECT "id", "type", "provider", "providerAccountId", "expires_at", "scope"
+            FROM "Account"
+            WHERE "userId" = ?
+            ORDER BY "provider" ASC
+            "#,
+        )
+        .bind(user_id)
+        .fetch_all(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let external_accounts = external_accounts
+        .into_iter()
+        .map(
+            |(id, kind, provider, provider_account_id, expires, scope)| {
+                json!({
+                    "id": id,
+                    "type": kind,
+                    "provider": provider,
+                    "providerAccountId": provider_account_id,
+                    "expiresAt": optional_iso(expires),
+                    "scope": scope,
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+
+    let proposals: Vec<(
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT "id", "workspaceId", "teamId", "proposedById", "reviewedById", "kind",
+               "payload", "status", "reason", "baseRevision", "reviewedAt", "appliedAt",
+               "createdAt", "updatedAt"
+        FROM "ChangeProposal"
+        WHERE "proposedById" = ? OR "reviewedById" = ?
+        ORDER BY "createdAt" DESC
+        LIMIT 20000
+        "#,
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let proposals = proposals
+        .into_iter()
+        .map(
+            |(
+                id,
+                workspace_id,
+                team_id,
+                proposed_by,
+                reviewed_by,
+                kind,
+                payload,
+                status,
+                reason,
+                base_revision,
+                reviewed,
+                applied,
+                created,
+                updated,
+            )| {
+                json!({
+                    "id": id,
+                    "workspaceId": workspace_id,
+                    "teamId": team_id,
+                    "relationship": {
+                        "proposed": proposed_by.as_deref() == Some(user_id),
+                        "reviewed": reviewed_by.as_deref() == Some(user_id),
+                    },
+                    "kind": kind,
+                    "payload": parse_redacted_json(&payload, Value::Null),
+                    "status": status,
+                    "reason": reason,
+                    "baseRevision": base_revision,
+                    "reviewedAt": optional_iso(reviewed),
+                    "appliedAt": optional_iso(applied),
+                    "createdAt": ms_to_iso(created),
+                    "updatedAt": ms_to_iso(updated),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+
+    let teams = crate::teams::list_my_teams(db, user_id).await?;
+    Ok(json!({
+        "exportedAt": ms_to_iso(now_ms()),
+        "user": {
+            "id": id,
+            "email": email,
+            "name": name,
+            "image": image,
+            "emailVerifiedAt": optional_iso(email_verified),
+            "passwordChangedAt": optional_iso(password_changed),
+            "disabled": disabled != 0,
+            "externalId": external_id,
+            "createdAt": ms_to_iso(created),
+            "updatedAt": ms_to_iso(updated),
+        },
+        "teams": teams,
+        "sessions": sessions,
+        "trackedSessions": tracked_sessions,
+        "memberships": {
+            "teams": team_memberships,
+            "workspaces": workspace_memberships,
+        },
+        "authoredContent": {
+            "issues": issues,
+            "comments": comments,
+            "drafts": drafts,
+            "documentRevisions": document_revisions,
+            "documentComments": document_comments,
+            "initiativeUpdates": initiative_updates,
+            "projectUpdates": project_updates,
+        },
+        "notifications": notifications,
+        "notificationPreferences": {
+            "global": notification_preference,
+            "workspaces": workspace_preferences,
+        },
+        "credentials": {
+            "apiKeys": api_keys,
+            "integrationCredentials": integration_credentials,
+            "serviceAccounts": service_accounts,
+            "oauthApplications": oauth_apps,
+            "twoFactor": two_factor,
+        },
+        "passkeys": passkeys,
+        "externalAccounts": external_accounts,
+        "proposals": proposals,
+    }))
+}
 
 pub async fn update_profile(
     db: &Database,
@@ -329,22 +1399,261 @@ pub async fn update_profile(
     Ok(json!({ "ok": true, "updatedAt": ms_to_iso(now) }))
 }
 
-pub async fn erase_account(db: &Database, user_id: &str, confirmation: &str) -> DomainResult<()> {
+pub async fn erase_account(
+    db: &Database,
+    user_id: &str,
+    confirmation: &str,
+    password: &str,
+) -> DomainResult<Value> {
     if confirmation.trim() != "DELETE MY ACCOUNT" {
         return Err(DomainError::validation(
             "Type 'DELETE MY ACCOUNT' to confirm account erasure",
         ));
     }
+    let identity: Option<(String, Option<String>)> =
+        sqlx::query_as(r#"SELECT "email", "passwordHash" FROM "User" WHERE "id" = ?"#)
+            .bind(user_id)
+            .fetch_optional(db.reader())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((email, password_hash)) = identity else {
+        return Err(DomainError::not_found("User not found"));
+    };
+    let reauthenticated = match password_hash {
+        Some(password_hash) => crate::auth::verify_password(password, &password_hash),
+        None => password.trim().eq_ignore_ascii_case(&email),
+    };
+    if !reauthenticated {
+        return Err(DomainError::unauthorized(
+            "Current authentication confirmation is invalid",
+        ));
+    }
+
+    let sole_team_ownerships: Vec<(String,)> = sqlx::query_as(
+        r#"
+        SELECT t."name"
+        FROM "Membership" m
+        JOIN "Team" t ON t."id" = m."teamId"
+        WHERE m."userId" = ? AND m."role" = 'OWNER'
+          AND NOT EXISTS (
+            SELECT 1 FROM "Membership" other
+            WHERE other."teamId" = m."teamId"
+              AND other."role" = 'OWNER'
+              AND other."userId" <> m."userId"
+          )
+        ORDER BY t."name"
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let sole_workspace_ownerships: Vec<(String,)> = sqlx::query_as(
+        r#"
+        SELECT w."name"
+        FROM "WorkspaceMember" wm
+        JOIN "Workspace" w ON w."id" = wm."workspaceId"
+        WHERE wm."userId" = ? AND wm."role" = 'OWNER'
+          AND NOT EXISTS (
+            SELECT 1 FROM "WorkspaceMember" other
+            WHERE other."workspaceId" = wm."workspaceId"
+              AND other."role" = 'OWNER'
+              AND other."userId" <> wm."userId"
+          )
+        ORDER BY w."name"
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if !sole_team_ownerships.is_empty() || !sole_workspace_ownerships.is_empty() {
+        return Err(DomainError::conflict(
+            "Transfer sole team and workspace ownership before erasing this account",
+            None,
+        ));
+    }
+
+    let now = now_ms();
     let mut tx = db.begin_write().await?;
-    let _ = sqlx::query(r#"DELETE FROM "Session" WHERE "userId" = ?"#)
-        .bind(user_id)
-        .execute(tx.conn())
-        .await;
-    sqlx::query(r#"DELETE FROM "User" WHERE "id" = ?"#)
+    for table in [
+        "OAuthCode",
+        "Session",
+        "TrackedSession",
+        "Account",
+        "Passkey",
+        "TwoFactor",
+    ] {
+        let statement = format!(r#"DELETE FROM "{table}" WHERE "userId" = ?"#);
+        sqlx::query(&statement)
+            .bind(user_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    }
+    sqlx::query(r#"DELETE FROM "ApiKey" WHERE "createdById" = ?"#)
         .bind(user_id)
         .execute(tx.conn())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(
+        r#"
+        DELETE FROM "WorkspaceApiKey"
+        WHERE "membershipId" IN (SELECT "id" FROM "WorkspaceMember" WHERE "userId" = ?)
+        "#,
+    )
+    .bind(user_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(r#"UPDATE "ServiceAccount" SET "revokedAt" = ?, "updatedAt" = ? WHERE "createdById" = ? AND "revokedAt" IS NULL"#)
+        .bind(now)
+        .bind(now)
+        .bind(user_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    for table in [
+        "WorkspaceMemberPreference",
+        "NotificationPreference",
+        "Notification",
+        "IssueDraft",
+        "Favorite",
+        "PendingUpload",
+        "IssueSubscription",
+        "PlanningSubscription",
+        "DocumentView",
+        "IssuePresence",
+        "IssueReader",
+        "CommentReaction",
+        "CycleCapacity",
+        "AgentRun",
+        "Reminder",
+        "RecurringIssue",
+        "LinearExportRun",
+    ] {
+        let statement = format!(r#"DELETE FROM "{table}" WHERE "userId" = ?"#);
+        sqlx::query(&statement)
+            .bind(user_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    }
+    sqlx::query(r#"DELETE FROM "AgentClaim" WHERE "agentUserId" = ?"#)
+        .bind(user_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    for table in ["KnowledgeSpaceGrant", "DocumentGrant"] {
+        let statement =
+            format!(r#"DELETE FROM "{table}" WHERE "subjectType" = 'USER' AND "subjectId" = ?"#);
+        sqlx::query(&statement)
+            .bind(user_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    }
+    sqlx::query(r#"DELETE FROM "Membership" WHERE "userId" = ?"#)
+        .bind(user_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(r#"DELETE FROM "WorkspaceMember" WHERE "userId" = ?"#)
+        .bind(user_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(
+        r#"
+        UPDATE "ChangeProposal"
+        SET "proposedById" = CASE WHEN "proposedById" = ? THEN NULL ELSE "proposedById" END,
+            "reviewedById" = CASE WHEN "reviewedById" = ? THEN NULL ELSE "reviewedById" END,
+            "updatedAt" = ?
+        WHERE "proposedById" = ? OR "reviewedById" = ?
+        "#,
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .bind(now)
+    .bind(user_id)
+    .bind(user_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(
+        r#"
+        UPDATE "ExternalIdentity"
+        SET "userId" = CASE WHEN "userId" = ? THEN NULL ELSE "userId" END,
+            "matchedById" = CASE WHEN "matchedById" = ? THEN NULL ELSE "matchedById" END,
+            "updatedAt" = ?
+        WHERE "userId" = ? OR "matchedById" = ?
+        "#,
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .bind(now)
+    .bind(user_id)
+    .bind(user_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(r#"UPDATE "OAuthApp" SET "createdById" = NULL WHERE "createdById" = ?"#)
+        .bind(user_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(
+        r#"UPDATE "AuditLog" SET "actorLabel" = 'Deleted User', "metadata" = NULL WHERE "actorId" = ?"#,
+    )
+    .bind(user_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    for table in ["SavedView", "InsightReport", "Dashboard"] {
+        let delete_statement =
+            format!(r#"DELETE FROM "{table}" WHERE "ownerId" = ? AND "shared" = 0"#);
+        sqlx::query(&delete_statement)
+            .bind(user_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        let anonymize_statement =
+            format!(r#"UPDATE "{table}" SET "ownerId" = NULL WHERE "ownerId" = ?"#);
+        sqlx::query(&anonymize_statement)
+            .bind(user_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    }
+    sqlx::query(r#"DELETE FROM "VerificationToken" WHERE "identifier" IN (?, ?)"#)
+        .bind(&email)
+        .bind(format!("reset:{}", email.to_lowercase()))
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(
+        r#"
+        UPDATE "User"
+        SET "email" = ?, "name" = 'Deleted User', "image" = NULL,
+            "emailVerified" = NULL, "passwordHash" = NULL, "passwordChangedAt" = NULL,
+            "externalId" = NULL, "disabled" = 1, "updatedAt" = ?
+        WHERE "id" = ?
+        "#,
+    )
+    .bind(format!("deleted-{user_id}@invalid"))
+    .bind(now)
+    .bind(user_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
-    Ok(())
+    Ok(json!({
+        "erased": true,
+        "identity": "anonymized",
+        "retainedRecords": [
+            "authored content attributed to Deleted User",
+            "organization-owned resources created by the account",
+            "redacted audit history"
+        ]
+    }))
 }

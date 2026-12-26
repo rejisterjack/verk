@@ -1,0 +1,98 @@
+[
+  {
+    "sdkMethod": "listIssues",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/issues",
+    "operationId": "get_api_teams_teamid_issues"
+  },
+  {
+    "sdkMethod": "getIssue",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/issues/{issueId}",
+    "operationId": "get_api_teams_teamid_issues_issueid"
+  },
+  {
+    "sdkMethod": "createIssue",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/issues",
+    "operationId": "post_api_teams_teamid_issues"
+  },
+  {
+    "sdkMethod": "updateIssue",
+    "method": "PATCH",
+    "path": "/api/teams/{teamId}/issues/{issueId}",
+    "operationId": "patch_api_teams_teamid_issues_issueid"
+  },
+  {
+    "sdkMethod": "search",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/search",
+    "operationId": "get_api_teams_teamid_search"
+  },
+  {
+    "sdkMethod": "listPhases",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/projects/{projectId}/phases",
+    "operationId": "get_api_teams_teamid_projects_projectid_phases"
+  },
+  {
+    "sdkMethod": "createPhase",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/projects/{projectId}/phases",
+    "operationId": "post_api_teams_teamid_projects_projectid_phases"
+  },
+  {
+    "sdkMethod": "transitionPhase",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/phases/{phaseId}/transition",
+    "operationId": "post_api_teams_teamid_phases_phaseid_transition"
+  },
+  {
+    "sdkMethod": "requestContext",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/agent/context",
+    "operationId": "post_api_teams_teamid_agent_context"
+  },
+  {
+    "sdkMethod": "getPhaseReport",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/phases/{phaseId}/evaluate",
+    "operationId": "get_api_teams_teamid_phases_phaseid_evaluate"
+  },
+  {
+    "sdkMethod": "createShareLink",
+    "method": "POST",
+    "path": "/api/workspaces/{workspaceId}/knowledge/pages/{pageId}/share-links",
+    "operationId": "post_api_workspaces_workspaceid_knowledge_pages_pageid_share_links"
+  },
+  {
+    "sdkMethod": "revokeShareLink",
+    "method": "DELETE",
+    "path": "/api/workspaces/{workspaceId}/knowledge/pages/{pageId}/share-links",
+    "operationId": "delete_api_workspaces_workspaceid_knowledge_pages_pageid_share_links"
+  },
+  {
+    "sdkMethod": "listPhaseTemplates",
+    "method": "GET",
+    "path": "/api/workspaces/{workspaceId}/phase-templates",
+    "operationId": "get_api_workspaces_workspaceid_phase_templates"
+  },
+  {
+    "sdkMethod": "createPhaseTemplate",
+    "method": "POST",
+    "path": "/api/workspaces/{workspaceId}/phase-templates",
+    "operationId": "post_api_workspaces_workspaceid_phase_templates"
+  },
+  {
+    "sdkMethod": "instantiatePhaseTemplate",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/projects/{projectId}/phases/from-template",
+    "operationId": "post_api_teams_teamid_projects_projectid_phases_from_template"
+  },
+  {
+    "sdkMethod": "createProtectedProposal",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/proposals",
+    "operationId": "post_api_teams_teamid_proposals"
+  }
+]

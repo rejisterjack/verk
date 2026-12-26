@@ -511,6 +511,16 @@ fn to_items(values: Vec<serde_json::Value>) -> Vec<GqlJsonItem> {
 
 pub type VerkSchema = Schema<QueryRoot, MutationRoot, EmptySubscription>;
 
+/// Returns the deterministic SDL for the schema shared by both GraphQL HTTP routes.
+///
+/// Verk does not currently expose a separate Linear-compatible schema at `/api/graphql`;
+/// that route and `/api/teams/{teamId}/graphql` intentionally use the same roots.
+pub fn graphql_schema_sdl() -> String {
+    Schema::build(QueryRoot, MutationRoot, EmptySubscription)
+        .finish()
+        .sdl()
+}
+
 pub fn build_graphql_schema(services: AppServices) -> VerkSchema {
     Schema::build(QueryRoot, MutationRoot, EmptySubscription)
         .data(services)

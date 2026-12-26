@@ -1,0 +1,398 @@
+use serde_json::{Value, json};
+use verk_domain::{DomainError, Role, TeamActor, new_id};
+use verk_services::AppServices;
+use verk_services::auth::{authenticate_session, register_user, resolve_team_actor};
+use verk_services::import_export::{
+    CsvColumnMapping, MAX_CSV_BYTES, MAX_CSV_ROWS, create_import_run, import_csv_issues,
+    import_csv_issues_with_mapping, list_import_runs, plan_csv_import, process_linear_export_job,
+    run_import_step,
+};
+use verk_services::issues::{CreateIssueInput, create_issue};
+use verk_services::jobs::{EnqueueJobInput, enqueue_job};
+use verk_services::teams::{CreateTeamInput, create_team};
+
+async fn admin_fixture(suffix: &str) -> (AppServices, TeamActor, String) {
+    let services = AppServices::initialize_in_memory().await.unwrap();
+    let auth = register_user(
+        &services.db,
+        &format!("Import {suffix}"),
+        &format!("import-{suffix}@verk.local"),
+        "password123",
+    )
+    .await
+    .unwrap();
+    let principal = authenticate_session(&services.db, &auth.session_token)
+        .await
+        .unwrap();
+    let team = create_team(
+        &services.db,
+        &principal,
+        CreateTeamInput {
+            name: format!("Imports {suffix}"),
+            slug: None,
+            key: Some(format!("I{}", suffix.to_uppercase())),
+            workspace_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let actor = resolve_team_actor(&services.db, principal, &team.id, Role::Admin, None)
+        .await
+        .unwrap();
+    (services, actor, team.id)
+}
+
+#[test]
+fn csv_plan_uses_typed_mapping_and_reports_every_bad_row() {
+    let mapping = CsvColumnMapping {
+        title: "Work item".into(),
+        description: Some("Notes".into()),
+        status: Some("Phase".into()),
+        priority: Some("Rank".into()),
+        source_id: Some("External key".into()),
+    };
+    let csv = "External key,Work item,Notes,Phase,Rank\nA-1,Ship it,Multiline ok,In Review,2\nA-2,,Missing title,Unknown,9\nA-2,Duplicate source,Duplicate key,Done,Low\n";
+    let plan = plan_csv_import(csv, Some(mapping.clone())).unwrap();
+
+    assert_eq!(plan.mapping, mapping);
+    assert_eq!(plan.total_rows, 3);
+    assert_eq!(plan.valid_rows, 1);
+    assert!(!plan.ready);
+    assert_eq!(plan.source.byte_size, csv.len());
+    assert_eq!(plan.source.sha256.len(), 64);
+    assert_eq!(plan.errors.iter().filter(|error| error.row == 3).count(), 3);
+    assert!(
+        plan.errors
+            .iter()
+            .any(|error| error.row == 4 && error.code == "duplicate")
+    );
+
+    let same_plan = plan_csv_import(csv, Some(mapping)).unwrap();
+    assert_eq!(same_plan.source.sha256, plan.source.sha256);
+}
+
+#[test]
+fn csv_plan_enforces_hard_byte_and_row_limits() {
+    let oversized = format!("Title\n{}", "x".repeat(MAX_CSV_BYTES));
+    assert!(matches!(
+        plan_csv_import(&oversized, None),
+        Err(DomainError::Validation(message)) if message.contains("size limit")
+    ));
+
+    let mut too_many_rows = String::from("Title\n");
+    for index in 0..=MAX_CSV_ROWS {
+        too_many_rows.push_str(&format!("Issue {index}\n"));
+    }
+    assert!(matches!(
+        plan_csv_import(&too_many_rows, None),
+        Err(DomainError::Validation(message)) if message.contains("row limit")
+    ));
+}
+
+#[tokio::test]
+async fn csv_dry_run_and_row_errors_never_write_partial_issues() {
+    let (services, actor, team_id) = admin_fixture("dryrun").await;
+    let invalid = "Title,Status\nValid row,Todo\n,Done\n";
+    let report = import_csv_issues(&services.db, &actor, invalid, false)
+        .await
+        .unwrap();
+    assert_eq!(report["ready"], false);
+    assert_eq!(report["errors"][0]["row"], 3);
+
+    let valid = "Title,Status\nDry only,Todo\n";
+    let report = import_csv_issues_with_mapping(&services.db, &actor, valid, None, true, false)
+        .await
+        .unwrap();
+    assert_eq!(report["ready"], true);
+
+    let issue_count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "Issue" WHERE "teamId" = ?"#)
+        .bind(&team_id)
+        .fetch_one(services.db.reader())
+        .await
+        .unwrap();
+    let run_count: i64 =
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "ImportRun" WHERE "teamId" = ?"#)
+            .bind(&team_id)
+            .fetch_one(services.db.reader())
+            .await
+            .unwrap();
+    assert_eq!(issue_count, 0);
+    assert_eq!(run_count, 0);
+}
+
+#[tokio::test]
+async fn csv_commit_is_atomic_idempotent_and_checkpointed() {
+    let (services, actor, team_id) = admin_fixture("commit").await;
+    let csv = "ID,Title,Description,Status,Priority\nSRC-1,First,One,Todo,High\nSRC-2,Second,Two,Done,4\n";
+    let first = import_csv_issues(&services.db, &actor, csv, false)
+        .await
+        .unwrap();
+    assert_eq!(first["created"], 2);
+    assert_eq!(first["skipped"], 0);
+    assert_eq!(first["dryRun"], false);
+    assert!(first["checkpointId"].as_str().is_some());
+
+    let run_id = first["runId"].as_str().unwrap();
+    let run: (String, String, String, String, String) = sqlx::query_as(
+        r#"SELECT "status", "stage", "cursor", "counts", "report" FROM "ImportRun" WHERE "id" = ?"#,
+    )
+    .bind(run_id)
+    .fetch_one(services.db.reader())
+    .await
+    .unwrap();
+    assert_eq!(run.0, "completed");
+    assert_eq!(run.1, "done");
+    assert_eq!(
+        serde_json::from_str::<Value>(&run.2).unwrap()["complete"],
+        true
+    );
+    assert_eq!(serde_json::from_str::<Value>(&run.3).unwrap()["created"], 2);
+    assert_eq!(
+        serde_json::from_str::<Value>(&run.4).unwrap()["restartable"],
+        false
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&run.4).unwrap()["idempotentReplay"],
+        true
+    );
+
+    let mappings: i64 =
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "ImportMapping" WHERE "runId" = ?"#)
+            .bind(run_id)
+            .fetch_one(services.db.reader())
+            .await
+            .unwrap();
+    assert_eq!(mappings, 2);
+
+    let second = import_csv_issues(&services.db, &actor, csv, false)
+        .await
+        .unwrap();
+    assert_eq!(second["created"], 0);
+    assert_eq!(second["skipped"], 2);
+    let issue_count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "Issue" WHERE "teamId" = ?"#)
+        .bind(&team_id)
+        .fetch_one(services.db.reader())
+        .await
+        .unwrap();
+    assert_eq!(issue_count, 2);
+}
+
+#[tokio::test]
+async fn linear_exports_are_isolated_to_the_persisted_job_team() {
+    let services = AppServices::initialize_in_memory().await.unwrap();
+    let auth = register_user(
+        &services.db,
+        "Export Owner",
+        "export-owner@verk.local",
+        "password123",
+    )
+    .await
+    .unwrap();
+    let principal = authenticate_session(&services.db, &auth.session_token)
+        .await
+        .unwrap();
+    let alpha = create_team(
+        &services.db,
+        &principal,
+        CreateTeamInput {
+            name: "Export Alpha".into(),
+            slug: None,
+            key: Some("EXA".into()),
+            workspace_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let beta = create_team(
+        &services.db,
+        &principal,
+        CreateTeamInput {
+            name: "Export Beta".into(),
+            slug: None,
+            key: Some("EXB".into()),
+            workspace_id: Some(alpha.workspace_id.clone()),
+        },
+    )
+    .await
+    .unwrap();
+    let alpha_actor = resolve_team_actor(
+        &services.db,
+        principal.clone(),
+        &alpha.id,
+        Role::Member,
+        None,
+    )
+    .await
+    .unwrap();
+    let beta_actor = resolve_team_actor(&services.db, principal, &beta.id, Role::Member, None)
+        .await
+        .unwrap();
+    create_issue(
+        &services.db,
+        &alpha_actor,
+        CreateIssueInput {
+            title: "Alpha only".into(),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    create_issue(
+        &services.db,
+        &beta_actor,
+        CreateIssueInput {
+            title: "Beta only".into(),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+
+    let alpha_run = new_id();
+    enqueue_job(
+        &services.db,
+        EnqueueJobInput {
+            kind: "export.linear".into(),
+            payload: json!({ "runId": alpha_run, "teamId": alpha.id }),
+            team_id: Some(alpha.id.clone()),
+            workspace_id: Some(alpha.workspace_id.clone()),
+            run_at_ms: None,
+            max_attempts: None,
+            dedupe_key: None,
+        },
+    )
+    .await
+    .unwrap();
+    let beta_run = new_id();
+    enqueue_job(
+        &services.db,
+        EnqueueJobInput {
+            kind: "export.linear".into(),
+            payload: json!({ "runId": beta_run, "teamId": beta.id }),
+            team_id: Some(beta.id.clone()),
+            workspace_id: Some(beta.workspace_id.clone()),
+            run_at_ms: None,
+            max_attempts: None,
+            dedupe_key: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    process_linear_export_job(&services.db, &services.storage, &alpha_run)
+        .await
+        .unwrap();
+    process_linear_export_job(&services.db, &services.storage, &beta_run)
+        .await
+        .unwrap();
+    let alpha_payload: Value = serde_json::from_slice(
+        &services
+            .storage
+            .get(&format!("exports/linear/{}/{alpha_run}.json", alpha.id))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let beta_payload: Value = serde_json::from_slice(
+        &services
+            .storage
+            .get(&format!("exports/linear/{}/{beta_run}.json", beta.id))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(alpha_payload["teamId"], alpha.id);
+    assert_eq!(alpha_payload["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(alpha_payload["issues"][0]["title"], "Alpha only");
+    assert_eq!(beta_payload["teamId"], beta.id);
+    assert_eq!(beta_payload["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(beta_payload["issues"][0]["title"], "Beta only");
+
+    let mismatched_run = new_id();
+    enqueue_job(
+        &services.db,
+        EnqueueJobInput {
+            kind: "export.linear".into(),
+            payload: json!({ "runId": mismatched_run, "teamId": beta.id }),
+            team_id: Some(alpha.id.clone()),
+            workspace_id: Some(alpha.workspace_id.clone()),
+            run_at_ms: None,
+            max_attempts: None,
+            dedupe_key: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        process_linear_export_job(&services.db, &services.storage, &mismatched_run).await,
+        Err(DomainError::Forbidden(_))
+    ));
+}
+
+#[tokio::test]
+async fn unimplemented_import_execution_is_failed_truthfully_and_remains_retryable() {
+    let services = AppServices::initialize_in_memory().await.unwrap();
+    let auth = register_user(
+        &services.db,
+        "Import Owner",
+        "import-owner@verk.local",
+        "password123",
+    )
+    .await
+    .unwrap();
+    let principal = authenticate_session(&services.db, &auth.session_token)
+        .await
+        .unwrap();
+    let team = create_team(
+        &services.db,
+        &principal,
+        CreateTeamInput {
+            name: "Imports".into(),
+            slug: None,
+            key: Some("IMP".into()),
+            workspace_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let actor = resolve_team_actor(&services.db, principal, &team.id, Role::Admin, None)
+        .await
+        .unwrap();
+    let run_id = create_import_run(&services.db, &actor, "linear")
+        .await
+        .unwrap();
+
+    let error = run_import_step(&services.db, &run_id).await.unwrap_err();
+    assert!(matches!(error, DomainError::Unavailable(_)));
+    let row: (String, String, Option<String>, Option<i64>) = sqlx::query_as(
+        r#"SELECT "status", "stage", "error", "finishedAt" FROM "ImportRun" WHERE "id" = ? AND "teamId" = ?"#,
+    )
+    .bind(&run_id)
+    .bind(&team.id)
+    .fetch_one(services.db.reader())
+    .await
+    .unwrap();
+    assert_eq!(row.0, "failed");
+    assert_eq!(row.1, "source_required");
+    assert!(row.2.unwrap().contains("not implemented"));
+    assert!(row.3.is_some());
+
+    let retry_error = run_import_step(&services.db, &run_id).await.unwrap_err();
+    assert!(matches!(retry_error, DomainError::Unavailable(_)));
+
+    let listed = list_import_runs(&services.db, &actor).await.unwrap();
+    assert_eq!(listed[0]["status"], "failed");
+    assert_eq!(listed[0]["stage"], "source_required");
+    assert_eq!(listed[0]["report"]["implemented"], false);
+    assert_eq!(listed[0]["report"]["restartable"], false);
+    assert_eq!(listed[0]["report"]["retryable"], true);
+    assert_eq!(listed[0]["cursor"]["complete"], false);
+    assert!(
+        listed[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("not implemented")
+    );
+}

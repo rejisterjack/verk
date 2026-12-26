@@ -191,21 +191,29 @@ pub async fn login_with_password(
         return Err(DomainError::unauthorized("Invalid email or password"));
     }
 
-    let two_factor: Option<(String, Option<i64>)> =
-        sqlx::query_as(r#"SELECT "secret", "enabledAt" FROM "TwoFactor" WHERE "userId" = ?"#)
-            .bind(&id)
-            .fetch_optional(db.reader())
-            .await
-            .ok()
-            .flatten();
+    let two_factor: Option<(String, Option<i64>, i64)> = sqlx::query_as(
+        r#"SELECT "secret", "enabledAt", "lastStep" FROM "TwoFactor" WHERE "userId" = ?"#,
+    )
+    .bind(&id)
+    .fetch_optional(db.reader())
+    .await
+    .ok()
+    .flatten();
 
-    if let Some((secret, Some(_))) = two_factor {
+    let mut verified_totp_step = None;
+    if let Some((secret, Some(_), last_step)) = two_factor {
         let code = totp_code
             .filter(|c| !c.trim().is_empty())
             .ok_or_else(|| DomainError::unauthorized("Two-factor authentication code required"))?;
-        if !verify_totp(&secret, code) {
+        let Some(step) = verify_totp_step(&secret, code) else {
             return Err(DomainError::unauthorized("Invalid two-factor code"));
+        };
+        if step <= last_step {
+            return Err(DomainError::unauthorized(
+                "Two-factor code was already used",
+            ));
         }
+        verified_totp_step = Some(step);
     }
 
     let _ = user_agent;
@@ -215,6 +223,22 @@ pub async fn login_with_password(
     let expires_at = now + SESSION_TTL_MS;
 
     let mut tx = db.begin_write().await?;
+    if let Some(step) = verified_totp_step {
+        let updated = sqlx::query(
+            r#"UPDATE "TwoFactor" SET "lastStep" = ? WHERE "userId" = ? AND "lastStep" < ?"#,
+        )
+        .bind(step)
+        .bind(&id)
+        .bind(step)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if updated.rows_affected() == 0 {
+            return Err(DomainError::unauthorized(
+                "Two-factor code was already used",
+            ));
+        }
+    }
     sqlx::query(
         r#"INSERT INTO "Session" ("id", "sessionToken", "userId", "expires") VALUES (?, ?, ?, ?)"#,
     )
@@ -308,10 +332,11 @@ pub async fn authenticate_bearer(
         Option<i64>,
         Option<i64>,
         Option<String>,
+        String,
     )> = sqlx::query_as(
         r#"
         SELECT k."id", k."teamId", k."role", u."id", u."name", u."email",
-               k."revokedAt", k."expiresAt", k."oauthAppId"
+               k."revokedAt", k."expiresAt", k."oauthAppId", k."scopes"
         FROM "ApiKey" k
         JOIN "User" u ON u."id" = k."createdById"
         WHERE k."keyHash" = ? AND u."disabled" = 0
@@ -332,6 +357,7 @@ pub async fn authenticate_bearer(
         revoked_at,
         expires_at,
         oauth_app_id,
+        scopes_json,
     )) = api_key_row
     {
         if revoked_at.is_some() || expires_at.is_some_and(|exp| exp <= now) {
@@ -362,7 +388,8 @@ pub async fn authenticate_bearer(
                 },
                 api_key_id: Some(key_id),
                 service_account_id: None,
-                scopes: vec!["*".to_string()],
+                scopes: serde_json::from_str(&scopes_json)
+                    .unwrap_or_else(|_| vec!["*".to_string()]),
             },
             Some(team_id),
             Some(role),
@@ -664,22 +691,24 @@ pub async fn revoke_api_key(db: &Database, actor: &TeamActor, key_id: &str) -> D
 
 /// Pure RFC 6238 TOTP verification (30s step, ±1 window, Base32 secret).
 pub fn verify_totp(secret_b32: &str, code: &str) -> bool {
-    let Some(secret_bytes) = decode_base32(secret_b32) else {
-        return false;
-    };
+    verify_totp_step(secret_b32, code).is_some()
+}
+
+pub fn verify_totp_step(secret_b32: &str, code: &str) -> Option<i64> {
+    let secret_bytes = decode_base32(secret_b32)?;
     let clean_code = code.trim();
     if clean_code.len() != 6 || !clean_code.chars().all(|c| c.is_ascii_digit()) {
-        return false;
+        return None;
     }
     let step = (now_ms() / 1000) / 30;
     for offset in [-1i64, 0, 1] {
         let counter = (step + offset).max(0) as u64;
         let expected = hotp_sha1(&secret_bytes, counter);
         if constant_time_eq(expected.as_bytes(), clean_code.as_bytes()) {
-            return true;
+            return Some(counter as i64);
         }
     }
-    false
+    None
 }
 
 fn hotp_sha1(secret: &[u8], counter: u64) -> String {

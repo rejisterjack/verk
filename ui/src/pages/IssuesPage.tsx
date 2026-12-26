@@ -1,40 +1,148 @@
-import { type ChangeEvent, type FormEvent, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useReportError } from "../components/Toast";
+import { LoadError } from "../components/UI";
+import { Dialog } from "../components/Dialog";
+import { userMessage } from "../lib/api";
+import {
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Issue, type Team } from "../lib/api";
+import { MarkdownView } from "../lib/markdown";
+import {
+  IconActivity,
+  IconExternal,
+  IconSplit,
+  IconFilter,
+  IconArchive,
+  IconBoard,
+  IconChevronDown,
+  IconChevronRight,
+  IconIssues,
+  IconList,
+  IconMessage,
+  IconPaperclip,
+  IconPlus,
+  IconRefresh,
+  IconSearch,
+  IconTrash,
+  IconUpload,
+  IconX,
+  PRIORITIES,
+  PriorityIcon,
+  priorityLabel,
+  StatusIcon,
+  statusLabel,
+  WORKFLOW_STATUSES,
+} from "../components/Icons";
+import { useToast } from "../components/Toast";
+import {
+  Avatar,
+  Breadcrumb,
+  Badge,
+  Button,
+  CopyButton,
+  EmptyState,
+  formatRelativeTime,
+  Kbd,
+  SkeletonRows,
+} from "../components/UI";
 
-const STATUSES = ["BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"] as const;
-const PRIORITIES = ["NONE", "URGENT", "HIGH", "MEDIUM", "LOW"] as const;
+const GROUP_ORDER = ["IN_PROGRESS", "TODO", "BACKLOG", "DONE", "CANCELLED"] as const;
+
+function isEditable(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  return (
+    el.tagName === "INPUT" ||
+    el.tagName === "TEXTAREA" ||
+    el.tagName === "SELECT" ||
+    el.isContentEditable
+  );
+}
 
 export function IssuesPage({ mode }: { mode: "list" | "board" }) {
   const { team } = useOutletContext<{ team: Team }>();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const qc = useQueryClient();
+  const { toast } = useToast();
+  const reportError = useReportError();
 
+  const [creating, setCreating] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(() =>
+    ["status", "priority", "search", "includeArchived"].some((k) => searchParams.has(k)),
+  );
+  const [confirmDelete, setConfirmDelete] = useState(false);
   // Create form
+  const [newDescription, setNewDescription] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newPriority, setNewPriority] = useState("MEDIUM");
   const [newStatus, setNewStatus] = useState("TODO");
 
-  // Filters & bulk selection
-  const [filterSearch, setFilterSearch] = useState("");
-  const [filterStatus, setFilterStatus] = useState("");
-  const [filterPriority, setFilterPriority] = useState("");
-  const [includeArchived, setIncludeArchived] = useState(false);
+  // Keep the URL authoritative for saved views and browser history.
+  const filterSearch = searchParams.get("search") ?? "";
+  const filterStatus = searchParams.get("status") ?? "";
+  const filterPriority = searchParams.get("priority") ?? "";
+  const includeArchived = searchParams.get("includeArchived") === "true";
+  const setFilter = (key: string, value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setSearchParams(next, { replace: true });
+  };
+  const clearFilters = () => {
+    const next = new URLSearchParams(searchParams);
+    for (const key of ["status", "priority", "search", "includeArchived"]) next.delete(key);
+    setSearchParams(next, { replace: true });
+  };
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [focusedIdx, setFocusedIdx] = useState<number>(-1);
+  const [statusMenuIssueId, setStatusMenuIssueId] = useState<string | null>(null);
+
+  // Drag & drop state
+  const [dragIssueId, setDragIssueId] = useState<string | null>(null);
+  const [dropStatus, setDropStatus] = useState<string | null>(null);
 
   // Detail drawer state
   const [selected, setSelected] = useState<Issue | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editDesc, setEditDesc] = useState("");
+  const [descMode, setDescMode] = useState<"write" | "preview">("write");
   const [drawerTab, setDrawerTab] = useState<"comments" | "attachments" | "activity">("comments");
   const [commentText, setCommentText] = useState("");
   const [conflictBanner, setConflictBanner] = useState<string | null>(null);
 
+  const issueId = searchParams.get("issue");
+  const fullPage = searchParams.get("view") === "full";
+  const drafts = useRef(
+    new Map<string, { title: string; description: string; comment: string; base: Issue }>(),
+  );
+  const opener = useRef<HTMLElement | null>(null);
+  const inspector = useRef<HTMLElement>(null);
   const openDetail = (issue: Issue) => {
-    setSelected(issue);
-    setEditTitle(issue.title);
-    setEditDesc(issue.description);
-    setConflictBanner(null);
+    if (issueId === issue.id) return;
+    const next = new URLSearchParams(searchParams);
+    next.set("issue", issue.id);
+    setSearchParams(next);
+  };
+  const closeDetail = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("issue");
+    next.delete("view");
+    setSearchParams(next, { replace: true });
+  };
+  const toggleExpanded = () => {
+    const next = new URLSearchParams(searchParams);
+    if (fullPage) next.delete("view");
+    else next.set("view", "full");
+    setSearchParams(next, { replace: true });
   };
 
   const qs = new URLSearchParams();
@@ -50,6 +158,119 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         `/api/teams/${team.id}/issues${qs.toString() ? `?${qs.toString()}` : ""}`,
       ),
   });
+
+  const issues = useMemo(() => issuesQuery.data?.issues ?? [], [issuesQuery.data?.issues]);
+
+  const match = issues.find((issue) => issue.id === issueId);
+  const detailQuery = useQuery({
+    queryKey: ["issue-detail", team.id, issueId],
+    enabled: Boolean(issueId && !match && !issuesQuery.isPending),
+    queryFn: () =>
+      apiFetch<{ issue: Issue }>(`/api/teams/${team.id}/issues/${encodeURIComponent(issueId!)}`),
+    retry: false,
+  });
+  // Keep drafts in this team's mounted view, including the revision they were
+  // written against. Switching views must never silently rebase unsaved edits.
+  useEffect(() => {
+    if (!selected) return;
+    if (selected.title !== editTitle || selected.description !== editDesc || commentText) {
+      drafts.current.set(selected.id, {
+        title: editTitle,
+        description: editDesc,
+        comment: commentText,
+        base: selected,
+      });
+    } else drafts.current.delete(selected.id);
+  }, [selected, editTitle, editDesc, commentText]);
+
+  const target = match ?? detailQuery.data?.issue;
+  useEffect(() => {
+    if (issueId === selected?.id) return;
+    if (!issueId) {
+      setSelected(null);
+      setConflictBanner(null);
+      opener.current?.focus({ preventScroll: true });
+      opener.current = null;
+      return;
+    }
+    if (!target) {
+      setSelected(null);
+      return;
+    }
+    if (!opener.current && document.activeElement instanceof HTMLElement)
+      opener.current = document.activeElement;
+    const draft = drafts.current.get(target.id);
+    setSelected(draft?.base ?? target);
+    setEditTitle(draft?.title ?? target.title);
+    setEditDesc(draft?.description ?? target.description);
+    setCommentText(draft?.comment ?? "");
+    setDrawerTab("comments");
+    setDescMode("write");
+    setConflictBanner(null);
+    setStatusMenuIssueId(null);
+  }, [issueId, target, selected?.id]);
+  useEffect(() => {
+    if (selected) inspector.current?.focus({ preventScroll: true });
+  }, [selected?.id]);
+
+  const flatOrderedIssues = useMemo(() => {
+    if (mode === "board") return issues;
+    return GROUP_ORDER.flatMap((status) =>
+      collapsedGroups[status] ? [] : issues.filter((i) => i.status === status),
+    );
+  }, [issues, mode, collapsedGroups]);
+
+  // Close popovers on outside click
+  useEffect(() => {
+    if (!statusMenuIssueId) return;
+    const onClick = () => setStatusMenuIssueId(null);
+    window.addEventListener("click", onClick);
+    return () => window.removeEventListener("click", onClick);
+  }, [statusMenuIssueId]);
+
+  // Keyboard shortcuts: J/K select, Enter open, X toggle check, Esc close
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      if (isEditable(e.target) && e.key !== "Escape") return;
+
+      if (e.key === "Escape") {
+        if (statusMenuIssueId) setStatusMenuIssueId(null);
+        else if (issueId) closeDetail();
+        else if (filterOpen) setFilterOpen(false);
+        return;
+      }
+
+      if (e.key.toLowerCase() === "c" && !selected) {
+        e.preventDefault();
+        setCreating(true);
+        return;
+      }
+      if (selected || (e.key === "Enter" && (e.target as HTMLElement).closest("button, a"))) return;
+      if (mode !== "list" || flatOrderedIssues.length === 0) return;
+      const k = e.key.toLowerCase();
+      if (k === "j") {
+        e.preventDefault();
+        setFocusedIdx((prev) => Math.min(prev + 1, flatOrderedIssues.length - 1));
+      } else if (k === "k") {
+        e.preventDefault();
+        setFocusedIdx((prev) => (prev <= 0 ? 0 : prev - 1));
+      } else if (e.key === "Enter" && focusedIdx >= 0 && flatOrderedIssues[focusedIdx]) {
+        e.preventDefault();
+        openDetail(flatOrderedIssues[focusedIdx]);
+      } else if (k === "x" && focusedIdx >= 0 && flatOrderedIssues[focusedIdx]) {
+        e.preventDefault();
+        const id = flatOrderedIssues[focusedIdx].id;
+        setCheckedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [flatOrderedIssues, focusedIdx, mode, selected, statusMenuIssueId, searchParams, filterOpen]);
+  useEffect(() => {
+    document.querySelector("[data-issue-focused=true]")?.scrollIntoView({ block: "nearest" });
+  }, [focusedIdx]);
 
   const commentsQuery = useQuery({
     queryKey: ["comments", team.id, selected?.id],
@@ -102,18 +323,33 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       apiFetch<{ issue: Issue }>(`/api/teams/${team.id}/issues`, {
         method: "POST",
         body: JSON.stringify({
-          title: newTitle,
+          title: newTitle.trim(),
+          description: newDescription.trim(),
           priority: newPriority,
           status: newStatus,
         }),
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      setCreating(false);
       setNewTitle("");
+      setNewDescription("");
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+      toast({
+        title: `Created ${res.issue.identifier}`,
+        description: `Added to ${statusLabel(res.issue.status)}`,
+        tone: "success",
+      });
+    },
+    onError: (err) => {
+      toast({
+        title: "Failed to create issue",
+        description: userMessage(err),
+        tone: "danger",
+      });
     },
   });
 
-  // Board move sends strictly { status, order } with If-Match revision check
+  // Board / status move sends strictly { status, order } with If-Match revision check
   const moveMut = useMutation({
     mutationFn: ({ issue, status }: { issue: Issue; status: string }) =>
       apiFetch<{ issue: Issue }>(`/api/teams/${team.id}/issues/${issue.id}`, {
@@ -123,11 +359,38 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       }),
     onSuccess: (res) => {
       setConflictBanner(null);
-      if (selected?.id === res.issue.id) openDetail(res.issue);
+      setSelected((current) => (current?.id === res.issue.id ? res.issue : current));
+      void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+      toast({
+        title: `${res.issue.identifier} moved to ${statusLabel(res.issue.status)}`,
+        tone: "default",
+        durationMs: 2200,
+      });
+    },
+    onError: (err) => {
+      const msg = userMessage(err);
+      toast({ title: "Couldn’t move issue", description: msg, tone: "warning" });
+      void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+    },
+  });
+
+  const priorityMut = useMutation({
+    mutationFn: ({ issue, priority }: { issue: Issue; priority: string }) =>
+      apiFetch<{ issue: Issue }>(`/api/teams/${team.id}/issues/${issue.id}`, {
+        method: "PATCH",
+        ifMatchRevision: issue.revision,
+        body: JSON.stringify({ priority }),
+      }),
+    onSuccess: (res) => {
+      setSelected((current) => (current?.id === res.issue.id ? res.issue : current));
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
     },
     onError: (err) => {
-      setConflictBanner(err instanceof Error ? err.message : "Update conflict");
+      toast({
+        title: "Failed to update priority",
+        description: userMessage(err),
+        tone: "warning",
+      });
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
     },
   });
@@ -141,30 +404,34 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       }),
     onSuccess: (res) => {
       setConflictBanner(null);
-      openDetail(res.issue);
+      drafts.current.delete(res.issue.id);
+      setSelected((current) => (current?.id === res.issue.id ? res.issue : current));
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+      toast({ title: `Saved ${res.issue.identifier}`, tone: "success", durationMs: 2000 });
     },
     onError: (err) => {
-      setConflictBanner(err instanceof Error ? err.message : "Save conflict");
+      const msg = userMessage(err);
+      setConflictBanner(msg);
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
     },
   });
 
   const bulkMut = useMutation({
-    mutationFn: ({
-      action,
-      patch,
-    }: {
-      action: string;
-      patch?: Record<string, unknown>;
-    }) =>
+    mutationFn: ({ action, patch }: { action: string; patch?: Record<string, unknown> }) =>
       apiFetch(`/api/teams/${team.id}/issues/bulk`, {
         method: "POST",
         body: JSON.stringify({ issueIds: checkedIds, action, patch }),
       }),
-    onSuccess: () => {
+    onSuccess: (_, vars) => {
+      const count = checkedIds.length;
       setCheckedIds([]);
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+      toast({
+        title: `Updated ${count} issue${count === 1 ? "" : "s"}`,
+        description:
+          vars.action === "delete" ? "Moved to Recently deleted" : "Your changes were saved.",
+        tone: "success",
+      });
     },
   });
 
@@ -192,12 +459,11 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     });
     e.target.value = "";
     void qc.invalidateQueries({ queryKey: ["attachments", team.id, selected.id] });
+    toast({ title: "Attachment uploaded", description: file.name, tone: "success" });
   };
 
   const toggleChecked = (id: string) => {
-    setCheckedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
+    setCheckedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
   const handleCreate = (e: FormEvent) => {
@@ -206,263 +472,644 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     createMut.mutate();
   };
 
-  const issues = issuesQuery.data?.issues ?? [];
+  const quickAddToStatus = (status: string) => {
+    setNewStatus(status);
+    setCreating(true);
+  };
+
+  // Drag-and-drop handlers for Kanban board
+  const onDragStart = (e: DragEvent, issue: Issue) => {
+    setDragIssueId(issue.id);
+    e.dataTransfer.setData("text/plain", issue.id);
+    e.dataTransfer.effectAllowed = "move";
+  };
+
+  const onDragOverCol = (e: DragEvent, status: string) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    if (dropStatus !== status) setDropStatus(status);
+  };
+
+  const onDropCol = (e: DragEvent, targetStatus: string) => {
+    e.preventDefault();
+    const id = e.dataTransfer.getData("text/plain") || dragIssueId;
+    setDragIssueId(null);
+    setDropStatus(null);
+    if (!id) return;
+    const issue = issues.find((i) => i.id === id);
+    if (!issue || issue.status === targetStatus) return;
+    moveMut.mutate({ issue, status: targetStatus });
+  };
+
+  useEffect(() => {
+    setCheckedIds((ids) =>
+      ids.length ? ids.filter((id) => issues.some((issue) => issue.id === id)) : ids,
+    );
+  }, [issues]);
+
+  const hasActiveFilters = Boolean(
+    filterSearch.trim() || filterStatus || filterPriority || includeArchived,
+  );
+
+  const isDirty = Boolean(
+    selected && (editTitle !== selected.title || editDesc !== selected.description),
+  );
+
+  const base = `/t/${team.slug}`;
 
   return (
-    <div className="flex h-full flex-col">
-      <header className="space-y-2 border-b border-separator bg-surface px-6 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-base font-semibold">
-              {mode === "board" ? "Board" : "Issues"}
-            </h1>
-            <p className="text-xs text-muted">{issues.length} issues shown</p>
+    <div
+      className="issue-workspace relative flex h-full flex-col overflow-hidden"
+      data-expanded={!!selected && fullPage}
+    >
+      {/* Top Toolbar */}
+      <header className="shrink-0 border-b border-separator bg-background/95 backdrop-blur-sm">
+        <div className="section-header flex flex-wrap items-center justify-between gap-3 py-2">
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Breadcrumb />
+              {mode === "board" ? (
+                <IconBoard className="text-muted" size={15} />
+              ) : (
+                <IconIssues className="text-muted" size={15} />
+              )}
+              <h1 className="text-[14px] font-semibold tracking-tight text-foreground">
+                {mode === "board" ? "Board" : "Issues"}
+              </h1>
+              <span className="rounded-full bg-surface px-2 py-0.5 font-mono text-[11px] font-medium text-muted">
+                {issues.length}
+              </span>
+            </div>
+
+            {/* Segmented List / Board switcher */}
+            <div
+              aria-label="Issue layout"
+              className="inline-flex rounded-md border border-separator bg-surface p-0.5"
+              role="group"
+            >
+              <button
+                aria-pressed={mode === "list"}
+                className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                  mode === "list"
+                    ? "bg-overlay text-foreground shadow-card"
+                    : "text-muted hover:text-foreground"
+                }`}
+                onClick={() =>
+                  navigate({ pathname: `${base}/issues`, search: searchParams.toString() })
+                }
+                type="button"
+              >
+                <IconList size={12} />
+                <span>List</span>
+              </button>
+              <button
+                aria-pressed={mode === "board"}
+                className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                  mode === "board"
+                    ? "bg-overlay text-foreground shadow-card"
+                    : "text-muted hover:text-foreground"
+                }`}
+                onClick={() =>
+                  navigate({ pathname: `${base}/board`, search: searchParams.toString() })
+                }
+                type="button"
+              >
+                <IconBoard size={12} />
+                <span>Board</span>
+              </button>
+            </div>
           </div>
 
-          <form className="flex flex-wrap items-center gap-2" onSubmit={handleCreate}>
+          <div className="flex items-center gap-2">
+            <Button
+              aria-expanded={filterOpen}
+              variant={hasActiveFilters ? "subtle" : "ghost"}
+              onClick={() => setFilterOpen(!filterOpen)}
+            >
+              <IconFilter size={14} /> Filter{hasActiveFilters && ` (${qs.size})`}
+            </Button>
+            <Button variant="primary" title="New issue (C)" onClick={() => setCreating(true)}>
+              <IconPlus size={14} />
+              New issue
+            </Button>
+          </div>
+        </div>
+
+        {/* Filter Bar */}
+        {filterOpen && (
+          <div
+            className="flex min-h-[var(--filters-row-h)] flex-wrap items-center gap-2 border-t border-separator/70 bg-surface/50 px-5 py-1.5 text-[12px]"
+            data-issue-filters
+          >
+            <div className="relative flex items-center">
+              <IconSearch className="pointer-events-none absolute left-2 text-muted" size={12} />
+              <input
+                aria-label="Filter issues"
+                className="h-7 w-48 rounded-md border border-separator bg-field-background pr-2 pl-7 text-[12px] text-foreground placeholder:text-muted focus:border-accent focus:outline-none sm:w-56"
+                onChange={(e) => setFilter("search", e.target.value)}
+                placeholder="Filter title or description…"
+                value={filterSearch}
+              />
+            </div>
+
+            <select
+              aria-label="Filter by status"
+              className="h-7 rounded-md border border-separator bg-field-background px-2 text-[12px] text-foreground focus:border-accent focus:outline-none"
+              onChange={(e) => setFilter("status", e.target.value)}
+              value={filterStatus}
+            >
+              <option value="">All statuses</option>
+              {WORKFLOW_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {statusLabel(s)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by priority"
+              className="h-7 rounded-md border border-separator bg-field-background px-2 text-[12px] text-foreground focus:border-accent focus:outline-none"
+              onChange={(e) => setFilter("priority", e.target.value)}
+              value={filterPriority}
+            >
+              <option value="">All priorities</option>
+              {PRIORITIES.map((p) => (
+                <option key={p} value={p}>
+                  {priorityLabel(p)}
+                </option>
+              ))}
+            </select>
+
+            <label className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-separator bg-field-background px-2.5 text-[12px] text-muted transition-colors hover:text-foreground">
+              <input
+                checked={includeArchived}
+                className="accent-[var(--accent)]"
+                onChange={(e) => setFilter("includeArchived", e.target.checked ? "true" : "")}
+                type="checkbox"
+              />
+              <span>Archived</span>
+            </label>
+
+            {hasActiveFilters && (
+              <Button onClick={clearFilters} size="xs" variant="ghost">
+                <IconX size={11} />
+                Clear filters
+              </Button>
+            )}
+
+            {mode === "list" && (
+              <div className="ml-auto hidden items-center gap-2 text-[11px] text-muted lg:flex">
+                <span className="flex items-center gap-1">
+                  <Kbd>J</Kbd>
+                  <Kbd>K</Kbd> navigate
+                </span>
+                <span className="flex items-center gap-1">
+                  <Kbd>Enter</Kbd> open
+                </span>
+                <span className="flex items-center gap-1">
+                  <Kbd>X</Kbd> select
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </header>
+
+      {creating && (
+        <Dialog title="New issue" onClose={() => setCreating(false)}>
+          <form className="flex flex-wrap items-center gap-1.5" onSubmit={handleCreate}>
             <input
-              className="w-60 rounded-md border border-separator bg-background px-3 py-1.5 text-xs focus:border-accent focus:outline-none"
+              data-initial-focus
+              aria-label="New issue title"
+              className="h-10 w-full rounded-md border border-transparent bg-transparent px-2 text-[16px] font-semibold text-foreground placeholder:text-muted transition-colors focus:border-accent focus:outline-none"
               onChange={(e) => setNewTitle(e.target.value)}
               placeholder="New issue title…"
               value={newTitle}
             />
+            <textarea
+              aria-label="New issue description"
+              placeholder="Add a description…"
+              value={newDescription}
+              onChange={(event) => setNewDescription(event.target.value)}
+              className="mb-3 min-h-20 w-full resize-y rounded-md border border-transparent bg-transparent px-2 py-1.5 text-[14px] placeholder:text-muted"
+            />
             <select
-              className="rounded-md border border-separator bg-background px-2 py-1.5 text-xs"
+              aria-label="New issue status"
+              className="h-7 rounded-md border border-separator bg-field-background px-2.5 pr-6 text-[12px] text-foreground shadow-card focus:border-accent focus:outline-none"
               onChange={(e) => setNewStatus(e.target.value)}
               value={newStatus}
             >
-              {STATUSES.map((s) => (
+              {WORKFLOW_STATUSES.map((s) => (
                 <option key={s} value={s}>
-                  {s}
+                  {statusLabel(s)}
                 </option>
               ))}
             </select>
             <select
-              className="rounded-md border border-separator bg-background px-2 py-1.5 text-xs"
+              aria-label="New issue priority"
+              className="h-7 rounded-md border border-separator bg-field-background px-2.5 pr-6 text-[12px] text-foreground shadow-card focus:border-accent focus:outline-none"
               onChange={(e) => setNewPriority(e.target.value)}
               value={newPriority}
             >
               {PRIORITIES.map((p) => (
                 <option key={p} value={p}>
-                  {p}
+                  {priorityLabel(p)}
                 </option>
               ))}
             </select>
-            <button
-              className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground hover:opacity-90"
+            <Button
+              className="ml-auto"
+              disabled={!newTitle.trim()}
+              loading={createMut.isPending}
+              size="sm"
               type="submit"
+              variant="primary"
             >
+              <IconPlus size={13} />
               Create
-            </button>
+            </Button>
           </form>
-        </div>
+        </Dialog>
+      )}
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <input
-            className="w-48 rounded-md border border-separator bg-background px-2.5 py-1 text-xs focus:border-accent focus:outline-none"
-            onChange={(e) => setFilterSearch(e.target.value)}
-            placeholder="Filter title/description…"
-            value={filterSearch}
-          />
-          <select
-            className="rounded-md border border-separator bg-background px-2 py-1 text-xs"
-            onChange={(e) => setFilterStatus(e.target.value)}
-            value={filterStatus}
+      {/* Optimistic Conflict Banner */}
+      {(conflictBanner || detailQuery.isError) && (
+        <div
+          className="flex items-center justify-between gap-3 border-b border-warning/30 bg-warning-soft px-5 py-2 text-[12px] text-warning-soft-foreground"
+          role="alert"
+        >
+          <span>{conflictBanner ?? "This issue can’t be opened."}</span>
+          <Button
+            onClick={() => {
+              if (detailQuery.isError) {
+                closeDetail();
+                return;
+              }
+              if (match) {
+                setSelected(match);
+                setEditTitle(match.title);
+                setEditDesc(match.description);
+              }
+              setConflictBanner(null);
+              void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+            }}
+            size="xs"
+            variant="secondary"
           >
-            <option value="">All statuses</option>
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <select
-            className="rounded-md border border-separator bg-background px-2 py-1 text-xs"
-            onChange={(e) => setFilterPriority(e.target.value)}
-            value={filterPriority}
-          >
-            <option value="">All priorities</option>
-            {PRIORITIES.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-          <label className="flex items-center gap-1.5 text-muted">
-            <input
-              checked={includeArchived}
-              onChange={(e) => setIncludeArchived(e.target.checked)}
-              type="checkbox"
-            />
-            Archived
-          </label>
-
-          {checkedIds.length > 0 && (
-            <div className="ml-auto flex items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1">
-              <span className="font-mono text-[11px] font-medium">
-                {checkedIds.length} selected
-              </span>
-              <button
-                className="rounded-md bg-accent px-2 py-0.5 text-[11px] text-accent-foreground"
-                onClick={() =>
-                  bulkMut.mutate({ action: "update", patch: { status: "DONE" } })
-                }
-                type="button"
-              >
-                Mark Done
-              </button>
-              <button
-                className="rounded-md border border-separator bg-overlay px-2 py-0.5 text-[11px]"
-                onClick={() => bulkMut.mutate({ action: "archive" })}
-                type="button"
-              >
-                Archive
-              </button>
-              <button
-                className="rounded-md border border-danger/40 bg-danger/10 px-2 py-0.5 text-[11px] text-danger"
-                onClick={() => bulkMut.mutate({ action: "delete" })}
-                type="button"
-              >
-                Delete
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
-
-      {conflictBanner && (
-        <div className="border-b border-warning/40 bg-warning/10 px-6 py-2 text-xs text-warning">
-          Optimistic concurrency conflict: {conflictBanner} (refreshed latest server state)
+            <IconRefresh size={11} />
+            {detailQuery.isError ? "Dismiss" : "Reload and discard edits"}
+          </Button>
         </div>
       )}
 
-      <div className="flex flex-1 overflow-hidden">
-        <div className="flex-1 overflow-auto p-6">
-          {mode === "list" ? (
-            <div className="overflow-hidden rounded-lg border border-separator bg-overlay">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-separator bg-surface text-muted">
-                  <tr>
-                    <th className="w-8 px-3 py-2" />
-                    <th className="px-3 py-2 font-medium">Key</th>
-                    <th className="px-3 py-2 font-medium">Title</th>
-                    <th className="px-3 py-2 font-medium">Status</th>
-                    <th className="px-3 py-2 font-medium">Priority</th>
-                    <th className="px-3 py-2 font-medium">Rev</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-separator">
-                  {issues.map((issue) => (
-                    <tr
-                      key={issue.id}
-                      className="cursor-pointer hover:bg-default/60"
-                      onClick={() => openDetail(issue)}
-                    >
-                      <td
-                        className="px-3 py-2"
-                        onClick={(e) => e.stopPropagation()}
+      {/* Main Content + Inspector Split */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div
+          className={`issue-canvas verk-scroll-thin min-w-0 flex-1 overflow-auto ${mode === "board" ? "p-4" : ""}`}
+        >
+          {issuesQuery.isError ? (
+            <LoadError query={issuesQuery} />
+          ) : issuesQuery.isLoading ? (
+            <SkeletonRows count={7} />
+          ) : issues.length === 0 ? (
+            <EmptyState
+              action={
+                hasActiveFilters ? (
+                  <Button onClick={clearFilters} variant="secondary">
+                    Clear filters
+                  </Button>
+                ) : (
+                  <Button onClick={() => setCreating(true)} variant="primary">
+                    <IconPlus size={13} />
+                    Create your first issue
+                  </Button>
+                )
+              }
+              description={
+                hasActiveFilters
+                  ? "No issues match your current filters. Try loosening them or clearing search."
+                  : "Create an issue to track a task, report a bug or capture an idea."
+              }
+              icon={<IconIssues size={18} />}
+              title={hasActiveFilters ? "No matches found" : "No issues yet"}
+            />
+          ) : mode === "list" ? (
+            /* ── Grouped Linear-Style List View ───────────────────────────── */
+            <div className="issue-list">
+              {GROUP_ORDER.map((status) => {
+                const groupIssues = issues.filter((i) => i.status === status);
+                if (groupIssues.length === 0) return null;
+                const isCollapsed = Boolean(collapsedGroups[status]);
+
+                return (
+                  <section key={status} className="border-b border-separator">
+                    {/* Group Header */}
+                    <div className="flex h-9 items-center justify-between border-b border-separator/80 bg-surface/80 px-5">
+                      <button
+                        aria-expanded={!isCollapsed}
+                        className="flex items-center gap-2 text-[12px] font-semibold text-foreground transition-opacity hover:opacity-80"
+                        onClick={() =>
+                          setCollapsedGroups((prev) => ({
+                            ...prev,
+                            [status]: !prev[status],
+                          }))
+                        }
+                        type="button"
                       >
-                        <input
-                          checked={checkedIds.includes(issue.id)}
-                          onChange={() => toggleChecked(issue.id)}
-                          type="checkbox"
-                        />
-                      </td>
-                      <td className="px-3 py-2 font-mono text-muted">
-                        {issue.identifier}
-                      </td>
-                      <td className="px-3 py-2 font-medium text-foreground">
-                        {issue.title}
-                        {issue.archivedAt && (
-                          <span className="ml-2 rounded-full bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                            ARCHIVED
-                          </span>
+                        {isCollapsed ? (
+                          <IconChevronRight className="text-muted" size={12} />
+                        ) : (
+                          <IconChevronDown className="text-muted" size={12} />
                         )}
-                      </td>
-                      <td className="px-3 py-2">
-                        <select
-                          className="rounded-md border border-separator bg-background px-1.5 py-0.5 text-[11px]"
-                          onChange={(e) => {
-                            e.stopPropagation();
-                            moveMut.mutate({ issue, status: e.target.value });
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                          value={issue.status}
-                        >
-                          {STATUSES.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-3 py-2 text-muted">{issue.priorityLabel}</td>
-                      <td className="px-3 py-2 font-mono text-muted">
-                        v{issue.revision}
-                      </td>
-                    </tr>
-                  ))}
-                  {issues.length === 0 && (
-                    <tr>
-                      <td className="px-4 py-8 text-center text-muted" colSpan={6}>
-                        No matching issues. Create one above or press Ctrl+K.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                        <StatusIcon size={14} status={status} />
+                        <span>{statusLabel(status)}</span>
+                        <span className="rounded-full bg-default px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none text-muted">
+                          {groupIssues.length}
+                        </span>
+                      </button>
+                      <button
+                        aria-label={`Add issue to ${statusLabel(status)}`}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
+                        onClick={() => quickAddToStatus(status)}
+                        title={`Add issue to ${statusLabel(status)}`}
+                        type="button"
+                      >
+                        <IconPlus size={13} />
+                      </button>
+                    </div>
+
+                    {/* Issue Rows */}
+                    {!isCollapsed && (
+                      <div className="divide-y divide-separator/60">
+                        {groupIssues.map((issue) => {
+                          const flatIndex = flatOrderedIssues.findIndex((x) => x.id === issue.id);
+                          const isChecked = checkedIds.includes(issue.id);
+                          const isSelected = selected?.id === issue.id;
+                          const isFocused = flatIndex === focusedIdx;
+                          const menuOpen = statusMenuIssueId === issue.id;
+
+                          return (
+                            <div
+                              key={issue.id}
+                              className={`issue-row group relative flex cursor-pointer min-h-[var(--row-h)] items-center gap-2.5 px-5 py-1.5 transition-colors ${
+                                isSelected
+                                  ? "bg-accent-soft/60"
+                                  : isFocused
+                                    ? "bg-default/70"
+                                    : "hover:bg-default/45"
+                              }`}
+                              data-issue-focused={isFocused}
+                              onClick={() => openDetail(issue)}
+                            >
+                              {/* Checkbox */}
+                              <div
+                                className="flex shrink-0 items-center"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <input
+                                  aria-label={`Select ${issue.identifier}`}
+                                  checked={isChecked}
+                                  className={`h-3.5 w-3.5 cursor-pointer accent-[var(--accent)] transition-opacity ${
+                                    isChecked
+                                      ? "opacity-100"
+                                      : "opacity-25 group-hover:opacity-100 focus:opacity-100"
+                                  }`}
+                                  onChange={() => toggleChecked(issue.id)}
+                                  type="checkbox"
+                                />
+                              </div>
+
+                              <label
+                                className="relative grid size-6 shrink-0 place-items-center rounded-md hover:bg-default focus-within:ring-2 focus-within:ring-accent"
+                                onClick={(e) => e.stopPropagation()}
+                                title={priorityLabel(issue.priority)}
+                              >
+                                <PriorityIcon priority={issue.priority} size={14} />
+                                <select
+                                  className="absolute inset-0 size-full opacity-0"
+                                  aria-label={`Change priority for ${issue.identifier}`}
+                                  value={issue.priority}
+                                  onChange={(event) =>
+                                    priorityMut.mutate({ issue, priority: event.target.value })
+                                  }
+                                >
+                                  {PRIORITIES.map((priority) => (
+                                    <option key={priority} value={priority}>
+                                      {priorityLabel(priority)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              {/* Identifier */}
+                              <span className="min-w-[46px] shrink-0 font-mono text-[12px] text-muted">
+                                {issue.identifier}
+                              </span>
+
+                              {/* Status Quick-Switcher */}
+                              <div
+                                className="relative shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  aria-label={`Change status for ${issue.identifier}`}
+                                  className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-default"
+                                  onClick={() => setStatusMenuIssueId(menuOpen ? null : issue.id)}
+                                  title={`Status: ${statusLabel(issue.status)}`}
+                                  type="button"
+                                >
+                                  <StatusIcon size={14} status={issue.status} />
+                                </button>
+                                {menuOpen && (
+                                  <div
+                                    className="animate-verk-fade-in absolute top-full left-0 z-30 mt-1 w-40 rounded-lg border border-separator bg-overlay p-1 shadow-popover"
+                                    role="menu"
+                                  >
+                                    {WORKFLOW_STATUSES.map((s) => (
+                                      <button
+                                        key={s}
+                                        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[12px] transition-colors ${
+                                          issue.status === s
+                                            ? "bg-default font-medium text-foreground"
+                                            : "text-foreground/90 hover:bg-default/60"
+                                        }`}
+                                        onClick={() => {
+                                          setStatusMenuIssueId(null);
+                                          if (issue.status !== s) {
+                                            moveMut.mutate({ issue, status: s });
+                                          }
+                                        }}
+                                        role="menuitem"
+                                        type="button"
+                                      >
+                                        <StatusIcon size={13} status={s} />
+                                        <span>{statusLabel(s)}</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Title + Labels */}
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
+                                <button
+                                  type="button"
+                                  className={`truncate text-left text-[var(--ui-text)] font-medium ${
+                                    issue.status === "DONE" || issue.status === "CANCELLED"
+                                      ? "text-muted"
+                                      : "text-foreground"
+                                  }`}
+                                >
+                                  {issue.title}
+                                </button>
+                                {issue.archivedAt && (
+                                  <Badge mono tone="neutral">
+                                    Archived
+                                  </Badge>
+                                )}
+                                {issue.labels?.slice(0, 2).map((lbl) => (
+                                  <span
+                                    key={lbl.id}
+                                    className="hidden items-center gap-1 rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] text-muted sm:inline-flex"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="h-1.5 w-1.5 rounded-full bg-accent"
+                                    />
+                                    {lbl.name}
+                                  </span>
+                                ))}
+                              </div>
+
+                              {/* Trailing Metadata */}
+                              <div className="hidden shrink-0 items-center gap-3 text-[11px] text-muted md:flex">
+                                <span className="w-16 text-right">
+                                  {formatRelativeTime(issue.updatedAt)}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
             </div>
           ) : (
-            <div className="grid grid-cols-5 gap-3">
-              {STATUSES.map((status) => {
+            /* ── Drag-and-Drop Kanban Board View ──────────────────────────── */
+            <div className="verk-scroll-thin flex h-full items-start gap-3 overflow-x-auto pb-4">
+              {WORKFLOW_STATUSES.map((status) => {
                 const colIssues = issues.filter((i) => i.status === status);
+                const isDropTarget = dropStatus === status && dragIssueId !== null;
+
                 return (
                   <div
                     key={status}
-                    className="flex flex-col rounded-xl border border-separator bg-surface p-3"
+                    className={`flex h-full w-[278px] shrink-0 flex-col rounded-xl border p-2.5 transition-colors ${
+                      isDropTarget
+                        ? "border-accent bg-accent-soft/40 ring-2 ring-accent/20"
+                        : "border-transparent bg-surface/70"
+                    }`}
+                    onDragLeave={() => {
+                      if (dropStatus === status) setDropStatus(null);
+                    }}
+                    onDragOver={(e) => onDragOverCol(e, status)}
+                    onDrop={(e) => onDropCol(e, status)}
                   >
-                    <div className="mb-2 flex items-center justify-between text-xs font-semibold">
-                      <span>{status}</span>
-                      <span className="rounded-full bg-default px-2 py-0.5 font-mono text-[11px] text-muted">
-                        {colIssues.length}
-                      </span>
+                    {/* Column Header */}
+                    <div className="mb-2 flex items-center justify-between px-1 py-0.5">
+                      <div className="flex items-center gap-2 text-[12px] font-semibold text-foreground">
+                        <StatusIcon size={14} status={status} />
+                        <span>{statusLabel(status)}</span>
+                        <span className="rounded-full bg-default px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none text-muted">
+                          {colIssues.length}
+                        </span>
+                      </div>
+                      <button
+                        aria-label={`Add issue to ${statusLabel(status)}`}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
+                        onClick={() => quickAddToStatus(status)}
+                        type="button"
+                      >
+                        <IconPlus size={13} />
+                      </button>
                     </div>
-                    <div className="space-y-2">
-                      {colIssues.map((issue) => (
-                        <div
-                          key={issue.id}
-                          className="rounded-lg border border-separator bg-overlay p-2.5 shadow-sm hover:border-accent"
-                        >
-                          <button
-                            className="w-full text-left"
+
+                    {/* Cards */}
+                    <div className="verk-scroll-thin flex-1 space-y-2 overflow-y-auto pr-0.5">
+                      {colIssues.map((issue) => {
+                        const isDragging = dragIssueId === issue.id;
+                        const isSelected = selected?.id === issue.id;
+                        return (
+                          <div
+                            key={issue.id}
+                            className={`cursor-grab rounded-lg border bg-overlay p-3 shadow-card transition-all active:cursor-grabbing ${
+                              isDragging
+                                ? "opacity-45 scale-[0.98]"
+                                : isSelected
+                                  ? "border-accent ring-1 ring-accent/30"
+                                  : "border-separator hover:border-foreground/25 hover:shadow-popover"
+                            }`}
+                            draggable
                             onClick={() => openDetail(issue)}
-                            type="button"
+                            onDragEnd={() => {
+                              setDragIssueId(null);
+                              setDropStatus(null);
+                            }}
+                            onDragStart={(e) => onDragStart(e, issue)}
                           >
-                            <div className="flex items-center justify-between font-mono text-[11px] text-muted">
-                              <span>{issue.identifier}</span>
-                              <span>{issue.priority}</span>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[11px] text-muted">
+                                {issue.identifier}
+                              </span>
+                              <PriorityIcon priority={issue.priority} size={13} />
                             </div>
-                            <div className="mt-1 text-xs font-medium text-foreground">
+                            <button
+                              type="button"
+                              className="mt-1.5 w-full text-left text-[13px] font-medium leading-snug text-foreground break-words"
+                            >
                               {issue.title}
-                            </div>
-                          </button>
-                          <div className="mt-2 flex flex-wrap gap-1">
-                            {STATUSES.filter((s) => s !== status).map((next) => (
-                              <button
-                                key={next}
-                                className="rounded-md bg-default px-1.5 py-0.5 text-[10px] text-muted hover:text-foreground"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  moveMut.mutate({ issue, status: next });
-                                }}
-                                type="button"
+                            </button>
+                            {issue.labels?.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1">
+                                {issue.labels.slice(0, 3).map((lbl) => (
+                                  <span
+                                    key={lbl.id}
+                                    className="inline-flex items-center gap-1 rounded-full border border-separator bg-surface px-1.5 py-0.5 text-[11px] text-muted"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="h-1.5 w-1.5 rounded-full bg-accent"
+                                    />
+                                    {lbl.name}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <div className="mt-2.5 flex items-center justify-between text-[11px] text-muted">
+                              <select
+                                aria-label={`Move ${issue.identifier}`}
+                                className="max-w-32 rounded-md bg-surface px-1 py-1"
+                                value={issue.status}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => moveMut.mutate({ issue, status: e.target.value })}
                               >
-                                → {next}
-                              </button>
-                            ))}
+                                {WORKFLOW_STATUSES.map((status) => (
+                                  <option key={status} value={status}>
+                                    {statusLabel(status)}
+                                  </option>
+                                ))}
+                              </select>
+                              <span>{formatRelativeTime(issue.updatedAt)}</span>
+                            </div>
                           </div>
+                        );
+                      })}
+                      {colIssues.length === 0 && (
+                        <div className="rounded-lg border border-dashed border-separator/80 px-3 py-6 text-center text-[11px] text-muted">
+                          No issues
                         </div>
-                      ))}
+                      )}
                     </div>
                   </div>
                 );
@@ -471,200 +1118,471 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
           )}
         </div>
 
+        {/* ── Slide-over Issue Detail Inspector ────────────────────────────── */}
         {selected && (
-          <aside className="flex w-104 shrink-0 flex-col border-l border-separator bg-surface p-4">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-xs text-muted">
-                {selected.identifier} · v{selected.revision}
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  className="rounded-md border border-separator bg-overlay px-2 py-0.5 text-[11px] hover:bg-default"
+          <aside
+            ref={inspector}
+            tabIndex={-1}
+            aria-label={`Issue details for ${selected.identifier}`}
+            className="issue-inspector animate-verk-slide-in flex shrink-0 flex-col border-l border-separator bg-background outline-none"
+          >
+            {/* Inspector Top Bar */}
+            <div className="flex h-[var(--toolbar-h)] shrink-0 items-center justify-between gap-2 border-b border-separator px-4">
+              <div className="flex items-center gap-1.5 font-mono text-[12px]">
+                <span className="text-muted">{team.key}</span>
+                <span className="text-muted">/</span>
+                <span className="font-semibold text-foreground">{selected.identifier}</span>
+                <CopyButton label="" value={selected.identifier} />
+              </div>
+              <div className="flex items-center gap-1">
+                <Button
                   onClick={async () => {
-                    await apiFetch(`/api/teams/${team.id}/issues/${selected.id}/archive`, {
-                      method: selected.archivedAt ? "DELETE" : "POST",
-                    });
-                    setSelected(null);
-                    void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+                    try {
+                      await apiFetch(`/api/teams/${team.id}/issues/${selected.id}/archive`, {
+                        method: selected.archivedAt ? "DELETE" : "POST",
+                      });
+                      toast({
+                        title: selected.archivedAt
+                          ? `Restored ${selected.identifier}`
+                          : `Archived ${selected.identifier}`,
+                        tone: "success",
+                      });
+                      closeDetail();
+                      void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+                    } catch (error) {
+                      reportError(error);
+                    }
                   }}
-                  type="button"
+                  size="xs"
+                  variant="ghost"
                 >
+                  <IconArchive size={12} />
                   {selected.archivedAt ? "Restore" : "Archive"}
-                </button>
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={toggleExpanded}
+                  aria-label={fullPage ? "Show side panel" : "Expand issue"}
+                  title={fullPage ? "Show side panel" : "Expand issue"}
+                >
+                  {fullPage ? <IconSplit size={14} /> : <IconExternal size={14} />}
+                </Button>
                 <button
-                  className="rounded-md px-2 py-0.5 text-xs text-muted hover:bg-default"
-                  onClick={() => setSelected(null)}
+                  aria-label="Close inspector"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-default hover:text-foreground"
+                  onClick={closeDetail}
+                  title="Close (Esc)"
                   type="button"
                 >
-                  Close
+                  <IconX size={14} />
                 </button>
               </div>
             </div>
 
-            <div className="mt-2 space-y-2">
+            {/* Scrollable Body */}
+            <div className="issue-body verk-scroll-thin flex-1 overflow-y-auto p-5">
+              {/* Editable Title */}
               <input
-                className="w-full rounded-md border border-separator bg-background px-2.5 py-1.5 text-sm font-semibold focus:border-accent focus:outline-none"
+                aria-label="Issue title"
+                className="w-full rounded-md border border-transparent bg-transparent px-1 py-1 text-[16px] font-semibold leading-snug tracking-tight text-foreground transition-colors hover:bg-default/50 focus:border-accent focus:bg-field-background focus:outline-none"
                 onChange={(e) => setEditTitle(e.target.value)}
                 value={editTitle}
               />
-              <textarea
-                className="h-24 w-full resize-none rounded-md border border-separator bg-background p-2.5 text-xs focus:border-accent focus:outline-none"
-                onChange={(e) => setEditDesc(e.target.value)}
-                placeholder="Issue description (Markdown)…"
-                value={editDesc}
-              />
-              <button
-                className="rounded-md bg-accent px-3 py-1 text-xs font-medium text-accent-foreground"
-                onClick={() => saveEditMut.mutate()}
-                type="button"
-              >
-                Save Changes
-              </button>
-            </div>
 
-            <div className="mt-4 flex gap-1 border-b border-separator pb-2 text-xs">
-              {(["comments", "attachments", "activity"] as const).map((t) => (
-                <button
-                  key={t}
-                  className={`rounded-md px-2.5 py-1 capitalize ${
-                    drawerTab === t
-                      ? "bg-default font-medium text-foreground"
-                      : "text-muted hover:bg-default/60"
-                  }`}
-                  onClick={() => setDrawerTab(t)}
-                  type="button"
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-3 flex-1 overflow-y-auto">
-              {drawerTab === "comments" && (
-                <div className="space-y-2">
-                  {(commentsQuery.data?.comments ?? []).map((c) => (
-                    <div
-                      key={c.id}
-                      className="rounded-lg border border-separator bg-overlay p-2.5 text-xs"
+              {/* Properties Grid */}
+              <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-separator bg-overlay p-3 text-[12px]">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-muted">Status</span>
+                  <div className="flex items-center gap-1.5">
+                    <StatusIcon size={13} status={selected.status} />
+                    <select
+                      className="h-6 flex-1 rounded-md border border-separator bg-field-background px-1.5 text-[12px] text-foreground focus:border-accent focus:outline-none"
+                      onChange={(e) => moveMut.mutate({ issue: selected, status: e.target.value })}
+                      value={selected.status}
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="font-medium">
-                          {c.author.name || c.author.email}
+                      {WORKFLOW_STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {statusLabel(s)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-muted">Priority</span>
+                  <div className="flex items-center gap-1.5">
+                    <PriorityIcon priority={selected.priority} size={13} />
+                    <select
+                      className="h-6 flex-1 rounded-md border border-separator bg-field-background px-1.5 text-[12px] text-foreground focus:border-accent focus:outline-none"
+                      onChange={(e) =>
+                        priorityMut.mutate({ issue: selected, priority: e.target.value })
+                      }
+                      value={selected.priority}
+                    >
+                      {PRIORITIES.map((p) => (
+                        <option key={p} value={p}>
+                          {priorityLabel(p)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </label>
+
+                <div className="flex flex-col gap-0.5 pt-1">
+                  <span className="text-[11px] font-medium text-muted">Created</span>
+                  <span className="font-mono text-[12px] text-foreground">
+                    {formatRelativeTime(selected.createdAt)}
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-0.5 pt-1">
+                  <span className="text-[11px] font-medium text-muted">Updated</span>
+                  <span className="text-[12px] text-foreground">
+                    {formatRelativeTime(selected.updatedAt)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Description with Write / Preview toggle */}
+              <div className="mt-4">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    Description
+                  </span>
+                  <div className="inline-flex rounded-md border border-separator bg-overlay p-0.5">
+                    {(["write", "preview"] as const).map((m) => (
+                      <button
+                        key={m}
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-medium capitalize transition-colors ${
+                          descMode === m
+                            ? "bg-default text-foreground"
+                            : "text-muted hover:text-foreground"
+                        }`}
+                        onClick={() => setDescMode(m)}
+                        type="button"
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {descMode === "write" ? (
+                  <textarea
+                    aria-label="Issue description"
+                    className="h-28 w-full resize-y rounded-lg border border-separator bg-field-background p-3 text-[14px] leading-relaxed text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
+                    onChange={(e) => setEditDesc(e.target.value)}
+                    placeholder="Add a description…"
+                    value={editDesc}
+                  />
+                ) : (
+                  <div className="min-h-28 rounded-lg border border-separator bg-overlay p-3">
+                    <MarkdownView
+                      content={editDesc}
+                      emptyLabel="No description yet. Switch to Write to add one."
+                    />
+                  </div>
+                )}
+
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="text-[11px] text-muted">
+                    {isDirty ? "Unsaved changes" : "Up to date"}
+                  </span>
+                  <Button
+                    disabled={!isDirty}
+                    loading={saveEditMut.isPending}
+                    onClick={() => saveEditMut.mutate()}
+                    size="sm"
+                    variant="primary"
+                  >
+                    Save changes
+                  </Button>
+                </div>
+              </div>
+
+              {/* Inspector Tabs */}
+              <div className="mt-5 flex gap-1 border-b border-separator">
+                {(
+                  [
+                    { id: "comments", label: "Comments", icon: <IconMessage size={12} /> },
+                    { id: "attachments", label: "Attachments", icon: <IconPaperclip size={12} /> },
+                    { id: "activity", label: "Activity", icon: <IconActivity size={12} /> },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 pb-2 text-[12px] font-medium transition-colors ${
+                      drawerTab === t.id
+                        ? "border-accent text-foreground"
+                        : "border-transparent text-muted hover:text-foreground"
+                    }`}
+                    onClick={() => setDrawerTab(t.id)}
+                    type="button"
+                  >
+                    {t.icon}
+                    <span>{t.label}</span>
+                    {t.id === "comments" && (commentsQuery.data?.comments.length ?? 0) > 0 && (
+                      <span className="rounded-full bg-default px-1.5 font-mono text-[11px] text-muted">
+                        {commentsQuery.data?.comments.length}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              {/* Tab Content */}
+              <div className="mt-3">
+                {drawerTab === "comments" && (
+                  <div className="space-y-2.5">
+                    {(commentsQuery.data?.comments ?? []).map((c) => {
+                      const authorName = c.author.name || c.author.email;
+                      return (
+                        <div
+                          key={c.id}
+                          className="rounded-lg border border-separator bg-overlay p-3 shadow-card"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <Avatar name={authorName} size="xs" />
+                              <span className="truncate text-[12px] font-medium text-foreground">
+                                {authorName}
+                              </span>
+                              <span className="shrink-0 text-[11px] text-muted">
+                                {formatRelativeTime(c.createdAt)}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5 text-[11px]">
+                              <button
+                                className="font-medium text-accent hover:underline"
+                                onClick={async () => {
+                                  try {
+                                    await apiFetch(
+                                      `/api/teams/${team.id}/comments/${c.id}/resolve`,
+                                      {
+                                        method: "POST",
+                                        body: JSON.stringify({ resolved: !c.resolvedAt }),
+                                      },
+                                    );
+                                    void qc.invalidateQueries({
+                                      queryKey: ["comments", team.id, selected.id],
+                                    });
+                                  } catch (error) {
+                                    reportError(error);
+                                  }
+                                }}
+                                type="button"
+                              >
+                                {c.resolvedAt ? "Unresolve" : "Resolve"}
+                              </button>
+                              <button
+                                className="text-muted hover:text-danger"
+                                onClick={async () => {
+                                  try {
+                                    await apiFetch(`/api/teams/${team.id}/comments/${c.id}`, {
+                                      method: "DELETE",
+                                    });
+                                    void qc.invalidateQueries({
+                                      queryKey: ["comments", team.id, selected.id],
+                                    });
+                                  } catch (error) {
+                                    reportError(error);
+                                  }
+                                }}
+                                type="button"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                          <div
+                            className={`mt-2 whitespace-pre-wrap text-[12px] leading-relaxed ${
+                              c.resolvedAt ? "text-muted line-through" : "text-foreground"
+                            }`}
+                          >
+                            {c.body}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {(commentsQuery.data?.comments.length ?? 0) === 0 && (
+                      <p className="py-4 text-center text-[12px] text-muted">
+                        No comments yet. Start the discussion below.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {drawerTab === "attachments" && (
+                  <div className="space-y-2.5">
+                    <label className="flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border border-dashed border-separator bg-overlay px-4 py-5 text-center transition-colors hover:border-accent hover:bg-accent-soft/25">
+                      <IconUpload className="text-muted" size={16} />
+                      <span className="text-[12px] font-medium text-foreground">
+                        Upload attachment
+                      </span>
+                      <span className="text-[11px] text-muted">
+                        Click to choose a file (max 25 MB)
+                      </span>
+                      <input
+                        className="hidden"
+                        onChange={(e) => void handleUpload(e).catch(reportError)}
+                        type="file"
+                      />
+                    </label>
+                    {(attachmentsQuery.data?.attachments ?? []).map((a) => (
+                      <a
+                        key={a.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-separator bg-overlay px-3 py-2 text-[12px] transition-colors hover:bg-default"
+                        href={a.url}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <IconPaperclip className="text-muted" size={12} />
+                          <span className="truncate font-medium text-foreground">{a.name}</span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] text-muted">
+                          {(a.size / 1024).toFixed(1)} KB
                         </span>
-                        <div className="flex gap-1.5 text-[10px]">
-                          <button
-                            className="text-accent hover:underline"
-                            onClick={async () => {
-                              await apiFetch(
-                                `/api/teams/${team.id}/comments/${c.id}/resolve`,
-                                {
-                                  method: "POST",
-                                  body: JSON.stringify({ resolved: !c.resolvedAt }),
-                                },
-                              );
-                              void qc.invalidateQueries({
-                                queryKey: ["comments", team.id, selected.id],
-                              });
-                            }}
-                            type="button"
-                          >
-                            {c.resolvedAt ? "Unresolve" : "Resolve"}
-                          </button>
-                          <button
-                            className="text-danger hover:underline"
-                            onClick={async () => {
-                              await apiFetch(`/api/teams/${team.id}/comments/${c.id}`, {
-                                method: "DELETE",
-                              });
-                              void qc.invalidateQueries({
-                                queryKey: ["comments", team.id, selected.id],
-                              });
-                            }}
-                            type="button"
-                          >
-                            Delete
-                          </button>
+                      </a>
+                    ))}
+                  </div>
+                )}
+
+                {drawerTab === "activity" && (
+                  <div className="relative space-y-3 pl-4 before:absolute before:top-2 before:bottom-2 before:left-[5px] before:w-px before:bg-separator">
+                    {(activityQuery.data?.activity ?? []).map((a) => (
+                      <div key={a.id} className="relative text-[12px]">
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1.5 -left-[15px] h-2 w-2 rounded-full border border-separator bg-overlay"
+                        />
+                        <div className="rounded-lg border border-separator bg-overlay px-3 py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-foreground">
+                              {a.actor.name || "Member"}
+                            </span>
+                            <span className="text-[11px] text-muted">
+                              {formatRelativeTime(a.createdAt)}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-muted">
+                            Updated{" "}
+                            {a.field.endsWith("Id")
+                              ? a.field.slice(0, -2)
+                              : a.field.replaceAll("_", " ")}
+                            {a.field === "status" && a.toValue && ` to ${statusLabel(a.toValue)}`}
+                            {a.field === "priority" &&
+                              a.toValue &&
+                              ` to ${priorityLabel(a.toValue)}`}
+                          </div>
                         </div>
                       </div>
-                      <div
-                        className={`mt-1 whitespace-pre-wrap ${
-                          c.resolvedAt ? "text-muted line-through" : "text-foreground"
-                        }`}
-                      >
-                        {c.body}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {drawerTab === "attachments" && (
-                <div className="space-y-2 text-xs">
-                  <label className="block cursor-pointer rounded-md border border-dashed border-separator bg-overlay p-3 text-center text-muted hover:border-accent">
-                    Click to upload attachment (max 25 MB)
-                    <input className="hidden" onChange={handleUpload} type="file" />
-                  </label>
-                  {(attachmentsQuery.data?.attachments ?? []).map((a) => (
-                    <a
-                      key={a.id}
-                      className="flex items-center justify-between rounded-md border border-separator bg-overlay px-3 py-2 hover:bg-default"
-                      href={a.url}
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      <span className="truncate font-medium">{a.name}</span>
-                      <span className="font-mono text-[11px] text-muted">
-                        {(a.size / 1024).toFixed(1)} KB
-                      </span>
-                    </a>
-                  ))}
-                </div>
-              )}
-
-              {drawerTab === "activity" && (
-                <div className="space-y-1.5 text-xs">
-                  {(activityQuery.data?.activity ?? []).map((a) => (
-                    <div
-                      key={a.id}
-                      className="rounded-md border border-separator bg-overlay px-2.5 py-1.5 text-[11px] text-muted"
-                    >
-                      <strong className="text-foreground">
-                        {a.actor.name || "Member"}
-                      </strong>{" "}
-                      changed <code className="font-mono">{a.field}</code>:{" "}
-                      {a.fromValue || "∅"} →{" "}
-                      <span className="text-foreground">{a.toValue || "∅"}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+                    {(activityQuery.data?.activity.length ?? 0) === 0 && (
+                      <p className="py-4 text-center text-[12px] text-muted">
+                        No activity recorded yet.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
+            {/* Sticky Comment Composer */}
             {drawerTab === "comments" && (
               <form
-                className="mt-3 flex gap-2 border-t border-separator pt-3"
+                className="flex shrink-0 gap-2 border-t border-separator bg-overlay p-3"
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (commentText.trim()) commentMut.mutate();
                 }}
               >
                 <input
-                  className="flex-1 rounded-md border border-separator bg-background px-2.5 py-1.5 text-xs focus:border-accent focus:outline-none"
+                  aria-label="Write a comment"
+                  className="h-8 flex-1 rounded-md border border-separator bg-field-background px-2.5 text-[12px] text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
                   onChange={(e) => setCommentText(e.target.value)}
                   placeholder="Write a comment…"
                   value={commentText}
                 />
-                <button
-                  className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground"
+                <Button
+                  disabled={!commentText.trim()}
+                  loading={commentMut.isPending}
+                  size="md"
                   type="submit"
+                  variant="primary"
                 >
                   Send
-                </button>
+                </Button>
               </form>
             )}
           </aside>
         )}
       </div>
+
+      {/* Floating Bulk Action Bar */}
+      {confirmDelete && (
+        <Dialog title="Delete selected issues?" onClose={() => setConfirmDelete(false)}>
+          <p className="mb-5 text-muted">You can restore these issues from Recently deleted.</p>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setConfirmDelete(false);
+                bulkMut.mutate({ action: "delete" });
+              }}
+            >
+              Delete issues
+            </Button>
+          </div>
+        </Dialog>
+      )}
+      {!fullPage && checkedIds.length > 0 && (
+        <div
+          className="animate-verk-rise fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-separator bg-overlay px-3 py-2 shadow-dialog"
+          role="region"
+          aria-label="Bulk actions"
+        >
+          <span className="rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent-soft-foreground">
+            {checkedIds.length} selected
+          </span>
+          <Button
+            onClick={() => bulkMut.mutate({ action: "update", patch: { status: "IN_PROGRESS" } })}
+            size="xs"
+            variant="secondary"
+          >
+            In Progress
+          </Button>
+          <Button
+            onClick={() => bulkMut.mutate({ action: "update", patch: { status: "DONE" } })}
+            size="xs"
+            variant="primary"
+          >
+            Mark Done
+          </Button>
+          <Button
+            onClick={() => bulkMut.mutate({ action: "archive" })}
+            size="xs"
+            variant="secondary"
+          >
+            <IconArchive size={11} />
+            Archive
+          </Button>
+          <Button onClick={() => setConfirmDelete(true)} size="xs" variant="danger">
+            <IconTrash size={11} />
+            Delete
+          </Button>
+          <button
+            className="px-1.5 text-[11px] text-muted hover:text-foreground"
+            onClick={() => setCheckedIds([])}
+            type="button"
+          >
+            Clear
+          </button>
+        </div>
+      )}
     </div>
   );
 }

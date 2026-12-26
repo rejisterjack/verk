@@ -1,13 +1,15 @@
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use verk_db::Database;
 use verk_domain::{
-    DomainError, DomainResult, Principal, Role, TeamActor, assert_role, ms_to_iso, new_id, now_ms,
-    parse_iso_to_ms, sha256_hex,
+    DomainError, DomainResult, Principal, Role, TeamActor, assert_role, default_team_key,
+    ms_to_iso, new_id, now_ms, parse_iso_to_ms, random_token, sha256_hex,
 };
 
 use crate::auth::resolve_workspace_role;
 use crate::issues::{CreateIssueInput, create_issue, get_issue};
 use crate::jobs::{EnqueueJobInput, enqueue_job};
+use crate::reporting::record_audit;
 
 // ============================================================================
 // AREA 1: Complete Teams, Invites, Leave, Delete & Workspace Members/Invites
@@ -20,23 +22,30 @@ pub async fn accept_team_invite(
 ) -> DomainResult<Value> {
     let hash = sha256_hex(raw_token);
     let now = now_ms();
+    let principal_email = principal.email.trim().to_lowercase();
     db.with_write_tx(|conn| {
         let hash = hash.clone();
         let uid = principal.user_id.clone();
+        let principal_email = principal_email.clone();
         Box::pin(async move {
-            let row: Option<(String, String, String, i64, Option<i64>)> = sqlx::query_as(
-                r#"SELECT "id","teamId","role","expiresAt","acceptedAt" FROM "Invite" WHERE "tokenHash" = ?"#,
+            let row: Option<(String, String, String, String, i64, Option<i64>)> = sqlx::query_as(
+                r#"SELECT "id","teamId","email","role","expiresAt","acceptedAt" FROM "Invite" WHERE "tokenHash" = ?"#,
             )
             .bind(&hash)
             .fetch_optional(&mut *conn)
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-            let Some((inv_id, team_id, role, expires, accepted)) = row else {
+            let Some((inv_id, team_id, email, role, expires, accepted)) = row else {
                 return Err(DomainError::not_found("Invite not found"));
             };
             if accepted.is_some() || expires <= now {
                 return Err(DomainError::forbidden("Invite expired or already accepted"));
+            }
+            if !email.eq_ignore_ascii_case(&principal_email) {
+                return Err(DomainError::forbidden(
+                    "Invite belongs to a different email address",
+                ));
             }
 
             let ws_id: Option<String> =
@@ -82,10 +91,9 @@ pub async fn accept_team_invite(
                 .bind(&uid)
                 .fetch_optional(&mut *conn)
                 .await
-                .ok()
-                .flatten();
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
                 if ws_exists.is_none() {
-                    let _ = sqlx::query(
+                    sqlx::query(
                         r#"INSERT INTO "WorkspaceMember" ("id","workspaceId","userId","role","createdAt") VALUES (?,?,?,'MEMBER',?)"#,
                     )
                     .bind(new_id())
@@ -93,16 +101,22 @@ pub async fn accept_team_invite(
                     .bind(&uid)
                     .bind(now)
                     .execute(&mut *conn)
-                    .await;
+                    .await
+                    .map_err(|e| DomainError::Internal(e.to_string()))?;
                 }
             }
 
-            sqlx::query(r#"UPDATE "Invite" SET "acceptedAt" = ? WHERE "id" = ?"#)
+            let accepted = sqlx::query(
+                r#"UPDATE "Invite" SET "acceptedAt" = ? WHERE "id" = ? AND "acceptedAt" IS NULL"#,
+            )
                 .bind(now)
                 .bind(&inv_id)
                 .execute(&mut *conn)
                 .await
                 .map_err(|e| DomainError::Internal(e.to_string()))?;
+            if accepted.rows_affected() != 1 {
+                return Err(DomainError::forbidden("Invite already accepted"));
+            }
 
             Ok(json!({ "ok": true, "teamId": team_id, "role": role }))
         })
@@ -116,10 +130,27 @@ pub async fn revoke_team_invite(
     invite_id: &str,
 ) -> DomainResult<()> {
     assert_role(actor.role, Role::Admin)?;
+    let actor_role = actor.role;
     db.with_write_tx(|conn| {
         let iid = invite_id.to_string();
         let tid = actor.team_id.clone();
         Box::pin(async move {
+            let role: Option<String> = sqlx::query_scalar(
+                r#"SELECT "role" FROM "Invite" WHERE "id" = ? AND "teamId" = ?"#,
+            )
+            .bind(&iid)
+            .bind(&tid)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+            let Some(role) = role else {
+                return Err(DomainError::not_found("Invite not found"));
+            };
+            if role == Role::Owner.as_str() && actor_role != Role::Owner {
+                return Err(DomainError::forbidden(
+                    "Only owners may revoke an OWNER invite",
+                ));
+            }
             let res = sqlx::query(r#"DELETE FROM "Invite" WHERE "id" = ? AND "teamId" = ?"#)
                 .bind(&iid)
                 .bind(&tid)
@@ -132,7 +163,25 @@ pub async fn revoke_team_invite(
             Ok(())
         })
     })
-    .await
+    .await?;
+    let actor_label = actor
+        .principal
+        .name
+        .as_deref()
+        .unwrap_or(&actor.principal.email);
+    let _ = record_audit(
+        db,
+        &actor.team_id,
+        Some(&actor.workspace_id),
+        Some(&actor.principal.user_id),
+        actor_label,
+        "invite.revoked",
+        "invite",
+        Some(invite_id),
+        "Revoked a team invite",
+    )
+    .await;
+    Ok(())
 }
 
 /// Leaves a team; refuses if the caller is the team's sole remaining OWNER.
@@ -156,12 +205,16 @@ pub async fn leave_team(db: &Database, actor: &TeamActor) -> DomainResult<()> {
                     ));
                 }
             }
-            sqlx::query(r#"DELETE FROM "Membership" WHERE "teamId" = ? AND "userId" = ?"#)
-                .bind(&tid)
-                .bind(&uid)
-                .execute(&mut *conn)
-                .await
-                .map_err(|e| DomainError::Internal(e.to_string()))?;
+            let res =
+                sqlx::query(r#"DELETE FROM "Membership" WHERE "teamId" = ? AND "userId" = ?"#)
+                    .bind(&tid)
+                    .bind(&uid)
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|e| DomainError::Internal(e.to_string()))?;
+            if res.rows_affected() == 0 {
+                return Err(DomainError::not_found("Membership not found"));
+            }
             Ok(())
         })
     })
@@ -179,11 +232,14 @@ pub async fn delete_team(db: &Database, actor: &TeamActor, confirm_slug: &str) -
     db.with_write_tx(|conn| {
         let tid = actor.team_id.clone();
         Box::pin(async move {
-            sqlx::query(r#"DELETE FROM "Team" WHERE "id" = ?"#)
+            let res = sqlx::query(r#"DELETE FROM "Team" WHERE "id" = ?"#)
                 .bind(&tid)
                 .execute(&mut *conn)
                 .await
                 .map_err(|e| DomainError::Internal(e.to_string()))?;
+            if res.rows_affected() == 0 {
+                return Err(DomainError::not_found("Team not found"));
+            }
             Ok(())
         })
     })
@@ -195,7 +251,7 @@ pub async fn list_workspace_members(
     principal: &Principal,
     workspace_id: &str,
 ) -> DomainResult<Vec<Value>> {
-    let (ws_id, _) =
+    let (ws_id, caller_role) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Guest).await?;
     let rows: Vec<(String, String, String, Option<String>, String, i64)> = sqlx::query_as(
         r#"
@@ -214,12 +270,552 @@ pub async fn list_workspace_members(
     Ok(rows
         .into_iter()
         .map(|(id, uid, email, name, role, created)| {
+            let visible_email = if caller_role.satisfies(Role::Admin) || uid == principal.user_id {
+                Some(email)
+            } else {
+                None
+            };
             json!({
-                "id": id, "userId": uid, "email": email, "name": name,
+                "id": id, "userId": uid, "email": visible_email, "name": name,
                 "role": role, "createdAt": ms_to_iso(created),
             })
         })
         .collect())
+}
+
+pub async fn get_workspace(
+    db: &Database,
+    principal: &Principal,
+    workspace_id: &str,
+) -> DomainResult<Value> {
+    let (ws_id, workspace_role) =
+        resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Guest).await?;
+    let workspace: Option<(String, String, String, i64)> = sqlx::query_as(
+        r#"SELECT "id", "name", "slug", "createdAt" FROM "Workspace" WHERE "id" = ?"#,
+    )
+    .bind(&ws_id)
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((id, name, slug, created_at)) = workspace else {
+        return Err(DomainError::not_found("Workspace not found"));
+    };
+
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        Option<String>,
+        i64,
+        i64,
+        Option<String>,
+    )> = sqlx::query_as(
+        r#"
+        SELECT t."id", t."name", t."slug", t."key", t."isPrivate", t."createdAt", m."role"
+        FROM "Team" t
+        LEFT JOIN "Membership" m ON m."teamId" = t."id" AND m."userId" = ?
+        WHERE t."workspaceId" = ?
+        ORDER BY t."createdAt" ASC
+        "#,
+    )
+    .bind(&principal.user_id)
+    .bind(&ws_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let can_manage = workspace_role.satisfies(Role::Admin);
+    let teams = rows
+        .into_iter()
+        .filter(|(_, _, _, _, is_private, _, membership_role)| {
+            can_manage || *is_private == 0 || membership_role.is_some()
+        })
+        .map(
+            |(id, name, slug, key, is_private, created_at, membership_role)| {
+                let key = key.unwrap_or_else(|| default_team_key(&name));
+                json!({
+                    "id": id,
+                    "name": name,
+                    "slug": slug,
+                    "key": key,
+                    "isPrivate": is_private != 0,
+                    "role": membership_role,
+                    "createdAt": ms_to_iso(created_at),
+                })
+            },
+        )
+        .collect::<Vec<_>>();
+
+    Ok(json!({
+        "id": id,
+        "name": name,
+        "slug": slug,
+        "role": workspace_role.as_str(),
+        "createdAt": ms_to_iso(created_at),
+        "teams": teams,
+    }))
+}
+
+pub async fn list_workspace_invites(
+    db: &Database,
+    principal: &Principal,
+    workspace_id: &str,
+) -> DomainResult<Vec<Value>> {
+    let (ws_id, _) =
+        resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        i64,
+        Option<i64>,
+        i64,
+        String,
+        Option<String>,
+    )> = sqlx::query_as(
+        r#"
+        SELECT i."id", i."email", i."role", i."expiresAt", i."acceptedAt", i."createdAt",
+               u."email", u."name"
+        FROM "WorkspaceInvite" i
+        JOIN "User" u ON u."id" = i."invitedById"
+        WHERE i."workspaceId" = ?
+        ORDER BY i."createdAt" DESC
+        "#,
+    )
+    .bind(&ws_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, email, role, expires, accepted, created, inviter_email, inviter_name)| {
+                json!({
+                    "id": id,
+                    "email": email,
+                    "role": role,
+                    "expiresAt": ms_to_iso(expires),
+                    "acceptedAt": accepted.map(ms_to_iso),
+                    "createdAt": ms_to_iso(created),
+                    "invitedBy": { "email": inviter_email, "name": inviter_name },
+                })
+            },
+        )
+        .collect())
+}
+
+pub async fn invite_workspace_member(
+    db: &Database,
+    principal: &Principal,
+    workspace_id: &str,
+    email: &str,
+    role: Role,
+) -> DomainResult<Value> {
+    let (ws_id, caller_role) =
+        resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
+    if role == Role::Owner && caller_role != Role::Owner {
+        return Err(DomainError::forbidden(
+            "Only owners may invite another workspace owner",
+        ));
+    }
+    let email = email.trim().to_lowercase();
+    if !email.contains('@') {
+        return Err(DomainError::validation("Valid email address is required"));
+    }
+    let id = new_id();
+    let token = random_token(24);
+    let token_hash = sha256_hex(&token);
+    let now = now_ms();
+    let expires_at = now + 7 * 86_400_000;
+    let mut tx = db.begin_write().await?;
+    let existing_member: Option<(String,)> = sqlx::query_as(
+        r#"
+        SELECT wm."id" FROM "WorkspaceMember" wm
+        JOIN "User" u ON u."id" = wm."userId"
+        WHERE wm."workspaceId" = ? AND lower(u."email") = ?
+        "#,
+    )
+    .bind(&ws_id)
+    .bind(&email)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if existing_member.is_some() {
+        return Err(DomainError::conflict(
+            "This email already belongs to a workspace member",
+            None,
+        ));
+    }
+    let pending: Option<(String,)> = sqlx::query_as(
+        r#"
+        SELECT "id" FROM "WorkspaceInvite"
+        WHERE "workspaceId" = ? AND lower("email") = ? AND "acceptedAt" IS NULL AND "expiresAt" > ?
+        LIMIT 1
+        "#,
+    )
+    .bind(&ws_id)
+    .bind(&email)
+    .bind(now)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if pending.is_some() {
+        return Err(DomainError::conflict(
+            "A pending workspace invite already exists for this email",
+            None,
+        ));
+    }
+    sqlx::query(
+        r#"
+        INSERT INTO "WorkspaceInvite"
+            ("id", "workspaceId", "email", "role", "tokenHash", "expiresAt", "invitedById", "createdAt")
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        "#,
+    )
+    .bind(&id)
+    .bind(&ws_id)
+    .bind(&email)
+    .bind(role.as_str())
+    .bind(&token_hash)
+    .bind(expires_at)
+    .bind(&principal.user_id)
+    .bind(now)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    tx.commit().await?;
+    Ok(json!({
+        "id": id,
+        "email": email,
+        "role": role.as_str(),
+        "token": token,
+        "expiresAt": ms_to_iso(expires_at),
+    }))
+}
+
+pub async fn resend_workspace_invite(
+    db: &Database,
+    principal: &Principal,
+    workspace_id: &str,
+    invite_id: &str,
+) -> DomainResult<Value> {
+    let (ws_id, caller_role) =
+        resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
+    let token = random_token(24);
+    let token_hash = sha256_hex(&token);
+    let now = now_ms();
+    let expires_at = now + 7 * 86_400_000;
+    let mut tx = db.begin_write().await?;
+    let invite: Option<(String, String, Option<i64>)> = sqlx::query_as(
+        r#"SELECT "email", "role", "acceptedAt" FROM "WorkspaceInvite" WHERE "id" = ? AND "workspaceId" = ?"#,
+    )
+    .bind(invite_id)
+    .bind(&ws_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((email, role, accepted_at)) = invite else {
+        return Err(DomainError::not_found("Workspace invite not found"));
+    };
+    if accepted_at.is_some() {
+        return Err(DomainError::validation("Accepted invites cannot be resent"));
+    }
+    if role == Role::Owner.as_str() && caller_role != Role::Owner {
+        return Err(DomainError::forbidden(
+            "Only owners may resend an OWNER workspace invite",
+        ));
+    }
+    let result = sqlx::query(
+        r#"
+        UPDATE "WorkspaceInvite"
+        SET "tokenHash" = ?, "expiresAt" = ?, "invitedById" = ?, "createdAt" = ?
+        WHERE "id" = ? AND "workspaceId" = ? AND "acceptedAt" IS NULL
+        "#,
+    )
+    .bind(&token_hash)
+    .bind(expires_at)
+    .bind(&principal.user_id)
+    .bind(now)
+    .bind(invite_id)
+    .bind(&ws_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if result.rows_affected() != 1 {
+        return Err(DomainError::not_found("Workspace invite not found"));
+    }
+    tx.commit().await?;
+    Ok(json!({
+        "id": invite_id,
+        "email": email,
+        "role": role,
+        "token": token,
+        "expiresAt": ms_to_iso(expires_at),
+    }))
+}
+
+pub async fn revoke_workspace_invite(
+    db: &Database,
+    principal: &Principal,
+    workspace_id: &str,
+    invite_id: &str,
+) -> DomainResult<()> {
+    let (ws_id, caller_role) =
+        resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
+    let mut tx = db.begin_write().await?;
+    let invite_role: Option<String> = sqlx::query_scalar(
+        r#"SELECT "role" FROM "WorkspaceInvite" WHERE "id" = ? AND "workspaceId" = ?"#,
+    )
+    .bind(invite_id)
+    .bind(&ws_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some(invite_role) = invite_role else {
+        return Err(DomainError::not_found("Workspace invite not found"));
+    };
+    if invite_role == Role::Owner.as_str() && caller_role != Role::Owner {
+        return Err(DomainError::forbidden(
+            "Only owners may revoke an OWNER workspace invite",
+        ));
+    }
+    let result =
+        sqlx::query(r#"DELETE FROM "WorkspaceInvite" WHERE "id" = ? AND "workspaceId" = ?"#)
+            .bind(invite_id)
+            .bind(&ws_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if result.rows_affected() != 1 {
+        return Err(DomainError::not_found("Workspace invite not found"));
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn accept_workspace_invite(
+    db: &Database,
+    principal: &Principal,
+    raw_token: &str,
+) -> DomainResult<Value> {
+    let token_hash = sha256_hex(raw_token);
+    let now = now_ms();
+    let principal_email = principal.email.trim().to_lowercase();
+    db.with_write_tx(|conn| {
+        let token_hash = token_hash.clone();
+        let user_id = principal.user_id.clone();
+        let principal_email = principal_email.clone();
+        Box::pin(async move {
+            let invite: Option<(String, String, String, String, i64, Option<i64>)> =
+                sqlx::query_as(
+                    r#"
+                    SELECT "id", "workspaceId", "email", "role", "expiresAt", "acceptedAt"
+                    FROM "WorkspaceInvite" WHERE "tokenHash" = ?
+                    "#,
+                )
+                .bind(&token_hash)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+            let Some((invite_id, workspace_id, email, role, expires_at, accepted_at)) = invite
+            else {
+                return Err(DomainError::not_found("Workspace invite not found"));
+            };
+            if accepted_at.is_some() || expires_at <= now {
+                return Err(DomainError::forbidden(
+                    "Workspace invite expired or already accepted",
+                ));
+            }
+            if !email.eq_ignore_ascii_case(&principal_email) {
+                return Err(DomainError::forbidden(
+                    "Workspace invite belongs to a different email address",
+                ));
+            }
+            let existing: Option<(String,)> = sqlx::query_as(
+                r#"SELECT "id" FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "userId" = ?"#,
+            )
+            .bind(&workspace_id)
+            .bind(&user_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+            if existing.is_some() {
+                return Err(DomainError::conflict(
+                    "Already a member of this workspace",
+                    None,
+                ));
+            }
+            sqlx::query(
+                r#"
+                INSERT INTO "WorkspaceMember" ("id", "workspaceId", "userId", "role", "createdAt")
+                VALUES (?, ?, ?, ?, ?)
+                "#,
+            )
+            .bind(new_id())
+            .bind(&workspace_id)
+            .bind(&user_id)
+            .bind(&role)
+            .bind(now)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+            let result = sqlx::query(
+                r#"UPDATE "WorkspaceInvite" SET "acceptedAt" = ? WHERE "id" = ? AND "acceptedAt" IS NULL"#,
+            )
+            .bind(now)
+            .bind(&invite_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+            if result.rows_affected() != 1 {
+                return Err(DomainError::forbidden("Workspace invite already accepted"));
+            }
+            Ok(json!({ "ok": true, "workspaceId": workspace_id, "role": role }))
+        })
+    })
+    .await
+}
+
+pub async fn update_workspace_member_role(
+    db: &Database,
+    principal: &Principal,
+    workspace_id: &str,
+    membership_id: &str,
+    new_role: Role,
+) -> DomainResult<()> {
+    let (ws_id, caller_role) =
+        resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
+    let mut tx = db.begin_write().await?;
+    let current_role: Option<String> = sqlx::query_scalar(
+        r#"SELECT "role" FROM "WorkspaceMember" WHERE "id" = ? AND "workspaceId" = ?"#,
+    )
+    .bind(membership_id)
+    .bind(&ws_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let current_role = current_role
+        .ok_or_else(|| DomainError::not_found("Workspace membership not found"))?
+        .parse::<Role>()?;
+    if current_role == new_role {
+        return Err(DomainError::validation(
+            "Workspace member already has this role",
+        ));
+    }
+    if (current_role == Role::Owner || new_role == Role::Owner) && caller_role != Role::Owner {
+        return Err(DomainError::forbidden(
+            "Only owners may change OWNER workspace memberships",
+        ));
+    }
+    if current_role == Role::Owner && new_role != Role::Owner {
+        let owner_count: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "role" = 'OWNER'"#,
+        )
+        .bind(&ws_id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if owner_count <= 1 {
+            return Err(DomainError::validation(
+                "Cannot demote the sole remaining workspace OWNER",
+            ));
+        }
+    }
+    let result = sqlx::query(
+        r#"UPDATE "WorkspaceMember" SET "role" = ? WHERE "id" = ? AND "workspaceId" = ?"#,
+    )
+    .bind(new_role.as_str())
+    .bind(membership_id)
+    .bind(&ws_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if result.rows_affected() != 1 {
+        return Err(DomainError::not_found("Workspace membership not found"));
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn remove_workspace_member(
+    db: &Database,
+    principal: &Principal,
+    workspace_id: &str,
+    membership_id: &str,
+) -> DomainResult<()> {
+    let (ws_id, caller_role) =
+        resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
+    let now = now_ms();
+    let mut tx = db.begin_write().await?;
+    let target: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT "userId", "role" FROM "WorkspaceMember" WHERE "id" = ? AND "workspaceId" = ?"#,
+    )
+    .bind(membership_id)
+    .bind(&ws_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((user_id, role)) = target else {
+        return Err(DomainError::not_found("Workspace membership not found"));
+    };
+    let role = role.parse::<Role>()?;
+    if role == Role::Owner && caller_role != Role::Owner {
+        return Err(DomainError::forbidden(
+            "Only owners may remove an OWNER workspace membership",
+        ));
+    }
+    if role == Role::Owner {
+        let owner_count: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "role" = 'OWNER'"#,
+        )
+        .bind(&ws_id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if owner_count <= 1 {
+            return Err(DomainError::validation(
+                "Cannot remove the sole remaining workspace OWNER",
+            ));
+        }
+    }
+    sqlx::query(
+        r#"
+        UPDATE "ApiKey" SET "revokedAt" = COALESCE("revokedAt", ?)
+        WHERE "createdById" = ? AND "teamId" IN (
+            SELECT "id" FROM "Team" WHERE "workspaceId" = ?
+        )
+        "#,
+    )
+    .bind(now)
+    .bind(&user_id)
+    .bind(&ws_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(
+        r#"
+        DELETE FROM "Membership"
+        WHERE "userId" = ? AND "teamId" IN (
+            SELECT "id" FROM "Team" WHERE "workspaceId" = ?
+        )
+        "#,
+    )
+    .bind(&user_id)
+    .bind(&ws_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let result =
+        sqlx::query(r#"DELETE FROM "WorkspaceMember" WHERE "id" = ? AND "workspaceId" = ?"#)
+            .bind(membership_id)
+            .bind(&ws_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if result.rows_affected() != 1 {
+        return Err(DomainError::not_found("Workspace membership not found"));
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 // ============================================================================
@@ -436,7 +1032,21 @@ pub async fn update_workflow_status(
         let name = name.map(|s| s.trim().to_string());
         let color = color.map(ToOwned::to_owned);
         Box::pin(async move {
-            if let Some(n) = name.filter(|s| !s.is_empty()) {
+            let exists: Option<(String,)> = sqlx::query_as(
+                r#"SELECT "id" FROM "WorkflowStatus" WHERE "id" = ? AND "teamId" = ?"#,
+            )
+            .bind(&sid)
+            .bind(&tid)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+            if exists.is_none() {
+                return Err(DomainError::not_found("Workflow status not found"));
+            }
+            if name.as_deref().is_some_and(str::is_empty) {
+                return Err(DomainError::validation("Status name is required"));
+            }
+            if let Some(n) = name {
                 sqlx::query(
                     r#"UPDATE "WorkflowStatus" SET "name" = ? WHERE "id" = ? AND "teamId" = ?"#,
                 )
@@ -488,8 +1098,24 @@ pub async fn reorder_workflow_statuses(
     db.with_write_tx(|conn| {
         let tid = actor.team_id.clone();
         Box::pin(async move {
+            let current_ids: Vec<String> =
+                sqlx::query_scalar(r#"SELECT "id" FROM "WorkflowStatus" WHERE "teamId" = ?"#)
+                    .bind(&tid)
+                    .fetch_all(&mut *conn)
+                    .await
+                    .map_err(|e| DomainError::Internal(e.to_string()))?;
+            let unique: HashSet<&str> = ordered_ids.iter().map(String::as_str).collect();
+            let current: HashSet<&str> = current_ids.iter().map(String::as_str).collect();
+            if ordered_ids.len() != current_ids.len()
+                || unique.len() != ordered_ids.len()
+                || unique != current
+            {
+                return Err(DomainError::validation(
+                    "statusIds must contain every team workflow status exactly once",
+                ));
+            }
             for (idx, sid) in ordered_ids.iter().enumerate() {
-                sqlx::query(
+                let result = sqlx::query(
                     r#"UPDATE "WorkflowStatus" SET "position" = ? WHERE "id" = ? AND "teamId" = ?"#,
                 )
                 .bind(idx as i64)
@@ -498,6 +1124,9 @@ pub async fn reorder_workflow_statuses(
                 .execute(&mut *conn)
                 .await
                 .map_err(|e| DomainError::Internal(e.to_string()))?;
+                if result.rows_affected() != 1 {
+                    return Err(DomainError::not_found("Workflow status not found"));
+                }
             }
             Ok(())
         })

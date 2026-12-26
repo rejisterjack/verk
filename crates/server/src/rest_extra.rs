@@ -1,6 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use verk_domain::Role;
@@ -25,10 +26,9 @@ use verk_services::knowledge_extra::{
 use verk_services::planning_extra::{
     advance_cycle, create_project_milestone, create_project_update, evaluate_phase_gate,
     list_project_milestones, list_project_updates, pause_or_resume_cycle, set_cycle_active,
-    transition_phase,
 };
 
-use crate::extractors::{ApiResult, authenticate_request, authenticate_team};
+use crate::extractors::{ApiResult, authenticate_request, authenticate_team, parse_if_match};
 
 // --- Bulk Issues, Move, Deleted Recovery, Templates, Comments, Labels, Presence, Links ---
 
@@ -361,9 +361,9 @@ pub async fn project_updates_list(
     Path((team_id, project_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let _actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
     Ok(Json(
-        json!({ "updates": list_project_updates(&services.db, &project_id).await? }),
+        json!({ "updates": list_project_updates(&services.db, &actor, &project_id).await? }),
     ))
 }
 
@@ -391,28 +391,9 @@ pub async fn phase_evaluate_get(
     Path((team_id, phase_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let _actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
-    Ok(Json(evaluate_phase_gate(&services.db, &phase_id).await?))
-}
-
-pub async fn phase_transition_post(
-    State(services): State<AppServices>,
-    Path((team_id, phase_id)): Path<(String, String)>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> ApiResult<Json<Value>> {
-    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
     Ok(Json(
-        transition_phase(
-            &services.db,
-            &actor,
-            &phase_id,
-            body["to"].as_str().unwrap_or("ACTIVE"),
-            body.get("override")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-        )
-        .await?,
+        evaluate_phase_gate(&services.db, &actor, &phase_id).await?,
     ))
 }
 
@@ -423,9 +404,9 @@ pub async fn document_revisions_list(
     Path((team_id, doc_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let _actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
     Ok(Json(
-        json!({ "revisions": list_document_revisions(&services.db, &doc_id).await? }),
+        json!({ "revisions": list_document_revisions(&services.db, &actor, &doc_id).await? }),
     ))
 }
 
@@ -435,8 +416,18 @@ pub async fn document_revision_restore(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    let expected_revision = parse_if_match(&headers).ok_or_else(|| {
+        verk_domain::DomainError::validation("If-Match is required to restore a document revision")
+    })?;
     Ok(Json(
-        restore_document_revision(&services.db, &actor, &doc_id, &revision_id).await?,
+        restore_document_revision(
+            &services.db,
+            &actor,
+            &doc_id,
+            &revision_id,
+            expected_revision,
+        )
+        .await?,
     ))
 }
 
@@ -490,8 +481,12 @@ pub async fn document_review_decide(
 pub async fn public_share_get(
     State(services): State<AppServices>,
     Path(token): Path<String>,
-) -> ApiResult<Json<Value>> {
-    Ok(Json(resolve_public_share_link(&services.db, &token).await?))
+) -> ApiResult<Response> {
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(resolve_public_share_link(&services.db, &token).await?),
+    )
+        .into_response())
 }
 
 pub async fn public_customer_progress_post(
@@ -615,6 +610,7 @@ pub async fn proposals_create(
         body["kind"].as_str().unwrap_or("issue.update"),
         body.get("payload").cloned().unwrap_or_else(|| json!({})),
         body.get("reason").and_then(|v| v.as_str()),
+        body.get("baseRevision").and_then(|v| v.as_i64()),
     )
     .await?;
     Ok((StatusCode::CREATED, Json(prop)))

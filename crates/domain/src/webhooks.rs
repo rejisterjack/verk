@@ -112,30 +112,26 @@ pub struct LinearWebhookEnvelope {
     pub updated_from: Option<serde_json::Value>,
 }
 
-/// Maps a Verk event name to Linear's `(action, type)` pair (`lib/webhook-envelope.ts`).
+/// Supported Verk events that have a Linear-compatible `(action, type)` pair.
+/// Keep this table sorted by event name for deterministic inventory checks.
+pub const LINEAR_WEBHOOK_EVENT_MAPPINGS: &[(&str, &str, &str)] = &[
+    ("attachment.created", "create", "Attachment"),
+    ("comment.created", "create", "Comment"),
+    ("cycle.advanced", "update", "Cycle"),
+    ("issue.archived", "update", "Issue"),
+    ("issue.created", "create", "Issue"),
+    ("issue.deleted", "remove", "Issue"),
+    ("issue.restored", "update", "Issue"),
+    ("issue.updated", "update", "Issue"),
+    ("projectUpdate.created", "create", "ProjectUpdate"),
+];
+
+/// Maps a supported Verk event name to Linear's `(action, type)` pair.
 pub fn linear_event_mapping(event: &str) -> Option<(&'static str, &'static str)> {
-    match event {
-        "issue.created" => Some(("create", "Issue")),
-        "issue.updated" | "issue.archived" | "issue.restored" => Some(("update", "Issue")),
-        "issue.deleted" => Some(("remove", "Issue")),
-        "comment.created" => Some(("create", "Comment")),
-        "comment.updated" => Some(("update", "Comment")),
-        "comment.deleted" => Some(("remove", "Comment")),
-        "attachment.created" => Some(("create", "Attachment")),
-        "attachment.deleted" => Some(("remove", "Attachment")),
-        "release.created" => Some(("create", "Release")),
-        "release.updated" => Some(("update", "Release")),
-        "release.deleted" => Some(("remove", "Release")),
-        "releaseNote.created" => Some(("create", "ReleaseNote")),
-        "releaseNote.updated" => Some(("update", "ReleaseNote")),
-        "initiativeUpdate.created" => Some(("create", "InitiativeUpdate")),
-        "initiativeUpdate.updated" => Some(("update", "InitiativeUpdate")),
-        "projectUpdate.created" => Some(("create", "ProjectUpdate")),
-        "projectUpdate.updated" => Some(("update", "ProjectUpdate")),
-        "project.updated" => Some(("update", "Project")),
-        "cycle.advanced" => Some(("update", "Cycle")),
-        _ => None,
-    }
+    LINEAR_WEBHOOK_EVENT_MAPPINGS
+        .iter()
+        .find(|(name, _, _)| *name == event)
+        .map(|(_, action, resource_type)| (*action, *resource_type))
 }
 
 pub fn build_webhook_body(

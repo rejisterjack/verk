@@ -165,10 +165,11 @@ pub async fn list_projects(db: &Database, actor: &TeamActor) -> DomainResult<Vec
         Option<i64>,
         Option<String>,
         i64,
+        i64,
     )> = sqlx::query_as(
         r#"
         SELECT "id", "name", "summary", "status", "leadId", "startDate", "targetDate",
-               "initiativeId", "createdAt"
+               "initiativeId", "createdAt", "revision"
         FROM "Project"
         WHERE "teamId" = ? AND "archivedAt" IS NULL
         ORDER BY "createdAt" DESC
@@ -183,7 +184,7 @@ pub async fn list_projects(db: &Database, actor: &TeamActor) -> DomainResult<Vec
         .into_iter()
         .filter(|r| guest_can_see_project(actor.role, &actor.guest_project_ids, Some(&r.0)))
         .map(
-            |(id, name, summary, status, lead, start, target, init_id, created)| {
+            |(id, name, summary, status, lead, start, target, init_id, created, revision)| {
                 serde_json::json!({
                     "id": id,
                     "name": name,
@@ -194,6 +195,7 @@ pub async fn list_projects(db: &Database, actor: &TeamActor) -> DomainResult<Vec
                     "targetDate": target.map(ms_to_iso),
                     "initiativeId": init_id,
                     "createdAt": ms_to_iso(created),
+                    "revision": revision,
                 })
             },
         )
@@ -218,8 +220,30 @@ pub async fn create_project(
     let id = new_id();
     let now = now_ms();
     let st = status.unwrap_or("PLANNED").to_uppercase();
-    let start_ms = start_date.and_then(parse_iso_to_ms);
-    let target_ms = target_date.and_then(parse_iso_to_ms);
+    if !matches!(
+        st.as_str(),
+        "BACKLOG" | "PLANNED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED"
+    ) {
+        return Err(DomainError::validation("Invalid project status"));
+    }
+    let start_ms = start_date
+        .map(|value| {
+            parse_iso_to_ms(value).ok_or_else(|| DomainError::validation("Invalid startDate"))
+        })
+        .transpose()?;
+    let target_ms = target_date
+        .map(|value| {
+            parse_iso_to_ms(value).ok_or_else(|| DomainError::validation("Invalid targetDate"))
+        })
+        .transpose()?;
+    if start_ms
+        .zip(target_ms)
+        .is_some_and(|(start, target)| target < start)
+    {
+        return Err(DomainError::validation(
+            "targetDate must not be before startDate",
+        ));
+    }
 
     let mut tx = db.begin_write().await?;
     sqlx::query(
@@ -267,6 +291,132 @@ pub async fn create_project(
         "startDate": start_ms.map(ms_to_iso),
         "targetDate": target_ms.map(ms_to_iso),
         "createdAt": ms_to_iso(now),
+        "revision": 0,
+    }))
+}
+
+pub async fn update_project(
+    db: &Database,
+    actor: &TeamActor,
+    project_id: &str,
+    patch: Value,
+    expected_revision: Option<i64>,
+) -> DomainResult<Value> {
+    assert_role(actor.role, Role::Member)?;
+    let mut tx = db.begin_write().await?;
+    let current: Option<(String, String, String, Option<i64>, i64)> = sqlx::query_as(
+        r#"
+        SELECT "name", "summary", "status", "targetDate", "revision"
+        FROM "Project"
+        WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL
+        "#,
+    )
+    .bind(project_id)
+    .bind(&actor.team_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((current_name, current_summary, current_status, current_target, current_revision)) =
+        current
+    else {
+        return Err(DomainError::not_found("Project not found"));
+    };
+    if expected_revision.is_some_and(|revision| revision != current_revision) {
+        return Err(DomainError::conflict(
+            "Project was modified by another request",
+            Some(current_revision),
+        ));
+    }
+
+    let name = match patch.get("name") {
+        Some(Value::String(value)) if !value.trim().is_empty() => value.trim().to_string(),
+        Some(_) => return Err(DomainError::validation("Project name must not be empty")),
+        None => current_name,
+    };
+    let summary = match patch.get("summary") {
+        Some(Value::String(value)) => value.clone(),
+        Some(_) => return Err(DomainError::validation("Project summary must be a string")),
+        None => current_summary,
+    };
+    let status = match patch.get("status") {
+        Some(Value::String(value)) => {
+            let normalized = value.to_uppercase();
+            if !matches!(
+                normalized.as_str(),
+                "BACKLOG" | "PLANNED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED"
+            ) {
+                return Err(DomainError::validation("Invalid project status"));
+            }
+            normalized
+        }
+        Some(_) => return Err(DomainError::validation("Project status must be a string")),
+        None => current_status,
+    };
+    let target_date = match patch.get("targetDate") {
+        Some(Value::Null) => None,
+        Some(Value::String(value)) => Some(
+            parse_iso_to_ms(value).ok_or_else(|| DomainError::validation("Invalid targetDate"))?,
+        ),
+        Some(_) => return Err(DomainError::validation("targetDate must be a date or null")),
+        None => current_target,
+    };
+    if !patch.as_object().is_some_and(|object| {
+        object
+            .keys()
+            .any(|key| matches!(key.as_str(), "name" | "summary" | "status" | "targetDate"))
+    }) {
+        return Err(DomainError::validation(
+            "No supported project fields provided",
+        ));
+    }
+
+    let now = now_ms();
+    let result = sqlx::query(
+        r#"
+        UPDATE "Project"
+        SET "name" = ?, "summary" = ?, "status" = ?, "targetDate" = ?,
+            "revision" = "revision" + 1, "updatedAt" = ?
+        WHERE "id" = ? AND "teamId" = ? AND "revision" = ? AND "archivedAt" IS NULL
+        "#,
+    )
+    .bind(&name)
+    .bind(&summary)
+    .bind(&status)
+    .bind(target_date)
+    .bind(now)
+    .bind(project_id)
+    .bind(&actor.team_id)
+    .bind(current_revision)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if result.rows_affected() == 0 {
+        let latest: Option<(i64,)> = sqlx::query_as(
+            r#"SELECT "revision" FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+        )
+        .bind(project_id)
+        .bind(&actor.team_id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        return match latest {
+            Some((revision,)) => Err(DomainError::conflict(
+                "Project was modified by another request",
+                Some(revision),
+            )),
+            None => Err(DomainError::not_found("Project not found")),
+        };
+    }
+    tx.commit().await?;
+
+    Ok(serde_json::json!({
+        "id": project_id,
+        "name": name,
+        "summary": summary,
+        "status": status,
+        "targetDate": target_date.map(ms_to_iso),
+        "revision": current_revision + 1,
+        "updatedAt": ms_to_iso(now),
     }))
 }
 
@@ -278,7 +428,7 @@ pub async fn archive_project(
     assert_role(actor.role, Role::Admin)?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;
-    sqlx::query(
+    let result = sqlx::query(
         r#"UPDATE "Project" SET "archivedAt" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
     )
     .bind(now)
@@ -288,6 +438,9 @@ pub async fn archive_project(
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if result.rows_affected() == 0 {
+        return Err(DomainError::not_found("Project not found"));
+    }
     revoke_linked_progress(tx.conn(), ProgressTarget::Project, project_id).await?;
     tx.commit().await?;
     Ok(())
@@ -298,6 +451,20 @@ pub async fn list_project_phases(
     actor: &TeamActor,
     project_id: &str,
 ) -> DomainResult<Vec<Value>> {
+    let project: Option<(String,)> = sqlx::query_as(
+        r#"SELECT "id" FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+    )
+    .bind(project_id)
+    .bind(&actor.team_id)
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if project.is_none()
+        || !guest_can_see_project(actor.role, &actor.guest_project_ids, Some(project_id))
+    {
+        return Err(DomainError::not_found("Project not found"));
+    }
+
     let rows: Vec<(String, String, String, String, String, i64, i64, Option<i64>, Option<i64>)> =
         sqlx::query_as(
             r#"
@@ -339,16 +506,39 @@ pub async fn create_project_phase(
     goal: Option<&str>,
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
+    let clean_name = name.trim();
+    if clean_name.is_empty() {
+        return Err(DomainError::validation("Phase name is required"));
+    }
     let id = new_id();
-    let slug = slugify(name);
+    let slug = slugify(clean_name);
+    if slug.is_empty() {
+        return Err(DomainError::validation(
+            "Phase name must contain a letter or number",
+        ));
+    }
     let now = now_ms();
     let mut tx = db.begin_write().await?;
-    let (max_pos,): (Option<i64>,) =
-        sqlx::query_as(r#"SELECT max("position") FROM "ProjectPhase" WHERE "projectId" = ?"#)
-            .bind(project_id)
-            .fetch_one(tx.conn())
-            .await
-            .unwrap_or((None,));
+    let project: Option<(String,)> = sqlx::query_as(
+        r#"SELECT "id" FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "workspaceId" = ? AND "archivedAt" IS NULL"#,
+    )
+    .bind(project_id)
+    .bind(&actor.team_id)
+    .bind(&actor.workspace_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if project.is_none() {
+        return Err(DomainError::not_found("Project not found"));
+    }
+    let (max_pos,): (Option<i64>,) = sqlx::query_as(
+        r#"SELECT max("position") FROM "ProjectPhase" WHERE "projectId" = ? AND "teamId" = ?"#,
+    )
+    .bind(project_id)
+    .bind(&actor.team_id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     let pos = max_pos.unwrap_or(0) + 1;
 
     sqlx::query(
@@ -361,7 +551,7 @@ pub async fn create_project_phase(
     .bind(&id)
     .bind(project_id)
     .bind(&actor.team_id)
-    .bind(name.trim())
+    .bind(clean_name)
     .bind(&slug)
     .bind(goal.unwrap_or(""))
     .bind(pos)
@@ -374,7 +564,7 @@ pub async fn create_project_phase(
 
     Ok(serde_json::json!({
         "id": id,
-        "name": name.trim(),
+        "name": clean_name,
         "slug": slug,
         "goal": goal.unwrap_or(""),
         "status": "PLANNED",
@@ -420,9 +610,17 @@ pub async fn create_initiative(
     target_date: Option<&str>,
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
+    let clean_name = name.trim();
+    if clean_name.is_empty() {
+        return Err(DomainError::validation("Initiative name is required"));
+    }
     let id = new_id();
     let now = now_ms();
-    let target_ms = target_date.and_then(parse_iso_to_ms);
+    let target_ms = target_date
+        .map(|value| {
+            parse_iso_to_ms(value).ok_or_else(|| DomainError::validation("Invalid targetDate"))
+        })
+        .transpose()?;
     let mut tx = db.begin_write().await?;
     sqlx::query(
         r#"
@@ -434,7 +632,7 @@ pub async fn create_initiative(
     .bind(&id)
     .bind(&actor.team_id)
     .bind(&actor.workspace_id)
-    .bind(name.trim())
+    .bind(clean_name)
     .bind(target_ms)
     .bind(now)
     .bind(now)
@@ -445,7 +643,7 @@ pub async fn create_initiative(
 
     Ok(serde_json::json!({
         "id": id,
-        "name": name.trim(),
+        "name": clean_name,
         "health": "ON_TRACK",
         "targetDate": target_ms.map(ms_to_iso),
     }))
@@ -501,9 +699,17 @@ pub async fn create_release(
     target_date: Option<&str>,
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
+    let clean_name = name.trim();
+    if clean_name.is_empty() {
+        return Err(DomainError::validation("Release name is required"));
+    }
     let id = new_id();
     let now = now_ms();
-    let target_ms = target_date.and_then(parse_iso_to_ms);
+    let target_ms = target_date
+        .map(|value| {
+            parse_iso_to_ms(value).ok_or_else(|| DomainError::validation("Invalid targetDate"))
+        })
+        .transpose()?;
     let mut tx = db.begin_write().await?;
     sqlx::query(
         r#"
@@ -514,7 +720,7 @@ pub async fn create_release(
     )
     .bind(&id)
     .bind(&actor.team_id)
-    .bind(name.trim())
+    .bind(clean_name)
     .bind(version)
     .bind(target_ms)
     .bind(&actor.principal.user_id)
@@ -527,7 +733,7 @@ pub async fn create_release(
 
     Ok(serde_json::json!({
         "id": id,
-        "name": name.trim(),
+        "name": clean_name,
         "version": version,
         "targetDate": target_ms.map(ms_to_iso),
     }))

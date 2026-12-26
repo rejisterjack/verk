@@ -1,4 +1,6 @@
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -30,6 +32,176 @@ pub struct DesktopStatus {
     pub run_in_background: bool,
     pub autostart_enabled: bool,
     pub keyring_available: bool,
+}
+
+/// Returns platform bundle locations without assuming the process working directory.
+pub fn bundled_ui_candidates(executable: &Path, app_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(bin_dir) = executable.parent() {
+        candidates.push(bin_dir.join("ui"));
+
+        // macOS: Verk.app/Contents/MacOS/verk-desktop -> Contents/Resources/ui.
+        if let Some(contents_dir) = bin_dir.parent() {
+            candidates.push(contents_dir.join("Resources").join("ui"));
+        }
+
+        // Linux DEB: /usr/bin/verk-desktop -> /usr/lib/Verk/ui.
+        if let Some(prefix) = bin_dir.parent() {
+            candidates.push(prefix.join("lib").join("Verk").join("ui"));
+            candidates.push(prefix.join("lib").join("verk").join("ui"));
+        }
+    }
+    // AppImage exposes its mounted root through APPDIR.
+    if let Some(app_dir) = app_dir {
+        candidates.push(app_dir.join("usr/lib/Verk/ui"));
+        candidates.push(app_dir.join("usr/lib/verk/ui"));
+    }
+    candidates.dedup();
+    candidates
+}
+
+pub fn resolve_bundled_ui(executable: &Path, app_dir: Option<&Path>) -> Option<PathBuf> {
+    bundled_ui_candidates(executable, app_dir)
+        .into_iter()
+        .find(|dir| dir.join("index.html").is_file())
+}
+
+pub fn wait_for_server(port: u16, attempts: usize, delay: std::time::Duration) -> bool {
+    for _ in 0..attempts {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            return true;
+        }
+        std::thread::sleep(delay);
+    }
+    false
+}
+
+fn append_path_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut value = path.as_os_str().to_os_string();
+    value.push(suffix);
+    PathBuf::from(value)
+}
+
+pub fn pending_restore_path(db_path: &Path) -> PathBuf {
+    append_path_suffix(db_path, ".restore-pending")
+}
+
+fn reject_symlinked_parents(target: &Path) -> Result<(), String> {
+    let mut current = target.parent();
+    while let Some(path) = current {
+        if path
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+        {
+            return Err("Refusing to write through a symlinked configuration directory".to_string());
+        }
+        current = path.parent();
+    }
+    Ok(())
+}
+
+/// Applies a previously verified restore before SQLite is opened by this process.
+pub fn apply_pending_restore(db_path: &Path) -> Result<Option<PathBuf>, String> {
+    let pending = pending_restore_path(db_path);
+    if !pending.exists() {
+        return Ok(None);
+    }
+    if !pending.is_file() {
+        return Err("Pending restore is not a regular file".to_string());
+    }
+
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    let safety = append_path_suffix(db_path, &format!(".pre-rollback-{timestamp}"));
+    let mut moved = Vec::new();
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let source = append_path_suffix(db_path, suffix);
+        if !source.exists() {
+            continue;
+        }
+        let target = append_path_suffix(&safety, suffix);
+        if let Err(error) = std::fs::rename(&source, &target) {
+            for (original, backup) in moved.iter().rev() {
+                let _ = std::fs::rename(backup, original);
+            }
+            return Err(format!(
+                "Could not preserve current database before restore: {error}"
+            ));
+        }
+        moved.push((source, target));
+    }
+
+    if let Err(error) = std::fs::rename(&pending, db_path) {
+        for (original, backup) in moved.iter().rev() {
+            let _ = std::fs::rename(backup, original);
+        }
+        return Err(format!("Could not activate pending restore: {error}"));
+    }
+    Ok(moved.first().map(|(_, backup)| backup.clone()))
+}
+
+pub fn write_mcp_client_config(
+    target: &Path,
+    server_url: &str,
+    api_key: &str,
+) -> Result<(), String> {
+    reject_symlinked_parents(target)?;
+    if target
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        return Err("Refusing to replace a symlinked MCP configuration".to_string());
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    reject_symlinked_parents(target)?;
+    let mut existing: serde_json::Value = if target.exists() {
+        serde_json::from_str(
+            &std::fs::read_to_string(target).map_err(|e| format!("Could not read config: {e}"))?,
+        )
+        .map_err(|e| format!("Existing MCP configuration is invalid JSON: {e}"))?
+    } else {
+        serde_json::json!({})
+    };
+    if !existing.is_object() {
+        return Err("Existing MCP configuration must be a JSON object".to_string());
+    }
+    if existing
+        .get("mcpServers")
+        .and_then(|value| value.as_object())
+        .is_none()
+    {
+        existing["mcpServers"] = serde_json::json!({});
+    }
+    existing["mcpServers"]["verk"] = serde_json::json!({
+        "url": format!("{server_url}/api/mcp"),
+        "headers": { "Authorization": format!("Bearer {api_key}") }
+    });
+
+    let mut bytes = serde_json::to_vec_pretty(&existing).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    let temp = target.with_extension(format!("tmp-{}", verk_domain::new_id()));
+    let write_result = (|| -> Result<(), String> {
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp).map_err(|e| e.to_string())?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        std::fs::rename(&temp, target).map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    write_result
 }
 
 /// Converts a `verk://` deep link into an in-app hash/path route.
@@ -234,13 +406,7 @@ fn build_application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
                 Some("CmdOrCtrl+6"),
             )?,
             &MenuItem::with_id(app, "menu-go-roadmap", "Roadmap", true, Some("CmdOrCtrl+7"))?,
-            &MenuItem::with_id(
-                app,
-                "menu-go-docs",
-                "Docs & Knowledge",
-                true,
-                Some("CmdOrCtrl+8"),
-            )?,
+            &MenuItem::with_id(app, "menu-go-docs", "Documents", true, Some("CmdOrCtrl+8"))?,
             &MenuItem::with_id(
                 app,
                 "menu-go-customers",
@@ -248,7 +414,7 @@ fn build_application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
                 true,
                 Some("CmdOrCtrl+9"),
             )?,
-            &MenuItem::with_id(app, "menu-go-agents", "Coding Agents", true, None::<&str>)?,
+            &MenuItem::with_id(app, "menu-go-agents", "Coding agents", true, None::<&str>)?,
         ],
     )?;
 
@@ -425,11 +591,14 @@ async fn rollback_last_upgrade(state: State<'_, DesktopState>) -> Result<String,
     let latest = candidates
         .pop()
         .ok_or_else(|| "No pre-upgrade backup found to roll back to".to_string())?;
-    let restored =
-        verk_services::operations::restore_backup(&latest, &state.services.config.db_path)
-            .await
-            .map_err(|e| e.to_string())?;
-    Ok(restored.display().to_string())
+    let pending = pending_restore_path(&state.services.config.db_path);
+    let staged = verk_services::operations::restore_backup(&latest, &pending)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(format!(
+        "Verified rollback staged at {}. Restart Verk to apply it.",
+        staged.display()
+    ))
 }
 
 /// One-click MCP configuration installer for Cursor, Claude Desktop, Codex, VS Code, Windsurf.
@@ -455,30 +624,7 @@ async fn setup_mcp_client(
         other => return Err(format!("Unsupported MCP client: {other}")),
     };
 
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let mut existing: serde_json::Value = if target.exists() {
-        serde_json::from_str(&std::fs::read_to_string(&target).unwrap_or_default())
-            .unwrap_or_else(|_| serde_json::json!({}))
-    } else {
-        serde_json::json!({})
-    };
-    if existing
-        .get("mcpServers")
-        .and_then(|v| v.as_object())
-        .is_none()
-    {
-        existing["mcpServers"] = serde_json::json!({});
-    }
-    existing["mcpServers"]["verk"] = serde_json::json!({
-        "url": format!("{}/api/mcp", state.server_url),
-        "headers": {
-            "Authorization": format!("Bearer {api_key}")
-        }
-    });
-    let pretty = serde_json::to_string_pretty(&existing).map_err(|e| e.to_string())?;
-    std::fs::write(&target, pretty).map_err(|e| e.to_string())?;
+    write_mcp_client_config(&target, &state.server_url, &api_key)?;
     Ok(target.display().to_string())
 }
 
@@ -492,12 +638,20 @@ pub fn run() {
 
     let runtime = tokio::runtime::Runtime::new().expect("Failed to start Tokio runtime");
     let mut config = AppConfig::from_env();
-    let server_url = format!("http://localhost:{}", config.port);
-    // The installed app is not started from the repo, so look for the UI next to the executable.
+    config.host = "127.0.0.1".to_string();
+    match apply_pending_restore(&config.db_path) {
+        Ok(Some(safety)) => info!(path = %safety.display(), "Applied pending offline rollback"),
+        Ok(None) => {}
+        Err(error) => {
+            warn!(%error, "Pending rollback could not be applied; refusing to start");
+            return;
+        }
+    }
+    let server_url = format!("http://127.0.0.1:{}", config.port);
+    let app_dir = std::env::var_os("APPDIR").map(PathBuf::from);
     let bundled_ui = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("ui")))
-        .filter(|dir| dir.join("index.html").exists());
+        .and_then(|exe| resolve_bundled_ui(&exe, app_dir.as_deref()));
     if let Some(dir) = bundled_ui {
         config.ui_dist_dir = Some(dir);
     }
@@ -511,14 +665,26 @@ pub fn run() {
     let current_ver = env!("CARGO_PKG_VERSION");
     let prev_ver = std::fs::read_to_string(&version_marker).ok();
     if prev_ver.as_deref().map(str::trim) != Some(current_ver) {
-        if prev_ver.is_some() {
-            let _ = runtime.block_on(create_backup(
+        let backup_ready = if prev_ver.is_some() {
+            match runtime.block_on(create_backup(
                 &services.db,
                 &services.config.backups_dir,
                 "pre-upgrade",
-            ));
+            )) {
+                Ok(_) => true,
+                Err(error) => {
+                    warn!(%error, "Pre-upgrade backup failed; refusing to start upgraded application");
+                    return;
+                }
+            }
+        } else {
+            true
+        };
+        if backup_ready {
+            if let Err(error) = std::fs::write(&version_marker, current_ver) {
+                warn!(%error, "Could not persist desktop version marker");
+            }
         }
-        let _ = std::fs::write(&version_marker, current_ver);
     }
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -533,12 +699,12 @@ pub fn run() {
         }
     });
 
-    // Wait for the embedded server so the first page load does not fail.
-    for _ in 0..100 {
-        if std::net::TcpStream::connect(("127.0.0.1", server_port)).is_ok() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+    if !wait_for_server(server_port, 100, std::time::Duration::from_millis(50)) {
+        warn!(
+            server_port,
+            "Embedded Verk server did not become ready; refusing to open the desktop shell"
+        );
+        return;
     }
 
     let run_in_background = Arc::new(AtomicBool::new(true));
@@ -569,6 +735,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, _shortcut, event| {

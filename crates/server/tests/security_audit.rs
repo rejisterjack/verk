@@ -45,7 +45,7 @@ async fn call_raw(
 #[tokio::test]
 async fn loopback_auth_and_zero_secret_diagnostics_audit() {
     let services = AppServices::initialize_in_memory().await.unwrap();
-    let app = build_router(services);
+    let app = build_router(services.clone());
 
     // 1. Unauthenticated requests must be rejected with 401
     for (method, path) in [
@@ -156,6 +156,9 @@ async fn loopback_auth_and_zero_secret_diagnostics_audit() {
     .await;
     assert_eq!(st, StatusCode::OK);
     let diag_str = String::from_utf8(diag_bytes).unwrap();
+    let diagnostics: Value = serde_json::from_str(&diag_str).unwrap();
+    assert!(diagnostics["storage"].get("root").is_none());
+    assert!(!diag_str.contains(services.storage.root().to_string_lossy().as_ref()));
     for secret in forbidden_secrets {
         assert!(
             !diag_str.contains(secret),
@@ -190,6 +193,7 @@ async fn loopback_auth_and_zero_secret_diagnostics_audit() {
     let mut entry = archive.by_name("diagnostics.json").unwrap();
     let mut content = String::new();
     entry.read_to_string(&mut content).unwrap();
+    assert!(!content.contains(services.storage.root().to_string_lossy().as_ref()));
     for secret in forbidden_secrets {
         assert!(
             !content.contains(secret),

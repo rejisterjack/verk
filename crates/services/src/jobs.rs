@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tracing::{error, info};
 use verk_db::Database;
 use verk_domain::{DomainError, DomainResult, ms_to_iso, new_id, new_uuid, now_ms};
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, EmbeddingProviderKind};
 use crate::storage::FileStorage;
 
 /// All 17 built-in background job kinds matching `lib/services/jobs.ts::JOB_KINDS`.
@@ -29,6 +29,134 @@ pub const JOB_KINDS: &[&str] = &[
 ];
 
 const DEFAULT_LEASE_MS: i64 = 5 * 60_000;
+const DEFAULT_EMBED_BATCH_SIZE: usize = 100;
+const DEFAULT_REVISION_RETENTION_DAYS: i64 = 7;
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchRepairPayload {
+    pub team_id: String,
+    pub kind: String,
+    pub resource_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EmbedDocumentPayload {
+    pub team_id: String,
+    pub document_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EmbedTeamPayload {
+    pub team_id: String,
+    #[serde(default)]
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub batch_size: Option<usize>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewRemindersPayload {
+    pub team_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StaleDetectPayload {
+    pub team_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompactRevisionsPayload {
+    pub team_id: String,
+    #[serde(default)]
+    pub retention_days: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypedJobPayload {
+    SearchRepair(SearchRepairPayload),
+    EmbedDocument(EmbedDocumentPayload),
+    EmbedTeam(EmbedTeamPayload),
+    ReviewReminders(ReviewRemindersPayload),
+    StaleDetect(StaleDetectPayload),
+    CompactRevisions(CompactRevisionsPayload),
+}
+
+pub fn decode_job_payload(kind: &str, payload: &Value) -> DomainResult<Option<TypedJobPayload>> {
+    fn decode<T: for<'de> Deserialize<'de>>(kind: &str, payload: &Value) -> DomainResult<T> {
+        serde_json::from_value(payload.clone())
+            .map_err(|e| DomainError::validation(format!("Invalid {kind} payload: {e}")))
+    }
+    let decoded = match kind {
+        "search.repair_document" => TypedJobPayload::SearchRepair(decode(kind, payload)?),
+        "search.embed_document" => TypedJobPayload::EmbedDocument(decode(kind, payload)?),
+        "search.embed_team" => TypedJobPayload::EmbedTeam(decode(kind, payload)?),
+        "knowledge.review_reminders" => TypedJobPayload::ReviewReminders(decode(kind, payload)?),
+        "knowledge.stale_detect" => TypedJobPayload::StaleDetect(decode(kind, payload)?),
+        "knowledge.compact_revisions" => TypedJobPayload::CompactRevisions(decode(kind, payload)?),
+        _ => return Ok(None),
+    };
+    let team_id = match &decoded {
+        TypedJobPayload::SearchRepair(v) => &v.team_id,
+        TypedJobPayload::EmbedDocument(v) => &v.team_id,
+        TypedJobPayload::EmbedTeam(v) => &v.team_id,
+        TypedJobPayload::ReviewReminders(v) => &v.team_id,
+        TypedJobPayload::StaleDetect(v) => &v.team_id,
+        TypedJobPayload::CompactRevisions(v) => &v.team_id,
+    };
+    if team_id.trim().is_empty() {
+        return Err(DomainError::validation(format!(
+            "Invalid {kind} payload: teamId is required"
+        )));
+    }
+    Ok(Some(decoded))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub enum JobExecutionOutcome {
+    Completed {
+        details: Value,
+    },
+    Skipped {
+        reason: String,
+        details: Value,
+    },
+    Deferred {
+        reason: String,
+        run_at_ms: i64,
+        details: Value,
+    },
+}
+
+#[derive(Debug)]
+struct JobRunError {
+    error: DomainError,
+    retryable: bool,
+}
+
+impl JobRunError {
+    fn terminal(error: DomainError) -> Self {
+        Self {
+            error,
+            retryable: false,
+        }
+    }
+}
+
+impl From<DomainError> for JobRunError {
+    fn from(error: DomainError) -> Self {
+        Self {
+            error,
+            retryable: true,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +190,8 @@ pub struct RunJobsReport {
     pub worker_id: String,
     pub claimed: usize,
     pub completed: usize,
+    pub skipped: usize,
+    pub retried: usize,
     pub failed: usize,
     pub deferred: usize,
 }
@@ -75,6 +205,7 @@ pub async fn enqueue_job(db: &Database, input: EnqueueJobInput) -> DomainResult<
             input.kind
         )));
     }
+    decode_job_payload(&input.kind, &input.payload)?;
     let now = now_ms();
     let run_at = input.run_at_ms.unwrap_or(now);
     let max_attempts = input.max_attempts.unwrap_or(8).clamp(1, 25);
@@ -172,7 +303,7 @@ async fn claim_next_job(db: &Database, worker_id: &str) -> DomainResult<Option<C
         WHERE "id" = (
             SELECT "id"
             FROM "BackgroundJob"
-            WHERE ("status" = 'queued' AND "runAt" <= ?)
+            WHERE ("status" IN ('queued', 'deferred') AND "runAt" <= ?)
                OR ("status" = 'running' AND "lockedAt" < ?)
             ORDER BY "runAt" ASC, "createdAt" ASC
             LIMIT 1
@@ -261,6 +392,8 @@ pub async fn run_due_jobs(
     let worker_id = new_uuid();
     let mut claimed = 0usize;
     let mut completed = 0usize;
+    let mut skipped = 0usize;
+    let mut retried = 0usize;
     let mut failed = 0usize;
     let mut deferred = 0usize;
 
@@ -278,7 +411,7 @@ pub async fn run_due_jobs(
         let mut tx = db.begin_write().await?;
         let now = now_ms();
         match outcome {
-            Ok(()) => {
+            Ok(JobExecutionOutcome::Completed { .. }) => {
                 sqlx::query(
                     r#"
                     UPDATE "BackgroundJob"
@@ -298,13 +431,55 @@ pub async fn run_due_jobs(
                 completed += 1;
                 info!(job_id = %job.id, kind = %job.kind, "job.completed");
             }
+            Ok(JobExecutionOutcome::Skipped { reason, .. }) => {
+                sqlx::query(
+                    r#"
+                    UPDATE "BackgroundJob"
+                    SET "status" = 'skipped', "completedAt" = ?, "lockedAt" = NULL,
+                        "lockedBy" = NULL, "lastError" = NULL, "updatedAt" = ?
+                    WHERE "id" = ? AND "lockedBy" = ?
+                    "#,
+                )
+                .bind(now)
+                .bind(now)
+                .bind(&job.id)
+                .bind(&worker_id)
+                .execute(tx.conn())
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+                tx.commit().await?;
+                skipped += 1;
+                info!(job_id = %job.id, kind = %job.kind, reason, "job.skipped");
+            }
+            Ok(JobExecutionOutcome::Deferred {
+                reason, run_at_ms, ..
+            }) => {
+                sqlx::query(
+                    r#"
+                    UPDATE "BackgroundJob"
+                    SET "status" = 'deferred', "runAt" = ?, "lockedAt" = NULL,
+                        "lockedBy" = NULL, "lastError" = NULL, "updatedAt" = ?
+                    WHERE "id" = ? AND "lockedBy" = ?
+                    "#,
+                )
+                .bind(run_at_ms.max(now + 1))
+                .bind(now)
+                .bind(&job.id)
+                .bind(&worker_id)
+                .execute(tx.conn())
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+                tx.commit().await?;
+                deferred += 1;
+                info!(job_id = %job.id, kind = %job.kind, reason, "job.deferred");
+            }
             Err(err) => {
-                let exhausted = job.attempts >= job.max_attempts;
+                let exhausted = !err.retryable || job.attempts >= job.max_attempts;
                 let backoff_ms =
                     (30_000i64 * (1i64 << (job.attempts - 1).clamp(0, 10))).min(6 * 60 * 60_000);
                 let next_status = if exhausted { "failed" } else { "queued" };
                 let next_run = if exhausted { now } else { now + backoff_ms };
-                let msg = err.to_string().chars().take(500).collect::<String>();
+                let msg = err.error.to_string().chars().take(500).collect::<String>();
 
                 sqlx::query(
                     r#"
@@ -324,8 +499,13 @@ pub async fn run_due_jobs(
                 .await
                 .map_err(|e| DomainError::Internal(e.to_string()))?;
                 tx.commit().await?;
-                failed += 1;
-                error!(job_id = %job.id, kind = %job.kind, error = %msg, "job.failed");
+                if exhausted {
+                    failed += 1;
+                    error!(job_id = %job.id, kind = %job.kind, error = %msg, "job.failed");
+                } else {
+                    retried += 1;
+                    error!(job_id = %job.id, kind = %job.kind, error = %msg, "job.retried");
+                }
             }
         }
     }
@@ -334,6 +514,8 @@ pub async fn run_due_jobs(
         worker_id,
         claimed,
         completed,
+        skipped,
+        retried,
         failed,
         deferred,
     })
@@ -344,7 +526,8 @@ async fn execute_job(
     config: &AppConfig,
     storage: &FileStorage,
     job: &ClaimedJob,
-) -> DomainResult<()> {
+) -> Result<JobExecutionOutcome, JobRunError> {
+    let completed = |details| JobExecutionOutcome::Completed { details };
     match job.kind.as_str() {
         "maintenance.daily" => {
             crate::operations::run_daily_maintenance(db).await?;
@@ -358,14 +541,14 @@ async fn execute_job(
             .await?;
         }
         "search.reindex_team" => {
-            if let Some(tid) = job
+            let tid = job
                 .payload
                 .get("teamId")
                 .and_then(|v| v.as_str())
                 .or(job.team_id.as_deref())
-            {
-                crate::views_search::reindex_team(db, tid).await?;
-            }
+                .ok_or_else(|| JobRunError::terminal(DomainError::validation("teamId missing")))?;
+            let count = crate::views_search::reindex_team(db, tid).await?;
+            return Ok(completed(json!({ "reindexed": count })));
         }
         "analytics.snapshot_teams" => {
             crate::reporting::snapshot_all_teams(db).await?;
@@ -374,40 +557,273 @@ async fn execute_job(
             crate::issues::run_issue_schedule_job(db, &job.kind, &job.payload).await?;
         }
         "knowledge.export_space" => {
-            crate::knowledge::run_space_export_job(db, storage, &job.id, &job.payload).await?;
+            let key =
+                crate::knowledge::run_space_export_job(db, storage, &job.id, &job.payload).await?;
+            return Ok(completed(json!({ "artifactKey": key })));
         }
         "import.run" => {
-            if let Some(run_id) = job.payload.get("runId").and_then(|v| v.as_str()) {
-                crate::import_export::run_import_step(db, run_id).await?;
-            }
+            let run_id = required_string(&job.payload, "runId", &job.kind)?;
+            crate::import_export::run_import_step(db, run_id).await?;
         }
         "export.linear" => {
-            if let Some(run_id) = job.payload.get("runId").and_then(|v| v.as_str()) {
-                crate::import_export::process_linear_export_job(db, storage, run_id).await?;
-            }
+            let run_id = required_string(&job.payload, "runId", &job.kind)?;
+            crate::import_export::process_linear_export_job(db, storage, run_id).await?;
         }
         "export.linear.cleanup" => {
-            if let Some(run_id) = job.payload.get("runId").and_then(|v| v.as_str()) {
-                crate::import_export::cleanup_linear_export(db, storage, run_id).await?;
-            }
+            let run_id = required_string(&job.payload, "runId", &job.kind)?;
+            crate::import_export::cleanup_linear_export(db, storage, run_id).await?;
         }
         "automation.schedule" => {
             crate::workflow::run_scheduled_automations(db).await?;
         }
-        // Remaining maintenance/knowledge/embedding jobs complete cleanly when no external AI key is configured.
-        "search.repair_document"
-        | "search.embed_document"
-        | "search.embed_team"
-        | "knowledge.review_reminders"
-        | "knowledge.stale_detect"
-        | "knowledge.compact_revisions" => {}
+        "search.repair_document" => {
+            let TypedJobPayload::SearchRepair(payload) = typed_payload(job)? else {
+                unreachable!()
+            };
+            validate_job_team(job, &payload.team_id)?;
+            let result = crate::views_search::repair_search_document(
+                db,
+                &payload.team_id,
+                &payload.kind,
+                &payload.resource_id,
+            )
+            .await?;
+            return Ok(completed(json!({ "result": result })));
+        }
+        "search.embed_document" => {
+            let TypedJobPayload::EmbedDocument(payload) = typed_payload(job)? else {
+                unreachable!()
+            };
+            validate_job_team(job, &payload.team_id)?;
+            if config.embedding.provider == EmbeddingProviderKind::Disabled {
+                return Ok(JobExecutionOutcome::Skipped {
+                    reason: "embedding-provider-disabled".into(),
+                    details: json!({ "documentId": payload.document_id }),
+                });
+            }
+            let result = crate::embeddings::embed_document(
+                db,
+                &config.embedding,
+                &payload.team_id,
+                &payload.document_id,
+            )
+            .await?;
+            if result == crate::embeddings::EmbedDocumentResult::SourceChanged {
+                return Ok(JobExecutionOutcome::Deferred {
+                    reason: "embedding-source-changed".into(),
+                    run_at_ms: now_ms() + 1_000,
+                    details: json!({ "documentId": payload.document_id }),
+                });
+            }
+            return Ok(completed(json!({ "result": result })));
+        }
+        "search.embed_team" => {
+            let TypedJobPayload::EmbedTeam(payload) = typed_payload(job)? else {
+                unreachable!()
+            };
+            validate_job_team(job, &payload.team_id)?;
+            if config.embedding.provider == EmbeddingProviderKind::Disabled {
+                return Ok(JobExecutionOutcome::Skipped {
+                    reason: "embedding-provider-disabled".into(),
+                    details: json!({ "teamId": payload.team_id }),
+                });
+            }
+            let details = fan_out_team_embeddings(db, config, &payload).await?;
+            return Ok(completed(details));
+        }
+        "knowledge.review_reminders" => {
+            let TypedJobPayload::ReviewReminders(payload) = typed_payload(job)? else {
+                unreachable!()
+            };
+            validate_job_team(job, &payload.team_id)?;
+            let result =
+                crate::knowledge_extra::send_review_reminders(db, &payload.team_id, now_ms())
+                    .await?;
+            return Ok(completed(serde_json::to_value(result).unwrap_or_default()));
+        }
+        "knowledge.stale_detect" => {
+            let TypedJobPayload::StaleDetect(payload) = typed_payload(job)? else {
+                unreachable!()
+            };
+            validate_job_team(job, &payload.team_id)?;
+            let result = crate::knowledge::detect_stale_documents(
+                db,
+                &payload.team_id,
+                now_ms(),
+                config.webhook_allow_private,
+            )
+            .await?;
+            return Ok(completed(serde_json::to_value(result).unwrap_or_default()));
+        }
+        "knowledge.compact_revisions" => {
+            let TypedJobPayload::CompactRevisions(payload) = typed_payload(job)? else {
+                unreachable!()
+            };
+            validate_job_team(job, &payload.team_id)?;
+            let retention_days = payload
+                .retention_days
+                .unwrap_or(DEFAULT_REVISION_RETENTION_DAYS)
+                .clamp(1, 3650);
+            let cutoff = now_ms() - retention_days * 86_400_000;
+            let result =
+                crate::knowledge_extra::compact_document_revisions(db, &payload.team_id, cutoff)
+                    .await?;
+            return Ok(completed(serde_json::to_value(result).unwrap_or_default()));
+        }
         other => {
-            return Err(DomainError::validation(format!(
+            return Err(JobRunError::terminal(DomainError::validation(format!(
                 "Unknown job kind: {other}"
-            )));
+            ))));
         }
     }
+    Ok(completed(json!({})))
+}
+
+fn required_string<'a>(
+    payload: &'a Value,
+    field: &str,
+    kind: &str,
+) -> Result<&'a str, JobRunError> {
+    payload
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            JobRunError::terminal(DomainError::validation(format!(
+                "Invalid {kind} payload: {field} is required"
+            )))
+        })
+}
+
+fn typed_payload(job: &ClaimedJob) -> Result<TypedJobPayload, JobRunError> {
+    decode_job_payload(&job.kind, &job.payload)
+        .map_err(JobRunError::terminal)?
+        .ok_or_else(|| {
+            JobRunError::terminal(DomainError::validation(format!(
+                "No typed payload decoder for {}",
+                job.kind
+            )))
+        })
+}
+
+fn validate_job_team(job: &ClaimedJob, payload_team_id: &str) -> Result<(), JobRunError> {
+    if job
+        .team_id
+        .as_deref()
+        .is_some_and(|id| id != payload_team_id)
+    {
+        return Err(JobRunError::terminal(DomainError::validation(
+            "Job teamId does not match payload teamId",
+        )));
+    }
     Ok(())
+}
+
+async fn fan_out_team_embeddings(
+    db: &Database,
+    config: &AppConfig,
+    payload: &EmbedTeamPayload,
+) -> DomainResult<Value> {
+    let batch_size = payload
+        .batch_size
+        .unwrap_or(DEFAULT_EMBED_BATCH_SIZE)
+        .clamp(1, 250);
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        r#"
+        SELECT "id", "title", "body"
+        FROM "SearchDocument"
+        WHERE "teamId" = ? AND (? IS NULL OR "id" > ?)
+        ORDER BY "id" ASC
+        LIMIT ?
+        "#,
+    )
+    .bind(&payload.team_id)
+    .bind(&payload.cursor)
+    .bind(&payload.cursor)
+    .bind((batch_size + 1) as i64)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let has_more = rows.len() > batch_size;
+    let mut scanned = 0usize;
+    let mut enqueued = 0usize;
+    let mut already_current = 0usize;
+    let mut deduped = 0usize;
+    let mut last_id = None;
+
+    for (document_id, title, body) in rows.into_iter().take(batch_size) {
+        scanned += 1;
+        last_id = Some(document_id.clone());
+        let source = crate::embeddings::EmbeddingSource {
+            document_id: document_id.clone(),
+            team_id: payload.team_id.clone(),
+            source_hash: crate::embeddings::content_hash(&title, &body),
+            text: format!("{title}\n{body}"),
+        };
+        if crate::embeddings::embedding_is_current(db, &source, &config.embedding).await? {
+            already_current += 1;
+            continue;
+        }
+        let dedupe_key = format!(
+            "embed:{}:{}:{}:{}",
+            payload.team_id, document_id, source.source_hash, config.embedding.model
+        );
+        let exists: i64 =
+            sqlx::query_scalar(r#"SELECT count(*) FROM "BackgroundJob" WHERE "dedupeKey" = ?"#)
+                .bind(&dedupe_key)
+                .fetch_one(db.reader())
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+        enqueue_job(
+            db,
+            EnqueueJobInput {
+                kind: "search.embed_document".into(),
+                payload: json!({ "teamId": payload.team_id, "documentId": document_id }),
+                team_id: Some(payload.team_id.clone()),
+                workspace_id: None,
+                run_at_ms: None,
+                max_attempts: None,
+                dedupe_key: Some(dedupe_key),
+            },
+        )
+        .await?;
+        if exists == 0 {
+            enqueued += 1;
+        } else {
+            deduped += 1;
+        }
+    }
+
+    if has_more && let Some(cursor) = last_id.as_deref() {
+        enqueue_job(
+            db,
+            EnqueueJobInput {
+                kind: "search.embed_team".into(),
+                payload: json!({
+                    "teamId": payload.team_id,
+                    "cursor": cursor,
+                    "batchSize": batch_size,
+                }),
+                team_id: Some(payload.team_id.clone()),
+                workspace_id: None,
+                run_at_ms: None,
+                max_attempts: None,
+                dedupe_key: Some(format!(
+                    "embed-team:{}:{}:{}",
+                    payload.team_id, config.embedding.model, cursor
+                )),
+            },
+        )
+        .await?;
+    }
+
+    Ok(json!({
+        "scanned": scanned,
+        "enqueued": enqueued,
+        "alreadyCurrent": already_current,
+        "deduped": deduped,
+        "continued": has_more,
+    }))
 }
 
 pub async fn list_jobs(db: &Database, team_id: &str, limit: i64) -> DomainResult<Vec<JobSummary>> {

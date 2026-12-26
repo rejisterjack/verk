@@ -4,7 +4,7 @@
   "description": "Minimal capability set for Verk Desktop windows",
   "windows": ["main", "quick-capture", "window-*"],
   "remote": {
-    "urls": ["http://localhost:23817/*"]
+    "urls": ["http://localhost:23817/*", "http://127.0.0.1:23817/*"]
   },
   "permissions": [
     "core:default",
@@ -25,6 +25,9 @@
     "notification:default",
     "autostart:allow-enable",
     "autostart:allow-disable",
-    "autostart:allow-is-enabled"
+    "autostart:allow-is-enabled",
+    "updater:allow-check",
+    "updater:allow-download",
+    "updater:allow-install"
   ]
 }

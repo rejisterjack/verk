@@ -2,9 +2,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use tokio::io::AsyncReadExt;
 use verk_db::Database;
 use verk_domain::{
-    DomainError, DomainResult, Role, TeamActor, assert_role, ms_to_iso, new_id, now_ms, sha256_hex,
+    DomainError, DomainResult, Role, TeamActor, assert_role, ms_to_iso, new_id, now_ms,
 };
 
 use crate::config::AppConfig;
@@ -12,7 +15,7 @@ use crate::secrets::SecretStore;
 use crate::storage::FileStorage;
 
 /// Runs daily upkeep: prunes expired sessions, old domain events (>90d), old completed jobs (>14d),
-/// and old audit logs beyond retention.
+/// and records covered by workspace retention policies when no recovery hold applies.
 pub async fn run_daily_maintenance(db: &Database) -> DomainResult<Value> {
     let now = now_ms();
     let mut tx = db.begin_write().await?;
@@ -43,10 +46,13 @@ pub async fn run_daily_maintenance(db: &Database) -> DomainResult<Value> {
     .unwrap_or(0);
 
     tx.commit().await?;
+    let retention = crate::governance::enforce_retention(db, now).await?;
     Ok(serde_json::json!({
         "prunedSessions": sessions,
         "prunedEvents": events,
         "prunedJobs": jobs,
+        "prunedImportRuns": retention["prunedImportRuns"],
+        "heldWorkspaces": retention["heldWorkspaces"],
     }))
 }
 
@@ -86,7 +92,6 @@ pub async fn team_diagnostics(
         "eventHandlers": { "recentFailures": handler_failures.0 },
         "storage": {
             "bytes": storage.total_bytes(),
-            "root": storage.root().display().to_string(),
         },
         "security": {
             "bindHost": config.host,
@@ -110,11 +115,27 @@ pub async fn create_backup(db: &Database, backups_dir: &Path, kind: &str) -> Dom
     let dest = backups_dir.join(&filename);
     db.backup_to(&dest).await?;
 
-    let bytes = tokio::fs::read(&dest)
+    let mut file = tokio::fs::File::open(&dest)
         .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let digest = sha256_hex(&hex::encode(&bytes[..bytes.len().min(65536)]));
-    let size = bytes.len() as i64;
+        .map_err(|_| DomainError::Internal("Failed to read completed backup".to_string()))?;
+    let size = file
+        .metadata()
+        .await
+        .map_err(|_| DomainError::Internal("Failed to inspect completed backup".to_string()))?
+        .len() as i64;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .await
+            .map_err(|_| DomainError::Internal("Failed to hash completed backup".to_string()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let digest = hex::encode(hasher.finalize());
     let id = new_id();
     let manifest = serde_json::json!({
         "filename": filename,
@@ -145,7 +166,7 @@ pub async fn create_backup(db: &Database, backups_dir: &Path, kind: &str) -> Dom
 
     Ok(serde_json::json!({
         "id": id,
-        "path": dest.display().to_string(),
+        "filename": filename,
         "bytes": size,
         "sha256": digest,
         "kind": kind,
@@ -153,35 +174,55 @@ pub async fn create_backup(db: &Database, backups_dir: &Path, kind: &str) -> Dom
     }))
 }
 
-/// Restores a verified SQLite backup file over `target_db_path` (taking a safety backup first).
-pub async fn restore_backup(backup_file: &Path, target_db_path: &Path) -> DomainResult<PathBuf> {
-    if !backup_file.exists() {
-        return Err(DomainError::not_found("Backup file does not exist"));
-    }
-    // Verify the backup opens cleanly and passes PRAGMA integrity_check before touching live DB
-    let test_db = Database::open(backup_file).await?;
-    let report = test_db.verify_integrity().await?;
-    if !report.ok {
+async fn verify_backup_read_only(backup_file: &Path) -> DomainResult<()> {
+    let options = SqliteConnectOptions::new()
+        .filename(backup_file)
+        .create_if_missing(false)
+        .read_only(true)
+        .immutable(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .map_err(|_| DomainError::validation("Backup is not a readable SQLite database"))?;
+
+    let integrity: (String,) = sqlx::query_as("PRAGMA integrity_check")
+        .fetch_one(&pool)
+        .await
+        .map_err(|_| DomainError::validation("Backup integrity verification failed"))?;
+    let foreign_key_violations: Vec<(String, i64, String, i64)> =
+        sqlx::query_as("PRAGMA foreign_key_check")
+            .fetch_all(&pool)
+            .await
+            .map_err(|_| DomainError::validation("Backup foreign-key verification failed"))?;
+    pool.close().await;
+
+    if integrity.0 != "ok" || !foreign_key_violations.is_empty() {
         return Err(DomainError::validation(format!(
-            "Backup failed integrity check: {}",
-            report.integrity_check
+            "Backup failed integrity check: {} foreign-key violation(s)",
+            foreign_key_violations.len()
         )));
     }
-    drop(test_db);
+    Ok(())
+}
+
+/// Verifies a backup read-only and stages it at a new path for an offline restore.
+/// Existing database files are never replaced by a running process.
+pub async fn restore_backup(backup_file: &Path, target_db_path: &Path) -> DomainResult<PathBuf> {
+    if !backup_file.is_file() {
+        return Err(DomainError::not_found("Backup file does not exist"));
+    }
+    verify_backup_read_only(backup_file).await?;
 
     if target_db_path.exists() {
-        let pre_restore = target_db_path.with_extension(format!("pre-restore-{}.db", now_ms()));
-        std::fs::copy(target_db_path, &pre_restore).map_err(|e| {
-            DomainError::Internal(format!("Failed to save pre-restore safety copy: {e}"))
-        })?;
+        return Err(DomainError::conflict(
+            "Refusing to overwrite an existing database; restore must be staged offline",
+            None,
+        ));
     }
 
-    // Remove stale WAL/SHM sidecars before swapping in restored file
-    let _ = std::fs::remove_file(format!("{}-wal", target_db_path.display()));
-    let _ = std::fs::remove_file(format!("{}-shm", target_db_path.display()));
-
     std::fs::copy(backup_file, target_db_path)
-        .map_err(|e| DomainError::Internal(format!("Failed to copy backup into place: {e}")))?;
+        .map_err(|_| DomainError::Internal("Failed to stage verified backup".to_string()))?;
 
     Ok(target_db_path.to_path_buf())
 }
@@ -193,8 +234,30 @@ pub async fn build_diagnostics_bundle(
     storage: &FileStorage,
     secrets: &SecretStore,
 ) -> DomainResult<Vec<u8>> {
+    build_diagnostics_bundle_for_team(db, config, storage, secrets, None).await
+}
+
+/// Builds a diagnostics bundle limited to the team visible to an authenticated team admin.
+pub async fn build_team_diagnostics_bundle(
+    db: &Database,
+    config: &AppConfig,
+    storage: &FileStorage,
+    secrets: &SecretStore,
+    actor: &TeamActor,
+) -> DomainResult<Vec<u8>> {
+    assert_role(actor.role, Role::Admin)?;
+    build_diagnostics_bundle_for_team(db, config, storage, secrets, Some(&actor.team_id)).await
+}
+
+async fn build_diagnostics_bundle_for_team(
+    db: &Database,
+    config: &AppConfig,
+    storage: &FileStorage,
+    secrets: &SecretStore,
+    team_id: Option<&str>,
+) -> DomainResult<Vec<u8>> {
     let integrity = db.verify_integrity().await?;
-    let jobs = crate::jobs::job_health(db, None).await?;
+    let jobs = crate::jobs::job_health(db, team_id).await?;
     let summary = serde_json::json!({
         "generatedAt": ms_to_iso(now_ms()),
         "version": env!("CARGO_PKG_VERSION"),
@@ -224,30 +287,4 @@ pub async fn build_diagnostics_bundle(
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
     Ok(cursor.into_inner())
-}
-
-/// GDPR personal data export (`GET /api/account/export`).
-pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<Value> {
-    let user: Option<(String, String, Option<String>, i64)> =
-        sqlx::query_as(r#"SELECT "id", "email", "name", "createdAt" FROM "User" WHERE "id" = ?"#)
-            .bind(user_id)
-            .fetch_optional(db.reader())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    let Some((id, email, name, created)) = user else {
-        return Err(DomainError::not_found("User not found"));
-    };
-
-    let teams = crate::teams::list_my_teams(db, user_id).await?;
-    Ok(serde_json::json!({
-        "exportedAt": ms_to_iso(now_ms()),
-        "user": {
-            "id": id,
-            "email": email,
-            "name": name,
-            "createdAt": ms_to_iso(created),
-        },
-        "teams": teams,
-    }))
 }

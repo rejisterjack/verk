@@ -249,6 +249,7 @@ pub async fn list_issues(
     actor: &TeamActor,
     filter: ListIssuesFilter,
 ) -> DomainResult<Vec<IssueDto>> {
+    actor.principal.require_scope("issues:read")?;
     let include_archived = filter.include_archived.unwrap_or(false);
     let limit = filter.limit.unwrap_or(200).clamp(1, 500);
     let offset = filter.offset.unwrap_or(0).max(0);
@@ -331,6 +332,7 @@ pub async fn get_issue(
     actor: &TeamActor,
     id_or_ref: &str,
 ) -> DomainResult<IssueDto> {
+    actor.principal.require_scope("issues:read")?;
     let row = fetch_issue_row(db, &actor.team_id, id_or_ref).await?;
     if !can_see_issue(
         actor.role,
@@ -405,6 +407,7 @@ pub async fn create_issue(
     input: CreateIssueInput,
     webhook_allow_private: bool,
 ) -> DomainResult<IssueDto> {
+    actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
     let title = input.title.trim();
     if title.is_empty() {
@@ -625,6 +628,7 @@ pub async fn reorder_issue(
     expected_revision: Option<i64>,
     webhook_allow_private: bool,
 ) -> DomainResult<IssueDto> {
+    actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
     let status: IssueStatus = status_str.parse()?;
     let target_type = status.default_workflow_type().as_str();
@@ -668,6 +672,7 @@ pub async fn update_issue(
     input: UpdateIssueInput,
     webhook_allow_private: bool,
 ) -> DomainResult<IssueDto> {
+    actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
     let old = fetch_issue_row(db, &actor.team_id, id_or_ref).await?;
 
@@ -950,6 +955,7 @@ pub async fn archive_issue(
     archive: bool,
     webhook_allow_private: bool,
 ) -> DomainResult<IssueDto> {
+    actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
     let old = fetch_issue_row(db, &actor.team_id, id_or_ref).await?;
     let now = now_ms();
@@ -1016,6 +1022,7 @@ pub async fn delete_issue(
     permanent: bool,
     webhook_allow_private: bool,
 ) -> DomainResult<()> {
+    actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
     let old = fetch_issue_row(db, &actor.team_id, id_or_ref).await?;
     let now = now_ms();

@@ -1,10 +1,40 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use verk_db::Database;
 use verk_domain::{
     DomainError, DomainResult, Principal, Role, TeamActor, assert_role, default_team_key,
     ms_to_iso, new_id, now_ms, random_token, sha256_hex, slugify,
 };
+
+use crate::reporting::record_audit;
+
+async fn audit_team_action(
+    db: &Database,
+    actor: &TeamActor,
+    action: &str,
+    target_type: &str,
+    target_id: Option<&str>,
+    summary: &str,
+) {
+    let actor_label = actor
+        .principal
+        .name
+        .as_deref()
+        .unwrap_or(&actor.principal.email);
+    let _ = record_audit(
+        db,
+        &actor.team_id,
+        Some(&actor.workspace_id),
+        Some(&actor.principal.user_id),
+        actor_label,
+        action,
+        target_type,
+        target_id,
+        summary,
+    )
+    .await;
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -150,12 +180,30 @@ pub async fn create_team(
         return Err(DomainError::conflict("Team slug already in use", None));
     }
 
-    // Resolve or create workspace
+    // Resolve an administrable workspace or create a new one. A caller's mere
+    // knowledge of a workspace ID must never be enough to create a team in it.
     let workspace_id = if let Some(ws_id) = input.workspace_id {
+        let role: Option<(String,)> = sqlx::query_as(
+            r#"SELECT "role" FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "userId" = ?"#,
+        )
+        .bind(&ws_id)
+        .bind(&principal.user_id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        let role = role
+            .ok_or_else(|| DomainError::forbidden("Workspace administrator access required"))?
+            .0
+            .parse::<Role>()?;
+        assert_role(role, Role::Admin)?;
         ws_id
     } else {
         let existing_ws: Option<(String,)> = sqlx::query_as(
-            r#"SELECT "workspaceId" FROM "WorkspaceMember" WHERE "userId" = ? LIMIT 1"#,
+            r#"
+            SELECT "workspaceId" FROM "WorkspaceMember"
+            WHERE "userId" = ? AND "role" IN ('OWNER', 'ADMIN')
+            ORDER BY "createdAt" ASC LIMIT 1
+            "#,
         )
         .bind(&principal.user_id)
         .fetch_optional(tx.conn())
@@ -314,33 +362,130 @@ pub async fn create_team(
 
 pub async fn update_team(db: &Database, actor: &TeamActor, patch: Value) -> DomainResult<Value> {
     assert_role(actor.role, Role::Admin)?;
+    let patch = patch
+        .as_object()
+        .ok_or_else(|| DomainError::validation("Team patch must be an object"))?;
+    let allowed = [
+        "name",
+        "key",
+        "triageEnabled",
+        "cyclesEnabled",
+        "estimateScale",
+        "isPrivate",
+    ];
+    if let Some(field) = patch
+        .keys()
+        .find(|field| !allowed.contains(&field.as_str()))
+    {
+        return Err(DomainError::validation(format!(
+            "Unsupported team field: {field}"
+        )));
+    }
+    if patch.is_empty() {
+        return Err(DomainError::validation(
+            "Team patch must include at least one supported field",
+        ));
+    }
+
+    let name = match patch.get("name") {
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(value.trim().to_string()),
+        Some(Value::String(_)) => return Err(DomainError::validation("Team name is required")),
+        Some(_) => return Err(DomainError::validation("name must be a string")),
+        None => None,
+    };
+    let key = match patch.get("key") {
+        Some(Value::String(value)) => {
+            let value = value.trim().to_uppercase();
+            if value.is_empty() || value.len() > 10 {
+                return Err(DomainError::validation(
+                    "Team key must contain between 1 and 10 characters",
+                ));
+            }
+            Some(value)
+        }
+        Some(_) => return Err(DomainError::validation("key must be a string")),
+        None => None,
+    };
+    let triage = match patch.get("triageEnabled") {
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => return Err(DomainError::validation("triageEnabled must be a boolean")),
+        None => None,
+    };
+    let cycles = match patch.get("cyclesEnabled") {
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => return Err(DomainError::validation("cyclesEnabled must be a boolean")),
+        None => None,
+    };
+    let scale = match patch.get("estimateScale") {
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(value.trim().to_string()),
+        Some(Value::String(_)) => {
+            return Err(DomainError::validation("estimateScale is required"));
+        }
+        Some(_) => return Err(DomainError::validation("estimateScale must be a string")),
+        None => None,
+    };
+    let is_private = match patch.get("isPrivate") {
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => return Err(DomainError::validation("isPrivate must be a boolean")),
+        None => None,
+    };
+
     let now = now_ms();
     let mut tx = db.begin_write().await?;
+    let current: Option<(String, Option<String>, i64, i64, String, i64)> = sqlx::query_as(
+        r#"
+        SELECT "name", "key", "triageEnabled", "cyclesEnabled", "estimateScale", "isPrivate"
+        FROM "Team" WHERE "id" = ?
+        "#,
+    )
+    .bind(&actor.team_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((
+        current_name,
+        current_key,
+        current_triage,
+        current_cycles,
+        current_scale,
+        current_private,
+    )) = current
+    else {
+        return Err(DomainError::not_found("Team not found"));
+    };
+    let changes = name.as_ref().is_some_and(|value| value != &current_name)
+        || key
+            .as_ref()
+            .is_some_and(|value| current_key.as_ref() != Some(value))
+        || triage.is_some_and(|value| value != (current_triage != 0))
+        || cycles.is_some_and(|value| value != (current_cycles != 0))
+        || scale.as_ref().is_some_and(|value| value != &current_scale)
+        || is_private.is_some_and(|value| value != (current_private != 0));
+    if !changes {
+        return Err(DomainError::validation(
+            "Team patch does not change any values",
+        ));
+    }
 
-    if let Some(name) = patch.get("name").and_then(|v| v.as_str())
-        && !name.trim().is_empty()
-    {
+    if let Some(name) = name {
         sqlx::query(r#"UPDATE "Team" SET "name" = ?, "updatedAt" = ? WHERE "id" = ?"#)
-            .bind(name.trim())
+            .bind(name)
             .bind(now)
             .bind(&actor.team_id)
             .execute(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
-    if let Some(key) = patch.get("key").and_then(|v| v.as_str()) {
-        let clean = key.trim().to_uppercase();
-        if !clean.is_empty() && clean.len() <= 10 {
-            sqlx::query(r#"UPDATE "Team" SET "key" = ?, "updatedAt" = ? WHERE "id" = ?"#)
-                .bind(&clean)
-                .bind(now)
-                .bind(&actor.team_id)
-                .execute(tx.conn())
-                .await
-                .map_err(|e| DomainError::Internal(e.to_string()))?;
-        }
+    if let Some(key) = key {
+        sqlx::query(r#"UPDATE "Team" SET "key" = ?, "updatedAt" = ? WHERE "id" = ?"#)
+            .bind(key)
+            .bind(now)
+            .bind(&actor.team_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
-    if let Some(triage) = patch.get("triageEnabled").and_then(|v| v.as_bool()) {
+    if let Some(triage) = triage {
         sqlx::query(r#"UPDATE "Team" SET "triageEnabled" = ?, "updatedAt" = ? WHERE "id" = ?"#)
             .bind(if triage { 1 } else { 0 })
             .bind(now)
@@ -349,7 +494,7 @@ pub async fn update_team(db: &Database, actor: &TeamActor, patch: Value) -> Doma
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
-    if let Some(cycles) = patch.get("cyclesEnabled").and_then(|v| v.as_bool()) {
+    if let Some(cycles) = cycles {
         sqlx::query(r#"UPDATE "Team" SET "cyclesEnabled" = ?, "updatedAt" = ? WHERE "id" = ?"#)
             .bind(if cycles { 1 } else { 0 })
             .bind(now)
@@ -358,7 +503,7 @@ pub async fn update_team(db: &Database, actor: &TeamActor, patch: Value) -> Doma
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
-    if let Some(scale) = patch.get("estimateScale").and_then(|v| v.as_str()) {
+    if let Some(scale) = scale {
         sqlx::query(r#"UPDATE "Team" SET "estimateScale" = ?, "updatedAt" = ? WHERE "id" = ?"#)
             .bind(scale)
             .bind(now)
@@ -367,8 +512,26 @@ pub async fn update_team(db: &Database, actor: &TeamActor, patch: Value) -> Doma
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
+    if let Some(is_private) = is_private {
+        sqlx::query(r#"UPDATE "Team" SET "isPrivate" = ?, "updatedAt" = ? WHERE "id" = ?"#)
+            .bind(if is_private { 1 } else { 0 })
+            .bind(now)
+            .bind(&actor.team_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    }
 
     tx.commit().await?;
+    audit_team_action(
+        db,
+        actor,
+        "team.updated",
+        "team",
+        Some(&actor.team_id),
+        "Updated team settings",
+    )
+    .await;
     get_team(db, actor).await
 }
 
@@ -384,10 +547,11 @@ pub async fn get_team(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
         String,
         String,
         i64,
+        i64,
     )> = sqlx::query_as(
         r#"
         SELECT "id", "name", "slug", "key", "workspaceId", "triageEnabled",
-               "cyclesEnabled", "estimateScale", "timezone", "createdAt"
+               "cyclesEnabled", "estimateScale", "timezone", "isPrivate", "createdAt"
         FROM "Team" WHERE "id" = ?
         "#,
     )
@@ -396,7 +560,8 @@ pub async fn get_team(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    let Some((id, name, slug, key, ws, triage, cycles, scale, tz, created)) = row else {
+    let Some((id, name, slug, key, ws, triage, cycles, scale, tz, is_private, created)) = row
+    else {
         return Err(DomainError::not_found("Team not found"));
     };
 
@@ -410,6 +575,7 @@ pub async fn get_team(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
         "cyclesEnabled": cycles != 0,
         "estimateScale": scale,
         "timezone": tz,
+        "isPrivate": is_private != 0,
         "role": actor.role.as_str(),
         "createdAt": ms_to_iso(created),
     }))
@@ -454,6 +620,11 @@ pub async fn invite_team_member(
     role: Role,
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Admin)?;
+    if role == Role::Owner && actor.role != Role::Owner {
+        return Err(DomainError::forbidden(
+            "Only owners may invite another owner",
+        ));
+    }
     let clean = email.trim().to_lowercase();
     if !clean.contains('@') {
         return Err(DomainError::validation("Valid email address is required"));
@@ -465,6 +636,44 @@ pub async fn invite_team_member(
     let id = new_id();
 
     let mut tx = db.begin_write().await?;
+    let existing_member: Option<(String,)> = sqlx::query_as(
+        r#"
+        SELECT m."id"
+        FROM "Membership" m
+        JOIN "User" u ON u."id" = m."userId"
+        WHERE m."teamId" = ? AND lower(u."email") = ?
+        "#,
+    )
+    .bind(&actor.team_id)
+    .bind(&clean)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if existing_member.is_some() {
+        return Err(DomainError::conflict(
+            "This email already belongs to a team member",
+            None,
+        ));
+    }
+    let pending_invite: Option<(String,)> = sqlx::query_as(
+        r#"
+        SELECT "id" FROM "Invite"
+        WHERE "teamId" = ? AND lower("email") = ? AND "acceptedAt" IS NULL AND "expiresAt" > ?
+        LIMIT 1
+        "#,
+    )
+    .bind(&actor.team_id)
+    .bind(&clean)
+    .bind(now)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if pending_invite.is_some() {
+        return Err(DomainError::conflict(
+            "A pending invite already exists for this email",
+            None,
+        ));
+    }
     sqlx::query(
         r#"
         INSERT INTO "Invite"
@@ -485,10 +694,136 @@ pub async fn invite_team_member(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
 
+    audit_team_action(
+        db,
+        actor,
+        "invite.sent",
+        "invite",
+        Some(&id),
+        "Sent a team invite",
+    )
+    .await;
+
     Ok(serde_json::json!({
         "id": id,
         "email": clean,
         "role": role.as_str(),
+        "token": token,
+        "expiresAt": ms_to_iso(expires),
+    }))
+}
+
+pub async fn list_team_invites(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
+    assert_role(actor.role, Role::Admin)?;
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        i64,
+        Option<i64>,
+        i64,
+        String,
+        Option<String>,
+    )> = sqlx::query_as(
+        r#"
+        SELECT i."id", i."email", i."role", i."expiresAt", i."acceptedAt", i."createdAt",
+               u."email", u."name"
+        FROM "Invite" i
+        JOIN "User" u ON u."id" = i."invitedById"
+        WHERE i."teamId" = ?
+        ORDER BY i."createdAt" DESC
+        "#,
+    )
+    .bind(&actor.team_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, email, role, expires, accepted, created, inviter_email, inviter_name)| {
+                serde_json::json!({
+                    "id": id,
+                    "email": email,
+                    "role": role,
+                    "expiresAt": ms_to_iso(expires),
+                    "acceptedAt": accepted.map(ms_to_iso),
+                    "createdAt": ms_to_iso(created),
+                    "invitedBy": {
+                        "email": inviter_email,
+                        "name": inviter_name,
+                    },
+                })
+            },
+        )
+        .collect())
+}
+
+pub async fn resend_team_invite(
+    db: &Database,
+    actor: &TeamActor,
+    invite_id: &str,
+) -> DomainResult<Value> {
+    assert_role(actor.role, Role::Admin)?;
+    let token = random_token(24);
+    let token_hash = sha256_hex(&token);
+    let now = now_ms();
+    let expires = now + 7 * 86_400_000;
+    let mut tx = db.begin_write().await?;
+    let invite: Option<(String, String, Option<i64>)> = sqlx::query_as(
+        r#"SELECT "email", "role", "acceptedAt" FROM "Invite" WHERE "id" = ? AND "teamId" = ?"#,
+    )
+    .bind(invite_id)
+    .bind(&actor.team_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((email, role, accepted_at)) = invite else {
+        return Err(DomainError::not_found("Invite not found"));
+    };
+    if accepted_at.is_some() {
+        return Err(DomainError::validation("Accepted invites cannot be resent"));
+    }
+    if role == Role::Owner.as_str() && actor.role != Role::Owner {
+        return Err(DomainError::forbidden(
+            "Only owners may resend an OWNER invite",
+        ));
+    }
+    let result = sqlx::query(
+        r#"
+        UPDATE "Invite"
+        SET "tokenHash" = ?, "expiresAt" = ?, "invitedById" = ?, "createdAt" = ?
+        WHERE "id" = ? AND "teamId" = ? AND "acceptedAt" IS NULL
+        "#,
+    )
+    .bind(&token_hash)
+    .bind(expires)
+    .bind(&actor.principal.user_id)
+    .bind(now)
+    .bind(invite_id)
+    .bind(&actor.team_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if result.rows_affected() != 1 {
+        return Err(DomainError::not_found("Invite not found"));
+    }
+    tx.commit().await?;
+
+    audit_team_action(
+        db,
+        actor,
+        "invite.resent",
+        "invite",
+        Some(invite_id),
+        "Resent a team invite",
+    )
+    .await;
+    Ok(serde_json::json!({
+        "id": invite_id,
+        "email": email,
+        "role": role,
         "token": token,
         "expiresAt": ms_to_iso(expires),
     }))
@@ -501,13 +836,49 @@ pub async fn update_member_role(
     new_role: Role,
 ) -> DomainResult<()> {
     assert_role(actor.role, Role::Admin)?;
-    if new_role == Role::Owner && actor.role != Role::Owner {
-        return Err(DomainError::forbidden("Only owners may assign OWNER role"));
-    }
     let mut tx = db.begin_write().await?;
+    let target: Option<(String,)> =
+        sqlx::query_as(r#"SELECT "role" FROM "Membership" WHERE "id" = ? AND "teamId" = ?"#)
+            .bind(membership_id)
+            .bind(&actor.team_id)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let current_role = target
+        .ok_or_else(|| DomainError::not_found("Membership not found"))?
+        .0
+        .parse::<Role>()?;
+
+    if (current_role == Role::Owner || new_role == Role::Owner) && actor.role != Role::Owner {
+        return Err(DomainError::forbidden(
+            "Only owners may change OWNER memberships",
+        ));
+    }
+    if current_role == Role::Owner && new_role != Role::Owner {
+        let owner_count: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM "Membership" WHERE "teamId" = ? AND "role" = 'OWNER'"#,
+        )
+        .bind(&actor.team_id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if owner_count <= 1 {
+            return Err(DomainError::validation(
+                "Cannot demote the sole remaining OWNER",
+            ));
+        }
+    }
+
     let res = sqlx::query(
-        r#"UPDATE "Membership" SET "role" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+        r#"
+        UPDATE "Membership"
+        SET "role" = ?,
+            "guestProjectIds" = CASE WHEN ? = 'GUEST' THEN "guestProjectIds" ELSE '[]' END,
+            "updatedAt" = ?
+        WHERE "id" = ? AND "teamId" = ?
+        "#,
     )
+    .bind(new_role.as_str())
     .bind(new_role.as_str())
     .bind(now_ms())
     .bind(membership_id)
@@ -519,6 +890,90 @@ pub async fn update_member_role(
         return Err(DomainError::not_found("Membership not found"));
     }
     tx.commit().await?;
+    audit_team_action(
+        db,
+        actor,
+        "member.role_changed",
+        "membership",
+        Some(membership_id),
+        "Changed a team member role",
+    )
+    .await;
+    Ok(())
+}
+
+pub async fn remove_team_member(
+    db: &Database,
+    actor: &TeamActor,
+    membership_id: &str,
+) -> DomainResult<()> {
+    assert_role(actor.role, Role::Admin)?;
+    let now = now_ms();
+    let mut tx = db.begin_write().await?;
+    let target: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT "userId", "role" FROM "Membership" WHERE "id" = ? AND "teamId" = ?"#,
+    )
+    .bind(membership_id)
+    .bind(&actor.team_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let Some((user_id, role)) = target else {
+        return Err(DomainError::not_found("Membership not found"));
+    };
+    let role = role.parse::<Role>()?;
+    if role == Role::Owner && actor.role != Role::Owner {
+        return Err(DomainError::forbidden(
+            "Only owners may remove an OWNER membership",
+        ));
+    }
+    if role == Role::Owner {
+        let owner_count: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM "Membership" WHERE "teamId" = ? AND "role" = 'OWNER'"#,
+        )
+        .bind(&actor.team_id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if owner_count <= 1 {
+            return Err(DomainError::validation(
+                "Cannot remove the sole remaining OWNER",
+            ));
+        }
+    }
+
+    sqlx::query(
+        r#"
+        UPDATE "ApiKey" SET "revokedAt" = COALESCE("revokedAt", ?)
+        WHERE "teamId" = ? AND "createdById" = ?
+        "#,
+    )
+    .bind(now)
+    .bind(&actor.team_id)
+    .bind(&user_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let result = sqlx::query(r#"DELETE FROM "Membership" WHERE "id" = ? AND "teamId" = ?"#)
+        .bind(membership_id)
+        .bind(&actor.team_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if result.rows_affected() != 1 {
+        return Err(DomainError::not_found("Membership not found"));
+    }
+    tx.commit().await?;
+
+    audit_team_action(
+        db,
+        actor,
+        "member.removed",
+        "membership",
+        Some(membership_id),
+        "Removed a team member",
+    )
+    .await;
     Ok(())
 }
 
@@ -529,8 +984,46 @@ pub async fn set_guest_projects(
     project_ids: Vec<String>,
 ) -> DomainResult<()> {
     assert_role(actor.role, Role::Admin)?;
-    let encoded = serde_json::to_string(&project_ids).unwrap_or_else(|_| "[]".to_string());
     let mut tx = db.begin_write().await?;
+    let target_role: Option<(String,)> =
+        sqlx::query_as(r#"SELECT "role" FROM "Membership" WHERE "id" = ? AND "teamId" = ?"#)
+            .bind(membership_id)
+            .bind(&actor.team_id)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let target_role = target_role
+        .ok_or_else(|| DomainError::not_found("Membership not found"))?
+        .0
+        .parse::<Role>()?;
+    if target_role != Role::Guest {
+        return Err(DomainError::validation(
+            "Guest project scopes may only be assigned to GUEST members",
+        ));
+    }
+
+    let mut seen = HashSet::new();
+    let mut clean_project_ids = Vec::with_capacity(project_ids.len());
+    for project_id in project_ids {
+        if !seen.insert(project_id.clone()) {
+            continue;
+        }
+        let exists: Option<(String,)> =
+            sqlx::query_as(r#"SELECT "id" FROM "Project" WHERE "id" = ? AND "teamId" = ?"#)
+                .bind(&project_id)
+                .bind(&actor.team_id)
+                .fetch_optional(tx.conn())
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if exists.is_none() {
+            return Err(DomainError::validation(
+                "Guest projects must belong to the same team",
+            ));
+        }
+        clean_project_ids.push(project_id);
+    }
+    let encoded = serde_json::to_string(&clean_project_ids)
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
     let res = sqlx::query(
         r#"UPDATE "Membership" SET "guestProjectIds" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
     )
@@ -545,6 +1038,15 @@ pub async fn set_guest_projects(
         return Err(DomainError::not_found("Membership not found"));
     }
     tx.commit().await?;
+    audit_team_action(
+        db,
+        actor,
+        "member.guest_projects_changed",
+        "membership",
+        Some(membership_id),
+        "Changed a guest project scope",
+    )
+    .await;
     Ok(())
 }
 
