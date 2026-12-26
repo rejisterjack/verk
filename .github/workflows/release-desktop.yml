@@ -199,12 +199,31 @@ jobs:
         shell: bash
         run: |
           mkdir -p release-stage
-          shopt -s nullglob globstar
-          for f in target/**/release/bundle/**/*.{exe,msi,dmg,AppImage,deb,tar.gz,sig}; do
-            if [ -f "$f" ]; then
-              cp -v "$f" release-stage/
-            fi
-          done
+          bun -e '
+            import { copyFileSync, existsSync, readdirSync, statSync } from "node:fs";
+            import { basename, join } from "node:path";
+
+            const allowed = /\.(?:exe|msi|dmg|AppImage|deb|tar\.gz|sig)$/i;
+            const walk = (dir) => {
+              if (!existsSync(dir)) return;
+              for (const entry of readdirSync(dir)) {
+                const full = join(dir, entry);
+                const st = statSync(full);
+                if (st.isDirectory()) {
+                  walk(full);
+                } else if (
+                  st.isFile() &&
+                  full.replaceAll("\\", "/").includes("/release/bundle/") &&
+                  allowed.test(entry)
+                ) {
+                  const dest = join("release-stage", basename(full));
+                  copyFileSync(full, dest);
+                  console.log(`Collected: ${full} -> ${dest}`);
+                }
+              }
+            };
+            walk("target");
+          '
           ls -la release-stage
 
       - name: Upload platform installers
