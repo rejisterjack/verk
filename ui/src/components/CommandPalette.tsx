@@ -158,7 +158,7 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
       ref={dialogRef}
       aria-label="Command palette"
       aria-modal="true"
-      className="animate-verk-fade-in fixed inset-0 z-50 flex items-start justify-center bg-foreground/25 px-4 pt-[14vh] backdrop-blur-xs"
+      className="animate-verk-fade-in fixed inset-x-0 top-[var(--titlebar-h)] bottom-0 z-50 flex items-start justify-center bg-foreground/25 px-4 pt-[12vh] backdrop-blur-xs"
       onClick={() => setOpen(false)}
       role="dialog"
     >

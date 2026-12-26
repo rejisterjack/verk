@@ -110,7 +110,7 @@ export function OAuthAuthorizePage() {
   };
 
   return (
-    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-16">
+    <main className="verk-scroll-thin flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto bg-background px-6 py-16">
       <div className="my-auto w-full max-w-[440px] rounded-xl border border-separator bg-surface p-6 shadow-popover">
         <div className="flex items-center gap-3">
           <img alt="" className="size-9 rounded-lg" src="/icon.svg" />

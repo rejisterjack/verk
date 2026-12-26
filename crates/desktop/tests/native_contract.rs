@@ -3,8 +3,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use verk_desktop_lib::{
-    apply_pending_restore, bundled_ui_candidates, pending_restore_path, resolve_bundled_ui,
-    route_from_deep_link, wait_for_server, write_mcp_client_config,
+    GitHubReleaseAsset, apply_pending_restore, bundled_ui_candidates, is_newer_version,
+    pending_restore_path, resolve_bundled_ui, route_from_deep_link, select_platform_asset,
+    validate_github_release_download_url, validate_update_asset_name, wait_for_server,
+    write_mcp_client_config,
 };
 
 fn temporary_dir(name: &str) -> std::path::PathBuf {
@@ -171,4 +173,77 @@ fn mcp_configuration_rejects_symlinked_parent_directories() {
     assert!(error.contains("symlinked configuration directory"));
     assert!(!real.join("mcp.json").exists());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn in_app_updater_validates_versions_github_urls_and_platform_assets() {
+    assert!(is_newer_version("0.2.0", "0.2.1"));
+    assert!(is_newer_version("0.2.0", "v0.3.0"));
+    assert!(is_newer_version("0.2.9", "1.0.0"));
+    assert!(!is_newer_version("0.2.0", "0.2.0"));
+    assert!(!is_newer_version("0.2.1", "0.2.0"));
+    assert!(!is_newer_version("0.2.0", "invalid"));
+
+    assert!(
+        validate_github_release_download_url(
+            "https://github.com/rejisterjack/verk/releases/download/v0.2.1/Verk_0.2.1_x64-setup.exe"
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_github_release_download_url(
+            "http://github.com/rejisterjack/verk/releases/download/v0.2.1/Verk_0.2.1_x64-setup.exe"
+        )
+        .is_err()
+    );
+    assert!(
+        validate_github_release_download_url(
+            "https://evil.example/rejisterjack/verk/releases/download/v0.2.1/Verk_0.2.1_x64-setup.exe"
+        )
+        .is_err()
+    );
+    assert!(
+        validate_github_release_download_url(
+            "https://github.com/rejisterjack/verk/releases/download/v0.2.1/../../evil.exe"
+        )
+        .is_err()
+    );
+    assert!(validate_update_asset_name("Verk_0.2.1_x64-setup.exe").is_ok());
+    assert!(validate_update_asset_name("../Verk_0.2.1_x64-setup.exe").is_err());
+    assert!(validate_update_asset_name("payload.ps1").is_err());
+
+    let assets = vec![
+        GitHubReleaseAsset {
+            name: "Verk_0.2.1_x64_en-US.msi".into(),
+            browser_download_url: "https://github.com/rejisterjack/verk/releases/download/v0.2.1/Verk_0.2.1_x64_en-US.msi".into(),
+            size: 17_000_000,
+        },
+        GitHubReleaseAsset {
+            name: "Verk_0.2.1_x64-setup.exe".into(),
+            browser_download_url: "https://github.com/rejisterjack/verk/releases/download/v0.2.1/Verk_0.2.1_x64-setup.exe".into(),
+            size: 11_000_000,
+        },
+        GitHubReleaseAsset {
+            name: "Verk_0.2.1_universal.dmg".into(),
+            browser_download_url: "https://github.com/rejisterjack/verk/releases/download/v0.2.1/Verk_0.2.1_universal.dmg".into(),
+            size: 14_000_000,
+        },
+        GitHubReleaseAsset {
+            name: "Verk_0.2.1_amd64.AppImage".into(),
+            browser_download_url: "https://github.com/rejisterjack/verk/releases/download/v0.2.1/Verk_0.2.1_amd64.AppImage".into(),
+            size: 18_000_000,
+        },
+    ];
+    assert_eq!(
+        select_platform_asset(&assets, "windows").map(|a| a.name.as_str()),
+        Some("Verk_0.2.1_x64-setup.exe")
+    );
+    assert_eq!(
+        select_platform_asset(&assets, "macos").map(|a| a.name.as_str()),
+        Some("Verk_0.2.1_universal.dmg")
+    );
+    assert_eq!(
+        select_platform_asset(&assets, "linux").map(|a| a.name.as_str()),
+        Some("Verk_0.2.1_amd64.AppImage")
+    );
 }

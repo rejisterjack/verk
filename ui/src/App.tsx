@@ -1,5 +1,7 @@
 import { Suspense, lazy } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AppUpdaterProvider } from "./components/AppUpdater";
+import { DesktopTitlebar } from "./components/DesktopTitlebar";
 import { Layout } from "./components/Layout";
 import { NativeMenuBridge } from "./components/NativeMenuBridge";
 import { LoginPage, OnboardingPage, RegisterPage } from "./pages/AuthPages";
@@ -91,9 +93,13 @@ function RouteFallback() {
 export function App() {
   return (
     <BrowserRouter>
-      <NativeMenuBridge />
-      <Suspense fallback={<RouteFallback />}>
-        <Routes>
+      <AppUpdaterProvider>
+        <NativeMenuBridge />
+        <div className="flex h-dvh w-full flex-col overflow-hidden overscroll-none bg-background text-foreground">
+          <DesktopTitlebar />
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
           <Route element={<LoginPage />} path="/login" />
           <Route element={<RegisterPage />} path="/register" />
           <Route element={<ForgotPasswordPage />} path="/forgot" />
@@ -172,8 +178,11 @@ export function App() {
           </Route>
 
           <Route element={<Navigate replace to="/login" />} path="*" />
-        </Routes>
-      </Suspense>
+              </Routes>
+            </Suspense>
+          </div>
+        </div>
+      </AppUpdaterProvider>
     </BrowserRouter>
   );
 }

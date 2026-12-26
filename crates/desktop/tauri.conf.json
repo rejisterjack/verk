@@ -27,8 +27,8 @@
   },
   "bundle": {
     "active": true,
-    "createUpdaterArtifacts": true,
-    "category": "Office",
+    "createUpdaterArtifacts": false,
+    "category": "Productivity",
     "shortDescription": "Plan projects and track issues with your team",
     "longDescription": "Organize issues, plan projects, write documents and follow customer requests in one workspace.",
     "copyright": "Copyright 2026 Verk",
@@ -47,6 +47,7 @@
     ],
     "windows": {
       "nsis": {
+        "installerIcon": "icons/icon.ico",
         "installMode": "currentUser",
         "displayLanguageSelector": false
       }
@@ -57,6 +58,10 @@
       "desktop": {
         "schemes": ["verk"]
       }
+    },
+    "updater": {
+      "pubkey": "",
+      "endpoints": []
     }
   }
 }

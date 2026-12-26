@@ -65,6 +65,7 @@
   --danger-soft: color-mix(in oklab, var(--danger) 14%, var(--background));
   --danger-soft-foreground: color-mix(in oklab, var(--danger) 75%, var(--foreground));
 
+  --titlebar-h: 0px;
   --sidebar-w: 14.25rem;
   --toolbar-h: 2.75rem;
   --filters-row-h: 2.25rem;

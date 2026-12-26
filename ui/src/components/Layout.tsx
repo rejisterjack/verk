@@ -6,6 +6,7 @@ import { Navigate, NavLink, Outlet, useLocation, useNavigate, useParams } from "
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, invokeTauri, type Team, type User } from "../lib/api";
 import { useAppearance } from "../lib/appearance";
+import { useAppUpdater } from "./AppUpdater";
 import { CommandPalette } from "./CommandPalette";
 import {
   IconChevronDown,
@@ -85,6 +86,8 @@ export function Layout() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { prefs, isDark, toggleTheme, update } = useAppearance();
+  const updater = useAppUpdater();
+  const hasUpdateBadge = updater.status === "available" || updater.status === "ready";
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -146,11 +149,16 @@ export function Layout() {
     return () => window.removeEventListener("mousedown", onClick);
   }, [teamMenuOpen]);
 
-  // Listen to native menu theme toggle
+  // Listen to native/titlebar menu events
   useEffect(() => {
     const onToggleTheme = () => toggleTheme();
+    const onShortcuts = () => setShortcutsOpen((prev) => !prev);
     window.addEventListener("verk:toggle-theme", onToggleTheme);
-    return () => window.removeEventListener("verk:toggle-theme", onToggleTheme);
+    window.addEventListener("verk:shortcuts", onShortcuts);
+    return () => {
+      window.removeEventListener("verk:toggle-theme", onToggleTheme);
+      window.removeEventListener("verk:shortcuts", onShortcuts);
+    };
   }, [toggleTheme]);
 
   const teams = meQuery.data?.teams ?? [];
@@ -245,7 +253,7 @@ export function Layout() {
 
   if (meQuery.isLoading) {
     return (
-      <div className="flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden overscroll-none bg-background text-muted">
+      <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden overscroll-none bg-background text-muted">
         <img alt="Verk" className="h-8 w-8 rounded-lg animate-verk-pulse-soft" src="/icon.svg" />
         <span className="text-[12px] font-medium">Loading workspace…</span>
       </div>
@@ -254,7 +262,7 @@ export function Layout() {
 
   if (meQuery.isError && !(meQuery.error instanceof VerkApiError && meQuery.error.status === 401)) {
     return (
-      <main className="flex h-dvh flex-col items-center justify-center gap-4 overflow-hidden overscroll-none">
+      <main className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-hidden overscroll-none">
         <h1 className="text-[18px] font-semibold">Couldn’t open your workspace</h1>
         <button
           className="rounded-md bg-accent px-4 py-2 text-accent-foreground"
@@ -272,7 +280,7 @@ export function Layout() {
   if (identifier) {
     if (!/^[a-z0-9_]+-[1-9]\d*$/i.test(identifier) || linkedTeams.length !== 1 || !activeTeam) {
       return (
-        <main className="flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden overscroll-none">
+        <main className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden overscroll-none">
           <h1 className="font-semibold">Could not match this issue to a team</h1>
           <p className="text-sm text-muted">Check the issue key and your team access.</p>
           <NavLink className="text-accent underline" to={teams[0] ? `/t/${teams[0].slug}/issues` : "/onboarding"}>Open Verk</NavLink>
@@ -545,12 +553,22 @@ export function Layout() {
           </NavLink>
           <div className="flex items-center gap-0.5">
             <NavLink
-              to={`${base}/settings`}
-              className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-default hover:text-foreground aria-[current=page]:text-accent"
-              aria-label="Settings"
-              title="Settings (G S)"
+              to={hasUpdateBadge ? `${base}/settings?tab=desktop` : `${base}/settings`}
+              className="relative inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-default hover:text-foreground aria-[current=page]:text-accent"
+              aria-label={hasUpdateBadge ? "Settings (update available)" : "Settings"}
+              title={
+                hasUpdateBadge && updater.info
+                  ? `Update v${updater.info.latestVersion} available`
+                  : "Settings (G S)"
+              }
             >
               <IconSettings size={14} />
+              {hasUpdateBadge && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-accent ring-1 ring-surface"
+                />
+              )}
             </NavLink>
             <button
               aria-label={`Theme: ${prefs.theme}`}
@@ -586,7 +604,7 @@ export function Layout() {
   );
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden overscroll-none bg-background text-foreground">
+    <div className="flex h-full min-h-0 w-full flex-1 overflow-hidden overscroll-none bg-background text-foreground">
       {/* Desktop Sidebar */}
       {!sidebarCollapsed && (
         <aside
@@ -604,11 +622,11 @@ export function Layout() {
           aria-label="Navigation"
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex md:hidden"
+          className="fixed inset-x-0 top-[var(--titlebar-h)] bottom-0 z-50 flex md:hidden"
         >
           <div
             aria-hidden="true"
-            className="animate-verk-fade-in fixed inset-0 bg-foreground/25 backdrop-blur-xs"
+            className="animate-verk-fade-in absolute inset-0 bg-foreground/25 backdrop-blur-xs"
             onClick={() => setMobileNavOpen(false)}
           />
           <aside
@@ -673,12 +691,12 @@ export function Layout() {
           ref={shortcutsRef}
           aria-labelledby="shortcuts-title"
           aria-modal="true"
-          className="animate-verk-fade-in fixed inset-0 z-50 flex items-center justify-center bg-foreground/25 p-4 backdrop-blur-xs"
+          className="animate-verk-fade-in fixed inset-x-0 top-[var(--titlebar-h)] bottom-0 z-50 flex items-center justify-center bg-foreground/25 p-4 backdrop-blur-xs"
           onClick={() => setShortcutsOpen(false)}
           role="dialog"
         >
           <div
-            className="animate-verk-rise verk-scroll-thin max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-separator bg-overlay p-5 shadow-dialog"
+            className="animate-verk-rise verk-scroll-thin max-h-full w-full max-w-md overflow-y-auto rounded-xl border border-separator bg-overlay p-5 shadow-dialog"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-separator pb-3">

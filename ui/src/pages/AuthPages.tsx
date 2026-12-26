@@ -11,7 +11,7 @@ function AuthShell({ children, wide = false }: { children: ReactNode; wide?: boo
   const { isDark, toggleTheme } = useAppearance();
 
   return (
-    <main className="auth-page verk-scroll-thin relative flex h-dvh flex-col items-center overflow-y-auto px-6 py-16">
+    <main className="auth-page verk-scroll-thin relative flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 py-16">
       <div
         aria-hidden="true"
         className="auth-lines pointer-events-none absolute inset-0 overflow-hidden text-accent"
@@ -34,9 +34,9 @@ function AuthShell({ children, wide = false }: { children: ReactNode; wide?: boo
       {/* Quiet Theme Switcher */}
       <button
         aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
-        className="fixed top-4 right-4 z-10 inline-flex h-8 w-8 items-center justify-center rounded-md border border-separator bg-overlay/90 text-muted shadow-card backdrop-blur-xs transition-colors hover:bg-default hover:text-foreground"
+        className="fixed top-[calc(var(--titlebar-h)+1rem)] right-4 z-20 inline-flex h-8 w-8 items-center justify-center rounded-md border border-separator bg-overlay/90 text-muted shadow-card backdrop-blur-xs transition-colors hover:bg-default hover:text-foreground"
         onClick={toggleTheme}
-        title={isDark ? "Light mode" : "Dark mode"}
+        title={isDark ? "Switch to light theme" : "Switch to dark theme"}
         type="button"
       >
         {isDark ? <IconSun size={15} /> : <IconMoon size={15} />}

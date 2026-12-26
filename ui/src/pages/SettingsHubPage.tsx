@@ -4,7 +4,7 @@ import { useReportError } from "../components/Toast";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
+import { useAppUpdater } from "../components/AppUpdater";
 import { apiFetch, invokeTauri, type Team } from "../lib/api";
 import { ACCENT_OPTIONS, type ThemeMode, useAppearance } from "../lib/appearance";
 import {
@@ -51,6 +51,7 @@ export function SettingsHubPage() {
   const { toast } = useToast();
   const reportError = useReportError();
   const { prefs, update } = useAppearance();
+  const updater = useAppUpdater();
   const canAdminister = team.role === "OWNER" || team.role === "ADMIN";
 
   const requested = searchParams.get("tab");
@@ -101,20 +102,6 @@ export function SettingsHubPage() {
     autostartEnabled: boolean;
     keyringAvailable: boolean;
   } | null>(null);
-  const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
-  const [updateState, setUpdateState] = useState<
-    | "idle"
-    | "checking"
-    | "current"
-    | "available"
-    | "backing-up"
-    | "downloading"
-    | "downloaded"
-    | "installing"
-    | "installed"
-  >("idle");
-  const [downloadedBytes, setDownloadedBytes] = useState(0);
-  const [downloadBytesTotal, setDownloadBytesTotal] = useState<number | null>(null);
 
   useEffect(() => {
     void invokeTauri<typeof desktopStatus>("get_desktop_status")
@@ -614,136 +601,99 @@ export function SettingsHubPage() {
                     <div className="border-t border-separator/70 pt-4">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
-                          <h3 className="text-[13px] font-semibold text-foreground">App updates</h3>
+                          <h3 className="text-[13px] font-semibold text-foreground">
+                            In-app updates (GitHub Releases)
+                          </h3>
                           <p className="mt-0.5 text-[12px] text-muted">
-                            Installed version {desktopStatus.version}. Updates are never downloaded
-                            or installed without your approval.
+                            Installed version {desktopStatus.version}. Verk checks GitHub Releases
+                            automatically and backs up your SQLite database before installing.
                           </p>
                         </div>
                         <Button
-                          disabled={[
-                            "checking",
-                            "backing-up",
-                            "downloading",
-                            "installing",
-                          ].includes(updateState)}
-                          onClick={async () => {
-                            try {
-                              setUpdateState("checking");
-                              setDownloadedBytes(0);
-                              setDownloadBytesTotal(null);
-                              if (availableUpdate) await availableUpdate.close();
-                              const candidate = await check({ timeout: 15_000 });
-                              setAvailableUpdate(candidate);
-                              setUpdateState(candidate ? "available" : "current");
-                            } catch (error) {
-                              setUpdateState("idle");
-                              reportError(error);
-                            }
-                          }}
+                          disabled={
+                            updater.status === "checking" ||
+                            updater.status === "downloading" ||
+                            updater.status === "installing"
+                          }
+                          onClick={() => void updater.checkForUpdates({ silent: false })}
                           size="sm"
                           variant="secondary"
                         >
-                          {updateState === "checking" ? "Checking…" : "Check for updates"}
+                          {updater.status === "checking" ? "Checking…" : "Check for updates"}
                         </Button>
                       </div>
 
-                      {updateState === "current" && (
+                      {updater.status === "up-to-date" && (
                         <p className="mt-3 text-[12px] text-success">
-                          You’re running the latest available version.
+                          You’re running the latest available version (v{desktopStatus.version}).
                         </p>
                       )}
 
-                      {availableUpdate && (
+                      {updater.status === "error" && updater.error && (
+                        <p className="mt-3 text-[12px] text-danger">{updater.error}</p>
+                      )}
+
+                      {updater.info && updater.info.updateAvailable && (
                         <div className="mt-3 rounded-lg border border-separator bg-surface/60 p-3.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                               <div className="text-[12px] font-semibold text-foreground">
-                                Version {availableUpdate.version}
+                                {updater.info.releaseName} (v{updater.info.latestVersion})
                               </div>
                               <div className="text-[11px] text-muted">
-                                Replaces {availableUpdate.currentVersion}
-                                {availableUpdate.date
-                                  ? ` · ${new Date(availableUpdate.date).toLocaleDateString()}`
+                                Replaces v{updater.info.currentVersion}
+                                {updater.info.publishedAt
+                                  ? ` · ${new Date(updater.info.publishedAt).toLocaleDateString()}`
+                                  : ""}
+                                {updater.info.assetSize
+                                  ? ` · ${(updater.info.assetSize / (1024 * 1024)).toFixed(1)} MB`
                                   : ""}
                               </div>
                             </div>
-                            {updateState === "available" && (
+                            {updater.status === "available" && (
                               <Button
-                                onClick={async () => {
-                                  try {
-                                    setUpdateState("backing-up");
-                                    const backup = await invokeTauri("trigger_local_backup", { preUpgrade: true });
-                                    if (!backup) throw new Error("Desktop backup unavailable. Update stopped.");
-                                    setUpdateState("downloading");
-                                    await availableUpdate.download((event: DownloadEvent) => {
-                                      if (event.event === "Started") {
-                                        setDownloadedBytes(0);
-                                        setDownloadBytesTotal(event.data.contentLength ?? null);
-                                      } else if (event.event === "Progress") {
-                                        setDownloadedBytes(
-                                          (bytes) => bytes + event.data.chunkLength,
-                                        );
-                                      } else {
-                                        setUpdateState("downloaded");
-                                      }
-                                    });
-                                  } catch (error) {
-                                    setUpdateState("available");
-                                    reportError(error);
-                                  }
-                                }}
+                                onClick={() => void updater.downloadUpdate()}
                                 size="sm"
                                 variant="primary"
                               >
-                                Back up and download
+                                Back up & download
                               </Button>
                             )}
-                            {updateState === "downloaded" && (
+                            {updater.status === "ready" && (
                               <Button
-                                onClick={async () => {
-                                  try {
-                                    setUpdateState("installing");
-                                    await availableUpdate.install();
-                                    setUpdateState("installed");
-                                  } catch (error) {
-                                    setUpdateState("downloaded");
-                                    reportError(error);
-                                  }
-                                }}
+                                onClick={() => void updater.restartToUpdate()}
                                 size="sm"
                                 variant="primary"
                               >
-                                Install update
+                                Restart to update
                               </Button>
                             )}
                           </div>
-                          {availableUpdate.body && (
+                          {updater.info.notes && (
                             <p className="mt-2 whitespace-pre-wrap text-[12px] text-muted">
-                              {availableUpdate.body}
+                              {updater.info.notes}
                             </p>
                           )}
-                          {updateState === "backing-up" && (
+                          {updater.status === "downloading" && (
+                            <div className="mt-3 space-y-1.5">
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-default">
+                                <div
+                                  className="h-full rounded-full bg-accent transition-all duration-150"
+                                  style={{ width: `${updater.progress.percent ?? 15}%` }}
+                                />
+                              </div>
+                              <p className="text-[11px] text-muted">
+                                Downloaded{" "}
+                                {Math.ceil(updater.progress.downloaded / 1024).toLocaleString()} KB
+                                {updater.progress.total
+                                  ? ` of ${Math.ceil(updater.progress.total / 1024).toLocaleString()} KB (${updater.progress.percent ?? 0}%)`
+                                  : ""}
+                              </p>
+                            </div>
+                          )}
+                          {updater.status === "installing" && (
                             <p className="mt-2 text-[12px] text-muted">
-                              Creating a verified local backup before download…
-                            </p>
-                          )}
-                          {updateState === "downloading" && (
-                            <p className="mt-2 text-[12px] text-muted">
-                              Downloaded {Math.ceil(downloadedBytes / 1024).toLocaleString()} KB
-                              {downloadBytesTotal
-                                ? ` of ${Math.ceil(downloadBytesTotal / 1024).toLocaleString()} KB`
-                                : ""}
-                            </p>
-                          )}
-                          {updateState === "installing" && (
-                            <p className="mt-2 text-[12px] text-muted">
-                              Installing the verified update…
-                            </p>
-                          )}
-                          {updateState === "installed" && (
-                            <p className="mt-2 text-[12px] text-success">
-                              Update installed. Restart Verk to use the new version.
+                              Launching installer and closing Verk to apply update…
                             </p>
                           )}
                         </div>

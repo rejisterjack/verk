@@ -1,15 +1,26 @@
 /**
- * Generates razor-sharp, 8x supersampled anti-aliased PNGs and a full Windows DPI multi-size ICO
- * (16, 24, 32, 40, 48, 64, 128, 256) matching `ui/public/icon.svg`.
+ * Generates platform-native, supersampled anti-aliased icons matching `ui/public/icon.svg`:
  *
- * Writes icons to both `crates/desktop/icons/` (Tauri 2) and `ui/public/` (favicon + manifest).
+ * - Windows (`icon.ico`) & Linux/Tray (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`):
+ *   Full-bleed squircle (~98% canvas fill, zero artificial margin) with full Windows DPI sizes
+ *   (16, 24, 32, 40, 48, 64, 128, 256) so Windows 10/11 taskbar, Start menu, Explorer, installer,
+ *   and Linux GNOME/KDE docks render at full native size across every DPI scale.
+ *
+ * - macOS (`icon.icns`):
+ *   Apple HIG safe-area optical sizing (~80.5% squircle inside 1024x1024 canvas, ~9.75% margin per
+ *   side) with multi-resolution ICNS chunks (16..1024px) so macOS Dock & Finder align with native
+ *   macOS rounded-square icons.
+ *
+ * - Web & Public Site (`ui/public/`, `site/assets/`):
+ *   Full-bleed `favicon.ico`, `icon-192.png`, `icon-256.png`, `icon-512.png`.
  */
 import { deflateSync } from "node:zlib";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const DESKTOP_OUT = path.join(process.cwd(), "crates", "desktop", "icons");
 const UI_OUT = path.join(process.cwd(), "ui", "public");
+const SITE_OUT = path.join(process.cwd(), "site", "assets");
 mkdirSync(DESKTOP_OUT, { recursive: true });
 mkdirSync(UI_OUT, { recursive: true });
 
@@ -101,9 +112,9 @@ const RIGHT_ARM: Pt[] = [
 ];
 
 function sampleVerkLogo(u: number, v: number): [number, number, number, number] {
-  // Full-weight squircle rect x=0.75..31.25, rx=7.5
-  const sdf = roundedRectSdf(u, v, 16, 16, 15.25, 15.25, 7.5);
-  if (sdf > 0.6) {
+  // Full-bleed squircle filling 0.3..31.7 of the 32x32 artwork space (~98% canvas fill)
+  const sdf = roundedRectSdf(u, v, 16, 16, 15.7, 15.7, 7.6);
+  if (sdf > 0.35) {
     return [0, 0, 0, 0];
   }
 
@@ -114,12 +125,12 @@ function sampleVerkLogo(u: number, v: number): [number, number, number, number] 
   let b = lerp(0x32, 0x14, bgT);
 
   // Crisp optical border stroke (white top-left -> teal bottom-right)
-  if (sdf >= -0.65 && sdf <= 0.6) {
+  if (sdf >= -0.75 && sdf <= 0.35) {
     const bt = linearGradT(u, v, 0, 0, 32, 32);
     const br = lerp(255, 0x2d, bt);
     const bg = lerp(255, 0xd4, bt);
     const bb = lerp(255, 0xbf, bt);
-    const alpha = lerp(0.36, 0.30, bt);
+    const alpha = lerp(0.36, 0.3, bt);
     r = lerp(r, br, alpha);
     g = lerp(g, bg, alpha);
     b = lerp(b, bb, alpha);
@@ -159,9 +170,16 @@ function sampleVerkLogo(u: number, v: number): [number, number, number, number] 
   return [r, g, b, 1];
 }
 
-function makeIconPng(size: number, ssaa: number): Buffer {
+/**
+ * Renders the Verk icon at `size x size`.
+ * `insetRatio` adds transparent padding on each side (0 for full-bleed Windows/Linux/Web;
+ * ~0.0975 for macOS Big Sur+ Dock HIG safe area where the squircle occupies 824/1024).
+ */
+function makeIconPng(size: number, ssaa: number, insetRatio = 0): Buffer {
   const rows: Buffer[] = [];
   const samples = ssaa * ssaa;
+  const span = 1 - insetRatio * 2;
+
   for (let y = 0; y < size; y += 1) {
     const row = Buffer.alloc(1 + size * 4);
     row[0] = 0;
@@ -172,8 +190,10 @@ function makeIconPng(size: number, ssaa: number): Buffer {
       let sa = 0;
       for (let sy = 0; sy < ssaa; sy += 1) {
         for (let sx = 0; sx < ssaa; sx += 1) {
-          const u = ((x + (sx + 0.5) / ssaa) / size) * 32;
-          const v = ((y + (sy + 0.5) / ssaa) / size) * 32;
+          const nx = (x + (sx + 0.5) / ssaa) / size;
+          const ny = (y + (sy + 0.5) / ssaa) / size;
+          const u = ((nx - insetRatio) / span) * 32;
+          const v = ((ny - insetRatio) / span) * 32;
           const [r, g, b, a] = sampleVerkLogo(u, v);
           sr += r * a;
           sg += g * a;
@@ -234,18 +254,35 @@ function makeMultiSizeIco(entries: Array<{ size: number; png: Buffer }>): Buffer
   return Buffer.concat([header, ...dirs, ...entries.map((e) => e.png)]);
 }
 
-const png16 = makeIconPng(16, 8);
-const png24 = makeIconPng(24, 8);
-const png32 = makeIconPng(32, 8);
-const png40 = makeIconPng(40, 8);
-const png48 = makeIconPng(48, 8);
-const png64 = makeIconPng(64, 6);
-const png128 = makeIconPng(128, 4);
-const png192 = makeIconPng(192, 4);
-const png256 = makeIconPng(256, 4);
-const png512 = makeIconPng(512, 2);
+function makeAppleIcns(chunks: Array<{ type: string; png: Buffer }>): Buffer {
+  const parts: Buffer[] = [];
+  let totalLen = 8;
+  for (const c of chunks) {
+    const hdr = Buffer.alloc(8);
+    hdr.write(c.type, 0, 4, "ascii");
+    hdr.writeUInt32BE(8 + c.png.length, 4);
+    parts.push(hdr, c.png);
+    totalLen += 8 + c.png.length;
+  }
+  const fileHdr = Buffer.alloc(8);
+  fileHdr.write("icns", 0, 4, "ascii");
+  fileHdr.writeUInt32BE(totalLen, 4);
+  return Buffer.concat([fileHdr, ...parts]);
+}
 
-// Tauri uses the first ICO layer for the window icon in places, so 32px goes first.
+// 1. Full-bleed PNGs for Windows ICO, Linux launchers, Tauri tray/window, and Web/PWA
+const png16 = makeIconPng(16, 8, 0);
+const png24 = makeIconPng(24, 8, 0);
+const png32 = makeIconPng(32, 8, 0);
+const png40 = makeIconPng(40, 8, 0);
+const png48 = makeIconPng(48, 8, 0);
+const png64 = makeIconPng(64, 6, 0);
+const png128 = makeIconPng(128, 4, 0);
+const png192 = makeIconPng(192, 4, 0);
+const png256 = makeIconPng(256, 4, 0);
+const png512 = makeIconPng(512, 2, 0);
+
+// Full multi-DPI Windows ICO (16..256px) — 32px first for Tauri window icon, 256px for HiDPI taskbar/Explorer
 const ico = makeMultiSizeIco([
   { size: 32, png: png32 },
   { size: 16, png: png16 },
@@ -257,16 +294,38 @@ const ico = makeMultiSizeIco([
   { size: 256, png: png256 },
 ]);
 
-// Tauri 2 native desktop icons
+// 2. macOS HIG safe-area ICNS (~9.75% margin per side -> 824/1024 squircle)
+const MAC_INSET = 100 / 1024;
+const icns = makeAppleIcns([
+  { type: "icp4", png: makeIconPng(16, 6, MAC_INSET) },
+  { type: "icp5", png: makeIconPng(32, 6, MAC_INSET) },
+  { type: "icp6", png: makeIconPng(64, 4, MAC_INSET) },
+  { type: "ic07", png: makeIconPng(128, 4, MAC_INSET) },
+  { type: "ic08", png: makeIconPng(256, 3, MAC_INSET) },
+  { type: "ic09", png: makeIconPng(512, 2, MAC_INSET) },
+  { type: "ic10", png: makeIconPng(1024, 2, MAC_INSET) },
+]);
+
+// Write Tauri 2 desktop icons
 writeFileSync(path.join(DESKTOP_OUT, "32x32.png"), png32);
 writeFileSync(path.join(DESKTOP_OUT, "128x128.png"), png128);
-writeFileSync(path.join(DESKTOP_OUT, "icon.png"), png256);
+writeFileSync(path.join(DESKTOP_OUT, "128x128@2x.png"), png256);
+writeFileSync(path.join(DESKTOP_OUT, "icon.png"), png512);
 writeFileSync(path.join(DESKTOP_OUT, "icon.ico"), ico);
+writeFileSync(path.join(DESKTOP_OUT, "icon.icns"), icns);
 
-// Vite UI high-DPI web/taskbar icons
+// Write Vite UI web/taskbar icons
 writeFileSync(path.join(UI_OUT, "icon-192.png"), png192);
 writeFileSync(path.join(UI_OUT, "icon-256.png"), png256);
 writeFileSync(path.join(UI_OUT, "icon-512.png"), png512);
 writeFileSync(path.join(UI_OUT, "favicon.ico"), ico);
 
-console.log("Generated razor-sharp 8x SSAA Verk icons across 16..512px!");
+// Sync public site icons if site/assets exists
+if (existsSync(SITE_OUT)) {
+  writeFileSync(path.join(SITE_OUT, "icon-256.png"), png256);
+  writeFileSync(path.join(SITE_OUT, "favicon.ico"), ico);
+}
+
+console.log(
+  "Generated platform-native Verk icons: full-bleed Windows ICO (16..256px) + Linux/Web PNGs + Apple HIG macOS ICNS (16..1024px)!",
+);

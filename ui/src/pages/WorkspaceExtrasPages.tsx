@@ -29,7 +29,7 @@ export function ForgotPasswordPage() {
   };
 
   return (
-    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-16">
+    <main className="verk-scroll-thin flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto bg-background px-6 py-16">
       <div className="my-auto w-full max-w-[360px] rounded-xl border border-separator bg-surface p-6">
         <h1 className="text-[20px] font-semibold text-foreground">Reset your password</h1>
         <p className="mt-1 text-[13px] text-muted">
@@ -108,7 +108,7 @@ export function ResetPasswordPage() {
   };
 
   return (
-    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-16">
+    <main className="verk-scroll-thin flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto bg-background px-6 py-16">
       <div className="my-auto w-full max-w-[360px] rounded-xl border border-separator bg-surface p-6">
         <h1 className="text-[20px] font-semibold text-foreground">Choose a new password</h1>
         {error && (
@@ -172,7 +172,7 @@ export function InviteAcceptPage({ scope }: { scope: "team" | "workspace" }) {
   };
 
   return (
-    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-16">
+    <main className="verk-scroll-thin flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto bg-background px-6 py-16">
       <div className="my-auto w-full max-w-[380px] rounded-xl border border-separator bg-surface p-6">
         <h1 className="text-[20px] font-semibold text-foreground">
           Accept {scope === "workspace" ? "workspace" : "team"} invitation
@@ -241,7 +241,7 @@ export function PublicAskPage() {
   };
 
   return (
-    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-16">
+    <main className="verk-scroll-thin flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto bg-background px-6 py-16">
       <div className="my-auto w-full max-w-[480px] rounded-xl border border-separator bg-surface p-6">
         <h1 className="text-[20px] font-semibold text-foreground">
           {infoQuery.data?.heading || `Submit a request${infoQuery.data?.teamName ? ` · ${infoQuery.data.teamName}` : ""}`}
@@ -338,7 +338,7 @@ export function CustomerProgressPage() {
   };
 
   return (
-    <main className="verk-scroll-thin flex h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-16">
+    <main className="verk-scroll-thin flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto bg-background px-6 py-16">
       <div className="my-auto w-full max-w-[460px] rounded-xl border border-separator bg-surface p-6">
         <h1 className="text-[20px] font-semibold text-foreground">Customer request progress</h1>
         <form className="mt-4 flex gap-2" onSubmit={onLookup}>
@@ -494,7 +494,7 @@ export function CanonicalWorkspaceRedirect({ target }: { target: string }) {
   }, [identifier, navigate, target, teamKey]);
 
   return (
-    <div className="flex h-dvh items-center justify-center overflow-hidden overscroll-none bg-background text-[13px] text-muted">
+    <div className="flex h-full min-h-0 flex-1 items-center justify-center overflow-hidden overscroll-none bg-background text-[13px] text-muted">
       Opening Verk…
     </div>
   );

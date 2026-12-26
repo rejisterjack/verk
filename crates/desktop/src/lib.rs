@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde::Serialize;
-use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use serde::{Deserialize, Serialize};
+#[cfg(not(target_os = "windows"))]
+use tauri::menu::{AboutMetadata, Submenu};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
@@ -225,11 +227,13 @@ fn focus_and_navigate(app: &AppHandle, route: &str) {
 fn open_main_window(app: &AppHandle, server_url: &str) {
     let label = format!("window-{}", verk_domain::new_id());
     if let Ok(parsed) = server_url.parse() {
-        let _ = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
+        let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
             .title("Verk")
             .inner_size(1200.0, 800.0)
-            .center()
-            .build();
+            .center();
+        #[cfg(target_os = "windows")]
+        let builder = builder.decorations(false);
+        let _ = builder.build();
     }
 }
 
@@ -276,6 +280,7 @@ fn open_external_url(url: &str) {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn build_application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let about = AboutMetadata {
         name: Some("Verk".into()),
@@ -541,18 +546,392 @@ async fn open_new_window(
     let label = format!("window-{}", verk_domain::new_id());
     let full = format!("{}{}", state.server_url, path);
     let parsed = full.parse().map_err(|e| format!("Invalid URL: {e}"))?;
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(parsed))
+    let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(parsed))
         .title(title.unwrap_or_else(|| "Verk".to_string()))
         .inner_size(1200.0, 800.0)
-        .center()
-        .build()
-        .map_err(|e| e.to_string())?;
+        .center();
+    #[cfg(target_os = "windows")]
+    let builder = builder.decorations(false);
+    builder.build().map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
 async fn open_quick_capture(app: AppHandle, state: State<'_, DesktopState>) -> Result<(), String> {
     open_quick_capture_window(&app, &state.server_url);
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_external_link(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") {
+        return Err("Only HTTPS external links are allowed".to_string());
+    }
+    open_external_url(trimmed);
+    Ok(())
+}
+
+const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/rejisterjack/verk/releases/latest";
+const GITHUB_RELEASE_DOWNLOAD_PREFIX: &str =
+    "https://github.com/rejisterjack/verk/releases/download/";
+const MAX_UPDATE_BYTES: u64 = 250 * 1024 * 1024;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GitHubReleaseAsset {
+    pub name: String,
+    pub browser_download_url: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubLatestRelease {
+    tag_name: String,
+    name: Option<String>,
+    body: Option<String>,
+    html_url: String,
+    published_at: Option<String>,
+    assets: Vec<GitHubReleaseAsset>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateInfo {
+    pub update_available: bool,
+    pub current_version: String,
+    pub latest_version: String,
+    pub release_name: String,
+    pub notes: String,
+    pub published_at: Option<String>,
+    pub release_url: String,
+    pub download_url: Option<String>,
+    pub asset_name: Option<String>,
+    pub asset_size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgressPayload {
+    downloaded: u64,
+    total: Option<u64>,
+    percent: Option<u8>,
+}
+
+pub fn parse_semver_triplet(raw: &str) -> Option<(u64, u64, u64)> {
+    let core = raw
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['-', '+'])
+        .next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+pub fn is_newer_version(current: &str, candidate: &str) -> bool {
+    match (
+        parse_semver_triplet(current),
+        parse_semver_triplet(candidate),
+    ) {
+        (Some(cur), Some(cand)) => cand > cur,
+        _ => false,
+    }
+}
+
+fn has_allowed_installer_ext(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".exe")
+        || lower.ends_with(".msi")
+        || lower.ends_with(".dmg")
+        || lower.ends_with(".appimage")
+        || lower.ends_with(".deb")
+}
+
+pub fn validate_update_asset_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.len() > 160
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || name.contains(':')
+        || name.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("Invalid update installer filename".to_string());
+    }
+    if !has_allowed_installer_ext(name) {
+        return Err("Unsupported installer file extension".to_string());
+    }
+    Ok(())
+}
+
+pub fn validate_github_release_download_url(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with(GITHUB_RELEASE_DOWNLOAD_PREFIX) {
+        return Err("Update downloads must come from official Verk GitHub Releases".to_string());
+    }
+    if trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed.contains('@')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("Invalid GitHub Release download URL".to_string());
+    }
+    let filename = trimmed.rsplit('/').next().unwrap_or_default();
+    validate_update_asset_name(filename)?;
+    Ok(())
+}
+
+pub fn select_platform_asset<'a>(
+    assets: &'a [GitHubReleaseAsset],
+    target_os: &str,
+) -> Option<&'a GitHubReleaseAsset> {
+    let find_matching = |pred: &dyn Fn(&str) -> bool| {
+        assets
+            .iter()
+            .find(|asset| pred(&asset.name.to_ascii_lowercase()))
+    };
+    match target_os {
+        "windows" => find_matching(&|n| n.ends_with("-setup.exe"))
+            .or_else(|| find_matching(&|n| n.ends_with(".exe")))
+            .or_else(|| find_matching(&|n| n.ends_with(".msi"))),
+        "macos" => find_matching(&|n| n.contains("universal") && n.ends_with(".dmg"))
+            .or_else(|| find_matching(&|n| n.ends_with(".dmg"))),
+        "linux" => find_matching(&|n| n.ends_with(".appimage"))
+            .or_else(|| find_matching(&|n| n.ends_with(".deb"))),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+async fn check_app_update() -> Result<AppUpdateInfo, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent(format!("Verk-Desktop/{current}"))
+        .build()
+        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+
+    let response = client
+        .get(GITHUB_RELEASES_API)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach GitHub Releases: {e}"))?;
+
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(AppUpdateInfo {
+            update_available: false,
+            current_version: current.clone(),
+            latest_version: current,
+            release_name: "No published release yet".to_string(),
+            notes: String::new(),
+            published_at: None,
+            release_url: "https://github.com/rejisterjack/verk/releases".to_string(),
+            download_url: None,
+            asset_name: None,
+            asset_size: None,
+        });
+    }
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "GitHub Releases returned HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+
+    let release: GitHubLatestRelease = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid GitHub Releases payload: {e}"))?;
+
+    let latest_clean = release
+        .tag_name
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_string();
+    let update_available = is_newer_version(&current, &latest_clean);
+    let asset = select_platform_asset(&release.assets, std::env::consts::OS);
+
+    Ok(AppUpdateInfo {
+        update_available,
+        current_version: current,
+        latest_version: latest_clean.clone(),
+        release_name: release
+            .name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| format!("Verk v{latest_clean}")),
+        notes: release.body.unwrap_or_default(),
+        published_at: release.published_at,
+        release_url: release.html_url,
+        download_url: asset.map(|a| a.browser_download_url.clone()),
+        asset_name: asset.map(|a| a.name.clone()),
+        asset_size: asset.map(|a| a.size),
+    })
+}
+
+#[tauri::command]
+async fn download_app_update(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    download_url: String,
+    asset_name: String,
+) -> Result<String, String> {
+    validate_github_release_download_url(&download_url)?;
+    validate_update_asset_name(&asset_name)?;
+
+    // Preserve pre-upgrade SQLite backup invariant before applying any update.
+    create_backup(
+        &state.services.db,
+        &state.services.config.backups_dir,
+        "pre-upgrade",
+    )
+    .await
+    .map_err(|e| format!("Pre-update backup failed: {e}"))?;
+
+    let updates_dir = state.services.config.data_dir.join("updates");
+    std::fs::create_dir_all(&updates_dir).map_err(|e| e.to_string())?;
+    let part_path = updates_dir.join(format!("{asset_name}.part"));
+    let final_path = updates_dir.join(&asset_name);
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .user_agent(format!("Verk-Desktop/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let mut response = client
+        .get(&download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Download failed: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "Installer download returned HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+
+    let total = response.content_length();
+    if let Some(len) = total
+        && len > MAX_UPDATE_BYTES
+    {
+        return Err("Update installer exceeds maximum allowed size".to_string());
+    }
+
+    let mut file = std::fs::File::create(&part_path).map_err(|e| e.to_string())?;
+    let mut downloaded: u64 = 0;
+    let mut last_percent: Option<u8> = None;
+
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("Interrupted download: {e}"))?
+    {
+        downloaded = downloaded.saturating_add(chunk.len() as u64);
+        if downloaded > MAX_UPDATE_BYTES {
+            let _ = std::fs::remove_file(&part_path);
+            return Err("Update installer exceeds maximum allowed size".to_string());
+        }
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        let percent = total
+            .filter(|&t| t > 0)
+            .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8);
+        if percent != last_percent || total.is_none() {
+            last_percent = percent;
+            let _ = app.emit(
+                "verk://update-progress",
+                UpdateProgressPayload {
+                    downloaded,
+                    total,
+                    percent,
+                },
+            );
+        }
+    }
+    file.flush().map_err(|e| e.to_string())?;
+    drop(file);
+
+    if final_path.exists() {
+        let _ = std::fs::remove_file(&final_path);
+    }
+    std::fs::rename(&part_path, &final_path).map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "verk://update-progress",
+        UpdateProgressPayload {
+            downloaded,
+            total: Some(downloaded),
+            percent: Some(100),
+        },
+    );
+
+    Ok(final_path.display().to_string())
+}
+
+#[tauri::command]
+async fn install_downloaded_update(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    installer_path: String,
+) -> Result<(), String> {
+    let updates_dir = state.services.config.data_dir.join("updates");
+    let canonical_dir = std::fs::canonicalize(&updates_dir)
+        .map_err(|_| "Update directory does not exist".to_string())?;
+    let canonical_installer = std::fs::canonicalize(&installer_path)
+        .map_err(|_| "Downloaded update installer was not found".to_string())?;
+    if !canonical_installer.starts_with(&canonical_dir) || !canonical_installer.is_file() {
+        return Err("Refusing to execute installer outside Verk updates directory".to_string());
+    }
+
+    let filename = canonical_installer
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid installer path".to_string())?;
+    validate_update_asset_name(filename)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        if filename.to_ascii_lowercase().ends_with(".msi") {
+            std::process::Command::new("msiexec")
+                .arg("/i")
+                .arg(&canonical_installer)
+                .arg("/passive")
+                .spawn()
+                .map_err(|e| format!("Failed to launch MSI installer: {e}"))?;
+        } else {
+            // NSIS passive mode updates Verk in-place without tedious wizard clicks.
+            std::process::Command::new(&canonical_installer)
+                .arg("/P")
+                .spawn()
+                .map_err(|e| format!("Failed to launch setup installer: {e}"))?;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&canonical_installer)
+            .spawn()
+            .map_err(|e| format!("Failed to open DMG installer: {e}"))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&canonical_installer)
+            .spawn()
+            .map_err(|e| format!("Failed to open installer: {e}"))?;
+    }
+
+    app.exit(0);
     Ok(())
 }
 
@@ -820,6 +1199,12 @@ pub fn run() {
                 .cloned()
                 .ok_or("Missing main window config")?;
             main_window.url = WebviewUrl::External(url_for_tray.parse()?);
+            #[cfg(target_os = "windows")]
+            {
+                // On Windows, render a unified single-row VS Code-style titlebar + menu inside
+                // the WebView rather than stacking a separate Win32 menu bar beneath the caption.
+                main_window.decorations = false;
+            }
             WebviewWindowBuilder::from_config(app, &main_window)?.build()?;
 
             // Register global quick-capture shortcut (Ctrl+Shift+V / Cmd+Shift+V)
@@ -836,7 +1221,9 @@ pub fn run() {
                 }
             });
 
-            // Native Application Menu
+            // Native Application Menu (macOS global menu bar / Linux native chrome;
+            // Windows renders the unified single-row menu inside the custom titlebar).
+            #[cfg(not(target_os = "windows"))]
             app.set_menu(build_application_menu(app.handle())?)?;
 
             // System Tray Icon & Menu
@@ -939,6 +1326,10 @@ pub fn run() {
             rollback_last_upgrade,
             setup_mcp_client,
             install_verk_skill,
+            open_external_link,
+            check_app_update,
+            download_app_update,
+            install_downloaded_update,
         ])
         .run(tauri::generate_context!());
 

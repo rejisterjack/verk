@@ -23,7 +23,7 @@ export function Dialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby={heading}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-foreground/20 px-4 pt-[16dvh] backdrop-blur-xs"
+      className="fixed inset-x-0 top-[var(--titlebar-h)] bottom-0 z-50 flex items-start justify-center bg-foreground/20 px-4 pt-[14dvh] backdrop-blur-xs"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
