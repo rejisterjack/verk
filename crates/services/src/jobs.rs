@@ -199,6 +199,16 @@ pub struct RunJobsReport {
 /// Enqueues a durable background job, deduplicating on `dedupe_key` without resurrecting
 /// completed, failed, or running jobs.
 pub async fn enqueue_job(db: &Database, input: EnqueueJobInput) -> DomainResult<String> {
+    let mut tx = db.begin_write().await?;
+    let id = enqueue_job_tx(&mut tx, input).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+pub(crate) async fn enqueue_job_tx(
+    tx: &mut verk_db::WriteTx,
+    input: EnqueueJobInput,
+) -> DomainResult<String> {
     if !JOB_KINDS.contains(&input.kind.as_str()) {
         return Err(DomainError::validation(format!(
             "Unknown background job kind: {}",
@@ -212,7 +222,6 @@ pub async fn enqueue_job(db: &Database, input: EnqueueJobInput) -> DomainResult<
     let payload_str = serde_json::to_string(&input.payload).unwrap_or_else(|_| "{}".to_string());
     let id = new_id();
 
-    let mut tx = db.begin_write().await?;
     let ws_id = match (&input.workspace_id, &input.team_id) {
         (Some(w), _) => Some(w.clone()),
         (None, Some(tid)) => sqlx::query_scalar::<_, Option<String>>(
@@ -235,7 +244,6 @@ pub async fn enqueue_job(db: &Database, input: EnqueueJobInput) -> DomainResult<
                 .await
                 .map_err(|e| DomainError::Internal(e.to_string()))?;
         if let Some((existing_id,)) = existing {
-            tx.commit().await?;
             return Ok(existing_id);
         }
     }
@@ -262,7 +270,6 @@ pub async fn enqueue_job(db: &Database, input: EnqueueJobInput) -> DomainResult<
     .await
     .map_err(|e| DomainError::Internal(format!("Failed to enqueue job: {e}")))?;
 
-    tx.commit().await?;
     Ok(id)
 }
 
@@ -554,7 +561,18 @@ async fn execute_job(
             crate::reporting::snapshot_all_teams(db).await?;
         }
         "issue.remind" | "issue.repeat" => {
-            crate::issues::run_issue_schedule_job(db, &job.kind, &job.payload).await?;
+            let team_id = job
+                .team_id
+                .as_deref()
+                .ok_or_else(|| DomainError::validation("Missing schedule team"))?;
+            crate::schedules::execute(
+                db,
+                team_id,
+                &job.kind,
+                &job.payload,
+                config.webhook_allow_private,
+            )
+            .await?;
         }
         "knowledge.export_space" => {
             let key =
@@ -913,9 +931,127 @@ pub async fn job_health(db: &Database, team_id: Option<&str>) -> DomainResult<Va
         count_status("running"),
         count_status("failed")
     );
+    let now = now_ms();
+    let oldest_due_run_at: Option<i64> = if let Some(t) = team_id {
+        sqlx::query_scalar(
+            r#"SELECT min("runAt") FROM "BackgroundJob" WHERE "teamId" = ? AND "status" = 'queued' AND "runAt" <= ?"#,
+        )
+        .bind(t)
+        .bind(now)
+        .fetch_one(db.reader())
+        .await
+        .ok()
+        .flatten()
+    } else {
+        sqlx::query_scalar(
+            r#"SELECT min("runAt") FROM "BackgroundJob" WHERE "status" = 'queued' AND "runAt" <= ?"#,
+        )
+        .bind(now)
+        .fetch_one(db.reader())
+        .await
+        .ok()
+        .flatten()
+    };
+    let oldest_due_age_ms = oldest_due_run_at.map(|ts| (now - ts).max(0));
     Ok(serde_json::json!({
         "queued": queued,
         "running": running,
         "failed": failed,
+        "oldestDueAgeMs": oldest_due_age_ms,
     }))
+}
+
+/// Enqueues recurring maintenance, automation, analytics, webhook retry, and knowledge
+/// upkeep jobs using deterministic UTC day/hour dedupe keys so startup catch-up and
+/// periodic ticks are strictly idempotent.
+pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
+    let now = now_ms();
+    let day_bucket = now / 86_400_000;
+    let hour_bucket = now / 3_600_000;
+    let minute_bucket = now / 60_000;
+    let mut scheduled = 0usize;
+
+    // Daily global maintenance & analytics snapshot
+    let global_jobs = [
+        (
+            "maintenance.daily",
+            format!("periodic:maintenance.daily:{day_bucket}"),
+            json!({}),
+        ),
+        (
+            "analytics.snapshot_teams",
+            format!("periodic:analytics.snapshot_teams:{day_bucket}"),
+            json!({}),
+        ),
+        (
+            "webhook.retry_due",
+            format!("periodic:webhook.retry_due:{minute_bucket}"),
+            json!({}),
+        ),
+    ];
+    for (kind, dedupe_key, payload) in global_jobs {
+        enqueue_job(
+            db,
+            EnqueueJobInput {
+                kind: kind.to_string(),
+                payload,
+                team_id: None,
+                workspace_id: None,
+                run_at_ms: Some(now),
+                max_attempts: Some(3),
+                dedupe_key: Some(dedupe_key),
+            },
+        )
+        .await?;
+        scheduled += 1;
+    }
+
+    // Per-team periodic jobs (scheduled automations, knowledge reminders/staleness/compaction)
+    let team_ids: Vec<(String,)> = sqlx::query_as(r#"SELECT "id" FROM "Team""#)
+        .fetch_all(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    for (team_id,) in team_ids {
+        let team_jobs = [
+            (
+                "automation.schedule",
+                format!("periodic:automation.schedule:{team_id}:{hour_bucket}"),
+                json!({ "teamId": team_id }),
+            ),
+            (
+                "knowledge.review_reminders",
+                format!("periodic:knowledge.review_reminders:{team_id}:{day_bucket}"),
+                json!({ "teamId": team_id }),
+            ),
+            (
+                "knowledge.stale_detect",
+                format!("periodic:knowledge.stale_detect:{team_id}:{day_bucket}"),
+                json!({ "teamId": team_id }),
+            ),
+            (
+                "knowledge.compact_revisions",
+                format!("periodic:knowledge.compact_revisions:{team_id}:{day_bucket}"),
+                json!({ "teamId": team_id }),
+            ),
+        ];
+        for (kind, dedupe_key, payload) in team_jobs {
+            enqueue_job(
+                db,
+                EnqueueJobInput {
+                    kind: kind.to_string(),
+                    payload,
+                    team_id: Some(team_id.clone()),
+                    workspace_id: None,
+                    run_at_ms: Some(now),
+                    max_attempts: Some(3),
+                    dedupe_key: Some(dedupe_key),
+                },
+            )
+            .await?;
+            scheduled += 1;
+        }
+    }
+
+    Ok(scheduled)
 }

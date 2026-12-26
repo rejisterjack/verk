@@ -6,6 +6,8 @@ const themes = ["light", "dark"] as const;
 const phaseFiveRoutes = [
   "issues",
   "board",
+  "inbox",
+  "settings?tab=desktop",
   "projects",
   "docs",
   "customers",

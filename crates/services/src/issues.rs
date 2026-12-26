@@ -333,6 +333,16 @@ pub async fn get_issue(
     id_or_ref: &str,
 ) -> DomainResult<IssueDto> {
     actor.principal.require_scope("issues:read")?;
+    let row = visible_issue_row(db, actor, id_or_ref).await?;
+    let labels = fetch_labels_for_issue(db, &row.id).await;
+    Ok(row.into_dto(&actor.team_key, labels))
+}
+
+async fn visible_issue_row(
+    db: &Database,
+    actor: &TeamActor,
+    id_or_ref: &str,
+) -> DomainResult<IssueRow> {
     let row = fetch_issue_row(db, &actor.team_id, id_or_ref).await?;
     if !can_see_issue(
         actor.role,
@@ -345,8 +355,30 @@ pub async fn get_issue(
     ) {
         return Err(DomainError::not_found("Issue not found"));
     }
-    let labels = fetch_labels_for_issue(db, &row.id).await;
-    Ok(row.into_dto(&actor.team_key, labels))
+    Ok(row)
+}
+
+pub(crate) async fn guard_issue_tx(
+    tx: &mut verk_db::WriteTx,
+    id: &str,
+    team: &str,
+    revision: i64,
+) -> DomainResult<CycleIssueSnapshot> {
+    let row =
+        sqlx::query_as::<_, IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE "id"=? AND "teamId"=?"#))
+            .bind(id)
+            .bind(team)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?
+            .ok_or_else(|| DomainError::not_found("Issue not found"))?;
+    if row.revision != revision {
+        return Err(DomainError::conflict(
+            "Issue changed before this operation",
+            Some(row.revision),
+        ));
+    }
+    Ok(row.to_cycle_snapshot())
 }
 
 async fn fetch_issue_row(db: &Database, team_id: &str, id_or_ref: &str) -> DomainResult<IssueRow> {
@@ -363,7 +395,20 @@ async fn fetch_issue_row(db: &Database, team_id: &str, id_or_ref: &str) -> Domai
         return Ok(r);
     }
 
-    if let Some((_, num)) = parse_issue_identifier(id_or_ref) {
+    if let Some((key, num)) = parse_issue_identifier(id_or_ref) {
+        if let Some(key) = key {
+            let valid: bool = sqlx::query_scalar(
+                r#"SELECT EXISTS(SELECT 1 FROM "Team" WHERE "id"=? AND upper("key")=upper(?))"#,
+            )
+            .bind(team_id)
+            .bind(key)
+            .fetch_one(db.reader())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+            if !valid {
+                return Err(DomainError::not_found("Issue not found"));
+            }
+        }
         let by_num: Option<IssueRow> = sqlx::query_as(&format!(
             r#"{ISSUE_SELECT} WHERE "teamId" = ? AND "number" = ?"#
         ))
@@ -386,13 +431,15 @@ async fn fetch_issue_row(db: &Database, team_id: &str, id_or_ref: &str) -> Domai
         .ok()
         .flatten();
         if let Some((iid,)) = alias_id
-            && let Some(r) =
-                sqlx::query_as::<_, IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE "id" = ?"#))
-                    .bind(&iid)
-                    .fetch_optional(db.reader())
-                    .await
-                    .ok()
-                    .flatten()
+            && let Some(r) = sqlx::query_as::<_, IssueRow>(&format!(
+                r#"{ISSUE_SELECT} WHERE "id" = ? AND "teamId" = ?"#
+            ))
+            .bind(&iid)
+            .bind(team_id)
+            .fetch_optional(db.reader())
+            .await
+            .ok()
+            .flatten()
         {
             return Ok(r);
         }
@@ -401,12 +448,66 @@ async fn fetch_issue_row(db: &Database, team_id: &str, id_or_ref: &str) -> Domai
     Err(DomainError::not_found("Issue not found"))
 }
 
+/// An explicit column determines coarse status. A coarse-only move picks the
+/// team's default column. Both lookups run inside the issue write transaction.
+async fn workflow_pair(
+    tx: &mut verk_db::WriteTx,
+    team_id: &str,
+    requested: Option<&str>,
+    explicit: Option<String>,
+) -> DomainResult<(IssueStatus, Option<String>)> {
+    if let Some(id) = explicit {
+        let kind: String = sqlx::query_scalar(
+            r#"SELECT "type" FROM "WorkflowStatus" WHERE "id"=? AND "teamId"=?"#,
+        )
+        .bind(&id)
+        .bind(team_id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?
+        .ok_or_else(|| DomainError::not_found("Workflow status not found"))?;
+        return Ok((
+            kind.parse::<verk_domain::WorkflowStatusType>()?
+                .coarse_status(),
+            Some(id),
+        ));
+    }
+    let status: IssueStatus = requested.unwrap_or("BACKLOG").parse()?;
+    let id = sqlx::query_scalar(
+        r#"SELECT "id" FROM "WorkflowStatus"
+        WHERE "teamId" = ? AND "type" = ?
+        ORDER BY "isDefault" DESC, "position" ASC, "id" ASC LIMIT 1"#,
+    )
+    .bind(team_id)
+    .bind(status.default_workflow_type().as_str())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    Ok((status, id))
+}
+
 pub async fn create_issue(
     db: &Database,
     actor: &TeamActor,
     input: CreateIssueInput,
     webhook_allow_private: bool,
 ) -> DomainResult<IssueDto> {
+    let mut tx = db.begin_write().await?;
+    let (issue_id, event) = create_issue_tx(&mut tx, actor, input).await?;
+    tx.commit().await?;
+
+    // Dispatch event handlers (search-index, webhooks, notifications, automations last)
+    dispatch_domain_event(db, webhook_allow_private, &event).await;
+
+    // Re-read row so synchronous automation changes are reflected in the returned DTO
+    get_issue(db, actor, &issue_id).await
+}
+
+pub(crate) async fn create_issue_tx(
+    tx: &mut verk_db::WriteTx,
+    actor: &TeamActor,
+    input: CreateIssueInput,
+) -> DomainResult<(String, crate::events::DomainEventRecord)> {
     actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
     let title = input.title.trim();
@@ -422,10 +523,13 @@ pub async fn create_issue(
         Priority::None
     };
 
-    let status: IssueStatus = match &input.status {
-        Some(s) => s.parse()?,
-        None => IssueStatus::Backlog,
-    };
+    let (status, wf_id) = workflow_pair(
+        tx,
+        &actor.team_id,
+        input.status.as_deref(),
+        input.workflow_status_id,
+    )
+    .await?;
     let estimate = input.estimate.as_deref().unwrap_or("NONE").to_uppercase();
     let visibility = input.visibility.as_deref().unwrap_or("TEAM").to_uppercase();
     let due_date = input.due_date.as_deref().and_then(parse_iso_to_ms);
@@ -437,8 +541,6 @@ pub async fn create_issue(
     let completed_at = (status == IssueStatus::Done).then_some(now);
     let canceled_at = (status == IssueStatus::Cancelled).then_some(now);
     let triage_at = input.to_triage.unwrap_or(false).then_some(now);
-
-    let mut tx = db.begin_write().await?;
 
     // Atomically increment team's issueCounter inside the serialized write tx
     let (next_number,): (i64,) = sqlx::query_as(
@@ -454,27 +556,6 @@ pub async fn create_issue(
     .fetch_one(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(format!("Failed to increment issue counter: {e}")))?;
-
-    // Pair workflowStatusId cleanly
-    let wf_id: Option<String> = if let Some(explicit) = input.workflow_status_id {
-        Some(explicit)
-    } else {
-        let target_type = status.default_workflow_type().as_str();
-        sqlx::query_scalar(
-            r#"
-            SELECT "id" FROM "WorkflowStatus"
-            WHERE "teamId" = ? AND "type" = ?
-            ORDER BY "isDefault" DESC, "position" ASC
-            LIMIT 1
-            "#,
-        )
-        .bind(&actor.team_id)
-        .bind(target_type)
-        .fetch_optional(tx.conn())
-        .await
-        .ok()
-        .flatten()
-    };
 
     let (max_order,): (Option<f64>,) =
         sqlx::query_as(r#"SELECT max("order") FROM "Issue" WHERE "teamId" = ? AND "status" = ?"#)
@@ -608,13 +689,7 @@ pub async fn create_issue(
     )
     .await?;
 
-    tx.commit().await?;
-
-    // Dispatch event handlers (search-index, webhooks, notifications, automations last)
-    dispatch_domain_event(db, webhook_allow_private, &event).await;
-
-    // Re-read row so synchronous automation changes are reflected in the returned DTO
-    get_issue(db, actor, &issue_id).await
+    Ok((issue_id, event))
 }
 
 /// Reorder route (`{ status, order }` ≤2 business keys): re-pairs `workflowStatusId`
@@ -630,31 +705,12 @@ pub async fn reorder_issue(
 ) -> DomainResult<IssueDto> {
     actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
-    let status: IssueStatus = status_str.parse()?;
-    let target_type = status.default_workflow_type().as_str();
-
-    let wf_id: Option<String> = sqlx::query_scalar(
-        r#"
-        SELECT "id" FROM "WorkflowStatus"
-        WHERE "teamId" = ? AND "type" = ?
-        ORDER BY "isDefault" DESC, "position" ASC
-        LIMIT 1
-        "#,
-    )
-    .bind(&actor.team_id)
-    .bind(target_type)
-    .fetch_optional(db.reader())
-    .await
-    .ok()
-    .flatten();
-
     update_issue(
         db,
         actor,
         id_or_ref,
         UpdateIssueInput {
-            status: Some(status.as_str().to_string()),
-            workflow_status_id: wf_id,
+            status: Some(status_str.to_string()),
             order: Some(order),
             revision: expected_revision,
             ..Default::default()
@@ -674,26 +730,59 @@ pub async fn update_issue(
 ) -> DomainResult<IssueDto> {
     actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
-    let old = fetch_issue_row(db, &actor.team_id, id_or_ref).await?;
+    let old = visible_issue_row(db, actor, id_or_ref).await?;
 
     let mut tx = db.begin_write().await?;
 
-    // Re-read current revision inside the serialized write tx to prevent lost updates
-    let current_rev: (i64,) = sqlx::query_as(r#"SELECT "revision" FROM "Issue" WHERE "id" = ?"#)
-        .bind(&old.id)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(|_| DomainError::not_found("Issue not found"))?;
+    let event = apply_update_tx(&mut tx, &old, input, Some(&actor.principal.user_id)).await?;
+    tx.commit().await?;
+    dispatch_domain_event(db, webhook_allow_private, &event).await;
+    get_issue(db, actor, &old.id).await
+}
 
-    if let Some(expected) = input.revision
-        && current_rev.0 != expected
-    {
+/// Webhook jobs have no human actor. Replays must not advance revision, reopen
+/// an archived issue, or duplicate history and downstream effects.
+pub(crate) async fn complete_merged_issue_tx(
+    tx: &mut verk_db::WriteTx,
+    issue_id: &str,
+    team_id: &str,
+) -> DomainResult<Option<crate::events::DomainEventRecord>> {
+    let old = sqlx::query_as::<_, IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE "id"=? AND "teamId"=? AND "archivedAt" IS NULL AND "status" != 'DONE'"#))
+        .bind(issue_id).bind(team_id).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    let Some(old) = old else { return Ok(None) };
+    apply_update_tx(
+        tx,
+        &old,
+        UpdateIssueInput {
+            status: Some("DONE".into()),
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .map(Some)
+}
+
+async fn apply_update_tx(
+    tx: &mut verk_db::WriteTx,
+    old: &IssueRow,
+    input: UpdateIssueInput,
+    actor_id: Option<&str>,
+) -> DomainResult<crate::events::DomainEventRecord> {
+    // Guard the whole read snapshot, including writes without an explicit If-Match.
+    let current_rev: i64 =
+        sqlx::query_scalar(r#"SELECT "revision" FROM "Issue" WHERE "id" = ? AND "teamId" = ?"#)
+            .bind(&old.id)
+            .bind(&old.team_id)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?
+            .ok_or_else(|| DomainError::not_found("Issue not found"))?;
+    let expected = input.revision.unwrap_or(old.revision);
+    if current_rev != expected || current_rev != old.revision {
         return Err(DomainError::conflict(
-            format!(
-                "Revision mismatch: expected {expected}, current is {}",
-                current_rev.0
-            ),
-            Some(current_rev.0),
+            format!("Revision mismatch: expected {expected}, current is {current_rev}"),
+            Some(current_rev),
         ));
     }
 
@@ -707,13 +796,23 @@ pub async fn update_issue(
         .to_string();
     let new_description = input.description.unwrap_or_else(|| old.description.clone());
 
-    let new_status = match &input.status {
-        Some(s) => s.parse::<IssueStatus>()?.as_str().to_string(),
-        None => old.status.clone(),
+    let (new_status, new_wf_id) = if input.workflow_status_id.is_some()
+        || input
+            .status
+            .as_deref()
+            .is_some_and(|status| status != old.status || old.workflow_status_id.is_none())
+    {
+        let (status, column) = workflow_pair(
+            tx,
+            &old.team_id,
+            input.status.as_deref(),
+            input.workflow_status_id,
+        )
+        .await?;
+        (status.as_str().to_owned(), column)
+    } else {
+        (old.status.clone(), old.workflow_status_id.clone())
     };
-    let new_wf_id = input
-        .workflow_status_id
-        .or_else(|| old.workflow_status_id.clone());
 
     let new_priority = if let Some(pv) = input.priority_value {
         Priority::from_linear_value(pv)?.as_str().to_string()
@@ -779,7 +878,7 @@ pub async fn update_issue(
         },
     );
 
-    let next_revision = current_rev.0 + 1;
+    let next_revision = current_rev + 1;
 
     sqlx::query(
         r#"
@@ -817,7 +916,7 @@ pub async fn update_issue(
     .bind(new_canceled_at)
     .bind(now)
     .bind(&old.id)
-    .bind(current_rev.0)
+    .bind(current_rev)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(format!("Failed to update issue: {e}")))?;
@@ -865,23 +964,26 @@ pub async fn update_issue(
     .filter(|(_, a, b)| a != b)
     .collect();
 
-    for (field, from_val, to_val) in &changed_pairs {
-        let _ = sqlx::query(
-            r#"
+    if let Some(user_id) = actor_id {
+        for (field, from_val, to_val) in &changed_pairs {
+            sqlx::query(
+                r#"
             INSERT INTO "IssueActivity"
                 ("id", "issueId", "actorId", "field", "fromValue", "toValue", "createdAt")
             VALUES (?, ?, ?, ?, ?, ?, ?)
             "#,
-        )
-        .bind(new_id())
-        .bind(&old.id)
-        .bind(&actor.principal.user_id)
-        .bind(field)
-        .bind(from_val)
-        .bind(to_val)
-        .bind(now)
-        .execute(tx.conn())
-        .await;
+            )
+            .bind(new_id())
+            .bind(&old.id)
+            .bind(user_id)
+            .bind(field)
+            .bind(from_val)
+            .bind(to_val)
+            .bind(now)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        }
     }
 
     // Explicit trigger 1: workflow state history
@@ -924,10 +1026,10 @@ pub async fn update_issue(
 
     let event = record_domain_event_tx(
         tx.conn(),
-        &actor.team_id,
-        Some(&actor.workspace_id),
+        &old.team_id,
+        None,
         "issue.updated",
-        Some(&actor.principal.user_id),
+        actor_id,
         "issue",
         Some(&old.id),
         serde_json::json!({
@@ -943,9 +1045,7 @@ pub async fn update_issue(
     )
     .await?;
 
-    tx.commit().await?;
-    dispatch_domain_event(db, webhook_allow_private, &event).await;
-    get_issue(db, actor, &old.id).await
+    Ok(event)
 }
 
 pub async fn archive_issue(
@@ -957,11 +1057,12 @@ pub async fn archive_issue(
 ) -> DomainResult<IssueDto> {
     actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
-    let old = fetch_issue_row(db, &actor.team_id, id_or_ref).await?;
+    let old = visible_issue_row(db, actor, id_or_ref).await?;
     let now = now_ms();
     let new_archived = archive.then_some(now);
 
     let mut tx = db.begin_write().await?;
+    guard_issue_tx(&mut tx, &old.id, &actor.team_id, old.revision).await?;
     sqlx::query(
         r#"
         UPDATE "Issue"
@@ -978,6 +1079,7 @@ pub async fn archive_issue(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     if archive {
+        crate::schedules::archive_tx(&mut tx, &old.id).await?;
         // Explicit trigger 5: revoke customer progress links when archiving an issue
         revoke_linked_progress(tx.conn(), ProgressTarget::Issue, &old.id).await?;
     }
@@ -1024,9 +1126,11 @@ pub async fn delete_issue(
 ) -> DomainResult<()> {
     actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
-    let old = fetch_issue_row(db, &actor.team_id, id_or_ref).await?;
+    let old = visible_issue_row(db, actor, id_or_ref).await?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;
+    guard_issue_tx(&mut tx, &old.id, &actor.team_id, old.revision).await?;
+    crate::schedules::archive_tx(&mut tx, &old.id).await?;
 
     // Trigger 5: revoke shared customer progress links
     revoke_linked_progress(tx.conn(), ProgressTarget::Issue, &old.id).await?;
@@ -1452,6 +1556,39 @@ pub async fn create_attachment_record(
     }))
 }
 
+/// Previously uploaded files share a flat namespace with unlinked team uploads.
+/// New issue uploads must retain a matching attachment record to be readable.
+pub async fn authorize_team_file(db: &Database, actor: &TeamActor, key: &str) -> DomainResult<()> {
+    actor.principal.require_scope("issues:read")?;
+    let missing = || DomainError::not_found("File not found");
+    let prefix = format!("teams/{}/", actor.team_id);
+    let path = key.strip_prefix(&prefix).ok_or_else(missing)?;
+    let segments: Vec<_> = path.split('/').collect();
+    let linked = match segments.as_slice() {
+        [_] => None,
+        ["issues", id, _] => Some(*id),
+        _ => return Err(missing()),
+    };
+    let url = format!("/api/files/{key}");
+    let records: Vec<(String, String)> = sqlx::query_as(
+        r#"SELECT "issueId","url" FROM "Attachment" WHERE "url" = ? COLLATE NOCASE"#,
+    )
+    .bind(&url)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|_| DomainError::Internal("Could not check attachment access".into()))?;
+    if linked.is_some() && records.is_empty() {
+        return Err(missing());
+    }
+    for (id, recorded) in records {
+        if recorded != url || linked.is_some_and(|expected| expected != id) {
+            return Err(missing());
+        }
+        visible_issue_row(db, actor, &id).await?;
+    }
+    Ok(())
+}
+
 pub async fn list_attachments(
     db: &Database,
     actor: &TeamActor,
@@ -1589,43 +1726,4 @@ pub async fn save_draft(
     Ok(
         serde_json::json!({ "id": id, "title": title, "fields": fields, "updatedAt": ms_to_iso(now) }),
     )
-}
-
-/// Executes scheduled issue reminder / repeat jobs from `jobs.rs`.
-pub async fn run_issue_schedule_job(
-    db: &Database,
-    kind: &str,
-    payload: &Value,
-) -> DomainResult<()> {
-    let Some(issue_id) = payload.get("issueId").and_then(|v| v.as_str()) else {
-        return Ok(());
-    };
-    let row: Option<(String, String, String)> =
-        sqlx::query_as(r#"SELECT "teamId", "title", "creatorId" FROM "Issue" WHERE "id" = ?"#)
-            .bind(issue_id)
-            .fetch_optional(db.reader())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    let Some((team_id, title, creator_id)) = row else {
-        return Ok(());
-    };
-
-    if kind == "issue.remind" {
-        let user_id = payload
-            .get("userId")
-            .and_then(|v| v.as_str())
-            .unwrap_or(&creator_id);
-        crate::customers_inbox::create_notification(
-            db,
-            user_id,
-            &team_id,
-            Some(issue_id),
-            "REMINDER",
-            &format!("Reminder: {title}"),
-            "",
-        )
-        .await?;
-    }
-    Ok(())
 }

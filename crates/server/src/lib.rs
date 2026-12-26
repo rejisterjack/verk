@@ -8,6 +8,7 @@ pub mod middleware;
 pub mod openapi;
 pub mod rate_limit;
 pub mod rest;
+pub mod rest_completion;
 pub mod rest_extra;
 pub mod rest_inbound;
 pub mod rest_phase4;
@@ -23,7 +24,7 @@ use axum::middleware as axum_mw;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
-use tracing::info;
+use tracing::{info, warn};
 use verk_services::AppServices;
 
 /// Builds the complete Verk Axum HTTP router (REST + GraphQL + MCP + Files + Vite UI SPA fallback).
@@ -61,17 +62,36 @@ where
 
     // Periodic background job ticker (runs every 60s while app is open)
     let job_services = services.clone();
-    tokio::spawn(async move {
+    let job_worker = tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             interval.tick().await;
-            let _ = verk_services::jobs::run_due_jobs(
+            if let Err(error) = verk_services::jobs::enqueue_periodic_jobs(&job_services.db).await {
+                warn!(%error, "Periodic job scheduling failed");
+            }
+            if let Err(error) = verk_services::jobs::run_due_jobs(
                 &job_services.db,
                 &job_services.config,
                 &job_services.storage,
                 25,
             )
-            .await;
+            .await
+            {
+                warn!(%error, "Periodic job execution failed");
+            }
+        }
+    });
+
+    // Import network waits must never stall reminders or notification delivery.
+    let imports = services.clone();
+    let import_worker = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            if let Err(error) =
+                verk_services::import_export::linear::run_next(&imports.db, &imports.secrets).await
+            {
+                warn!(%error, "Linear import worker tick failed");
+            }
         }
     });
 
@@ -79,6 +99,8 @@ where
         .with_graceful_shutdown(shutdown)
         .await?;
 
+    job_worker.abort();
+    import_worker.abort();
     // Checkpoint WAL cleanly on exit
     let _ = services.db.checkpoint_wal().await;
     Ok(())

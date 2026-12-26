@@ -22,7 +22,7 @@ use verk_services::teams::{CreateTeamInput, create_team};
 use verk_services::{AppConfig, AppServices};
 
 /// Phase 2 Risk #1 & Phase 3 Concurrency Proof:
-/// Two concurrent writers each attempt 50 revisions against the same issue using optimistic
+/// Two concurrent writers each attempt 100 revisions against the same issue using optimistic
 /// concurrency (`revision`). Zero writes are lost, every clash returns `409 Conflict`, and
 /// the final revision equals exact succeeded writes.
 #[tokio::test]
@@ -72,7 +72,7 @@ async fn concurrent_writers_never_lose_updates_and_clash_returns_conflict() {
     let t1 = tokio::spawn(async move {
         let mut ok = 0;
         let mut conflicts = 0;
-        for i in 0..30 {
+        for i in 0..100 {
             match update_issue(
                 &db1,
                 &a1,
@@ -97,7 +97,7 @@ async fn concurrent_writers_never_lose_updates_and_clash_returns_conflict() {
     let t2 = tokio::spawn(async move {
         let mut ok = 0;
         let mut conflicts = 0;
-        for i in 0..30 {
+        for i in 0..100 {
             match update_issue(
                 &db2,
                 &a2,
@@ -129,7 +129,7 @@ async fn concurrent_writers_never_lose_updates_and_clash_returns_conflict() {
         total_conflicts > 0,
         "Contending writers must observe 409 conflicts"
     );
-    assert_eq!(total_ok + total_conflicts, 60);
+    assert_eq!(total_ok + total_conflicts, 200);
 
     let final_issue = verk_services::issues::get_issue(&services.db, &actor, &issue.id)
         .await

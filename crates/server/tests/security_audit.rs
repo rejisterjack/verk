@@ -44,7 +44,8 @@ async fn call_raw(
 /// 2. Diagnostics JSON and redacted diagnostics ZIP bundle contain zero secrets.
 #[tokio::test]
 async fn loopback_auth_and_zero_secret_diagnostics_audit() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let mut services = AppServices::initialize_in_memory().await.unwrap();
+    std::sync::Arc::make_mut(&mut services.config).webhook_allow_private = true;
     let app = build_router(services.clone());
 
     // 1. Unauthenticated requests must be rejected with 401
@@ -124,14 +125,15 @@ async fn loopback_auth_and_zero_secret_diagnostics_audit() {
     .await;
     assert_eq!(st, StatusCode::CREATED);
 
-    let (_, _, wh_bytes) = call_raw(
+    let (status, _, wh_bytes) = call_raw(
         &app,
         "POST",
         &format!("/api/teams/{tid}/webhooks"),
         Some(&cookie),
-        Some(json!({ "url": "https://example.com/hook", "format": "verk" })),
+        Some(json!({ "url": "https://127.0.0.1/hook", "format": "verk" })),
     )
     .await;
+    assert_eq!(status, StatusCode::CREATED);
     let wh_secret = serde_json::from_slice::<Value>(&wh_bytes).unwrap()["webhook"]["secret"]
         .as_str()
         .unwrap()

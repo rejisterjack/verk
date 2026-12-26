@@ -265,6 +265,54 @@ pub async fn login_with_password(
     })
 }
 
+/// Issues a fresh session for an already-authenticated user (used by SAML, Passkey, and OIDC/Social sign-in).
+pub async fn create_session_for_user(db: &Database, user_id: &str) -> DomainResult<AuthResult> {
+    let row: Option<(String, String, Option<String>, Option<String>, i64, i64)> = sqlx::query_as(
+        r#"SELECT "id", "email", "name", "image", "disabled", "createdAt" FROM "User" WHERE "id" = ?"#,
+    )
+    .bind(user_id)
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    let Some((id, db_email, name, image, disabled, created_at)) = row else {
+        return Err(DomainError::unauthorized("User account not found"));
+    };
+    if disabled != 0 {
+        return Err(DomainError::forbidden("Account is disabled"));
+    }
+
+    let now = now_ms();
+    let session_token = random_token(32);
+    let session_hash = sha256_hex(&session_token);
+    let expires_at = now + SESSION_TTL_MS;
+
+    let mut tx = db.begin_write().await?;
+    sqlx::query(
+        r#"INSERT INTO "Session" ("id", "sessionToken", "userId", "expires") VALUES (?, ?, ?, ?)"#,
+    )
+    .bind(new_id())
+    .bind(&session_hash)
+    .bind(&id)
+    .bind(expires_at)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    tx.commit().await?;
+
+    Ok(AuthResult {
+        user: UserPublic {
+            id,
+            email: db_email,
+            name,
+            image,
+            created_at: ms_to_iso(created_at),
+        },
+        session_token,
+        expires_at: ms_to_iso(expires_at),
+    })
+}
+
 pub async fn logout_session(db: &Database, raw_token: &str) -> DomainResult<()> {
     let hash = sha256_hex(raw_token);
     let mut tx = db.begin_write().await?;

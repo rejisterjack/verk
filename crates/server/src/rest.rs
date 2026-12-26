@@ -21,7 +21,7 @@ use verk_services::customers_inbox::{
 };
 use verk_services::events::list_recent_events;
 use verk_services::import_export::{
-    create_import_run, import_csv_issues, list_import_runs, preview_csv,
+    CsvColumnMapping, create_import_run, import_csv_issues_with_mapping, list_import_runs,
 };
 use verk_services::integrations::{create_webhook, delete_webhook, list_webhooks, scim_list_users};
 use verk_services::issues::{
@@ -1505,12 +1505,32 @@ pub async fn export_csv_get(
 pub async fn audit_list(
     State(services): State<AppServices>,
     Path(team_id): Path<String>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
-    Ok(Json(
-        json!({ "entries": list_audit_logs(&services.db, &actor, 200).await? }),
-    ))
+    if query.is_empty() {
+        return Ok(Json(
+            json!({ "entries": list_audit_logs(&services.db, &actor, 200).await? }),
+        ));
+    }
+    let filter = verk_services::reporting::AuditLogFilter {
+        action: query.get("action").cloned(),
+        actor_id: query.get("actorId").cloned(),
+        from_ms: query.get("fromMs").and_then(|v| v.parse::<i64>().ok()),
+        through_ms: query.get("throughMs").and_then(|v| v.parse::<i64>().ok()),
+        cursor: query.get("cursor").cloned(),
+        take: query
+            .get("take")
+            .or_else(|| query.get("limit"))
+            .and_then(|v| v.parse::<i64>().ok()),
+    };
+    let page =
+        verk_services::reporting::list_audit_logs_filtered(&services.db, &actor, filter).await?;
+    Ok(Json(json!({
+        "entries": page.entries,
+        "nextCursor": page.next_cursor,
+    })))
 }
 
 // --- API Keys, Agents, Service Accounts ---
@@ -1756,30 +1776,41 @@ pub async fn service_accounts_revoke(
 
 // --- Import / Export ---
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CsvInput {
+    csv: String,
+    mapping: Option<CsvColumnMapping>,
+    #[serde(default)]
+    dry_run: bool,
+}
 pub async fn import_csv_preview_post(
     State(services): State<AppServices>,
     Path(team_id): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    Json(body): Json<CsvInput>,
 ) -> ApiResult<Json<Value>> {
-    let _actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    let csv = body["csv"].as_str().unwrap_or("");
-    Ok(Json(preview_csv(csv)?))
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    Ok(Json(
+        import_csv_issues_with_mapping(&services.db, &actor, &body.csv, body.mapping, true, false)
+            .await?,
+    ))
 }
 
 pub async fn import_csv_run_post(
     State(services): State<AppServices>,
     Path(team_id): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    Json(body): Json<CsvInput>,
 ) -> ApiResult<Json<Value>> {
-    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    let csv = body["csv"].as_str().unwrap_or("");
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
     Ok(Json(
-        import_csv_issues(
+        import_csv_issues_with_mapping(
             &services.db,
             &actor,
-            csv,
+            &body.csv,
+            body.mapping,
+            body.dry_run,
             services.config.webhook_allow_private,
         )
         .await?,
@@ -1804,13 +1835,37 @@ pub async fn import_runs_create(
     Json(body): Json<Value>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
-    let id = create_import_run(
+    let source = body["source"].as_str().unwrap_or("csv");
+    let id = if source.eq_ignore_ascii_case("linear") {
+        verk_services::import_export::linear::start(
+            &services.db,
+            &services.secrets,
+            &actor,
+            body["sourceTeamId"].as_str().unwrap_or("").trim(),
+            body["apiKey"].as_str().unwrap_or("").trim(),
+        )
+        .await?
+    } else {
+        create_import_run(&services.db, &actor, source).await?
+    };
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+pub async fn import_run_control(
+    State(services): State<AppServices>,
+    Path((team_id, run_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    verk_services::import_export::linear::control(
         &services.db,
         &actor,
-        body["source"].as_str().unwrap_or("csv"),
+        &run_id,
+        body["action"].as_str().unwrap_or(""),
     )
     .await?;
-    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+    Ok(Json(json!({"ok":true})))
 }
 
 // --- Webhooks & SCIM ---
@@ -1989,6 +2044,7 @@ pub async fn upload_file_post(
     mut multipart: Multipart,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    actor.principal.require_scope("issues:write")?;
     let mut issue_id: Option<String> = None;
     let mut uploaded: Option<(String, String, Vec<u8>)> = None;
 
@@ -2029,7 +2085,18 @@ pub async fn upload_file_post(
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .take(100)
         .collect();
-    let key = format!("teams/{}/{}-{}", actor.team_id, new_id(), safe_name);
+    let key = if let Some(reference) = &issue_id {
+        let issue = verk_services::issues::get_issue(&services.db, &actor, reference).await?;
+        format!(
+            "teams/{}/issues/{}/{}-{}",
+            actor.team_id,
+            issue.id,
+            new_id(),
+            safe_name
+        )
+    } else {
+        format!("teams/{}/{}-{}", actor.team_id, new_id(), safe_name)
+    };
     let url = services.storage.put(&key, &bytes).await?;
 
     if let Some(iid) = issue_id {
@@ -2063,7 +2130,27 @@ pub async fn serve_file_get(
     Path(key): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let _auth = authenticate_request(&services, &headers).await?;
+    let key = verk_domain::validate_storage_key(&key)?;
+    if let Some(team_id) = key
+        .strip_prefix("teams/")
+        .and_then(|rest| rest.split_once('/'))
+        .map(|(team, _)| team)
+    {
+        let actor = authenticate_team(&services, &headers, team_id, Role::Member).await?;
+        verk_services::issues::authorize_team_file(&services.db, &actor, &key).await?;
+    } else {
+        let auth = authenticate_request(&services, &headers).await?;
+        // Team archives have a separate, expiring owner-only download endpoint.
+        let segments: Vec<_> = key.split('/').collect();
+        let ["exports", "knowledge", space, file] = segments.as_slice() else {
+            return Err(ApiError(DomainError::not_found("File not found")));
+        };
+        if !file.ends_with(".zip") {
+            return Err(ApiError(DomainError::not_found("File not found")));
+        }
+        verk_services::knowledge::authorize_space_archive(&services.db, &auth.principal, space)
+            .await?;
+    }
     let bytes = services.storage.get(&key).await?;
     let ct = if key.ends_with(".png") {
         "image/png"
@@ -2082,5 +2169,17 @@ pub async fn serve_file_get(
     } else {
         "application/octet-stream"
     };
-    Ok(([(header::CONTENT_TYPE, ct)], bytes).into_response())
+    Ok((
+        [
+            (header::CONTENT_TYPE, ct),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "sandbox; default-src 'none'",
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response())
 }

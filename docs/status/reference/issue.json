@@ -1,0 +1,39 @@
+{
+  "commit": "aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e",
+  "provenance": "Tagged Next.js route handlers with isolated PostgreSQL 17 and an API key",
+  "create": {
+    "title": "Compare this issue",
+    "status": "TODO"
+  },
+  "update": {
+    "title": "Accepted edit"
+  },
+  "stale": {
+    "title": "Rejected edit"
+  },
+  "unauthenticated": {
+    "status": 401,
+    "code": "UNAUTHORIZED"
+  },
+  "conflict": {
+    "status": 409,
+    "code": "CONFLICT"
+  },
+  "responses": {
+    "created": {
+      "title": "Compare this issue",
+      "status": "TODO",
+      "revision": 0
+    },
+    "updated": {
+      "title": "Accepted edit",
+      "status": "TODO",
+      "revision": 1
+    },
+    "afterConflict": {
+      "title": "Accepted edit",
+      "status": "TODO",
+      "revision": 1
+    }
+  }
+}

@@ -52,6 +52,27 @@ const DeletedIssuesPage = lazy(() =>
 const SavedViewsPage = lazy(() =>
   import("./pages/ViewsAndDeletedPage").then((m) => ({ default: m.SavedViewsPage })),
 );
+const ForgotPasswordPage = lazy(() =>
+  import("./pages/WorkspaceExtrasPages").then((m) => ({ default: m.ForgotPasswordPage })),
+);
+const ResetPasswordPage = lazy(() =>
+  import("./pages/WorkspaceExtrasPages").then((m) => ({ default: m.ResetPasswordPage })),
+);
+const InviteAcceptPage = lazy(() =>
+  import("./pages/WorkspaceExtrasPages").then((m) => ({ default: m.InviteAcceptPage })),
+);
+const PublicAskPage = lazy(() =>
+  import("./pages/WorkspaceExtrasPages").then((m) => ({ default: m.PublicAskPage })),
+);
+const CustomerProgressPage = lazy(() =>
+  import("./pages/WorkspaceExtrasPages").then((m) => ({ default: m.CustomerProgressPage })),
+);
+const MyIssuesPage = lazy(() =>
+  import("./pages/WorkspaceExtrasPages").then((m) => ({ default: m.MyIssuesPage })),
+);
+const CanonicalWorkspaceRedirect = lazy(() =>
+  import("./pages/WorkspaceExtrasPages").then((m) => ({ default: m.CanonicalWorkspaceRedirect })),
+);
 
 function RouteFallback() {
   return (
@@ -69,10 +90,35 @@ export function App() {
         <Routes>
           <Route element={<LoginPage />} path="/login" />
           <Route element={<RegisterPage />} path="/register" />
+          <Route element={<ForgotPasswordPage />} path="/forgot" />
+          <Route element={<ResetPasswordPage />} path="/reset/:token" />
+          <Route element={<InviteAcceptPage scope="team" />} path="/invite/:token" />
+          <Route element={<InviteAcceptPage scope="workspace" />} path="/invite/workspace/:token" />
+          <Route element={<PublicAskPage />} path="/ask/:token" />
+          <Route element={<CustomerProgressPage />} path="/customer-progress" />
           <Route element={<OnboardingPage />} path="/onboarding" />
           <Route element={<QuickCapturePage />} path="/quick-capture" />
           <Route element={<PublicSharePage />} path="/share/:token" />
+          <Route element={<CanonicalWorkspaceRedirect target="account" />} path="/account" />
+          <Route element={<CanonicalWorkspaceRedirect target="settings" />} path="/account/api" />
+          <Route element={<CanonicalWorkspaceRedirect target="issues" />} path="/t" />
+          <Route element={<CanonicalWorkspaceRedirect target="issues" />} path="/t/go" />
+          <Route element={<CanonicalWorkspaceRedirect target="issue" />} path="/:workspaceSlug/issue/:identifier/*" />
+          <Route element={<CanonicalWorkspaceRedirect target="issues" />} path="/:workspaceSlug/team/:teamKey/*" />
+          <Route element={<CanonicalWorkspaceRedirect target="inbox" />} path="/:workspaceSlug/inbox" />
+          <Route element={<CanonicalWorkspaceRedirect target="my-issues" />} path="/:workspaceSlug/my-issues/*" />
+          <Route element={<CanonicalWorkspaceRedirect target="projects" />} path="/:workspaceSlug/project/*" />
+          <Route element={<CanonicalWorkspaceRedirect target="projects" />} path="/:workspaceSlug/projects/*" />
+          <Route element={<CanonicalWorkspaceRedirect target="cycles" />} path="/:workspaceSlug/cycle/*" />
+          <Route element={<CanonicalWorkspaceRedirect target="views" />} path="/:workspaceSlug/view/*" />
+          <Route element={<CanonicalWorkspaceRedirect target="docs" />} path="/:workspaceSlug/document/*" />
+          <Route element={<CanonicalWorkspaceRedirect target="initiatives" />} path="/:workspaceSlug/initiatives" />
+          <Route element={<CanonicalWorkspaceRedirect target="initiatives" />} path="/:workspaceSlug/initiative/*" />
+          <Route element={<CanonicalWorkspaceRedirect target="settings" />} path="/:workspaceSlug/settings/*" />
+          <Route element={<CanonicalWorkspaceRedirect target="docs" />} path="/w/:workspaceSlug/knowledge/*" />
+          <Route element={<CanonicalWorkspaceRedirect target="issues" />} path="/w/:workspaceSlug" />
 
+          <Route element={<Layout />} path="/resolve/issue/:identifier" />
           <Route element={<Layout />} path="/t/:teamSlug">
             <Route element={<IssuesPage mode="list" />} path="issues" />
             <Route element={<IssuesPage mode="board" />} path="board" />
@@ -104,6 +150,8 @@ export function App() {
               }
               path="releases"
             />
+            <Route element={<MyIssuesPage />} path="my-issues" />
+            <Route element={<MyIssuesPage />} path="my-issues/:tab" />
             <Route element={<SavedViewsPage />} path="views" />
             <Route element={<DocsPage />} path="docs" />
             <Route element={<CustomersPage />} path="customers" />

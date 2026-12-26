@@ -16,6 +16,9 @@ use crate::events::{
 };
 use crate::storage::FileStorage;
 
+pub mod archive;
+pub mod linear;
+
 pub const MAX_CSV_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_CSV_ROWS: usize = 5_000;
 const MAX_CSV_COLUMNS: usize = 64;
@@ -66,11 +69,11 @@ pub struct CsvImportPlan {
     pub sample: Vec<Value>,
     pub ready: bool,
     #[serde(skip)]
-    rows: Vec<PlannedCsvIssue>,
+    rows: Vec<PlannedIssue>,
 }
 
 #[derive(Debug, Clone)]
-struct PlannedCsvIssue {
+struct PlannedIssue {
     row: usize,
     source_id: String,
     title: String,
@@ -362,7 +365,7 @@ pub fn plan_csv_import(
         }
         let row_has_errors = errors.iter().any(|error| error.row == row_number);
         if !row_has_errors {
-            rows.push(PlannedCsvIssue {
+            rows.push(PlannedIssue {
                 row: row_number,
                 source_id,
                 title: title.to_string(),
@@ -456,6 +459,252 @@ async fn create_csv_run(
     Ok(id)
 }
 
+// Keep both importers on the same numbering, workflow, trigger and event path.
+// The caller persists the corresponding cursor in this same transaction.
+async fn apply_issue_batch(
+    tx: &mut verk_db::WriteTx,
+    actor: &TeamActor,
+    run_id: &str,
+    rows: &[PlannedIssue],
+    csv_digest: Option<&str>,
+) -> DomainResult<(usize, usize, Vec<DomainEventRecord>)> {
+    let now = now_ms();
+    let source = if csv_digest.is_some() {
+        "csv"
+    } else {
+        "linear"
+    };
+    let mut pending = Vec::new();
+    let mut skipped = 0;
+    for row in rows {
+        let existing: Option<(String, Option<String>)> = sqlx::query_as(
+            r#"SELECT sm."targetId", i."teamId"
+                   FROM "SourceMapping" sm
+                   LEFT JOIN "Issue" i ON i."id" = sm."targetId"
+                   WHERE sm."workspaceId" = ? AND sm."source" = ?
+                     AND sm."resourceType" = 'issue' AND sm."sourceId" = ?"#,
+        )
+        .bind(&actor.workspace_id)
+        .bind(source)
+        .bind(&row.source_id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| DomainError::Internal(error.to_string()))?;
+        if let Some((target_id, target_team_id)) = existing {
+            if target_team_id.as_deref() != Some(actor.team_id.as_str()) {
+                return Err(DomainError::validation(format!(
+                    "{source} row {} source ID is already mapped outside this team or its target no longer exists",
+                    row.row
+                )));
+            }
+            sqlx::query(
+                    r#"INSERT INTO "ImportMapping" ("id", "runId", "sourceId", "targetType", "targetId", "createdAt")
+                       VALUES (?, ?, ?, 'issue', ?, ?)"#,
+                )
+                .bind(new_id())
+                .bind(run_id)
+                .bind(&row.source_id)
+                .bind(target_id)
+                .bind(now)
+                .execute(tx.conn())
+                .await
+                .map_err(|error| DomainError::Internal(error.to_string()))?;
+            skipped += 1;
+        } else {
+            pending.push(row);
+        }
+    }
+
+    let first_number = if pending.is_empty() {
+        0
+    } else {
+        let (last_number,): (i64,) = sqlx::query_as(
+                r#"UPDATE "Team" SET "issueCounter" = "issueCounter" + ?, "updatedAt" = ? WHERE "id" = ? RETURNING "issueCounter""#,
+            )
+            .bind(pending.len() as i64)
+            .bind(now)
+            .bind(&actor.team_id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| DomainError::Internal(format!("Failed to reserve issue numbers: {error}")))?;
+        last_number - pending.len() as i64 + 1
+    };
+
+    let mut orders: HashMap<String, f64> = HashMap::new();
+    let mut events = Vec::with_capacity(pending.len());
+    for (offset, row) in pending.iter().enumerate() {
+        let number = first_number + offset as i64;
+        let issue_id = new_id();
+        let workflow_status_id: Option<String> = sqlx::query_scalar(
+            r#"SELECT "id" FROM "WorkflowStatus"
+                   WHERE "teamId" = ? AND "type" = ?
+                   ORDER BY "isDefault" DESC, "position" ASC LIMIT 1"#,
+        )
+        .bind(&actor.team_id)
+        .bind(match row.status.as_str() {
+            "TODO" => "unstarted",
+            "IN_PROGRESS" => "started",
+            "DONE" => "completed",
+            "CANCELLED" => "canceled",
+            _ => "backlog",
+        })
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| DomainError::Internal(error.to_string()))?;
+        let order = if let Some(order) = orders.get_mut(&row.status) {
+            *order += 1_000.0;
+            *order
+        } else {
+            let maximum: Option<f64> = sqlx::query_scalar(
+                r#"SELECT max("order") FROM "Issue" WHERE "teamId" = ? AND "status" = ?"#,
+            )
+            .bind(&actor.team_id)
+            .bind(&row.status)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| DomainError::Internal(error.to_string()))?;
+            let order = maximum.unwrap_or(0.0) + 1_000.0;
+            orders.insert(row.status.clone(), order);
+            order
+        };
+        let started_at = (row.status == "IN_PROGRESS").then_some(now);
+        let completed_at = (row.status == "DONE").then_some(now);
+        let canceled_at = (row.status == "CANCELLED").then_some(now);
+        sqlx::query(
+                r#"INSERT INTO "Issue"
+                    ("id", "teamId", "number", "title", "description", "status", "workflowStatusId", "priority",
+                     "estimate", "visibility", "order", "revision", "creatorId", "externalCreator",
+                     "startedAt", "completedAt", "canceledAt", "createdAt", "updatedAt")
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'NONE', 'TEAM', ?, 0, ?, ?, ?, ?, ?, ?, ?)"#,
+            )
+            .bind(&issue_id)
+            .bind(&actor.team_id)
+            .bind(number)
+            .bind(&row.title)
+            .bind(&row.description)
+            .bind(&row.status)
+            .bind(&workflow_status_id)
+            .bind(&row.priority)
+            .bind(order)
+            .bind(&actor.principal.user_id)
+            .bind(match csv_digest {
+                Some(hash) => format!("csv:sha256:{hash}:row:{}", row.row),
+                None => format!("linear:{}", row.source_id),
+            })
+            .bind(started_at)
+            .bind(completed_at)
+            .bind(canceled_at)
+            .bind(now)
+            .bind(now)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| DomainError::Internal(format!("Failed to insert {source} row {}: {error}", row.row)))?;
+        sqlx::query(
+                r#"INSERT INTO "IssueSubscription" ("id", "issueId", "userId", "createdAt") VALUES (?, ?, ?, ?)"#,
+            )
+            .bind(new_id())
+            .bind(&issue_id)
+            .bind(&actor.principal.user_id)
+            .bind(now)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| DomainError::Internal(error.to_string()))?;
+        sqlx::query(
+                r#"INSERT INTO "IssueActivity" ("id", "issueId", "actorId", "field", "fromValue", "toValue", "createdAt")
+                   VALUES (?, ?, ?, 'imported', '', ?, ?)"#,
+            )
+            .bind(new_id())
+            .bind(&issue_id)
+            .bind(&actor.principal.user_id)
+            .bind(&row.source_id)
+            .bind(now)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| DomainError::Internal(error.to_string()))?;
+        record_issue_workflow_change(
+            tx.conn(),
+            &issue_id,
+            &actor.team_id,
+            &row.status,
+            workflow_status_id.as_deref(),
+            false,
+        )
+        .await?;
+        let snapshot = CycleIssueSnapshot {
+            id: issue_id.clone(),
+            team_id: actor.team_id.clone(),
+            number,
+            cycle_id: None,
+            estimate: "NONE".to_string(),
+            status: row.status.clone(),
+            assignee_id: None,
+            archived_at: None,
+            created_at: now,
+            updated_at: now,
+            started_at,
+            completed_at,
+            canceled_at,
+        };
+        record_cycle_scope_change(
+            tx.conn(),
+            None,
+            Some(&snapshot),
+            &CycleScopeContext::default(),
+        )
+        .await?;
+        sqlx::query(
+                r#"INSERT INTO "ImportMapping" ("id", "runId", "sourceId", "targetType", "targetId", "createdAt")
+                   VALUES (?, ?, ?, 'issue', ?, ?)"#,
+            )
+            .bind(new_id())
+            .bind(run_id)
+            .bind(&row.source_id)
+            .bind(&issue_id)
+            .bind(now)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| DomainError::Internal(error.to_string()))?;
+        sqlx::query(
+                r#"INSERT INTO "SourceMapping"
+                    ("id", "workspaceId", "source", "resourceType", "sourceId", "targetId", "createdAt", "updatedAt")
+                   VALUES (?, ?, ?, 'issue', ?, ?, ?, ?)"#,
+            )
+            .bind(new_id())
+            .bind(&actor.workspace_id)
+            .bind(source)
+            .bind(&row.source_id)
+            .bind(&issue_id)
+            .bind(now)
+            .bind(now)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| DomainError::Internal(error.to_string()))?;
+        events.push(
+            record_domain_event_tx(
+                tx.conn(),
+                &actor.team_id,
+                Some(&actor.workspace_id),
+                "issue.created",
+                Some(&actor.principal.user_id),
+                "issue",
+                Some(&issue_id),
+                serde_json::json!({
+                    "id": issue_id,
+                    "number": number,
+                    "title": row.title,
+                    "status": row.status,
+                    "priority": row.priority,
+                    "import": { "runId": run_id, "sourceId": row.source_id },
+                }),
+            )
+            .await?,
+        );
+    }
+
+    let created = pending.len();
+    Ok((created, skipped, events))
+}
+
 async fn execute_csv_import(
     db: &Database,
     actor: &TeamActor,
@@ -482,223 +731,7 @@ async fn execute_csv_import(
             return Err(DomainError::conflict("CSV import run is not restartable from its current state", None));
         }
 
-        let mut pending = Vec::new();
-        let mut skipped = 0;
-        for row in &plan.rows {
-            let existing: Option<(String, Option<String>)> = sqlx::query_as(
-                r#"SELECT sm."targetId", i."teamId"
-                   FROM "SourceMapping" sm
-                   LEFT JOIN "Issue" i ON i."id" = sm."targetId"
-                   WHERE sm."workspaceId" = ? AND sm."source" = 'csv'
-                     AND sm."resourceType" = 'issue' AND sm."sourceId" = ?"#,
-            )
-            .bind(&actor.workspace_id)
-            .bind(&row.source_id)
-            .fetch_optional(tx.conn())
-            .await
-            .map_err(|error| DomainError::Internal(error.to_string()))?;
-            if let Some((target_id, target_team_id)) = existing {
-                if target_team_id.as_deref() != Some(actor.team_id.as_str()) {
-                    return Err(DomainError::validation(format!(
-                        "CSV row {} source ID is already mapped outside this team or its target no longer exists",
-                        row.row
-                    )));
-                }
-                sqlx::query(
-                    r#"INSERT INTO "ImportMapping" ("id", "runId", "sourceId", "targetType", "targetId", "createdAt")
-                       VALUES (?, ?, ?, 'issue', ?, ?)"#,
-                )
-                .bind(new_id())
-                .bind(run_id)
-                .bind(&row.source_id)
-                .bind(target_id)
-                .bind(now)
-                .execute(tx.conn())
-                .await
-                .map_err(|error| DomainError::Internal(error.to_string()))?;
-                skipped += 1;
-            } else {
-                pending.push(row);
-            }
-        }
-
-        let first_number = if pending.is_empty() {
-            0
-        } else {
-            let (last_number,): (i64,) = sqlx::query_as(
-                r#"UPDATE "Team" SET "issueCounter" = "issueCounter" + ?, "updatedAt" = ? WHERE "id" = ? RETURNING "issueCounter""#,
-            )
-            .bind(pending.len() as i64)
-            .bind(now)
-            .bind(&actor.team_id)
-            .fetch_one(tx.conn())
-            .await
-            .map_err(|error| DomainError::Internal(format!("Failed to reserve issue numbers: {error}")))?;
-            last_number - pending.len() as i64 + 1
-        };
-
-        let mut orders: HashMap<String, f64> = HashMap::new();
-        let mut events = Vec::with_capacity(pending.len());
-        for (offset, row) in pending.iter().enumerate() {
-            let number = first_number + offset as i64;
-            let issue_id = new_id();
-            let workflow_status_id: Option<String> = sqlx::query_scalar(
-                r#"SELECT "id" FROM "WorkflowStatus"
-                   WHERE "teamId" = ? AND "type" = ?
-                   ORDER BY "isDefault" DESC, "position" ASC LIMIT 1"#,
-            )
-            .bind(&actor.team_id)
-            .bind(match row.status.as_str() {
-                "TODO" => "unstarted",
-                "IN_PROGRESS" => "started",
-                "DONE" => "completed",
-                "CANCELLED" => "canceled",
-                _ => "backlog",
-            })
-            .fetch_optional(tx.conn())
-            .await
-            .map_err(|error| DomainError::Internal(error.to_string()))?;
-            let order = if let Some(order) = orders.get_mut(&row.status) {
-                *order += 1_000.0;
-                *order
-            } else {
-                let maximum: Option<f64> = sqlx::query_scalar(
-                    r#"SELECT max("order") FROM "Issue" WHERE "teamId" = ? AND "status" = ?"#,
-                )
-                .bind(&actor.team_id)
-                .bind(&row.status)
-                .fetch_one(tx.conn())
-                .await
-                .map_err(|error| DomainError::Internal(error.to_string()))?;
-                let order = maximum.unwrap_or(0.0) + 1_000.0;
-                orders.insert(row.status.clone(), order);
-                order
-            };
-            let started_at = (row.status == "IN_PROGRESS").then_some(now);
-            let completed_at = (row.status == "DONE").then_some(now);
-            let canceled_at = (row.status == "CANCELLED").then_some(now);
-            sqlx::query(
-                r#"INSERT INTO "Issue"
-                    ("id", "teamId", "number", "title", "description", "status", "workflowStatusId", "priority",
-                     "estimate", "visibility", "order", "revision", "creatorId", "externalCreator",
-                     "startedAt", "completedAt", "canceledAt", "createdAt", "updatedAt")
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'NONE', 'TEAM', ?, 0, ?, ?, ?, ?, ?, ?, ?)"#,
-            )
-            .bind(&issue_id)
-            .bind(&actor.team_id)
-            .bind(number)
-            .bind(&row.title)
-            .bind(&row.description)
-            .bind(&row.status)
-            .bind(&workflow_status_id)
-            .bind(&row.priority)
-            .bind(order)
-            .bind(&actor.principal.user_id)
-            .bind(format!("csv:sha256:{}:row:{}", plan.source.sha256, row.row))
-            .bind(started_at)
-            .bind(completed_at)
-            .bind(canceled_at)
-            .bind(now)
-            .bind(now)
-            .execute(tx.conn())
-            .await
-            .map_err(|error| DomainError::Internal(format!("Failed to insert CSV row {}: {error}", row.row)))?;
-            sqlx::query(
-                r#"INSERT INTO "IssueSubscription" ("id", "issueId", "userId", "createdAt") VALUES (?, ?, ?, ?)"#,
-            )
-            .bind(new_id())
-            .bind(&issue_id)
-            .bind(&actor.principal.user_id)
-            .bind(now)
-            .execute(tx.conn())
-            .await
-            .map_err(|error| DomainError::Internal(error.to_string()))?;
-            sqlx::query(
-                r#"INSERT INTO "IssueActivity" ("id", "issueId", "actorId", "field", "fromValue", "toValue", "createdAt")
-                   VALUES (?, ?, ?, 'imported', '', ?, ?)"#,
-            )
-            .bind(new_id())
-            .bind(&issue_id)
-            .bind(&actor.principal.user_id)
-            .bind(&row.source_id)
-            .bind(now)
-            .execute(tx.conn())
-            .await
-            .map_err(|error| DomainError::Internal(error.to_string()))?;
-            record_issue_workflow_change(
-                tx.conn(),
-                &issue_id,
-                &actor.team_id,
-                &row.status,
-                workflow_status_id.as_deref(),
-                false,
-            )
-            .await?;
-            let snapshot = CycleIssueSnapshot {
-                id: issue_id.clone(),
-                team_id: actor.team_id.clone(),
-                number,
-                cycle_id: None,
-                estimate: "NONE".to_string(),
-                status: row.status.clone(),
-                assignee_id: None,
-                archived_at: None,
-                created_at: now,
-                updated_at: now,
-                started_at,
-                completed_at,
-                canceled_at,
-            };
-            record_cycle_scope_change(tx.conn(), None, Some(&snapshot), &CycleScopeContext::default()).await?;
-            sqlx::query(
-                r#"INSERT INTO "ImportMapping" ("id", "runId", "sourceId", "targetType", "targetId", "createdAt")
-                   VALUES (?, ?, ?, 'issue', ?, ?)"#,
-            )
-            .bind(new_id())
-            .bind(run_id)
-            .bind(&row.source_id)
-            .bind(&issue_id)
-            .bind(now)
-            .execute(tx.conn())
-            .await
-            .map_err(|error| DomainError::Internal(error.to_string()))?;
-            sqlx::query(
-                r#"INSERT INTO "SourceMapping"
-                    ("id", "workspaceId", "source", "resourceType", "sourceId", "targetId", "createdAt", "updatedAt")
-                   VALUES (?, ?, 'csv', 'issue', ?, ?, ?, ?)"#,
-            )
-            .bind(new_id())
-            .bind(&actor.workspace_id)
-            .bind(&row.source_id)
-            .bind(&issue_id)
-            .bind(now)
-            .bind(now)
-            .execute(tx.conn())
-            .await
-            .map_err(|error| DomainError::Internal(error.to_string()))?;
-            events.push(
-                record_domain_event_tx(
-                    tx.conn(),
-                    &actor.team_id,
-                    Some(&actor.workspace_id),
-                    "issue.created",
-                    Some(&actor.principal.user_id),
-                    "issue",
-                    Some(&issue_id),
-                    serde_json::json!({
-                        "id": issue_id,
-                        "number": number,
-                        "title": row.title,
-                        "status": row.status,
-                        "priority": row.priority,
-                        "import": { "runId": run_id, "sourceId": row.source_id },
-                    }),
-                )
-                .await?,
-            );
-        }
-
-        let created = pending.len();
+        let (created, skipped, events) = apply_issue_batch(&mut tx,actor,run_id,&plan.rows,Some(&plan.source.sha256)).await?;
         let checkpoint_id = new_id();
         let streams = serde_json::json!({
             "version": 1,
@@ -855,14 +888,17 @@ pub async fn run_import_step(db: &Database, run_id: &str) -> DomainResult<()> {
         ));
     }
 
-    let message = format!("Import execution for source '{source}' is not implemented");
+    if source == "linear" && linear::has_source(db, run_id).await? {
+        return linear::advance(db, &crate::SecretStore::initialize(), run_id).await;
+    }
+    let message = format!("Missing source configuration for {source} import");
     let now = now_ms();
     let report = serde_json::json!({
         "implemented": false,
         "restartable": false,
         "retryable": true,
-        "requiredInput": if source == "linear" { "persisted Linear source credentials and query pages" } else { "persisted CSV payload" },
-        "limitations": ["Live Linear import and Linear export ZIP are not implemented"],
+        "requiredInput": if source == "linear" { "Linear API key and source team ID" } else { "persisted CSV payload" },
+        "limitations": ["No import payload or credentials were supplied"],
     });
     let mut tx = db.begin_write().await?;
     let res = sqlx::query(
@@ -938,8 +974,12 @@ pub async fn process_linear_export_job(
     run_id: &str,
 ) -> DomainResult<String> {
     let team_id = resolve_linear_export_team(db, run_id).await?;
+    if archive::exists(db, &team_id, run_id).await? {
+        return archive::build(db, storage, &team_id, run_id).await;
+    }
+    // Previously scheduled jobs only have the legacy JSON payload.
     let issues: Vec<(String, i64, String, String, String, String, i64)> = sqlx::query_as(
-        r#"SELECT "id", "number", "title", "description", "status", "priority", "createdAt" FROM "Issue" WHERE "teamId" = ? ORDER BY "number" ASC LIMIT 5000"#,
+        r#"SELECT "id", "number", "title", "description", "status", "priority", "createdAt" FROM "Issue" WHERE "teamId" = ? ORDER BY "number" ASC"#,
     )
     .bind(&team_id)
     .fetch_all(db.reader())
@@ -974,11 +1014,15 @@ pub async fn cleanup_linear_export(
     run_id: &str,
 ) -> DomainResult<()> {
     let team_id = resolve_linear_export_team(db, run_id).await?;
+    if archive::exists(db, &team_id, run_id).await? {
+        return archive::expire(db, storage, &team_id, run_id).await;
+    }
     let key = format!("exports/linear/{team_id}/{run_id}.json");
     storage.delete(&key).await
 }
 
 pub async fn list_import_runs(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("issues:read")?;
     assert_role(actor.role, Role::Admin)?;
     let rows: Vec<(
         String,
@@ -1055,6 +1099,7 @@ pub async fn create_import_run(
     source: &str,
 ) -> DomainResult<String> {
     assert_role(actor.role, Role::Admin)?;
+    actor.principal.require_scope("issues:write")?;
     let source = source.trim().to_lowercase();
     if !matches!(source.as_str(), "csv" | "linear") {
         return Err(DomainError::validation(

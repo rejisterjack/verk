@@ -33,6 +33,7 @@ zip.workspace = true
 
 verk-db.workspace = true
 verk-domain.workspace = true
+chrono-tz = "0.10"
 
 [dev-dependencies]
 async-graphql-parser = "7.0"

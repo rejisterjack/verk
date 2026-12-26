@@ -21,7 +21,7 @@ use crate::extractors::{ApiError, ApiResult, authenticate_team};
 
 const SCIM_CONTENT_TYPE: &str = "application/scim+json";
 
-pub struct ScimApiError(DomainError);
+pub struct ScimApiError(pub(crate) DomainError);
 
 impl From<DomainError> for ScimApiError {
     fn from(value: DomainError) -> Self {
@@ -56,7 +56,7 @@ impl IntoResponse for ScimApiError {
     }
 }
 
-fn scim_json(status: StatusCode, body: Value) -> Response {
+pub(crate) fn scim_json(status: StatusCode, body: Value) -> Response {
     (
         status,
         [(header::CONTENT_TYPE, SCIM_CONTENT_TYPE)],

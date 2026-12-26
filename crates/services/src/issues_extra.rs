@@ -71,24 +71,35 @@ pub async fn move_issue_to_team(
     target_team_id: &str,
     webhook_allow_private: bool,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("issues:write")?;
+    if actor.principal.via != verk_domain::AuthVia::Session {
+        return Err(DomainError::forbidden(
+            "Moving between teams requires a personal session",
+        ));
+    }
     assert_role(actor.role, Role::Member)?;
     let issue = get_issue(db, actor, issue_ref).await?;
     if target_team_id == actor.team_id {
         return Err(DomainError::validation("Issue is already in target team"));
     }
 
-    // Verify membership in target team
+    let now = now_ms();
+    let mut tx = db.begin_write().await?;
+    let before =
+        crate::issues::guard_issue_tx(&mut tx, &issue.id, &actor.team_id, issue.revision).await?;
+    // Verify membership in the target workspace and team under the writer lock.
     let target_member: Option<(String, String)> = sqlx::query_as(
         r#"
         SELECT m."role", COALESCE(t."key", 'VRK')
         FROM "Membership" m
         JOIN "Team" t ON t."id" = m."teamId"
-        WHERE m."teamId" = ? AND m."userId" = ?
+        WHERE m."teamId" = ? AND m."userId" = ? AND t."workspaceId" = ?
         "#,
     )
     .bind(target_team_id)
     .bind(&actor.principal.user_id)
-    .fetch_optional(db.reader())
+    .bind(&actor.workspace_id)
+    .fetch_optional(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
@@ -97,9 +108,6 @@ pub async fn move_issue_to_team(
     };
     let t_role: Role = t_role_str.parse()?;
     assert_role(t_role, Role::Member)?;
-
-    let now = now_ms();
-    let mut tx = db.begin_write().await?;
 
     let (new_number,): (i64,) = sqlx::query_as(
         r#"
@@ -130,13 +138,12 @@ pub async fn move_issue_to_team(
 
     // Re-pair workflow status in target team
     let wf_id: Option<String> = sqlx::query_scalar(
-        r#"SELECT "id" FROM "WorkflowStatus" WHERE "teamId" = ? ORDER BY "isDefault" DESC, "position" ASC LIMIT 1"#,
+        r#"SELECT "id" FROM "WorkflowStatus" WHERE "teamId" = ? AND "type"=? ORDER BY "isDefault" DESC, "position" ASC LIMIT 1"#,
     )
     .bind(target_team_id)
+    .bind(issue.status.parse::<verk_domain::IssueStatus>()?.default_workflow_type().as_str())
     .fetch_optional(tx.conn())
-    .await
-    .ok()
-    .flatten();
+    .await.map_err(|e| DomainError::Internal(e.to_string()))?;
 
     sqlx::query(
         r#"
@@ -156,6 +163,24 @@ pub async fn move_issue_to_team(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
+    crate::schedules::archive_tx(&mut tx, &issue.id).await?;
+    verk_db::record_issue_workflow_change(
+        tx.conn(),
+        &issue.id,
+        target_team_id,
+        &issue.status,
+        wf_id.as_deref(),
+        false,
+    )
+    .await?;
+    verk_db::record_cycle_scope_change(
+        tx.conn(),
+        Some(&before),
+        None,
+        &verk_db::CycleScopeContext::default(),
+    )
+    .await?;
+    verk_db::revoke_linked_progress(tx.conn(), verk_db::ProgressTarget::Issue, &issue.id).await?;
     let left = record_domain_event_tx(
         tx.conn(),
         &actor.team_id,

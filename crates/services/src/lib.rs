@@ -6,6 +6,7 @@ pub mod config;
 pub mod customers_inbox;
 pub mod embeddings;
 pub mod events;
+pub mod federated_auth;
 pub mod governance;
 pub mod identity_extra;
 pub mod import_export;
@@ -19,11 +20,13 @@ pub mod oauth_and_privacy;
 pub mod operations;
 pub mod phase4_areas1_4;
 pub mod phase4_areas5_12;
+pub mod phase4_completion;
 pub mod phase_templates;
 pub mod planning;
 pub mod planning_extra;
 pub mod portfolio_and_templates;
 pub mod reporting;
+pub mod schedules;
 pub mod secrets;
 pub mod storage;
 pub mod teams;
@@ -55,7 +58,7 @@ impl AppServices {
         })?;
         let db = Database::open(&config.db_path).await?;
         let storage = FileStorage::new(config.files_dir.clone())?;
-        let secrets = SecretStore::initialize();
+        let secrets = SecretStore::initialize_with_data_dir(&config.data_dir);
 
         let services = Self {
             db,
@@ -64,8 +67,15 @@ impl AppServices {
             secrets,
         };
 
-        // Catch up any background jobs that became due while the desktop app was closed.
-        let _ = jobs::run_due_jobs(&services.db, &services.config, &services.storage, 25).await;
+        // Catch up any recurring and overdue background jobs that became due while the desktop app was closed.
+        if let Err(error) = jobs::enqueue_periodic_jobs(&services.db).await {
+            tracing::warn!(%error, "Startup periodic job enqueue failed");
+        }
+        if let Err(error) =
+            jobs::run_due_jobs(&services.db, &services.config, &services.storage, 25).await
+        {
+            tracing::warn!(%error, "Startup background job catch-up failed");
+        }
 
         Ok(services)
     }

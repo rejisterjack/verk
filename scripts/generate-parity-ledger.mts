@@ -90,6 +90,46 @@ type ParsedRow = {
   access: string;
 };
 
+// Planning metadata only. A classification never grants access or closes a parity row.
+function classify(row: ParsedRow) {
+  const organization = /\/api\/(?:scim|auth\/saml)\/|\/invite\/|\/invites?(?:\/|$)|\/members\/|^ACTION:members#|^ACTION:(?:teams|workspaces)#(?:accept|invite|updateWorkspaceMember|removeWorkspaceMember|revokeWorkspaceInvite)|\/approval-policies$/.test(row.id);
+  const scope = organization ? "organization" : "solo";
+  let migration = "preserve_contract";
+  if (row.surface === "server_actions") migration = "service_and_client";
+  else if (row.surface === "pages") migration = "spa_route";
+  else if (row.id.includes("[...nextauth]")) migration = "local_auth";
+  else if (row.surface === "background_jobs") migration = "local_worker";
+  else if (row.id.endsWith("/backups/verify")) migration = "native_or_cli";
+
+  if (!row.surface.startsWith("mcp_")) return { scope, migration };
+  const tool = row.id.split(":")[1];
+  const destructive = /destructive/.test(row.access) || /^(delete|retire|remove)_/.test(tool);
+  const read = /\bread\b/.test(row.access);
+  if (!read && !/\bwrite\b/.test(row.access)) throw new Error(`Unclassified MCP access: ${row.id}`);
+  // The inventory's generic read hint omits role checks in the tagged
+  // lib/mcp/tools/{planning,personal,agent,team}.ts and lib/services/linear-tools.ts.
+  const linear = row.surface === "mcp_linear";
+  const admin = linear
+    ? ["retire_issue_label", "restore_issue_label"].includes(tool)
+    : /^(?:list_audit_log|list_jobs|get_diagnostics|.*webhook.*|.*automation.*|create_status)$/.test(tool);
+  const personalOnly = linear
+    ? ["get_notifications", "mark_notification", "delete_attachment", "delete_comment"].includes(tool)
+    : ["list_notifications", "update_notifications", "get_issue_schedule", "update_issue_schedule",
+        "list_issue_state_history"].includes(tool);
+  const memberRead = linear
+    ? ["list_release_pipelines", "list_releases", "get_release", "list_release_notes", "get_release_note"].includes(tool)
+    : personalOnly || ["list_project_statuses", "list_initiatives", "list_releases", "list_documents",
+        "list_customers", "get_customer", "list_views", "list_project_dependencies", "request_context",
+        "context_delta"].includes(tool);
+  return { scope, migration, mcp: {
+    operation: read ? "read" : "write",
+    minimumRole: admin ? "admin" : read && !memberRead ? "guest_scoped" : "member",
+    personalOnly,
+    ...(linear && tool === "save_issue_label" ? { updateRole: "admin" } : {}),
+    destructive,
+  }};
+}
+
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const unique = (values: string[], label: string) => {
   if (new Set(values).size !== values.length) throw new Error(`${label} must not contain duplicates`);
@@ -307,6 +347,7 @@ async function main() {
     ]);
     return {
       ...row,
+      planning: classify(row),
       status,
       statusReason: override?.rationale ?? defaultStatusReason,
       taskIds,

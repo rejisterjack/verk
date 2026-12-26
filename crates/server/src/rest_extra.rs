@@ -471,7 +471,7 @@ pub async fn document_review_decide(
             &actor,
             &doc_id,
             &review_id,
-            body["decision"].as_str().unwrap_or("APPROVED"),
+            body["decision"].as_str().unwrap_or_default(),
             body.get("note").and_then(|v| v.as_str()),
         )
         .await?,
@@ -628,7 +628,7 @@ pub async fn proposal_review_patch(
             &services.db,
             &actor,
             &proposal_id,
-            body["decision"].as_str().unwrap_or("APPROVED"),
+            body["decision"].as_str().unwrap_or_default(),
         )
         .await?,
     ))

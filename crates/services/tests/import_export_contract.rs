@@ -332,7 +332,7 @@ async fn linear_exports_are_isolated_to_the_persisted_job_team() {
 }
 
 #[tokio::test]
-async fn unimplemented_import_execution_is_failed_truthfully_and_remains_retryable() {
+async fn unconfigured_import_fails_without_touching_the_network_and_remains_retryable() {
     let services = AppServices::initialize_in_memory().await.unwrap();
     let auth = register_user(
         &services.db,
@@ -376,7 +376,7 @@ async fn unimplemented_import_execution_is_failed_truthfully_and_remains_retryab
     .unwrap();
     assert_eq!(row.0, "failed");
     assert_eq!(row.1, "source_required");
-    assert!(row.2.unwrap().contains("not implemented"));
+    assert!(row.2.unwrap().contains("Missing source configuration"));
     assert!(row.3.is_some());
 
     let retry_error = run_import_step(&services.db, &run_id).await.unwrap_err();
@@ -393,6 +393,121 @@ async fn unimplemented_import_execution_is_failed_truthfully_and_remains_retryab
         listed[0]["error"]
             .as_str()
             .unwrap()
-            .contains("not implemented")
+            .contains("Missing source configuration")
     );
+}
+
+#[tokio::test]
+async fn archive_round_trip_has_hashes_owner_guard_and_enforced_expiry() {
+    use sha2::{Digest, Sha256};
+    use std::io::{Cursor, Read};
+    use verk_services::import_export::{archive, cleanup_linear_export};
+    let (app, actor, team) = admin_fixture("zip").await;
+    let issue = create_issue(
+        &app.db,
+        &actor,
+        CreateIssueInput {
+            title: "=Safe CSV".into(),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let url = app
+        .storage
+        .put(&format!("teams/{team}/test"), b"contents")
+        .await
+        .unwrap();
+    verk_services::issues::create_attachment_record(
+        &app.db,
+        &actor,
+        &issue.id,
+        "../test.txt",
+        &url,
+        8,
+        "text/plain",
+        false,
+    )
+    .await
+    .unwrap();
+    verk_services::knowledge::create_document(
+        &app.db,
+        &actor,
+        "Document",
+        "Test markdown",
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let run = archive::start(&app.db, &actor).await.unwrap();
+    let id = run["runId"].as_str().unwrap();
+    assert!(
+        archive::download(&app.db, &app.storage, &actor, id)
+            .await
+            .is_err()
+    );
+    let jobs = verk_services::jobs::run_due_jobs(&app.db, &app.config, &app.storage, 20)
+        .await
+        .unwrap();
+    assert_eq!(jobs.failed, 0);
+    let bytes = archive::download(&app.db, &app.storage, &actor, id)
+        .await
+        .unwrap();
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
+    assert_eq!(manifest["summary"]["issues"], 1);
+    assert_eq!(manifest["summary"]["documents"], 1);
+    assert_eq!(manifest["summary"]["attachments"], 1);
+    for file in manifest["files"].as_array().unwrap() {
+        let path = file["path"].as_str().unwrap();
+        assert!(!path.contains(".."));
+        let mut bytes = vec![];
+        zip.by_name(path).unwrap().read_to_end(&mut bytes).unwrap();
+        assert_eq!(file["sha256"], format!("{:x}", Sha256::digest(&bytes)));
+        if path == "issues.csv" {
+            assert!(String::from_utf8(bytes).unwrap().contains("'=Safe CSV"));
+        }
+    }
+    let mut other = actor.clone();
+    other.principal.user_id = new_id();
+    assert!(
+        archive::download(&app.db, &app.storage, &other, id)
+            .await
+            .is_err()
+    );
+    other = actor.clone();
+    other.team_id = new_id();
+    assert!(
+        archive::download(&app.db, &app.storage, &other, id)
+            .await
+            .is_err()
+    );
+    assert!(
+        cleanup_linear_export(&app.db, &app.storage, id)
+            .await
+            .is_err()
+    );
+    let key = format!("exports/linear/{team}/{id}.zip");
+    app.storage.put(&key, b"modified").await.unwrap();
+    assert!(matches!(
+        archive::download(&app.db, &app.storage, &actor, id).await,
+        Err(DomainError::Validation(_))
+    ));
+    let mut tx = app.db.begin_write().await.unwrap();
+    sqlx::query(r#"UPDATE "LinearExportRun" SET "expiresAt"=0 WHERE "id"=?"#)
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(matches!(
+        archive::download(&app.db, &app.storage, &actor, id).await,
+        Err(DomainError::NotFound(_))
+    ));
+    cleanup_linear_export(&app.db, &app.storage, id)
+        .await
+        .unwrap();
+    assert!(app.storage.get(&key).await.is_err());
 }

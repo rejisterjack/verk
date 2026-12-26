@@ -5,21 +5,10 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 use tower::ServiceExt;
-use verk_domain::{
-    AuthVia, DomainError, Principal, Role, TeamActor, sign_webhook_payload,
-};
+use verk_domain::{DomainError, sign_webhook_payload};
 use verk_server::build_router;
 use verk_services::AppServices;
-use verk_services::events::DomainEventRecord;
-use verk_services::integrations::{
-    create_webhook, delete_webhook, dispatch_webhooks_for_event, retry_webhook_delivery,
-    rotate_webhook_secret, set_webhook_enabled, update_webhook,
-    validate_webhook_url_resolved,
-};
-use verk_services::phase4_areas5_12::list_webhook_deliveries;
-use verk_services::webhooks_inbound::{
-    scim_delete_user, scim_get_user, scim_list_users_page,
-};
+use verk_services::webhooks_inbound::{scim_delete_user, scim_get_user, scim_list_users_page};
 
 async fn call_app(
     app: &axum::Router,
@@ -136,26 +125,6 @@ async fn create_workspace(
         team["team"]["id"].as_str().unwrap().to_string(),
         user_id,
     )
-}
-
-fn admin_actor(workspace_id: &str, team_id: &str, user_id: &str, email: &str) -> TeamActor {
-    TeamActor {
-        principal: Principal {
-            user_id: user_id.to_string(),
-            email: email.to_string(),
-            name: Some("Integration Admin".to_string()),
-            via: AuthVia::Session,
-            api_key_id: None,
-            service_account_id: None,
-            scopes: vec!["*".to_string()],
-        },
-        workspace_id: workspace_id.to_string(),
-        team_id: team_id.to_string(),
-        team_slug: "integration-admin".to_string(),
-        team_key: "INT".to_string(),
-        role: Role::Admin,
-        guest_project_ids: Vec::new(),
-    }
 }
 
 #[tokio::test]
@@ -365,10 +334,28 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{cross_workspace_create}");
     assert_eq!(
-        cross_workspace_create["error"],
+        cross_workspace_create["detail"],
         "SCIM user could not be created"
     );
 
+    assert_eq!(cross_workspace_create["status"], "409");
+    assert_eq!(cross_workspace_create["scimType"], "uniqueness");
+    assert!(
+        !cross_workspace_create
+            .to_string()
+            .contains("two@example.com")
+    );
+    for method in ["GET", "DELETE"] {
+        let (status, body) = call_scim(
+            &app,
+            method,
+            &format!("/api/scim/Users/{user_two}"),
+            &scim_headers,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
     let (status, invalid_scim) = call_scim(
         &app,
         "POST",

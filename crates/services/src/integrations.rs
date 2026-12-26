@@ -151,6 +151,7 @@ async fn webhook_json(db: &Database, team_id: &str, webhook_id: &str) -> DomainR
 }
 
 pub async fn list_webhooks(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("webhooks:read")?;
     assert_role(actor.role, Role::Admin)?;
     let rows: Vec<(
         String,
@@ -198,6 +199,7 @@ pub async fn create_webhook(
     format: Option<&str>,
     allow_private: bool,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("webhooks:write")?;
     assert_role(actor.role, Role::Admin)?;
     resolve_webhook_target(url, allow_private).await?;
     let id = new_id();
@@ -262,6 +264,7 @@ pub async fn update_webhook(
     format: Option<&str>,
     allow_private: bool,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("webhooks:write")?;
     assert_role(actor.role, Role::Admin)?;
     if url.is_none() && label.is_none() && events.is_none() && format.is_none() {
         return Err(DomainError::validation("No webhook fields to update"));
@@ -336,6 +339,7 @@ pub async fn set_webhook_enabled(
     webhook_id: &str,
     enabled: bool,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("webhooks:write")?;
     assert_role(actor.role, Role::Admin)?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;
@@ -364,6 +368,7 @@ pub async fn rotate_webhook_secret(
     actor: &TeamActor,
     webhook_id: &str,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("webhooks:write")?;
     assert_role(actor.role, Role::Admin)?;
     let secret = format!("whsec_{}", random_token(24));
     let now = now_ms();
@@ -390,6 +395,7 @@ pub async fn delete_webhook(
     actor: &TeamActor,
     webhook_id: &str,
 ) -> DomainResult<()> {
+    actor.principal.require_scope("webhooks:write")?;
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(r#"DELETE FROM "Webhook" WHERE "id" = ? AND "teamId" = ?"#)
@@ -618,6 +624,7 @@ pub async fn retry_webhook_delivery(
     delivery_id: &str,
     allow_private: bool,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("webhooks:write")?;
     assert_role(actor.role, Role::Admin)?;
     let delivery: Option<(String, String, String, String, String, i64)> = sqlx::query_as(
         r#"

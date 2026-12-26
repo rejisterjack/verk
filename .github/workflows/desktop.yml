@@ -28,6 +28,9 @@ jobs:
       - name: Install UI dependencies
         working-directory: ui
         run: bun install --frozen-lockfile
+      - name: Lint UI and browser tests
+        working-directory: ui
+        run: bun run lint
       - name: Run UI unit tests
         working-directory: ui
         run: bun run test
@@ -39,7 +42,7 @@ jobs:
           bun run typecheck
       - name: Verify VS Code extension
         working-directory: extensions/vscode
-        run: bun test
+        run: bun run test
 
   auth-migration-hardening:
     needs: contracts
@@ -47,8 +50,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - name: Run authorization and hardening contracts
-        run: cargo test -p verk-server --test authorization_matrix --test security_audit --test hardening
+      - name: Run authorization, completion, performance, and hardening contracts
+        run: cargo test -p verk-server --test authorization_matrix --test security_audit --test hardening --test phase4_completion_contract --test perf_budget
       - name: Run synthetic desktop upgrade contracts
         run: cargo test -p verk-db --test migration_upgrade
 
@@ -84,7 +87,11 @@ jobs:
 
   rust-core:
     needs: [contracts, auth-migration-hardening]
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable

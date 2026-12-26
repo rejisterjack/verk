@@ -3,12 +3,12 @@ use std::collections::HashSet;
 use verk_db::Database;
 use verk_domain::{
     DomainError, DomainResult, Principal, Role, TeamActor, assert_role, default_team_key,
-    ms_to_iso, new_id, now_ms, parse_iso_to_ms, random_token, sha256_hex,
+    ms_to_iso, new_id, now_ms, random_token, sha256_hex,
 };
 
 use crate::auth::resolve_workspace_role;
 use crate::issues::{CreateIssueInput, create_issue, get_issue};
-use crate::jobs::{EnqueueJobInput, enqueue_job};
+
 use crate::reporting::record_audit;
 
 // ============================================================================
@@ -986,31 +986,6 @@ pub async fn publish_draft(
 
     delete_draft(db, actor, draft_id).await?;
     Ok(serde_json::to_value(created).unwrap_or(Value::Null))
-}
-
-pub async fn schedule_issue_reminder(
-    db: &Database,
-    actor: &TeamActor,
-    issue_ref: &str,
-    remind_at_iso: &str,
-) -> DomainResult<Value> {
-    let issue = get_issue(db, actor, issue_ref).await?;
-    let run_at = parse_iso_to_ms(remind_at_iso)
-        .ok_or_else(|| DomainError::validation("Invalid remindAt ISO timestamp"))?;
-    let job_id = enqueue_job(
-        db,
-        EnqueueJobInput {
-            kind: "issue.remind".to_string(),
-            payload: json!({ "issueId": issue.id, "userId": actor.principal.user_id }),
-            team_id: Some(actor.team_id.clone()),
-            workspace_id: Some(actor.workspace_id.clone()),
-            run_at_ms: Some(run_at),
-            max_attempts: Some(3),
-            dedupe_key: None,
-        },
-    )
-    .await?;
-    Ok(json!({ "jobId": job_id, "issueId": issue.id, "remindAt": ms_to_iso(run_at) }))
 }
 
 // ============================================================================

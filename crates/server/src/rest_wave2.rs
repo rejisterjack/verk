@@ -5,7 +5,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use verk_domain::Role;
 use verk_services::AppServices;
-use verk_services::jobs::{EnqueueJobInput, enqueue_job};
+use verk_services::import_export::archive;
 use verk_services::oauth_and_privacy::{
     complete_password_reset, erase_account, exchange_oauth_token, issue_oauth_code,
     list_oauth_apps, request_password_reset, revoke_oauth_token, update_profile,
@@ -269,6 +269,16 @@ pub async fn phase_templates_list(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let auth = authenticate_request(&services, &headers).await?;
+    if auth.scoped_team_id.is_some() {
+        verk_services::knowledge::resolve_workspace_knowledge_actor(
+            &services.db,
+            auth.principal.clone(),
+            &workspace_id,
+            auth.scoped_team_id.as_deref(),
+            auth.key_role_cap,
+        )
+        .await?;
+    }
     Ok(Json(json!({
         "templates": list_phase_templates(&services.db, &auth.principal, &workspace_id).await?
     })))
@@ -434,22 +444,38 @@ pub async fn export_linear_post(
     headers: HeaderMap,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
-    let run_id = verk_domain::new_id();
-    let job_id = enqueue_job(
-        &services.db,
-        EnqueueJobInput {
-            kind: "export.linear".to_string(),
-            payload: json!({ "runId": run_id, "teamId": actor.team_id }),
-            team_id: Some(actor.team_id.clone()),
-            workspace_id: Some(actor.workspace_id.clone()),
-            run_at_ms: None,
-            max_attempts: None,
-            dedupe_key: None,
-        },
-    )
-    .await?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(json!({ "runId": run_id, "jobId": job_id })),
+        Json(archive::start(&services.db, &actor).await?),
     ))
+}
+
+pub async fn export_linear_list(
+    State(services): State<AppServices>,
+    Path(team_id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    Ok(Json(archive::list(&services.db, &actor).await?))
+}
+
+pub async fn export_linear_download(
+    State(services): State<AppServices>,
+    Path((team_id, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    let bytes = archive::download(&services.db, &services.storage, &actor, &id).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"verk-export.zip\"",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        bytes,
+    )
+        .into_response())
 }

@@ -1,7 +1,7 @@
 import { CreateDialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Team } from "../lib/api";
@@ -30,14 +30,12 @@ export function CustomersPage() {
   const { team } = useOutletContext<{ team: Team }>();
   const qc = useQueryClient();
   const { toast } = useToast();
-  const reportError = useReportError();
+
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
   const [tier, setTier] = useState("Enterprise");
   const [arr, setArr] = useState("50000");
-  const [selected, setSelected] = useState<Customer | null>(null);
-  const [reqBody, setReqBody] = useState("");
-  const [shareToken, setShareToken] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const customersQuery = useQuery({
     queryKey: ["customers", team.id],
@@ -63,26 +61,8 @@ export function CustomersPage() {
     },
   });
 
-  const createReqAndShare = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!selected || !reqBody.trim()) return;
-    const req = await apiFetch<{ id: string }>(
-      `/api/teams/${team.id}/customers/${selected.id}/requests`,
-      {
-        method: "POST",
-        body: JSON.stringify({ body: reqBody }),
-      },
-    );
-    const share = await apiFetch<{ token: string }>(
-      `/api/teams/${team.id}/customers/requests/${req.id}/share`,
-      { method: "POST", body: JSON.stringify({ expiresInDays: 30 }) },
-    );
-    setReqBody("");
-    setShareToken(share.token);
-    toast({ title: "Customer request logged", tone: "success" });
-  };
-
   const customers = customersQuery.data?.customers ?? [];
+  const selected = customers.find((customer) => customer.id === selectedId);
   const totalArr = customers.reduce((sum, c) => sum + (c.arr || 0), 0);
   const enterpriseCount = customers.filter((c) => c.tier?.toLowerCase() === "enterprise").length;
 
@@ -197,10 +177,7 @@ export function CustomersPage() {
                         className={`cursor-pointer transition-colors ${
                           active ? "bg-accent-soft/50" : "hover:bg-default/45"
                         }`}
-                        onClick={() => {
-                          setSelected(c);
-                          setShareToken(null);
-                        }}
+                        onClick={() => setSelectedId(c.id)}
                       >
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-2.5">
@@ -253,48 +230,298 @@ export function CustomersPage() {
               <button
                 aria-label="Close customer details"
                 className="rounded-md p-1 text-muted hover:bg-default hover:text-foreground"
-                onClick={() => setSelected(null)}
+                onClick={() => setSelectedId(null)}
                 type="button"
               >
                 <IconX size={14} />
               </button>
             </div>
 
-            <form
-              className="mt-4 space-y-2.5"
-              onSubmit={(e) => void createReqAndShare(e).catch(reportError)}
-            >
-              <label
-                className="block text-[11px] font-semibold uppercase tracking-wider text-muted"
-                htmlFor="cust-req"
-              >
-                Customer request
-              </label>
-              <textarea
-                id="cust-req"
-                className="h-28 w-full resize-none rounded-lg border border-separator bg-field-background p-3 text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
-                onChange={(e) => setReqBody(e.target.value)}
-                placeholder="Describe the customer's request…"
-                required
-                value={reqBody}
-              />
-              <Button className="w-full" size="md" type="submit" variant="primary">
-                <IconLink size={13} />
-                Save and share request
-              </Button>
-            </form>
-
-            {shareToken && (
-              <div className="mt-4 rounded-xl border border-accent/25 bg-accent-soft p-3 text-[12px] text-accent-soft-foreground">
-                <div className="font-medium">Progress access expires in 30 days</div>
-                <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-accent/20 bg-overlay px-2.5 py-1.5 font-mono text-[11px] text-foreground">
-                  <CopyButton label="Copy access code" value={shareToken} />
-                </div>
-              </div>
-            )}
+            <CustomerDetails key={selected.id} teamId={team.id} customerId={selected.id} />
           </aside>
         )}
       </div>
     </div>
+  );
+}
+
+interface Contact {
+  id: string;
+  name: string;
+  email: string;
+}
+
+interface CustomerRequest {
+  id: string;
+  body: string;
+  status: string;
+  revision: number;
+}
+
+interface CustomerDetailsData extends Customer {
+  revision: number;
+  contacts: Contact[];
+  requests: CustomerRequest[];
+}
+
+const inputStyle =
+  "mt-1 w-full rounded-md border border-separator bg-field-background px-2 py-1.5 text-[12px]";
+
+function CustomerDetails({ teamId, customerId }: { teamId: string; customerId: string }) {
+  const root = `/api/teams/${teamId}/customers/${customerId}`;
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const reportError = useReportError();
+  const [reqBody, setReqBody] = useState("");
+  const [shared, setShared] = useState<{ id: string; token: string } | null>(null);
+  const [contact, setContact] = useState<Contact | null>(null);
+  const queryKey = ["customer", teamId, customerId];
+  const detail = useQuery({
+    queryKey,
+    queryFn: () => apiFetch<{ customer: CustomerDetailsData }>(root),
+  });
+  const refresh = () => qc.invalidateQueries({ queryKey });
+  const createRequest = useMutation({
+    mutationFn: async () => {
+      setShared(null);
+      const req = await apiFetch<{ id: string }>(`${root}/requests`, {
+        method: "POST",
+        body: JSON.stringify({ body: reqBody.trim() }),
+      });
+      setReqBody("");
+      void refresh();
+      const share = await apiFetch<{ token: string }>(
+        `/api/teams/${teamId}/customers/requests/${req.id}/share`,
+        {
+          method: "POST",
+          body: JSON.stringify({ expiresInDays: 30 }),
+        },
+      );
+      setShared({ id: req.id, token: share.token });
+    },
+    onError: reportError,
+    onSuccess: () => toast({ title: "Customer request logged", tone: "success" }),
+  });
+  const saveContact = useMutation({
+    mutationFn: ({ id, body }: { id?: string; body?: FormData }) =>
+      apiFetch(id ? `${root}/contacts/${id}` : `${root}/contacts`, {
+        method: !body ? "DELETE" : id ? "PATCH" : "POST",
+        body: body ? JSON.stringify(Object.fromEntries(body)) : undefined,
+      }),
+    onError: reportError,
+    onSuccess: async () => {
+      setContact(null);
+      await refresh();
+    },
+  });
+  if (detail.isError) return <LoadError query={detail} />;
+  if (!detail.data) return <SkeletonRows count={3} />;
+  const { contacts, requests } = detail.data.customer;
+  return (
+    <div className="space-y-4 text-[12px]">
+      <form
+        className="mt-4 space-y-2.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          createRequest.mutate();
+        }}
+      >
+        <label
+          className="block text-[11px] font-semibold uppercase tracking-wider text-muted"
+          htmlFor="cust-req"
+        >
+          Customer request
+        </label>
+        <textarea
+          id="cust-req"
+          disabled={createRequest.isPending}
+          className="h-28 w-full resize-none rounded-lg border border-separator bg-field-background p-3 text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
+          onChange={(e) => setReqBody(e.target.value)}
+          placeholder="Describe the customer's request…"
+          required
+          value={reqBody}
+        />
+        <Button
+          disabled={!reqBody.trim()}
+          loading={createRequest.isPending}
+          className="w-full"
+          size="md"
+          type="submit"
+          variant="primary"
+        >
+          <IconLink size={13} />
+          Save and share request
+        </Button>
+      </form>
+
+      {shared && requests.some((request) => request.id === shared.id) && (
+        <div className="mt-4 rounded-xl border border-accent/25 bg-accent-soft p-3 text-[12px] text-accent-soft-foreground">
+          <div className="font-medium">Progress access expires in 30 days</div>
+          <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-accent/20 bg-overlay px-2.5 py-1.5 font-mono text-[11px] text-foreground">
+            <CopyButton label="Copy access code" value={shared.token} />
+          </div>
+        </div>
+      )}
+
+      <section className="space-y-2 border-t border-separator pt-3">
+        <h3 className="font-semibold">Open requests ({requests.length})</h3>
+        {requests.map((request) => (
+          <RequestDetails key={request.id} request={request} root={root} refresh={refresh} />
+        ))}
+      </section>
+      <section className="space-y-2 border-t border-separator pt-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold">Contacts ({contacts.length})</h3>
+          <Button onClick={() => setContact({ id: "", name: "", email: "" })}>Add contact</Button>
+        </div>
+        {contacts.map((person) => (
+          <button
+            key={person.id}
+            type="button"
+            className="block w-full rounded-md p-2 text-left hover:bg-default"
+            onClick={() => setContact(person)}
+          >
+            {person.name}
+            <span className="block break-all text-muted">{person.email}</span>
+          </button>
+        ))}
+        {contact && (
+          <form
+            className="space-y-2"
+            key={contact.id}
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveContact.mutate({ id: contact.id, body: new FormData(e.currentTarget) });
+            }}
+          >
+            <label className="block">
+              Contact name
+              <input className={inputStyle} name="name" required defaultValue={contact.name} />
+            </label>
+            <label className="block">
+              Contact email
+              <input
+                className={inputStyle}
+                name="email"
+                type="email"
+                required
+                defaultValue={contact.email}
+              />
+            </label>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" loading={saveContact.isPending}>
+                Save contact
+              </Button>
+              <Button onClick={() => setContact(null)}>Cancel</Button>
+              {contact.id && (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    if (window.confirm("Remove this contact?"))
+                      saveContact.mutate({ id: contact.id });
+                  }}
+                >
+                  Remove
+                </Button>
+              )}
+            </div>
+          </form>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function RequestDetails({
+  root,
+  request,
+  refresh,
+}: {
+  root: string;
+  request: CustomerRequest;
+  refresh: () => Promise<void>;
+}) {
+  const path = `${root}/requests/${request.id}`;
+  const reportError = useReportError();
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<{ body: string; revision: number } | null>(null);
+  const history = useQuery({
+    queryKey: ["request-history", path],
+    enabled: open,
+    queryFn: () =>
+      apiFetch<{ updates: Array<{ id: string; body: string; published: boolean }> }>(
+        `${path}/updates`,
+      ),
+  });
+  const change = useMutation({
+    mutationFn: (action: "note" | "archive") =>
+      apiFetch(path, {
+        method: action === "archive" ? "DELETE" : "PATCH",
+        ifMatchRevision: draft?.revision ?? request.revision,
+        body:
+          action === "note"
+            ? JSON.stringify({ updateBody: draft?.body.trim(), published: false })
+            : undefined,
+      }),
+    onError: (error) => {
+      reportError(error);
+      void refresh();
+      void history.refetch();
+    },
+    onSuccess: async (_, action) => {
+      setDraft(null);
+      await refresh();
+      if (action === "note") await history.refetch();
+    },
+  });
+  const stale = draft && draft.revision !== request.revision;
+  return (
+    <details
+      className="space-y-2 rounded-lg border border-separator bg-overlay p-3"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary className="cursor-pointer break-words font-medium">{request.body}</summary>
+      {history.isError && <LoadError query={history} />}
+      {history.data?.updates.map((item) => (
+        <p key={item.id} className="break-words">
+          <span className="text-muted">{item.published ? "Published" : "Internal"} ? </span>
+          {item.body}
+        </p>
+      ))}
+      <label className="block">
+        Internal note
+        <textarea
+          className={inputStyle}
+          value={draft?.body ?? ""}
+          disabled={change.isPending}
+          onChange={(e) =>
+            setDraft({ body: e.target.value, revision: draft?.revision ?? request.revision })
+          }
+        />
+      </label>
+      {stale && (
+        <Button onClick={() => setDraft({ ...draft, revision: request.revision })}>
+          Use latest revision after review
+        </Button>
+      )}
+      <div className="flex gap-2">
+        <Button
+          disabled={!draft?.body.trim() || Boolean(stale) || change.isPending}
+          onClick={() => change.mutate("note")}
+        >
+          Save note
+        </Button>
+        <Button
+          variant="ghost"
+          disabled={Boolean(draft?.body) || change.isPending}
+          onClick={() => {
+            if (window.confirm("Archive this request and revoke its progress link?"))
+              change.mutate("archive");
+          }}
+        >
+          Archive request
+        </Button>
+      </div>
+    </details>
   );
 }

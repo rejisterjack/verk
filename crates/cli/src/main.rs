@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
-use verk_services::operations::{build_diagnostics_bundle, create_backup, restore_backup};
+use verk_services::operations::{build_diagnostics_bundle, create_backup, restore_offline};
 use verk_services::{AppConfig, AppServices};
 
 #[derive(Parser)]
@@ -122,8 +122,14 @@ async fn main() -> anyhow::Result<()> {
         }
         Commands::Restore { file } => {
             config.ensure_dirs()?;
-            let restored = restore_backup(&file, &config.db_path).await?;
-            println!("Restored database cleanly to {}", restored.display());
+            config.ensure_dirs()?;
+            if let Some(previous) = restore_offline(&file, &config.db_path)
+                .await
+                .map_err(anyhow::Error::msg)?
+            {
+                println!("Previous database preserved at {}", previous.display());
+            }
+            println!("Restored database to {}", config.db_path.display());
         }
         Commands::Migrate => {
             let services = AppServices::initialize(config.clone()).await?;

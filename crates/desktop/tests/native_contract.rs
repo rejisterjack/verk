@@ -11,6 +11,8 @@ fn temporary_dir(name: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("verk-desktop-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).unwrap();
+    #[cfg(unix)]
+    let path = path.canonicalize().unwrap();
     path
 }
 
@@ -80,17 +82,34 @@ fn readiness_probe_and_deep_links_are_deterministic() {
     );
 }
 
-#[test]
-fn pending_restore_is_applied_before_sqlite_opens_and_preserves_sidecars() {
+#[tokio::test]
+async fn pending_restore_is_applied_before_sqlite_opens_and_preserves_sidecars() {
     let root = temporary_dir("rollback");
     let database = root.join("verk.db");
     let wal = root.join("verk.db-wal");
     std::fs::write(&database, b"current").unwrap();
     std::fs::write(&wal, b"wal").unwrap();
-    std::fs::write(pending_restore_path(&database), b"restored").unwrap();
+    let mut cfg = verk_services::AppConfig::from_env();
+    cfg.data_dir = root.join("source");
+    cfg.db_path = cfg.data_dir.join("source.db");
+    cfg.backups_dir = cfg.data_dir.join("backups");
+    cfg.logs_dir = cfg.data_dir.join("logs");
+    cfg.files_dir = cfg.data_dir.join("files");
+    let services = verk_services::AppServices::initialize(cfg).await.unwrap();
+    let staged = pending_restore_path(&database);
+    std::fs::write(&staged, b"corrupt").unwrap();
+    assert!(apply_pending_restore(&database).await.is_err());
+    assert_eq!(std::fs::read(&database).unwrap(), b"current");
+    std::fs::remove_file(&staged).unwrap();
+    services.db.backup_to(&staged).await.unwrap();
+    // Wait for SQLx to close the SQLite handles before deleting the fixture on Windows.
+    services.db.reader().close().await;
+    services.db.writer().close().await;
+    drop(services);
+    let expected = std::fs::read(&staged).unwrap();
 
-    let safety = apply_pending_restore(&database).unwrap().unwrap();
-    assert_eq!(std::fs::read(&database).unwrap(), b"restored");
+    let safety = apply_pending_restore(&database).await.unwrap().unwrap();
+    assert_eq!(std::fs::read(&database).unwrap(), expected);
     assert_eq!(std::fs::read(&safety).unwrap(), b"current");
     let mut safety_wal = safety.as_os_str().to_os_string();
     safety_wal.push("-wal");

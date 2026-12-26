@@ -8,6 +8,7 @@
     "typecheck": "bunx tsc --noEmit --strict --lib ES2022,DOM verk.ts generated-types.ts"
   },
   "devDependencies": {
+    "graphql": "^16",
     "typescript": "^5.9.3"
   }
 }

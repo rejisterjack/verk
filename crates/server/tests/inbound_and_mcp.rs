@@ -52,7 +52,7 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
     Arc::make_mut(&mut services.config)
         .inbound_security
         .github_webhook_secret = Some("unused".to_string());
-    let app = build_router(services);
+    let app = build_router(services.clone());
 
     // Register & create two teams
     let (st, cookie, _) = call_app(
@@ -183,7 +183,77 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
     let gh: Value = serde_json::from_str(&gh_txt).unwrap();
     assert_eq!(gh["linked"], 1);
 
-    // 4. Move ALP-1 -> Beta team (becomes BET-1, while ALP-1 alias still resolves!)
+    let mut tx = services.db.begin_write().await.unwrap();
+    sqlx::query(
+        r#"UPDATE "Team" SET "githubMergeCompletes"=1, "githubRepo"='acme/repo' WHERE "id"=?"#,
+    )
+    .bind(&t1_id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    for (repo, completed) in [("acme/other", 0), ("acme/repo", 1), ("acme/repo", 0)] {
+        let payload = json!({
+            "action": "closed",
+            "repository": { "full_name": repo },
+            "pull_request": {
+                "title": "Fix ALP-1 edge case",
+                "html_url": "https://github.com/acme/repo/pull/42",
+                "merged": true
+            }
+        })
+        .to_string();
+        let sig = sign_webhook_payload("unused", &payload);
+        let (status, _, text) = call_app(
+            &app,
+            "POST",
+            "/api/github/webhook",
+            None,
+            &[
+                ("x-github-event", "pull_request"),
+                ("x-hub-signature-256", &sig),
+            ],
+            Some(payload),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let result: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(result["linked"], 0);
+        assert_eq!(result["completed"], completed, "{text}");
+    }
+    let (_, _, text) = call_app(
+        &app,
+        "GET",
+        &format!("/api/teams/{t1_id}/issues/{id1}"),
+        Some(&cookie),
+        &[],
+        None,
+    )
+    .await;
+    let result: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result["issue"]["status"], "DONE");
+    assert_eq!(result["issue"]["revision"], 2);
+    let (_, _, text) = call_app(
+        &app,
+        "GET",
+        &format!("/api/teams/{t1_id}/workflow"),
+        Some(&cookie),
+        &[],
+        None,
+    )
+    .await;
+    let workflow: Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        workflow["statuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|column| column["id"] == result["issue"]["workflowStatusId"]
+                && column["type"] == "completed")
+    );
+
+    // 4. Move ALP-1 -> Beta team (becomes BET-1, the old team must not expose the moved record)
     let (st, _, move_txt) = call_app(
         &app,
         "POST",
@@ -196,6 +266,50 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
     assert_eq!(st, StatusCode::OK);
     let moved: Value = serde_json::from_str(&move_txt).unwrap();
     assert_eq!(moved["identifier"], "BET-1");
+
+    for old in ["ALP-1", id1] {
+        let (status, _, _) = call_app(
+            &app,
+            "GET",
+            &format!("/api/teams/{t1_id}/issues/{old}"),
+            Some(&cookie),
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (_, _, text) = call_app(
+        &app,
+        "GET",
+        &format!("/api/teams/{t2_id}/issues/{id1}"),
+        Some(&cookie),
+        &[],
+        None,
+    )
+    .await;
+    let transferred: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(transferred["issue"]["status"], "DONE");
+    let (_, _, text) = call_app(
+        &app,
+        "GET",
+        &format!("/api/teams/{t2_id}/workflow"),
+        Some(&cookie),
+        &[],
+        None,
+    )
+    .await;
+    let workflow: Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        workflow["statuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |column| column["id"] == transferred["issue"]["workflowStatusId"]
+                    && column["type"] == "completed"
+            )
+    );
 
     // 5. Public Ask link rotate & anonymous submission into triage
     let (st, _, ask_txt) = call_app(

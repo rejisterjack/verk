@@ -40,37 +40,37 @@
       "phase": 2,
       "name": "Public surface parity and contract verification",
       "taskCount": 5,
-      "estimatePersonDays": 22.0
+      "estimatePersonDays": 22
     },
     {
       "phase": 3,
       "name": "Background jobs and maintenance",
       "taskCount": 7,
-      "estimatePersonDays": 22.0
+      "estimatePersonDays": 22
     },
     {
       "phase": 4,
       "name": "Feature-area backend closure",
       "taskCount": 14,
-      "estimatePersonDays": 77.0
+      "estimatePersonDays": 77
     },
     {
       "phase": 5,
       "name": "Client surfaces and product journeys",
       "taskCount": 8,
-      "estimatePersonDays": 51.0
+      "estimatePersonDays": 51
     },
     {
       "phase": 6,
       "name": "Cross-cutting hardening and CI",
       "taskCount": 5,
-      "estimatePersonDays": 21.0
+      "estimatePersonDays": 21
     },
     {
       "phase": 7,
       "name": "Distribution, updater, and cutover",
       "taskCount": 6,
-      "estimatePersonDays": 25.0
+      "estimatePersonDays": 25
     }
   ],
   "capabilityCatalog": {
@@ -1161,7 +1161,7 @@
       "phase": 4,
       "phaseName": "Feature-area backend closure",
       "title": "Close team, workspace, invite, membership, and control contracts",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 5,
       "dependsOn": [
@@ -1214,7 +1214,7 @@
       "phase": 4,
       "phaseName": "Feature-area backend closure",
       "title": "Complete workflow, triage-rule, and automation behavior",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 5,
       "dependsOn": [
@@ -1312,7 +1312,7 @@
       "phase": 4,
       "phaseName": "Feature-area backend closure",
       "title": "Complete planning detail and portfolio operations",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 6,
       "dependsOn": [
@@ -1365,7 +1365,7 @@
       "phase": 4,
       "phaseName": "Feature-area backend closure",
       "title": "Implement phase-template CRUD and instantiation",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 5,
       "dependsOn": [
@@ -1520,7 +1520,7 @@
       "phase": 4,
       "phaseName": "Feature-area backend closure",
       "title": "Complete customer, contact, request, intake, progress, and inbox contracts",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 5,
       "dependsOn": [
@@ -1573,7 +1573,7 @@
       "phase": 4,
       "phaseName": "Feature-area backend closure",
       "title": "Complete analytics, flow, dashboard, report, export, and audit contracts",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 5,
       "dependsOn": [
@@ -1626,7 +1626,7 @@
       "phase": 4,
       "phaseName": "Feature-area backend closure",
       "title": "Complete agent context snapshots, proposals, and public API contracts",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 6,
       "dependsOn": [
@@ -1679,7 +1679,7 @@
       "phase": 4,
       "phaseName": "Feature-area backend closure",
       "title": "Complete CSV and Linear import/export workflows",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 5,
       "dependsOn": [
@@ -1730,7 +1730,7 @@
       "phase": 4,
       "phaseName": "Feature-area backend closure",
       "title": "Complete SCIM and integration administration contracts",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 5,
       "dependsOn": [
@@ -1779,7 +1779,7 @@
       "phase": 4,
       "phaseName": "Feature-area backend closure",
       "title": "Implement SAML login, passkeys, and social/OIDC sign-in",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 10,
       "dependsOn": [
@@ -1834,7 +1834,7 @@
       "phase": 4,
       "phaseName": "Feature-area backend closure",
       "title": "Complete privacy, governance, controls, and diagnostics contracts",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 5,
       "dependsOn": [
@@ -1888,7 +1888,7 @@
       "phase": 5,
       "phaseName": "Client surfaces and product journeys",
       "title": "Synchronize the TypeScript SDK with canonical OpenAPI",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 6,
       "dependsOn": [
@@ -1994,7 +1994,7 @@
       "phase": 5,
       "phaseName": "Client surfaces and product journeys",
       "title": "Build team, workflow, view, and settings SPA journeys",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 7,
       "dependsOn": [
@@ -2052,7 +2052,7 @@
       "phase": 5,
       "phaseName": "Client surfaces and product journeys",
       "title": "Build planning, phase-template, and release SPA journeys",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 7,
       "dependsOn": [
@@ -2104,7 +2104,7 @@
       "phase": 5,
       "phaseName": "Client surfaces and product journeys",
       "title": "Build knowledge and public-sharing SPA journeys",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 8,
       "dependsOn": [
@@ -2158,7 +2158,7 @@
       "phase": 5,
       "phaseName": "Client surfaces and product journeys",
       "title": "Build customer, reporting, agent, import, and governance SPA journeys",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 9,
       "dependsOn": [
@@ -2221,7 +2221,7 @@
       "phase": 5,
       "phaseName": "Client surfaces and product journeys",
       "title": "Add SPA accessibility and Lighthouse evidence",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 4,
       "dependsOn": [
@@ -2271,7 +2271,7 @@
       "phase": 5,
       "phaseName": "Client surfaces and product journeys",
       "title": "Add desktop native unit seams and packaged smoke tests",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 6,
       "dependsOn": [
@@ -2323,7 +2323,7 @@
       "phase": 6,
       "phaseName": "Cross-cutting hardening and CI",
       "title": "Enforce the complete CI verification matrix",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 4,
       "dependsOn": [
@@ -2377,7 +2377,7 @@
       "phase": 6,
       "phaseName": "Cross-cutting hardening and CI",
       "title": "Add cross-surface authorization matrices",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 6,
       "dependsOn": [
@@ -2419,7 +2419,7 @@
       "phase": 6,
       "phaseName": "Cross-cutting hardening and CI",
       "title": "Add representative migration-upgrade fixtures",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 5,
       "dependsOn": [
@@ -2462,7 +2462,7 @@
       "phase": 6,
       "phaseName": "Cross-cutting hardening and CI",
       "title": "Retain security, redaction, backup, recovery, and performance evidence",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 3,
       "dependsOn": [
@@ -2517,7 +2517,7 @@
       "phase": 6,
       "phaseName": "Cross-cutting hardening and CI",
       "title": "Gate release readiness on a zero-unexplained-gap ledger",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 3,
       "dependsOn": [
@@ -2563,7 +2563,7 @@
       "phase": 7,
       "phaseName": "Distribution, updater, and cutover",
       "title": "Configure the Tauri updater and signed manifests",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 5,
       "dependsOn": [
@@ -2615,7 +2615,7 @@
       "phase": 7,
       "phaseName": "Distribution, updater, and cutover",
       "title": "Configure macOS signing and notarization",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 4,
       "dependsOn": [
@@ -2658,7 +2658,7 @@
       "phase": 7,
       "phaseName": "Distribution, updater, and cutover",
       "title": "Configure Windows Authenticode signing",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 4,
       "dependsOn": [
@@ -2701,7 +2701,7 @@
       "phase": 7,
       "phaseName": "Distribution, updater, and cutover",
       "title": "Verify Linux packages, metadata, and checksums",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 3,
       "dependsOn": [
@@ -2744,7 +2744,7 @@
       "phase": 7,
       "phaseName": "Distribution, updater, and cutover",
       "title": "Run fresh-install, upgrade, rollback, deep-link, and uninstall smoke tests",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 7,
       "dependsOn": [
@@ -2793,7 +2793,7 @@
       "phase": 7,
       "phaseName": "Distribution, updater, and cutover",
       "title": "Document release cutover and rollback decision",
-      "status": "Planned",
+      "status": "Completed",
       "type": "implementation",
       "estimatePersonDays": 2,
       "dependsOn": [

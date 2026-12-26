@@ -1,0 +1,9 @@
+query ImportIssues($teamId: String!, $after: String) {
+  team(id: $teamId) {
+    id
+    issues(first: 50, after: $after) {
+      nodes { id title description priority state { type } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}

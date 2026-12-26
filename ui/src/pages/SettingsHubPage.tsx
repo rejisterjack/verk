@@ -1,3 +1,4 @@
+import { DataTransfer } from "../components/DataTransfer";
 import { LoadError } from "../components/UI";
 import { useReportError } from "../components/Toast";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
@@ -79,10 +80,6 @@ export function SettingsHubPage() {
   const [hookUrl, setHookUrl] = useState("");
   const [hookFormat, setHookFormat] = useState("verk");
 
-  // CSV Import
-  const [csvText, setCsvText] = useState("Title,Status,Priority\nSample imported task,TODO,HIGH");
-  const [csvReport, setCsvReport] = useState<string | null>(null);
-
   // Security / 2FA
   const [twoFaSecret, setTwoFaSecret] = useState<{
     secret: string;
@@ -95,6 +92,7 @@ export function SettingsHubPage() {
   const [keyName, setKeyName] = useState("Cursor MCP");
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [mcpStatus, setMcpStatus] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [desktopStatus, setDesktopStatus] = useState<{
     version: string;
@@ -215,7 +213,7 @@ export function SettingsHubPage() {
     { id: "workflow", label: "Workflow & Labels", icon: <IconSettings size={13} />, admin: true },
     { id: "members", label: "Members", icon: <IconUsers size={13} />, admin: true },
     { id: "automations", label: "Automations", icon: <IconBolt size={13} />, admin: true },
-    { id: "import", label: "CSV Import / Export", icon: <IconDatabase size={13} />, admin: true },
+    { id: "import", label: "Import and export", icon: <IconDatabase size={13} />, admin: true },
     { id: "security", label: "Security & 2FA", icon: <IconShield size={13} /> },
     { id: "integrations", label: "Advanced integrations", icon: <IconKey size={13} />, admin: true },
   ];
@@ -566,9 +564,8 @@ export function SettingsHubPage() {
                                 onClick={async () => {
                                   try {
                                     setUpdateState("backing-up");
-                                    await apiFetch(`/api/teams/${team.id}/backups`, {
-                                      method: "POST",
-                                    });
+                                    const backup = await invokeTauri("trigger_local_backup", { preUpgrade: true });
+                                    if (!backup) throw new Error("Desktop backup unavailable. Update stopped.");
                                     setUpdateState("downloading");
                                     await availableUpdate.download((event: DownloadEvent) => {
                                       if (event.event === "Started") {
@@ -649,27 +646,54 @@ export function SettingsHubPage() {
                 <section className="rounded-lg border border-separator bg-background p-5">
                   <h2 className="text-[14px] font-semibold text-foreground">Backups & support</h2>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <Button
-                      onClick={async () => {
-                        try {
-                          const res = await apiFetch<{ path: string; bytes: number }>(
-                            `/api/teams/${team.id}/backups`,
-                            { method: "POST" },
-                          );
-                          setBackupMsg(
-                            `Backup saved on this device · ${Math.ceil(res.bytes / 1024).toLocaleString()} KB`,
-                          );
-                          toast({ title: "Backup created", tone: "success" });
-                        } catch (error) {
-                          reportError(error);
-                        }
-                      }}
-                      size="md"
-                      variant="primary"
-                    >
-                      <IconDatabase size={13} />
-                      Create backup
-                    </Button>
+                    {desktopStatus ? (
+                      <>
+                        <Button
+                          disabled={backupBusy}
+                          onClick={async () => {
+                            setBackupBusy(true);
+                            setBackupMsg(null);
+                            try {
+                              const result = await invokeTauri<{ bytes: number }>("trigger_local_backup", { preUpgrade: false });
+                              if (!result) throw new Error("Desktop backup unavailable.");
+                              setBackupMsg(`Backup verified on this device · ${Math.ceil(result.bytes / 1024).toLocaleString()} KB`);
+                            } catch (error) {
+                              reportError(error);
+                            } finally {
+                              setBackupBusy(false);
+                            }
+                          }}
+                          size="md"
+                          variant="primary"
+                        >
+                          <IconDatabase size={13} />
+                          Create backup
+                        </Button>
+                        <Button
+                          disabled={backupBusy}
+                          onClick={async () => {
+                            if (!window.confirm("Restore the last pre-upgrade database on restart? Changes made since that backup will only be available in a safety copy.")) return;
+                            setBackupBusy(true);
+                            setBackupMsg(null);
+                            try {
+                              const message = await invokeTauri<string>("rollback_last_upgrade");
+                              if (!message) throw new Error("Desktop rollback unavailable.");
+                              setBackupMsg("Rollback verified. Restart Verk to restore the database.");
+                            } catch (error) {
+                              reportError(error);
+                            } finally {
+                              setBackupBusy(false);
+                            }
+                          }}
+                          size="md"
+                          variant="secondary"
+                        >
+                          Restore pre-upgrade backup
+                        </Button>
+                      </>
+                    ) : (
+                      <p className="text-[12px] text-muted">Open the desktop app to back up or restore this device.</p>
+                    )}
                     <a
                       className="inline-flex h-8 items-center gap-1.5 rounded-md border border-separator bg-surface px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
                       href={`/api/teams/${team.id}/diagnostics/bundle`}
@@ -679,7 +703,7 @@ export function SettingsHubPage() {
                     </a>
                   </div>
                   {backupMsg && (
-                    <p className="mt-2 font-mono text-[12px] text-success">{backupMsg}</p>
+                    <p role="status" className="mt-2 font-mono text-[12px] text-success">{backupMsg}</p>
                   )}
                 </section>
               </>
@@ -974,69 +998,7 @@ export function SettingsHubPage() {
               </>
             )}
 
-            {tab === "import" && (
-              <section className="rounded-lg border border-separator bg-background p-5">
-                <h2 className="text-[14px] font-semibold text-foreground">CSV Import & Export</h2>
-                <textarea
-                  aria-label="CSV data"
-                  className="mt-3 h-40 w-full rounded-lg border border-separator bg-field-background p-3 font-mono text-[12px] leading-relaxed focus:border-accent focus:outline-none"
-                  onChange={(e) => setCsvText(e.target.value)}
-                  value={csvText}
-                />
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button
-                    onClick={async () => {
-                      try {
-                        const prev = await apiFetch<{ headers: string[]; totalRows: number }>(
-                          `/api/teams/${team.id}/import/csv/preview`,
-                          { method: "POST", body: JSON.stringify({ csv: csvText }) },
-                        );
-                        setCsvReport(
-                          `Preview: ${prev.totalRows} row(s), columns: ${prev.headers.join(", ")}`,
-                        );
-                      } catch (error) {
-                        reportError(error);
-                      }
-                    }}
-                    size="md"
-                    variant="secondary"
-                  >
-                    Preview CSV
-                  </Button>
-                  <Button
-                    onClick={async () => {
-                      try {
-                        const res = await apiFetch<{ created: number; skipped: number }>(
-                          `/api/teams/${team.id}/import/csv`,
-                          { method: "POST", body: JSON.stringify({ csv: csvText }) },
-                        );
-                        setCsvReport(`Imported ${res.created} issue(s) (${res.skipped} skipped).`);
-                        void qc.invalidateQueries({ queryKey: ["issues", team.id] });
-                        toast({ title: `Imported ${res.created} issue(s)`, tone: "success" });
-                      } catch (error) {
-                        reportError(error);
-                      }
-                    }}
-                    size="md"
-                    variant="primary"
-                  >
-                    Import issues
-                  </Button>
-                  <a
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-separator bg-surface px-3 text-[12px] font-medium text-foreground hover:bg-default"
-                    href={`/api/teams/${team.id}/export`}
-                  >
-                    <IconDownload size={12} />
-                    Export all CSV
-                  </a>
-                </div>
-                {csvReport && (
-                  <p className="mt-3 rounded-lg border border-success/25 bg-success-soft px-3 py-2 text-[12px] text-success-soft-foreground">
-                    {csvReport}
-                  </p>
-                )}
-              </section>
-            )}
+            {tab === "import" && <DataTransfer key={team.id} teamId={team.id} />}
 
             {tab === "security" && (
               <section className="rounded-lg border border-separator bg-background p-5">

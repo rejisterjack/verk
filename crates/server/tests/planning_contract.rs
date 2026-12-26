@@ -2,10 +2,10 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 use tower::ServiceExt;
-use verk_domain::{AuthVia, DomainError, Principal, Role, TeamActor};
+use verk_domain::{DomainError, Principal, Role, TeamActor};
 use verk_server::build_router;
 use verk_services::AppServices;
-use verk_services::auth::register_user;
+use verk_services::auth::{authenticate_session, register_user};
 use verk_services::phase_templates::{
     CreatePhaseTemplateInput, PhaseTemplatePhaseInput, UpdatePhaseTemplateInput,
     create_phase_template, delete_phase_template, instantiate_phase_template, list_phase_templates,
@@ -15,18 +15,6 @@ use verk_services::phase4_areas1_4::accept_team_invite;
 use verk_services::planning::{create_project, create_project_phase, list_project_phases};
 use verk_services::planning_extra::{add_phase_requirement, transition_phase_checked};
 use verk_services::teams::{CreateTeamInput, TeamSummary, create_team, invite_team_member};
-
-fn principal_from_auth(auth: &verk_services::auth::AuthResult) -> Principal {
-    Principal {
-        user_id: auth.user.id.clone(),
-        email: auth.user.email.clone(),
-        name: auth.user.name.clone(),
-        via: AuthVia::Session,
-        api_key_id: None,
-        service_account_id: None,
-        scopes: Vec::new(),
-    }
-}
 
 fn actor(principal: &Principal, team: &TeamSummary, role: Role) -> TeamActor {
     TeamActor {
@@ -169,7 +157,9 @@ async fn phase_template_crud_is_workspace_scoped_and_instantiation_is_atomic_dee
     )
     .await
     .unwrap();
-    let owner = principal_from_auth(&owner_auth);
+    let owner = authenticate_session(&services.db, &owner_auth.session_token)
+        .await
+        .unwrap();
     let team_a = create_test_team(&services, &owner, "Team A", "TMA", None).await;
     let team_b = create_test_team(
         &services,
@@ -191,7 +181,9 @@ async fn phase_template_crud_is_workspace_scoped_and_instantiation_is_atomic_dee
     )
     .await
     .unwrap();
-    let member = principal_from_auth(&member_auth);
+    let member = authenticate_session(&services.db, &member_auth.session_token)
+        .await
+        .unwrap();
     let invite = invite_team_member(&services.db, &actor_a, &member.email, Role::Member)
         .await
         .unwrap();
@@ -339,7 +331,9 @@ async fn phase_gate_rejects_cross_team_stale_invalid_and_unauthorized_override()
     )
     .await
     .unwrap();
-    let principal = principal_from_auth(&auth);
+    let principal = authenticate_session(&services.db, &auth.session_token)
+        .await
+        .unwrap();
     let team_a = create_test_team(&services, &principal, "Gate A", "GTA", None).await;
     let team_b = create_test_team(
         &services,

@@ -1,3 +1,4 @@
+import { IssueSchedule } from "../components/IssueSchedule";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
 import { Dialog } from "../components/Dialog";
@@ -1244,6 +1245,10 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                   </span>
                 </div>
               </div>
+
+              {team.role !== "GUEST" && !selected.archivedAt && (
+                <IssueSchedule key={selected.id} teamId={team.id} issueId={selected.id} />
+              )}
 
               {/* Description with Write / Preview toggle */}
               <div className="mt-4">

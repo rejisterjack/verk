@@ -80,7 +80,7 @@ function isEditableTarget(el: EventTarget | null): boolean {
 }
 
 export function Layout() {
-  const { teamSlug } = useParams<{ teamSlug: string }>();
+  const { teamSlug, identifier } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -154,15 +154,21 @@ export function Layout() {
   }, [toggleTheme]);
 
   const teams = meQuery.data?.teams ?? [];
-  const activeTeam = teams.find((t) => t.slug === teamSlug || t.id === teamSlug) ?? teams[0];
+  const linkedTeams = identifier
+    ? teams.filter((t) => t.key.toUpperCase() === identifier.slice(0, identifier.lastIndexOf("-")).toUpperCase())
+    : [];
+  const activeTeam = identifier
+    ? linkedTeams[0]
+    : teams.find((t) => t.slug === teamSlug || t.id === teamSlug) ?? teams[0];
 
   // Live sidebar counters (quiet, cached)
   const inboxQuery = useQuery({
     queryKey: ["inbox", activeTeam?.id],
     enabled: Boolean(activeTeam?.id),
     staleTime: 30_000,
+    refetchInterval: 60_000,
     queryFn: () =>
-      apiFetch<{ notifications: Array<{ readAt: string | null }> }>(
+      apiFetch<{ notifications: Array<{ readAt: string | null; snoozedUntil?: string | null }> }>(
         `/api/teams/${activeTeam!.id}/inbox`,
       ),
   });
@@ -175,7 +181,7 @@ export function Layout() {
       apiFetch<{ issues: Array<{ id: string }> }>(`/api/teams/${activeTeam!.id}/triage`),
   });
 
-  const unreadCount = (inboxQuery.data?.notifications ?? []).filter((n) => !n.readAt).length;
+  const unreadCount = (inboxQuery.data?.notifications ?? []).filter((n) => !n.readAt && !(n.snoozedUntil && Date.parse(n.snoozedUntil) > Date.now())).length;
   const triageCount = (triageQuery.data?.issues ?? []).length;
 
   // Global keyboard shortcuts (G-chords, [, /, ?)
@@ -260,9 +266,21 @@ export function Layout() {
     );
   }
   if (meQuery.isError) {
-    return <Navigate replace to="/login" />;
+    return <Navigate replace to="/login" state={{ identifier }} />;
   }
 
+  if (identifier) {
+    if (!/^[a-z0-9_]+-[1-9]\d*$/i.test(identifier) || linkedTeams.length !== 1 || !activeTeam) {
+      return (
+        <main className="flex h-dvh flex-col items-center justify-center gap-3">
+          <h1 className="font-semibold">Could not match this issue to a team</h1>
+          <p className="text-sm text-muted">Check the issue key and your team access.</p>
+          <NavLink className="text-accent underline" to={teams[0] ? `/t/${teams[0].slug}/issues` : "/onboarding"}>Open Verk</NavLink>
+        </main>
+      );
+    }
+    return <Navigate replace to={`/t/${activeTeam.slug}/issues?issue=${encodeURIComponent(identifier.toUpperCase())}`} />;
+  }
   if (!activeTeam) {
     return <Navigate replace to="/onboarding" />;
   }

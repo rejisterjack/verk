@@ -26,6 +26,7 @@ verk-domain.workspace = true
 verk-services.workspace = true
 
 [dev-dependencies]
+sqlx.workspace = true
 base64.workspace = true
 sha2.workspace = true
 zip.workspace = true

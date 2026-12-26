@@ -1121,11 +1121,21 @@ pub async fn get_context_snapshot(
         r#"
             SELECT "id", "kind", "targetId", "tokenBudget", "tokenEstimate", "contentHash",
                    "manifest", COALESCE("markdown", ''), "createdAt"
-            FROM "ContextSnapshot" WHERE "id" = ? AND "teamId" = ?
+            FROM "ContextSnapshot" s WHERE s."id" = ? AND s."teamId" = ?
+            AND NOT EXISTS (
+                SELECT 1 FROM "ContextSnapshotItem" item
+                LEFT JOIN "Issue" i ON i."id"=item."sourceId" AND i."teamId"=s."teamId"
+                WHERE item."snapshotId"=s."id" AND item."sourceType"='issue'
+                  AND (i."id" IS NULL OR (i."visibility"='RESTRICTED' AND NOT ?
+                    AND i."creatorId" != ? AND coalesce(i."assigneeId", '') != ?))
+            )
             "#,
     )
     .bind(snapshot_id)
     .bind(&actor.team_id)
+    .bind(actor.role >= Role::Admin)
+    .bind(&actor.principal.user_id)
+    .bind(&actor.principal.user_id)
     .fetch_optional(db.reader())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;

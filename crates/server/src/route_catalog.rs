@@ -5,7 +5,8 @@ use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use verk_services::AppServices;
 
 use crate::{
-    collab, graphql, mcp, rest, rest_extra, rest_inbound, rest_phase4, rest_phase4_b, rest_wave2,
+    collab, graphql, mcp, rest, rest_completion, rest_extra, rest_inbound, rest_phase4,
+    rest_phase4_b, rest_wave2,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
@@ -150,7 +151,7 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/workspaces/{workspaceId}/members/{membershipId}", PATCH => rest_phase4::workspace_member_patch, DELETE => rest_phase4::workspace_member_delete);
     route!(builder, "/api/workspaces/{workspaceId}/controls", GET => rest_phase4_b::workspace_controls_get, PUT => rest_phase4_b::workspace_controls_put);
     route!(builder, "/api/teams/{teamId}/issues/{issueId}/sub-issues", GET => rest_phase4::sub_issues_get);
-    route!(builder, "/api/teams/{teamId}/issues/{issueId}/schedule", POST => rest_phase4::issue_schedule_post);
+    route!(builder, "/api/teams/{teamId}/issues/{issueId}/schedule", GET => rest_phase4::issue_schedule_get, POST => rest_phase4::issue_schedule_post);
     route!(builder, "/api/teams/{teamId}/relations/{relationId}", DELETE => rest_phase4::relation_delete);
     route!(builder, "/api/teams/{teamId}/attachments/{attachmentId}", DELETE => rest_phase4::attachment_delete);
     route!(builder, "/api/teams/{teamId}/drafts/{draftId}", DELETE => rest_phase4::draft_delete);
@@ -159,7 +160,7 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/triage/rules", GET => rest_phase4::triage_rules_list, POST => rest_phase4::triage_rules_create);
     route!(builder, "/api/teams/{teamId}/my-issues", GET => rest_phase4::my_issues_get);
     route!(builder, "/api/teams/{teamId}/search/reindex", GET => rest_phase4::search_reindex_get, POST => rest_phase4::search_reindex_post);
-    route!(builder, "/api/teams/{teamId}/projects/{projectId}", PATCH => rest_wave2::planning_project_patch);
+    route!(builder, "/api/teams/{teamId}/projects/{projectId}", GET => rest_completion::project_get, PATCH => rest_wave2::planning_project_patch);
     route!(builder, "/api/teams/{teamId}/phases/{phaseId}/requirements", POST => rest_wave2::planning_phase_requirements_post);
     route!(builder, "/api/teams/{teamId}/phase-requirements/{reqId}/satisfy", POST => rest_wave2::planning_phase_requirement_satisfy_post);
     route!(builder, "/api/teams/{teamId}/pipelines/{pipelineId}/notes", POST => rest_phase4_b::release_notes_post);
@@ -194,7 +195,7 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/cycles", GET => rest::cycles_list, POST => rest::cycles_create);
     route!(builder, "/api/teams/{teamId}/cycles/{cycleId}/history", GET => rest::cycle_history_get);
     route!(builder, "/api/teams/{teamId}/projects", GET => rest::projects_list, POST => rest::projects_create);
-    route!(builder, "/api/teams/{teamId}/projects/{projectId}/archive", POST => rest::project_archive_post);
+    route!(builder, "/api/teams/{teamId}/projects/{projectId}/archive", POST => rest::project_archive_post, DELETE => rest_completion::project_unarchive_delete);
     route!(builder, "/api/teams/{teamId}/projects/{projectId}/phases", GET => rest::project_phases_list, POST => rest::project_phases_create);
     route!(builder, "/api/teams/{teamId}/initiatives", GET => rest::initiatives_list, POST => rest::initiatives_create);
     route!(builder, "/api/teams/{teamId}/releases", GET => rest::releases_list, POST => rest::releases_create);
@@ -207,9 +208,17 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/projects/{projectId}/phases/from-template", POST => rest_wave2::project_phases_from_template);
     route!(builder, "/api/teams/{teamId}/customers", GET => rest::customers_list, POST => rest::customers_create);
     route!(builder, "/api/teams/{teamId}/customers/{customerId}/archive", POST => rest::customer_archive_post);
-    route!(builder, "/api/teams/{teamId}/customers/{customerId}/requests", POST => rest::customer_requests_create);
+    route!(builder, "/api/teams/{teamId}/customers/{customerId}", GET => rest_phase4_b::customer_get, PATCH => rest_phase4_b::customer_patch);
+    route!(builder, "/api/teams/{teamId}/customers/{customerId}/contacts/{contactId}", PATCH => rest_phase4_b::customer_contact_patch, DELETE => rest_phase4_b::customer_contact_delete);
+    route!(builder, "/api/teams/{teamId}/customers/{customerId}/requests/{requestId}", GET => rest_phase4_b::customer_request_get, PATCH => rest_phase4_b::customer_request_patch, DELETE => rest_phase4_b::customer_request_delete);
+    route!(builder, "/api/teams/{teamId}/customers/{customerId}/requests/{requestId}/updates", GET => rest_phase4_b::customer_request_history_get);
+    route!(builder, "/api/teams/{teamId}/customers/{customerId}/requests", GET => rest_phase4_b::customer_requests_list, POST => rest::customer_requests_create);
     route!(builder, "/api/teams/{teamId}/customers/requests/{requestId}/share", POST => rest::customer_request_share);
     route!(builder, "/api/teams/{teamId}/ask", POST => rest::ask_rotate_post);
+    route!(builder, "/api/teams/{teamId}/notifications", GET => rest_phase4_b::notifications_list);
+    route!(builder, "/api/teams/{teamId}/notifications/{notificationId}", PATCH => rest_phase4_b::notification_patch);
+    route!(builder, "/api/teams/{teamId}/notifications/mark-all", POST => rest_phase4_b::notifications_mark_all);
+    route!(builder, "/api/teams/{teamId}/notifications/preferences", GET => rest_phase4_b::notification_preferences_get, PUT => rest_phase4_b::notification_preferences_put);
     route!(builder, "/api/teams/{teamId}/inbox", GET => rest::inbox_list);
     route!(builder, "/api/teams/{teamId}/inbox/{notificationId}", PATCH => rest::inbox_mark);
     route!(builder, "/api/teams/{teamId}/analytics", GET => rest::analytics_get);
@@ -228,14 +237,18 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/service-accounts/{serviceAccountId}", PATCH => rest::service_accounts_update, DELETE => rest::service_accounts_revoke);
     route!(builder, "/api/teams/{teamId}/import/csv/preview", POST => rest::import_csv_preview_post);
     route!(builder, "/api/teams/{teamId}/import/csv", POST => rest::import_csv_run_post);
+    route!(builder, "/api/teams/{teamId}/import/runs/{runId}/control", POST => rest::import_run_control);
     route!(builder, "/api/teams/{teamId}/import/runs", GET => rest::import_runs_list, POST => rest::import_runs_create);
     route!(builder, "/api/teams/{teamId}/webhooks", GET => rest::webhooks_list, POST => rest::webhooks_create);
-    route!(builder, "/api/teams/{teamId}/webhooks/{webhookId}", DELETE => rest::webhooks_delete);
+    route!(builder, "/api/teams/{teamId}/webhooks/{webhookId}/rotate-secret", POST => rest_inbound::webhook_rotate_secret_post);
+    route!(builder, "/api/teams/{teamId}/webhook-deliveries/{deliveryId}/retry", POST => rest_inbound::webhook_delivery_retry_post);
+    route!(builder, "/api/teams/{teamId}/webhooks/{webhookId}", PATCH => rest_inbound::webhook_patch, DELETE => rest::webhooks_delete);
     route!(builder, "/api/scim/ServiceProviderConfig", GET => rest::scim_service_provider_config);
     route!(builder, "/api/scim/ResourceTypes", GET => rest_inbound::scim_resource_types_get);
-    route!(builder, "/api/scim/Users", GET => rest::scim_users_list, POST => rest_inbound::scim_users_create);
-    route!(builder, "/api/scim/Users/{id}", PATCH => rest_inbound::scim_user_patch, PUT => rest_inbound::scim_user_patch);
-    route!(builder, "/api/scim/Groups", GET => rest_inbound::scim_groups_list);
+    route!(builder, "/api/scim/Users", GET => rest_inbound::scim_users_list, POST => rest_inbound::scim_users_create);
+    route!(builder, "/api/scim/Users/{id}", GET => rest_inbound::scim_user_get, DELETE => rest_inbound::scim_user_delete, PATCH => rest_inbound::scim_user_patch, PUT => rest_inbound::scim_user_patch);
+    route!(builder, "/api/scim/Groups", GET => rest_inbound::scim_groups_list, POST => rest_completion::scim_groups_create);
+    route!(builder, "/api/scim/Groups/{id}", GET => rest_completion::scim_group_get, PUT => rest_completion::scim_group_update, PATCH => rest_completion::scim_group_update, DELETE => rest_completion::scim_group_delete);
     route!(builder, "/api/github/webhook", POST => rest_inbound::github_webhook_post);
     route!(builder, "/api/gitlab/webhook", POST => rest_inbound::gitlab_webhook_post);
     route!(builder, "/api/slack/events", POST => rest_inbound::slack_events_post);
@@ -299,11 +312,55 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/pipelines", GET => rest_wave2::pipelines_list, POST => rest_wave2::pipelines_create);
     route!(builder, "/api/teams/{teamId}/page-templates", GET => rest_wave2::page_templates_list, POST => rest_wave2::page_templates_create);
     route!(builder, "/api/teams/{teamId}/audit/export", GET => rest_wave2::audit_export_csv_get);
-    route!(builder, "/api/teams/{teamId}/export/linear", POST => rest_wave2::export_linear_post);
+    route!(builder, "/api/teams/{teamId}/export/linear", GET => rest_wave2::export_linear_list, POST => rest_wave2::export_linear_post);
+    route!(builder, "/api/teams/{teamId}/export/linear/{runId}", GET => rest_wave2::export_linear_download);
     route!(builder, "/api/teams/{teamId}/documents/{docId}/collab", GET => collab::document_collab_ws);
     route!(builder, "/api/mcp", POST => mcp::mcp_root_post);
     route!(builder, "/api/mcp/readonly", POST => mcp::mcp_readonly_post);
     route!(builder, "/api/mcp/teams/{teamId}", POST => mcp::mcp_team_post);
+
+    // Well-known discovery, SAML, WebAuthn Passkeys, Workspace SSO, and individual session revocation
+    route!(builder, "/.well-known/oauth-authorization-server", GET => rest_completion::oauth_authorization_server_metadata);
+    route!(builder, "/.well-known/oauth-protected-resource", GET => rest_completion::oauth_protected_resource_metadata);
+    route!(builder, "/.well-known/verk-agent.json", GET => rest_completion::verk_agent_well_known);
+    route!(builder, "/api/auth/saml/login", GET => rest_completion::saml_login_get);
+    route!(builder, "/api/auth/saml/acs", POST => rest_completion::saml_acs_post);
+    route!(builder, "/api/auth/saml/complete", GET => rest_completion::saml_complete_get);
+    route!(builder, "/api/auth/passkeys/register/begin", POST => rest_completion::passkey_register_begin);
+    route!(builder, "/api/auth/passkeys/register/finish", POST => rest_completion::passkey_register_finish);
+    route!(builder, "/api/auth/passkeys/login/begin", POST => rest_completion::passkey_login_begin);
+    route!(builder, "/api/auth/passkeys/login/finish", POST => rest_completion::passkey_login_finish);
+    route!(builder, "/api/account/passkeys", GET => rest_completion::account_passkeys_list);
+    route!(builder, "/api/account/passkeys/{passkeyId}", DELETE => rest_completion::account_passkey_delete);
+    route!(builder, "/api/account/sessions/{sessionId}", DELETE => rest_completion::account_session_delete);
+    route!(builder, "/api/auth/providers", GET => rest_completion::auth_providers_get);
+    route!(builder, "/api/auth/sso/{provider}/start", GET => rest_completion::auth_sso_start);
+    route!(builder, "/api/auth/sso/{provider}/callback", POST => rest_completion::auth_sso_callback);
+
+    // Phase 4 completion routes: Triage rules, Cycles, Project States, Initiatives, Releases, Knowledge, Reports, Dashboards, Approval Policies, Inbound Email/Sentry/Slack
+    route!(builder, "/api/teams/{teamId}/triage/rules/reorder", POST => rest_completion::triage_rules_reorder_post);
+    route!(builder, "/api/teams/{teamId}/triage/rules/{ruleId}", PATCH => rest_completion::triage_rule_patch, DELETE => rest_completion::triage_rule_delete);
+    route!(builder, "/api/teams/{teamId}/triage/rules/apply/{issueId}", POST => rest_completion::triage_rules_apply_post);
+    route!(builder, "/api/teams/{teamId}/cycles/{cycleId}", GET => rest_completion::cycle_get, PATCH => rest_completion::cycle_patch, DELETE => rest_completion::cycle_delete);
+    route!(builder, "/api/teams/{teamId}/cycles/{cycleId}/archive", POST => rest_completion::cycle_archive_post, DELETE => rest_completion::cycle_archive_delete);
+    route!(builder, "/api/teams/{teamId}/project-states", GET => rest_completion::project_states_list, POST => rest_completion::project_states_create);
+    route!(builder, "/api/teams/{teamId}/project-states/{stateId}", DELETE => rest_completion::project_state_delete);
+    route!(builder, "/api/teams/{teamId}/initiatives/{initiativeId}", PATCH => rest_completion::initiative_patch, DELETE => rest_completion::initiative_delete);
+    route!(builder, "/api/teams/{teamId}/releases/{releaseId}", GET => rest_completion::release_get, PATCH => rest_completion::release_patch, DELETE => rest_completion::release_delete);
+    route!(builder, "/api/workspaces/{workspaceId}/knowledge/spaces/{spaceId}/grants", GET => rest_completion::knowledge_space_grants_list, POST => rest_completion::knowledge_space_grants_create, DELETE => rest_completion::knowledge_space_grants_delete);
+    route!(builder, "/api/workspaces/{workspaceId}/knowledge/spaces/{spaceId}/pages", GET => rest_completion::knowledge_space_pages_list);
+    route!(builder, "/api/workspaces/{workspaceId}/knowledge/pages/{pageId}/export", GET => rest_completion::knowledge_page_export_get);
+    route!(builder, "/api/workspaces/{workspaceId}/knowledge/search", GET => rest_completion::knowledge_workspace_search_get);
+    route!(builder, "/api/teams/{teamId}/insight-reports/{reportId}/run", POST => rest_completion::insight_report_run_post);
+    route!(builder, "/api/teams/{teamId}/insight-reports/{reportId}", DELETE => rest_completion::insight_report_delete);
+    route!(builder, "/api/teams/{teamId}/dashboards/{dashboardId}", DELETE => rest_completion::dashboard_delete);
+    route!(builder, "/api/teams/{teamId}/dashboards/{dashboardId}/widgets/{widgetId}", DELETE => rest_completion::dashboard_widget_delete);
+    route!(builder, "/api/teams/{teamId}/export/analytics", GET => rest_completion::analytics_export_get);
+    route!(builder, "/api/workspaces/{workspaceId}/approval-policies", GET => rest_completion::approval_policies_list, POST => rest_completion::approval_policies_create, DELETE => rest_completion::approval_policies_delete);
+    route!(builder, "/api/teams/{teamId}/email", POST => rest_completion::email_intake_post);
+    route!(builder, "/api/teams/{teamId}/sentry", POST => rest_completion::sentry_intake_post);
+    route!(builder, "/api/slack/command", POST => rest_completion::slack_command_post);
+    route!(builder, "/api/slack/interactivity", POST => rest_completion::slack_interactivity_post);
 
     builder.finish()
 }

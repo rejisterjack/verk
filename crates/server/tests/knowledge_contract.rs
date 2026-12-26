@@ -125,6 +125,75 @@ async fn knowledge_acl_review_concurrency_and_share_link_contract() {
             .is_empty()
     );
 
+    let archive = verk_services::knowledge::run_space_export_job(
+        &services.db,
+        &services.storage,
+        "access-test",
+        &serde_json::json!({"spaceId":space_id}),
+    )
+    .await
+    .unwrap();
+    let issue = verk_services::issues::create_issue(
+        &services.db,
+        &owner_actor,
+        verk_services::issues::CreateIssueInput {
+            title: "Private attachment".into(),
+            visibility: Some("RESTRICTED".into()),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let app = build_router(services.clone());
+    let mut urls = vec![archive];
+    for path in [
+        "legacy.txt".to_owned(),
+        format!("issues/{}/upload.txt", issue.id),
+    ] {
+        let url = services
+            .storage
+            .put(&format!("teams/{}/{path}", team.id), b"private")
+            .await
+            .unwrap();
+        verk_services::issues::create_attachment_record(
+            &services.db,
+            &owner_actor,
+            &issue.id,
+            "upload.txt",
+            &url,
+            7,
+            "text/plain",
+            false,
+        )
+        .await
+        .unwrap();
+        urls.push(url);
+    }
+    for url in urls {
+        for (token, expected) in [
+            (&owner_auth.session_token, StatusCode::OK),
+            (&reviewer_auth.session_token, StatusCode::NOT_FOUND),
+        ] {
+            let request = Request::builder()
+                .uri(&url)
+                .header(
+                    header::COOKIE,
+                    format!("{}={token}", verk_services::auth::SESSION_COOKIE_NAME),
+                )
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), expected, "{url}");
+            if expected == StatusCode::OK {
+                assert_eq!(
+                    response.headers()[header::CACHE_CONTROL],
+                    "private, no-store"
+                );
+            }
+        }
+    }
+
     let restricted_document = create_document(
         &services.db,
         &owner_actor,

@@ -1,6 +1,6 @@
 import { userMessage, VerkApiError } from "../lib/api";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Team } from "../lib/api";
 import { useAppearance } from "../lib/appearance";
@@ -92,6 +92,7 @@ function PasswordInput({
 }
 
 export function LoginPage() {
+  const identifier = useLocation().state?.identifier;
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [email, setEmail] = useState("");
@@ -116,7 +117,9 @@ export function LoginPage() {
       });
       await qc.invalidateQueries({ queryKey: ["me"] });
       const me = await apiFetch<{ teams: Team[] }>("/api/auth/me");
-      if (me.teams[0]) {
+      if (typeof identifier === "string" && /^[a-z0-9_]+-[1-9]\d*$/i.test(identifier)) {
+        navigate(`/resolve/issue/${identifier}`, { replace: true });
+      } else if (me.teams[0]) {
         navigate(`/t/${me.teams[0].slug}/issues`);
       } else {
         navigate("/onboarding");
@@ -201,12 +204,72 @@ export function LoginPage() {
         </Button>
       </form>
 
-      <p className="mt-5 text-center text-[12px] text-muted">
-        New to Verk?{" "}
-        <Link className="font-medium text-accent hover:underline" to="/register">
-          Create account
+      {typeof navigator !== "undefined" && "credentials" in navigator && (
+        <Button
+          className="mt-2.5 h-9 w-full text-[13px]"
+          disabled={busy}
+          onClick={async () => {
+            setError(null);
+            setBusy(true);
+            try {
+              const opts = await apiFetch<{ challenge: string; rpId: string }>(
+                "/api/auth/passkeys/login/begin",
+                {
+                  method: "POST",
+                  body: JSON.stringify({ email: email.trim() || undefined }),
+                },
+              );
+              const cred = (await navigator.credentials.get({
+                publicKey: {
+                  challenge: new TextEncoder().encode(opts.challenge),
+                  rpId: opts.rpId,
+                  userVerification: "preferred",
+                },
+              })) as PublicKeyCredential | null;
+              if (!cred) throw new Error("Passkey sign-in was cancelled.");
+              const response = cred.response as AuthenticatorAssertionResponse;
+              const clientDataJson = new TextDecoder().decode(response.clientDataJSON);
+              const sigHex = Array.from(new Uint8Array(response.signature))
+                .map((b) => b.toString(16).padStart(2, "0"))
+                .join("");
+              await apiFetch("/api/auth/passkeys/login/finish", {
+                method: "POST",
+                body: JSON.stringify({
+                  credentialId: cred.id,
+                  clientDataJson,
+                  signature: sigHex,
+                  counter: 1,
+                }),
+              });
+              await qc.invalidateQueries({ queryKey: ["me"] });
+              const me = await apiFetch<{ teams: Team[] }>("/api/auth/me");
+              if (me.teams[0]) navigate(`/t/${me.teams[0].slug}/issues`);
+              else navigate("/onboarding");
+            } catch (err) {
+              setError(userMessage(err, "Passkey sign-in failed."));
+            } finally {
+              setBusy(false);
+            }
+          }}
+          size="md"
+          type="button"
+          variant="secondary"
+        >
+          Sign in with passkey
+        </Button>
+      )}
+
+      <div className="mt-5 flex items-center justify-between text-[12px] text-muted">
+        <Link className="hover:text-foreground hover:underline" to="/forgot">
+          Forgot password?
         </Link>
-      </p>
+        <span>
+          New to Verk?{" "}
+          <Link className="font-medium text-accent hover:underline" to="/register">
+            Create account
+          </Link>
+        </span>
+      </div>
     </AuthShell>
   );
 }

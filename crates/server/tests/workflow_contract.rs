@@ -167,6 +167,16 @@ async fn workflow_reorder_and_delete_are_exact_team_scoped_migrations() {
 
     let (status, _, _) = call(
         &app,
+        "PATCH",
+        &format!("/api/teams/{team_id}/issues/{issue_id}"),
+        Some(&owner),
+        Some(json!({ "workflowStatusId": other_todo_id, "revision": 0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _, _) = call(
+        &app,
         "DELETE",
         &format!("/api/teams/{team_id}/workflow/{custom_id}?moveTo={other_todo_id}"),
         Some(&owner),

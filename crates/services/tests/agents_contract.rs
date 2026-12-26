@@ -6,7 +6,7 @@ use verk_services::agents::{
     submit_claim_result, update_service_account,
 };
 use verk_services::auth::{authenticate_session, register_user, resolve_team_actor};
-use verk_services::governance::{create_proposal, review_proposal};
+use verk_services::governance::{create_proposal, list_proposals, review_proposal};
 use verk_services::issues::{
     CreateIssueInput, UpdateIssueInput, create_issue, get_issue, update_issue,
 };
@@ -363,7 +363,7 @@ async fn heartbeat_and_incomplete_result_keep_claim_and_workflow_consistent() {
 
 #[tokio::test]
 async fn context_snapshot_enforces_target_budget_and_retrieves_manifest_items() {
-    let (services, owner, _) = setup().await;
+    let (services, owner, member) = setup().await;
     let issue = create_issue(
         &services.db,
         &owner,
@@ -398,6 +398,55 @@ async fn context_snapshot_enforces_target_budget_and_retrieves_manifest_items() 
     assert_eq!(retrieved["contentHash"], snapshot["contentHash"]);
     assert_eq!(retrieved["items"][0]["sourceId"], issue.id);
     assert_eq!(retrieved["items"][0]["elided"], true);
+    let snapshot_id = snapshot["id"].as_str().unwrap();
+    get_context_snapshot(&services.db, &member, snapshot_id)
+        .await
+        .unwrap();
+    create_proposal(
+        &services.db,
+        &owner,
+        "issue.update",
+        serde_json::json!({
+            "issueId":issue.identifier,"changes":{"title":"Private proposal"}
+        }),
+        None,
+        Some(issue.revision),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        list_proposals(&services.db, &member, None)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    update_issue(
+        &services.db,
+        &owner,
+        &issue.id,
+        UpdateIssueInput {
+            visibility: Some("RESTRICTED".into()),
+            revision: Some(issue.revision),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        get_context_snapshot(&services.db, &member, snapshot_id).await,
+        Err(DomainError::NotFound(_))
+    ));
+    assert!(
+        list_proposals(&services.db, &member, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    get_context_snapshot(&services.db, &owner, snapshot_id)
+        .await
+        .unwrap();
 
     assert!(
         create_context_snapshot(&services.db, &owner, "team", "another-team", 256)
@@ -477,6 +526,15 @@ async fn issue_update_proposals_apply_or_fail_against_their_base_revision() {
     )
     .await
     .unwrap();
+    let pending = list_proposals(&services.db, &owner, Some("pending"))
+        .await
+        .unwrap();
+    assert_eq!(pending[0]["issue"]["identifier"], issue.identifier);
+    assert_eq!(pending[0]["issue"]["revision"], issue.revision);
+    assert!(matches!(
+        review_proposal(&services.db, &owner, applied["id"].as_str().unwrap(), "").await,
+        Err(verk_domain::DomainError::Validation(_))
+    ));
     let review = review_proposal(
         &services.db,
         &owner,

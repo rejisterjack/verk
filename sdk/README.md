@@ -1,53 +1,66 @@
-# Verk TypeScript SDK (`verk.ts`)
+# Verk TypeScript SDK
 
-A single-file, zero-dependency TypeScript client for the Verk REST API. Copy [`verk.ts`](./verk.ts) into your project — there is nothing to install and nothing to configure.
+Copy [verk.ts](verk.ts) and [generated-types.ts](generated-types.ts) into your project. The SDK uses the built-in Fetch API and has no runtime dependencies.
 
-```ts
-import { VerkClient } from "./verk";
+## Connect
 
-const verk = new VerkClient("https://your-verk-host", "verk_your_team_key");
-
-const page = await verk.listIssues("team_id", { limit: 25 });
-const issue = await verk.createIssue("team_id", {
-  title: "Ship the SDK guide",
-  priority: "HIGH",
-});
-const fresh = await verk.getIssue("team_id", issue.id);
-await verk.updateIssue("team_id", issue.id, { status: "IN_PROGRESS" }, fresh.revision);
-```
-
-## Authentication
-
-Pass a team API key (`verk_…`, created under **Settings → API keys**). The key's role (`GUEST`/`MEMBER`/`ADMIN`) applies to every call, and a key can never do more than the person who created it.
-
-## Optimistic concurrency
-
-Issues and pages carry a `revision`. Pass it to `updateIssue` and the client sends `If-Match`; if someone changed the issue in between, Verk answers 409 and nothing is overwritten.
-
-## Error handling
-
-Every non-2xx response throws `VerkApiError` with `status`, `code` (the machine code, such as `STALE_REVISION`, `CONFLICT`, or `FORBIDDEN`), `details`, and the server's `currentRevision` when available:
+Use a scoped team key from **Settings / API keys**. Pass the secret at runtime and keep it out of source control and logs. The local server listens on loopback.
 
 ```ts
-import { VerkApiError } from "./verk";
+import { VerkApiError, VerkClient } from "./verk";
 
-try {
-  await verk.saveKnowledgePage(workspaceId, pageId, { body, baseMarkdown });
-} catch (error) {
-  if (error instanceof VerkApiError && error.status === 412) {
-    // STALE_REVISION: someone saved first — re-read the page and merge.
+async function plan(teamId: string, teamKey: string) {
+  const verk = new VerkClient("http://127.0.0.1:23817", teamKey);
+  const issue = await verk.createIssue(teamId, { title: "Ship the guide", priority: "HIGH" });
+  try {
+    return await verk.updateIssue(teamId, issue.id, { status: "IN_PROGRESS" }, issue.revision);
+  } catch (error) {
+    if (error instanceof VerkApiError && error.status === 409) {
+      // Show the current issue for review before trying the edit again.
+      return verk.getIssue(teamId, issue.id);
+    }
+    throw error;
   }
 }
 ```
 
-## What it covers
+A key is limited by its scopes, team, role and the user's membership. Use a personal credential for reminders and recurring issues. Workspace template changes, Linear imports and team archives require an administrator session. In Verk's signed-in browser origin, pass `null` for the token to use the existing cookie. This mode uses same-origin credentials and omits the Authorization header.
 
-Issues (list/get/create/update), team search, phases, agent context packs, the knowledge workspace (search, read, save, export; share links, space grants, reviews), phase templates, and protected change proposals.
+```ts
+const verk = new VerkClient("", null);
+const template = await verk.createPhaseTemplate(workspaceId, {
+  name: "Delivery",
+  phases: [{ name: "Build" }, { name: "Review", goal: "Verify the release" }],
+});
+const { phases } = await verk.applyPhaseTemplate(teamId, projectId, { templateId: template.id });
+```
 
-For everything else — comments, cycles, projects, labels, members, releases, automations, the audit log — call the REST API directly: the machine-readable catalog is at `GET /api/openapi` on your Verk host, and the agent-facing surface is MCP (see [`docs/agent-quickstart.md`](../docs/agent-quickstart.md)).
+## Operations
 
-## Conventions
+The [operation manifest](openapi-operations.json) maps public methods to REST routes. It covers issue edits and schedules, search, phases and templates, agent context and proposals, knowledge sharing, customers and requests, CSV and Linear imports, and team ZIP exports. See [desktop workflows](../docs/desktop-workflows.md) for the transfer limits. Other routes are listed at `GET /api/openapi`.
 
-- `fetch` is injectable — `new VerkClient(baseUrl, token, fetcher)` — for testing.
-- 204 responses resolve to `undefined`.
-- Downloads return the raw response (callers inspect the status; large knowledge exports answer 202 with a `jobId`).
+- `previewCsv` validates the same input as `importCsv`. Check `ready` and show any row errors before submitting.
+- `startLinearImport` accepts a Linear source team ID and key. Use `listImportRuns` and `controlLinearImport` to follow or pause the run.
+- `startTeamExport` returns a run ID and expiry time. Use `listTeamExports` to check progress. `downloadTeamExport` returns an `ArrayBuffer`.
+
+## Agent briefs and review
+
+Use `requestContext` with a team, issue, project or cycle ID. Keep the returned `id` to retrieve the saved content and source manifest with `getContextSnapshot`. A source with `elided: true` was shortened to fit the token budget.
+
+```ts
+const issue = await verk.getIssue(teamId, issueId);
+const proposal = await verk.createProtectedProposal(teamId, {
+  kind: "issue.update",
+  baseRevision: issue.revision,
+  payload: { issueId: issue.id, changes: { title: "Verify the installer" } },
+  reason: "Clarify the release checklist",
+});
+```
+
+Administrators can use `listProposals(teamId, "PENDING")` to inspect updates. Pass an explicit `"APPROVED"` or `"REJECTED"` decision to `reviewProposal`. Check the result status. A reviewed edit can return `FAILED` when the base revision is stale. Re-read the issue before proposing a new change.
+
+## Errors and cancellation
+
+Non-success responses throw `VerkApiError` with status, code, details and current revision when supplied by the server. Issue edits send the revision as `If-Match`. A 409 requires review before retrying. A 204 resolves to `undefined`.
+
+Requests default to a 30-second timeout. Supply `{ signal, timeoutMs }` as the last argument to cancel a request or change its deadline. A timeout raises `VerkTimeoutError`. Set `timeoutMs` to zero to disable it. You can inject a Fetch implementation as the third constructor argument.

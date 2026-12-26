@@ -2,9 +2,8 @@ import { CreateDialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
 import { useSearchParams } from "react-router-dom";
-import { useEffect } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { userMessage } from "../lib/api";
-import { type FormEvent, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Team } from "../lib/api";
@@ -57,6 +56,8 @@ export function DocsPage() {
   const [editorMode, setEditorMode] = useState<"write" | "split" | "preview">("split");
   const [showHistory, setShowHistory] = useState(false);
   const [shareToken, setShareToken] = useState<string | null>(null);
+  const [collabConnected, setCollabConnected] = useState(false);
+  const collabSocketRef = useRef<WebSocket | null>(null);
 
   const docsQuery = useQuery({
     queryKey: ["documents", team.id],
@@ -92,6 +93,43 @@ export function DocsPage() {
     if (doc && doc.id !== selected?.id) selectDoc(doc);
     if (!params.has("document") && selected) setSelected(null);
   }, [params, docsQuery.data, selected?.id]);
+
+  // Live collaborative WebSocket sync across multiple desktop windows.
+  useEffect(() => {
+    if (!selected?.id) {
+      setCollabConnected(false);
+      return;
+    }
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${proto}//${window.location.host}/api/teams/${team.id}/documents/${selected.id}/collab`;
+    let socket: WebSocket | null = null;
+    try {
+      socket = new WebSocket(wsUrl);
+      collabSocketRef.current = socket;
+      socket.onopen = () => setCollabConnected(true);
+      socket.onclose = () => setCollabConnected(false);
+      socket.onerror = () => setCollabConnected(false);
+      socket.onmessage = (event) => {
+        if (typeof event.data !== "string") return;
+        try {
+          const msg = JSON.parse(event.data) as { type?: string; content?: string };
+          if ((msg.type === "update" || msg.type === "state") && typeof msg.content === "string") {
+            const incoming = msg.content;
+            setEditBody((current) => (current === incoming ? current : incoming));
+          }
+        } catch {
+          // Ignore non-JSON binary frames handled by Yjs peers.
+        }
+      };
+    } catch {
+      setCollabConnected(false);
+    }
+    return () => {
+      if (collabSocketRef.current === socket) collabSocketRef.current = null;
+      socket?.close();
+      setCollabConnected(false);
+    };
+  }, [team.id, selected?.id]);
 
   const createMut = useMutation({
     mutationFn: () =>
@@ -293,6 +331,9 @@ export function DocsPage() {
                   <IconLink size={12} />
                   Share
                 </Button>
+                {collabConnected && (
+                  <Badge tone="success">Live sync</Badge>
+                )}
                 <Button
                   disabled={!isDirty}
                   loading={saveMut.isPending}
@@ -332,7 +373,14 @@ export function DocsPage() {
                   <textarea
                     aria-label="Markdown editor"
                     className="verk-scroll-thin min-w-0 flex-1 resize-none rounded-md bg-background p-3 text-[14px] leading-7 text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
-                    onChange={(e) => setEditBody(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setEditBody(next);
+                      const ws = collabSocketRef.current;
+                      if (ws && ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ type: "sync", content: next }));
+                      }
+                    }}
                     placeholder="Write Markdown…"
                     value={editBody}
                   />

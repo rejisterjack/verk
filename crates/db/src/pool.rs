@@ -42,6 +42,7 @@ pub struct Database {
     writer: SqlitePool,
     write_lock: Arc<Mutex<()>>,
     path: Option<PathBuf>,
+    _lifetime_lock: Option<Arc<std::fs::File>>,
 }
 
 /// An active serialized SQLite write transaction (`BEGIN IMMEDIATE`).
@@ -87,6 +88,33 @@ impl Drop for WriteTx {
 }
 
 impl Database {
+    // SQLite locking alone cannot protect a path while files are being renamed.
+    // Keep a shared lock for every open database and exclude offline activation.
+    fn lifetime_lock(path: &Path, exclusive: bool) -> DomainResult<std::fs::File> {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".lock");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(name)
+            .map_err(|e| DomainError::Internal(format!("Cannot open database lock: {e}")))?;
+        let result = if exclusive {
+            file.try_lock()
+        } else {
+            file.try_lock_shared()
+        };
+        result.map_err(|_| {
+            DomainError::conflict("Database is in use. Stop Verk before restoring.", None)
+        })?;
+        Ok(file)
+    }
+
+    pub fn lock_offline(path: &Path) -> DomainResult<std::fs::File> {
+        Self::lifetime_lock(path, true)
+    }
+
     /// Opens a persistent SQLite database at `db_path` (creating parent directories if needed).
     pub async fn open(db_path: &Path) -> DomainResult<Self> {
         if let Some(parent) = db_path.parent() {
@@ -95,6 +123,7 @@ impl Database {
             })?;
         }
 
+        let lock = Self::lifetime_lock(db_path, false)?;
         let sync_mode = match std::env::var("VERK_DB_SYNC")
             .unwrap_or_else(|_| "normal".to_string())
             .to_lowercase()
@@ -141,6 +170,7 @@ impl Database {
             writer,
             write_lock: Arc::new(Mutex::new(())),
             path: Some(db_path.to_path_buf()),
+            _lifetime_lock: Some(Arc::new(lock)),
         };
 
         db.migrate().await?;
@@ -166,6 +196,7 @@ impl Database {
             writer: pool,
             write_lock: Arc::new(Mutex::new(())),
             path: None,
+            _lifetime_lock: None,
         };
         db.migrate().await?;
         Ok(db)
@@ -371,10 +402,11 @@ impl Database {
             std::fs::create_dir_all(parent)
                 .map_err(|e| DomainError::Internal(format!("Failed to create backup dir: {e}")))?;
         }
-        if dest.exists() {
-            std::fs::remove_file(dest).map_err(|e| {
-                DomainError::Internal(format!("Failed to replace existing backup file: {e}"))
-            })?;
+        if dest.symlink_metadata().is_ok() {
+            return Err(DomainError::conflict(
+                "Backup destination already exists",
+                None,
+            ));
         }
         let _guard = self.write_lock.lock().await;
         let dest_str = dest.to_string_lossy().replace('\'', "''");

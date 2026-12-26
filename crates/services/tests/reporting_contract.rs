@@ -60,9 +60,7 @@ async fn issue(
     title: &str,
     project_id: &str,
     cycle_id: &str,
-    status: &str,
-    priority: &str,
-    estimate: &str,
+    (status, priority, estimate): (&str, &str, &str),
 ) -> String {
     create_issue(
         &services.db,
@@ -170,9 +168,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
         "Visible WIP",
         &visible_project,
         &cycle_id,
-        "IN_PROGRESS",
-        "HIGH",
-        "FIVE",
+        ("IN_PROGRESS", "HIGH", "FIVE"),
     )
     .await;
     let visible_done = issue(
@@ -181,9 +177,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
         "Visible done",
         &visible_project,
         &cycle_id,
-        "DONE",
-        "HIGH",
-        "THREE",
+        ("DONE", "HIGH", "THREE"),
     )
     .await;
     let visible_todo = issue(
@@ -192,9 +186,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
         "Visible todo",
         &visible_project,
         &cycle_id,
-        "TODO",
-        "MEDIUM",
-        "TWO",
+        ("TODO", "MEDIUM", "TWO"),
     )
     .await;
     let hidden_wip = issue(
@@ -203,9 +195,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
         "Hidden WIP",
         &hidden_project,
         &cycle_id,
-        "IN_PROGRESS",
-        "URGENT",
-        "EIGHT",
+        ("IN_PROGRESS", "URGENT", "EIGHT"),
     )
     .await;
     let hidden_done = issue(
@@ -214,9 +204,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
         "Hidden done",
         &hidden_project,
         &cycle_id,
-        "DONE",
-        "HIGH",
-        "ONE",
+        ("DONE", "HIGH", "ONE"),
     )
     .await;
 

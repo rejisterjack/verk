@@ -11,7 +11,7 @@ use verk_services::phase4_areas1_4::{
     delete_draft, delete_relation, delete_team, get_workspace, invite_workspace_member, leave_team,
     list_sub_issues, list_triage_rules, list_workspace_invites, list_workspace_members,
     publish_draft, remove_workspace_member, reorder_workflow_statuses, resend_workspace_invite,
-    revoke_team_invite, revoke_workspace_invite, schedule_issue_reminder, update_workflow_status,
+    revoke_team_invite, revoke_workspace_invite, update_workflow_status,
     update_workspace_member_role,
 };
 use verk_services::teams::{CreateTeamInput, create_team};
@@ -265,6 +265,17 @@ pub async fn draft_publish_post(
     Ok((StatusCode::CREATED, Json(json!({ "issue": issue }))))
 }
 
+pub async fn issue_schedule_get(
+    State(services): State<AppServices>,
+    Path((team_id, issue_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    Ok(Json(
+        verk_services::schedules::list(&services.db, &actor, &issue_id).await?,
+    ))
+}
+
 pub async fn issue_schedule_post(
     State(services): State<AppServices>,
     Path((team_id, issue_id)): Path<(String, String)>,
@@ -272,14 +283,15 @@ pub async fn issue_schedule_post(
     Json(body): Json<Value>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    let res = schedule_issue_reminder(
-        &services.db,
-        &actor,
-        &issue_id,
-        body["remindAt"].as_str().unwrap_or(""),
-    )
-    .await?;
-    Ok((StatusCode::CREATED, Json(res)))
+    let value = verk_services::schedules::change(&services.db, &actor, &issue_id, &body).await?;
+    Ok((
+        if body.get("action").is_some() {
+            StatusCode::OK
+        } else {
+            StatusCode::CREATED
+        },
+        Json(value),
+    ))
 }
 
 // Area 3

@@ -1,0 +1,207 @@
+{
+  "FND-001": [
+    "Validate status coverage and generated contracts in CI"
+  ],
+  "FND-003": [
+    "Freeze a runnable tagged comparison baseline",
+    "Inventory pages, handlers, actions, tools, jobs, events and both schemas",
+    "Close every legacy contract by test, reviewed replacement or accepted gap",
+    "Reference capture, consumer inventory and environment separation"
+  ],
+  "SUR-004": [
+    "Dual-target HTTP, GraphQL, MCP and browser conformance harness",
+    "Record fixed legacy HTTP requests and responses",
+    "Concurrent application and agent edits",
+    "2 · Reusable issue templates and drafts",
+    "2 · Watchers, link management and live presence",
+    "Exact workflow identity, duplicate and intake semantics",
+    "Distinct archive, deletion, automated closing and recovery semantics",
+    "Full issue detail navigation, rich editing, hierarchy and lifecycle"
+  ],
+  "CLI-007": [
+    "Capture every reference page in both themes",
+    "First Vite page visual equivalence",
+    "Both themes, keyboard, zoom, motion, contrast and assistive technology",
+    "Visual consistency and inclusive states"
+  ],
+  "CLI-008": [
+    "Prove sign-in, list, create, move and MCP through the actual shell",
+    "Clean Windows install, launch and uninstall trial",
+    "Native notifications",
+    "Open a specific issue from a verk URI",
+    "Native file dialogs and OS file drops",
+    "Configure Cursor, Claude, Codex, VS Code and Windsurf MCP",
+    "Clean Windows acceptance of all native behaviors",
+    "Desktop and browser platform qualification"
+  ],
+  "BE-003": [
+    "Windows parser and ranked 100k-issue search",
+    "4 · Personal navigation and view editing",
+    "Four personal work tabs and independent display preferences"
+  ],
+  "BE-013": [
+    "WebView and browser passkey registration and login",
+    "SAML test IdP login and tamper rejection",
+    "11 · Workspace-configured GitHub, Google and generic OIDC sign-in"
+  ],
+  "BE-006": [
+    "Live editing and convergence between two windows",
+    "6 · Knowledge library, templates, grants and export",
+    "Nested knowledge, real-time editing, embeds and export"
+  ],
+  "QA-004": [
+    "Large list, board and activity stress trial",
+    "Confine new file writes to the storage root",
+    "Loopback host, fixed port and strict origin validation",
+    "CSP, native permissions and request throttling",
+    "Encrypt integration secrets and persist the key in OS credentials",
+    "Crash and power-loss durability",
+    "Enforce measured release performance budgets",
+    "Repeatable webhook and secret-redaction test gates",
+    "Team diagnostics JSON, ZIP, logs and final security review",
+    "Enterprise performance, isolation, resilience and final certification"
+  ],
+  "QA-001": [
+    "Six-crate Rust workspace and Windows/Linux check definitions",
+    "Mandatory Rust formatting, lint and workspace test gates",
+    "CI matrices and retained evidence"
+  ],
+  "QA-003": [
+    "Full equivalence with the old schema"
+  ],
+  "BE-014": [
+    "Self-service password reset",
+    "12 · Personal data export completeness and privacy",
+    "12 · Erasure and successor ownership contract",
+    "12 · Workspace controls and stale-write rejection",
+    "12 · Retention, recovery holds and daily maintenance",
+    "Administrative policies, identity, credentials and operator console",
+    "Optional entitlements and organizational usage administration"
+  ],
+  "JOB-001": [
+    "Restart catch-up, recurring scheduling and exactly-once effects",
+    "2 · Repeat an issue on schedule"
+  ],
+  "CLI-003": [
+    "1 · Workspace and team admin screens",
+    "2 · Large collections, keyboard commands and composer depth",
+    "Legacy canonical links and replacement routes",
+    "Rich multi-property composer, templates and automatic drafts",
+    "Virtualized tables, swimlanes, nested filtering and display defaults",
+    "Two keyboard maps and complete shortcut registry",
+    "Canonical workspace URLs, alias preservation and migration redirects"
+  ],
+  "BE-002": [
+    "3 · Manage and apply triage rules",
+    "3 · Event-driven and scheduled rule execution",
+    "Assignment, wake-up, required properties and SLA triage",
+    "Nested automation designer, dry runs, priority and recovery"
+  ],
+  "BE-004": [
+    "5 · Full portfolio detail and release workflows",
+    "Automatic cycles, exceptions, capacity and burndown",
+    "Nested portfolio, timelines, status updates and Pulse",
+    "Release stages, commit attribution and deployment history"
+  ],
+  "BE-008": [
+    "7 · Customer detail, contact changes, request revision and update history",
+    "7 · Ask links and requester intake",
+    "7 · Snooze, bulk inbox actions, channel preferences and delivery",
+    "Priority inbox, reminders, grouping and multi-channel notifications",
+    "Customer demand aggregation and communication",
+    "Asks portals, request discussions and approvals"
+  ],
+  "BE-009": [
+    "8 · Historical snapshots, selectable windows and risk analysis",
+    "8 · Persist reports, dashboards and widgets",
+    "8 · Filterable audit evidence for every mutation",
+    "Interactive metrics, shared dashboards and scheduled reports"
+  ],
+  "BE-010": [
+    "9 · Broader proposal targets, approvals and operator UX",
+    "AI gateway, retrieval, drafting, suggestions, summaries and spending controls",
+    "Isolated coding jobs, validation and human-reviewed PR delivery",
+    "Review agent, criteria, findings and human resolution",
+    "Installable agent skills, delegation, approvals and results"
+  ],
+  "SUR-001": [
+    "9 · Preserve Team and Linear GraphQL contracts",
+    "Compatibility schema and operational source mapping",
+    "Workspace GraphQL, Relay filters and compatible mutations",
+    "Pinned upstream SDK drop-in acceptance"
+  ],
+  "SUR-002": [
+    "9 · Preserve full legacy tool schemas, authorization and idempotency",
+    "Tool, resource, identifier and sharing compatibility"
+  ],
+  "SUR-005": [
+    "9 · Preserve every domain fact, subscription and payload contract",
+    "Dual-format webhook contracts and replay reliability"
+  ],
+  "BE-011": [
+    "10 · Persist, inspect, resume and reconcile import runs",
+    "10 · Live Linear migration of identities, identifiers, graph, history and files",
+    "10 · Portable Linear export, retrieval and cleanup",
+    "Importer corrections and read-only canaries",
+    "Source discovery, manifest, graph import and cutover",
+    "Source attribution, idempotency, checkpoints and deltas",
+    "Migrate embedded media and rewrite references with checksums",
+    "Interoperable export and complete workspace recovery"
+  ],
+  "BE-012": [
+    "11 · Outbound signed delivery, retry and delivery history",
+    "11 · Edit, pause, rotate webhook secrets and retry individual deliveries",
+    "11 · GitHub merge completion and history consistency",
+    "11 · Slack integration",
+    "11 · Authenticated email-to-issue intake",
+    "11 · Sentry event intake",
+    "11 · SCIM discovery, user lifecycle and groups",
+    "11 · SCIM cross-workspace duplicate error contract",
+    "Connector ecosystem, diagnostics and replay",
+    "Provider-authorized code reviews",
+    "Integration manifests, extension catalog, health and revocation"
+  ],
+  "CLI-006": [
+    "12 · Administration across reporting, imports, automation and governance"
+  ],
+  "CLI-001": [
+    "Fully typed SDK operation contracts and live integration suite",
+    "Keep CLI, SDK and operator procedures synchronized"
+  ],
+  "REL-005": [
+    "CLI restore over an existing offline installation",
+    "Offline rollback, sidecar preservation and binary recovery",
+    "Signed clean-install, upgrade, rollback, link and uninstall matrix"
+  ],
+  "REL-001": [
+    "Manual backup from Settings",
+    "Signed updater discovery, platform manifest and authenticity checks",
+    "Back up, download and install an available update",
+    "Capture the old database before upgrading"
+  ],
+  "QA-002": [
+    "Authorization matrix across all credential, role, resource and transport combinations"
+  ],
+  "QA-005": [
+    "Reject incomplete tasks, parity and release evidence"
+  ],
+  "REL-002": [
+    "macOS signing, notarization and DMG qualification"
+  ],
+  "REL-003": [
+    "Windows NSIS and MSI Authenticode signing"
+  ],
+  "REL-004": [
+    "DEB and AppImage metadata, checksums and provenance"
+  ],
+  "REL-006": [
+    "Freeze, approve, distribute and monitor a releasable candidate",
+    "Production web certification under the former hosting model"
+  ],
+  "BE-001": [
+    "Workspace identity, nested teams, common labels and cross-team portfolio"
+  ],
+  "G16": [
+    "Android and iOS, touch, share, push, camera and background sync"
+  ]
+}

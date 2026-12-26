@@ -217,11 +217,11 @@ async fn webhook_creation_uses_defaults_and_rejects_invalid_names() {
     let hook = create_webhook(
         &services.db,
         &actor,
-        "https://example.com/events",
+        "https://127.0.0.1/events",
         None,
         vec![],
         None,
-        false,
+        true,
     )
     .await
     .unwrap();
@@ -230,11 +230,11 @@ async fn webhook_creation_uses_defaults_and_rejects_invalid_names() {
     let error = create_webhook(
         &services.db,
         &actor,
-        "https://example.com/invalid",
+        "https://127.0.0.1/invalid",
         None,
         vec!["issue.created".into(), "release.created".into()],
         None,
-        false,
+        true,
     )
     .await
     .unwrap_err();

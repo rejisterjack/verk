@@ -69,79 +69,19 @@ pub async fn process_github_webhook(
     let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("");
 
     let keys = extract_issue_keys(&format!("{title} {branch} {body}"));
-    let mut linked = 0usize;
-    let mut completed = 0usize;
-    let now = now_ms();
-
-    for (team_key, issue_num) in keys {
-        let row: Option<(String, i64)> = sqlx::query_as(
-            r#"
-            SELECT i."id", t."githubMergeCompletes"
-            FROM "Issue" i
-            JOIN "Team" t ON t."id" = i."teamId"
-            WHERE upper(COALESCE(t."key", '')) = ? AND i."number" = ?
-            LIMIT 1
-            "#,
-        )
-        .bind(&team_key)
-        .bind(issue_num)
-        .fetch_optional(db.reader())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-        let Some((issue_id, merge_completes)) = row else {
-            continue;
-        };
-
-        let mut tx = db.begin_write().await?;
-        if !html_url.is_empty() {
-            let exists: Option<(String,)> =
-                sqlx::query_as(r#"SELECT "id" FROM "IssueLink" WHERE "issueId" = ? AND "url" = ?"#)
-                    .bind(&issue_id)
-                    .bind(html_url)
-                    .fetch_optional(tx.conn())
-                    .await
-                    .ok()
-                    .flatten();
-
-            if exists.is_none() {
-                let _ = sqlx::query(
-                    r#"
-                    INSERT INTO "IssueLink" ("id", "issueId", "kind", "url", "title", "createdAt")
-                    VALUES (?, ?, 'github_pr', ?, ?, ?)
-                    "#,
-                )
-                .bind(new_id())
-                .bind(&issue_id)
-                .bind(html_url)
-                .bind(title)
-                .bind(now)
-                .execute(tx.conn())
-                .await;
-            }
-            linked += 1;
-        }
-
-        if action == "closed" && merged && merge_completes != 0 {
-            let _ = sqlx::query(
-                r#"
-                UPDATE "Issue"
-                SET "status" = 'DONE', "completedAt" = COALESCE("completedAt", ?),
-                    "revision" = "revision" + 1, "updatedAt" = ?
-                WHERE "id" = ? AND "status" != 'DONE'
-                "#,
-            )
-            .bind(now)
-            .bind(now)
-            .bind(&issue_id)
-            .execute(tx.conn())
-            .await;
-            completed += 1;
-        }
-        tx.commit().await?;
-    }
-
-    Ok(json!({ "ok": true, "linked": linked, "completed": completed }))
+    let repo = payload
+        .pointer("/repository/full_name")
+        .and_then(Value::as_str);
+    link_merge_requests(
+        db,
+        keys,
+        "github_pr",
+        repo,
+        html_url,
+        title,
+        action == "closed" && merged,
+    )
+    .await
 }
 
 /// Processes a GitLab Merge Request webhook with a required `X-Gitlab-Token`.
@@ -175,55 +115,80 @@ pub async fn process_gitlab_webhook(
     let state = attrs.get("state").and_then(|v| v.as_str()).unwrap_or("");
 
     let keys = extract_issue_keys(&format!("{title} {branch}"));
-    let mut linked = 0usize;
-    let now = now_ms();
+    let project = payload
+        .pointer("/project/path_with_namespace")
+        .and_then(Value::as_str);
+    link_merge_requests(
+        db,
+        keys,
+        "gitlab_mr",
+        project,
+        url,
+        title,
+        state == "merged",
+    )
+    .await
+}
 
-    for (team_key, issue_num) in keys {
-        let issue_id: Option<String> = sqlx::query_scalar(
-            r#"
-            SELECT i."id" FROM "Issue" i
-            JOIN "Team" t ON t."id" = i."teamId"
-            WHERE upper(COALESCE(t."key", '')) = ? AND i."number" = ?
-            LIMIT 1
-            "#,
-        )
-        .bind(&team_key)
-        .bind(issue_num)
-        .fetch_optional(db.reader())
-        .await
-        .ok()
-        .flatten();
-
-        if let Some(iid) = issue_id {
-            let mut tx = db.begin_write().await?;
-            if !url.is_empty() {
-                let _ = sqlx::query(
-                    r#"INSERT OR IGNORE INTO "IssueLink" ("id", "issueId", "kind", "url", "title", "createdAt") VALUES (?, ?, 'gitlab_mr', ?, ?, ?)"#,
-                )
-                .bind(new_id())
-                .bind(&iid)
-                .bind(url)
-                .bind(title)
-                .bind(now)
-                .execute(tx.conn())
-                .await;
-                linked += 1;
-            }
-            if state == "merged" {
-                let _ = sqlx::query(
-                    r#"UPDATE "Issue" SET "status" = 'DONE', "completedAt" = COALESCE("completedAt", ?), "revision" = "revision" + 1, "updatedAt" = ? WHERE "id" = ?"#,
-                )
-                .bind(now)
-                .bind(now)
-                .bind(&iid)
-                .execute(tx.conn())
-                .await;
-            }
-            tx.commit().await?;
+async fn link_merge_requests(
+    db: &Database,
+    keys: Vec<(String, i64)>,
+    kind: &str,
+    repository: Option<&str>,
+    url: &str,
+    title: &str,
+    merged: bool,
+) -> DomainResult<Value> {
+    let mut linked = 0;
+    let mut completed = 0;
+    for (key, number) in keys {
+        let mut tx = db.begin_write().await?;
+        let matches: Vec<(String,String,bool)> = sqlx::query_as(r#"
+            SELECT i."id", i."teamId", CASE WHEN ? = 'github_pr' THEN t."githubMergeCompletes" ELSE 1 END
+            FROM "Issue" i JOIN "Team" t ON t."id"=i."teamId"
+            WHERE upper(t."key") = ? AND i."number" = ? AND i."archivedAt" IS NULL
+            AND (nullif(CASE WHEN ? = 'github_pr' THEN t."githubRepo" ELSE t."gitlabProject" END, '') IS NULL
+              OR lower(CASE WHEN ? = 'github_pr' THEN t."githubRepo" ELSE t."gitlabProject" END) = lower(?))
+            LIMIT 2"#)
+            .bind(kind).bind(&key).bind(number).bind(kind).bind(kind).bind(repository)
+            .fetch_all(tx.conn()).await.map_err(|e| DomainError::Internal(e.to_string()))?;
+        let [(issue, team, auto_complete)] = matches.as_slice() else {
+            tx.rollback().await?;
+            continue;
+        };
+        if !url.is_empty() {
+            let result = sqlx::query(
+                r#"
+                INSERT INTO "IssueLink" ("id","issueId","kind","url","title","createdAt")
+                SELECT ?,?,?,?,?,? WHERE NOT EXISTS (
+                    SELECT 1 FROM "IssueLink" WHERE "issueId"=? AND "url"=?
+                )"#,
+            )
+            .bind(new_id())
+            .bind(issue)
+            .bind(kind)
+            .bind(url)
+            .bind(title)
+            .bind(now_ms())
+            .bind(issue)
+            .bind(url)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+            linked += result.rows_affected();
+        }
+        let event = if merged && *auto_complete {
+            crate::issues::complete_merged_issue_tx(&mut tx, issue, team).await?
+        } else {
+            None
+        };
+        tx.commit().await?;
+        if let Some(event) = event {
+            completed += 1;
+            crate::events::dispatch_domain_event(db, false, &event).await;
         }
     }
-
-    Ok(json!({ "ok": true, "linked": linked }))
+    Ok(json!({ "ok": true, "linked": linked, "completed": completed }))
 }
 
 /// Verifies Slack's signed request envelope and returns the Events API response.

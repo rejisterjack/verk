@@ -430,6 +430,25 @@ fn all_tool_defs() -> Vec<ToolDef> {
             schema: json!({"type":"object","properties":{}}),
         },
         ToolDef {
+            name: "get_issue_schedule",
+            description: "Read your private reminders and the recurring issue rule.",
+            read_only: true,
+            destructive: false,
+            schema: json!({"type":"object","required":["issue"],"properties":{"issue":{"type":"string"}}}),
+        },
+        ToolDef {
+            name: "update_issue_schedule",
+            description: "Manage personal reminders or team-visible recurring issues. Use the current revision when editing a schedule.",
+            read_only: false,
+            destructive: true,
+            schema: json!({"type":"object","required":["issue","action"],"properties":{
+                "issue":{"type":"string"},"action":{"enum":["remind","reschedule","cancel","repeat","pause","resume","stop"]},
+                "id":{"type":"string"},"revision":{"type":"integer","minimum":0},"note":{"type":"string","maxLength":500},
+                "at":{"type":"string","format":"date-time"},"endsAt":{"type":"string","format":"date-time"},
+                "frequency":{"enum":["DAILY","WEEKLY","MONTHLY","YEARLY"]},"every":{"type":"integer","minimum":1,"maximum":365},"timeZone":{"type":"string"}
+            }}),
+        },
+        ToolDef {
             name: "list_customers",
             description: "List team customers.",
             read_only: true,
@@ -1011,6 +1030,12 @@ async fn execute_tool(
                 scoped_team_id: Some(actor.team_id.clone()),
             };
             json!({ "spaces": list_spaces(&services.db, &workspace_actor).await? })
+        }
+        "get_issue_schedule" => {
+            verk_services::schedules::list(&services.db, actor, &str_arg("issue")?).await?
+        }
+        "update_issue_schedule" => {
+            verk_services::schedules::change(&services.db, actor, &str_arg("issue")?, &args).await?
         }
         "list_customers" => json!({ "customers": list_customers(&services.db, actor).await? }),
         "create_customer" => {

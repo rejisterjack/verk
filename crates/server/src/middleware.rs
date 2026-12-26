@@ -6,22 +6,69 @@ use axum::response::{IntoResponse, Response};
 use verk_domain::new_uuid;
 
 fn is_allowed_host(host: &str) -> bool {
-    let bare = host.split(':').next().unwrap_or(host).trim().to_lowercase();
+    let trimmed = host.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let bare = if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some((ipv6, tail)) = rest.split_once(']') else {
+            return false;
+        };
+        if !tail.is_empty()
+            && !tail
+                .strip_prefix(':')
+                .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return false;
+        }
+        ipv6.to_lowercase()
+    } else {
+        let mut parts = trimmed.split(':');
+        let name = parts.next().unwrap_or("");
+        if let Some(port) = parts.next()
+            && (port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return false;
+        }
+        if parts.next().is_some() {
+            return false;
+        }
+        name.to_lowercase()
+    };
     matches!(
         bare.as_str(),
-        "localhost" | "127.0.0.1" | "::1" | "[::1]" | "tauri.localhost"
+        "localhost" | "127.0.0.1" | "::1" | "tauri.localhost"
     )
 }
 
 fn is_allowed_origin(origin: &str) -> bool {
-    let lower = origin.trim().to_lowercase();
-    lower.starts_with("http://localhost:")
-        || lower == "http://localhost"
-        || lower.starts_with("http://127.0.0.1:")
-        || lower == "http://127.0.0.1"
-        || lower.starts_with("http://tauri.localhost")
-        || lower.starts_with("https://tauri.localhost")
-        || lower.starts_with("tauri://")
+    let trimmed = origin.trim();
+    let Ok(uri) = trimmed.parse::<axum::http::Uri>() else {
+        return false;
+    };
+    // Origins must not contain paths, queries, or userinfo.
+    if uri.path_and_query().is_some_and(|pq| pq.as_str() != "/") {
+        return false;
+    }
+    let Some(authority) = uri.authority() else {
+        return false;
+    };
+    if authority.as_str().contains('@') {
+        return false;
+    }
+    let Some(scheme) = uri.scheme_str() else {
+        return false;
+    };
+    let host = authority.host().to_lowercase();
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" => matches!(
+            host.as_str(),
+            "localhost" | "127.0.0.1" | "[::1]" | "::1" | "tauri.localhost"
+        ),
+        "https" => host == "tauri.localhost",
+        "tauri" => host == "localhost",
+        _ => false,
+    }
 }
 
 /// Security guard for the local loopback server:
@@ -84,4 +131,37 @@ pub async fn local_security_middleware(req: Request<Body>, next: Next) -> Respon
         HeaderValue::from_static("no-referrer"),
     );
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_validation_rejects_prefix_and_userinfo_spoofs() {
+        assert!(is_allowed_origin("http://localhost:23817"));
+        assert!(is_allowed_origin("http://127.0.0.1:23818"));
+        assert!(is_allowed_origin("http://tauri.localhost"));
+        assert!(is_allowed_origin("https://tauri.localhost"));
+        assert!(is_allowed_origin("tauri://localhost"));
+
+        assert!(!is_allowed_origin("http://tauri.localhost.evil.com"));
+        assert!(!is_allowed_origin("https://tauri.localhost.attacker.io"));
+        assert!(!is_allowed_origin("tauri://evil.com"));
+        assert!(!is_allowed_origin("http://localhost@evil.com"));
+        assert!(!is_allowed_origin("https://localhost:23817"));
+        assert!(!is_allowed_origin("http://127.0.0.1.evil.com"));
+    }
+
+    #[test]
+    fn host_validation_accepts_loopback_and_rejects_spoofs() {
+        assert!(is_allowed_host("localhost:23817"));
+        assert!(is_allowed_host("127.0.0.1:23817"));
+        assert!(is_allowed_host("[::1]:23817"));
+        assert!(is_allowed_host("tauri.localhost"));
+
+        assert!(!is_allowed_host("evil.com"));
+        assert!(!is_allowed_host("localhost.evil.com"));
+        assert!(!is_allowed_host("tauri.localhost.evil.com"));
+    }
 }

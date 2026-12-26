@@ -30,11 +30,12 @@ jobs:
       - name: Verify contracts and UI tests
         run: |
           bun run contracts:check
-          bun --cwd ui test
-          bun --cwd sdk install --frozen-lockfile
-          bun --cwd sdk test
-          bun --cwd sdk run typecheck
-          bun --cwd extensions/vscode test
+          bun run --cwd ui lint
+          bun run --cwd ui test
+          bun install --cwd sdk --frozen-lockfile
+          bun run --cwd sdk test
+          bun run --cwd sdk typecheck
+          bun run --cwd extensions/vscode test
       - name: Enforce zero-gap release readiness
         run: bun run release:check
 

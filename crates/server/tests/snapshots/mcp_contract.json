@@ -1148,6 +1148,118 @@
         "idempotentHint": true,
         "openWorldHint": false,
         "readOnlyHint": true,
+        "title": "Get issue schedule"
+      },
+      "description": "Read your private reminders and the recurring issue rule.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "get_issue_schedule",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Get issue schedule",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Update issue schedule"
+      },
+      "description": "Manage personal reminders or team-visible recurring issues. Use the current revision when editing a schedule.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "remind",
+              "reschedule",
+              "cancel",
+              "repeat",
+              "pause",
+              "resume",
+              "stop"
+            ]
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "every": {
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "frequency": {
+            "enum": [
+              "DAILY",
+              "WEEKLY",
+              "MONTHLY",
+              "YEARLY"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "timeZone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue",
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "update_issue_schedule",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Update issue schedule",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
         "title": "List customers"
       },
       "description": "List team customers.",
@@ -1612,8 +1724,8 @@
   ],
   "toolsetCounts": {
     "core": 10,
-    "full": 49,
+    "full": 51,
     "linear": 9,
-    "readonly": 26
+    "readonly": 27
   }
 }

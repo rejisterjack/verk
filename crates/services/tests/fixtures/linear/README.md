@@ -12,8 +12,8 @@ It is MIT-licensed; the notice is in [LICENSE](LICENSE).
 | SHA-256 | `c9392e267aef8f743afbbcf6113001612f877e436b7917149c9381c61cba481c` |
 | Pinned | 2026-12-18 |
 
-`tests/unit/linear-contract.test.ts` checks the digest, then validates every document in
-`lib/import/linear-documents.ts` against this schema. Nothing here is sent anywhere: it is
+`crates/services/tests/linear_contract.rs` checks the digest. The SDK test
+`sdk/linear-documents.test.ts` validates the importer query against this schema. Nothing here is sent anywhere: it is
 a local copy, so the check needs no network and no key. The file is marked `-text` in
 `.gitattributes`, because a converted line ending would change the digest.
 

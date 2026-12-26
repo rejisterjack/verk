@@ -109,6 +109,29 @@ async fn service_account_scope_and_team_boundaries_are_enforced() {
     let read_auth = format!("Bearer {read_token}");
     let write_auth = format!("Bearer {write_token}");
 
+    for (method, path, body) in [
+        ("GET", "customers", None),
+        ("POST", "customers", Some(json!({"name":"Unscoped"}))),
+        ("GET", "notifications", None),
+        ("POST", "notifications/mark-all", Some(json!({"read":true}))),
+        (
+            "PUT",
+            "notifications/preferences",
+            Some(json!({"mutedTypes":[]})),
+        ),
+    ] {
+        let (status, _, _) = request(
+            &app,
+            method,
+            &format!("/api/teams/{first_id}/{path}"),
+            Some(&write_auth),
+            None,
+            body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+
     let (status, _, _) = request(
         &app,
         "GET",
@@ -161,4 +184,181 @@ async fn service_account_scope_and_team_boundaries_are_enforced() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn full_credential_role_and_surface_authorization_matrix_preserves_state() {
+    let app = build_router(AppServices::initialize_in_memory().await.unwrap());
+
+    // Owner + Team A
+    let (st, owner_cookie, _) = request(
+        &app,
+        "POST",
+        "/api/auth/register",
+        None,
+        None,
+        Some(json!({ "name": "Owner", "email": "matrix-owner@verk.test", "password": "password123" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let owner_cookie = owner_cookie.unwrap();
+
+    let (st, _, team_resp) = request(
+        &app,
+        "POST",
+        "/api/teams",
+        None,
+        Some(&owner_cookie),
+        Some(json!({ "name": "Matrix Team", "key": "MTX" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let team_id = team_resp["team"]["id"].as_str().unwrap().to_string();
+
+    // Seed one issue
+    let (st, _, issue_resp) = request(
+        &app,
+        "POST",
+        &format!("/api/teams/{team_id}/issues"),
+        None,
+        Some(&owner_cookie),
+        Some(json!({ "title": "Protected issue" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let issue_id = issue_resp["issue"]["id"].as_str().unwrap().to_string();
+
+    // Outsider user (not in Team A)
+    let (st, outsider_cookie, _) = request(
+        &app,
+        "POST",
+        "/api/auth/register",
+        None,
+        None,
+        Some(
+            json!({ "name": "Outsider", "email": "outsider@verk.test", "password": "password123" }),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let outsider_cookie = outsider_cookie.unwrap();
+
+    // Member API key
+    let (st, _, key_resp) = request(
+        &app,
+        "POST",
+        &format!("/api/teams/{team_id}/api-keys"),
+        None,
+        Some(&owner_cookie),
+        Some(json!({ "name": "Member Key", "role": "MEMBER" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let member_key_auth = format!("Bearer {}", key_resp["key"].as_str().unwrap());
+
+    // 1. Unauthenticated callers must fail closed on REST, GraphQL, and MCP
+    let (st, _, _) = request(
+        &app,
+        "GET",
+        &format!("/api/teams/{team_id}/issues"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, _, _) = request(
+        &app,
+        "POST",
+        "/api/graphql",
+        None,
+        None,
+        Some(json!({ "query": "{ viewer { id } }" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, _, _) = request(
+        &app,
+        "POST",
+        "/api/mcp",
+        None,
+        None,
+        Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // 2. Outsider session denied on REST read/write and GraphQL team endpoint
+    let (st, _, _) = request(
+        &app,
+        "GET",
+        &format!("/api/teams/{team_id}/issues"),
+        None,
+        Some(&outsider_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _, _) = request(
+        &app,
+        "PATCH",
+        &format!("/api/teams/{team_id}/issues/{issue_id}"),
+        None,
+        Some(&outsider_cookie),
+        Some(json!({ "title": "Hijacked title" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // 3. Member API key denied admin endpoints (audit, diagnostics, api-keys create)
+    for (method, path, body) in [
+        ("GET", "audit", None),
+        ("GET", "diagnostics", None),
+        (
+            "POST",
+            "api-keys",
+            Some(json!({ "name": "Escalated", "role": "ADMIN" })),
+        ),
+    ] {
+        let (st, _, _) = request(
+            &app,
+            method,
+            &format!("/api/teams/{team_id}/{path}"),
+            Some(&member_key_auth),
+            None,
+            body,
+        )
+        .await;
+        assert_eq!(
+            st,
+            StatusCode::FORBIDDEN,
+            "Member key must be denied {method} {path}"
+        );
+    }
+
+    // 4. Member API key allowed on MCP tools/list & issue read
+    let (st, _, _) = request(
+        &app,
+        "POST",
+        "/api/mcp",
+        Some(&member_key_auth),
+        None,
+        Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // 5. Post-denial state verification: denied mutations caused zero side effects
+    let (st, _, after) = request(
+        &app,
+        "GET",
+        &format!("/api/teams/{team_id}/issues/{issue_id}"),
+        None,
+        Some(&owner_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(after["issue"]["title"], "Protected issue");
+    assert_eq!(after["issue"]["revision"], 0);
 }

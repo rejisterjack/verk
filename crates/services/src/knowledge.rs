@@ -840,6 +840,40 @@ pub fn merge_crdt_text(initial: &str, update_a: &str, update_b: &str) -> String 
     text_a.get_string(&txn)
 }
 
+/// A space archive includes every page, even those with independent grants.
+pub async fn authorize_space_archive(
+    db: &Database,
+    principal: &Principal,
+    space_id: &str,
+) -> DomainResult<()> {
+    let missing = || DomainError::not_found("File not found");
+    if principal.via != verk_domain::AuthVia::Session {
+        return Err(missing());
+    }
+    let allowed: bool = sqlx::query_scalar(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM "KnowledgeSpace" s
+            JOIN "WorkspaceMember" wm ON wm."workspaceId" = s."workspaceId"
+            WHERE s."id" = ? AND wm."userId" = ? AND wm."role" IN ('OWNER','ADMIN')
+              AND (s."teamId" IS NULL OR EXISTS (
+                  SELECT 1 FROM "Membership" m WHERE m."teamId" = s."teamId"
+                    AND m."userId" = wm."userId" AND m."role" IN ('OWNER','ADMIN')
+              ))
+        )
+    "#,
+    )
+    .bind(space_id)
+    .bind(&principal.user_id)
+    .fetch_one(db.reader())
+    .await
+    .map_err(|_| DomainError::Internal("Could not check archive access".into()))?;
+    if !allowed {
+        return Err(missing());
+    }
+    Ok(())
+}
+
 /// Background job handler for `knowledge.export_space`: produces a deterministic Markdown ZIP.
 pub async fn run_space_export_job(
     db: &Database,
@@ -955,4 +989,32 @@ pub async fn detect_stale_documents(
         let _ = crate::events::dispatch_domain_event(db, webhook_allow_private, &event).await;
     }
     Ok(result)
+}
+
+/// Reads the current document body for initializing a live collaboration room.
+pub async fn read_document_content(db: &Database, doc_id: &str) -> DomainResult<String> {
+    let content: Option<String> =
+        sqlx::query_scalar(r#"SELECT "body" FROM "Document" WHERE "id" = ?"#)
+            .bind(doc_id)
+            .fetch_optional(db.reader())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    Ok(content.unwrap_or_default())
+}
+
+/// Persists converged collaborative document text back to SQLite inside a serialized write transaction.
+pub async fn persist_collab_content(db: &Database, doc_id: &str, body: &str) -> DomainResult<()> {
+    let now = now_ms();
+    let mut tx = db.begin_write().await?;
+    sqlx::query(
+        r#"UPDATE "Document" SET "body" = ?, "revision" = "revision" + 1, "updatedAt" = ? WHERE "id" = ?"#,
+    )
+    .bind(body)
+    .bind(now)
+    .bind(doc_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    tx.commit().await?;
+    Ok(())
 }

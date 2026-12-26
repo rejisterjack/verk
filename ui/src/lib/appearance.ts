@@ -74,7 +74,7 @@ export function resolveIsDark(theme: ThemeMode): boolean {
 
 export function applyAppearance(prefs: AppearancePrefs, forceTheme = false): boolean {
   const root = document.documentElement;
-  let savedTheme: string | null = null;
+  let savedTheme: string | null;
   try {
     savedTheme = localStorage.getItem(KEYS.theme);
   } catch {

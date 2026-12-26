@@ -841,7 +841,7 @@ pub async fn run_automations_for_event(
                     "set_assignee" => {
                         let uid = action["assigneeId"].as_str().expect("validated assignee");
                         let member: Option<(String,)> = sqlx::query_as(
-                            r#"SELECT "userId" FROM "TeamMember" WHERE "teamId" = ? AND "userId" = ?"#,
+                            r#"SELECT "userId" FROM "Membership" WHERE "teamId" = ? AND "userId" = ?"#,
                         )
                         .bind(&event.team_id)
                         .bind(uid)

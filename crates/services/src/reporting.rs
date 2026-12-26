@@ -922,7 +922,7 @@ pub async fn list_audit_logs(
         .collect()
 }
 
-fn csv_safe_cell(value: impl Into<String>) -> String {
+pub(crate) fn csv_safe_cell(value: impl Into<String>) -> String {
     let value = value.into();
     if value
         .chars()
@@ -936,16 +936,14 @@ fn csv_safe_cell(value: impl Into<String>) -> String {
 }
 
 pub async fn export_issues_csv(db: &Database, actor: &TeamActor) -> DomainResult<String> {
-    let issues = crate::issues::list_issues(
-        db,
-        actor,
-        crate::issues::ListIssuesFilter {
-            limit: Some(500),
-            ..Default::default()
-        },
+    actor.principal.require_scope("issues:read")?;
+    let count: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM "Issue" WHERE "teamId"=? AND "archivedAt" IS NULL"#,
     )
-    .await?;
-
+    .bind(&actor.team_id)
+    .fetch_one(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     let mut wtr = csv::Writer::from_writer(Vec::new());
     wtr.write_record([
         "Identifier",
@@ -960,19 +958,31 @@ pub async fn export_issues_csv(db: &Database, actor: &TeamActor) -> DomainResult
     ])
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    for i in issues {
-        wtr.write_record([
-            csv_safe_cell(i.identifier),
-            i.number.to_string(),
-            csv_safe_cell(i.title),
-            csv_safe_cell(i.status),
-            csv_safe_cell(i.priority),
-            csv_safe_cell(i.estimate),
-            csv_safe_cell(i.assignee_id.unwrap_or_default()),
-            csv_safe_cell(i.project_id.unwrap_or_default()),
-            csv_safe_cell(i.created_at),
-        ])
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    for offset in (0..count).step_by(500) {
+        let issues = crate::issues::list_issues(
+            db,
+            actor,
+            crate::issues::ListIssuesFilter {
+                limit: Some(500),
+                offset: Some(offset),
+                ..Default::default()
+            },
+        )
+        .await?;
+        for i in issues {
+            wtr.write_record([
+                csv_safe_cell(i.identifier),
+                i.number.to_string(),
+                csv_safe_cell(i.title),
+                csv_safe_cell(i.status),
+                csv_safe_cell(i.priority),
+                csv_safe_cell(i.estimate),
+                csv_safe_cell(i.assignee_id.unwrap_or_default()),
+                csv_safe_cell(i.project_id.unwrap_or_default()),
+                csv_safe_cell(i.created_at),
+            ])
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        }
     }
     let bytes = wtr
         .into_inner()

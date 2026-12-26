@@ -1429,6 +1429,9 @@ pub async fn erase_account(
         ));
     }
 
+    // Serialize the last-owner check with membership removal. Two owners
+    // erasing concurrently must never leave a team or workspace ownerless.
+    let mut tx = db.begin_write().await?;
     let sole_team_ownerships: Vec<(String,)> = sqlx::query_as(
         r#"
         SELECT t."name"
@@ -1436,7 +1439,7 @@ pub async fn erase_account(
         JOIN "Team" t ON t."id" = m."teamId"
         WHERE m."userId" = ? AND m."role" = 'OWNER'
           AND NOT EXISTS (
-            SELECT 1 FROM "Membership" other
+            SELECT 1 FROM "Membership" other JOIN "User" u ON u."id" = other."userId" AND u."disabled" = 0
             WHERE other."teamId" = m."teamId"
               AND other."role" = 'OWNER'
               AND other."userId" <> m."userId"
@@ -1445,7 +1448,7 @@ pub async fn erase_account(
         "#,
     )
     .bind(user_id)
-    .fetch_all(db.reader())
+    .fetch_all(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     let sole_workspace_ownerships: Vec<(String,)> = sqlx::query_as(
@@ -1455,7 +1458,7 @@ pub async fn erase_account(
         JOIN "Workspace" w ON w."id" = wm."workspaceId"
         WHERE wm."userId" = ? AND wm."role" = 'OWNER'
           AND NOT EXISTS (
-            SELECT 1 FROM "WorkspaceMember" other
+            SELECT 1 FROM "WorkspaceMember" other JOIN "User" u ON u."id" = other."userId" AND u."disabled" = 0
             WHERE other."workspaceId" = wm."workspaceId"
               AND other."role" = 'OWNER'
               AND other."userId" <> wm."userId"
@@ -1464,10 +1467,11 @@ pub async fn erase_account(
         "#,
     )
     .bind(user_id)
-    .fetch_all(db.reader())
+    .fetch_all(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     if !sole_team_ownerships.is_empty() || !sole_workspace_ownerships.is_empty() {
+        tx.rollback().await?;
         return Err(DomainError::conflict(
             "Transfer sole team and workspace ownership before erasing this account",
             None,
@@ -1475,7 +1479,7 @@ pub async fn erase_account(
     }
 
     let now = now_ms();
-    let mut tx = db.begin_write().await?;
+
     for table in [
         "OAuthCode",
         "Session",

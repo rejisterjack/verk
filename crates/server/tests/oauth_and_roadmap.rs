@@ -281,16 +281,9 @@ async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
         Some(json!({ "confirmation": "DELETE MY ACCOUNT", "password": "newpassword456" })),
     )
     .await;
+    // A refused erasure must leave the sole owner's access intact. The governance
+    // contract covers successful erasure after both ownerships have successors.
+    assert_eq!(st, StatusCode::CONFLICT);
+    let (st, _, _) = req_json(&app, "GET", "/api/auth/me", Some(&new_cookie), None, None).await;
     assert_eq!(st, StatusCode::OK);
-
-    let (st, _, _) = req_json(
-        &app,
-        "POST",
-        "/api/auth/login",
-        None,
-        None,
-        Some(json!({ "email": "alice@verk.local", "password": "newpassword456" })),
-    )
-    .await;
-    assert_eq!(st, StatusCode::UNAUTHORIZED);
 }

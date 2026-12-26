@@ -13,6 +13,7 @@ use crate::events::DomainEventRecord;
 // --- Customers & Customer Requests ---
 
 pub async fn list_customers(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("customers:read")?;
     assert_role(actor.role, Role::Member)?;
     let rows: Vec<(String, String, String, String, i64, String, i64, i64)> = sqlx::query_as(
         r#"
@@ -50,6 +51,7 @@ pub async fn get_customer(
     actor: &TeamActor,
     customer_id: &str,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:read")?;
     assert_role(actor.role, Role::Member)?;
     let row: Option<(
         String,
@@ -122,6 +124,7 @@ pub async fn update_customer(
     patch: &Value,
     expected_revision: Option<i64>,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:write")?;
     assert_role(actor.role, Role::Member)?;
     let expected_revision = expected_revision.ok_or_else(|| {
         DomainError::validation("If-Match or revision is required when updating a customer")
@@ -139,8 +142,14 @@ pub async fn update_customer(
     .fetch_optional(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let Some((current_name, current_domain, current_tier, current_arr, current_status, current_rev)) =
-        current
+    let Some((
+        current_name,
+        current_domain,
+        current_tier,
+        current_arr,
+        current_status,
+        current_rev,
+    )) = current
     else {
         return Err(DomainError::not_found("Customer not found"));
     };
@@ -171,16 +180,18 @@ pub async fn update_customer(
     }
     let arr = match patch.get("arr") {
         None => current_arr,
-        Some(value) => value
-            .as_i64()
-            .filter(|value| *value >= 0)
-            .ok_or_else(|| DomainError::validation("Customer ARR must be a non-negative integer"))?,
+        Some(value) => value.as_i64().filter(|value| *value >= 0).ok_or_else(|| {
+            DomainError::validation("Customer ARR must be a non-negative integer")
+        })?,
     };
-    if !patch
-        .as_object()
-        .is_some_and(|body| ["name", "domain", "tier", "arr", "status"].iter().any(|key| body.contains_key(*key)))
-    {
-        return Err(DomainError::validation("No supported customer fields were provided"));
+    if !patch.as_object().is_some_and(|body| {
+        ["name", "domain", "tier", "arr", "status"]
+            .iter()
+            .any(|key| body.contains_key(*key))
+    }) {
+        return Err(DomainError::validation(
+            "No supported customer fields were provided",
+        ));
     }
     let next_revision = now_ms().max(current_rev.saturating_add(1));
     let result = sqlx::query(
@@ -238,6 +249,7 @@ pub async fn create_customer(
     tier: Option<&str>,
     arr: Option<i64>,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:write")?;
     assert_role(actor.role, Role::Member)?;
     let clean = name.trim();
     if clean.is_empty() {
@@ -288,6 +300,7 @@ pub async fn archive_customer(
     actor: &TeamActor,
     customer_id: &str,
 ) -> DomainResult<()> {
+    actor.principal.require_scope("customers:write")?;
     assert_role(actor.role, Role::Admin)?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;
@@ -318,6 +331,7 @@ pub async fn create_customer_request(
     issue_id: Option<&str>,
     project_id: Option<&str>,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:write")?;
     assert_role(actor.role, Role::Member)?;
     let clean_body = body.trim();
     if clean_body.is_empty() {
@@ -459,6 +473,7 @@ pub async fn list_customer_requests(
     customer_id: &str,
     include_archived: bool,
 ) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("customers:read")?;
     assert_role(actor.role, Role::Member)?;
     let customer_exists: Option<(i64,)> = sqlx::query_as(
         r#"SELECT 1 FROM "Customer" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
@@ -508,6 +523,7 @@ pub async fn get_customer_request(
     customer_id: &str,
     request_id: &str,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:read")?;
     assert_role(actor.role, Role::Member)?;
     let row: Option<CustomerRequestRow> = sqlx::query_as(
         r#"
@@ -530,7 +546,8 @@ pub async fn get_customer_request(
         return Err(DomainError::not_found("Customer request not found"));
     };
     let mut request = customer_request_value(row);
-    request["updates"] = json!(list_customer_request_updates(db, actor, customer_id, request_id).await?);
+    request["updates"] =
+        json!(list_customer_request_updates(db, actor, customer_id, request_id).await?);
     Ok(request)
 }
 
@@ -540,6 +557,7 @@ pub async fn list_customer_request_updates(
     customer_id: &str,
     request_id: &str,
 ) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("customers:read")?;
     assert_role(actor.role, Role::Member)?;
     let rows: Vec<(
         String,
@@ -588,18 +606,20 @@ pub async fn list_customer_request_updates(
     }
     Ok(rows
         .into_iter()
-        .map(|(id, author_id, status, body, published, withdrawn_at, replaces_id, created_at)| {
-            json!({
-                "id": id,
-                "authorId": author_id,
-                "status": status,
-                "body": body,
-                "published": published != 0,
-                "withdrawnAt": withdrawn_at.map(ms_to_iso),
-                "replacesId": replaces_id,
-                "createdAt": ms_to_iso(created_at),
-            })
-        })
+        .map(
+            |(id, author_id, status, body, published, withdrawn_at, replaces_id, created_at)| {
+                json!({
+                    "id": id,
+                    "authorId": author_id,
+                    "status": status,
+                    "body": body,
+                    "published": published != 0,
+                    "withdrawnAt": withdrawn_at.map(ms_to_iso),
+                    "replacesId": replaces_id,
+                    "createdAt": ms_to_iso(created_at),
+                })
+            },
+        )
         .collect())
 }
 
@@ -611,6 +631,7 @@ pub async fn update_customer_request(
     patch: &Value,
     expected_revision: Option<i64>,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:write")?;
     assert_role(actor.role, Role::Member)?;
     let expected_revision = expected_revision.ok_or_else(|| {
         DomainError::validation("If-Match or revision is required when updating a customer request")
@@ -665,16 +686,23 @@ pub async fn update_customer_request(
 
     let body = optional_string_patch(patch, "body")?.unwrap_or(current_body);
     if body.is_empty() {
-        return Err(DomainError::validation("Customer request body cannot be empty"));
+        return Err(DomainError::validation(
+            "Customer request body cannot be empty",
+        ));
     }
     let status = optional_string_patch(patch, "status")?.unwrap_or(current_status);
     if status.is_empty() {
-        return Err(DomainError::validation("Customer request status cannot be empty"));
+        return Err(DomainError::validation(
+            "Customer request status cannot be empty",
+        ));
     }
     let priority = optional_string_patch(patch, "priority")?
         .map(|value| value.to_uppercase())
         .unwrap_or(current_priority);
-    if !matches!(priority.as_str(), "NONE" | "URGENT" | "HIGH" | "MEDIUM" | "LOW") {
+    if !matches!(
+        priority.as_str(),
+        "NONE" | "URGENT" | "HIGH" | "MEDIUM" | "LOW"
+    ) {
         return Err(DomainError::validation("Invalid customer request priority"));
     }
     let issue_id = nullable_id_patch(patch, "issueId")?.unwrap_or(old_issue_id.clone());
@@ -682,7 +710,9 @@ pub async fn update_customer_request(
     let contact_id = nullable_id_patch(patch, "contactId")?.unwrap_or(old_contact_id);
     let update_body = optional_string_patch(patch, "updateBody")?;
     if update_body.as_deref().is_some_and(str::is_empty) {
-        return Err(DomainError::validation("Customer request update body cannot be empty"));
+        return Err(DomainError::validation(
+            "Customer request update body cannot be empty",
+        ));
     }
     let published = match patch.get("published") {
         None => false,
@@ -690,9 +720,16 @@ pub async fn update_customer_request(
         Some(_) => return Err(DomainError::validation("published must be a boolean")),
     };
     let has_request_patch = patch.as_object().is_some_and(|body| {
-        ["body", "status", "priority", "issueId", "projectId", "contactId"]
-            .iter()
-            .any(|key| body.contains_key(*key))
+        [
+            "body",
+            "status",
+            "priority",
+            "issueId",
+            "projectId",
+            "contactId",
+        ]
+        .iter()
+        .any(|key| body.contains_key(*key))
     });
     if !has_request_patch && update_body.is_none() {
         return Err(DomainError::validation(
@@ -710,10 +747,7 @@ pub async fn update_customer_request(
     )
     .await?;
     let detached_issue_id = if issue_id != old_issue_id {
-        issue_id
-            .is_none()
-            .then(|| old_issue_id.clone())
-            .flatten()
+        issue_id.is_none().then(|| old_issue_id.clone()).flatten()
     } else {
         current_detached_issue_id
     };
@@ -793,9 +827,12 @@ pub async fn archive_customer_request(
     request_id: &str,
     expected_revision: Option<i64>,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:write")?;
     assert_role(actor.role, Role::Member)?;
     let expected_revision = expected_revision.ok_or_else(|| {
-        DomainError::validation("If-Match or revision is required when archiving a customer request")
+        DomainError::validation(
+            "If-Match or revision is required when archiving a customer request",
+        )
     })?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;
@@ -923,6 +960,7 @@ pub async fn share_customer_request_progress(
     request_id: &str,
     expires_in_days: Option<i64>,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:write")?;
     assert_role(actor.role, Role::Member)?;
     if expires_in_days.is_some_and(|days| days <= 0) {
         return Err(DomainError::validation(
@@ -997,6 +1035,7 @@ pub async fn share_customer_request_progress(
 // --- Public Ask Links ---
 
 pub async fn rotate_ask_link(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:write")?;
     assert_role(actor.role, Role::Admin)?;
     let token = random_token(20);
     let hash = sha256_hex(&token);
@@ -1038,12 +1077,27 @@ pub async fn create_notification(
     title: &str,
     body: &str,
 ) -> DomainResult<String> {
+    let mut tx = db.begin_write().await?;
+    let id = create_notification_tx(&mut tx, user_id, team_id, issue_id, notif_type, title, body)
+        .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+pub(crate) async fn create_notification_tx(
+    tx: &mut verk_db::WriteTx,
+    user_id: &str,
+    team_id: &str,
+    issue_id: Option<&str>,
+    notif_type: &str,
+    title: &str,
+    body: &str,
+) -> DomainResult<String> {
     let id = new_id();
     let now = now_ms();
     let (thread_key, surfaced_at) =
         compute_notification_thread(&id, issue_id, now, None, None, None);
 
-    let mut tx = db.begin_write().await?;
     sqlx::query(
         r#"
         INSERT INTO "Notification"
@@ -1066,7 +1120,7 @@ pub async fn create_notification(
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-    tx.commit().await?;
+
     Ok(id)
 }
 
@@ -1075,6 +1129,7 @@ pub async fn list_inbox(
     actor: &TeamActor,
     include_archived: bool,
 ) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("notifications:read")?;
     let sql = if include_archived {
         r#"
         SELECT "id", "issueId", "type", "title", "body", "threadKey",
@@ -1167,6 +1222,7 @@ pub async fn update_notification(
     archive: Option<bool>,
     snoozed_until: Option<Option<i64>>,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("notifications:write")?;
     if read.is_none() && archive.is_none() && snoozed_until.is_none() {
         return Err(DomainError::validation(
             "No supported notification fields were provided",
@@ -1213,7 +1269,9 @@ pub async fn update_notification(
     else {
         return Err(DomainError::not_found("Notification not found"));
     };
-    let read_at = read.map(|value| value.then_some(now)).unwrap_or(current_read);
+    let read_at = read
+        .map(|value| value.then_some(now))
+        .unwrap_or(current_read);
     let archived_at = archive
         .map(|value| value.then_some(now))
         .unwrap_or(current_archive);
@@ -1273,6 +1331,7 @@ pub async fn mark_all_notifications(
     archive: Option<bool>,
     snoozed_until: Option<Option<i64>>,
 ) -> DomainResult<u64> {
+    actor.principal.require_scope("notifications:write")?;
     if read.is_none() && archive.is_none() && snoozed_until.is_none() {
         return Err(DomainError::validation(
             "No supported notification fields were provided",
@@ -1300,6 +1359,7 @@ pub async fn mark_all_notifications(
             "surfacedAt" = CASE WHEN ? THEN ? ELSE "surfacedAt" END,
             "updatedAt" = ?
         WHERE "userId" = ? AND "teamId" = ?
+          AND (? OR ("archivedAt" IS NULL AND ("snoozedUntil" IS NULL OR "snoozedUntil" <= ?)))
         "#,
     )
     .bind(read.is_some())
@@ -1317,6 +1377,8 @@ pub async fn mark_all_notifications(
     .bind(now)
     .bind(&actor.principal.user_id)
     .bind(&actor.team_id)
+    .bind(archive.is_some() || snoozed_until.is_some())
+    .bind(now)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -1324,10 +1386,8 @@ pub async fn mark_all_notifications(
     Ok(result.rows_affected())
 }
 
-pub async fn get_notification_preferences(
-    db: &Database,
-    actor: &TeamActor,
-) -> DomainResult<Value> {
+pub async fn get_notification_preferences(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
+    actor.principal.require_scope("notifications:read")?;
     let row: Option<(String, String, String, i64)> = sqlx::query_as(
         r#"
         SELECT "mutedTypes", "emailMuted", "browserMuted", "updatedAt"
@@ -1362,18 +1422,28 @@ pub async fn save_notification_preferences(
     email_muted: Option<Vec<String>>,
     browser_muted: Option<Vec<String>>,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("notifications:write")?;
     if muted_types.is_none() && email_muted.is_none() && browser_muted.is_none() {
         return Err(DomainError::validation(
             "No notification preference fields were provided",
         ));
     }
     let current = get_notification_preferences(db, actor).await?;
-    let muted = normalize_string_list(muted_types.unwrap_or_else(|| value_string_list(&current, "mutedTypes")));
-    let email = normalize_string_list(email_muted.unwrap_or_else(|| value_string_list(&current, "emailMuted")));
-    let browser = normalize_string_list(browser_muted.unwrap_or_else(|| value_string_list(&current, "browserMuted")));
-    let muted_json = serde_json::to_string(&muted).map_err(|e| DomainError::Internal(e.to_string()))?;
-    let email_json = serde_json::to_string(&email).map_err(|e| DomainError::Internal(e.to_string()))?;
-    let browser_json = serde_json::to_string(&browser).map_err(|e| DomainError::Internal(e.to_string()))?;
+    let muted = normalize_string_list(
+        muted_types.unwrap_or_else(|| value_string_list(&current, "mutedTypes")),
+    );
+    let email = normalize_string_list(
+        email_muted.unwrap_or_else(|| value_string_list(&current, "emailMuted")),
+    );
+    let browser = normalize_string_list(
+        browser_muted.unwrap_or_else(|| value_string_list(&current, "browserMuted")),
+    );
+    let muted_json =
+        serde_json::to_string(&muted).map_err(|e| DomainError::Internal(e.to_string()))?;
+    let email_json =
+        serde_json::to_string(&email).map_err(|e| DomainError::Internal(e.to_string()))?;
+    let browser_json =
+        serde_json::to_string(&browser).map_err(|e| DomainError::Internal(e.to_string()))?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     sqlx::query(

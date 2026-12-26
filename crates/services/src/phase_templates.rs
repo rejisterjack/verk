@@ -111,6 +111,7 @@ pub async fn list_phase_templates(
     principal: &Principal,
     workspace_id: &str,
 ) -> DomainResult<Vec<Value>> {
+    principal.require_scope("plans:read")?;
     let (workspace_id, _) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Guest).await?;
     let rows: Vec<(String, String, String, String, String, i64, i64)> = sqlx::query_as(
@@ -150,6 +151,12 @@ pub async fn create_phase_template(
     workspace_id: &str,
     input: CreatePhaseTemplateInput,
 ) -> DomainResult<Value> {
+    if principal.via != verk_domain::AuthVia::Session {
+        return Err(DomainError::forbidden(
+            "Workspace template changes require an administrator session",
+        ));
+    }
+    principal.require_scope("plans:write")?;
     let (workspace_id, _) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
     let name = validate_name(&input.name, "Template name")?;
@@ -199,6 +206,12 @@ pub async fn update_phase_template(
     template_id: &str,
     input: UpdatePhaseTemplateInput,
 ) -> DomainResult<Value> {
+    if principal.via != verk_domain::AuthVia::Session {
+        return Err(DomainError::forbidden(
+            "Workspace template changes require an administrator session",
+        ));
+    }
+    principal.require_scope("plans:write")?;
     let (workspace_id, _) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
     if input.name.is_none() && input.description.is_none() && input.phases.is_none() {
@@ -274,6 +287,12 @@ pub async fn delete_phase_template(
     workspace_id: &str,
     template_id: &str,
 ) -> DomainResult<()> {
+    if principal.via != verk_domain::AuthVia::Session {
+        return Err(DomainError::forbidden(
+            "Workspace template changes require an administrator session",
+        ));
+    }
+    principal.require_scope("plans:write")?;
     let (workspace_id, _) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
     let mut tx = db.begin_write().await?;
@@ -297,6 +316,7 @@ pub async fn instantiate_phase_template(
     template_id: &str,
     webhook_allow_private: bool,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("plans:write")?;
     assert_role(actor.role, Role::Member)?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;

@@ -94,5 +94,143 @@
     "method": "POST",
     "path": "/api/teams/{teamId}/proposals",
     "operationId": "post_api_teams_teamid_proposals"
+  },
+  {
+    "sdkMethod": "getIssueSchedule",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/issues/{issueId}/schedule",
+    "operationId": "get_api_teams_teamid_issues_issueid_schedule"
+  },
+  {
+    "sdkMethod": "updateIssueSchedule",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/issues/{issueId}/schedule",
+    "operationId": "post_api_teams_teamid_issues_issueid_schedule"
+  },
+  {
+    "sdkMethod": "applyPhaseTemplate",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/projects/{projectId}/phases/from-template",
+    "operationId": "post_api_teams_teamid_projects_projectid_phases_from_template"
+  },
+  {
+    "sdkMethod": "previewCsv",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/import/csv/preview",
+    "operationId": "post_api_teams_teamid_import_csv_preview"
+  },
+  {
+    "sdkMethod": "importCsv",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/import/csv",
+    "operationId": "post_api_teams_teamid_import_csv"
+  },
+  {
+    "sdkMethod": "listImportRuns",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/import/runs",
+    "operationId": "get_api_teams_teamid_import_runs"
+  },
+  {
+    "sdkMethod": "listCustomers",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/customers",
+    "operationId": "get_api_teams_teamid_customers"
+  },
+  {
+    "sdkMethod": "getCustomer",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/customers/{customerId}",
+    "operationId": "get_api_teams_teamid_customers_customerid"
+  },
+  {
+    "sdkMethod": "listCustomerContacts",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/customers/{customerId}/contacts",
+    "operationId": "get_api_teams_teamid_customers_customerid_contacts"
+  },
+  {
+    "sdkMethod": "getCustomerRequest",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/customers/{customerId}/requests/{requestId}",
+    "operationId": "get_api_teams_teamid_customers_customerid_requests_requestid"
+  },
+  {
+    "sdkMethod": "listCustomerRequestUpdates",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/customers/{customerId}/requests/{requestId}/updates",
+    "operationId": "get_api_teams_teamid_customers_customerid_requests_requestid_updates"
+  },
+  {
+    "sdkMethod": "updateCustomerRequest",
+    "method": "PATCH",
+    "path": "/api/teams/{teamId}/customers/{customerId}/requests/{requestId}",
+    "operationId": "patch_api_teams_teamid_customers_customerid_requests_requestid"
+  },
+  {
+    "sdkMethod": "archiveCustomerRequest",
+    "method": "DELETE",
+    "path": "/api/teams/{teamId}/customers/{customerId}/requests/{requestId}",
+    "operationId": "delete_api_teams_teamid_customers_customerid_requests_requestid"
+  },
+  {
+    "sdkMethod": "updatePhaseTemplate",
+    "method": "PATCH",
+    "path": "/api/workspaces/{workspaceId}/phase-templates/{templateId}",
+    "operationId": "patch_api_workspaces_workspaceid_phase_templates_templateid"
+  },
+  {
+    "sdkMethod": "deletePhaseTemplate",
+    "method": "DELETE",
+    "path": "/api/workspaces/{workspaceId}/phase-templates/{templateId}",
+    "operationId": "delete_api_workspaces_workspaceid_phase_templates_templateid"
+  },
+  {
+    "sdkMethod": "startLinearImport",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/import/runs",
+    "operationId": "post_api_teams_teamid_import_runs"
+  },
+  {
+    "sdkMethod": "controlLinearImport",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/import/runs/{runId}/control",
+    "operationId": "post_api_teams_teamid_import_runs_runid_control"
+  },
+  {
+    "sdkMethod": "startTeamExport",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/export/linear",
+    "operationId": "post_api_teams_teamid_export_linear"
+  },
+  {
+    "sdkMethod": "listTeamExports",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/export/linear",
+    "operationId": "get_api_teams_teamid_export_linear"
+  },
+  {
+    "sdkMethod": "downloadTeamExport",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/export/linear/{runId}",
+    "operationId": "get_api_teams_teamid_export_linear_runid"
+  },
+  {
+    "sdkMethod": "listProposals",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/proposals",
+    "operationId": "get_api_teams_teamid_proposals"
+  },
+  {
+    "sdkMethod": "reviewProposal",
+    "method": "PATCH",
+    "path": "/api/teams/{teamId}/proposals/{proposalId}",
+    "operationId": "patch_api_teams_teamid_proposals_proposalid"
+  },
+  {
+    "sdkMethod": "getContextSnapshot",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/agent/context/{snapshotId}",
+    "operationId": "get_api_teams_teamid_agent_context_snapshotid"
   }
 ]

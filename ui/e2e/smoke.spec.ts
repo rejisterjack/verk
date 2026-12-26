@@ -15,7 +15,7 @@ test("registers, creates a team, and creates an issue", async ({ page }) => {
 
   await expect(page).toHaveURL(/\/t\/e2e-engineering\/issues$/);
   await expect(
-    page.getByRole("heading", { name: "Issues", exact: true, exact: true }),
+    page.getByRole("heading", { name: "Issues", exact: true }),
   ).toBeVisible();
 
   const title = "First deterministic browser issue";

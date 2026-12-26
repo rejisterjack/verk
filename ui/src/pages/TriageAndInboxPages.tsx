@@ -254,6 +254,7 @@ interface InboxNotification {
   body: string;
   threadKey: string;
   readAt: string | null;
+  snoozedUntil: string | null;
   createdAt: string;
 }
 
@@ -262,7 +263,7 @@ export function InboxPage() {
   const qc = useQueryClient();
   const { toast } = useToast();
   const reportError = useReportError();
-  const [filter, setFilter] = useState<"all" | "unread">("all");
+  const [filter, setFilter] = useState<"all" | "unread" | "snoozed">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const inboxQuery = useQuery({
@@ -271,30 +272,30 @@ export function InboxPage() {
   });
 
   const markMut = useMutation({
-    mutationFn: ({ id, read, archive }: { id: string; read?: boolean; archive?: boolean }) =>
-      apiFetch(`/api/teams/${team.id}/inbox/${id}`, {
+    mutationFn: ({ id, ...changes }: { id: string; read?: boolean; archive?: boolean; snoozedUntil?: number | null }) =>
+      apiFetch(`/api/teams/${team.id}/notifications/${id}`, {
         method: "PATCH",
-        body: JSON.stringify({ read, archive }),
+        body: JSON.stringify(changes),
       }),
+    onError: reportError,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["inbox", team.id] });
     },
   });
 
-  const allItems = inboxQuery.data?.notifications ?? [];
+  const notifications = inboxQuery.data?.notifications ?? [];
+  const now = Date.now();
+  const snoozed = (n: InboxNotification) => Boolean(n.snoozedUntil && Date.parse(n.snoozedUntil) > now);
+  const allItems = notifications.filter((n) => !snoozed(n));
   const unreadItems = allItems.filter((n) => !n.readAt);
-  const items = filter === "unread" ? unreadItems : allItems;
+  const items = filter === "snoozed" ? notifications.filter(snoozed) : filter === "unread" ? unreadItems : allItems;
   const active = items.find((n) => n.id === selectedId) ?? items[0] ?? null;
 
   const markAllRead = async () => {
-    await Promise.all(
-      unreadItems.map((n) =>
-        apiFetch(`/api/teams/${team.id}/inbox/${n.id}`, {
-          method: "PATCH",
-          body: JSON.stringify({ read: true }),
-        }),
-      ),
-    );
+    await apiFetch(`/api/teams/${team.id}/notifications/mark-all`, {
+      method: "POST",
+      body: JSON.stringify({ read: true }),
+    });
     void qc.invalidateQueries({ queryKey: ["inbox", team.id] });
     toast({ title: "Marked all as read", tone: "success" });
   };
@@ -305,7 +306,7 @@ export function InboxPage() {
         actions={
           <div className="flex items-center gap-2">
             <div className="inline-flex rounded-md border border-separator bg-surface p-0.5">
-              {(["all", "unread"] as const).map((f) => (
+              {(["all", "unread", "snoozed"] as const).map((f) => (
                 <button
                   key={f}
                   className={`rounded-md px-2.5 py-1 text-[11px] font-medium capitalize transition-colors ${
@@ -316,7 +317,7 @@ export function InboxPage() {
                   onClick={() => setFilter(f)}
                   type="button"
                 >
-                  {f === "unread" ? `Unread (${unreadItems.length})` : "All"}
+                  {f === "unread" ? `Unread (${unreadItems.length})` : f === "snoozed" ? "Snoozed" : "All"}
                 </button>
               ))}
             </div>
@@ -421,6 +422,13 @@ export function InboxPage() {
                     >
                       <IconCheck size={12} />
                       {active.readAt ? "Mark unread" : "Mark read"}
+                    </Button>
+                    <Button
+                      onClick={() => markMut.mutate({ id: active.id, snoozedUntil: snoozed(active) ? null : Date.now() + 3_600_000 })}
+                      size="sm"
+                      variant="secondary"
+                    >
+                      {snoozed(active) ? "Unsnooze" : "Snooze 1 hour"}
                     </Button>
                     <Button
                       onClick={() => markMut.mutate({ id: active.id, archive: true })}

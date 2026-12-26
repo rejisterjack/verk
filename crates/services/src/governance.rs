@@ -71,6 +71,8 @@ pub async fn list_proposals(
 ) -> DomainResult<Vec<Value>> {
     actor.principal.require_scope("issues:read")?;
     assert_role(actor.role, Role::Member)?;
+    // Filter before LIMIT so private proposals cannot obscure the review queue.
+    // Older clients could submit an issue key as well as the canonical ID.
     let rows: Vec<(
         String,
         String,
@@ -80,58 +82,43 @@ pub async fn list_proposals(
         Option<i64>,
         Option<String>,
         i64,
-    )> = if let Some(st) = status_filter {
-        sqlx::query_as(
-            r#"
-                SELECT "id", "kind", "status", "reason", "payload", "baseRevision",
-                       "lastError", "createdAt"
-                FROM "ChangeProposal"
-                WHERE "workspaceId" = ? AND "teamId" = ? AND "status" = ?
-                ORDER BY "createdAt" DESC
-                LIMIT 100
-                "#,
-        )
-        .bind(&actor.workspace_id)
-        .bind(&actor.team_id)
-        .bind(st.to_uppercase())
-        .fetch_all(db.reader())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?
-    } else {
-        sqlx::query_as(
-            r#"
-                SELECT "id", "kind", "status", "reason", "payload", "baseRevision",
-                       "lastError", "createdAt"
-                FROM "ChangeProposal"
-                WHERE "workspaceId" = ? AND "teamId" = ?
-                ORDER BY "createdAt" DESC
-                LIMIT 100
-                "#,
-        )
-        .bind(&actor.workspace_id)
-        .bind(&actor.team_id)
-        .fetch_all(db.reader())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?
-    };
+        i64,
+        String,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT p."id",p."kind",p."status",p."reason",p."payload",p."baseRevision",
+               p."lastError",p."createdAt",i."number",i."title",i."revision"
+        FROM "ChangeProposal" p
+        JOIN "Issue" i ON i."teamId"=p."teamId"
+            AND json_extract(p."payload",'$.issueId') IN (i."id", ? || '-' || i."number")
+        WHERE p."workspaceId"=? AND p."teamId"=? AND p."kind"='issue.update'
+          AND (? IS NULL OR p."status"=upper(?))
+          AND (i."visibility"='TEAM' OR ? OR i."creatorId"=? OR i."assigneeId"=?)
+        ORDER BY p."createdAt" DESC, p."id" LIMIT 100
+        "#,
+    )
+    .bind(&actor.team_key)
+    .bind(&actor.workspace_id)
+    .bind(&actor.team_id)
+    .bind(status_filter)
+    .bind(status_filter)
+    .bind(actor.role >= Role::Admin)
+    .bind(&actor.principal.user_id)
+    .bind(&actor.principal.user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|_| DomainError::Internal("Could not load change proposals".into()))?;
 
-    Ok(rows
-        .into_iter()
-        .map(
-            |(id, kind, status, reason, payload, base_revision, last_error, created)| {
-                json!({
-                    "id": id,
-                    "kind": kind,
-                    "status": status,
-                    "reason": reason,
-                    "payload": serde_json::from_str::<Value>(&payload).unwrap_or(Value::Null),
-                    "baseRevision": base_revision,
-                    "lastError": last_error,
-                    "createdAt": ms_to_iso(created),
-                })
-            },
-        )
-        .collect())
+    Ok(rows.into_iter().map(
+        |(id, kind, status, reason, payload, base_revision, last_error, created, number, title, revision)| {
+            json!({
+                "id": id, "kind": kind, "status": status, "reason": reason,
+                "payload": serde_json::from_str::<Value>(&payload).unwrap_or(Value::Null),
+                "baseRevision": base_revision, "lastError": last_error, "createdAt": ms_to_iso(created),
+                "issue": { "identifier": format!("{}-{number}",actor.team_key), "title": title, "revision": revision }
+            })
+        }).collect())
 }
 
 pub async fn create_proposal(
@@ -163,6 +150,9 @@ pub async fn create_proposal(
             Some(issue.revision),
         ));
     }
+    // Bind review to the resolved issue even if the human-readable key changes later.
+    let mut payload = payload;
+    payload["issueId"] = json!(issue.id);
     let id = new_id();
     let now = now_ms();
     let mut tx = db.begin_write().await?;

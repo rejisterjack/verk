@@ -14,6 +14,7 @@
     "test:rust": "cargo test --workspace --exclude verk-desktop",
     "export-types": "cargo run -p verk-cli -- export-types",
     "generate:parity-ledger": "bun scripts/generate-parity-ledger.mts",
+    "reference:check": "bun scripts/capture-reference-issue.mts",
     "check:status-plan": "bun scripts/check-status-plan-coverage.mts",
     "check:contract-drift": "bun scripts/check-contract-drift.mts",
     "contracts:check": "bun scripts/check-contract-drift.mts",

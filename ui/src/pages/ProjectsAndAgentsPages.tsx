@@ -1,3 +1,5 @@
+import { ProposalReview } from "../components/ProposalReview";
+import { ProjectPhases } from "../components/ProjectPhases";
 import { CreateDialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
@@ -232,6 +234,8 @@ export function ProjectsPage() {
               </button>
             </div>
 
+            <ProjectPhases key={active.id} team={team} projectId={active.id} />
+
             <section>
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                 Milestones
@@ -351,7 +355,15 @@ export function AgentsPage() {
   const { toast } = useToast();
   const reportError = useReportError();
   const [issueRef, setIssueRef] = useState("");
-  const [snapshotMd, setSnapshotMd] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<{
+    teamId: string;
+    markdown: string;
+    tokenEstimate: number;
+    tokenBudget: number;
+    manifest: { items: Array<{ elided: boolean }> };
+  } | null>(null);
+  const snapshotMd = snapshot?.teamId === team.id ? snapshot.markdown : null;
+  const [budget, setBudget] = useState("16000");
   const [snapView, setSnapView] = useState<"rendered" | "raw">("rendered");
   const [generating, setGenerating] = useState(false);
 
@@ -397,11 +409,11 @@ export function AgentsPage() {
   const generateSnapshot = async () => {
     setGenerating(true);
     try {
-      const res = await apiFetch<{ markdown: string }>(`/api/teams/${team.id}/agent/context`, {
+      const res = await apiFetch<Omit<NonNullable<typeof snapshot>, "teamId">>(`/api/teams/${team.id}/agent/context`, {
         method: "POST",
-        body: JSON.stringify({ kind: "team", targetId: team.id, tokenBudget: 16000 }),
+        body: JSON.stringify({ kind: "team", targetId: team.id, tokenBudget: Number(budget) }),
       });
-      setSnapshotMd(res.markdown.replace(/^# Context Snapshot .+/, "# Team brief"));
+      setSnapshot({ ...res, teamId: team.id });
       toast({ title: "Agent brief generated", tone: "success" });
     } finally {
       setGenerating(false);
@@ -424,15 +436,24 @@ export function AgentsPage() {
     <div className="flex h-full flex-col">
       <PageHeader
         actions={
-          <Button
-            loading={generating}
-            onClick={() => void generateSnapshot().catch(reportError)}
-            size="sm"
-            variant="secondary"
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void generateSnapshot().catch(reportError);
+            }}
           >
-            <IconBolt size={12} />
-            Create team brief
-          </Button>
+            <label className="text-[12px] text-muted">
+              Token limit
+              <input type="number" min={256} max={128000} required
+                className="ml-2 w-24 rounded-md border border-separator bg-field-background px-2 py-1 text-foreground"
+                value={budget} onChange={(event) => setBudget(event.target.value)} />
+            </label>
+            <Button loading={generating} size="sm" variant="secondary" type="submit">
+              <IconBolt size={12} />
+              Create team brief
+            </Button>
+          </form>
         }
         count={claims.length}
         icon={<IconAgents size={15} />}
@@ -440,6 +461,7 @@ export function AgentsPage() {
       />
 
       <div className="verk-scroll-thin flex-1 space-y-5 overflow-auto p-5">
+        {team.role !== "GUEST" && <ProposalReview key={team.id} team={team} />}
         {/* Claim Form */}
         <section className="rounded-lg border border-separator bg-background p-4">
           <h2 className="text-[13px] font-semibold text-foreground">Claim an issue</h2>
@@ -512,7 +534,7 @@ export function AgentsPage() {
         </section>
 
         {/* Generated Brief Snapshot */}
-        {snapshotMd && (
+        {snapshot && snapshotMd && (
           <section className="animate-verk-rise overflow-hidden rounded-xl border border-separator bg-overlay shadow-card">
             <div className="flex items-center justify-between border-b border-separator bg-surface/60 px-4 py-2">
               <div className="flex items-center gap-2">
@@ -538,6 +560,10 @@ export function AgentsPage() {
               </div>
               <CopyButton label="Copy Markdown" value={snapshotMd} />
             </div>
+            <p role="status" className="px-4 pt-3 text-[12px] text-muted">
+              Estimated tokens {snapshot.tokenEstimate.toLocaleString()} of {snapshot.tokenBudget.toLocaleString()}.
+              {" "}{snapshot.manifest.items.filter((item) => item.elided).length} sources shortened.
+            </p>
             <div className="verk-scroll-thin max-h-96 overflow-auto p-4">
               {snapView === "rendered" ? (
                 <MarkdownView content={snapshotMd} />

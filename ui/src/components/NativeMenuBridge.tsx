@@ -1,11 +1,25 @@
 import { destinations } from "./navigation";
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 function teamBase(pathname: string): string | null {
   const match = pathname.match(/^\/t\/([^/]+)/);
   return match ? `/t/${match[1]}` : null;
+}
+
+function isTauriRuntime(): boolean {
+  return Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+}
+
+export async function sendNativeNotification(title: string, body: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke("send_native_notification", { title, body });
+  } catch {
+    // Ignore notification permission errors in headless runs.
+  }
 }
 
 export function NativeMenuBridge() {
@@ -18,8 +32,16 @@ export function NativeMenuBridge() {
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
-      return;
+    const onNotify = (event: Event) => {
+      const detail = (event as CustomEvent<{ title?: string; body?: string }>).detail;
+      if (detail?.title) {
+        void sendNativeNotification(detail.title, detail.body ?? "");
+      }
+    };
+    window.addEventListener("verk:notify", onNotify);
+
+    if (!isTauriRuntime()) {
+      return () => window.removeEventListener("verk:notify", onNotify);
     }
 
     const unlistenNavigate = listen<string>("verk://navigate", (event) => {
@@ -43,11 +65,19 @@ export function NativeMenuBridge() {
           break;
       }
     });
+    const unlistenDrop = listen<{ paths?: string[] }>("tauri://drag-drop", (event) => {
+      const paths = event.payload?.paths;
+      if (Array.isArray(paths) && paths.length > 0) {
+        window.dispatchEvent(new CustomEvent("verk:file-drop", { detail: { paths } }));
+      }
+    });
 
     return () => {
+      window.removeEventListener("verk:notify", onNotify);
       void unlistenNavigate.then((unlisten) => unlisten());
       void unlistenSection.then((unlisten) => unlisten());
       void unlistenAction.then((unlisten) => unlisten());
+      void unlistenDrop.then((unlisten) => unlisten());
     };
   }, [navigate]);
 

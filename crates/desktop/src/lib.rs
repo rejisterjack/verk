@@ -76,70 +76,30 @@ pub fn wait_for_server(port: u16, attempts: usize, delay: std::time::Duration) -
     false
 }
 
-fn append_path_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut value = path.as_os_str().to_os_string();
-    value.push(suffix);
-    PathBuf::from(value)
-}
+pub use verk_services::operations::{apply_pending_restore, pending_restore_path};
 
-pub fn pending_restore_path(db_path: &Path) -> PathBuf {
-    append_path_suffix(db_path, ".restore-pending")
+fn is_os_system_symlink(path: &Path) -> bool {
+    // On macOS, /var -> private/var, /tmp -> private/tmp, and /etc -> private/etc are OS-managed
+    // top-level symlinks (including std::env::temp_dir() under /var/folders). Allow those root
+    // links while still rejecting any symlinked user/application directory beneath them.
+    matches!(path.to_str(), Some("/var") | Some("/tmp") | Some("/etc"))
 }
 
 fn reject_symlinked_parents(target: &Path) -> Result<(), String> {
     let mut current = target.parent();
     while let Some(path) = current {
-        if path
-            .symlink_metadata()
-            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+        if !is_os_system_symlink(path)
+            && path
+                .symlink_metadata()
+                .is_ok_and(|metadata| metadata.file_type().is_symlink())
         {
-            return Err("Refusing to write through a symlinked configuration directory".to_string());
+            return Err(
+                "Refusing to write through a symlinked configuration directory".to_string(),
+            );
         }
         current = path.parent();
     }
     Ok(())
-}
-
-/// Applies a previously verified restore before SQLite is opened by this process.
-pub fn apply_pending_restore(db_path: &Path) -> Result<Option<PathBuf>, String> {
-    let pending = pending_restore_path(db_path);
-    if !pending.exists() {
-        return Ok(None);
-    }
-    if !pending.is_file() {
-        return Err("Pending restore is not a regular file".to_string());
-    }
-
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_millis();
-    let safety = append_path_suffix(db_path, &format!(".pre-rollback-{timestamp}"));
-    let mut moved = Vec::new();
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        let source = append_path_suffix(db_path, suffix);
-        if !source.exists() {
-            continue;
-        }
-        let target = append_path_suffix(&safety, suffix);
-        if let Err(error) = std::fs::rename(&source, &target) {
-            for (original, backup) in moved.iter().rev() {
-                let _ = std::fs::rename(backup, original);
-            }
-            return Err(format!(
-                "Could not preserve current database before restore: {error}"
-            ));
-        }
-        moved.push((source, target));
-    }
-
-    if let Err(error) = std::fs::rename(&pending, db_path) {
-        for (original, backup) in moved.iter().rev() {
-            let _ = std::fs::rename(backup, original);
-        }
-        return Err(format!("Could not activate pending restore: {error}"));
-    }
-    Ok(moved.first().map(|(_, backup)| backup.clone()))
 }
 
 pub fn write_mcp_client_config(
@@ -206,7 +166,17 @@ pub fn write_mcp_client_config(
 
 /// Converts a `verk://` deep link into an in-app hash/path route.
 pub fn route_from_deep_link(url: &str) -> String {
-    let trimmed = url.trim().trim_start_matches("verk://");
+    let Some(trimmed) = url.trim().strip_prefix("verk://") else {
+        return "/".into();
+    };
+    if trimmed.starts_with('/')
+        || trimmed.contains(['?', '#', '%', '\\'])
+        || trimmed
+            .split('/')
+            .any(|segment| matches!(segment, "." | ".."))
+    {
+        return "/".into();
+    }
     if trimmed.is_empty() || trimmed == "home" {
         return "/".to_string();
     }
@@ -214,9 +184,20 @@ pub fn route_from_deep_link(url: &str) -> String {
         return "/quick-capture".to_string();
     }
     if let Some(ident) = trimmed.strip_prefix("issue/") {
-        return format!("/resolve/issue/{ident}");
+        if let Some((key, number)) = ident.rsplit_once('-')
+            && !key.is_empty()
+            && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            && number.parse::<u64>().is_ok_and(|n| n > 0)
+        {
+            return format!("/resolve/issue/{ident}");
+        }
+        return "/".into();
     }
-    format!("/{trimmed}")
+    if trimmed.starts_with("t/") {
+        format!("/{trimmed}")
+    } else {
+        "/".into()
+    }
 }
 
 fn focus_and_navigate(app: &AppHandle, route: &str) {
@@ -562,11 +543,18 @@ async fn open_quick_capture(app: AppHandle, state: State<'_, DesktopState>) -> R
 }
 
 #[tauri::command]
-async fn trigger_local_backup(state: State<'_, DesktopState>) -> Result<serde_json::Value, String> {
+async fn trigger_local_backup(
+    state: State<'_, DesktopState>,
+    pre_upgrade: Option<bool>,
+) -> Result<serde_json::Value, String> {
     create_backup(
         &state.services.db,
         &state.services.config.backups_dir,
-        "desktop",
+        if pre_upgrade.unwrap_or(false) {
+            "pre-upgrade"
+        } else {
+            "desktop"
+        },
     )
     .await
     .map_err(|e| e.to_string())
@@ -639,7 +627,7 @@ pub fn run() {
     let runtime = tokio::runtime::Runtime::new().expect("Failed to start Tokio runtime");
     let mut config = AppConfig::from_env();
     config.host = "127.0.0.1".to_string();
-    match apply_pending_restore(&config.db_path) {
+    match runtime.block_on(apply_pending_restore(&config.db_path)) {
         Ok(Some(safety)) => info!(path = %safety.display(), "Applied pending offline rollback"),
         Ok(None) => {}
         Err(error) => {
@@ -656,35 +644,28 @@ pub fn run() {
         config.ui_dist_dir = Some(dir);
     }
     let server_port = config.port;
+    let version_marker = config.data_dir.join(".verk-version");
+    let current_ver = env!("CARGO_PKG_VERSION");
+    let upgrading = std::fs::read_to_string(&version_marker)
+        .ok()
+        .as_deref()
+        .map(str::trim)
+        != Some(current_ver);
+    if upgrading
+        && config.db_path.try_exists().unwrap_or(true)
+        && let Err(error) = runtime.block_on(verk_services::operations::snapshot_before_upgrade(
+            &config.db_path,
+            &config.backups_dir,
+        ))
+    {
+        warn!(%error, "Pre-upgrade backup failed; refusing to migrate");
+        return;
+    }
     let services = runtime
         .block_on(AppServices::initialize(config))
         .expect("Failed to initialize Verk services");
-
-    // Pre-upgrade safety backup on version change (Phase 6/7 upgrade protection)
-    let version_marker = services.config.data_dir.join(".verk-version");
-    let current_ver = env!("CARGO_PKG_VERSION");
-    let prev_ver = std::fs::read_to_string(&version_marker).ok();
-    if prev_ver.as_deref().map(str::trim) != Some(current_ver) {
-        let backup_ready = if prev_ver.is_some() {
-            match runtime.block_on(create_backup(
-                &services.db,
-                &services.config.backups_dir,
-                "pre-upgrade",
-            )) {
-                Ok(_) => true,
-                Err(error) => {
-                    warn!(%error, "Pre-upgrade backup failed; refusing to start upgraded application");
-                    return;
-                }
-            }
-        } else {
-            true
-        };
-        if backup_ready {
-            if let Err(error) = std::fs::write(&version_marker, current_ver) {
-                warn!(%error, "Could not persist desktop version marker");
-            }
-        }
+    if upgrading && let Err(error) = std::fs::write(&version_marker, current_ver) {
+        warn!(%error, "Could not persist desktop version marker");
     }
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -889,6 +870,14 @@ mod tests {
     #[test]
     fn deep_links_map_to_application_routes() {
         assert_eq!(route_from_deep_link("verk://home"), "/");
+        for invalid in [
+            "verk:////other.host",
+            "verk://t/../api",
+            "verk://issue/ENG-2?redirect=elsewhere",
+            "https://other.host",
+        ] {
+            assert_eq!(route_from_deep_link(invalid), "/");
+        }
         assert_eq!(route_from_deep_link("verk://new"), "/quick-capture");
         assert_eq!(
             route_from_deep_link("verk://issue/ENG-42"),

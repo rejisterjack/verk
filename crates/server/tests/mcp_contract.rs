@@ -240,6 +240,29 @@ async fn discovery_toolsets_resources_and_prompts_match_the_current_contract() {
         .as_str()
         .unwrap();
 
+    let scheduled = rpc(&app,&endpoint,&cookie,71,"tools/call",Some(json!({
+        "name":"update_issue_schedule","arguments":{"issue":issue_id,"action":"remind","at":"2099-01-02T10:00:00Z","note":"Verify the release"}
+    }))).await;
+    assert_eq!(
+        scheduled["result"]["structuredContent"]["reminders"][0]["note"], "Verify the release",
+        "{scheduled}"
+    );
+    let schedules = rpc(
+        &app,
+        &endpoint,
+        &cookie,
+        72,
+        "tools/call",
+        Some(json!({
+            "name":"get_issue_schedule","arguments":{"issue":issue_id}
+        })),
+    )
+    .await;
+    assert_eq!(
+        schedules["result"]["structuredContent"]["reminders"],
+        scheduled["result"]["structuredContent"]["reminders"]
+    );
+
     let resources = rpc(&app, &endpoint, &cookie, 8, "resources/list", None).await;
     let team_uri = resources["result"]["resources"][0]["uri"].as_str().unwrap();
     assert!(team_uri.starts_with("verk://team/"));

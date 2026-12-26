@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::{Connection, SqliteConnection};
 use tokio::io::AsyncReadExt;
 use verk_db::Database;
 use verk_domain::{
@@ -24,16 +25,16 @@ pub async fn run_daily_maintenance(db: &Database) -> DomainResult<Value> {
         .bind(now)
         .execute(tx.conn())
         .await
-        .map(|r| r.rows_affected())
-        .unwrap_or(0);
+        .map_err(|e| DomainError::Internal(format!("Failed to prune expired sessions: {e}")))?
+        .rows_affected();
 
     let event_cutoff = now - 90 * 86_400_000;
     let events = sqlx::query(r#"DELETE FROM "DomainEvent" WHERE "createdAt" < ?"#)
         .bind(event_cutoff)
         .execute(tx.conn())
         .await
-        .map(|r| r.rows_affected())
-        .unwrap_or(0);
+        .map_err(|e| DomainError::Internal(format!("Failed to prune old domain events: {e}")))?
+        .rows_affected();
 
     let job_cutoff = now - 14 * 86_400_000;
     let jobs = sqlx::query(
@@ -42,8 +43,8 @@ pub async fn run_daily_maintenance(db: &Database) -> DomainResult<Value> {
     .bind(job_cutoff)
     .execute(tx.conn())
     .await
-    .map(|r| r.rows_affected())
-    .unwrap_or(0);
+    .map_err(|e| DomainError::Internal(format!("Failed to prune completed jobs: {e}")))?
+    .rows_affected();
 
     tx.commit().await?;
     let retention = crate::governance::enforce_retention(db, now).await?;
@@ -114,6 +115,7 @@ pub async fn create_backup(db: &Database, backups_dir: &Path, kind: &str) -> Dom
     let filename = format!("verk-backup-{kind}-{now}.db");
     let dest = backups_dir.join(&filename);
     db.backup_to(&dest).await?;
+    verify_backup_read_only(&dest).await?;
 
     let mut file = tokio::fs::File::open(&dest)
         .await
@@ -180,30 +182,46 @@ async fn verify_backup_read_only(backup_file: &Path) -> DomainResult<()> {
         .create_if_missing(false)
         .read_only(true)
         .immutable(true);
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(options)
+    let mut connection = SqliteConnection::connect_with(&options)
         .await
         .map_err(|_| DomainError::validation("Backup is not a readable SQLite database"))?;
-
-    let integrity: (String,) = sqlx::query_as("PRAGMA integrity_check")
-        .fetch_one(&pool)
-        .await
-        .map_err(|_| DomainError::validation("Backup integrity verification failed"))?;
-    let foreign_key_violations: Vec<(String, i64, String, i64)> =
-        sqlx::query_as("PRAGMA foreign_key_check")
-            .fetch_all(&pool)
+    let verification = async {
+        let integrity: (String,) = sqlx::query_as("PRAGMA integrity_check")
+            .fetch_one(&mut connection)
             .await
-            .map_err(|_| DomainError::validation("Backup foreign-key verification failed"))?;
-    pool.close().await;
+            .map_err(|_| DomainError::validation("Backup integrity verification failed"))?;
+        let foreign_key_violations: Vec<(String, i64, String, i64)> =
+            sqlx::query_as("PRAGMA foreign_key_check")
+                .fetch_all(&mut connection)
+                .await
+                .map_err(|_| DomainError::validation("Backup foreign-key verification failed"))?;
+        let schema: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM "_verk_migrations" WHERE "id" = '0001_initial'"#,
+        )
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|_| DomainError::validation("Not a Verk backup"))?;
 
-    if integrity.0 != "ok" || !foreign_key_violations.is_empty() {
-        return Err(DomainError::validation(format!(
-            "Backup failed integrity check: {} foreign-key violation(s)",
-            foreign_key_violations.len()
-        )));
+        if schema != 1 {
+            return Err(DomainError::validation("Missing Verk schema"));
+        }
+
+        if integrity.0 != "ok" || !foreign_key_violations.is_empty() {
+            return Err(DomainError::validation(format!(
+                "Backup failed integrity check: {} foreign-key violation(s)",
+                foreign_key_violations.len()
+            )));
+        }
+        Ok(())
     }
-    Ok(())
+    .await;
+    // Windows blocks rename/removal until SQLite has released its file handle, even
+    // when verification failed early on a corrupt or unrelated database.
+    connection
+        .close()
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    verification
 }
 
 /// Verifies a backup read-only and stages it at a new path for an offline restore.
@@ -214,17 +232,132 @@ pub async fn restore_backup(backup_file: &Path, target_db_path: &Path) -> Domain
     }
     verify_backup_read_only(backup_file).await?;
 
-    if target_db_path.exists() {
-        return Err(DomainError::conflict(
-            "Refusing to overwrite an existing database; restore must be staged offline",
-            None,
-        ));
+    // Publish only a complete, verified file, and never replace another pending request.
+    let temporary = append_path_suffix(target_db_path, &format!(".staging-{}", new_id()));
+    let result = async {
+        let mut source =
+            std::fs::File::open(backup_file).map_err(|e| DomainError::Internal(e.to_string()))?;
+        let mut dest = std::fs::File::create_new(&temporary)
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        std::io::copy(&mut source, &mut dest)
+            .and_then(|_| dest.sync_all())
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        drop(dest);
+        verify_backup_read_only(&temporary).await?;
+        std::fs::hard_link(&temporary, target_db_path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                DomainError::conflict("Restore target already exists", None)
+            } else {
+                DomainError::Internal(format!("Could not stage restore: {error}"))
+            }
+        })?;
+        Ok(target_db_path.to_path_buf())
+    }
+    .await;
+    let _ = std::fs::remove_file(temporary);
+    result
+}
+
+/// Read the old schema including committed WAL frames, without opening the migrator.
+pub async fn snapshot_before_upgrade(path: &Path, backups: &Path) -> DomainResult<PathBuf> {
+    let _guard = Database::lock_offline(path)?;
+    std::fs::create_dir_all(backups).map_err(|e| DomainError::Internal(e.to_string()))?;
+    let destination = backups.join(format!(
+        "verk-backup-pre-upgrade-{}-{}.db",
+        now_ms(),
+        new_id()
+    ));
+    let temporary = destination.with_extension("staging");
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(path)
+                .read_only(true)
+                .create_if_missing(false),
+        )
+        .await
+        .map_err(|e| DomainError::Internal(format!("Cannot open previous database: {e}")))?;
+    let result = sqlx::query("VACUUM INTO ?")
+        .bind(temporary.to_string_lossy().as_ref())
+        .execute(&pool)
+        .await;
+    pool.close().await;
+    result.map_err(|e| DomainError::Internal(format!("Pre-upgrade snapshot failed: {e}")))?;
+    verify_backup_read_only(&temporary).await?;
+    std::fs::rename(&temporary, &destination).map_err(|e| DomainError::Internal(e.to_string()))?;
+    Ok(destination)
+}
+
+fn append_path_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut value = path.as_os_str().to_os_string();
+    value.push(suffix);
+    PathBuf::from(value)
+}
+
+pub fn pending_restore_path(db_path: &Path) -> PathBuf {
+    append_path_suffix(db_path, ".restore-pending")
+}
+
+/// Applies a previously verified restore before SQLite is opened by this process.
+pub async fn apply_pending_restore(db_path: &Path) -> Result<Option<PathBuf>, String> {
+    let pending = pending_restore_path(db_path);
+    if !pending.try_exists().map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    let _guard = Database::lock_offline(db_path).map_err(|e| e.to_string())?;
+    activate_pending(db_path, &pending).await
+}
+
+pub async fn restore_offline(backup: &Path, db_path: &Path) -> Result<Option<PathBuf>, String> {
+    let _guard = Database::lock_offline(db_path).map_err(|e| e.to_string())?;
+    let pending = pending_restore_path(db_path);
+    restore_backup(backup, &pending)
+        .await
+        .map_err(|e| e.to_string())?;
+    activate_pending(db_path, &pending).await
+}
+
+async fn activate_pending(db_path: &Path, pending: &Path) -> Result<Option<PathBuf>, String> {
+    if pending.is_symlink() || !pending.is_file() {
+        return Err("Pending restore is not a regular file".to_string());
     }
 
-    std::fs::copy(backup_file, target_db_path)
-        .map_err(|_| DomainError::Internal("Failed to stage verified backup".to_string()))?;
+    verify_backup_read_only(pending)
+        .await
+        .map_err(|e| e.to_string())?;
+    let timestamp = format!("{}-{}", now_ms(), new_id());
+    let safety = append_path_suffix(db_path, &format!(".pre-rollback-{timestamp}"));
+    let mut files = Vec::new();
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let source = append_path_suffix(db_path, suffix);
+        match source.symlink_metadata() {
+            Ok(meta) if meta.is_file() => files.push((source, append_path_suffix(&safety, suffix))),
+            Ok(_) => return Err("Database or sidecar is not a regular file".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let mut moved = Vec::new();
+    for (source, target) in files {
+        if let Err(error) = std::fs::rename(&source, &target) {
+            for (original, backup) in moved.iter().rev() {
+                let _ = std::fs::rename(backup, original);
+            }
+            return Err(format!(
+                "Could not preserve current database before restore: {error}"
+            ));
+        }
+        moved.push((source, target));
+    }
 
-    Ok(target_db_path.to_path_buf())
+    if let Err(error) = std::fs::rename(pending, db_path) {
+        for (original, backup) in moved.iter().rev() {
+            let _ = std::fs::rename(backup, original);
+        }
+        return Err(format!("Could not activate pending restore: {error}"));
+    }
+    Ok(moved.first().map(|(_, backup)| backup.clone()))
 }
 
 /// Builds a redacted diagnostics ZIP bundle (zero secrets, keys, passwords, or tokens).

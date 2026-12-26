@@ -103,4 +103,42 @@ describe("VerkClient", () => {
     ).rejects.toBeInstanceOf(RangeError);
     expect(called).toBe(false);
   });
+  it("keeps schedules scoped and passes revisions for customer changes", async () => {
+    const calls: Array<[string, string | undefined, string | null]> = [];
+    const client = new VerkClient("https://verk.test", "token", (async (url, init) => {
+      calls.push([String(url), init?.method, new Headers(init?.headers).get("If-Match")]);
+      return Response.json({});
+    }) as typeof fetch);
+    await client.updateIssueSchedule("team", "ENG-42", {action:"pause",id:"rule",revision:4});
+    await client.updateCustomerRequest("team", "c/1", "r/1", {updateBody:"Private",published:false}, 8);
+    await client.archiveCustomerRequest("team", "c/1", "r/1", 9);
+    expect(calls).toEqual([
+      ["https://verk.test/api/teams/team/issues/ENG-42/schedule","POST",null],
+      ["https://verk.test/api/teams/team/customers/c%2F1/requests/r%2F1","PATCH",'"8"'],
+      ["https://verk.test/api/teams/team/customers/c%2F1/requests/r%2F1","DELETE",'"9"'],
+    ]);
+  });
+});
+
+it("uses a same-origin browser session for template management and unwraps the template", async () => {
+  const fetcher = async (_url: string | URL | Request, init?: RequestInit) => {
+    expect(init?.credentials).toBe("same-origin");
+    expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+    expect(init?.method).toBe("POST");
+    return Response.json({ template: { id: "tpl" } });
+  };
+  const client = new VerkClient("", null, fetcher as typeof fetch);
+  expect((await client.createPhaseTemplate("ws", { name: "Plan", phases: [{ name: "Build" }] })).id).toBe("tpl");
+});
+
+it("keeps ZIP bytes intact and reports expired downloads as API errors", async () => {
+  const fetcher = async (url: string | URL | Request, init?: RequestInit) => {
+    expect(new Headers(init?.headers).get("Accept")).toBe("application/zip");
+    return String(url).endsWith("/run%2Fid")
+      ? new Response(new Uint8Array([80, 75, 0, 255]))
+      : Response.json({ error: "Expired" }, { status: 404 });
+  };
+  const client = new VerkClient("", null, fetcher as typeof fetch);
+  expect([...new Uint8Array(await client.downloadTeamExport("team", "run/id"))]).toEqual([80, 75, 0, 255]);
+  await expect(client.downloadTeamExport("team", "expired")).rejects.toMatchObject({ status: 404 });
 });

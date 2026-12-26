@@ -6,7 +6,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
 const uiDist = fileURLToPath(new URL("./dist", import.meta.url));
-const dataDir = mkdtempSync(join(tmpdir(), "verk-e2e-"));
+const dataDir = process.env.TEST_WORKER_INDEX !== undefined ? process.env.VERK_E2E_DATA_DIR! : mkdtempSync(join(tmpdir(), "verk-e2e-"));
 const baseURL = "http://127.0.0.1:23819";
 process.env.VERK_E2E_DATA_DIR = dataDir;
 
@@ -27,16 +27,19 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      use: { ...devices["Desktop Chrome"] },
+      use: { ...devices["Desktop Chrome"], channel: process.env.VERK_E2E_BROWSER_CHANNEL },
     },
   ],
   webServer: {
-    command: "cargo run -p verk-cli -- serve --port 23819",
+    command: process.env.VERK_E2E_USE_BUILT_CLI === "1"
+      ? `"${join(repositoryRoot, "target", "debug", "verk")}" serve --port 23819`
+      : "cargo run -p verk-cli -- serve --port 23819",
     cwd: repositoryRoot,
     env: {
       ...process.env,
       AUTH_URL: baseURL,
       VERK_DATA_DIR: dataDir,
+      VERK_DB_PATH: join(dataDir, "verk.db"),
       VERK_UI_DIST_DIR: uiDist,
     },
     url: `${baseURL}/api/health`,

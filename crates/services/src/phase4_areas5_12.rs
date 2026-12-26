@@ -236,6 +236,7 @@ pub async fn list_customer_contacts(
     actor: &TeamActor,
     customer_id: &str,
 ) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("customers:read")?;
     assert_role(actor.role, Role::Member)?;
     let rows: Vec<(String, String, String, Option<String>, i64)> = sqlx::query_as(
         r#"
@@ -268,6 +269,7 @@ pub async fn create_customer_contact(
     email: &str,
     title: Option<&str>,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:write")?;
     assert_role(actor.role, Role::Member)?;
     let clean_name = name.trim();
     let clean_email = email.trim().to_lowercase();
@@ -326,6 +328,7 @@ pub async fn update_customer_contact(
     contact_id: &str,
     patch: &Value,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:write")?;
     assert_role(actor.role, Role::Member)?;
     let mut tx = db.begin_write().await?;
     let current: Option<(String, String, Option<String>)> = sqlx::query_as(
@@ -420,6 +423,7 @@ pub async fn delete_customer_contact(
     customer_id: &str,
     contact_id: &str,
 ) -> DomainResult<()> {
+    actor.principal.require_scope("customers:write")?;
     assert_role(actor.role, Role::Member)?;
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
@@ -479,6 +483,7 @@ pub async fn list_webhook_deliveries(
     actor: &TeamActor,
     webhook_id: &str,
 ) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("webhooks:read")?;
     assert_role(actor.role, Role::Admin)?;
     let rows: Vec<(
         String,

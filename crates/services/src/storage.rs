@@ -14,7 +14,8 @@ impl FileStorage {
         std::fs::create_dir_all(&root).map_err(|e| {
             DomainError::Internal(format!("Failed to initialize local file storage: {e}"))
         })?;
-        let canonical = std::fs::canonicalize(&root).unwrap_or(root);
+        let canonical =
+            std::fs::canonicalize(&root).map_err(|e| DomainError::Internal(e.to_string()))?;
         Ok(Self { root: canonical })
     }
 
@@ -24,12 +25,27 @@ impl FileStorage {
 
     fn resolve_path(&self, key: &str) -> DomainResult<PathBuf> {
         let clean = validate_storage_key(key)?;
-        let target = self.root.join(&clean);
-        // Verify resolved parent (or target if it exists) stays strictly inside self.root.
-        if let Ok(canon) = std::fs::canonicalize(&target)
-            && !canon.starts_with(&self.root)
-        {
-            return Err(DomainError::forbidden("File key escapes storage root"));
+        // The final file often does not exist on upload. Validate each existing
+        // component before creating directories, including dangling symlinks.
+        let mut target = self.root.clone();
+        for component in clean.split('/') {
+            if component.contains(':') {
+                return Err(DomainError::validation("Invalid storage path"));
+            }
+            target.push(component);
+            match target.symlink_metadata() {
+                Ok(meta) => {
+                    if meta.is_symlink()
+                        || !target
+                            .canonicalize()
+                            .is_ok_and(|p| p.starts_with(&self.root))
+                    {
+                        return Err(DomainError::forbidden("File key escapes storage root"));
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(DomainError::Internal(error.to_string())),
+            }
         }
         Ok(target)
     }
@@ -47,6 +63,11 @@ impl FileStorage {
             tokio::fs::create_dir_all(parent)
                 .await
                 .map_err(|e| DomainError::Internal(format!("Failed to create dir: {e}")))?;
+            let canon_parent = std::fs::canonicalize(parent)
+                .map_err(|e| DomainError::Internal(format!("Failed to verify storage dir: {e}")))?;
+            if !canon_parent.starts_with(&self.root) {
+                return Err(DomainError::forbidden("File key escapes storage root"));
+            }
         }
         tokio::fs::write(&target, bytes)
             .await
@@ -71,10 +92,11 @@ impl FileStorage {
 
     pub async fn delete(&self, key: &str) -> DomainResult<()> {
         let target = self.resolve_path(key)?;
-        if target.exists() {
-            let _ = tokio::fs::remove_file(&target).await;
+        match tokio::fs::remove_file(&target).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(DomainError::Internal(error.to_string())),
         }
-        Ok(())
     }
 
     pub fn total_bytes(&self) -> u64 {
@@ -85,6 +107,9 @@ impl FileStorage {
             let mut sum = 0u64;
             for entry in entries.flatten() {
                 let p = entry.path();
+                if p.is_symlink() {
+                    continue;
+                }
                 if p.is_dir() {
                     sum += walk(&p);
                 } else if let Ok(meta) = entry.metadata() {
