@@ -136,10 +136,17 @@ pub fn write_mcp_client_config(
     {
         existing["mcpServers"] = serde_json::json!({});
     }
-    existing["mcpServers"]["verk"] = serde_json::json!({
-        "url": format!("{server_url}/api/mcp"),
-        "headers": { "Authorization": format!("Bearer {api_key}") }
-    });
+    existing["mcpServers"]["verk"] = if api_key.trim().is_empty() {
+        // Zero-key OAuth 2.1 mode: MCP client auto-discovers OAuth from the 401 challenge.
+        serde_json::json!({
+            "url": format!("{server_url}/api/mcp")
+        })
+    } else {
+        serde_json::json!({
+            "url": format!("{server_url}/api/mcp"),
+            "headers": { "Authorization": format!("Bearer {api_key}") }
+        })
+    };
 
     let mut bytes = serde_json::to_vec_pretty(&existing).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
@@ -169,6 +176,12 @@ pub fn route_from_deep_link(url: &str) -> String {
     let Some(trimmed) = url.trim().strip_prefix("verk://") else {
         return "/".into();
     };
+    if let Some(query) = trimmed.strip_prefix("oauth/authorize?") {
+        if !query.is_empty() && !query.contains(['#', '\\', '\r', '\n']) && !query.contains("..") {
+            return format!("/oauth/authorize?{query}");
+        }
+        return "/".into();
+    }
     if trimmed.starts_with('/')
         || trimmed.contains(['?', '#', '%', '\\'])
         || trimmed
@@ -590,11 +603,13 @@ async fn rollback_last_upgrade(state: State<'_, DesktopState>) -> Result<String,
 }
 
 /// One-click MCP configuration installer for Cursor, Claude Desktop, Codex, VS Code, Windsurf.
+/// When `api_key` is omitted or empty, writes a zero-secret OAuth 2.1 URL-only config so the
+/// IDE/agent authenticates via Verk's OAuth consent screen without storing static keys on disk.
 #[tauri::command]
 async fn setup_mcp_client(
     state: State<'_, DesktopState>,
     client: String,
-    api_key: String,
+    api_key: Option<String>,
 ) -> Result<String, String> {
     let home = directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
@@ -612,7 +627,7 @@ async fn setup_mcp_client(
         other => return Err(format!("Unsupported MCP client: {other}")),
     };
 
-    write_mcp_client_config(&target, &state.server_url, &api_key)?;
+    write_mcp_client_config(&target, &state.server_url, api_key.as_deref().unwrap_or(""))?;
     Ok(target.display().to_string())
 }
 

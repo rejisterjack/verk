@@ -1418,32 +1418,87 @@ fn parse_rpc(body: &[u8]) -> Result<JsonRpcRequest, ApiError> {
     })
 }
 
+fn oauth_challenge_response(
+    base_url: &str,
+    resource_path: &str,
+    err: ApiError,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let mut resp = err.into_response();
+    if resp.status() == axum::http::StatusCode::UNAUTHORIZED {
+        let metadata_url =
+            format!("{base_url}/.well-known/oauth-protected-resource{resource_path}");
+        let header_val = format!(
+            r#"Bearer realm="verk", resource_metadata="{metadata_url}", scope="read write mcp""#
+        );
+        if let Ok(hv) = axum::http::HeaderValue::from_str(&header_val) {
+            resp.headers_mut()
+                .insert(axum::http::header::WWW_AUTHENTICATE, hv);
+        }
+    }
+    resp
+}
+
+pub async fn mcp_probe_get(
+    State(services): State<AppServices>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match authenticate_request(&services, &headers).await {
+        Ok(_) => (
+            axum::http::StatusCode::METHOD_NOT_ALLOWED,
+            [(axum::http::header::ALLOW, "POST")],
+            Json(json!({ "error": "Use POST for Streamable HTTP MCP JSON-RPC requests" })),
+        )
+            .into_response(),
+        Err(err) => oauth_challenge_response(&services.config.base_url, "/api/mcp", err),
+    }
+}
+
 pub async fn mcp_root_post(
     State(services): State<AppServices>,
     Query(q): Query<McpQuery>,
     headers: HeaderMap,
     body: axum::body::Bytes,
-) -> Result<Json<Value>, ApiError> {
-    let auth = authenticate_request(&services, &headers).await?;
-    let req = parse_rpc(&body)?;
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let auth = match authenticate_request(&services, &headers).await {
+        Ok(a) => a,
+        Err(err) => return oauth_challenge_response(&services.config.base_url, "/api/mcp", err),
+    };
+    let req = match parse_rpc(&body) {
+        Ok(r) => r,
+        Err(err) => return err.into_response(),
+    };
     let team_id = if let Some(tid) = auth.scoped_team_id {
         tid
     } else {
-        let teams = list_my_teams(&services.db, &auth.principal.user_id).await?;
-        teams
-            .first()
-            .map(|t| t.id.clone())
-            .ok_or_else(|| ApiError(DomainError::not_found("No team found for account")))?
+        match list_my_teams(&services.db, &auth.principal.user_id).await {
+            Ok(teams) => match teams.first() {
+                Some(t) => t.id.clone(),
+                None => {
+                    return ApiError(DomainError::not_found("No team found for account"))
+                        .into_response();
+                }
+            },
+            Err(err) => return ApiError(err).into_response(),
+        }
     };
-    let actor = verk_services::auth::resolve_team_actor(
+    let actor = match verk_services::auth::resolve_team_actor(
         &services.db,
         auth.principal,
         &team_id,
         Role::Guest,
         auth.key_role_cap,
     )
-    .await?;
-    Ok(handle_mcp_rpc(&services, &actor, false, q.tools.as_deref(), req).await)
+    .await
+    {
+        Ok(a) => a,
+        Err(err) => return ApiError(err).into_response(),
+    };
+    handle_mcp_rpc(&services, &actor, false, q.tools.as_deref(), req)
+        .await
+        .into_response()
 }
 
 pub async fn mcp_readonly_post(
@@ -1451,27 +1506,47 @@ pub async fn mcp_readonly_post(
     Query(q): Query<McpQuery>,
     headers: HeaderMap,
     body: axum::body::Bytes,
-) -> Result<Json<Value>, ApiError> {
-    let auth = authenticate_request(&services, &headers).await?;
-    let req = parse_rpc(&body)?;
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let auth = match authenticate_request(&services, &headers).await {
+        Ok(a) => a,
+        Err(err) => {
+            return oauth_challenge_response(&services.config.base_url, "/api/mcp/readonly", err);
+        }
+    };
+    let req = match parse_rpc(&body) {
+        Ok(r) => r,
+        Err(err) => return err.into_response(),
+    };
     let team_id = if let Some(tid) = auth.scoped_team_id {
         tid
     } else {
-        let teams = list_my_teams(&services.db, &auth.principal.user_id).await?;
-        teams
-            .first()
-            .map(|t| t.id.clone())
-            .ok_or_else(|| ApiError(DomainError::not_found("No team found for account")))?
+        match list_my_teams(&services.db, &auth.principal.user_id).await {
+            Ok(teams) => match teams.first() {
+                Some(t) => t.id.clone(),
+                None => {
+                    return ApiError(DomainError::not_found("No team found for account"))
+                        .into_response();
+                }
+            },
+            Err(err) => return ApiError(err).into_response(),
+        }
     };
-    let actor = verk_services::auth::resolve_team_actor(
+    let actor = match verk_services::auth::resolve_team_actor(
         &services.db,
         auth.principal,
         &team_id,
         Role::Guest,
         auth.key_role_cap,
     )
-    .await?;
-    Ok(handle_mcp_rpc(&services, &actor, true, q.tools.as_deref(), req).await)
+    .await
+    {
+        Ok(a) => a,
+        Err(err) => return ApiError(err).into_response(),
+    };
+    handle_mcp_rpc(&services, &actor, true, q.tools.as_deref(), req)
+        .await
+        .into_response()
 }
 
 pub async fn mcp_team_post(
@@ -1480,8 +1555,20 @@ pub async fn mcp_team_post(
     Query(q): Query<McpQuery>,
     headers: HeaderMap,
     body: axum::body::Bytes,
-) -> Result<Json<Value>, ApiError> {
-    let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
-    let req = parse_rpc(&body)?;
-    Ok(handle_mcp_rpc(&services, &actor, false, q.tools.as_deref(), req).await)
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let resource_path = format!("/api/mcp/teams/{team_id}");
+    let actor = match authenticate_team(&services, &headers, &team_id, Role::Guest).await {
+        Ok(a) => a,
+        Err(err) => {
+            return oauth_challenge_response(&services.config.base_url, &resource_path, err);
+        }
+    };
+    let req = match parse_rpc(&body) {
+        Ok(r) => r,
+        Err(err) => return err.into_response(),
+    };
+    handle_mcp_rpc(&services, &actor, false, q.tools.as_deref(), req)
+        .await
+        .into_response()
 }

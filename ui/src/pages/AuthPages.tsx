@@ -92,7 +92,14 @@ function PasswordInput({
 }
 
 export function LoginPage() {
-  const identifier = useLocation().state?.identifier;
+  const locationState = useLocation().state as { identifier?: unknown; returnTo?: unknown } | null;
+  const identifier = locationState?.identifier;
+  const returnTo =
+    typeof locationState?.returnTo === "string" &&
+    locationState.returnTo.startsWith("/") &&
+    !locationState.returnTo.startsWith("//")
+      ? locationState.returnTo
+      : null;
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [email, setEmail] = useState("");
@@ -117,7 +124,9 @@ export function LoginPage() {
       });
       await qc.invalidateQueries({ queryKey: ["me"] });
       const me = await apiFetch<{ teams: Team[] }>("/api/auth/me");
-      if (typeof identifier === "string" && /^[a-z0-9_]+-[1-9]\d*$/i.test(identifier)) {
+      if (returnTo) {
+        navigate(returnTo, { replace: true });
+      } else if (typeof identifier === "string" && /^[a-z0-9_]+-[1-9]\d*$/i.test(identifier)) {
         navigate(`/resolve/issue/${identifier}`, { replace: true });
       } else if (me.teams[0]) {
         navigate(`/t/${me.teams[0].slug}/issues`);
@@ -243,7 +252,8 @@ export function LoginPage() {
               });
               await qc.invalidateQueries({ queryKey: ["me"] });
               const me = await apiFetch<{ teams: Team[] }>("/api/auth/me");
-              if (me.teams[0]) navigate(`/t/${me.teams[0].slug}/issues`);
+              if (returnTo) navigate(returnTo, { replace: true });
+              else if (me.teams[0]) navigate(`/t/${me.teams[0].slug}/issues`);
               else navigate("/onboarding");
             } catch (err) {
               setError(userMessage(err, "Passkey sign-in failed."));

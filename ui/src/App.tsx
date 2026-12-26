@@ -73,6 +73,9 @@ const MyIssuesPage = lazy(() =>
 const CanonicalWorkspaceRedirect = lazy(() =>
   import("./pages/WorkspaceExtrasPages").then((m) => ({ default: m.CanonicalWorkspaceRedirect })),
 );
+const OAuthAuthorizePage = lazy(() =>
+  import("./pages/OAuthAuthorizePage").then((m) => ({ default: m.OAuthAuthorizePage })),
+);
 
 function RouteFallback() {
   return (
@@ -99,6 +102,7 @@ export function App() {
           <Route element={<OnboardingPage />} path="/onboarding" />
           <Route element={<QuickCapturePage />} path="/quick-capture" />
           <Route element={<PublicSharePage />} path="/share/:token" />
+          <Route element={<OAuthAuthorizePage />} path="/oauth/authorize" />
           <Route element={<CanonicalWorkspaceRedirect target="account" />} path="/account" />
           <Route element={<CanonicalWorkspaceRedirect target="settings" />} path="/account/api" />
           <Route element={<CanonicalWorkspaceRedirect target="issues" />} path="/t" />

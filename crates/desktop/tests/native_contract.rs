@@ -80,6 +80,27 @@ fn readiness_probe_and_deep_links_are_deterministic() {
         route_from_deep_link("verk://issue/ENG-42"),
         "/resolve/issue/ENG-42"
     );
+    assert_eq!(
+        route_from_deep_link("verk://oauth/authorize?client_id=verk_client_1&state=xyz"),
+        "/oauth/authorize?client_id=verk_client_1&state=xyz"
+    );
+    assert_eq!(
+        route_from_deep_link("verk://oauth/authorize?client_id=../bad"),
+        "/"
+    );
+
+    // Zero-key OAuth MCP config omits headers/API keys so the IDE triggers OAuth discovery.
+    let root = temporary_dir("mcp-oauth-zero-key");
+    let config_path = root.join("cursor").join("mcp.json");
+    write_mcp_client_config(&config_path, "http://127.0.0.1:23817", "").unwrap();
+    let parsed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+    assert_eq!(
+        parsed["mcpServers"]["verk"]["url"],
+        "http://127.0.0.1:23817/api/mcp"
+    );
+    assert!(parsed["mcpServers"]["verk"].get("headers").is_none());
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]

@@ -82,6 +82,33 @@ pub async fn list_oauth_apps(db: &Database, actor: &TeamActor) -> DomainResult<V
         .collect())
 }
 
+pub async fn lookup_oauth_client(db: &Database, client_id: &str) -> DomainResult<Value> {
+    let row: Option<(String, String, String, String, i64, i64)> = sqlx::query_as(
+        r#"
+        SELECT "id", "name", "clientId", "redirectUris", "isDynamic", "createdAt"
+        FROM "OAuthApp"
+        WHERE "clientId" = ?
+        "#,
+    )
+    .bind(client_id.trim())
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    let Some((id, name, cid, uris_json, is_dynamic, created)) = row else {
+        return Err(DomainError::not_found("Unknown OAuth client_id"));
+    };
+    let redirect_uris: Vec<String> = serde_json::from_str(&uris_json).unwrap_or_default();
+    Ok(json!({
+        "id": id,
+        "name": name,
+        "clientId": cid,
+        "redirectUris": redirect_uris,
+        "isDynamic": is_dynamic != 0,
+        "createdAt": ms_to_iso(created),
+    }))
+}
+
 pub async fn issue_oauth_code(
     db: &Database,
     principal: &Principal,
@@ -92,6 +119,9 @@ pub async fn issue_oauth_code(
     team_id: &str,
 ) -> DomainResult<String> {
     let requested_scopes = normalize_oauth_scopes(scope)?;
+    if code_challenge.trim().is_empty() {
+        return Err(DomainError::validation("PKCE code_challenge is required"));
+    }
     let app_row: Option<(String, String)> =
         sqlx::query_as(r#"SELECT "id", "redirectUris" FROM "OAuthApp" WHERE "clientId" = ?"#)
             .bind(client_id)
@@ -108,6 +138,31 @@ pub async fn issue_oauth_code(
             "redirect_uri does not match registered URIs",
         ));
     }
+
+    let resolved_team_id = if team_id.trim().is_empty() {
+        let first_team: Option<(String,)> = sqlx::query_as(
+            r#"SELECT "teamId" FROM "Membership" WHERE "userId" = ? ORDER BY "createdAt" ASC LIMIT 1"#,
+        )
+        .bind(&principal.user_id)
+        .fetch_optional(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        first_team.map(|(tid,)| tid).ok_or_else(|| {
+            DomainError::validation("Create a team before authorizing an MCP client")
+        })?
+    } else {
+        let member: Option<(String,)> = sqlx::query_as(
+            r#"SELECT "teamId" FROM "Membership" WHERE "userId" = ? AND "teamId" = ?"#,
+        )
+        .bind(&principal.user_id)
+        .bind(team_id.trim())
+        .fetch_optional(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        member
+            .map(|(tid,)| tid)
+            .ok_or_else(|| DomainError::forbidden("Not a member of the requested team"))?
+    };
 
     let raw_code = random_token(24);
     let hash = sha256_hex(&raw_code);
@@ -127,7 +182,7 @@ pub async fn issue_oauth_code(
     .bind(redirect_uri)
     .bind(code_challenge)
     .bind(requested_scopes.join(" "))
-    .bind(team_id)
+    .bind(&resolved_team_id)
     .bind(expires)
     .execute(tx.conn())
     .await
@@ -196,6 +251,15 @@ pub async fn exchange_oauth_token(
         ));
     };
 
+    let app_name: String = sqlx::query_scalar(r#"SELECT "name" FROM "OAuthApp" WHERE "id" = ?"#)
+        .bind(&app_id)
+        .fetch_optional(tx.conn())
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "MCP Client".to_string());
+    let grant_label = format!("OAuth: {app_name}");
+
     let access_token = format!("verk_oa_{}", random_token(24));
     let refresh_token = format!("verk_rt_{}", random_token(24));
     let access_hash = sha256_hex(&access_token);
@@ -203,17 +267,19 @@ pub async fn exchange_oauth_token(
     let prefix = access_token.chars().take(14).collect::<String>();
     let access_exp = now + 24 * 60 * 60 * 1000;
     let refresh_exp = now + 30 * 86_400_000;
+    let effective_scopes = expand_effective_oauth_scopes(&normalize_oauth_scopes(&scope)?);
 
     sqlx::query(
         r#"
         INSERT INTO "ApiKey"
             ("id", "teamId", "name", "keyHash", "prefix", "role", "createdById",
              "oauthAppId", "expiresAt", "refreshTokenHash", "refreshExpiresAt", "scopes", "createdAt")
-        VALUES (?, ?, 'OAuth Token', ?, ?, 'MEMBER', ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, 'MEMBER', ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(new_id())
     .bind(&tid)
+    .bind(&grant_label)
     .bind(&access_hash)
     .bind(&prefix)
     .bind(&user_id)
@@ -221,11 +287,17 @@ pub async fn exchange_oauth_token(
     .bind(access_exp)
     .bind(&refresh_hash)
     .bind(refresh_exp)
-    .bind(serde_json::to_string(&normalize_oauth_scopes(&scope)?).map_err(|e| DomainError::Internal(e.to_string()))?)
+    .bind(serde_json::to_string(&effective_scopes).map_err(|e| DomainError::Internal(e.to_string()))?)
     .bind(now)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    let _ = sqlx::query(r#"UPDATE "OAuthApp" SET "lastUsedAt" = ? WHERE "id" = ?"#)
+        .bind(now)
+        .bind(&app_id)
+        .execute(tx.conn())
+        .await;
 
     tx.commit().await?;
 
@@ -234,14 +306,180 @@ pub async fn exchange_oauth_token(
         "refresh_token": refresh_token,
         "token_type": "Bearer",
         "expires_in": 86400,
-        "scope": scope,
+        "scope": effective_scopes.join(" "),
     }))
+}
+
+/// Rotates an OAuth 2.1 refresh token into a fresh access token + refresh token pair.
+pub async fn refresh_oauth_token(db: &Database, raw_refresh_token: &str) -> DomainResult<Value> {
+    if raw_refresh_token.trim().is_empty() {
+        return Err(DomainError::unauthorized("Missing refresh_token"));
+    }
+    let refresh_hash = sha256_hex(raw_refresh_token.trim());
+    let now = now_ms();
+
+    let mut tx = db.begin_write().await?;
+    let row: Option<(String, Option<String>, Option<i64>, Option<i64>, String)> = sqlx::query_as(
+        r#"
+        SELECT "id", "oauthAppId", "revokedAt", "refreshExpiresAt", "scopes"
+        FROM "ApiKey"
+        WHERE "refreshTokenHash" = ?
+        "#,
+    )
+    .bind(&refresh_hash)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    let Some((key_id, oauth_app_id, revoked_at, refresh_exp, scopes_json)) = row else {
+        return Err(DomainError::unauthorized("Invalid refresh_token"));
+    };
+    if revoked_at.is_some() || refresh_exp.is_some_and(|exp| exp <= now) {
+        return Err(DomainError::unauthorized(
+            "Refresh token has been revoked or expired",
+        ));
+    }
+
+    let next_access = format!("verk_oa_{}", random_token(24));
+    let next_refresh = format!("verk_rt_{}", random_token(24));
+    let next_access_hash = sha256_hex(&next_access);
+    let next_refresh_hash = sha256_hex(&next_refresh);
+    let next_prefix: String = next_access.chars().take(14).collect();
+    let access_exp = now + 24 * 60 * 60 * 1000;
+    let next_refresh_exp = now + 30 * 86_400_000;
+
+    sqlx::query(
+        r#"
+        UPDATE "ApiKey"
+        SET "keyHash" = ?, "prefix" = ?, "expiresAt" = ?,
+            "refreshTokenHash" = ?, "refreshExpiresAt" = ?, "lastUsedAt" = ?
+        WHERE "id" = ?
+        "#,
+    )
+    .bind(&next_access_hash)
+    .bind(&next_prefix)
+    .bind(access_exp)
+    .bind(&next_refresh_hash)
+    .bind(next_refresh_exp)
+    .bind(now)
+    .bind(&key_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    if let Some(app_id) = oauth_app_id {
+        let _ = sqlx::query(r#"UPDATE "OAuthApp" SET "lastUsedAt" = ? WHERE "id" = ?"#)
+            .bind(now)
+            .bind(&app_id)
+            .execute(tx.conn())
+            .await;
+    }
+
+    tx.commit().await?;
+
+    let scopes: Vec<String> =
+        serde_json::from_str(&scopes_json).unwrap_or_else(|_| vec!["read".into()]);
+    Ok(json!({
+        "access_token": next_access,
+        "refresh_token": next_refresh,
+        "token_type": "Bearer",
+        "expires_in": 86400,
+        "scope": scopes.join(" "),
+    }))
+}
+
+pub async fn list_connected_apps(db: &Database, principal: &Principal) -> DomainResult<Vec<Value>> {
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        i64,
+    )> = sqlx::query_as(
+        r#"
+        SELECT k."id", COALESCE(a."name", k."name"), t."name", t."slug",
+               k."scopes", k."lastUsedAt", k."expiresAt", k."createdAt"
+        FROM "ApiKey" k
+        INNER JOIN "Team" t ON t."id" = k."teamId"
+        LEFT JOIN "OAuthApp" a ON a."id" = k."oauthAppId"
+        WHERE k."createdById" = ? AND k."oauthAppId" IS NOT NULL AND k."revokedAt" IS NULL
+        ORDER BY k."createdAt" DESC
+        "#,
+    )
+    .bind(&principal.user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, app_name, team_name, team_slug, scopes_json, last_used, expires, created)| {
+                let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
+                json!({
+                    "id": id,
+                    "appName": app_name,
+                    "teamName": team_name,
+                    "teamSlug": team_slug,
+                    "scopes": scopes,
+                    "lastUsedAt": last_used.map(ms_to_iso),
+                    "expiresAt": expires.map(ms_to_iso),
+                    "createdAt": ms_to_iso(created),
+                })
+            },
+        )
+        .collect())
+}
+
+pub async fn revoke_connected_app(
+    db: &Database,
+    principal: &Principal,
+    grant_id: &str,
+) -> DomainResult<()> {
+    let now = now_ms();
+    let mut tx = db.begin_write().await?;
+    let res = sqlx::query(
+        r#"
+        UPDATE "ApiKey"
+        SET "revokedAt" = ?
+        WHERE "id" = ? AND "createdById" = ? AND "oauthAppId" IS NOT NULL AND "revokedAt" IS NULL
+        "#,
+    )
+    .bind(now)
+    .bind(grant_id)
+    .bind(&principal.user_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    tx.commit().await?;
+    if res.rows_affected() == 0 {
+        return Err(DomainError::not_found("Connected app grant not found"));
+    }
+    Ok(())
+}
+
+fn expand_effective_oauth_scopes(requested: &[String]) -> Vec<String> {
+    let mut out = requested.to_vec();
+    // MCP clients frequently request only `mcp`; grant standard read+write MCP capabilities.
+    if requested.iter().any(|s| s == "mcp")
+        && !requested.iter().any(|s| s == "read" || s == "write")
+    {
+        out.push("read".to_string());
+        out.push("write".to_string());
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 fn normalize_oauth_scopes(scope: &str) -> DomainResult<Vec<String>> {
     const ALLOWED: &[&str] = &[
         "read",
         "write",
+        "mcp",
         "issues:read",
         "issues:write",
         "knowledge:read",
@@ -258,6 +496,7 @@ fn normalize_oauth_scopes(scope: &str) -> DomainResult<Vec<String>> {
     scopes.dedup();
     if scopes.is_empty() {
         scopes.push("read".to_string());
+        scopes.push("write".to_string());
     }
     if let Some(unknown) = scopes
         .iter()

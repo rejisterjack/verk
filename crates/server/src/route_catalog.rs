@@ -315,13 +315,19 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/export/linear", GET => rest_wave2::export_linear_list, POST => rest_wave2::export_linear_post);
     route!(builder, "/api/teams/{teamId}/export/linear/{runId}", GET => rest_wave2::export_linear_download);
     route!(builder, "/api/teams/{teamId}/documents/{docId}/collab", GET => collab::document_collab_ws);
-    route!(builder, "/api/mcp", POST => mcp::mcp_root_post);
-    route!(builder, "/api/mcp/readonly", POST => mcp::mcp_readonly_post);
-    route!(builder, "/api/mcp/teams/{teamId}", POST => mcp::mcp_team_post);
+    route!(builder, "/api/mcp", GET => mcp::mcp_probe_get, POST => mcp::mcp_root_post);
+    route!(builder, "/api/mcp/readonly", GET => mcp::mcp_probe_get, POST => mcp::mcp_readonly_post);
+    route!(builder, "/api/mcp/teams/{teamId}", GET => mcp::mcp_probe_get, POST => mcp::mcp_team_post);
 
-    // Well-known discovery, SAML, WebAuthn Passkeys, Workspace SSO, and individual session revocation
+    // Well-known discovery, OAuth 2.1 MCP client lookup & connected apps, SAML, Passkeys, SSO, sessions
     route!(builder, "/.well-known/oauth-authorization-server", GET => rest_completion::oauth_authorization_server_metadata);
     route!(builder, "/.well-known/oauth-protected-resource", GET => rest_completion::oauth_protected_resource_metadata);
+    route!(builder, "/.well-known/oauth-protected-resource/api/mcp", GET => rest_completion::oauth_protected_resource_metadata);
+    route!(builder, "/.well-known/oauth-protected-resource/api/mcp/readonly", GET => rest_completion::oauth_protected_resource_readonly_metadata);
+    route!(builder, "/.well-known/oauth-protected-resource/api/mcp/teams/{teamId}", GET => rest_completion::oauth_protected_resource_team_metadata);
+    route!(builder, "/api/oauth/clients/{clientId}", GET => rest_wave2::oauth_client_get);
+    route!(builder, "/api/account/connected-apps", GET => rest_wave2::connected_apps_list);
+    route!(builder, "/api/account/connected-apps/{grantId}", DELETE => rest_wave2::connected_app_revoke);
     route!(builder, "/.well-known/verk-agent.json", GET => rest_completion::verk_agent_well_known);
     route!(builder, "/api/auth/saml/login", GET => rest_completion::saml_login_get);
     route!(builder, "/api/auth/saml/acs", POST => rest_completion::saml_acs_post);

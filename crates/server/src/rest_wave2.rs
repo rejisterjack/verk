@@ -8,7 +8,8 @@ use verk_services::AppServices;
 use verk_services::import_export::archive;
 use verk_services::oauth_and_privacy::{
     complete_password_reset, erase_account, exchange_oauth_token, issue_oauth_code,
-    list_oauth_apps, request_password_reset, revoke_oauth_token, update_profile,
+    list_connected_apps, list_oauth_apps, lookup_oauth_client, refresh_oauth_token,
+    request_password_reset, revoke_connected_app, revoke_oauth_token, update_profile,
 };
 use verk_services::phase_templates::{
     CreatePhaseTemplateInput, InstantiatePhaseTemplateInput, UpdatePhaseTemplateInput,
@@ -59,16 +60,105 @@ pub async fn oauth_authorize_post(
     Ok(Json(json!({ "code": code })))
 }
 
+fn parse_oauth_body(headers: &HeaderMap, raw: &str) -> std::collections::HashMap<String, String> {
+    let ct = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+    if (ct.contains("application/json") || raw.trim_start().starts_with('{'))
+        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw)
+    {
+        return map
+            .into_iter()
+            .filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string())))
+            .collect();
+    }
+    let mut out = std::collections::HashMap::new();
+    for pair in raw.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        out.insert(percent_decode(k), percent_decode(v));
+    }
+    out
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+pub async fn oauth_client_get(
+    State(services): State<AppServices>,
+    Path(client_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({
+        "client": lookup_oauth_client(&services.db, &client_id).await?
+    })))
+}
+
 pub async fn oauth_token_post(
     State(services): State<AppServices>,
-    Json(body): Json<Value>,
+    headers: HeaderMap,
+    raw_body: String,
 ) -> ApiResult<Json<Value>> {
+    let params = parse_oauth_body(&headers, &raw_body);
+    let grant_type = params
+        .get("grant_type")
+        .map(String::as_str)
+        .unwrap_or("authorization_code");
+
+    if grant_type == "refresh_token" {
+        let refresh = params
+            .get("refresh_token")
+            .map(String::as_str)
+            .unwrap_or("");
+        return Ok(Json(refresh_oauth_token(&services.db, refresh).await?));
+    }
+
     Ok(Json(
         exchange_oauth_token(
             &services.db,
-            body["code"].as_str().unwrap_or(""),
-            body["code_verifier"].as_str().unwrap_or(""),
-            body["redirect_uri"].as_str().unwrap_or(""),
+            params.get("code").map(String::as_str).unwrap_or(""),
+            params
+                .get("code_verifier")
+                .map(String::as_str)
+                .unwrap_or(""),
+            params.get("redirect_uri").map(String::as_str).unwrap_or(""),
         )
         .await?,
     ))
@@ -76,9 +166,35 @@ pub async fn oauth_token_post(
 
 pub async fn oauth_revoke_post(
     State(services): State<AppServices>,
-    Json(body): Json<Value>,
+    headers: HeaderMap,
+    raw_body: String,
 ) -> ApiResult<Json<Value>> {
-    revoke_oauth_token(&services.db, body["token"].as_str().unwrap_or("")).await?;
+    let params = parse_oauth_body(&headers, &raw_body);
+    revoke_oauth_token(
+        &services.db,
+        params.get("token").map(String::as_str).unwrap_or(""),
+    )
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn connected_apps_list(
+    State(services): State<AppServices>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let auth = authenticate_request(&services, &headers).await?;
+    Ok(Json(json!({
+        "apps": list_connected_apps(&services.db, &auth.principal).await?
+    })))
+}
+
+pub async fn connected_app_revoke(
+    State(services): State<AppServices>,
+    Path(grant_id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let auth = authenticate_request(&services, &headers).await?;
+    revoke_connected_app(&services.db, &auth.principal, &grant_id).await?;
     Ok(Json(json!({ "ok": true })))
 }
 

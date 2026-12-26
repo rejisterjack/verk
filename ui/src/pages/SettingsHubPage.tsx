@@ -178,6 +178,21 @@ export function SettingsHubPage() {
         apiKeys: Array<{ id: string; name: string; prefix: string; role: string }>;
       }>(`/api/teams/${team.id}/api-keys`),
   });
+  const connectedAppsQ = useQuery({
+    queryKey: ["connected-apps"],
+    enabled: tab === "integrations",
+    queryFn: () =>
+      apiFetch<{
+        apps: Array<{
+          id: string;
+          appName: string;
+          teamName: string;
+          scopes: string[];
+          lastUsedAt: string | null;
+          createdAt: string;
+        }>;
+      }>("/api/account/connected-apps"),
+  });
   const addStatusMut = useMutation({
     mutationFn: () =>
       apiFetch(`/api/teams/${team.id}/workflow`, {
@@ -369,9 +384,103 @@ export function SettingsHubPage() {
             {tab === "integrations" && (
               <>
                 <section className="rounded-lg border border-separator bg-background p-5">
-                  <h2 className="text-[14px] font-semibold text-foreground">API keys & MCP</h2>
+                  <h2 className="text-[14px] font-semibold text-foreground">
+                    MCP OAuth 2.1 (No API key required)
+                  </h2>
                   <p className="mt-0.5 text-[12px] text-muted">
-                    Create a key to connect your editor or coding assistant. Keep it private.
+                    Connect AI agents and editors using OAuth 2.1 + PKCE. Click Authenticate in your
+                    IDE to jump straight to Verk and approve access — zero manual API keys stored on
+                    disk.
+                  </p>
+                  <div className="mt-3 flex items-center justify-between gap-2 rounded-md border border-separator bg-surface px-3 py-2 font-mono text-[12px] text-foreground">
+                    <span className="truncate">{`${window.location.origin}/api/mcp`}</span>
+                    <CopyButton label="Copy MCP URL" value={`${window.location.origin}/api/mcp`} />
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {["cursor", "claude", "codex", "vscode", "windsurf"].map((c) => (
+                      <Button
+                        key={`oauth-${c}`}
+                        onClick={async () => {
+                          try {
+                            const path = await invokeTauri<string>("setup_mcp_client", {
+                              client: c,
+                            });
+                            setMcpStatus(
+                              path
+                                ? `Configured ${c} for OAuth at ${path}. Click Connect/Login in ${c} to approve.`
+                                : "Open Verk on your desktop to write the client config automatically.",
+                            );
+                          } catch (error) {
+                            reportError(error);
+                          }
+                        }}
+                        size="xs"
+                        variant="primary"
+                      >
+                        Connect {c} (OAuth)
+                      </Button>
+                    ))}
+                  </div>
+                  {mcpStatus && (
+                    <p className="mt-2 font-mono text-[12px] text-success">{mcpStatus}</p>
+                  )}
+
+                  <div className="mt-5 border-t border-separator/70 pt-4">
+                    <h3 className="text-[13px] font-semibold text-foreground">
+                      Connected AI agents & apps
+                    </h3>
+                    <div className="mt-2 space-y-1.5">
+                      {(connectedAppsQ.data?.apps ?? []).length === 0 ? (
+                        <p className="text-[12px] text-muted">
+                          No OAuth apps connected yet. When an IDE or agent authenticates, it will
+                          appear here for one-click revocation.
+                        </p>
+                      ) : (
+                        (connectedAppsQ.data?.apps ?? []).map((app) => (
+                          <div
+                            key={app.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-separator bg-surface/60 px-3 py-2 text-[12px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-foreground">
+                                {app.appName}
+                              </div>
+                              <div className="text-[11px] text-muted">
+                                {app.teamName} · {app.scopes.join(", ")}
+                              </div>
+                            </div>
+                            <Button
+                              onClick={async () => {
+                                try {
+                                  await apiFetch(
+                                    `/api/account/connected-apps/${encodeURIComponent(app.id)}`,
+                                    { method: "DELETE" },
+                                  );
+                                  void qc.invalidateQueries({ queryKey: ["connected-apps"] });
+                                  toast({ title: "Access revoked", tone: "success" });
+                                } catch (error) {
+                                  reportError(error);
+                                }
+                              }}
+                              size="xs"
+                              variant="secondary"
+                            >
+                              Revoke
+                            </Button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </section>
+
+                <section className="rounded-lg border border-separator bg-background p-5">
+                  <h2 className="text-[14px] font-semibold text-foreground">
+                    Manual API keys (optional fallback)
+                  </h2>
+                  <p className="mt-0.5 text-[12px] text-muted">
+                    Use API keys only for headless scripts or CLI automation that cannot open an
+                    OAuth approval window.
                   </p>
                   <div className="mt-4 flex gap-2">
                     <input

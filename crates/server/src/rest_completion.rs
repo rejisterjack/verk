@@ -49,7 +49,7 @@ pub async fn oauth_authorization_server_metadata(
     let base = &services.config.base_url;
     Json(json!({
         "issuer": base,
-        "authorization_endpoint": format!("{base}/api/oauth/authorize"),
+        "authorization_endpoint": format!("{base}/oauth/authorize"),
         "token_endpoint": format!("{base}/api/oauth/token"),
         "revocation_endpoint": format!("{base}/api/oauth/revoke"),
         "registration_endpoint": format!("{base}/api/oauth/register"),
@@ -57,7 +57,17 @@ pub async fn oauth_authorization_server_metadata(
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none", "client_secret_post"],
-        "scopes_supported": ["read", "write", "mcp"],
+        "scopes_supported": [
+            "read",
+            "write",
+            "mcp",
+            "issues:read",
+            "issues:write",
+            "knowledge:read",
+            "knowledge:write",
+            "plans:read",
+            "plans:write"
+        ],
     }))
 }
 
@@ -65,6 +75,31 @@ pub async fn oauth_protected_resource_metadata(State(services): State<AppService
     let base = &services.config.base_url;
     Json(json!({
         "resource": format!("{base}/api/mcp"),
+        "authorization_servers": [base],
+        "bearer_methods_supported": ["header"],
+        "scopes_supported": ["read", "write", "mcp"],
+    }))
+}
+
+pub async fn oauth_protected_resource_readonly_metadata(
+    State(services): State<AppServices>,
+) -> Json<Value> {
+    let base = &services.config.base_url;
+    Json(json!({
+        "resource": format!("{base}/api/mcp/readonly"),
+        "authorization_servers": [base],
+        "bearer_methods_supported": ["header"],
+        "scopes_supported": ["read", "mcp"],
+    }))
+}
+
+pub async fn oauth_protected_resource_team_metadata(
+    State(services): State<AppServices>,
+    Path(team_id): Path<String>,
+) -> Json<Value> {
+    let base = &services.config.base_url;
+    Json(json!({
+        "resource": format!("{base}/api/mcp/teams/{team_id}"),
         "authorization_servers": [base],
         "bearer_methods_supported": ["header"],
         "scopes_supported": ["read", "write", "mcp"],
