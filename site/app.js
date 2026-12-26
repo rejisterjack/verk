@@ -81,24 +81,52 @@
     heroLabel.textContent = `Download Verk for ${osLabel}`;
   }
 
+  const CACHE_KEY = "verk.site.latestRelease.v1";
+  const CACHE_TTL_MS = 10 * 60 * 1000;
+  let hydrated = false;
+
   function applyAsset(key, asset, fallbackHref) {
     const el = document.querySelector(`[data-asset="${key}"]`);
     const sizeEl = document.querySelector(`[data-size="${key}"]`);
     if (el) {
-      el.setAttribute("href", asset?.browser_download_url || fallbackHref);
+      if (asset?.browser_download_url) {
+        el.setAttribute("href", asset.browser_download_url);
+        el.setAttribute("download", asset.name || "");
+      } else {
+        el.setAttribute("href", fallbackHref);
+      }
     }
     if (sizeEl && asset?.size) {
       sizeEl.textContent = formatBytes(asset.size);
     }
   }
 
+  async function fetchLatestRelease() {
+    try {
+      const raw = sessionStorage.getItem(CACHE_KEY);
+      if (raw) {
+        const cached = JSON.parse(raw);
+        if (cached && Date.now() - cached.ts < CACHE_TTL_MS && cached.release) {
+          return cached.release;
+        }
+      }
+    } catch {}
+
+    const res = await fetch(RELEASE_API, {
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    if (!res.ok) return null;
+    const release = await res.json();
+    try {
+      sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), release }));
+    } catch {}
+    return release;
+  }
+
   async function hydrateLatestRelease() {
     try {
-      const res = await fetch(RELEASE_API, {
-        headers: { Accept: "application/vnd.github+json" },
-      });
-      if (!res.ok) return;
-      const release = await res.json();
+      const release = await fetchLatestRelease();
+      if (!release) return;
       const tag = release.tag_name || "";
       const version = tag.replace(/^v/i, "") || "0.2.0";
       const releaseUrl = release.html_url || FALLBACK_URL;
@@ -157,7 +185,12 @@
         os === "macos" ? macDmg : os === "linux" ? linuxAppImage || linuxDeb : winExe || winMsi;
 
       document.querySelectorAll("[data-primary-download]").forEach((el) => {
-        el.setAttribute("href", primaryAsset?.browser_download_url || releaseUrl);
+        if (primaryAsset?.browser_download_url) {
+          el.setAttribute("href", primaryAsset.browser_download_url);
+          el.setAttribute("download", primaryAsset.name || "");
+        } else {
+          el.setAttribute("href", releaseUrl);
+        }
       });
 
       if (heroLabel) {
@@ -166,12 +199,27 @@
 
       const heroMeta = document.getElementById("hero-download-meta");
       if (heroMeta && primaryAsset) {
-        heroMeta.textContent = `${primaryAsset.name} (${formatBytes(primaryAsset.size)}) · Direct from GitHub Releases · Automatic in-app updates`;
+        heroMeta.textContent = `${primaryAsset.name} (${formatBytes(primaryAsset.size)}) · Direct download · Automatic in-app updates`;
       }
+      hydrated = true;
     } catch {
       // Offline or GitHub API rate limit — fallback links already point to /releases/latest.
     }
   }
 
-  void hydrateLatestRelease();
+  const releaseReady = hydrateLatestRelease();
+
+  // If the visitor clicks a download button before the GitHub API response finishes,
+  // wait briefly so the browser starts the direct installer download immediately.
+  document.querySelectorAll("[data-primary-download], [data-asset]").forEach((link) => {
+    if (link.getAttribute("data-asset") === "checksums") return;
+    link.addEventListener("click", (event) => {
+      if (hydrated) return;
+      event.preventDefault();
+      void releaseReady.finally(() => {
+        const href = link.getAttribute("href") || FALLBACK_URL;
+        window.location.assign(href);
+      });
+    });
+  });
 })();
