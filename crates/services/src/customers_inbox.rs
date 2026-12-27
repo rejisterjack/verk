@@ -381,6 +381,13 @@ pub async fn create_customer_request(
         }
     }
 
+    // Serialize retries with the original insert, including unlinked requests.
+    let previous:Option<(String,i64)>=sqlx::query_as("SELECT id,revision FROM CustomerRequest WHERE customerId=? AND creatorId=? AND issueId IS ? AND projectId IS ? AND body=? AND archivedAt IS NULL AND status='OPEN' ORDER BY createdAt DESC LIMIT 1")
+        .bind(customer_id).bind(&actor.principal.user_id).bind(issue_id).bind(project_id).bind(clean_body).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    if let Some((id,revision))=previous{
+       tx.commit().await?;
+       return Ok(serde_json::json!({"id":id,"customerId":customer_id,"issueId":issue_id,"projectId":project_id,"body":clean_body,"status":"OPEN","revision":revision,"deduplicated":true}))
+    }
     sqlx::query(
         r#"
         INSERT INTO "CustomerRequest"
@@ -719,6 +726,11 @@ pub async fn update_customer_request(
         Some(Value::Bool(value)) => *value,
         Some(_) => return Err(DomainError::validation("published must be a boolean")),
     };
+    if published{
+        let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM CustomerRequest WHERE id=? AND customerId=? AND updatesEnabled=1 AND shareDigest IS NOT NULL AND (shareExpiresAt IS NULL OR shareExpiresAt>?) AND archivedAt IS NULL)")
+            .bind(request_id).bind(customer_id).bind(now_ms()).fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+        if !allowed||update_body.is_none(){return Err(DomainError::forbidden("Updates need an active progress link and recipient permission"))}
+    }
     let has_request_patch = patch.as_object().is_some_and(|body| {
         [
             "body",
@@ -996,7 +1008,7 @@ pub async fn share_customer_request_progress(
                   FROM "Issue" i
                   WHERE i."id" = "CustomerRequest"."issueId"
                     AND i."teamId" = ?
-                    AND i."archivedAt" IS NULL
+                    AND i."archivedAt" IS NULL AND i.visibility='TEAM'
               )
           )
           AND (
@@ -1143,7 +1155,7 @@ pub async fn list_inbox(
     // Apply current membership and issue restrictions before paging the inbox.
     let sql = r#"
         SELECT n.id,n.issueId,n.type,n.title,n.body,n.threadKey,
-               n.readAt,n.snoozedUntil,n.archivedAt,n.surfacedAt,n.createdAt
+               n.readAt,n.snoozedUntil,n.archivedAt,n.surfacedAt,n.createdAt,(SELECT d.id FROM DashboardDigest g JOIN Dashboard d ON d.id=g.dashboardId WHERE g.notificationId=n.id AND g.userId=n.userId AND d.teamId=n.teamId AND (d.shared=1 OR d.ownerId=n.userId))
         FROM "Notification" n
         JOIN "Membership" m ON m.userId=n.userId AND m.teamId=n.teamId
         JOIN "User" u ON u.id=m.userId AND u.disabled=0
@@ -1171,6 +1183,7 @@ pub async fn list_inbox(
         Option<i64>,
         i64,
         i64,
+        Option<String>,
     )> = sqlx::query_as(sql)
         .bind(&actor.principal.user_id)
         .bind(&actor.team_id)
@@ -1194,10 +1207,11 @@ pub async fn list_inbox(
                 archived,
                 surfaced,
                 created,
+                dashboard,
             )| {
                 serde_json::json!({
                     "id": id,
-                    "issueId": issue_id,
+                    "issueId": issue_id,"dashboardId":dashboard,
                     "type": ntype,
                     "title": title,
                     "body": body,
@@ -1644,4 +1658,25 @@ pub async fn handle_notification_event(
         _ => {}
     }
     Ok(())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct DemandFilter{status:Option<String>,priority:Option<String>,tier:Option<String>,project_id:Option<String>}
+pub async fn demand(db:&Database,actor:&TeamActor,query:DemandFilter)->DomainResult<Value>{
+    actor.principal.require_scope("customers:read")?;
+    assert_role(actor.role,Role::Member)?;
+    let rows:Vec<(String,String,String,i64,i64)>=sqlx::query_as("SELECT c.id,c.name,c.tier,c.arr,COUNT(DISTINCT r.id)
+     FROM Customer c JOIN CustomerRequest r ON r.customerId=c.id LEFT JOIN Issue i ON i.id=r.issueId AND i.teamId=c.teamId
+     WHERE c.teamId=?1 AND c.archivedAt IS NULL AND r.archivedAt IS NULL AND (?2 IS NULL OR r.status=?2)
+     AND (?3 IS NULL OR r.priority=?3) AND (?4 IS NULL OR c.tier=?4) AND (?5 IS NULL OR r.projectId=?5)
+     AND (r.issueId IS NULL OR (i.id IS NOT NULL AND (?6 OR i.visibility='TEAM' OR i.assigneeId=?7 OR i.creatorId=?7)
+         AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=i.id AND d.purgedAt IS NULL)))
+     GROUP BY c.id ORDER BY COUNT(DISTINCT r.id) DESC,c.arr DESC,c.id")
+        .bind(&actor.team_id).bind(query.status).bind(query.priority).bind(query.tier).bind(query.project_id)
+        .bind(actor.role.satisfies(Role::Admin)).bind(&actor.principal.user_id).fetch_all(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    let arr=rows.iter().map(|r|i128::from(r.3)).sum::<i128>();
+    let requests=rows.iter().map(|r|r.4).sum::<i64>();
+    let arr=i64::try_from(arr).map_err(|_|DomainError::validation("Customer revenue exceeds the report range"))?;
+    Ok(serde_json::json!({"arr":arr,"requests":requests,"customers":rows.len(),"rows":rows.into_iter().map(|(id,name,tier,arr,count)|serde_json::json!({"id":id,"name":name,"tier":tier,"arr":arr,"requests":count})).collect::<Vec<_>>()}))
 }

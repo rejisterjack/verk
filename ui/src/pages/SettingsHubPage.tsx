@@ -983,7 +983,7 @@ export function SettingsHubPage() {
                         key={w.id}
                         className="flex items-center justify-between gap-2 rounded-lg border border-separator bg-surface/60 px-3 py-2 font-mono text-[12px]"
                       >
-                        <span className="truncate text-foreground">{hookHost(w.url)}</span>
+                        <WebhookHistory teamId={team.id} hook={w} refresh={()=>void hooksQ.refetch()}/>
                         <Badge mono tone="neutral">
                           {w.format}
                         </Badge>
@@ -1117,4 +1117,25 @@ export function SettingsHubPage() {
       </div>
     </div>
   );
+}
+
+
+function WebhookHistory({hook,teamId,refresh}:{hook:{id:string;enabled:boolean;url:string};teamId:string;refresh:()=>void}){
+ const [open,setOpen]=useState(false);
+ const root="/api/teams/"+teamId;
+ const path=root+"/webhooks/"+hook.id;
+ const logs=useQuery({queryKey:["webhook-history",path],enabled:open,queryFn:()=>apiFetch<{deliveries:{id:string;event:string;attempts:number;status:string;lastCode?:number;createdAt:string}[]}>(path+"/deliveries")});
+ const act=useMutation({mutationFn:(id?:string)=>id?apiFetch(root+"/webhook-deliveries/"+encodeURIComponent(id)+"/retry",{method:"POST"}):apiFetch(path,{method:"PATCH",body:JSON.stringify({enabled:!hook.enabled})}),onSettled:()=>{refresh();void logs.refetch()}});
+ return <details className="min-w-0 flex-1" onToggle={e=>setOpen(e.currentTarget.open)}>
+ <summary className="cursor-pointer break-all">{hookHost(hook.url)} · {hook.enabled?"Enabled":"Paused"}</summary>
+ <div className="mt-2 space-y-2 font-sans">
+ <Button size="xs" disabled={act.isPending} onClick={()=>{if(!hook.enabled||window.confirm("Disable this webhook and cancel pending deliveries?"))act.mutate(undefined)}}>{hook.enabled?"Disable":"Enable"}</Button>
+ <Button size="xs" onClick={()=>void logs.refetch()}>Refresh</Button>
+ {logs.isError&&<LoadError query={logs}/>}
+ {act.isError&&<p className="text-danger" role="alert">The delivery or subscription changed. Refresh and try again.</p>}
+ {logs.data?.deliveries.length===0&&<p className="text-muted">No deliveries yet.</p>}
+ {logs.data?.deliveries.map(d=><div key={d.id} className="border-t border-separator py-1"><p>{d.event} · {d.status} · {d.attempts} attempts {d.lastCode?" · HTTP "+d.lastCode:""}</p>
+ <p className="break-all text-muted">{d.id} · {new Date(d.createdAt).toLocaleString()}</p>
+ {hook.enabled&&["failed","pending"].includes(d.status)&&<Button size="xs" disabled={act.isPending} onClick={()=>act.mutate(d.id)}>Retry delivery</Button>}
+ </div>)}</div></details>
 }

@@ -1,3 +1,4 @@
+import {DashboardStudio} from "../components/DashboardStudio";
 import { CreateDialog, Dialog } from "../components/Dialog";
 import { LoadError } from "../components/UI";
 import { resultPath } from "../components/navigation";
@@ -463,6 +464,7 @@ function ReleaseEditor({ team, item }: { team: Team; item: Record<string, unknow
                   Save release
                 </Button>
               </form>
+              {team.role!=="GUEST"&&<DeploymentLog key={current.id} url={url+"/deployments"} item={current} team={team} stages={pipelines.data?.pipelines.find(p=>p.id===current.pipelineId)?.stages??[]}/>}
               {["ADMIN", "OWNER"].includes(team.role) && (
                 <details className="mt-3 text-sm">
                   <summary className="cursor-pointer">Add a pipeline</summary>
@@ -697,6 +699,7 @@ export function AnalyticsPage() {
       />
 
       <div className="verk-scroll-thin flex-1 space-y-5 overflow-auto p-5">
+        <DashboardStudio key={team.id} team={team}/>
         <div className="flex flex-wrap items-center gap-3 text-[13px]">
           <label>
             Period
@@ -888,3 +891,30 @@ export function AnalyticsPage() {
 }
 
 export { SettingsHubPage as SettingsPage } from "./SettingsHubPage";
+
+type Deployment={id:string;sequence:number;commitSha:string;stage:string;status:string;actorId?:string;createdAt:string;applied:boolean}
+function DeploymentLog({url,item,team,stages}:{url:string;item:Release;team:Team;stages:Pipeline["stages"]}){
+ const client=useQueryClient();
+ const list=useQuery({queryKey:["deployments",url],queryFn:()=>apiFetch<{deployments:Deployment[]}>(url)});
+ const save=useMutation({mutationFn:(body:unknown)=>apiFetch(url,{method:"POST",body:JSON.stringify(body)}),
+ onSettled:async()=>{await Promise.all([list.refetch(),client.invalidateQueries({queryKey:["release",team.id,item.id]}),client.invalidateQueries({queryKey:["releases",team.id]})])}});
+ const rows=list.data?.deployments??[];
+ return <details className="mt-3 text-sm">
+ <summary className="cursor-pointer">Deployment history</summary>
+ {list.isError&&<LoadError query={list}/>}
+ {["ADMIN","OWNER"].includes(team.role)&&stages.length>0&&list.data&&<form className="creation-form mt-2" key={rows[0]?.sequence??0} onSubmit={e=>{e.preventDefault();const fields=Object.fromEntries(new FormData(e.currentTarget));save.mutate({...fields,revision:item.revision,sequence:Number(fields.sequence)})}}>
+ <p className="text-xs text-muted">Record an existing deployment. Success and rollback update the release to the selected stage and commit. No code runs here.</p>
+ <label>Event ID<input required name="deliveryId" maxLength={160}/></label>
+ <label>Sequence<input required name="sequence" type="number" min={1} defaultValue={(rows[0]?.sequence??0)+1}/></label>
+ <label>Commit<input required name="commitSha" pattern="[a-fA-F0-9]{7,64}" defaultValue={item.commitSha??""}/></label>
+ <label>Target stage<select name="stageId" required>{stages.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+ <label>Result<select name="status">{["started","failed","succeeded","rollback"].map(s=><option key={s}>{s}</option>)}</select></label>
+ <Button type="submit" loading={save.isPending}>Record event</Button>
+ </form>}
+ {save.isError&&<p className="text-danger" role="alert">{userMessage(save.error)}</p>}
+ <ol className="mt-2 max-h-56 overflow-auto">{rows.map(r=><li key={r.id} className="border-t border-separator py-2 text-xs">
+ <p>#{r.sequence} · {r.stage} · {r.status} · <code>{r.commitSha.slice(0,12)}</code></p>
+ <p className="break-words text-muted">{new Date(r.createdAt).toLocaleString()} · {r.actorId??"Former member"} · {r.applied?"Applied":"History only"}</p>
+ </li>)}</ol>
+ </details>
+}

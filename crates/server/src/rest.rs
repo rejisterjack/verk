@@ -343,7 +343,7 @@ pub async fn team_invites_create(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
     let email = body["email"].as_str().unwrap_or("");
     let role: Role = body["role"].as_str().unwrap_or("MEMBER").parse()?;
     let invite = invite_team_member(&services.db, &actor, email, role).await?;

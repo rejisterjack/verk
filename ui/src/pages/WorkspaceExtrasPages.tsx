@@ -373,12 +373,13 @@ export function CustomerProgressPage() {
     body: string;
     status: string;
     issueStatus?: string | null;
-    projectStatus?: string | null;
+    projectStatus?: string | null;updatesEnabled:boolean;updates:{body:string;createdAt:string;status:string}[];
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const onLookup = async (e: FormEvent) => {
-    e.preventDefault();
+  const [busy,setBusy]=useState(false);
+  const onLookup = async (e?: FormEvent,updatesEnabled?:boolean) => {
+    e?.preventDefault();setBusy(true);
     setError(null);
     setResult(null);
     try {
@@ -387,15 +388,15 @@ export function CustomerProgressPage() {
         body: string;
         status: string;
         issueStatus?: string | null;
-        projectStatus?: string | null;
+        projectStatus?: string | null;updatesEnabled:boolean;updates:{body:string;createdAt:string;status:string}[];
       }>("/api/customer-progress", {
         method: "POST",
-        body: JSON.stringify({ token: token.trim() }),
+        body: JSON.stringify({ token: token.trim(),updatesEnabled }),
       });
       setResult(data);
     } catch (err) {
       setError(userMessage(err, "Progress token not found or expired."));
-    }
+    }finally{setBusy(false)}
   };
 
   return (
@@ -406,12 +407,12 @@ export function CustomerProgressPage() {
           <input
             aria-label="Progress token"
             className="h-9 flex-1 rounded-md border border-separator bg-field-background px-3 text-[13px] text-foreground focus:border-accent focus:outline-none"
-            onChange={(e) => setToken(e.target.value)}
+            disabled={busy} type="password" autoComplete="off" onChange={(e) => {setToken(e.target.value);setResult(null)}}
             placeholder="Paste progress token"
             required
             value={token}
           />
-          <Button type="submit" variant="primary">
+          <Button disabled={busy} type="submit" variant="primary">
             Check
           </Button>
         </form>
@@ -428,6 +429,9 @@ export function CustomerProgressPage() {
               {result.projectStatus && <Badge>{result.projectStatus}</Badge>}
             </div>
             <p className="text-foreground">{result.body}</p>
+            <Button size="xs" disabled={busy} onClick={()=>void onLookup(undefined,!result.updatesEnabled)}>{result.updatesEnabled?"Stop new updates":"Allow new updates"}</Button>
+            <p className="text-[12px] text-muted">This choice applies to the request. Previously published updates stay visible.</p>
+            {result.updates.map((u,i)=><article key={i} className="border-t border-separator pt-2"><time className="text-[12px] text-muted">{new Date(u.createdAt).toLocaleString()}</time><p className="whitespace-pre-wrap break-words">{u.body}</p></article>)}
           </div>
         )}
       </div>

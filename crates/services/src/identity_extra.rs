@@ -225,42 +225,28 @@ pub async fn list_integration_credentials(
 }
 
 /// Public Customer Progress lookup by bearer share token (`POST /api/customer-progress`).
-pub async fn lookup_customer_progress(db: &Database, raw_token: &str) -> DomainResult<Value> {
-    let digest = sha256_hex(raw_token);
-    let now = now_ms();
-    let row: Option<(
-        String,
-        String,
-        String,
-        Option<i64>,
-        Option<String>,
-        Option<String>,
-    )> = sqlx::query_as(
-        r#"
-            SELECT r."id", r."body", r."status", r."shareExpiresAt", i."status", p."status"
-            FROM "CustomerRequest" r
-            LEFT JOIN "Issue" i ON i."id" = r."issueId"
-            LEFT JOIN "Project" p ON p."id" = r."projectId"
-            WHERE r."shareDigest" = ? AND r."archivedAt" IS NULL
-            "#,
-    )
-    .bind(&digest)
-    .fetch_optional(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    let Some((id, body, status, expires, issue_status, project_status)) = row else {
-        return Err(DomainError::not_found("Progress link not found or revoked"));
-    };
-    if expires.is_some_and(|e| e <= now) {
-        return Err(DomainError::forbidden("Progress link expired"));
+pub async fn lookup_customer_progress(db:&Database,token:&str)->DomainResult<Value>{
+    progress(db,token,None).await
+}
+pub async fn progress(db:&Database,token:&str,permission:Option<bool>)->DomainResult<Value>{
+    let now=now_ms();
+    let mut tx=db.begin_write().await?;
+    let (id,body,status,issue,project,mut enabled):(String,String,String,Option<String>,Option<String>,bool)=sqlx::query_as(
+        "SELECT r.id,r.body,r.status,i.status,p.status,r.updatesEnabled FROM CustomerRequest r JOIN Customer c ON c.id=r.customerId
+         LEFT JOIN Issue i ON i.id=r.issueId AND i.teamId=c.teamId AND i.visibility='TEAM' AND i.archivedAt IS NULL
+         LEFT JOIN Project p ON p.id=r.projectId AND p.teamId=c.teamId AND p.archivedAt IS NULL
+         WHERE r.shareDigest=? AND r.archivedAt IS NULL AND c.archivedAt IS NULL AND (r.shareExpiresAt IS NULL OR r.shareExpiresAt>?)
+         AND (r.issueId IS NULL OR (i.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=i.id AND d.purgedAt IS NULL)))
+         AND (r.projectId IS NULL OR p.id IS NOT NULL)")
+        .bind(sha256_hex(token)).bind(now).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?.ok_or_else(||DomainError::not_found("Progress link expired or revoked"))?;
+    if let Some(value)=permission && value!=enabled{
+        sqlx::query("UPDATE CustomerRequest SET updatesEnabled=?,revision=revision+1,updatedAt=? WHERE id=?")
+            .bind(value).bind(now).bind(&id).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+        enabled=value;
     }
-
-    Ok(json!({
-        "id": id,
-        "body": body,
-        "status": status,
-        "issueStatus": issue_status,
-        "projectStatus": project_status,
-    }))
+    let updates:Vec<(String,String,i64)>=sqlx::query_as("SELECT status,body,createdAt FROM CustomerRequestUpdate WHERE requestId=? AND published=1 AND withdrawnAt IS NULL ORDER BY createdAt DESC,id DESC LIMIT 100")
+      .bind(&id).fetch_all(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    tx.commit().await?;
+    Ok(json!({"id":id,"body":body,"status":status,"issueStatus":issue,"projectStatus":project,"updatesEnabled":enabled,
+       "updates":updates.into_iter().map(|(status,body,created)|json!({"body":body,"status":status,"createdAt":ms_to_iso(created)})).collect::<Vec<_>>() }))
 }

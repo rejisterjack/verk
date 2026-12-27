@@ -1,0 +1,7 @@
+query ImportTeams($after: String) {
+  organization { id name }
+  teams(first: 50, after: $after, includeArchived: true) {
+    nodes { id key name archivedAt }
+    pageInfo { hasNextPage endCursor }
+  }
+}

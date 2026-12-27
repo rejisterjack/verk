@@ -139,6 +139,7 @@ export function CustomersPage() {
             </div>
           </div>
 
+          {team.role!=="GUEST"&&<Demand key={team.id} team={team} tiers={[...new Set(customers.map(c=>c.tier).filter(Boolean))]} choose={setSelectedId}/>}
           {/* Customer Table */}
           {customersQuery.isError ? (
             <LoadError query={customersQuery} />
@@ -268,16 +269,17 @@ function CustomerDetails({ teamId, customerId }: { teamId: string; customerId: s
     queryKey,
     queryFn: () => apiFetch<{ customer: CustomerDetailsData }>(root),
   });
-  const refresh = () => qc.invalidateQueries({ queryKey });
+  const refresh = async () => {await Promise.all([qc.invalidateQueries({queryKey}),qc.invalidateQueries({queryKey:["customer-demand",teamId]})])};
   const createRequest = useMutation({
     mutationFn: async () => {
       setShared(null);
-      const req = await apiFetch<{ id: string }>(`${root}/requests`, {
+      const req = await apiFetch<{ id: string;deduplicated?:boolean }>(`${root}/requests`, {
         method: "POST",
         body: JSON.stringify({ body: reqBody.trim() }),
       });
       setReqBody("");
       void refresh();
+      if(req.deduplicated){toast({title:"Existing request kept. Its progress link is unchanged."});return;}
       const share = await apiFetch<{ token: string }>(
         `/api/teams/${teamId}/customers/requests/${req.id}/share`,
         {
@@ -439,13 +441,13 @@ function RequestDetails({
       apiFetch<{ updates: Array<{ id: string; body: string; published: boolean }> }>(`${path}/updates`),
   });
   const change = useMutation({
-    mutationFn: (action: "note" | "archive") =>
+    mutationFn: (action: "note" | "archive" | "publish") =>
       apiFetch(path, {
         method: action === "archive" ? "DELETE" : "PATCH",
         ifMatchRevision: draft?.revision ?? request.revision,
         body:
-          action === "note"
-            ? JSON.stringify({ updateBody: draft?.body.trim(), published: false })
+          action !== "archive"
+            ? JSON.stringify({ updateBody: draft?.body.trim(), published: action==="publish" })
             : undefined,
       }),
     onError: (error) => {
@@ -456,7 +458,7 @@ function RequestDetails({
     onSuccess: async (_, action) => {
       setDraft(null);
       await refresh();
-      if (action === "note") await history.refetch();
+      if (action !== "archive") await history.refetch();
     },
   });
   const stale = draft && draft.revision !== request.revision;
@@ -474,7 +476,7 @@ function RequestDetails({
         </p>
       ))}
       <label className="block">
-        Internal note
+        Request update
         <textarea
           className={inputStyle}
           value={draft?.body ?? ""}
@@ -497,8 +499,9 @@ function RequestDetails({
           disabled={!draft?.body.trim() || Boolean(stale) || change.isPending}
           onClick={() => change.mutate("note")}
         >
-          Save note
+          Save internal note
         </Button>
+        <Button disabled={!draft?.body.trim()||Boolean(stale)||change.isPending} onClick={()=>{if(window.confirm("Publish this update to everyone with the request progress link?"))change.mutate("publish")}}>Publish update</Button>
         <Button
           variant="ghost"
           disabled={Boolean(draft?.body) || change.isPending}
@@ -512,4 +515,19 @@ function RequestDetails({
       </div>
     </details>
   );
+}
+
+function Demand({team,tiers,choose}:{team:Team;tiers:string[];choose:(id:string)=>void}){
+ const [status,setStatus]=useState("");const [tier,setTier]=useState("");const [priority,setPriority]=useState("");
+ const params=new URLSearchParams();if(status)params.set("status",status);if(tier)params.set("tier",tier);if(priority)params.set("priority",priority);
+ const q=useQuery({queryKey:["customer-demand",team.id,status,tier,priority],queryFn:()=>apiFetch<{customers:number;arr:number;requests:number;rows:Array<{id:string;name:string;arr:number;requests:number}>}>("/api/teams/"+team.id+"/customer-demand?"+params)});
+ return <section className="space-y-2 rounded-lg border border-separator bg-background p-4 text-[13px]">
+ <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">Customer demand</h2>
+ <select aria-label="Request status" className="rounded-md border border-separator bg-surface p-1" value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{["OPEN","PLANNED","IN_PROGRESS","COMPLETED","CLOSED"].map(v=><option key={v}>{v}</option>)}</select>
+ <select aria-label="Demand tier" className="rounded-md border border-separator bg-surface p-1" value={tier} onChange={e=>setTier(e.target.value)}><option value="">All tiers</option>{tiers.map(v=><option key={v}>{v}</option>)}</select>
+ <select aria-label="Request priority" className="rounded-md border border-separator bg-surface p-1" value={priority} onChange={e=>setPriority(e.target.value)}><option value="">All priorities</option>{["URGENT","HIGH","MEDIUM","LOW","NONE"].map(v=><option key={v}>{v}</option>)}</select>
+ </div>
+ {q.isError?<LoadError query={q}/>:q.data&&<><p className="text-muted">{q.data.requests} requests · {q.data.customers} customers · {formatRevenue(q.data.arr)} ARR counted once per customer</p>
+ <div className="max-h-48 overflow-auto">{q.data.rows.map(row=><button key={row.id} onClick={()=>choose(row.id)} className="flex w-full items-center justify-between gap-3 rounded-md p-1 text-start hover:bg-default"><span className="truncate">{row.name}</span><span className="shrink-0 tabular-nums">{row.requests} · {formatRevenue(row.arr)}</span></button>)}</div></>}
+ </section>
 }

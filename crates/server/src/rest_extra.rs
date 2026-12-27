@@ -522,6 +522,9 @@ pub async fn public_customer_progress_post(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let token = body["token"].as_str().unwrap_or("");
+    if let Some(value)=body["updatesEnabled"].as_bool(){
+        return Ok(Json(verk_services::identity_extra::progress(&services.db,token,Some(value)).await?))
+    }
     Ok(Json(lookup_customer_progress(&services.db, token).await?))
 }
 

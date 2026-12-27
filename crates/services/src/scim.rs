@@ -345,6 +345,10 @@ async fn change_members(
         if current.is_some() {
             revoke_team(tx, &user, team).await?;
         }
+        if current.is_none(){
+            let email:String=sqlx::query_scalar("SELECT email FROM User WHERE id=? AND disabled=0").bind(&user).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(invalid)?;
+            crate::team_access::admission(tx.conn(),team,&email).await?;
+        }
         sqlx::query("INSERT INTO Membership(id,userId,teamId,role,guestProjectIds,updatedAt) VALUES(?,?,?,?,'[]',?) ON CONFLICT(userId,teamId) DO UPDATE SET role=excluded.role,guestProjectIds='[]',updatedAt=excluded.updatedAt")
             .bind(new_id()).bind(&user).bind(team).bind(role).bind(now_ms()).execute(tx.conn()).await.map_err(storage)?;
     }

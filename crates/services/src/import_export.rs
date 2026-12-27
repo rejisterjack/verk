@@ -500,7 +500,7 @@ async fn apply_issue_batch(
             }
             sqlx::query(
                     r#"INSERT INTO "ImportMapping" ("id", "runId", "sourceId", "targetType", "targetId", "createdAt")
-                       VALUES (?, ?, ?, 'issue', ?, ?)"#,
+                       VALUES (?, ?, ?, 'issue', ?, ?) ON CONFLICT(runId,sourceId) DO NOTHING"#,
                 )
                 .bind(new_id())
                 .bind(run_id)
@@ -662,7 +662,7 @@ async fn apply_issue_batch(
         .await?;
         sqlx::query(
                 r#"INSERT INTO "ImportMapping" ("id", "runId", "sourceId", "targetType", "targetId", "createdAt")
-                   VALUES (?, ?, ?, 'issue', ?, ?)"#,
+                   VALUES (?, ?, ?, 'issue', ?, ?) ON CONFLICT(runId,sourceId) DO NOTHING"#,
             )
             .bind(new_id())
             .bind(run_id)

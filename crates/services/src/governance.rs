@@ -541,6 +541,7 @@ pub async fn create_insight_report(
     filter: Option<&str>,
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
+    crate::dashboards::validate(name,measure,dimension,filter.unwrap_or_default())?;
     let id = new_id();
     let now = now_ms();
     let mut tx = db.begin_write().await?;
@@ -592,6 +593,7 @@ pub async fn list_dashboards(db: &Database, actor: &TeamActor) -> DomainResult<V
 
 pub async fn create_dashboard(db: &Database, actor: &TeamActor, name: &str) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
+    if name.trim().is_empty()||name.len()>160{return Err(DomainError::validation("Choose a dashboard name"))}
     let id = new_id();
     let now = now_ms();
     let mut tx = db.begin_write().await?;

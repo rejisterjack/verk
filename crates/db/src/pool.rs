@@ -77,6 +77,26 @@ const MIGRATIONS: &[Migration] = &[
         id: "0016_issue_lifecycle",
         sql: include_str!("../migrations/0016_issue_lifecycle.sql"),
     },
+    Migration {
+        id: "0017_webhook_outbox",
+        sql: include_str!("../migrations/0017_webhook_outbox.sql"),
+    },
+    Migration {
+        id: "0018_reporting",
+        sql: include_str!("../migrations/0018_reporting.sql"),
+    },
+    Migration {
+        id: "0019_release_deployments",
+        sql: include_str!("../migrations/0019_release_deployments.sql"),
+    },
+    Migration {
+        id: "0020_team_access",
+        sql: include_str!("../migrations/0020_team_access.sql"),
+    },
+    Migration {
+        id: "0021_linear_reconciliation",
+        sql: include_str!("../migrations/0021_linear_reconciliation.sql"),
+    },
 ];
 
 struct Migration {

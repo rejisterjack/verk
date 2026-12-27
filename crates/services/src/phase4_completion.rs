@@ -1246,26 +1246,7 @@ pub async fn run_insight_report(
     actor: &TeamActor,
     report_id: &str,
 ) -> DomainResult<Value> {
-    assert_role(actor.role, Role::Guest)?;
-    let row: Option<(String, String, String, String)> = sqlx::query_as(
-        r#"SELECT "id", "name", "metric", "dimension" FROM "InsightReport" WHERE "id" = ? AND "teamId" = ?"#,
-    )
-    .bind(report_id)
-    .bind(&actor.team_id)
-    .fetch_optional(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let Some((id, name, metric, dimension)) = row else {
-        return Err(DomainError::not_found("Insight report not found"));
-    };
-    let analytics = get_team_analytics(db, actor).await?;
-    let flow = get_flow_report(db, actor).await?;
-    Ok(json!({
-        "report": { "id": id, "name": name, "metric": metric, "dimension": dimension },
-        "analytics": analytics,
-        "flow": flow,
-        "executedAt": ms_to_iso(now_ms()),
-    }))
+    crate::dashboards::run(db,actor,report_id).await
 }
 
 pub async fn delete_insight_report(
@@ -1275,9 +1256,9 @@ pub async fn delete_insight_report(
 ) -> DomainResult<()> {
     assert_role(actor.role, Role::Member)?;
     let mut tx = db.begin_write().await?;
-    let res = sqlx::query(r#"DELETE FROM "InsightReport" WHERE "id" = ? AND "teamId" = ?"#)
+    let res = sqlx::query(r#"DELETE FROM "InsightReport" WHERE "id" = ? AND "teamId" = ? AND "ownerId"=?"#)
         .bind(report_id)
-        .bind(&actor.team_id)
+        .bind(&actor.team_id).bind(&actor.principal.user_id)
         .execute(tx.conn())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -1295,9 +1276,9 @@ pub async fn delete_dashboard(
 ) -> DomainResult<()> {
     assert_role(actor.role, Role::Member)?;
     let mut tx = db.begin_write().await?;
-    let res = sqlx::query(r#"DELETE FROM "Dashboard" WHERE "id" = ? AND "teamId" = ?"#)
+    let res = sqlx::query(r#"DELETE FROM "Dashboard" WHERE "id" = ? AND "teamId" = ? AND "ownerId"=?"#)
         .bind(dashboard_id)
-        .bind(&actor.team_id)
+        .bind(&actor.team_id).bind(&actor.principal.user_id)
         .execute(tx.conn())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -1320,13 +1301,13 @@ pub async fn delete_dashboard_widget(
         r#"
         DELETE FROM "DashboardWidget"
         WHERE "id" = ? AND "dashboardId" = ?
-          AND EXISTS (SELECT 1 FROM "Dashboard" WHERE "id" = ? AND "teamId" = ?)
+          AND EXISTS (SELECT 1 FROM "Dashboard" WHERE "id" = ? AND "teamId" = ? AND "ownerId"=?)
         "#,
     )
     .bind(widget_id)
     .bind(dashboard_id)
     .bind(dashboard_id)
-    .bind(&actor.team_id)
+    .bind(&actor.team_id).bind(&actor.principal.user_id)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;

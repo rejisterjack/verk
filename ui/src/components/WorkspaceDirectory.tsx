@@ -1,5 +1,5 @@
 import {locale as regionalLocale} from "../lib/localization";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation,useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 import { apiFetch, userMessage, VerkApiError } from "../lib/api";
@@ -161,7 +161,48 @@ export function WorkspaceDirectory({ workspaceId, userId }: { workspaceId: strin
           if (window.confirm("Change visibility for " + t.name + "?"))
             void change("/api/teams/" + encodeURIComponent(t.id), "PATCH", { isPrivate: !t.isPrivate });
         }}>{t.isPrivate ? "Show in workspace" : "Make private"}</Button>}
+        {t.role&&t.role!=="GUEST"&&<TeamAccess team={t} teams={workspace.teams}/>}
       </div>)}
     </section>
   </div>;
+}
+
+type TeamRow=Workspace["teams"][number];
+type Access={canInvite:boolean;revision:number;parentId?:string|null;allowedDomains:string[];members:Array<{id:string;name:string}>;delegates:string[]}
+function TeamAccess({team,teams}:{team:TeamRow;teams:TeamRow[]}){
+ const [open,setOpen]=useState(false);
+ const [link,setLink]=useState("");
+ const root="/api/teams/"+encodeURIComponent(team.id);
+ const query=useQuery({queryKey:["team-access",team.id],enabled:open,queryFn:()=>apiFetch<Access>(root+"/access-policy")});
+ const save=useMutation({mutationFn:(body:unknown)=>apiFetch(root+"/access-policy",{method:"PUT",body:JSON.stringify(body)}),onSuccess:()=>{setLink("");void query.refetch()}});
+ const invite=useMutation({mutationFn:(data:FormData)=>apiFetch<{token:string}>(root+"/invites",{method:"POST",body:JSON.stringify(Object.fromEntries(data))}),onMutate:()=>setLink(""),onSuccess:r=>setLink(location.origin+"/invite/"+encodeURIComponent(r.token))});
+ const p=query.data;
+ return <details className="w-full" onToggle={e=>{setOpen(e.currentTarget.open);setLink("")}}>
+ <summary className="cursor-pointer text-muted">Team access</summary>
+ {query.isError&&<LoadError query={query}/>}
+ {p&&canManage(team.role)&&<form key={p.revision} className="mt-3 space-y-3" onSubmit={e=>{
+ e.preventDefault();const data=new FormData(e.currentTarget);
+ save.mutate({revision:p.revision,parentId:data.get("parent")||null,allowedDomains:String(data.get("domains")).split(/[,\s]+/).filter(Boolean),delegates:data.getAll("delegate")})
+ }}>
+ <fieldset disabled={team.role!=="OWNER"||save.isPending} className="space-y-2">
+ <label className="block">Parent team <select name="parent" defaultValue={p.parentId??""} className={control}>
+ <option value="">No parent</option>{teams.filter(t=>t.id!==team.id&&(canManage(t.role)||t.id===p.parentId)).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+ <label className="block">Allowed email domains<input className={control+" mt-1 w-full"} name="domains" placeholder="example.org, company.com" defaultValue={p.allowedDomains.join(", ")}/></label>
+ <p className="text-muted">New members must match every applicable parent and team domain list. An empty list adds no restriction. Existing members keep access.</p>
+ <p className="font-medium">Delegate member and guest invitations</p>
+ {p.members.map(m=><label className="flex items-center gap-2" key={m.id}><input type="checkbox" name="delegate" value={m.id} defaultChecked={p.delegates.includes(m.id)}/>{m.name}</label>)}
+ {!p.members.length&&<p className="text-muted">No eligible members.</p>}
+ {team.role==="OWNER"&&<><p className="text-muted">Removing a delegate revokes their outstanding invitations.</p><Button type="submit" size="xs" loading={save.isPending}>Save access policy</Button></>}
+ </fieldset>
+ {save.isError&&<p role="alert" className="text-danger">{userMessage(save.error)}</p>}
+ {save.isSuccess&&<p role="status" className="text-success">Policy saved</p>}
+ </form>}
+ {p?.canInvite?<form className="mt-3 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();invite.mutate(new FormData(e.currentTarget))}}>
+ <input required name="email" type="email" aria-label="Team invitation email" placeholder="Email address" className={control}/>
+ <select className={control} name="role" aria-label="Team invitation role"><option>MEMBER</option><option>GUEST</option></select>
+ <Button type="submit" size="xs" loading={invite.isPending}>Create team invitation</Button>
+ {link&&<div className="flex w-full gap-2"><input readOnly type="password" value={link} className={control+" min-w-0 flex-1"} aria-label="Team invitation link"/><CopyButton label="Copy private link" value={link}/></div>}
+ {invite.isError&&<p className="text-danger" role="alert">{userMessage(invite.error)}</p>}
+ </form>:p&&<p className="mt-2 text-muted">A team owner can grant invitation access.</p>}
+ </details>
 }

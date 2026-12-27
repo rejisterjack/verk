@@ -172,6 +172,7 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/slack/mappings", GET => rest_workspace::slack_mappings, POST => rest_workspace::map_slack);
     route!(builder, "/api/teams/{teamId}/slack/mappings/{mapping}", DELETE => rest_workspace::unmap_slack);
     route!(builder, "/api/teams/{teamId}/members", GET => rest::team_members_list);
+    route!(builder, "/api/teams/{teamId}/access-policy", GET => rest_workspace::team_access_get, PUT => rest_workspace::team_access_save);
     route!(builder, "/api/teams/{teamId}/invites", GET => rest::team_invites_list, POST => rest::team_invites_create);
     route!(builder, "/api/teams/{teamId}/members/{membershipId}", PATCH => rest::team_member_patch, DELETE => rest::team_member_delete);
     route!(builder, "/api/teams/{teamId}/preferences", GET => rest::team_preferences_get, PUT => rest::team_preferences_put);
@@ -214,6 +215,7 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/workspaces/{workspaceId}/phase-templates", GET => rest_wave2::phase_templates_list, POST => rest_wave2::phase_templates_create);
     route!(builder, "/api/workspaces/{workspaceId}/phase-templates/{templateId}", PATCH => rest_wave2::phase_template_update, DELETE => rest_wave2::phase_template_delete);
     route!(builder, "/api/teams/{teamId}/projects/{projectId}/phases/from-template", POST => rest_wave2::project_phases_from_template);
+    route!(builder, "/api/teams/{teamId}/customer-demand", GET => rest_workspace::demand);
     route!(builder, "/api/teams/{teamId}/customers", GET => rest::customers_list, POST => rest::customers_create);
     route!(builder, "/api/teams/{teamId}/customers/{customerId}/archive", POST => rest::customer_archive_post);
     route!(builder, "/api/teams/{teamId}/customers/{customerId}", GET => rest_phase4_b::customer_get, PATCH => rest_phase4_b::customer_patch);
@@ -250,6 +252,8 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/import/csv/preview", POST => rest::import_csv_preview_post);
     route!(builder, "/api/teams/{teamId}/import/csv", POST => rest::import_csv_run_post);
     route!(builder, "/api/teams/{teamId}/import/runs/{runId}/control", POST => rest::import_run_control);
+    route!(builder, "/api/teams/{teamId}/import/discover", POST => rest_workspace::discover_linear);
+    route!(builder, "/api/teams/{teamId}/import/runs/{runId}/report", GET => rest_workspace::import_report);
     route!(builder, "/api/teams/{teamId}/import/runs", GET => rest::import_runs_list, POST => rest::import_runs_create);
     route!(builder, "/api/teams/{teamId}/webhooks", GET => rest::webhooks_list, POST => rest::webhooks_create);
     route!(builder, "/api/teams/{teamId}/webhooks/{webhookId}/rotate-secret", POST => rest_inbound::webhook_rotate_secret_post);
@@ -404,6 +408,7 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/project-states", GET => rest_completion::project_states_list, POST => rest_completion::project_states_create);
     route!(builder, "/api/teams/{teamId}/project-states/{stateId}", DELETE => rest_completion::project_state_delete);
     route!(builder, "/api/teams/{teamId}/initiatives/{initiativeId}", PATCH => rest_completion::initiative_patch, DELETE => rest_completion::initiative_delete);
+    route!(builder, "/api/teams/{teamId}/releases/{releaseId}/deployments", GET => rest_workspace::deployments_list, POST => rest_workspace::deployment_record);
     route!(builder, "/api/teams/{teamId}/releases/{releaseId}", GET => rest_completion::release_get, PATCH => rest_completion::release_patch, DELETE => rest_completion::release_delete);
     route!(builder, "/api/workspaces/{workspaceId}/knowledge/spaces/{spaceId}/grants", GET => rest_completion::knowledge_space_grants_list, POST => rest_completion::knowledge_space_grants_create, DELETE => rest_completion::knowledge_space_grants_delete);
     route!(builder, "/api/workspaces/{workspaceId}/knowledge/spaces/{spaceId}/pages", GET => rest_completion::knowledge_space_pages_list);
@@ -411,7 +416,8 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/workspaces/{workspaceId}/knowledge/search", GET => rest_completion::knowledge_workspace_search_get);
     route!(builder, "/api/teams/{teamId}/insight-reports/{reportId}/run", POST => rest_completion::insight_report_run_post);
     route!(builder, "/api/teams/{teamId}/insight-reports/{reportId}", DELETE => rest_completion::insight_report_delete);
-    route!(builder, "/api/teams/{teamId}/dashboards/{dashboardId}", DELETE => rest_completion::dashboard_delete);
+    route!(builder, "/api/teams/{teamId}/dashboards/{dashboardId}/schedule", PUT => rest_workspace::schedule_dashboard);
+    route!(builder, "/api/teams/{teamId}/dashboards/{dashboardId}", GET => rest_workspace::dashboard, PATCH => rest_workspace::edit_dashboard, DELETE => rest_completion::dashboard_delete);
     route!(builder, "/api/teams/{teamId}/dashboards/{dashboardId}/widgets/{widgetId}", DELETE => rest_completion::dashboard_widget_delete);
     route!(builder, "/api/teams/{teamId}/export/analytics", GET => rest_completion::analytics_export_get);
     route!(builder, "/api/workspaces/{workspaceId}/approval-policies", GET => rest_completion::approval_policies_list, POST => rest_completion::approval_policies_create, DELETE => rest_completion::approval_policies_delete);

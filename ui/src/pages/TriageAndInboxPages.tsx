@@ -291,6 +291,7 @@ export function TriagePage() {
 }
 
 interface InboxNotification {
+  dashboardId?:string|null;
   id: string;
   type: string;
   title: string;
@@ -550,6 +551,7 @@ export function InboxPage() {
                 <h2 className="mt-4 text-[18px] font-semibold tracking-tight text-foreground">
                   {active.title}
                 </h2>
+                {active.dashboardId&&<Link className="text-accent" to={"/t/"+team.slug+"/insights?dashboard="+encodeURIComponent(active.dashboardId)}>Open dashboard</Link>}
                 {active.issueId && (
                   <Link
                     className="mt-2 inline-block text-sm text-accent hover:underline"

@@ -48,6 +48,9 @@ pub async fn accept_team_invite(
                 ));
             }
 
+            crate::team_access::admission(conn,&team_id,&principal_email).await?;
+            let inviter:Option<String>=sqlx::query_scalar("SELECT invitedById FROM Invite WHERE id=? AND teamId=?").bind(&inv_id).bind(&team_id).fetch_one(&mut *conn).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+            crate::team_access::authorize_inviter(conn,&team_id,inviter.as_deref().unwrap_or_default(),&role).await?;
             let ws_id: Option<String> =
                 sqlx::query_scalar(r#"SELECT "workspaceId" FROM "Team" WHERE "id" = ?"#)
                     .bind(&team_id)

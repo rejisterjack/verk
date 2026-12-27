@@ -22,7 +22,7 @@ type Run = {
   source: string;
   status: string;
   stage: string;
-  counts?: { created: number; skipped: number };
+  counts?: { created: number; skipped: number;updated?:number;archived?:number;unresolved?:number };
   error?: string;
   cursor?: { sourceTeamId?: string };
 };
@@ -60,6 +60,21 @@ export function DataTransfer({ teamId }: { teamId: string }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [result, setResult] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [sources,setSources]=useState<Array<{id:string;key:string;name:string;archived:boolean}>>([]);
+  const [discovering,setDiscovering]=useState(false);
+  const [source,setSource]=useState("");
+  const [lookupError,setLookupError]=useState("");
+  async function discover(form:HTMLFormElement|null){
+    if(!form)return;
+    const apiKey=new FormData(form).get("apiKey");
+    if(!apiKey){setLookupError("Enter a personal API key to list teams.");return;}
+    setDiscovering(true);setLookupError("");setSources([]);setSource("");
+    try{
+     const data=await apiFetch<{teams:typeof sources}>(root+"/import/discover",{method:"POST",body:JSON.stringify({apiKey})});
+     setSources(data.teams);if(!data.teams.length)setLookupError("No readable teams were returned.");
+    }catch{setLookupError("Could not list teams. Check the key and its read access.")}
+    finally{setDiscovering(false)}
+  }
   const runs = useQuery({
     queryKey: ["imports", teamId],
     queryFn: () => apiFetch<{ runs: Run[] }>(root + "/import/runs"),
@@ -206,8 +221,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
       <section className={card}>
         <h2 className={heading}>Import from Linear</h2>
         <p className="text-muted">
-          Copy active issues with their descriptions, priorities and workflow states. Existing matches are
-          skipped. Only workspace administrators can start an import.
+          Copy active and archived issues, workflow states, source attribution and parent links. Newer source edits update unchanged local issues. Trashed source issues become local archives. Local edits are reported for review.
         </p>
         <form
           className="space-y-3"
@@ -217,7 +231,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
             const form = e.currentTarget;
             const values = new FormData(form);
             setSubmitting(true);
-            form.reset();
+            form.reset();setSource("");setSources([]);
             try {
               await apiFetch(root + "/import/runs", {
                 method: "POST",
@@ -238,8 +252,8 @@ export function DataTransfer({ teamId }: { teamId: string }) {
         >
           <div className="grid gap-3 sm:grid-cols-2">
             <label>
-              Linear team ID
-              <input className={field} required name="sourceTeamId" disabled={submitting} />
+              Source team
+              {sources.length?<select className={field} required name="sourceTeamId" value={source} onChange={e=>setSource(e.target.value)} disabled={submitting}><option value="">Choose an accessible team</option>{sources.map(t=><option value={t.id} key={t.id}>{t.key} · {t.name}{t.archived?" (archived)":""}</option>)}</select>:<input className={field} required name="sourceTeamId" placeholder="Team ID or list teams" disabled={submitting||discovering} value={source} onChange={e=>setSource(e.target.value)}/>}
             </label>
             <label>
               Personal API key
@@ -247,9 +261,10 @@ export function DataTransfer({ teamId }: { teamId: string }) {
                 className={field}
                 required
                 name="apiKey"
+                onChange={()=>{setSources([]);setLookupError("")}}
                 type="password"
                 autoComplete="off"
-                disabled={submitting}
+                disabled={submitting||discovering}
               />
             </label>
           </div>
@@ -257,7 +272,9 @@ export function DataTransfer({ teamId }: { teamId: string }) {
             Verk stores the key encrypted until completion or cancellation. Cancelling keeps issues already
             imported.
           </p>
-          <Button type="submit" loading={submitting}>
+          {lookupError&&<p role="alert" className="text-danger">{lookupError}</p>}
+          <Button type="button" loading={discovering} disabled={submitting} onClick={e=>void discover(e.currentTarget.form)}>List teams</Button>
+          <Button type="submit" disabled={discovering} loading={submitting}>
             Start Linear import
           </Button>
         </form>
@@ -268,8 +285,9 @@ export function DataTransfer({ teamId }: { teamId: string }) {
               {run.cursor?.sourceTeamId} · {run.status}
             </p>
             <p className="text-muted">
-              {run.counts?.created ?? 0} imported · {run.counts?.skipped ?? 0} skipped
+              {run.counts?.created ?? 0} imported · {run.counts?.updated??0} updated · {run.counts?.skipped ?? 0} skipped · {run.counts?.archived??0} archived · {run.counts?.unresolved??0} unresolved
             </p>
+            <ImportReport root={root} run={run}/>
             {run.error && <p className="text-danger">{run.error}</p>}
             <div className="flex gap-2">
               {actions[run.status]?.map((action) => (
@@ -444,4 +462,19 @@ function ArchiveRestore({ root }: { root: string }) {
       )}
     </section>
   );
+}
+
+function ImportReport({root,run}:{root:string;run:Run}){
+ const [open,setOpen]=useState(false);
+ const q=useQuery({queryKey:["import-report",root,run.id,run.status,run.counts?.created],enabled:open,refetchInterval:open&&active(run)?5000:false,
+ queryFn:()=>apiFetch<{manifest:{resources?:string[]};notices:{id:string;reason:string}[];checkpoints:{at:string;total:number;created:number}[]}>(root+"/import/runs/"+encodeURIComponent(run.id)+"/report")});
+ return <details onToggle={e=>setOpen(e.currentTarget.open)}><summary className="cursor-pointer text-accent">Scope and reconciliation</summary>
+ {q.isError&&<LoadError query={q}/>}
+ {q.data&&<div className="max-h-52 space-y-1 overflow-auto text-xs">
+ <p>Run {run.id} · {q.data.manifest.resources?.join(", ")}</p>
+ {q.data.notices.map(n=><p className="break-all text-warning" key={n.id+n.reason}>{n.id} · {n.reason}</p>)}
+ {q.data.notices.length===500&&<p>Showing the first 500 notices.</p>}
+ {q.data.checkpoints.map((c,i)=><p key={i}>{new Date(c.at).toLocaleString()} · {c.total} read · {c.created} created</p>)}
+ </div>}
+ </details>
 }

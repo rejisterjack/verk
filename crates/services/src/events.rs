@@ -41,6 +41,7 @@ pub const DOMAIN_EVENT_TYPES: &[&str] = &[
     "project.deleted",
     "project.updated",
     "projectUpdate.created",
+    "release.deployment",
 ];
 
 /// Event names that can currently be selected for outbound webhooks.
@@ -64,6 +65,7 @@ pub const WEBHOOK_EVENT_TYPES: &[&str] = &[
     "phaseTemplate.instantiated",
     "project.created",
     "projectUpdate.created",
+    "release.deployment",
 ];
 
 /// Subscription used when webhook creation omits an explicit event list.

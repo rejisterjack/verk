@@ -458,24 +458,7 @@ pub async fn add_dashboard_widget(
     title: &str,
     body: &str,
 ) -> DomainResult<Value> {
-    assert_role(actor.role, Role::Member)?;
-    let id = new_id();
-    db.with_write_tx(|conn| {
-        let id = id.clone();
-        let did = dashboard_id.to_string();
-        let kind = kind.to_string();
-        let title = title.trim().to_string();
-        let body = body.to_string();
-        Box::pin(async move {
-            sqlx::query(
-                r#"INSERT INTO "DashboardWidget" ("id","dashboardId","kind","title","body","position") VALUES (?,?,?,?,?,0)"#,
-            )
-            .bind(&id).bind(&did).bind(&kind).bind(&title).bind(&body)
-            .execute(&mut *conn).await.map_err(|e| DomainError::Internal(e.to_string()))?;
-            Ok(json!({ "id": id, "dashboardId": did, "kind": kind, "title": title }))
-        })
-    })
-    .await
+    crate::dashboards::add(db,actor,dashboard_id,kind,title,body).await
 }
 
 pub async fn list_webhook_deliveries(

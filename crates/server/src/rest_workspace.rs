@@ -621,3 +621,51 @@ pub async fn configure_cleanup(
     let actor = team_actor(&s, &headers, &team).await?;
     Ok(Json(lifecycle::save(&s.db, &actor, input).await?))
 }
+
+use verk_services::dashboards;
+pub async fn dashboard(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>)->ApiResult<Json<Value>>{
+    let actor=authenticate_team(&s,&headers,&team,Role::Guest).await?;
+    Ok(Json(dashboards::detail(&s.db,&actor,&id).await?))
+}
+pub async fn edit_dashboard(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>,Json(body):Json<Value>)->ApiResult<Json<Value>>{
+    let actor=team_actor(&s,&headers,&team).await?;
+    Ok(Json(dashboards::edit(&s.db,&actor,&id,body).await?))
+}
+pub async fn schedule_dashboard(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>,Json(body):Json<Value>)->ApiResult<Json<Value>>{
+    let actor=team_actor(&s,&headers,&team).await?;
+    Ok(Json(dashboards::subscribe(&s.db,&actor,&id,body["cadence"].as_str().unwrap_or_default()).await?))
+}
+
+pub async fn demand(State(s):State<AppServices>,headers:HeaderMap,Path(team):Path<String>,axum::extract::Query(query):axum::extract::Query<verk_services::customers_inbox::DemandFilter>)->ApiResult<Json<Value>>{
+    let actor=authenticate_team(&s,&headers,&team,Role::Member).await?;
+    Ok(Json(verk_services::customers_inbox::demand(&s.db,&actor,query).await?))
+}
+
+use verk_services::deployments;
+pub async fn deployments_list(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>)->ApiResult<Json<Value>>{
+    let actor=team_actor(&s,&headers,&team).await?;
+    Ok(Json(deployments::list(&s.db,&actor,&id).await?))
+}
+pub async fn deployment_record(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>,Json(body):Json<deployments::Deployment>)->ApiResult<Json<Value>>{
+    let actor=team_actor(&s,&headers,&team).await?;
+    Ok(Json(deployments::record(&s.db,&actor,&id,body,s.config.webhook_allow_private).await?))
+}
+
+use verk_services::team_access;
+pub async fn team_access_get(State(s):State<AppServices>,headers:HeaderMap,Path(team):Path<String>)->ApiResult<Json<Value>>{
+    let actor=team_actor(&s,&headers,&team).await?;
+    Ok(Json(team_access::get(&s.db,&actor).await?))
+}
+pub async fn team_access_save(State(s):State<AppServices>,headers:HeaderMap,Path(team):Path<String>,Json(input):Json<team_access::Edit>)->ApiResult<Json<Value>>{
+    let actor=team_actor(&s,&headers,&team).await?;
+    Ok(Json(team_access::save(&s.db,&actor,input).await?))
+}
+
+pub async fn discover_linear(State(s):State<AppServices>,headers:HeaderMap,Path(team):Path<String>,Json(input):Json<Value>)->ApiResult<Json<Value>>{
+    let actor=team_actor(&s,&headers,&team).await?;
+    Ok(Json(verk_services::import_export::linear::discover(&s.db,&actor,input["apiKey"].as_str().unwrap_or_default().trim()).await?))
+}
+pub async fn import_report(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>)->ApiResult<Json<Value>>{
+    let actor=team_actor(&s,&headers,&team).await?;
+    Ok(Json(verk_services::import_export::linear::report(&s.db,&actor,&id).await?))
+}

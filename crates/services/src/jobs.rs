@@ -12,6 +12,7 @@ pub const JOB_KINDS: &[&str] = &[
     "issue.remind",
     "issue.repeat",
     "maintenance.daily",
+    "dashboard.digest",
     "triage.tick",
     "webhook.retry_due",
     "search.reindex_team",
@@ -544,6 +545,7 @@ async fn execute_job(
         "maintenance.daily" => {
             crate::operations::run_daily_maintenance(db).await?;
         }
+        "dashboard.digest" => crate::dashboards::deliver(db).await?,
         "triage.tick" => crate::triage::tick(db).await?,
         "webhook.retry_due" => {
             crate::integrations::retry_due_webhook_deliveries(
@@ -991,6 +993,7 @@ pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
 
     // Daily global maintenance & analytics snapshot
     let global_jobs = [
+        ("dashboard.digest",format!("periodic:dashboard.digest:{minute_bucket}"),json!({})),
         (
             "triage.tick",
             format!("periodic:triage.tick:{minute_bucket}"),
