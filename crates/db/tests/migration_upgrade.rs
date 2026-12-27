@@ -54,7 +54,7 @@ async fn migration_rows(db: &Database) -> Vec<(String, String)> {
 async fn migrations_are_checksum_pinned_and_idempotent() {
     let db = Database::open_in_memory().await.unwrap();
     let first = migration_rows(&db).await;
-    assert_eq!(first.len(), 7);
+    assert_eq!(first.len(), 13);
     assert_eq!(first[6].0, "0007_workspace_membership");
     assert_eq!(first[5].0, "0006_auth_ceremonies");
     assert_eq!(first[4].0, "0005_grant_and_search_constraints");
@@ -88,7 +88,13 @@ async fn synthetic_previous_desktop_upgrade_preserves_data_and_runtime_behaviour
             "0004_reset_delivery",
             "0005_grant_and_search_constraints",
             "0006_auth_ceremonies",
-            "0007_workspace_membership"
+            "0007_workspace_membership",
+            "0008_effects_and_source_map",
+            "0009_workspace_hierarchy",
+            "0010_portals_reviews_extensions",
+            "0011_agent_runs",
+            "0012_entitlements",
+            "0013_inbox_delivery"
         ]
     );
     assert!(
@@ -417,4 +423,55 @@ async fn grant_upgrade_preserves_capabilities_and_releases_deleted_workspace_lin
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn receipts_survive_restart_and_are_isolated_by_workspace() {
+    let fixture = SyntheticPreviousDesktop::create().await;
+    let db = Database::open(&fixture.path).await.unwrap();
+    let insert = "INSERT INTO EffectReceipt(id,workspaceId,effectKind,dedupeKey,createdAt,updatedAt) VALUES(?,?,'email_intake','same-message',1,1)";
+    let mut tx = db.begin_write().await.unwrap();
+    sqlx::query(insert)
+        .bind("rolled-back")
+        .bind("fixture-workspace")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    let mut tx = db.begin_write().await.unwrap();
+    sqlx::query(
+        "INSERT INTO Workspace(id,name,slug,updatedAt) VALUES('second','Second','second',1)",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    for workspace in ["fixture-workspace", "second"] {
+        sqlx::query(insert)
+            .bind(workspace)
+            .bind(workspace)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    db.checkpoint_wal().await.unwrap();
+    drop(db);
+    let reopened = Database::open(&fixture.path).await.unwrap();
+    let mut tx = reopened.begin_write().await.unwrap();
+    let err = sqlx::query(insert)
+        .bind("duplicate")
+        .bind("fixture-workspace")
+        .execute(tx.conn())
+        .await
+        .unwrap_err();
+    assert!(err.as_database_error().unwrap().is_unique_violation());
+    tx.rollback().await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM EffectReceipt")
+            .fetch_one(reopened.reader())
+            .await
+            .unwrap(),
+        2
+    );
+    reopened.verify_integrity().await.unwrap();
 }

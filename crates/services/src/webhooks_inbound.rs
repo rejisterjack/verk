@@ -198,6 +198,21 @@ pub fn process_slack_event(
     signature_header: Option<&str>,
     signing_secret: Option<&str>,
 ) -> DomainResult<Value> {
+    verify_slack_request(raw_body, timestamp_header, signature_header, signing_secret)?;
+    let body: Value = serde_json::from_str(raw_body)
+        .map_err(|_| DomainError::validation("Invalid Slack JSON payload"))?;
+    if body.get("type").and_then(Value::as_str) == Some("url_verification") {
+        return Ok(json!({ "challenge": body["challenge"] }));
+    }
+    Ok(json!({ "ok": true }))
+}
+
+pub fn verify_slack_request(
+    raw_body: &str,
+    timestamp_header: Option<&str>,
+    signature_header: Option<&str>,
+    signing_secret: Option<&str>,
+) -> DomainResult<()> {
     let secret = signing_secret
         .filter(|secret| !secret.is_empty())
         .ok_or_else(|| {
@@ -222,25 +237,37 @@ pub fn process_slack_event(
         return Err(DomainError::unauthorized("Invalid Slack signature"));
     }
 
-    let body: Value = serde_json::from_str(raw_body)
-        .map_err(|_| DomainError::validation("Invalid Slack JSON payload"))?;
-    if body.get("type").and_then(Value::as_str) == Some("url_verification") {
-        return Ok(json!({ "challenge": body["challenge"] }));
+    Ok(())
+}
+
+/// Slack signs the original form bytes. Decode only after signature verification.
+pub fn parse_slack_payload(raw: &str) -> DomainResult<Value> {
+    let invalid = || DomainError::validation("Invalid Slack request");
+    if raw.trim_start().starts_with('{') {
+        return serde_json::from_str(raw).map_err(|_| invalid());
     }
-    Ok(json!({ "ok": true }))
+    let mut fields = serde_json::Map::new();
+    for (key, value) in url::form_urlencoded::parse(raw.as_bytes()) {
+        if fields
+            .insert(key.into_owned(), Value::String(value.into_owned()))
+            .is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    if let Some(body) = fields.get("payload").and_then(Value::as_str) {
+        return serde_json::from_str(body).map_err(|_| invalid());
+    }
+    Ok(Value::Object(fields))
 }
 
 /// Public Ask form lookup (`GET /api/ask/{token}`) and submission (`POST /api/ask/{token}`).
 pub async fn lookup_ask_link(db: &Database, raw_token: &str) -> DomainResult<Value> {
     let hash = sha256_hex(raw_token);
-    let row: Option<(String, i64, String, String, String)> = sqlx::query_as(
-        r#"
-        SELECT a."teamId", a."enabled", a."heading", t."name", t."slug"
-        FROM "AskLink" a
-        JOIN "Team" t ON t."id" = a."teamId"
-        WHERE a."tokenHash" = ?
-        "#,
-    )
+    let row: Option<(String,i64,String,String,String)> = sqlx::query_as(
+        "SELECT a.teamId,a.enabled,a.heading,t.name,t.slug FROM AskLink a JOIN Team t ON t.id=a.teamId WHERE a.tokenHash=?
+         UNION ALL SELECT f.teamId,f.enabled,f.heading,t.name,t.slug FROM AskForm f JOIN Team t ON t.id=f.teamId WHERE f.tokenHash=?")
+    .bind(&hash)
     .bind(&hash)
     .fetch_optional(db.reader())
     .await
@@ -281,64 +308,10 @@ pub async fn submit_public_ask(
     {
         return Err(DomainError::validation("Invalid email"));
     }
-    // Resolve the token and creator under the same writer lock as creation.
-    let mut tx = db.begin_write().await?;
-    let (team_id, enabled, creator_id): (String, i64, String) = sqlx::query_as(
-        r#"SELECT a."teamId", a."enabled", m."userId"
-            FROM "AskLink" a JOIN "Membership" m ON m."teamId" = a."teamId"
-            WHERE a."tokenHash" = ? AND m."role" IN ('OWNER', 'ADMIN')
-            ORDER BY CASE m."role" WHEN 'OWNER' THEN 0 ELSE 1 END, m."userId" LIMIT 1"#,
-    )
-    .bind(sha256_hex(raw_token))
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?
-    .ok_or_else(|| DomainError::not_found("Ask link not found"))?;
-    if enabled == 0 {
-        return Err(DomainError::forbidden("Ask link is disabled"));
+    if clean_title.len() > 500 || description.len() > 24000 {
+        return Err(DomainError::validation("Request exceeds the length limit"));
     }
-
-    let now = now_ms();
-    let issue_id = new_id();
-    let full_desc = match requester_email {
-        Some(em) => format!("{description}\n\n---\nSubmitted via Ask by: {}", em.trim()),
-        None => description.to_string(),
-    };
-
-    let (next_num,): (i64,) = sqlx::query_as(
-        r#"UPDATE "Team" SET "issueCounter" = "issueCounter" + 1, "updatedAt" = ? WHERE "id" = ? RETURNING "issueCounter""#,
-    )
-    .bind(now)
-    .bind(&team_id)
-    .fetch_one(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    sqlx::query(
-        r#"
-        INSERT INTO "Issue"
-            ("id", "teamId", "number", "title", "description", "status", "priority", "estimate",
-             "visibility", "order", "revision", "creatorId", "triageAt", "externalCreator",
-             "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, 'BACKLOG', 'NONE', 'NONE', 'TEAM', 1000, 0, ?, ?, ?, ?, ?)
-        "#,
-    )
-    .bind(&issue_id)
-    .bind(&team_id)
-    .bind(next_num)
-    .bind(clean_title)
-    .bind(&full_desc)
-    .bind(&creator_id)
-    .bind(now)
-    .bind(requester_email)
-    .bind(now)
-    .bind(now)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    tx.commit().await?;
-
-    Ok(json!({ "ok": true, "issueId": issue_id, "number": next_num }))
+    crate::requests::submit(db, raw_token, clean_title, description, requester_email).await
 }
 
 // --- SCIM 2.0 Users & Groups CRUD ---
@@ -635,6 +608,13 @@ pub async fn scim_create_user(
     .await
     .map_err(|_| DomainError::conflict("SCIM user could not be created", None))?;
 
+    crate::entitlements::account(
+        tx.conn(),
+        workspace_id,
+        crate::entitlements::Resource::Member,
+        &id,
+    )
+    .await?;
     sqlx::query(
         r#"
         INSERT OR IGNORE INTO "WorkspaceMember"

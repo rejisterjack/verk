@@ -14,6 +14,7 @@ pub mod rest_inbound;
 pub mod rest_phase4;
 pub mod rest_phase4_b;
 pub mod rest_wave2;
+pub mod rest_workspace;
 pub mod route_catalog;
 
 use std::future::Future;
@@ -126,6 +127,9 @@ where
             loop {
                 if adapter.deliver_next(&app).await.is_err() {
                     warn!("Recovery delivery failed. A retry is scheduled.");
+                }
+                if adapter.deliver_inbox(&app).await.is_err() {
+                    warn!("Inbox delivery queue unavailable");
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }

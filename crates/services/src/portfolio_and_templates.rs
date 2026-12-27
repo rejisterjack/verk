@@ -237,11 +237,21 @@ pub async fn list_pipelines(db: &Database, actor: &TeamActor) -> DomainResult<Ve
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
+    let rows_stages:Vec<(String,String,String,String)>=sqlx::query_as(
+        "SELECT pipelineId,id,name,type FROM PipelineStage WHERE teamId=? AND pipelineId IS NOT NULL ORDER BY position,id")
+        .bind(&actor.team_id).fetch_all(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    let mut stages = std::collections::HashMap::<String, Vec<Value>>::new();
+    for (pipeline, id, name, kind) in rows_stages {
+        stages
+            .entry(pipeline)
+            .or_default()
+            .push(json!({"id":id,"name":name,"type":kind}));
+    }
     Ok(rows
         .into_iter()
         .map(|(id, name, ptype, prod, created)| {
             json!({
-                "id": id, "name": name, "type": ptype,
+                "id": id, "name": name, "type": ptype, "stages":stages.remove(&id).unwrap_or_default(),
                 "production": prod != 0, "createdAt": ms_to_iso(created),
             })
         })
@@ -280,6 +290,19 @@ pub async fn create_pipeline(
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+    for (position, (stage, kind)) in [
+        ("Planned", "planned"),
+        ("In progress", "started"),
+        ("Released", "completed"),
+        ("Canceled", "canceled"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query("INSERT INTO PipelineStage(id,teamId,pipelineId,name,type,position) VALUES(?,?,?,?,?,?)")
+            .bind(new_id()).bind(&actor.team_id).bind(&id).bind(stage).bind(kind).bind(position as i64)
+            .execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    }
     tx.commit().await?;
     Ok(json!({ "id": id, "name": name.trim(), "type": kind, "production": production }))
 }

@@ -413,6 +413,10 @@ pub async fn send_review_reminders(
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?
             .rows_affected();
+            if inserted > 0 {
+                crate::delivery::queue_inbox_tx(&mut tx, &user_id, team_id, &notification_id, now)
+                    .await?;
+            }
             tx.commit().await?;
             if inserted == 0 {
                 result.already_reminded += 1;

@@ -693,6 +693,56 @@ struct MyIssueRow {
     updated_at: i64,
 }
 
+#[derive(serde::Deserialize, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TabSettings {
+    pub open_only: bool,
+    pub unread_only: bool,
+    pub compact: bool,
+}
+
+fn validate_tab(tab: &str) -> DomainResult<()> {
+    if !matches!(tab, "assigned" | "created" | "subscribed" | "activity") {
+        return Err(DomainError::validation("Invalid my-issues tab"));
+    }
+    Ok(())
+}
+
+pub async fn tab_settings(
+    db: &Database,
+    actor: &TeamActor,
+    tab: &str,
+) -> DomainResult<TabSettings> {
+    validate_tab(tab)?;
+    let row:Option<(bool,bool,bool)>=sqlx::query_as("SELECT coalesce(json_extract(filtersJson,'$.openOnly'),0),coalesce(json_extract(filtersJson,'$.unreadOnly'),0),coalesce(json_extract(layoutJson,'$.compact'),0)
+        FROM PersonalTabPreference WHERE userId=? AND teamId=? AND tabKey=?")
+        .bind(&actor.principal.user_id).bind(&actor.team_id).bind(tab).fetch_optional(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    let (open_only, unread_only, compact) = row.unwrap_or_default();
+    Ok(TabSettings {
+        open_only,
+        unread_only,
+        compact,
+    })
+}
+
+pub async fn set_tab_settings(
+    db: &Database,
+    actor: &TeamActor,
+    tab: &str,
+    input: TabSettings,
+) -> DomainResult<TabSettings> {
+    validate_tab(tab)?;
+    let mut tx = db.begin_write().await?;
+    sqlx::query("INSERT INTO PersonalTabPreference(userId,teamId,tabKey,layoutJson,filtersJson,updatedAt) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(userId,teamId,tabKey) DO UPDATE SET layoutJson=excluded.layoutJson,filtersJson=excluded.filtersJson,updatedAt=excluded.updatedAt")
+        .bind(&actor.principal.user_id).bind(&actor.team_id).bind(tab)
+        .bind(serde_json::json!({"compact":input.compact}).to_string())
+        .bind(serde_json::json!({"openOnly":input.open_only,"unreadOnly":input.unread_only}).to_string())
+        .bind(now_ms()).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    tx.commit().await?;
+    Ok(input)
+}
+
 pub async fn list_my_issues(
     db: &Database,
     actor: &TeamActor,
@@ -701,9 +751,7 @@ pub async fn list_my_issues(
     unread_only: bool,
     page: i64,
 ) -> DomainResult<Value> {
-    if !["assigned", "created", "subscribed", "activity"].contains(&tab) {
-        return Err(DomainError::validation("Invalid my-issues tab"));
-    }
+    validate_tab(tab)?;
     if !(0..=10_000).contains(&page) {
         return Err(DomainError::validation(
             "My-issues page must be between 0 and 10000",
@@ -1714,11 +1762,11 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
         FROM "SearchDocument" d
         WHERE d."teamId" = ? AND (
             (d."kind" = 'issue' AND NOT EXISTS (
-                SELECT 1 FROM "Issue" i WHERE i."id" = d."resourceId" AND i."teamId" = d."teamId"
+                SELECT 1 FROM "Issue" i WHERE i."id" = d."resourceId" AND i."teamId" = d."teamId" AND NOT EXISTS(SELECT 1 FROM IssueDeletion x WHERE x.issueId=i.id AND x.purgedAt IS NULL)
             )) OR
             (d."kind" = 'comment' AND NOT EXISTS (
                 SELECT 1 FROM "Comment" c JOIN "Issue" i ON i."id" = c."issueId"
-                WHERE c."id" = d."resourceId" AND i."teamId" = d."teamId"
+                WHERE c."id" = d."resourceId" AND i."teamId" = d."teamId" AND NOT EXISTS(SELECT 1 FROM IssueDeletion x WHERE x.issueId=i.id AND x.purgedAt IS NULL)
             )) OR
             (d."kind" = 'project' AND NOT EXISTS (
                 SELECT 1 FROM "Project" p WHERE p."id" = d."resourceId" AND p."teamId" = d."teamId"
@@ -1871,7 +1919,7 @@ async fn load_canonical_search_document(
 ) -> DomainResult<Option<CanonicalSearchDocument>> {
     let doc = match kind {
         "issue" => sqlx::query_as::<_, (i64, String, String, String, Option<String>, String, Option<String>, Option<i64>)>(
-            r#"SELECT "number", "title", "description", "visibility", "projectId", "creatorId", "assigneeId", "archivedAt" FROM "Issue" WHERE "id" = ? AND "teamId" = ?"#,
+            r#"SELECT "number", "title", "description", "visibility", "projectId", "creatorId", "assigneeId", "archivedAt" FROM "Issue" WHERE "id" = ? AND "teamId" = ? AND NOT EXISTS(SELECT 1 FROM IssueDeletion x WHERE x.issueId=Issue.id AND x.purgedAt IS NULL)"#,
         )
         .bind(resource_id)
         .bind(team_id)
@@ -1884,7 +1932,7 @@ async fn load_canonical_search_document(
             title, body, archived_at,
         }),
         "comment" => sqlx::query_as::<_, (String, String, String, i64, String, Option<String>, String, Option<String>, Option<i64>)>(
-            r#"SELECT c."body", i."title", i."id", i."number", i."visibility", i."projectId", c."authorId", i."assigneeId", i."archivedAt" FROM "Comment" c JOIN "Issue" i ON i."id" = c."issueId" WHERE c."id" = ? AND i."teamId" = ?"#,
+            r#"SELECT c."body", i."title", i."id", i."number", i."visibility", i."projectId", c."authorId", i."assigneeId", i."archivedAt" FROM "Comment" c JOIN "Issue" i ON i."id" = c."issueId" WHERE c."id" = ? AND i."teamId" = ? AND NOT EXISTS(SELECT 1 FROM IssueDeletion x WHERE x.issueId=i.id AND x.purgedAt IS NULL)"#,
         )
         .bind(resource_id)
         .bind(team_id)

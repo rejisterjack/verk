@@ -138,6 +138,19 @@ async fn space_capability(
     actor: &TeamActor,
     space_id: &str,
 ) -> DomainResult<KnowledgeCapability> {
+    let mut conn = db
+        .reader()
+        .acquire()
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    space_capability_on(&mut conn, actor, space_id).await
+}
+
+pub(crate) async fn space_capability_on(
+    conn: &mut sqlx::SqliteConnection,
+    actor: &TeamActor,
+    space_id: &str,
+) -> DomainResult<KnowledgeCapability> {
     let row: Option<(String, Option<String>, String, String)> = sqlx::query_as(
         r#"
         SELECT "workspaceId", "teamId", "visibility", "defaultCapability"
@@ -145,7 +158,7 @@ async fn space_capability(
         "#,
     )
     .bind(space_id)
-    .fetch_optional(db.reader())
+    .fetch_optional(&mut *conn)
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     let Some((workspace_id, team_id, visibility, default_capability)) = row else {
@@ -181,7 +194,7 @@ async fn space_capability(
     .bind(&actor.principal.user_id)
     .bind(&actor.team_id)
     .bind(actor.principal.service_account_id.as_deref().unwrap_or(""))
-    .fetch_all(db.reader())
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     for grant in grants {
@@ -193,6 +206,19 @@ async fn space_capability(
 
 pub async fn document_capability(
     db: &Database,
+    actor: &TeamActor,
+    document_id: &str,
+) -> DomainResult<KnowledgeCapability> {
+    let mut conn = db
+        .reader()
+        .acquire()
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    document_capability_on(&mut conn, actor, document_id).await
+}
+
+pub(crate) async fn document_capability_on(
+    conn: &mut sqlx::SqliteConnection,
     actor: &TeamActor,
     document_id: &str,
 ) -> DomainResult<KnowledgeCapability> {
@@ -210,7 +236,7 @@ pub async fn document_capability(
         "#,
     )
     .bind(document_id)
-    .fetch_optional(db.reader())
+    .fetch_optional(&mut *conn)
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     let Some((team_id, workspace_id, space_id, project_id, owner_id, inherit_access)) = row else {
@@ -234,7 +260,7 @@ pub async fn document_capability(
         Some(KnowledgeCapability::Edit)
     } else if inherit_access != 0 {
         match space_id.as_deref() {
-            Some(space_id) => space_capability(db, actor, space_id).await.ok(),
+            Some(space_id) => space_capability_on(conn, actor, space_id).await.ok(),
             None if actor.role == Role::Guest => Some(KnowledgeCapability::View),
             None => None,
         }
@@ -255,7 +281,7 @@ pub async fn document_capability(
     .bind(&actor.principal.user_id)
     .bind(&actor.team_id)
     .bind(actor.principal.service_account_id.as_deref().unwrap_or(""))
-    .fetch_all(db.reader())
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     for grant in grants {
@@ -477,6 +503,37 @@ async fn write_document(
         ));
     }
     let mut tx = db.begin_write().await?;
+    let result = write_document_tx(
+        &mut tx,
+        actor,
+        doc_id,
+        title,
+        body,
+        expected_revision,
+        base_body,
+        collaboration,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn write_document_tx(
+    tx: &mut verk_db::WriteTx,
+    actor: &TeamActor,
+    doc_id: &str,
+    title: Option<&str>,
+    body: Option<&str>,
+    expected_revision: Option<i64>,
+    base_body: Option<&str>,
+    collaboration: Option<(&[u8], i64)>,
+) -> DomainResult<Value> {
+    assert_role(actor.role, Role::Member)?;
+    actor.principal.require_scope("knowledge:write")?;
+    if document_capability_on(tx.conn(), actor, doc_id).await? < KnowledgeCapability::Edit {
+        return Err(DomainError::forbidden("Document edit access required"));
+    }
     let current: Option<(String, String, String, i64, Option<String>)> = sqlx::query_as(
         r#"SELECT "title", "body", "lifecycle", "revision", "projectId" FROM "Document" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
     )
@@ -585,7 +642,7 @@ async fn write_document(
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
     crate::views_search::upsert_search_doc_in_tx(
-        &mut tx,
+        tx,
         &actor.team_id,
         "doc",
         doc_id,
@@ -600,7 +657,6 @@ async fn write_document(
         None,
     )
     .await?;
-    tx.commit().await?;
 
     Ok(serde_json::json!({
         "id": doc_id,

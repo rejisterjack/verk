@@ -1,9 +1,13 @@
+import { canUseShortcuts, useKeyMap, keyLabel } from "../lib/shortcuts";
+import { DeliveryPreferences } from "../components/DeliveryPreferences";
+import { AlertButton } from "../components/InboxAlerts";
+import { RequestInbox } from "../components/RequestInbox";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
 import { useEffect, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { Link, useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiFetch, type Team } from "../lib/api";
+import { apiFetch, type Team, type User } from "../lib/api";
 import {
   IconArchive,
   IconCheck,
@@ -39,6 +43,7 @@ export function TriagePage() {
   const { toast } = useToast();
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  const { keys } = useKeyMap();
   const triageQuery = useQuery({
     queryKey: ["triage", team.id],
     queryFn: () => apiFetch<{ issues: TriageItem[] }>(`/api/teams/${team.id}/triage`),
@@ -72,41 +77,32 @@ export function TriagePage() {
   // Quick keyboard triage: J/K select, A accept, S snooze, D decline
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (
-        e.defaultPrevented ||
-        e.metaKey ||
-        e.ctrlKey ||
-        e.altKey ||
-        document.querySelector('[aria-modal="true"]')
-      )
-        return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) {
-        return;
-      }
+      if (!canUseShortcuts(e)) return;
       if (items.length === 0 || !active) return;
       const idx = items.findIndex((i) => i.id === active.id);
       const k = e.key.toLowerCase();
-      if (k === "j") {
+      if (k === keys.next) {
         e.preventDefault();
         setSelectedId(items[Math.min(idx + 1, items.length - 1)].id);
-      } else if (k === "k") {
+      } else if (k === keys.previous) {
         e.preventDefault();
         setSelectedId(items[Math.max(idx - 1, 0)].id);
-      } else if (k === "a") {
+      } else if (e.repeat || decideMut.isPending || team.role === "GUEST") {
+        return;
+      } else if (k === keys.accept) {
         e.preventDefault();
         decideMut.mutate({ id: active.id, decision: "accept" });
-      } else if (k === "s") {
+      } else if (k === keys.snooze) {
         e.preventDefault();
         decideMut.mutate({ id: active.id, decision: "snooze" });
-      } else if (k === "d") {
+      } else if (k === keys.decline) {
         e.preventDefault();
         decideMut.mutate({ id: active.id, decision: "decline" });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, decideMut, items]);
+  }, [active, decideMut, items, keys, team.role]);
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
@@ -114,13 +110,13 @@ export function TriagePage() {
         actions={
           <div className="hidden items-center gap-2 text-[11px] text-muted sm:flex">
             <span className="flex items-center gap-1">
-              <Kbd>A</Kbd> Accept
+              <Kbd>{keyLabel(keys.accept)}</Kbd> Accept
             </span>
             <span className="flex items-center gap-1">
-              <Kbd>S</Kbd> Snooze
+              <Kbd>{keyLabel(keys.snooze)}</Kbd> Snooze
             </span>
             <span className="flex items-center gap-1">
-              <Kbd>D</Kbd> Decline
+              <Kbd>{keyLabel(keys.decline)}</Kbd> Decline
             </span>
           </div>
         }
@@ -129,6 +125,7 @@ export function TriagePage() {
         title="Triage Queue"
       />
 
+      {["OWNER", "ADMIN"].includes(team.role) && <RequestInbox key={team.id} team={team} />}
       {triageQuery.isError ? (
         <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
           <LoadError query={triageQuery} />
@@ -166,9 +163,7 @@ export function TriagePage() {
                         <PriorityIcon priority={item.priority} size={13} />
                         <span className="font-mono text-[11px] text-muted">{item.identifier}</span>
                       </div>
-                      <span className="text-[11px] text-muted">
-                        {formatRelativeTime(item.triageAt)}
-                      </span>
+                      <span className="text-[11px] text-muted">{formatRelativeTime(item.triageAt)}</span>
                     </div>
                     <div className="mt-1.5 line-clamp-2 text-[13px] font-medium text-foreground">
                       {item.title}
@@ -196,9 +191,7 @@ export function TriagePage() {
                   <div className="flex items-center gap-1.5">
                     <span className="text-muted">Priority:</span>
                     <PriorityIcon priority={active.priority} size={13} />
-                    <span className="font-medium text-foreground">
-                      {priorityLabel(active.priority)}
-                    </span>
+                    <span className="font-medium text-foreground">{priorityLabel(active.priority)}</span>
                   </div>
                   <div className="flex items-center gap-1.5 text-muted">
                     <IconClock size={13} />
@@ -255,13 +248,15 @@ interface InboxNotification {
   title: string;
   body: string;
   threadKey: string;
+  issueId: string | null;
+  surfacedAt: string;
   readAt: string | null;
   snoozedUntil: string | null;
   createdAt: string;
 }
 
 export function InboxPage() {
-  const { team } = useOutletContext<{ team: Team }>();
+  const { team, user } = useOutletContext<{ team: Team; user?: User }>();
   const qc = useQueryClient();
   const { toast } = useToast();
   const reportError = useReportError();
@@ -274,7 +269,15 @@ export function InboxPage() {
   });
 
   const markMut = useMutation({
-    mutationFn: ({ id, ...changes }: { id: string; read?: boolean; archive?: boolean; snoozedUntil?: number | null }) =>
+    mutationFn: ({
+      id,
+      ...changes
+    }: {
+      id: string;
+      read?: boolean;
+      archive?: boolean;
+      snoozedUntil?: number | null;
+    }) =>
       apiFetch(`/api/teams/${team.id}/notifications/${id}`, {
         method: "PATCH",
         body: JSON.stringify(changes),
@@ -286,11 +289,43 @@ export function InboxPage() {
   });
 
   const notifications = inboxQuery.data?.notifications ?? [];
-  const now = Date.now();
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+  const [priority, setPriority] = useState(true);
+  const urgent = (n: InboxNotification) =>
+    !n.readAt && ["ASSIGNED", "MENTIONED", "REMINDER"].includes(n.type);
+  const bulk = useMutation({
+    mutationFn: (wake: boolean) =>
+      apiFetch<{ updated: number }>("/api/teams/" + team.id + "/notifications/mark-all", {
+        method: "POST",
+        body: JSON.stringify({ snoozedUntil: wake ? null : Date.now() + 3600000 }),
+      }),
+    onSuccess: (data, wake) => {
+      tick(Date.now());
+      void qc.invalidateQueries({ queryKey: ["inbox", team.id] });
+      toast({
+        title: data.updated + (wake ? " notifications restored" : " notifications snoozed"),
+        tone: "success",
+      });
+    },
+    onError: reportError,
+  });
   const snoozed = (n: InboxNotification) => Boolean(n.snoozedUntil && Date.parse(n.snoozedUntil) > now);
   const allItems = notifications.filter((n) => !snoozed(n));
   const unreadItems = allItems.filter((n) => !n.readAt);
-  const items = filter === "snoozed" ? notifications.filter(snoozed) : filter === "unread" ? unreadItems : allItems;
+  const items =
+    filter === "snoozed" ? notifications.filter(snoozed) : filter === "unread" ? unreadItems : allItems;
+  if (filter === "snoozed") items.sort((a, b) => Date.parse(a.snoozedUntil!) - Date.parse(b.snoozedUntil!));
+  else
+    items.sort(
+      (a, b) =>
+        (priority ? Number(urgent(b)) - Number(urgent(a)) : 0) ||
+        Math.max(Date.parse(b.surfacedAt), Date.parse(b.snoozedUntil ?? "") || 0) -
+          Math.max(Date.parse(a.surfacedAt), Date.parse(a.snoozedUntil ?? "") || 0),
+    );
   const active = items.find((n) => n.id === selectedId) ?? items[0] ?? null;
 
   const markAllRead = async () => {
@@ -307,6 +342,8 @@ export function InboxPage() {
       <PageHeader
         actions={
           <div className="flex items-center gap-2">
+            <DeliveryPreferences team={team.id} />
+            {user && <AlertButton team={team} user={user} />}
             <div className="inline-flex rounded-md border border-separator bg-surface p-0.5">
               {(["all", "unread", "snoozed"] as const).map((f) => (
                 <button
@@ -324,11 +361,7 @@ export function InboxPage() {
               ))}
             </div>
             {unreadItems.length > 0 && (
-              <Button
-                onClick={() => void markAllRead().catch(reportError)}
-                size="sm"
-                variant="secondary"
-              >
+              <Button onClick={() => void markAllRead().catch(reportError)} size="sm" variant="secondary">
                 <IconCheck size={12} />
                 Mark all read
               </Button>
@@ -340,6 +373,27 @@ export function InboxPage() {
         title="Inbox"
       />
 
+      <div className="flex flex-wrap items-center gap-2 border-b border-separator px-5 py-2 text-xs">
+        <Button
+          variant={priority ? "subtle" : "ghost"}
+          size="xs"
+          aria-pressed={priority}
+          onClick={() => setPriority(!priority)}
+        >
+          Priority first
+        </Button>
+        <span className="mr-auto text-muted">Unread assignments, mentions and reminders</span>
+        {allItems.length > 0 && (
+          <Button size="xs" disabled={bulk.isPending} onClick={() => bulk.mutate(false)}>
+            Snooze all active for 1 hour
+          </Button>
+        )}
+        {notifications.some(snoozed) && (
+          <Button size="xs" disabled={bulk.isPending} onClick={() => bulk.mutate(true)}>
+            Wake all snoozed
+          </Button>
+        )}
+      </div>
       {inboxQuery.isError ? (
         <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
           <LoadError query={inboxQuery} />
@@ -389,9 +443,7 @@ export function InboxPage() {
                           {n.type.toLowerCase().replaceAll("_", " ")}
                         </Badge>
                       </div>
-                      <span className="text-[11px] text-muted">
-                        {formatRelativeTime(n.createdAt)}
-                      </span>
+                      <span className="text-[11px] text-muted">{formatRelativeTime(n.createdAt)}</span>
                     </div>
                     <div
                       className={`mt-1.5 line-clamp-2 text-[13px] ${
@@ -414,9 +466,7 @@ export function InboxPage() {
                     <Badge mono tone={active.readAt ? "neutral" : "accent"}>
                       {active.type.toLowerCase().replaceAll("_", " ")}
                     </Badge>
-                    <span className="text-[11px] text-muted">
-                      {formatRelativeTime(active.createdAt)}
-                    </span>
+                    <span className="text-[11px] text-muted">{formatRelativeTime(active.createdAt)}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Button
@@ -428,7 +478,12 @@ export function InboxPage() {
                       {active.readAt ? "Mark unread" : "Mark read"}
                     </Button>
                     <Button
-                      onClick={() => markMut.mutate({ id: active.id, snoozedUntil: snoozed(active) ? null : Date.now() + 3_600_000 })}
+                      onClick={() =>
+                        markMut.mutate({
+                          id: active.id,
+                          snoozedUntil: snoozed(active) ? null : Date.now() + 3_600_000,
+                        })
+                      }
                       size="sm"
                       variant="secondary"
                     >
@@ -447,6 +502,19 @@ export function InboxPage() {
                 <h2 className="mt-4 text-[18px] font-semibold tracking-tight text-foreground">
                   {active.title}
                 </h2>
+                {active.issueId && (
+                  <Link
+                    className="mt-2 inline-block text-sm text-accent hover:underline"
+                    to={"/t/" + team.slug + "/issues?issue=" + encodeURIComponent(active.issueId)}
+                  >
+                    Open issue →
+                  </Link>
+                )}
+                {snoozed(active) && (
+                  <p className="mt-2 text-xs text-muted">
+                    Snoozed until {new Date(active.snoozedUntil!).toLocaleString()}
+                  </p>
+                )}
                 {active.body && (
                   <div className="mt-4 rounded-xl border border-separator bg-overlay p-4 text-[13px] leading-relaxed text-foreground shadow-card">
                     {active.body}

@@ -34,11 +34,35 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
         .collect();
     assert_eq!(
         core_tables.len(),
-        142,
-        "Expected 139 reference tables, reset delivery, WebAuthn handles and ceremony state"
+        165,
+        "Expected 139 reference tables and 26 desktop additions through migration 0013"
     );
 
     let required_columns: &[(&str, &[&str])] = &[
+        (
+            "EffectReceipt",
+            &[
+                "workspaceId",
+                "effectKind",
+                "dedupeKey",
+                "status",
+                "payloadJson",
+            ],
+        ),
+        (
+            "OutboundDelivery",
+            &["workspaceId", "channel", "dedupeKey", "nextAttemptAt"],
+        ),
+        (
+            "ExternalEntityMap",
+            &[
+                "workspaceId",
+                "provider",
+                "entityKind",
+                "externalId",
+                "localId",
+            ],
+        ),
         ("Workspace", &["id", "name", "slug", "updatedAt"]),
         ("Team", &["id", "workspaceId", "name", "slug", "key"]),
         (

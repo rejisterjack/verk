@@ -1,35 +1,27 @@
 [
   {
     "id": "T001",
-    "title": "Teach both plan readers to validate the task array and preserve legacy coverage",
+    "title": "Fix raw localhost fallback copy breaking Playwright auth and account journeys",
     "phase": 1,
-    "app": "CI",
+    "app": "UI",
     "type": "fix",
     "files": [
       {
         "action": "modify",
-        "path": "scripts/check-status-plan-coverage.mts"
+        "path": "ui/src/pages/AuthPages.tsx"
       },
       {
         "action": "modify",
-        "path": "scripts/check-release-readiness.mts"
+        "path": "ui/src/components/AccountPasskeys.tsx"
       },
       {
-        "action": "create",
-        "path": "scripts/read-plan.mts"
-      },
-      {
-        "action": "create",
-        "path": "scripts/read-plan.test.ts"
-      },
-      {
-        "action": "create",
-        "path": "scripts/legacy-plan-links.json"
+        "action": "modify",
+        "path": "ui/e2e/workspace.spec.ts"
       }
     ],
     "depends_on": [],
     "acceptance_criteria": [
-      "Both input formats pass structural fixtures. Duplicate IDs, forward edges and uncovered eligible rows fail. Old links resolve through the historical coverage map. Release eligibility fails separately when a required completion record is missing or self-issued.",
+      "Replace visible raw http://localhost URLs in passkey fallback links on /login and /account with descriptive product copy while keeping the localhost href. All 25 Playwright browser tests pass on installed Chrome.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -40,18 +32,30 @@
       "bun --cwd ui build",
       "bun run --cwd ui test",
       "bun run check:status-plan",
-      "bun test scripts/read-plan.test.ts"
+      "bun run --cwd ui test:e2e"
     ],
-    "estimate": "M",
-    "source_feature": "F012 Validate status coverage and generated contracts in CI | G01 | inferred CI/CD"
+    "estimate": "S",
+    "source_feature": "F217 Visual consistency and inclusive states | G01 | inferred Testing"
   },
   {
     "id": "T002",
-    "title": "Bind contract and release evidence to an immutable candidate",
+    "title": "Bind contract, status and release evidence to an immutable candidate",
     "phase": 1,
     "app": "CI",
     "type": "fix",
     "files": [
+      {
+        "action": "modify",
+        "path": "scripts/read-plan.mts"
+      },
+      {
+        "action": "modify",
+        "path": "scripts/read-plan.test.ts"
+      },
+      {
+        "action": "modify",
+        "path": "scripts/check-status-plan-coverage.mts"
+      },
       {
         "action": "modify",
         "path": "scripts/generate-parity-ledger.mts"
@@ -66,22 +70,26 @@
       },
       {
         "action": "modify",
+        "path": "scripts/evidence.mts"
+      },
+      {
+        "action": "modify",
+        "path": "scripts/evidence.test.ts"
+      },
+      {
+        "action": "modify",
         "path": ".github/workflows/desktop.yml"
       },
       {
         "action": "modify",
         "path": ".github/workflows/release-desktop.yml"
-      },
-      {
-        "action": "create",
-        "path": "scripts/evidence.test.ts"
       }
     ],
     "depends_on": [
       "T001"
     ],
     "acceptance_criteria": [
-      "Resolve a signed CI artifact by source SHA and digest. Reject stale, missing, untrusted and mismatched results. Local checks never promote unverified rows.",
+      "Resolve a signed CI artifact by source SHA and digest. Reject stale 774e04d catalog entries, missing, untrusted and mismatched results. Local checks never promote unverified rows.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -95,11 +103,11 @@
       "bun test scripts/evidence.test.ts"
     ],
     "estimate": "L",
-    "source_feature": "F012 Validate status coverage and generated contracts in CI | G18 | inferred CI/CD"
+    "source_feature": "F185 Close every legacy contract by test, reviewed replacement or accepted gap | G18 | inferred CI/CD"
   },
   {
     "id": "T003",
-    "title": "Audit tracked database provenance and exclude local data from packages",
+    "title": "Audit tracked .data provenance and enforce clean package inputs on every build",
     "phase": 1,
     "app": "CI",
     "type": "infra",
@@ -114,16 +122,24 @@
       },
       {
         "action": "modify",
+        "path": "scripts/package-inputs.mts"
+      },
+      {
+        "action": "modify",
+        "path": "scripts/package-inputs.test.ts"
+      },
+      {
+        "action": "modify",
         "path": "scripts/verify-desktop-artifacts.mts"
       },
       {
-        "action": "create",
-        "path": "scripts/package-inputs.test.ts"
+        "action": "modify",
+        "path": "docs/status/RELEASE_READINESS.md"
       }
     ],
     "depends_on": [],
     "acceptance_criteria": [
-      "Record owner disposition for .data. A synthetic database or secret in any bundle fails inspection without printing its content.",
+      "Record owner disposition for the 1,908 tracked .data paths. A synthetic database or secret in any extracted installer or resource bundle fails inspection without printing its content.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -510,7 +526,7 @@
       "cargo run -p verk-cli -- export-types --check"
     ],
     "estimate": "M",
-    "source_feature": "F012 Validate status coverage and generated contracts in CI | G02 | G03 | G04"
+    "source_feature": "F185 Close every legacy contract by test, reviewed replacement or accepted gap | G02 | G03 | G04 | inferred CI/CD"
   },
   {
     "id": "T012",
@@ -560,29 +576,33 @@
   },
   {
     "id": "T013",
-    "title": "Persist credential metadata, one-use challenges and versioned document updates",
+    "title": "Add one-use browser handoff tokens for WebView and non-localhost passkeys",
     "phase": 2,
-    "app": "DB",
+    "app": "Services",
     "type": "feature",
     "files": [
       {
-        "action": "create",
-        "path": "crates/db/migrations/0003_identity_collaboration.sql"
+        "action": "modify",
+        "path": "crates/services/src/passkeys.rs"
       },
       {
         "action": "modify",
-        "path": "crates/db/src/pool.rs"
+        "path": "crates/server/src/rest_completion.rs"
       },
       {
         "action": "modify",
-        "path": "crates/db/tests/migration_upgrade.rs"
+        "path": "crates/server/src/route_catalog.rs"
+      },
+      {
+        "action": "modify",
+        "path": "crates/server/tests/phase4_completion_contract.rs"
       }
     ],
     "depends_on": [
       "T012"
     ],
     "acceptance_criteria": [
-      "Fresh and upgraded databases preserve existing credentials and documents. Duplicate update IDs cannot create a second change and challenges cannot be reused. Rollback restores a pre-upgrade copy.",
+      "Issue and consume single-use AuthCeremony handoff tokens over loopback so unsupported WebViews and 127.0.0.1 origins can complete WebAuthn on localhost without leaking credentials or replaying tokens.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -595,45 +615,33 @@
       "bun run check:status-plan"
     ],
     "estimate": "M",
-    "source_feature": "F016 WebView and browser passkey registration and login | F017 Live editing and convergence between two windows | F018 SAML test IdP login and tamper rejection | F055 Encrypt integration secrets and persist the key in OS credentials | inferred Auth"
+    "source_feature": "F016 WebView and browser passkey registration and login | inferred Auth"
   },
   {
     "id": "T014",
-    "title": "Replace custom passkey checks with standard WebAuthn ceremonies",
+    "title": "Wire native WebView passkey handoff and physical authenticator verification",
     "phase": 2,
-    "app": "Services",
-    "type": "fix",
+    "app": "Desktop",
+    "type": "feature",
     "files": [
       {
         "action": "modify",
-        "path": "Cargo.toml"
+        "path": "crates/desktop/src/lib.rs"
       },
       {
         "action": "modify",
-        "path": "Cargo.lock"
+        "path": "crates/desktop/tests/native_contract.rs"
       },
       {
         "action": "modify",
-        "path": "crates/services/Cargo.toml"
-      },
-      {
-        "action": "modify",
-        "path": "crates/services/src/federated_auth.rs"
-      },
-      {
-        "action": "modify",
-        "path": "crates/server/src/rest_completion.rs"
-      },
-      {
-        "action": "modify",
-        "path": "crates/server/tests/phase4_completion_contract.rs"
+        "path": "ui/src/lib/passkeys.ts"
       }
     ],
     "depends_on": [
       "T013"
     ],
     "acceptance_criteria": [
-      "Verify registration, repeat login, zero-counter authenticators and rejection of wrong origin, replay and changed challenges with a virtual authenticator.",
+      "Launch trusted loopback browser handoff from the installed Tauri WebView when WebAuthn is unsupported, return via verk:// callback, and retain physical authenticator trial evidence.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -643,17 +651,18 @@
       "bun run --cwd ui typecheck",
       "bun --cwd ui build",
       "bun run --cwd ui test",
-      "bun run check:status-plan"
+      "bun run check:status-plan",
+      "cargo test -p verk-desktop"
     ],
-    "estimate": "L",
+    "estimate": "M",
     "source_feature": "F016 WebView and browser passkey registration and login | inferred Auth"
   },
   {
     "id": "T015",
-    "title": "Apply authorized collaborative writes with revision checks and atomic search updates",
+    "title": "Qualify interrupted collaborative writes, offline reconnect and mid-edit revocation",
     "phase": 2,
     "app": "Services",
-    "type": "fix",
+    "type": "test",
     "files": [
       {
         "action": "modify",
@@ -676,7 +685,7 @@
       "T013"
     ],
     "acceptance_criteria": [
-      "Recheck access per save. Reject stale replacement edits with conflict, merge valid binary updates, acknowledge only committed changes and verify the search index.",
+      "Extend existing Yrs collaboration tests to prove interrupted binary writes, cross-process SQLite updates, search-index consistency and mid-session grant revocation deny further saves.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -688,15 +697,15 @@
       "bun run --cwd ui test",
       "bun run check:status-plan"
     ],
-    "estimate": "L",
-    "source_feature": "F017 Live editing and convergence between two windows | inferred Authorization and security"
+    "estimate": "M",
+    "source_feature": "F209 Nested knowledge, real-time editing, embeds and export | inferred Authorization and security"
   },
   {
     "id": "T016",
-    "title": "Enroll and sign in with passkeys from browser and WebView",
+    "title": "Verify passkey re-enrollment of retired version-0 records and fallback UX",
     "phase": 2,
     "app": "UI",
-    "type": "fix",
+    "type": "test",
     "files": [
       {
         "action": "modify",
@@ -704,30 +713,18 @@
       },
       {
         "action": "modify",
-        "path": "ui/src/pages/AccountPage.tsx"
+        "path": "ui/src/components/AccountPasskeys.tsx"
       },
       {
         "action": "modify",
-        "path": "crates/desktop/src/lib.rs"
-      },
-      {
-        "action": "create",
         "path": "ui/e2e/passkeys.spec.ts"
-      },
-      {
-        "action": "modify",
-        "path": "crates/server/src/rest_completion.rs"
-      },
-      {
-        "action": "modify",
-        "path": "crates/server/src/route_catalog.rs"
       }
     ],
     "depends_on": [
       "T014"
     ],
     "acceptance_criteria": [
-      "Exercise platform credential creation and two logins. Unsupported WebViews use a trusted browser handoff. Cancellation preserves password access.",
+      "Exercise retired webauthnVersion=0 re-enrollment prompts, browser handoff completion and password fallback cancellation without exposing raw localhost URLs.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -742,30 +739,22 @@
       "cargo test -p verk-desktop"
     ],
     "estimate": "M",
-    "source_feature": "F016 WebView and browser passkey registration and login"
+    "source_feature": "F016 WebView and browser passkey registration and login | F217 Visual consistency and inclusive states"
   },
   {
     "id": "T017",
-    "title": "Connect the editor to binary synchronization with visible retry state",
+    "title": "Verify collaborative editor retry, conflict reconciliation and revocation states across reconnect",
     "phase": 2,
     "app": "UI",
-    "type": "fix",
+    "type": "test",
     "files": [
       {
         "action": "modify",
-        "path": "ui/package.json"
-      },
-      {
-        "action": "modify",
-        "path": "ui/bun.lock"
+        "path": "ui/src/lib/collaboration.ts"
       },
       {
         "action": "modify",
         "path": "ui/src/pages/DocsAndCyclesPages.tsx"
-      },
-      {
-        "action": "modify",
-        "path": "crates/server/src/collab.rs"
       },
       {
         "action": "modify",
@@ -776,7 +765,7 @@
       "T015"
     ],
     "acceptance_criteria": [
-      "Two windows converge after simultaneous edits and reconnect. Failed persistence leaves edits visibly unsaved. Revoked access terminates the session.",
+      "Prove disconnected edits remain visibly unsaved until acknowledged after reconnect, epoch replacements prompt conflict reconciliation and revoked sessions stop writing.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -789,28 +778,16 @@
       "bun run check:status-plan",
       "bun run --cwd ui test:e2e"
     ],
-    "estimate": "L",
-    "source_feature": "F017 Live editing and convergence between two windows | inferred Error handling"
+    "estimate": "M",
+    "source_feature": "F209 Nested knowledge, real-time editing, embeds and export | inferred Error handling"
   },
   {
     "id": "T018",
-    "title": "Validate signed SAML assertions and bind provider sessions",
+    "title": "Replace manual SAML XML and HMAC parsing with saml-rs X.509 XML-DSIG verification",
     "phase": 2,
     "app": "Services",
     "type": "feature",
     "files": [
-      {
-        "action": "modify",
-        "path": "Cargo.toml"
-      },
-      {
-        "action": "modify",
-        "path": "Cargo.lock"
-      },
-      {
-        "action": "modify",
-        "path": "crates/services/Cargo.toml"
-      },
       {
         "action": "modify",
         "path": "crates/services/src/federated_auth.rs"
@@ -821,18 +798,18 @@
       },
       {
         "action": "modify",
-        "path": "crates/server/tests/phase4_completion_contract.rs"
+        "path": "crates/server/src/rest_inbound.rs"
       },
       {
         "action": "modify",
-        "path": "crates/server/src/rest_inbound.rs"
+        "path": "crates/server/tests/phase4_completion_contract.rs"
       }
     ],
     "depends_on": [
       "T013"
     ],
     "acceptance_criteria": [
-      "Test IdP login succeeds. Reject tampering, replay, expiration and wrong tenant, audience or destination. Retain local recovery.",
+      "Use declared saml-rs crate with per-workspace X.509 IdP metadata and AuthCeremony request correlation. Test IdP login succeeds; reject tampering, replay, expiration and wrong tenant, audience or destination.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -845,7 +822,7 @@
       "bun run check:status-plan"
     ],
     "estimate": "L",
-    "source_feature": "F018 SAML test IdP login and tamper rejection | G15"
+    "source_feature": "F018 SAML test IdP login and tamper rejection | G15 | inferred Auth"
   },
   {
     "id": "T019",
@@ -972,7 +949,7 @@
   },
   {
     "id": "T022",
-    "title": "Compare 139 source models with SQLite at field and constraint level",
+    "title": "Extend schema comparison to partial indexes, raw SQL constraints and runtime behavior",
     "phase": 3,
     "app": "DB",
     "type": "test",
@@ -986,8 +963,12 @@
         "path": "crates/db/tests/migration_upgrade.rs"
       },
       {
-        "action": "create",
+        "action": "modify",
         "path": "scripts/compare-schema.mts"
+      },
+      {
+        "action": "modify",
+        "path": "scripts/compare-schema.test.ts"
       }
     ],
     "depends_on": [
@@ -995,7 +976,7 @@
       "T013"
     ],
     "acceptance_criteria": [
-      "Detect omitted indexes, enum checks, defaults, foreign keys and cascades. Record intentional mappings and fail on unresolved differences.",
+      "Extend scripts/compare-schema.mts beyond the 139 structural models to detect omitted partial indexes, raw SQL constraints and trigger behavior parity. Record intentional SQLite translations and fail on unresolved differences.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -1012,41 +993,29 @@
   },
   {
     "id": "T023",
-    "title": "Enable persistent OS keyring backends and recover existing keys safely",
+    "title": "Qualify persistent OS keyring recovery on macOS Keychain and Linux Secret Service",
     "phase": 3,
-    "app": "Services",
-    "type": "fix",
+    "app": "QA",
+    "type": "test",
     "files": [
-      {
-        "action": "modify",
-        "path": "Cargo.toml"
-      },
-      {
-        "action": "modify",
-        "path": "Cargo.lock"
-      },
-      {
-        "action": "modify",
-        "path": "crates/services/Cargo.toml"
-      },
       {
         "action": "modify",
         "path": "crates/services/src/secrets.rs"
       },
       {
         "action": "modify",
-        "path": "crates/services/src/lib.rs"
+        "path": ".github/workflows/desktop.yml"
       },
       {
         "action": "modify",
-        "path": "crates/services/tests/phase3_core.rs"
+        "path": "docs/desktop-user-guide.md"
       }
     ],
     "depends_on": [
       "T013"
     ],
     "acceptance_criteria": [
-      "Two cold processes decrypt the same fixture on each OS with default settings. Locked stores preserve ciphertext and report recovery needs. Never overwrite an inaccessible key.",
+      "Run native_key_survives_a_cold_process on macOS and Linux (Windows passed at f1846d6). Locked vaults preserve ciphertext and .master-key-id without overwriting inaccessible keys.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -1059,45 +1028,33 @@
       "bun run check:status-plan"
     ],
     "estimate": "M",
-    "source_feature": "F055 Encrypt integration secrets and persist the key in OS credentials | inferred Auth"
+    "source_feature": "F169 Team diagnostics JSON, ZIP, logs and final security review | inferred Auth"
   },
   {
     "id": "T024",
-    "title": "Enforce production loopback port 23817 and origin checks",
+    "title": "Verify release-build loopback port lock, WebSocket origin checks and packaged CSP",
     "phase": 3,
     "app": "Server",
-    "type": "fix",
+    "type": "test",
     "files": [
       {
         "action": "modify",
-        "path": "crates/services/src/config.rs"
-      },
-      {
-        "action": "modify",
-        "path": "crates/cli/src/main.rs"
-      },
-      {
-        "action": "modify",
-        "path": "crates/server/src/lib.rs"
-      },
-      {
-        "action": "modify",
-        "path": "crates/server/src/middleware.rs"
-      },
-      {
-        "action": "modify",
-        "path": "ui/playwright.config.ts"
-      },
-      {
-        "action": "modify",
         "path": "crates/server/tests/hardening.rs"
+      },
+      {
+        "action": "modify",
+        "path": "crates/desktop/tests/native_contract.rs"
+      },
+      {
+        "action": "modify",
+        "path": ".github/workflows/desktop.yml"
       }
     ],
     "depends_on": [
       "T007"
     ],
     "acceptance_criteria": [
-      "Reject runtime overrides and disallowed origins on HTTP and sockets. Isolated tests can bind ephemeral ports without shipping a bypass.",
+      "Verify release-profile binaries reject non-23817 ports and spoofed HTTP/WebSocket origins, and packaged Tauri capabilities enforce least privilege.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -1110,7 +1067,7 @@
       "bun run check:status-plan"
     ],
     "estimate": "S",
-    "source_feature": "F053 Loopback host, fixed port and strict origin validation"
+    "source_feature": "F054 CSP, native permissions and request throttling | inferred Authorization and security"
   },
   {
     "id": "T025",
@@ -1166,14 +1123,14 @@
   },
   {
     "id": "T026",
-    "title": "Add durable effect receipts, delivery outbox and scoped external entity maps",
+    "title": "Add migration 0008 for durable effect receipts, delivery outbox and scoped external entity maps",
     "phase": 3,
     "app": "DB",
     "type": "feature",
     "files": [
       {
         "action": "create",
-        "path": "crates/db/migrations/0004_effects_and_source_map.sql"
+        "path": "crates/db/migrations/0008_effects_and_source_map.sql"
       },
       {
         "action": "modify",
@@ -1188,7 +1145,7 @@
       "T022"
     ],
     "acceptance_criteria": [
-      "Uniqueness prevents replay across restarts without merging tenants. Upgrade, rollback and integrity checks pass on existing workspaces.",
+      "Register migration 0008 after existing 0001-0007 migrations. Uniqueness prevents replay across restarts without merging tenants. Upgrade, rollback and integrity checks pass on existing workspaces.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -1201,7 +1158,7 @@
       "bun run check:status-plan"
     ],
     "estimate": "L",
-    "source_feature": "F044 Restart catch-up, recurring scheduling and exactly-once effects | F037 Self-service password reset | F191 Compatibility schema and operational source mapping"
+    "source_feature": "F044 Restart catch-up, recurring scheduling and exactly-once effects | F191 Compatibility schema and operational source mapping"
   },
   {
     "id": "T027",
@@ -1252,34 +1209,18 @@
   },
   {
     "id": "T028",
-    "title": "Deliver one-time password resets through a configured trusted mail channel",
+    "title": "Qualify trusted HTTPS mail relay delivery, bounce handling and restart replay",
     "phase": 3,
     "app": "Services",
-    "type": "fix",
+    "type": "test",
     "files": [
       {
         "action": "modify",
-        "path": "crates/services/src/oauth_and_privacy.rs"
-      },
-      {
-        "action": "modify",
-        "path": "crates/services/src/auth.rs"
-      },
-      {
-        "action": "modify",
-        "path": "crates/services/src/jobs.rs"
-      },
-      {
-        "action": "modify",
-        "path": "crates/server/src/rest_wave2.rs"
-      },
-      {
-        "action": "create",
         "path": "crates/services/src/delivery.rs"
       },
       {
         "action": "modify",
-        "path": "crates/services/src/lib.rs"
+        "path": "crates/services/src/jobs.rs"
       },
       {
         "action": "modify",
@@ -1292,7 +1233,7 @@
       "T027"
     ],
     "acceptance_criteria": [
-      "A test mailbox receives the link once. Account enumeration returns uniform responses. Expired and reused tokens fail. No credentials appear in logs or queue diagnostics.",
+      "Extend existing MailAdapter with reusable notification/digest envelope delivery, TLS verification against an HTTPS relay fixture, idempotent retry after restart and zero credential leakage in logs or diagnostics.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -1305,29 +1246,29 @@
       "bun run check:status-plan"
     ],
     "estimate": "M",
-    "source_feature": "F037 Self-service password reset"
+    "source_feature": "F105 7 · Snooze, bulk inbox actions, channel preferences and delivery | inferred Auth"
   },
   {
     "id": "T029",
-    "title": "Send newPassword and complete the browser reset journey",
+    "title": "Verify account recovery error states, throttling and disabled-relay UX in browser",
     "phase": 3,
     "app": "UI",
-    "type": "fix",
+    "type": "test",
     "files": [
       {
         "action": "modify",
         "path": "ui/src/pages/WorkspaceExtrasPages.tsx"
       },
       {
-        "action": "create",
-        "path": "ui/e2e/reset-password.spec.ts"
+        "action": "modify",
+        "path": "ui/e2e/password-reset.spec.ts"
       }
     ],
     "depends_on": [
       "T028"
     ],
     "acceptance_criteria": [
-      "Request recovery, consume the test message, change password and sign in. The old password and replayed link fail.",
+      "Extend password-reset.spec.ts to verify 429 rate-limit messages, expired-link UX and disabled-relay uniform responses without exposing implementation terms or tokens.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -1341,7 +1282,7 @@
       "bun run --cwd ui test:e2e"
     ],
     "estimate": "S",
-    "source_feature": "F037 Self-service password reset"
+    "source_feature": "F054 CSP, native permissions and request throttling | F217 Visual consistency and inclusive states"
   },
   {
     "id": "T030",
@@ -1384,14 +1325,14 @@
   },
   {
     "id": "T031",
-    "title": "Support nested teams, workspace labels, aliases and cross-team portfolios",
+    "title": "Add migration 0009 for nested teams, workspace labels, aliases and cross-team portfolios",
     "phase": 3,
     "app": "Services",
     "type": "feature",
     "files": [
       {
         "action": "create",
-        "path": "crates/db/migrations/0005_workspace_hierarchy.sql"
+        "path": "crates/db/migrations/0009_workspace_hierarchy.sql"
       },
       {
         "action": "modify",
@@ -1631,10 +1572,10 @@
   },
   {
     "id": "T036",
-    "title": "Repair initiative PATCH using name, health and targetDate",
+    "title": "Complete portfolio detail, multi-initiative associations and release-stage APIs",
     "phase": 4,
     "app": "Services",
-    "type": "fix",
+    "type": "feature",
     "files": [
       {
         "action": "modify",
@@ -1658,7 +1599,7 @@
       "T031"
     ],
     "acceptance_criteria": [
-      "Run the real migration and PATCH. Reread persisted values. Reject invalid health, unknown fields and foreign teams. Verify rollback on failure.",
+      "Build on repaired initiative PATCH to support parent/sub-initiatives, many-to-many ProjectInitiative links, project-state transitions and release-stage queries with team isolation.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -1675,10 +1616,10 @@
   },
   {
     "id": "T037",
-    "title": "Pin the public Ask request and response contract",
+    "title": "Add external requester verification, abuse throttling and status lookup for Ask intake",
     "phase": 4,
     "app": "Server",
-    "type": "fix",
+    "type": "feature",
     "files": [
       {
         "action": "modify",
@@ -1698,7 +1639,7 @@
       "T034"
     ],
     "acceptance_criteria": [
-      "Accept email, title and description. Return issueId and number. Verify accurate requester attribution, anonymous handling, revoked links and invalid input.",
+      "Build on verified Ask intake to enforce per-link and global 429 limits before DB writes, issue scoped requester status tokens and record audit entries for Ask link rotation.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -1711,7 +1652,7 @@
       "bun run check:status-plan"
     ],
     "estimate": "S",
-    "source_feature": "F103 7 · Ask links and requester intake"
+    "source_feature": "F054 CSP, native permissions and request throttling | F219 Asks portals, request discussions and approvals"
   },
   {
     "id": "T038",
@@ -1814,7 +1755,7 @@
   },
   {
     "id": "T040",
-    "title": "Exchange GitHub, Google and OIDC callback codes for verified workspace identities",
+    "title": "Replace custom SSO HMAC callbacks with openidconnect code exchange for GitHub, Google and OIDC",
     "phase": 4,
     "app": "Services",
     "type": "fix",
@@ -1842,7 +1783,7 @@
       "T031"
     ],
     "acceptance_criteria": [
-      "Enforce state, PKCE and provider-specific issuer, nonce and audience rules. Verify successful, canceled, replayed and cross-workspace callbacks with provider sandboxes.",
+      "Use declared openidconnect crate and workspace-scoped credentials with AuthCeremony state and PKCE outside SQLite write transactions. Enforce provider-specific issuer, nonce and audience checks across sandboxes.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -1859,10 +1800,10 @@
   },
   {
     "id": "T041",
-    "title": "Run scheduled rules only for the due team and interval",
+    "title": "Prove crash-recovery and missed-interval catch-up for team-scoped scheduled automations",
     "phase": 4,
     "app": "Services",
-    "type": "fix",
+    "type": "test",
     "files": [
       {
         "action": "modify",
@@ -1890,7 +1831,7 @@
       "T034"
     ],
     "acceptance_criteria": [
-      "Two teams with sub-hour rules fire once per window across restarts. A retry for one team leaves the other untouched and event order unchanged.",
+      "Build on team-scoped scheduled rules to prove crash-before-ack replay executes once per team slot via effect receipts, missed windows catch up deterministically and event handler order stays intact.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -1903,7 +1844,7 @@
       "bun run check:status-plan"
     ],
     "estimate": "M",
-    "source_feature": "F080 3 · Event-driven and scheduled rule execution"
+    "source_feature": "F044 Restart catch-up, recurring scheduling and exactly-once effects | F213 Nested automation designer, dry runs, priority and recovery"
   },
   {
     "id": "T042",
@@ -1999,11 +1940,15 @@
   },
   {
     "id": "T044",
-    "title": "Implement SCIM group membership patching and role mapping",
+    "title": "Align SCIM Groups with docs/integrations/saml-scim.md (scimGroupRoles, link-existing POST, empty-not-delete DELETE and audit)",
     "phase": 4,
     "app": "Services",
-    "type": "feature",
+    "type": "fix",
     "files": [
+      {
+        "action": "modify",
+        "path": "crates/services/src/scim.rs"
+      },
       {
         "action": "modify",
         "path": "crates/services/src/webhooks_inbound.rs"
@@ -2018,11 +1963,11 @@
       },
       {
         "action": "modify",
-        "path": "crates/server/tests/identity_integrations_contract.rs"
+        "path": "crates/server/src/rest_completion.rs"
       },
       {
         "action": "modify",
-        "path": "crates/server/src/rest_completion.rs"
+        "path": "crates/server/tests/identity_integrations_contract.rs"
       }
     ],
     "depends_on": [
@@ -2031,7 +1976,7 @@
       "T042"
     ],
     "acceptance_criteria": [
-      "Add, replace and remove users idempotently. Deprovisioning revokes access and invalid operations return SCIM errors without partial writes.",
+      "Implement Team.scimGroupRoles role mapping (never OWNER), make POST /api/scim/Groups link an existing team instead of creating an ownerless Team, make DELETE /api/scim/Groups/{id} empty non-owner memberships instead of deleting the Team row, and audit every SCIM group mutation.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -2044,7 +1989,7 @@
       "bun run check:status-plan"
     ],
     "estimate": "L",
-    "source_feature": "F134 11 · SCIM discovery, user lifecycle and groups"
+    "source_feature": "F134 11 · SCIM discovery, user lifecycle and groups | F110 8 · Filterable audit evidence for every mutation"
   },
   {
     "id": "T045",
@@ -3311,10 +3256,10 @@
   },
   {
     "id": "T071",
-    "title": "Use email and read issueId and number from Ask submissions",
+    "title": "Connect Ask rate-limit recovery, requester tracking link and revoked-link UX",
     "phase": 5,
     "app": "UI",
-    "type": "fix",
+    "type": "feature",
     "files": [
       {
         "action": "modify",
@@ -3330,7 +3275,7 @@
       "T068"
     ],
     "acceptance_criteria": [
-      "Browser success shows the correct issue number and persisted requester. Anonymous submissions, throttling and revoked links show the expected state.",
+      "Build on verified Ask submission to display requester tracking links, actionable 429 retry guidance and clear revoked-link states in browser tests.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -3344,7 +3289,7 @@
       "bun run --cwd ui test:e2e"
     ],
     "estimate": "S",
-    "source_feature": "F103 7 · Ask links and requester intake"
+    "source_feature": "F219 Asks portals, request discussions and approvals | F217 Visual consistency and inclusive states"
   },
   {
     "id": "T072",
@@ -4792,7 +4737,7 @@
         "path": "scripts/verify-desktop-artifacts.mts"
       },
       {
-        "action": "create",
+        "action": "modify",
         "path": "scripts/installer-matrix.test.ts"
       }
     ],
@@ -5421,33 +5366,29 @@
   },
   {
     "id": "T114",
-    "title": "Build workspace directory, role changes, removal and ownership transfer",
+    "title": "Add multi-workspace private-team policy, domain restrictions and delegated roles to workspace directory",
     "phase": 8,
     "app": "UI",
     "type": "feature",
     "files": [
       {
         "action": "modify",
+        "path": "ui/src/components/WorkspaceDirectory.tsx"
+      },
+      {
+        "action": "modify",
         "path": "ui/src/pages/SettingsHubPage.tsx"
       },
       {
         "action": "modify",
-        "path": "ui/src/pages/WorkspaceExtrasPages.tsx"
-      },
-      {
-        "action": "modify",
-        "path": "ui/src/App.tsx"
-      },
-      {
-        "action": "modify",
-        "path": "ui/e2e/team-settings.spec.ts"
+        "path": "ui/e2e/directory.spec.ts"
       }
     ],
     "depends_on": [
       "T113"
     ],
     "acceptance_criteria": [
-      "An owner invites and transfers control. Block last-owner removal, stale membership changes and non-admin actions.",
+      "Extend existing WorkspaceDirectory with allowed email domains, private-team policy enforcement and delegated role controls verified across multi-workspace browser tests.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -5461,7 +5402,7 @@
       "bun run --cwd ui test:e2e"
     ],
     "estimate": "M",
-    "source_feature": "F062 1 · Workspace and team admin screens"
+    "source_feature": "F216 Administrative policies, identity, credentials and operator console"
   },
   {
     "id": "T115",
@@ -5508,7 +5449,7 @@
   },
   {
     "id": "T116",
-    "title": "Qualify all ten open organization checks across two isolated workspaces",
+    "title": "Qualify all eight open organization checks across two isolated workspaces",
     "phase": 8,
     "app": "QA",
     "type": "test",
@@ -5545,7 +5486,7 @@
       "T115"
     ],
     "acceptance_criteria": [
-      "Retain real provider, SCIM, passkey and Slack sandbox results. Revoke a collaborator during an edit, check approval separation and repeat the authorization matrix after restore.",
+      "Retain real provider, SCIM, passkey and Slack sandbox results across two isolated workspaces. Revoke a collaborator during an edit, check approval separation and repeat the authorization matrix after restore.",
       "cargo fmt --all -- --check",
       "cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings",
       "cargo test --workspace --exclude verk-desktop",
@@ -5568,18 +5509,18 @@
       "cargo test -p verk-desktop"
     ],
     "estimate": "L",
-    "source_feature": "F016 WebView and browser passkey registration and login | F017 Live editing and convergence between two windows | F018 SAML test IdP login and tamper rejection | F062 1 · Workspace and team admin screens | F099 6 · Knowledge library, templates, grants and export | F114 9 · Broader proposal targets, approvals and operator UX | F131 11 · Slack integration | F134 11 · SCIM discovery, user lifecycle and groups | F136 11 · Workspace-configured GitHub, Google and generic OIDC sign-in | F167 Authorization matrix across all credential, role, resource and transport combinations | inferred Auth"
+    "source_feature": "F016 WebView and browser passkey registration and login | F018 SAML test IdP login and tamper rejection | F099 6 · Knowledge library, templates, grants and export | F114 9 · Broader proposal targets, approvals and operator UX | F131 11 · Slack integration | F134 11 · SCIM discovery, user lifecycle and groups | F136 11 · Workspace-configured GitHub, Google and generic OIDC sign-in | F167 Authorization matrix across all credential, role, resource and transport combinations | inferred Auth"
   },
   {
     "id": "T117",
-    "title": "Store scoped requests, conversations, provider installations and review state",
+    "title": "Add migration 0010 for scoped requests, conversations, provider installations and review state",
     "phase": "L8",
     "app": "DB",
     "type": "feature",
     "files": [
       {
         "action": "create",
-        "path": "crates/db/migrations/0006_portals_reviews_extensions.sql"
+        "path": "crates/db/migrations/0010_portals_reviews_extensions.sql"
       },
       {
         "action": "modify",
@@ -5952,7 +5893,7 @@
     "files": [
       {
         "action": "create",
-        "path": "crates/db/migrations/0007_agent_runs.sql"
+        "path": "crates/db/migrations/0011_agent_runs.sql"
       },
       {
         "action": "modify",
@@ -6327,7 +6268,7 @@
     "files": [
       {
         "action": "create",
-        "path": "crates/db/migrations/0008_entitlements.sql"
+        "path": "crates/db/migrations/0012_entitlements.sql"
       },
       {
         "action": "modify",

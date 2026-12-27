@@ -25,6 +25,12 @@ test("sign-in progressively requests a code and keeps service errors private", a
   await page.getByLabel("Authenticator code").fill("123456");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("try again");
+  const loginFallback = new URL("/login", page.url());
+  loginFallback.hostname = "localhost";
+  await expect(page.getByRole("link", { name: "open Verk in a supported browser" })).toHaveAttribute(
+    "href",
+    loginFallback.href,
+  );
   await expect(page.locator("body")).not.toContainText(implementation);
 });
 
@@ -97,6 +103,13 @@ test("workspace sections fit narrow windows and use product language", async ({ 
     await page.goto(`/t/${slug}/${section}`);
     await expect(page.locator("main h1")).toBeVisible();
     await expect(page.locator("body")).not.toContainText(implementation);
+    if (section === "account") {
+      const accountFallback = new URL("/account", page.url());
+      accountFallback.hostname = "localhost";
+      await expect(
+        page.getByRole("link", { name: "open Account settings in a supported browser" }),
+      ).toHaveAttribute("href", accountFallback.href);
+    }
     if (section === "settings?tab=integrations") {
       await expect(page.getByLabel("MCP server address")).toHaveValue(new URL("/api/mcp", page.url()).href);
     }

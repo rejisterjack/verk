@@ -42,6 +42,7 @@ export const destinations = [
   { group: "Resources", path: "customers", label: "Customers", Icon: IconCustomers, shortcut: "" },
   { group: "Resources", path: "insights", label: "Analytics", Icon: IconInsights, shortcut: "" },
   { group: "Resources", path: "mcp", label: "MCP Hub", Icon: IconBolt, shortcut: "G M" },
+  { group: "Resources", path: "reviews", label: "Code reviews", Icon: IconIssues, shortcut: "" },
   { group: "Resources", path: "agents", label: "Coding agents", Icon: IconAgents, shortcut: "G A" },
   { group: "More", path: "deleted", label: "Recently deleted", Icon: IconTrash, shortcut: "" },
   { group: "More", path: "account", label: "Account", Icon: IconAccount, shortcut: "" },

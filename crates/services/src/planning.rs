@@ -304,6 +304,19 @@ pub async fn update_project(
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
     let mut tx = db.begin_write().await?;
+    let result = update_project_tx(&mut tx, actor, project_id, patch, expected_revision).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+pub(crate) async fn update_project_tx(
+    tx: &mut verk_db::WriteTx,
+    actor: &TeamActor,
+    project_id: &str,
+    patch: Value,
+    expected_revision: Option<i64>,
+) -> DomainResult<Value> {
+    assert_role(actor.role, Role::Member)?;
     let current: Option<(String, String, String, Option<i64>, i64)> = sqlx::query_as(
         r#"
         SELECT "name", "summary", "status", "targetDate", "revision"
@@ -338,7 +351,7 @@ pub async fn update_project(
         Some(_) => return Err(DomainError::validation("Project summary must be a string")),
         None => current_summary,
     };
-    let status = match patch.get("status") {
+    let mut status = match patch.get("status") {
         Some(Value::String(value)) => {
             let normalized = value.to_uppercase();
             if !matches!(
@@ -361,24 +374,54 @@ pub async fn update_project(
         None => current_target,
     };
     if !patch.as_object().is_some_and(|object| {
-        object
-            .keys()
-            .any(|key| matches!(key.as_str(), "name" | "summary" | "status" | "targetDate"))
+        object.keys().any(|key| {
+            matches!(
+                key.as_str(),
+                "name" | "summary" | "status" | "statusId" | "targetDate"
+            )
+        })
     }) {
         return Err(DomainError::validation(
             "No supported project fields provided",
         ));
     }
 
+    let state = patch.get("statusId").and_then(Value::as_str);
+    if patch
+        .get("statusId")
+        .is_some_and(|v| !v.is_null() && !v.is_string())
+    {
+        return Err(DomainError::validation("Invalid project state"));
+    }
+    if let Some(id) = state {
+        let kind: String = sqlx::query_scalar(
+            "SELECT type FROM ProjectState WHERE workspaceId=? AND id=? AND archivedAt IS NULL",
+        )
+        .bind(&actor.workspace_id)
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?
+        .ok_or_else(|| DomainError::not_found("State unavailable"))?;
+        status = match kind.as_str() {
+            "started" | "paused" => "IN_PROGRESS",
+            "completed" => "COMPLETED",
+            "canceled" => "CANCELLED",
+            "planned" => "PLANNED",
+            _ => "BACKLOG",
+        }
+        .to_owned();
+    }
     let now = now_ms();
     let result = sqlx::query(
         r#"
         UPDATE "Project"
-        SET "name" = ?, "summary" = ?, "status" = ?, "targetDate" = ?,
+        SET "statusId"=CASE WHEN ? THEN ? ELSE "statusId" END, "name" = ?, "summary" = ?, "status" = ?, "targetDate" = ?,
             "revision" = "revision" + 1, "updatedAt" = ?
         WHERE "id" = ? AND "teamId" = ? AND "revision" = ? AND "archivedAt" IS NULL
         "#,
     )
+    .bind(patch.get("statusId").is_some() || patch.get("status").is_some()).bind(state)
     .bind(&name)
     .bind(&summary)
     .bind(&status)
@@ -407,7 +450,22 @@ pub async fn update_project(
             None => Err(DomainError::not_found("Project not found")),
         };
     }
-    tx.commit().await?;
+    crate::views_search::upsert_search_doc_in_tx(
+        tx,
+        &actor.team_id,
+        "project",
+        project_id,
+        None,
+        None,
+        Some(project_id),
+        None,
+        None,
+        false,
+        &name,
+        &summary,
+        None,
+    )
+    .await?;
 
     Ok(serde_json::json!({
         "id": project_id,
@@ -588,6 +646,16 @@ pub async fn list_initiatives(db: &Database, actor: &TeamActor) -> DomainResult<
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
+    let links:Vec<(String,String)>=sqlx::query_as(
+        "SELECT p.initiativeId,p.id FROM Project p WHERE p.teamId=? AND p.archivedAt IS NULL AND p.initiativeId IS NOT NULL
+         UNION SELECT pi.initiativeId,p.id FROM ProjectInitiative pi JOIN Project p ON p.id=pi.projectId WHERE p.teamId=? AND p.archivedAt IS NULL")
+        .bind(&actor.team_id).bind(&actor.team_id).fetch_all(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    let mut projects = std::collections::HashMap::<String, Vec<String>>::new();
+    for (initiative, project) in links {
+        if guest_can_see_project(actor.role, &actor.guest_project_ids, Some(&project)) {
+            projects.entry(initiative).or_default().push(project);
+        }
+    }
     Ok(rows
         .into_iter()
         .map(|(id, name, health, target, parent, created)| {
@@ -597,6 +665,7 @@ pub async fn list_initiatives(db: &Database, actor: &TeamActor) -> DomainResult<
                 "health": health,
                 "targetDate": target.map(ms_to_iso),
                 "parentId": parent,
+                    "projectIds":projects.remove(&id).unwrap_or_default(),
                 "createdAt": ms_to_iso(created),
             })
         })

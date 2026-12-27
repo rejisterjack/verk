@@ -1,4 +1,5 @@
-//! SCIM groups are teams. A directory can grant membership, never ownership.
+//! SCIM groups are existing Verk teams. A directory can grant membership, never ownership,
+//! and never creates or deletes teams directly (see docs/integrations/saml-scim.md).
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use verk_db::{Database, WriteTx};
@@ -17,6 +18,29 @@ fn display_name(value: &Value) -> DomainResult<&str> {
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.len() <= 160)
         .ok_or_else(invalid)
+}
+
+async fn write_scim_audit(
+    tx: &mut WriteTx,
+    team_id: &str,
+    action: &str,
+    target_id: &str,
+    metadata: Value,
+) -> DomainResult<()> {
+    sqlx::query(
+        "INSERT INTO AuditLog (id,teamId,workspaceId,actorLabel,action,targetType,targetId,metadata,createdAt)
+         SELECT ?,id,workspaceId,'SCIM',?,'SCIM_GROUP',?,?,? FROM Team WHERE id=?",
+    )
+    .bind(new_id())
+    .bind(action)
+    .bind(target_id)
+    .bind(metadata.to_string())
+    .bind(now_ms())
+    .bind(team_id)
+    .execute(tx.conn())
+    .await
+    .map_err(storage)?;
+    Ok(())
 }
 
 pub(crate) async fn revoke_team(tx: &mut WriteTx, user: &str, team: &str) -> DomainResult<()> {
@@ -38,7 +62,7 @@ pub(crate) async fn revoke_workspace(
     user: &str,
     workspace: &str,
 ) -> DomainResult<()> {
-    let owner:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM WorkspaceMember WHERE userId=? AND workspaceId=? AND role='OWNER' UNION ALL SELECT 1 FROM Membership m JOIN Team t ON t.id=m.teamId WHERE t.workspaceId=? AND m.userId=? AND m.role='OWNER')")
+    let owner: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM WorkspaceMember WHERE userId=? AND workspaceId=? AND role='OWNER' UNION ALL SELECT 1 FROM Membership m JOIN Team t ON t.id=m.teamId WHERE t.workspaceId=? AND m.userId=? AND m.role='OWNER')")
         .bind(user).bind(workspace).bind(workspace).bind(user).fetch_one(tx.conn()).await.map_err(storage)?;
     if owner {
         return Err(DomainError::conflict(
@@ -90,32 +114,94 @@ pub(crate) async fn revoke_account(tx: &mut WriteTx, user: &str) -> DomainResult
     Ok(())
 }
 
+/// Resolves the default role mapped from `Team.scimGroupRoles` for a group display name.
+/// Only `MEMBER` or `ADMIN` are honored; `OWNER` is never assigned through SCIM.
+async fn mapped_scim_group_role(tx: &mut WriteTx, team: &str) -> DomainResult<Option<String>> {
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as(r#"SELECT "name", "scimGroupRoles" FROM "Team" WHERE "id" = ?"#)
+            .bind(team)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(storage)?;
+    let Some((team_name, Some(raw_roles))) = row else {
+        return Ok(None);
+    };
+    let Ok(map) = serde_json::from_str::<Value>(&raw_roles) else {
+        return Ok(None);
+    };
+    let role = map
+        .as_object()
+        .and_then(|obj| {
+            obj.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(&team_name))
+                .and_then(|(_, v)| v.as_str())
+        })
+        .map(|r| r.trim().to_ascii_uppercase())
+        .filter(|r| matches!(r.as_str(), "MEMBER" | "ADMIN"));
+    Ok(role)
+}
+
+/// `POST /api/scim/Groups` — links to an existing team in the workspace by `externalId`
+/// (team id, slug, or key) or case-insensitive `displayName`, then applies any supplied `members`.
+/// Never creates an ownerless team (docs/integrations/saml-scim.md).
 pub async fn scim_create_group(
     db: &Database,
     workspace: &str,
     body: &Value,
 ) -> DomainResult<Value> {
     let name = display_name(&body["displayName"])?;
-    let id = new_id();
-    let slug = format!("directory-{id}");
-    let key = format!("G{}", id[id.len() - 7..].to_ascii_uppercase());
+    let external_id = body
+        .get("externalId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
     let mut tx = db.begin_write().await?;
-    sqlx::query("INSERT INTO Team(id,name,slug,key,workspaceId,updatedAt) VALUES(?,?,?,?,?,?)")
-        .bind(&id)
-        .bind(name)
-        .bind(slug)
-        .bind(key)
-        .bind(workspace)
-        .bind(now_ms())
-        .execute(tx.conn())
-        .await
-        .map_err(storage)?;
-    crate::teams::initialize_workflow(&mut tx, &id).await?;
+    // Never fall through to an unrelated display-name match for an explicit team ID.
+    let selector = external_id.unwrap_or(name);
+    let candidates: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM Team WHERE workspaceId=? AND
+          ((? AND (id=? OR lower(key)=lower(?))) OR lower(slug)=lower(?) OR
+           (NOT ? AND lower(name)=lower(?))) LIMIT 2",
+    )
+    .bind(workspace)
+    .bind(external_id.is_some())
+    .bind(selector)
+    .bind(selector)
+    .bind(selector)
+    .bind(external_id.is_some())
+    .bind(selector)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(storage)?;
+    let team_id = match candidates.as_slice() {
+        [] => {
+            return Err(DomainError::not_found(
+                "No existing team matches SCIM Group",
+            ));
+        }
+        [id] => id.clone(),
+        _ => {
+            return Err(DomainError::conflict(
+                "Ambiguous SCIM group. Use the team ID.",
+                None,
+            ));
+        }
+    };
+
     if let Some(members) = body.get("members") {
-        change_members(&mut tx, workspace, &id, "add", members).await?;
+        change_members(&mut tx, workspace, &team_id, "add", members).await?;
     }
+    write_scim_audit(
+        &mut tx,
+        &team_id,
+        "scim.group.linked",
+        &team_id,
+        json!({ "displayName": name, "externalId": external_id }),
+    )
+    .await?;
     tx.commit().await?;
-    scim_get_group(db, workspace, &id).await
+    scim_get_group(db, workspace, &team_id).await
 }
 
 pub async fn scim_get_group(db: &Database, workspace: &str, team: &str) -> DomainResult<Value> {
@@ -126,7 +212,7 @@ pub async fn scim_get_group(db: &Database, workspace: &str, team: &str) -> Domai
         .await
         .map_err(storage)?
         .ok_or_else(|| DomainError::not_found("SCIM Group not found"))?;
-    let rows:Vec<(String,String,String)>=sqlx::query_as("SELECT m.userId,u.email,m.role FROM Membership m JOIN User u ON u.id=m.userId WHERE m.teamId=? ORDER BY m.userId")
+    let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT m.userId,u.email,m.role FROM Membership m JOIN User u ON u.id=m.userId WHERE m.teamId=? ORDER BY m.userId")
         .bind(team).fetch_all(db.reader()).await.map_err(storage)?;
     Ok(
         json!({"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],"id":team,"displayName":name,
@@ -143,10 +229,8 @@ async fn remove(tx: &mut WriteTx, team: &str, user: &str) -> DomainResult<()> {
             .await
             .map_err(storage)?;
     if role.as_deref() == Some("OWNER") {
-        return Err(DomainError::conflict(
-            "Transfer team ownership before removing this member",
-            None,
-        ));
+        // Per docs/integrations/saml-scim.md: owners are never removed or demoted by SCIM.
+        return Ok(());
     }
     revoke_team(tx, user, team).await?;
     sqlx::query("DELETE FROM Membership WHERE teamId=? AND userId=?")
@@ -158,6 +242,31 @@ async fn remove(tx: &mut WriteTx, team: &str, user: &str) -> DomainResult<()> {
     Ok(())
 }
 
+async fn resolve_member_user_id(
+    tx: &mut WriteTx,
+    workspace: &str,
+    raw_value: &str,
+) -> DomainResult<Option<(String, String)>> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        r#"
+        SELECT u."id", w."role"
+        FROM "WorkspaceMember" w
+        JOIN "User" u ON u."id" = w."userId"
+        WHERE w."workspaceId" = ?
+          AND u."disabled" = 0
+          AND (u."id" = ? OR lower(u."email") = lower(?))
+        LIMIT 1
+        "#,
+    )
+    .bind(workspace)
+    .bind(raw_value)
+    .bind(raw_value)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(storage)?;
+    Ok(row)
+}
+
 async fn change_members(
     tx: &mut WriteTx,
     workspace: &str,
@@ -166,46 +275,78 @@ async fn change_members(
     value: &Value,
 ) -> DomainResult<()> {
     let members = value.as_array().ok_or_else(invalid)?;
+    let group_mapped_role = mapped_scim_group_role(tx, team).await?;
     let mut seen = BTreeSet::new();
     for member in members {
-        let user = member["value"]
+        let raw_val = member["value"]
             .as_str()
+            .map(str::trim)
             .filter(|v| !v.is_empty())
             .ok_or_else(invalid)?;
-        if !seen.insert(user) {
+        if member.get("role").is_some_and(|role| {
+            !matches!(
+                role.as_str().unwrap_or("").to_ascii_uppercase().as_str(),
+                "GUEST" | "MEMBER" | "ADMIN"
+            )
+        }) {
             return Err(invalid());
         }
         if op == "remove" {
-            remove(tx, team, user).await?;
+            let user_id = resolve_member_user_id(tx, workspace, raw_val)
+                .await?
+                .map(|(uid, _)| uid)
+                .unwrap_or_else(|| raw_val.to_string());
+            remove(tx, team, &user_id).await?;
             continue;
         }
-        let (workspace_role,current):(String,Option<String>)=sqlx::query_as(
-            "SELECT w.role,m.role FROM WorkspaceMember w JOIN User u ON u.id=w.userId LEFT JOIN Membership m ON m.userId=u.id AND m.teamId=? WHERE w.workspaceId=? AND w.userId=? AND u.disabled=0")
-            .bind(team).bind(workspace).bind(user).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(invalid)?;
-        let default = if workspace_role == "GUEST" {
+        let Some((user, workspace_role)) = resolve_member_user_id(tx, workspace, raw_val).await?
+        else {
+            // Per docs/integrations/saml-scim.md: unknown users are skipped, not created.
+            continue;
+        };
+        if !seen.insert(user.clone()) {
+            continue;
+        }
+        let current: Option<String> =
+            sqlx::query_scalar("SELECT role FROM Membership WHERE userId=? AND teamId=?")
+                .bind(&user)
+                .bind(team)
+                .fetch_optional(tx.conn())
+                .await
+                .map_err(storage)?;
+        if current.as_deref() == Some("OWNER") {
+            // Owners are never demoted by SCIM.
+            continue;
+        }
+        let default_role = if workspace_role == "GUEST" {
             "GUEST"
+        } else if let Some(mapped) = group_mapped_role.as_deref() {
+            if mapped == "ADMIN" && matches!(workspace_role.as_str(), "ADMIN" | "OWNER") {
+                "ADMIN"
+            } else {
+                "MEMBER"
+            }
         } else {
             "MEMBER"
         };
         let role = match member.get("role") {
             Some(v) => v.as_str().ok_or_else(invalid)?.to_ascii_uppercase(),
-            None => current.as_deref().unwrap_or(default).to_owned(),
+            None => current.as_deref().unwrap_or(default_role).to_owned(),
         };
         if current.as_deref() == Some(role.as_str()) {
             continue;
         }
-        if current.as_deref() == Some("OWNER")
-            || !matches!(role.as_str(), "MEMBER" | "GUEST" | "ADMIN")
+        if !matches!(role.as_str(), "MEMBER" | "GUEST" | "ADMIN")
             || (workspace_role == "GUEST" && role != "GUEST")
             || (role == "ADMIN" && !matches!(workspace_role.as_str(), "ADMIN" | "OWNER"))
         {
             return Err(invalid());
         }
         if current.is_some() {
-            revoke_team(tx, user, team).await?;
+            revoke_team(tx, &user, team).await?;
         }
         sqlx::query("INSERT INTO Membership(id,userId,teamId,role,guestProjectIds,updatedAt) VALUES(?,?,?,?,'[]',?) ON CONFLICT(userId,teamId) DO UPDATE SET role=excluded.role,guestProjectIds='[]',updatedAt=excluded.updatedAt")
-            .bind(new_id()).bind(user).bind(team).bind(role).bind(now_ms()).execute(tx.conn()).await.map_err(storage)?;
+            .bind(new_id()).bind(&user).bind(team).bind(role).bind(now_ms()).execute(tx.conn()).await.map_err(storage)?;
     }
     if op == "replace" {
         let current: Vec<String> =
@@ -215,7 +356,7 @@ async fn change_members(
                 .await
                 .map_err(storage)?;
         for user in current {
-            if !seen.contains(user.as_str()) {
+            if !seen.contains(&user) {
                 remove(tx, team, &user).await?;
             }
         }
@@ -250,7 +391,14 @@ async fn apply(
             let filter = regex::Regex::new(r#"(?i)^members\[\s*value\s+eq\s+"([^"]+)"\s*\]$"#)
                 .map_err(|_| invalid())?;
             let captures = filter.captures(path).ok_or_else(invalid)?;
-            remove(tx, team, &captures[1]).await?;
+            change_members(
+                tx,
+                workspace,
+                team,
+                "remove",
+                &json!([{"value":&captures[1]}]),
+            )
+            .await?;
         }
         _ => return Err(invalid()),
     }
@@ -326,7 +474,6 @@ pub async fn scim_update_group(
             }
         }
     } else {
-        // Keep the existing direct PATCH form for clients without a PatchOp wrapper.
         let fields = body
             .as_object()
             .filter(|o| !o.is_empty())
@@ -335,6 +482,55 @@ pub async fn scim_update_group(
             apply(&mut tx, workspace, team, "replace", path, value).await?;
         }
     }
+    write_scim_audit(
+        &mut tx,
+        team,
+        if put {
+            "scim.group.replaced"
+        } else {
+            "scim.group.patched"
+        },
+        team,
+        json!({ "workspaceId": workspace }),
+    )
+    .await?;
     tx.commit().await?;
     scim_get_group(db, workspace, team).await
+}
+
+/// `DELETE /api/scim/Groups/{id}` — empties all non-owner memberships from the team
+/// and revokes their team-scoped credentials without deleting the Team itself.
+pub async fn scim_delete_group(db: &Database, workspace: &str, group_id: &str) -> DomainResult<()> {
+    let mut tx = db.begin_write().await?;
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Team WHERE id=? AND workspaceId=?)")
+            .bind(group_id)
+            .bind(workspace)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(storage)?;
+    if !exists {
+        return Err(DomainError::not_found("SCIM Group not found"));
+    }
+    let non_owners: Vec<String> = sqlx::query_scalar(
+        r#"SELECT "userId" FROM "Membership" WHERE "teamId" = ? AND "role" <> 'OWNER'"#,
+    )
+    .bind(group_id)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(storage)?;
+    let removed_count = non_owners.len();
+    for uid in non_owners {
+        remove(&mut tx, group_id, &uid).await?;
+    }
+    write_scim_audit(
+        &mut tx,
+        group_id,
+        "scim.group.emptied",
+        group_id,
+        json!({ "removedNonOwners": removed_count }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }

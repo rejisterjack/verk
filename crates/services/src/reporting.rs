@@ -724,7 +724,56 @@ pub async fn record_audit(
     summary: &str,
 ) -> DomainResult<()> {
     let mut tx = db.begin_write().await?;
-    let _ = sqlx::query(
+    audit_tx(
+        &mut tx,
+        team_id,
+        workspace_id,
+        actor_id,
+        actor_label,
+        action,
+        target_type,
+        target_id,
+        summary,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(crate) async fn actor_audit_tx(
+    tx: &mut verk_db::WriteTx,
+    actor: &TeamActor,
+    action: &str,
+    target_type: &str,
+    target_id: &str,
+    summary: &str,
+) -> DomainResult<()> {
+    audit_tx(
+        tx,
+        &actor.team_id,
+        Some(&actor.workspace_id),
+        Some(&actor.principal.user_id),
+        actor.principal.name.as_deref().unwrap_or("Team member"),
+        action,
+        target_type,
+        Some(target_id),
+        summary,
+    )
+    .await
+}
+
+async fn audit_tx(
+    tx: &mut verk_db::WriteTx,
+    team_id: &str,
+    workspace_id: Option<&str>,
+    actor_id: Option<&str>,
+    actor_label: &str,
+    action: &str,
+    target_type: &str,
+    target_id: Option<&str>,
+    summary: &str,
+) -> DomainResult<()> {
+    sqlx::query(
         r#"
         INSERT INTO "AuditLog"
             ("id", "teamId", "workspaceId", "actorId", "actorLabel", "action",
@@ -743,8 +792,8 @@ pub async fn record_audit(
     .bind(summary)
     .bind(now_ms())
     .execute(tx.conn())
-    .await;
-    tx.commit().await?;
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     Ok(())
 }
 

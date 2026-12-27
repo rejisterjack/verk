@@ -34,6 +34,7 @@ export interface Issue {
   assigneeId: string | null;
   projectId: string | null;
   cycleId: string | null;
+  parentId?: string | null;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -96,12 +97,15 @@ export class VerkApiError extends Error {
   code: string;
   currentRevision?: number;
 
-  constructor(status: number, body: ApiErrorShape) {
+  retryAfterSeconds?: number;
+
+  constructor(status: number, body: ApiErrorShape, retryAfter?: string | null) {
     super(messageFor(status, body));
     this.needsCode = status === 401 && body.error === "Two-factor authentication code required";
     this.status = status;
     this.code = body.code || "UNKNOWN";
     this.currentRevision = body.currentRevision;
+    if (retryAfter && /^\d+$/.test(retryAfter)) this.retryAfterSeconds = Math.max(1, Number(retryAfter));
   }
 }
 
@@ -126,7 +130,7 @@ export async function apiFetch<T>(
     const body: ApiErrorShape = await resp
       .json()
       .catch(() => ({ error: resp.statusText, code: "HTTP_ERROR" }));
-    throw new VerkApiError(resp.status, body);
+    throw new VerkApiError(resp.status, body, resp.headers.get("Retry-After"));
   }
   const ct = resp.headers.get("content-type") ?? "";
   if (ct.includes("application/json")) {
@@ -136,10 +140,7 @@ export async function apiFetch<T>(
 }
 
 /** Optional Tauri v2 IPC bridge — gracefully returns null when running in a normal browser. */
-export async function invokeTauri<T>(
-  cmd: string,
-  args?: Record<string, unknown>,
-): Promise<T | null> {
+export async function invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
   const internals = (
     window as unknown as {
       __TAURI_INTERNALS__?: {

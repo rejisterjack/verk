@@ -409,6 +409,7 @@ pub async fn notification_preferences_put(
             optional_string_array(&body, "mutedTypes")?,
             optional_string_array(&body, "emailMuted")?,
             optional_string_array(&body, "browserMuted")?,
+            body.get("emailMode").and_then(Value::as_str),
         )
         .await?,
     ))

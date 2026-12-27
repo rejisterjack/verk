@@ -5,7 +5,7 @@ use verk_domain::{
     ms_to_iso, new_id, now_ms, verify_webhook_signature,
 };
 
-use crate::issues::{CreateIssueInput, UpdateIssueInput, create_issue, update_issue};
+use crate::issues::{CreateIssueInput, UpdateIssueInput, create_issue_tx, update_issue};
 use crate::reporting::{get_flow_report, get_team_analytics};
 use crate::secrets::SecretStore;
 
@@ -613,13 +613,14 @@ pub async fn update_initiative(
         .as_object()
         .ok_or_else(|| DomainError::validation("Expected an initiative patch"))?;
     if patch.is_empty()
-        || patch
-            .keys()
-            .any(|k| !matches!(k.as_str(), "name" | "health" | "targetDate"))
+        || patch.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "name" | "health" | "targetDate" | "parentId" | "projectIds"
+            )
+        })
     {
-        return Err(DomainError::validation(
-            "Expected name, health or targetDate",
-        ));
+        return Err(DomainError::validation("Unsupported initiative change"));
     }
     let name = patch
         .get("name")
@@ -648,16 +649,82 @@ pub async fn update_initiative(
     };
     // Omitted dates are preserved, explicit null clears a date.
     let mut tx = db.begin_write().await?;
+    let parent = match patch.get("parentId") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let id = value
+                .as_str()
+                .ok_or_else(|| DomainError::validation("Invalid parent"))?;
+            let (exists,cycle):(bool,bool)=sqlx::query_as("WITH RECURSIVE ancestors(id,parentId) AS (
+                SELECT id,parentId FROM Initiative WHERE teamId=? AND id=?
+                UNION SELECT i.id,i.parentId FROM Initiative i JOIN ancestors a ON i.id=a.parentId WHERE i.teamId=?
+            ) SELECT EXISTS(SELECT 1 FROM ancestors), EXISTS(SELECT 1 FROM ancestors WHERE id=?)")
+                .bind(&actor.team_id).bind(id).bind(&actor.team_id).bind(initiative_id)
+                .fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+            if !exists || cycle {
+                return Err(DomainError::validation(
+                    "Choose a parent in this team outside this initiative's descendants",
+                ));
+            }
+            Some(id)
+        }
+    };
     let (name, health, date, parent, created): (String, String, Option<i64>, Option<String>, i64) = sqlx::query_as(
         r#"UPDATE "Initiative" SET "name" = COALESCE(?, "name"),
            "health" = COALESCE(?, "health"), "targetDate" = CASE WHEN ? THEN ? ELSE "targetDate" END,
+           "parentId"=CASE WHEN ? THEN ? ELSE "parentId" END,
            "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?
            RETURNING "name", "health", "targetDate", "parentId", "createdAt""#,
     )
     .bind(name).bind(health).bind(patch.contains_key("targetDate")).bind(target)
-    .bind(now_ms()).bind(initiative_id).bind(&actor.team_id)
+    .bind(patch.contains_key("parentId")).bind(parent).bind(now_ms()).bind(initiative_id).bind(&actor.team_id)
     .fetch_optional(tx.conn()).await.map_err(|e| DomainError::Internal(e.to_string()))?
     .ok_or_else(|| DomainError::not_found("Initiative not found"))?;
+    if let Some(values) = patch.get("projectIds") {
+        let projects = values
+            .as_array()
+            .ok_or_else(|| DomainError::validation("Expected project IDs"))?;
+        let mut desired = std::collections::BTreeSet::new();
+        for project in projects {
+            let id = project
+                .as_str()
+                .ok_or_else(|| DomainError::validation("Invalid project"))?;
+            desired.insert(id.to_owned());
+        }
+        let current:Vec<String>=sqlx::query_scalar("SELECT id FROM Project WHERE teamId=? AND archivedAt IS NULL AND
+            (initiativeId=? OR EXISTS(SELECT 1 FROM ProjectInitiative pi WHERE pi.projectId=Project.id AND pi.initiativeId=?))")
+            .bind(&actor.team_id).bind(initiative_id).bind(initiative_id).fetch_all(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+        for id in current {
+            if desired.remove(&id) {
+                continue;
+            }
+            sqlx::query("DELETE FROM ProjectInitiative WHERE projectId=? AND initiativeId=?")
+                .bind(&id)
+                .bind(initiative_id)
+                .execute(tx.conn())
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+            sqlx::query("UPDATE Project SET initiativeId=CASE WHEN initiativeId=? THEN
+                (SELECT pi.initiativeId FROM ProjectInitiative pi JOIN Initiative i ON i.id=pi.initiativeId WHERE pi.projectId=? AND i.teamId=? ORDER BY pi.sortOrder,pi.createdAt LIMIT 1)
+                ELSE initiativeId END,revision=revision+1,updatedAt=? WHERE id=? AND teamId=?")
+                .bind(initiative_id).bind(&id).bind(&actor.team_id).bind(now_ms()).bind(&id).bind(&actor.team_id)
+                .execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+        }
+        for id in desired {
+            let changed=sqlx::query("UPDATE Project SET initiativeId=coalesce(initiativeId,?),revision=revision+1,updatedAt=? WHERE id=? AND teamId=? AND archivedAt IS NULL")
+                .bind(initiative_id).bind(now_ms()).bind(&id).bind(&actor.team_id).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+            if changed.rows_affected() == 0 {
+                return Err(DomainError::not_found("Project not available in this team"));
+            }
+            sqlx::query("INSERT INTO ProjectInitiative(id,projectId,initiativeId) VALUES(?,?,?)")
+                .bind(new_id())
+                .bind(id)
+                .bind(initiative_id)
+                .execute(tx.conn())
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+        }
+    }
     tx.commit().await?;
     Ok(json!({
         "id": initiative_id, "teamId": actor.team_id, "name": name, "health": health,
@@ -698,12 +765,13 @@ pub async fn get_release(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
         Option<i64>,
         Option<i64>,
         i64,
     )> = sqlx::query_as(
         r#"
-        SELECT "id", "name", "description", "version", "commitSha", "pipelineId",
+        SELECT "id", "name", "description", "version", "commitSha", "pipelineId", "stageId",
                "targetDate", "completedAt", "revision"
         FROM "Release" WHERE "id" = ? AND "teamId" = ?
         "#,
@@ -713,7 +781,8 @@ pub async fn get_release(
     .fetch_optional(db.reader())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let Some((id, name, desc, version, commit, pipeline, target, completed, rev)) = row else {
+    let Some((id, name, desc, version, commit, pipeline, stage, target, completed, rev)) = row
+    else {
         return Err(DomainError::not_found("Release not found"));
     };
     Ok(json!({
@@ -724,6 +793,7 @@ pub async fn get_release(
         "version": version,
         "commitSha": commit,
         "pipelineId": pipeline,
+        "stageId":stage,
         "targetDate": target.map(ms_to_iso),
         "completedAt": completed.map(ms_to_iso),
         "revision": rev,
@@ -750,42 +820,87 @@ pub async fn update_release(
         .and_then(Value::as_str)
         .unwrap_or_else(|| cur["description"].as_str().unwrap_or(""))
         .to_string();
-    let version = body
-        .get("version")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
-        .or_else(|| cur["version"].as_str().map(ToOwned::to_owned));
-    let commit_sha = body
-        .get("commitSha")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
-        .or_else(|| cur["commitSha"].as_str().map(ToOwned::to_owned));
-    let completed = if body.get("completed").and_then(Value::as_bool) == Some(true) {
-        Some(now_ms())
+    let optional = |key: &str| -> DomainResult<Option<String>> {
+        match body.get(key).unwrap_or(&cur[key]) {
+            Value::Null => Ok(None),
+            Value::String(v) => Ok(Some(v.trim().to_owned()).filter(|v| !v.is_empty())),
+            _ => Err(DomainError::validation("Expected text or null")),
+        }
+    };
+    let version = optional("version")?;
+    let commit = optional("commitSha")?;
+    let pipeline = optional("pipelineId")?;
+    let stage = optional("stageId")?;
+    let target = optional("targetDate")?
+        .map(|date| {
+            verk_domain::parse_iso_to_ms(&date)
+                .ok_or_else(|| DomainError::validation("Invalid target date"))
+        })
+        .transpose()?;
+    let revision = body
+        .get("revision")
+        .unwrap_or(&cur["revision"])
+        .as_i64()
+        .ok_or_else(|| DomainError::validation("Invalid revision"))?;
+    if cur["revision"].as_i64() != Some(revision) {
+        return Err(DomainError::conflict(
+            "Release changed",
+            cur["revision"].as_i64(),
+        ));
+    }
+    let now = now_ms();
+    let mut tx = db.begin_write().await?;
+    if let Some(id) = &pipeline {
+        let valid: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Pipeline WHERE id=? AND teamId=?)")
+                .bind(id)
+                .bind(&actor.team_id)
+                .fetch_one(tx.conn())
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if !valid {
+            return Err(DomainError::not_found("Pipeline unavailable"));
+        }
+    }
+    let stage_type: Option<String> = if let Some(id) = &stage {
+        Some(
+            sqlx::query_scalar(
+                "SELECT type FROM PipelineStage WHERE id=? AND teamId=? AND pipelineId IS ?",
+            )
+            .bind(id)
+            .bind(&actor.team_id)
+            .bind(&pipeline)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?
+            .ok_or_else(|| DomainError::validation("Choose a stage belonging to this pipeline"))?,
+        )
     } else {
         None
     };
-    let now = now_ms();
-    let mut tx = db.begin_write().await?;
-    sqlx::query(
-        r#"
-        UPDATE "Release"
-        SET "name" = ?, "description" = ?, "version" = ?, "commitSha" = ?,
-            "completedAt" = COALESCE(?, "completedAt"), "revision" = "revision" + 1, "updatedAt" = ?
-        WHERE "id" = ? AND "teamId" = ?
-        "#,
-    )
-    .bind(&name)
-    .bind(&desc)
-    .bind(&version)
-    .bind(&commit_sha)
-    .bind(completed)
-    .bind(now)
-    .bind(release_id)
-    .bind(&actor.team_id)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let completed = if stage_type.is_some() {
+        Some(stage_type.as_deref() == Some("completed"))
+    } else {
+        body.get("completed").and_then(Value::as_bool)
+    };
+    let changed=sqlx::query("UPDATE Release SET name=?,description=?,version=?,commitSha=?,pipelineId=?,stageId=?,targetDate=?,
+        completedAt=CASE WHEN ? IS NULL THEN completedAt WHEN ? THEN coalesce(completedAt,?) ELSE NULL END,
+        startedAt=CASE WHEN ? THEN coalesce(startedAt,?) ELSE startedAt END,
+        canceledAt=CASE WHEN ? THEN coalesce(canceledAt,?) ELSE NULL END,
+        revision=revision+1,updatedAt=? WHERE id=? AND teamId=? AND revision=?")
+        .bind(&name).bind(&desc).bind(&version).bind(&commit).bind(&pipeline).bind(&stage).bind(target)
+        .bind(completed).bind(completed).bind(now)
+        .bind(matches!(stage_type.as_deref(),Some("started"|"completed"))).bind(now)
+        .bind(stage_type.as_deref()==Some("canceled")).bind(now)
+        .bind(now).bind(release_id).bind(&actor.team_id).bind(revision)
+        .execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    if changed.rows_affected() != 1 {
+        return Err(DomainError::conflict("Release changed", None));
+    }
+    sqlx::query("INSERT INTO ReleaseHistory(id,releaseId,actorId,action,entries,createdAt) VALUES(?,?,?,'updated',?,?)")
+        .bind(new_id()).bind(release_id).bind(&actor.principal.user_id)
+        .bind(json!({"stageId":stage,"version":version,"commitSha":commit,"revision":revision+1}).to_string())
+        .bind(now).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
     get_release(db, actor, release_id).await
 }
@@ -1362,49 +1477,103 @@ pub async fn delete_approval_policy(
 // ---------------------------------------------------------------------------
 
 async fn resolve_team_inbound_actor(db: &Database, team_id: &str) -> DomainResult<TeamActor> {
-    let row: Option<(
-        String,
-        String,
-        String,
-        Option<String>,
-        String,
-        Option<String>,
-    )> = sqlx::query_as(
-        r#"
-            SELECT tm."userId", u."email", t."workspaceId", u."name", t."slug", t."key"
-            FROM "Membership" tm
-            INNER JOIN "User" u ON u."id" = tm."userId"
-            INNER JOIN "Team" t ON t."id" = tm."teamId"
-            WHERE tm."teamId" = ?
-            ORDER BY CASE tm."role" WHEN 'OWNER' THEN 0 WHEN 'ADMIN' THEN 1 ELSE 2 END ASC
-            LIMIT 1
-            "#,
+    let (user_id, email, name): (String, String, Option<String>) = sqlx::query_as(
+        "SELECT u.id,u.email,u.name FROM Membership m JOIN User u ON u.id=m.userId
+         WHERE m.teamId=? AND u.disabled=0 AND m.role IN ('OWNER','ADMIN','MEMBER')
+         ORDER BY CASE m.role WHEN 'OWNER' THEN 0 WHEN 'ADMIN' THEN 1 ELSE 2 END, u.id LIMIT 1",
     )
     .bind(team_id)
     .fetch_optional(db.reader())
     .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    .map_err(intake_storage)?
+    .ok_or_else(|| DomainError::forbidden("No active team member for intake"))?;
+    inbound_actor(db, team_id, user_id, email, name).await
+}
 
-    let Some((user_id, email, workspace_id, name, team_slug, team_key)) = row else {
-        return Err(DomainError::not_found("Team not found"));
+async fn inbound_actor(
+    db: &Database,
+    team_id: &str,
+    user_id: String,
+    email: String,
+    name: Option<String>,
+) -> DomainResult<TeamActor> {
+    let principal = Principal {
+        user_id,
+        email,
+        name,
+        via: verk_domain::AuthVia::ApiKey,
+        api_key_id: None,
+        service_account_id: None,
+        scopes: vec!["issues:write".into()],
     };
-    Ok(TeamActor {
-        principal: Principal {
-            user_id,
-            email,
-            name,
-            via: verk_domain::AuthVia::ApiKey,
-            api_key_id: None,
-            service_account_id: None,
-            scopes: vec!["*".to_string()],
-        },
-        team_id: team_id.to_string(),
-        team_slug,
-        team_key: team_key.unwrap_or_else(|| "TEAM".to_string()),
-        workspace_id,
-        role: Role::Admin,
-        guest_project_ids: Vec::new(),
-    })
+    let actor =
+        crate::auth::resolve_team_actor(db, principal, team_id, Role::Member, Some(Role::Member))
+            .await?;
+    if actor.team_id != team_id {
+        return Err(DomainError::forbidden("Team mismatch"));
+    }
+    Ok(actor)
+}
+
+fn intake_storage(_: sqlx::Error) -> DomainError {
+    DomainError::Internal("Could not persist inbound delivery".into())
+}
+
+// Check the receipt only after acquiring the serialized writer. A competing delivery
+// either sees the committed issue or retries the entire rolled-back operation.
+struct Delivery<'a> {
+    actor: &'a TeamActor,
+    kind: &'static str,
+    key: String,
+}
+
+impl<'a> Delivery<'a> {
+    fn new(actor: &'a TeamActor, kind: &'static str, id: &str) -> DomainResult<Self> {
+        let id = id.trim();
+        if id.is_empty() || id.len() > 512 {
+            return Err(DomainError::validation("A delivery identifier is required"));
+        }
+        Ok(Self {
+            actor,
+            kind,
+            key: format!("{}:{id}", actor.team_id),
+        })
+    }
+    async fn replay(&self, tx: &mut verk_db::WriteTx) -> DomainResult<Option<Value>> {
+        let provider = match self.kind {
+            "email_intake" => "email",
+            "sentry_intake" => "sentry",
+            _ => "slack",
+        };
+        crate::connectors::allow_intake_tx(tx, &self.actor.workspace_id, provider, false).await?;
+        let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Membership m JOIN User u ON m.userId=u.id JOIN Team t ON t.id=m.teamId WHERE u.id=? AND u.disabled=0 AND t.id=? AND t.workspaceId=? AND m.role IN ('OWNER','ADMIN','MEMBER'))")
+        .bind(&self.actor.principal.user_id).bind(&self.actor.team_id).bind(&self.actor.workspace_id)
+        .fetch_one(tx.conn()).await.map_err(intake_storage)?;
+        if !active {
+            return Err(DomainError::forbidden("Member no longer active"));
+        }
+        let id:Option<String>=sqlx::query_scalar("SELECT json_extract(payloadJson,'$.issueId') FROM EffectReceipt WHERE workspaceId=? AND effectKind=? AND dedupeKey=?")
+        .bind(&self.actor.workspace_id).bind(self.kind).bind(&self.key)
+        .fetch_optional(tx.conn()).await.map_err(intake_storage)?;
+        Ok(id.map(|id| json!({"ok":true,"deduplicated":true,"issueId":id})))
+    }
+
+    async fn commit(
+        &self,
+        db: &Database,
+        mut tx: verk_db::WriteTx,
+        id: &str,
+        event: crate::events::DomainEventRecord,
+    ) -> DomainResult<crate::issues::IssueDto> {
+        let now = now_ms();
+        sqlx::query("INSERT INTO EffectReceipt (id,workspaceId,effectKind,dedupeKey,status,payloadJson,createdAt,updatedAt) VALUES(?,?,?,?,'completed',?,?,?)")
+        .bind(new_id()).bind(&self.actor.workspace_id).bind(self.kind).bind(&self.key)
+        .bind(json!({"issueId":id,"actorId":self.actor.principal.user_id}).to_string()).bind(now).bind(now)
+        .execute(tx.conn()).await.map_err(intake_storage)?;
+        tx.commit().await?;
+        crate::events::dispatch_domain_event(db, false, &event).await;
+        crate::issues::get_issue(db, self.actor, id).await
+    }
 }
 
 async fn resolve_provider_secret_for_team(
@@ -1444,8 +1613,37 @@ async fn resolve_provider_secret_for_team(
     )))
 }
 
+fn is_email_auto_loop(payload: &Value, sender: &str) -> bool {
+    let sender_lc = sender.to_ascii_lowercase();
+    if sender_lc.contains("mailer-daemon@")
+        || sender_lc.contains("postmaster@")
+        || sender_lc.starts_with("noreply@")
+        || sender_lc.starts_with("no-reply@")
+    {
+        return true;
+    }
+    let headers = payload.get("headers").and_then(Value::as_object);
+    if let Some(h) = headers {
+        for (k, v) in h {
+            let kl = k.to_ascii_lowercase();
+            let vl = v.as_str().unwrap_or("").to_ascii_lowercase();
+            if kl == "auto-submitted" && !vl.is_empty() && vl != "no" {
+                return true;
+            }
+            if kl == "precedence" && matches!(vl.as_str(), "bulk" | "junk" | "auto_reply") {
+                return true;
+            }
+            if kl == "x-auto-response-suppress" && !vl.is_empty() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Authenticated email-to-issue intake (`POST /api/teams/{teamId}/email`).
-/// Verifies HMAC-SHA256 signature and deduplicates by `messageId`.
+/// Supports both HMAC-SHA256 (`X-Verk-Signature`) and documented Bearer token (`Authorization: Bearer ...`),
+/// suppresses auto-responder loops, deduplicates durably via `EffectReceipt`, and links matching Customers.
 pub async fn ingest_email_to_issue(
     db: &Database,
     secrets: &SecretStore,
@@ -1456,12 +1654,28 @@ pub async fn ingest_email_to_issue(
     let secret =
         resolve_provider_secret_for_team(db, secrets, team_id, "email", "EMAIL_INTAKE_SECRET")
             .await?;
-    let sig = signature_header
-        .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| DomainError::unauthorized("Missing X-Verk-Signature header"))?;
-    if !verify_webhook_signature(&secret, raw_body, sig) {
-        return Err(DomainError::unauthorized("Invalid email intake signature"));
+    let auth_val = signature_header
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            DomainError::unauthorized("Missing X-Verk-Signature or Authorization header")
+        })?;
+    let verified = if let Some(bearer) = auth_val
+        .strip_prefix("Bearer ")
+        .or_else(|| auth_val.strip_prefix("bearer "))
+    {
+        let a = verk_domain::sha256_hex(bearer.trim());
+        let b = verk_domain::sha256_hex(secret.trim());
+        verk_domain::constant_time_eq(a.as_bytes(), b.as_bytes())
+    } else {
+        verify_webhook_signature(&secret, raw_body, auth_val)
+    };
+    if !verified {
+        return Err(DomainError::unauthorized(
+            "Invalid email intake credentials",
+        ));
     }
+
     let payload: Value = serde_json::from_str(raw_body)
         .map_err(|_| DomainError::validation("Invalid JSON email payload"))?;
     let subject = payload["subject"]
@@ -1469,54 +1683,76 @@ pub async fn ingest_email_to_issue(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| DomainError::validation("Email subject is required"))?;
-    let sender = payload["from"].as_str().unwrap_or("unknown@sender");
+    let sender = payload["from"].as_str().unwrap_or("unknown@sender").trim();
+    if is_email_auto_loop(&payload, sender) {
+        return Ok(json!({ "suppressed": true, "reason": "auto_responder_loop" }));
+    }
     let text = payload["text"]
         .as_str()
         .or_else(|| payload["body"].as_str())
         .unwrap_or("");
-    let message_id = payload["messageId"].as_str().map(str::trim);
-
-    // Deduplicate repeated webhook deliveries by messageId using SamlSeen/DomainEvent key.
-    if let Some(mid) = message_id
-        && !mid.is_empty()
-    {
-        let existing: Option<(String,)> = sqlx::query_as(
-            r#"SELECT "id" FROM "Issue" WHERE "teamId" = ? AND "description" LIKE ? LIMIT 1"#,
-        )
-        .bind(team_id)
-        .bind(format!("%[email:{mid}]%"))
-        .fetch_optional(db.reader())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-        if let Some((existing_id,)) = existing {
-            return Ok(json!({ "deduplicated": true, "issueId": existing_id }));
-        }
-    }
+    let message_id = payload["messageId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
 
     let actor = resolve_team_inbound_actor(db, team_id).await?;
-    let marker = message_id
-        .filter(|m| !m.is_empty())
-        .map(|m| format!("\n\n<!-- [email:{m}] -->"))
-        .unwrap_or_default();
-    let description = format!("**From:** {sender}\n\n{text}{marker}");
-    let created = create_issue(
-        db,
+    let fallback = verk_domain::sha256_hex(raw_body);
+    let delivery = Delivery::new(&actor, "email_intake", message_id.unwrap_or(&fallback))?;
+    let mut tx = db.begin_write().await?;
+    if let Some(prior) = delivery.replay(&mut tx).await? {
+        return Ok(prior);
+    }
+    let sender_email = sender
+        .rsplit('<')
+        .next()
+        .unwrap_or(sender)
+        .trim_end_matches('>')
+        .trim()
+        .to_ascii_lowercase();
+    let domain = sender_email.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
+    if domain.is_empty()
+        || sender_email.starts_with('@')
+        || sender.is_empty()
+        || payload["from"].as_str().is_none()
+    {
+        return Err(DomainError::validation("Sender email is required"));
+    }
+    let (id, event) = create_issue_tx(
+        &mut tx,
         &actor,
         CreateIssueInput {
-            title: subject.to_string(),
-            description: Some(description),
-            status: Some("BACKLOG".to_string()),
+            title: subject.to_owned(),
+            description: Some(format!("**From:** {sender}\n\n{text}")),
+            status: Some("BACKLOG".into()),
             ..Default::default()
         },
-        false,
     )
     .await?;
-
-    Ok(json!({ "deduplicated": false, "issue": created }))
+    let matched_customer:Option<String>=sqlx::query_scalar(
+        "SELECT c.id FROM Customer c LEFT JOIN CustomerContact cc ON cc.customerId=c.id
+         WHERE c.teamId=? AND c.archivedAt IS NULL AND
+          (lower(cc.email)=? OR lower(c.domain)=? OR EXISTS (SELECT 1 FROM json_each(c.domains) WHERE lower(value)=?))
+         ORDER BY CASE WHEN lower(cc.email)=? THEN 0 ELSE 1 END,c.id LIMIT 1")
+        .bind(team_id).bind(&sender_email).bind(domain).bind(domain).bind(&sender_email)
+        .fetch_optional(tx.conn()).await.map_err(intake_storage)?;
+    let now = now_ms();
+    if let Some(customer) = &matched_customer {
+        sqlx::query("INSERT INTO CustomerRequest(id,customerId,issueId,body,priority,createdAt,updatedAt) VALUES(?,?,?,?,'MEDIUM',?,?)")
+            .bind(new_id()).bind(customer).bind(&id).bind(format!("{subject}\n\n{text}")).bind(now).bind(now)
+            .execute(tx.conn()).await.map_err(intake_storage)?;
+    }
+    sqlx::query("INSERT INTO AuditLog(id,workspaceId,teamId,actorId,action,targetType,targetId,metadata,createdAt) VALUES(?,?,?,?,'intake.email.ingested','ISSUE',?,?,?)")
+        .bind(new_id()).bind(&actor.workspace_id).bind(team_id).bind(&actor.principal.user_id).bind(&id)
+        .bind(json!({"customerId":matched_customer}).to_string()).bind(now)
+        .execute(tx.conn()).await.map_err(intake_storage)?;
+    let issue = delivery.commit(db, tx, &id, event).await?;
+    Ok(json!({"deduplicated":false,"issue":issue,"customerId":matched_customer}))
 }
 
 /// Authenticated Sentry alert/event intake (`POST /api/teams/{teamId}/sentry`).
-/// Verifies HMAC-SHA256 `Sentry-Hook-Signature` and deduplicates by Sentry issue/event fingerprint.
+/// Verifies HMAC-SHA256 `Sentry-Hook-Signature`, filters ignored classes, maps severity to priority,
+/// and deduplicates durably via `EffectReceipt`.
 pub async fn ingest_sentry_event_to_issue(
     db: &Database,
     secrets: &SecretStore,
@@ -1537,163 +1773,252 @@ pub async fn ingest_sentry_event_to_issue(
     }
     let payload: Value = serde_json::from_str(raw_body)
         .map_err(|_| DomainError::validation("Invalid JSON Sentry payload"))?;
+    let action = payload["action"]
+        .as_str()
+        .unwrap_or("created")
+        .to_ascii_lowercase();
     let data = payload.get("data").unwrap_or(&payload);
     let issue_obj = data
         .get("issue")
         .or_else(|| data.get("event"))
         .unwrap_or(data);
+    let status = issue_obj["status"]
+        .as_str()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let level = issue_obj["level"]
+        .as_str()
+        .or_else(|| payload["level"].as_str())
+        .unwrap_or("error")
+        .to_ascii_lowercase();
+
+    if matches!(action.as_str(), "ignored" | "resolved" | "archived")
+        || matches!(status.as_str(), "ignored" | "resolved" | "archived")
+        || level == "debug"
+    {
+        return Ok(json!({ "filtered": true, "reason": "ignored_class_or_debug_level" }));
+    }
+
+    let priority = match level.as_str() {
+        "fatal" => "URGENT",
+        "error" => "HIGH",
+        "warning" => "MEDIUM",
+        _ => "LOW",
+    };
+
     let title = issue_obj["title"]
         .as_str()
         .or_else(|| payload["message"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("Sentry alert");
-    let sentry_id = issue_obj["id"]
-        .as_str()
-        .or_else(|| payload["event_id"].as_str())
-        .unwrap_or("");
+    let sentry_id = [
+        &issue_obj["event_id"],
+        &payload["event_id"],
+        &issue_obj["id"],
+    ]
+    .into_iter()
+    .find_map(|v| match v {
+        Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    })
+    .ok_or_else(|| DomainError::validation("Sentry event or issue ID required"))?;
     let culprit = issue_obj["culprit"].as_str().unwrap_or("");
     let permalink = issue_obj["permalink"].as_str().unwrap_or("");
-
-    if !sentry_id.is_empty() {
-        let existing: Option<(String,)> = sqlx::query_as(
-            r#"SELECT "id" FROM "Issue" WHERE "teamId" = ? AND "description" LIKE ? LIMIT 1"#,
-        )
-        .bind(team_id)
-        .bind(format!("%[sentry:{sentry_id}]%"))
-        .fetch_optional(db.reader())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-        if let Some((existing_id,)) = existing {
-            return Ok(json!({ "deduplicated": true, "issueId": existing_id }));
-        }
-    }
-
     let actor = resolve_team_inbound_actor(db, team_id).await?;
-    let description = format!(
-        "**Sentry Alert**\n\n- Culprit: `{culprit}`\n- Link: {permalink}\n\n<!-- [sentry:{sentry_id}] -->"
-    );
-    let created = create_issue(
-        db,
+    let delivery = Delivery::new(&actor, "sentry_intake", &sentry_id)?;
+    let mut tx = db.begin_write().await?;
+    if let Some(prior) = delivery.replay(&mut tx).await? {
+        return Ok(prior);
+    }
+    let (id, event) = create_issue_tx(
+        &mut tx,
         &actor,
         CreateIssueInput {
             title: format!("[Sentry] {title}"),
-            description: Some(description),
-            priority: Some("HIGH".to_string()),
+            description: Some(format!(
+                "**Sentry Alert ({level})**\n\n- Culprit: '{culprit}'\n- Link: {permalink}"
+            )),
+            priority: Some(priority.into()),
             ..Default::default()
         },
-        false,
     )
     .await?;
-
-    Ok(json!({ "deduplicated": false, "issue": created }))
+    let issue = delivery.commit(db, tx, &id, event).await?;
+    Ok(json!({"deduplicated":false,"issue":issue,"priority":priority}))
 }
 
-/// Handles Slack slash commands (`POST /api/slack/command`) and creates issues for the mapped team.
-pub async fn handle_slack_command(
-    db: &Database,
-    slack_team_id: &str,
-    text: &str,
-) -> DomainResult<Value> {
-    let team_row: Option<(String,)> =
-        sqlx::query_as(r#"SELECT "id" FROM "Team" WHERE "slackTeamId" = ? LIMIT 1"#)
-            .bind(slack_team_id)
-            .fetch_optional(db.reader())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let Some((team_id,)) = team_row else {
-        return Err(DomainError::not_found(
-            "No Verk team configured for this Slack workspace",
-        ));
-    };
-    let clean = text.trim();
-    if clean.is_empty() {
-        return Ok(json!({
-            "response_type": "ephemeral",
-            "text": "Usage: /verk <issue title>",
-        }));
-    }
-    let actor = resolve_team_inbound_actor(db, &team_id).await?;
-    let created = create_issue(
-        db,
-        &actor,
-        CreateIssueInput {
-            title: clean.to_string(),
-            description: Some("Created via Slack slash command".to_string()),
-            ..Default::default()
-        },
-        false,
-    )
-    .await?;
-    Ok(json!({
-        "response_type": "in_channel",
-        "text": format!("Created {} — {}", created.identifier, created.title),
-        "issue": created,
-    }))
-}
-
-/// Handles Slack interactive block actions (`POST /api/slack/interactivity`).
-pub async fn handle_slack_interactivity(db: &Database, payload: &Value) -> DomainResult<Value> {
-    let slack_team_id = payload["team"]["id"].as_str().unwrap_or("");
-    let action = payload["actions"]
-        .as_array()
-        .and_then(|arr| arr.first())
-        .ok_or_else(|| DomainError::validation("Missing Slack action"))?;
-    let issue_id = action["value"]
-        .as_str()
-        .ok_or_else(|| DomainError::validation("Missing issueId in Slack action value"))?;
-    let action_id = action["action_id"].as_str().unwrap_or("");
-
-    let team_row: Option<(String,)> =
-        sqlx::query_as(r#"SELECT "id" FROM "Team" WHERE "slackTeamId" = ? LIMIT 1"#)
-            .bind(slack_team_id)
-            .fetch_optional(db.reader())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let Some((team_id,)) = team_row else {
-        return Err(DomainError::not_found("Mapped Slack team not found"));
-    };
-    let actor = resolve_team_inbound_actor(db, &team_id).await?;
-    let next_status = match action_id {
-        "complete_issue" => Some("DONE".to_string()),
-        "start_issue" => Some("IN_PROGRESS".to_string()),
-        "accept_triage" => Some("TODO".to_string()),
-        _ => None,
-    };
-    let updated = update_issue(
-        db,
-        &actor,
-        issue_id,
-        UpdateIssueInput {
-            status: next_status,
-            ..Default::default()
-        },
-        false,
-    )
-    .await?;
-    Ok(json!({ "ok": true, "issue": updated }))
-}
-
-pub use crate::scim::{scim_create_group, scim_get_group, scim_update_group};
-
-pub async fn scim_delete_group(
-    db: &Database,
-    workspace_id: &str,
-    group_id: &str,
+async fn check_slack_binding(
+    tx: &mut verk_db::WriteTx,
+    actor: &TeamActor,
+    team: &Value,
+    user: &Value,
+    channel: &Value,
 ) -> DomainResult<()> {
-    let mut tx = db.begin_write().await?;
-    let res = sqlx::query(r#"DELETE FROM "Team" WHERE "id" = ? AND "workspaceId" = ?"#)
-        .bind(group_id)
-        .bind(workspace_id)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-    tx.commit().await?;
-    if res.rows_affected() == 0 {
-        return Err(DomainError::not_found("SCIM Group not found"));
+    let matches:bool=sqlx::query_scalar(r#"SELECT EXISTS(
+        SELECT 1 FROM SlackIdentityMapping s JOIN Team t ON t.id=s.teamId AND t.slackTeamId=s.slackTeamId
+        WHERE s.teamId=? AND s.workspaceId=? AND s.userId=? AND s.slackTeamId=? AND s.slackUserId=?
+        AND coalesce(t.slackChannelId,s.slackChannelId)=? AND (s.slackChannelId IS NULL OR s.slackChannelId=?))"#)
+        .bind(&actor.team_id).bind(&actor.workspace_id).bind(&actor.principal.user_id).bind(team.as_str()).bind(user.as_str())
+        .bind(channel.as_str()).bind(channel.as_str()).fetch_one(tx.conn()).await.map_err(intake_storage)?;
+    if !matches {
+        return Err(DomainError::forbidden("Slack mapping no longer active"));
     }
     Ok(())
 }
+
+async fn resolve_slack_mapped_actor(
+    db: &Database,
+    slack_team_id: &str,
+    user: Option<&str>,
+    channel: Option<&str>,
+) -> DomainResult<TeamActor> {
+    let denied = || DomainError::forbidden("No authorized Slack member and channel mapping");
+    let user = user.filter(|v| !v.trim().is_empty()).ok_or_else(denied)?;
+    let channel = channel
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(denied)?;
+    if slack_team_id.trim().is_empty() {
+        return Err(denied());
+    }
+    let matches: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        r#"SELECT t.id, u.id, u.email, u.name
+           FROM SlackIdentityMapping sim
+           JOIN Team t ON t.id = sim.teamId AND t.workspaceId = sim.workspaceId
+                      AND t.slackTeamId = sim.slackTeamId
+           JOIN User u ON u.id = sim.userId AND u.disabled = 0
+           WHERE sim.slackTeamId = ? AND sim.slackUserId = ?
+             AND (t.slackChannelId = ? OR (t.slackChannelId IS NULL AND sim.slackChannelId = ?))
+             AND (sim.slackChannelId IS NULL OR sim.slackChannelId = ?)
+           LIMIT 2"#,
+    )
+    .bind(slack_team_id)
+    .bind(user)
+    .bind(channel)
+    .bind(channel)
+    .bind(channel)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let [(team_id, user_id, email, name)] = matches.as_slice() else {
+        return Err(denied());
+    };
+    inbound_actor(db, team_id, user_id.clone(), email.clone(), name.clone()).await
+}
+
+pub async fn handle_slack_command_mapped(db: &Database, body: &Value) -> DomainResult<Value> {
+    let actor = resolve_slack_mapped_actor(
+        db,
+        body["team_id"].as_str().unwrap_or(""),
+        body["user_id"].as_str(),
+        body["channel_id"].as_str(),
+    )
+    .await?;
+    let text = body["text"].as_str().unwrap_or("").trim();
+    if text.is_empty() || text.eq_ignore_ascii_case("help") {
+        return Ok(json!({"response_type":"ephemeral","text":"Usage: /verk <issue title>"}));
+    }
+    let delivery = Delivery::new(
+        &actor,
+        "slack_command",
+        body["trigger_id"].as_str().unwrap_or(""),
+    )?;
+    let mut tx = db.begin_write().await?;
+    check_slack_binding(
+        &mut tx,
+        &actor,
+        &body["team_id"],
+        &body["user_id"],
+        &body["channel_id"],
+    )
+    .await?;
+    if let Some(prior) = delivery.replay(&mut tx).await? {
+        return Ok(prior);
+    }
+    let (id, event) = create_issue_tx(
+        &mut tx,
+        &actor,
+        CreateIssueInput {
+            title: text.into(),
+            description: Some("Created via Slack slash command".into()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let issue = delivery.commit(db, tx, &id, event).await?;
+    Ok(
+        json!({"response_type":"in_channel","text":format!("Created {} ? {}",issue.identifier,issue.title)}),
+    )
+}
+
+pub async fn handle_slack_interactivity(db: &Database, payload: &Value) -> DomainResult<Value> {
+    let actor = resolve_slack_mapped_actor(
+        db,
+        payload["team"]["id"].as_str().unwrap_or(""),
+        payload["user"]["id"].as_str(),
+        payload["channel"]["id"].as_str(),
+    )
+    .await?;
+    let action = &payload["actions"][0];
+    let trigger = payload["trigger_id"]
+        .as_str()
+        .or_else(|| action["action_ts"].as_str())
+        .or_else(|| payload["action_ts"].as_str())
+        .unwrap_or("");
+    let delivery = Delivery::new(&actor, "slack_interactivity", trigger)?;
+    let mut tx = db.begin_write().await?;
+    check_slack_binding(
+        &mut tx,
+        &actor,
+        &payload["team"]["id"],
+        &payload["user"]["id"],
+        &payload["channel"]["id"],
+    )
+    .await?;
+    if let Some(prior) = delivery.replay(&mut tx).await? {
+        return Ok(prior);
+    }
+    let (id, event) = match payload["type"].as_str() {
+        Some("message_action" | "shortcut") => {
+            let title = payload["message"]["text"]
+                .as_str()
+                .or_else(|| payload["callback_id"].as_str())
+                .ok_or_else(|| DomainError::validation("Missing shortcut text"))?;
+            create_issue_tx(
+                &mut tx,
+                &actor,
+                CreateIssueInput {
+                    title: title.chars().take(200).collect(),
+                    description: Some("Created from Slack shortcut".into()),
+                    ..Default::default()
+                },
+            )
+            .await?
+        }
+        Some("block_actions") => {
+            let id = action["value"]
+                .as_str()
+                .ok_or_else(|| DomainError::validation("Missing issue ID"))?;
+            let status = match action["action_id"].as_str() {
+                Some("complete_issue") => "DONE",
+                Some("start_issue") => "IN_PROGRESS",
+                Some("accept_triage") => "TODO",
+                Some("decline_triage") => "CANCELLED",
+                _ => return Err(DomainError::validation("Unsupported Slack action")),
+            };
+            (
+                id.to_owned(),
+                crate::issues::update_inbound_status_tx(&mut tx, &actor, id, status).await?,
+            )
+        }
+        _ => return Err(DomainError::validation("Unsupported interaction")),
+    };
+    let issue = delivery.commit(db, tx, &id, event).await?;
+    Ok(json!({"ok":true,"issue":issue}))
+}
+
+pub use crate::scim::{scim_create_group, scim_delete_group, scim_get_group, scim_update_group};
 
 /// Revokes one individual session owned by the authenticated user (`DELETE /api/account/sessions/{sessionId}`).
 pub async fn revoke_single_session(

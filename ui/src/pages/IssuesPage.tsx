@@ -1,17 +1,14 @@
+import { IssueWindow } from "../components/IssueWindow";
+import { useKeyMap, keyLabel, editing } from "../lib/shortcuts";
+import { IssueHierarchy, DescriptionEditor } from "../components/IssueHierarchy";
+import { IssueCollaboration } from "../components/IssueCollaboration";
+import { IssueComposer } from "../components/IssueComposer";
 import { IssueSchedule } from "../components/IssueSchedule";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
 import { Dialog } from "../components/Dialog";
 import { userMessage } from "../lib/api";
-import {
-  type ChangeEvent,
-  type DragEvent,
-  type FormEvent,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Issue, type Team } from "../lib/api";
@@ -57,17 +54,8 @@ import {
 
 const GROUP_ORDER = ["IN_PROGRESS", "TODO", "BACKLOG", "DONE", "CANCELLED"] as const;
 
-function isEditable(el: EventTarget | null): boolean {
-  if (!(el instanceof HTMLElement)) return false;
-  return (
-    el.tagName === "INPUT" ||
-    el.tagName === "TEXTAREA" ||
-    el.tagName === "SELECT" ||
-    el.isContentEditable
-  );
-}
-
 export function IssuesPage({ mode }: { mode: "list" | "board" }) {
+  const { keys } = useKeyMap();
   const { team } = useOutletContext<{ team: Team }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -77,13 +65,21 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
 
   const [creating, setCreating] = useState(false);
   const [filterOpen, setFilterOpen] = useState(() =>
-    ["status", "priority", "search", "includeArchived"].some((k) => searchParams.has(k)),
+    ["status", "priority", "search", "includeArchived", "rootsOnly", "parentId"].some((k) =>
+      searchParams.has(k),
+    ),
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Create form
-  const [newDescription, setNewDescription] = useState("");
-  const [newTitle, setNewTitle] = useState("");
-  const [newPriority, setNewPriority] = useState("MEDIUM");
+  const [newPriority, setNewPriority] = useState<string>();
+  const laneKey = "verk.board.lanes." + team.id;
+  const [lanes, setLanes] = useState(() => {
+    try {
+      return localStorage.getItem(laneKey) === "priority";
+    } catch {
+      return false;
+    }
+  });
   const [newStatus, setNewStatus] = useState("TODO");
 
   // Keep the URL authoritative for saved views and browser history.
@@ -91,15 +87,27 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
   const filterStatus = searchParams.get("status") ?? "";
   const filterPriority = searchParams.get("priority") ?? "";
   const includeArchived = searchParams.get("includeArchived") === "true";
+  const rootsOnly = searchParams.get("rootsOnly") === "true";
+  const parentFilter = searchParams.get("parentId") ?? "";
+  const page = Math.max(0, Math.min(1000000, Math.floor(Number(searchParams.get("page")) || 0)));
   const setFilter = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);
+    if (key !== "page") next.delete("page");
+    if (key === "rootsOnly") next.delete("parentId");
+    if (key === "page") {
+      next.delete("issue");
+      next.delete("view");
+      setFocusedIdx(-1);
+    }
     if (value) next.set(key, value);
     else next.delete(key);
     setSearchParams(next, { replace: true });
   };
   const clearFilters = () => {
     const next = new URLSearchParams(searchParams);
-    for (const key of ["status", "priority", "search", "includeArchived"]) next.delete(key);
+    next.delete("page");
+    for (const key of ["status", "priority", "search", "includeArchived", "rootsOnly", "parentId"])
+      next.delete(key);
     setSearchParams(next, { replace: true });
   };
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
@@ -152,15 +160,28 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
   if (filterSearch.trim()) qs.set("search", filterSearch.trim());
   if (includeArchived) qs.set("includeArchived", "true");
 
+  if (rootsOnly) qs.set("rootsOnly", "true");
+  if (parentFilter) qs.set("parentId", parentFilter);
+  const request = new URLSearchParams(qs);
+  request.set("limit", "101");
+  request.set("offset", String(100 * page));
   const issuesQuery = useQuery({
-    queryKey: ["issues", team.id, filterStatus, filterPriority, filterSearch, includeArchived],
-    queryFn: () =>
-      apiFetch<{ issues: Issue[] }>(
-        `/api/teams/${team.id}/issues${qs.toString() ? `?${qs.toString()}` : ""}`,
-      ),
+    queryKey: [
+      "issues",
+      team.id,
+      filterStatus,
+      filterPriority,
+      filterSearch,
+      includeArchived,
+      rootsOnly,
+      parentFilter,
+      page,
+    ],
+    queryFn: () => apiFetch<{ issues: Issue[] }>(`/api/teams/${team.id}/issues?${request.toString()}`),
   });
 
-  const issues = useMemo(() => issuesQuery.data?.issues ?? [], [issuesQuery.data?.issues]);
+  const more = (issuesQuery.data?.issues.length ?? 0) > 100;
+  const issues = useMemo(() => issuesQuery.data?.issues.slice(0, 100) ?? [], [issuesQuery.data?.issues]);
 
   const match = issues.find((issue) => issue.id === issueId);
   const detailQuery = useQuery({
@@ -214,13 +235,29 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     if (selected) inspector.current?.focus({ preventScroll: true });
   }, [selected?.id]);
 
+  const laneOrder = useMemo<(string | null)[]>(
+    () =>
+      mode === "board" && lanes ? PRIORITIES.filter((p) => issues.some((i) => i.priority === p)) : [null],
+    [mode, lanes, issues],
+  );
   const flatOrderedIssues = useMemo(() => {
-    if (mode === "board") return issues;
-    return GROUP_ORDER.flatMap((status) =>
-      collapsedGroups[status] ? [] : issues.filter((i) => i.status === status),
+    const statuses = mode === "list" ? GROUP_ORDER : WORKFLOW_STATUSES;
+    return laneOrder.flatMap((lane) =>
+      statuses.flatMap((status) =>
+        mode === "list" && collapsedGroups[status]
+          ? []
+          : issues.filter((i) => i.status === status && (!lane || i.priority === lane)),
+      ),
     );
-  }, [issues, mode, collapsedGroups]);
+  }, [issues, mode, collapsedGroups, laneOrder]);
+  const indexById = useMemo(
+    () => new Map(flatOrderedIssues.map((row, index) => [row.id, index] as const)),
+    [flatOrderedIssues],
+  );
 
+  const currentIndex = flatOrderedIssues.findIndex((row) => row.id === selected?.id);
+  const previous = currentIndex > 0 ? flatOrderedIssues[currentIndex - 1] : undefined;
+  const nextIssue = currentIndex >= 0 ? flatOrderedIssues[currentIndex + 1] : undefined;
   // Close popovers on outside click
   useEffect(() => {
     if (!statusMenuIssueId) return;
@@ -232,9 +269,9 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
   // Keyboard shortcuts: J/K select, Enter open, X toggle check, Esc close
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || e.isComposing || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
       if (document.querySelector('[aria-modal="true"]')) return;
-      if (isEditable(e.target) && e.key !== "Escape") return;
+      if (editing(e.target) && e.key !== "Escape") return;
 
       if (e.key === "Escape") {
         if (statusMenuIssueId) setStatusMenuIssueId(null);
@@ -243,24 +280,32 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         return;
       }
 
-      if (e.key.toLowerCase() === "c" && !selected) {
+      if (e.key.toLowerCase() === keys.create && !selected && team.role !== "GUEST" && !e.repeat) {
         e.preventDefault();
         setCreating(true);
+        return;
+      }
+      if (selected && (e.key.toLowerCase() === keys.next || e.key.toLowerCase() === keys.previous)) {
+        const row = e.key.toLowerCase() === keys.next ? nextIssue : previous;
+        if (row) {
+          e.preventDefault();
+          openDetail(row);
+        }
         return;
       }
       if (selected || (e.key === "Enter" && (e.target as HTMLElement).closest("button, a"))) return;
       if (mode !== "list" || flatOrderedIssues.length === 0) return;
       const k = e.key.toLowerCase();
-      if (k === "j") {
+      if (k === keys.next) {
         e.preventDefault();
         setFocusedIdx((prev) => Math.min(prev + 1, flatOrderedIssues.length - 1));
-      } else if (k === "k") {
+      } else if (k === keys.previous) {
         e.preventDefault();
         setFocusedIdx((prev) => (prev <= 0 ? 0 : prev - 1));
       } else if (e.key === "Enter" && focusedIdx >= 0 && flatOrderedIssues[focusedIdx]) {
         e.preventDefault();
         openDetail(flatOrderedIssues[focusedIdx]);
-      } else if (k === "x" && focusedIdx >= 0 && flatOrderedIssues[focusedIdx]) {
+      } else if (k === keys.select && !e.repeat && focusedIdx >= 0 && flatOrderedIssues[focusedIdx]) {
         e.preventDefault();
         const id = flatOrderedIssues[focusedIdx].id;
         setCheckedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -268,7 +313,19 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [flatOrderedIssues, focusedIdx, mode, selected, statusMenuIssueId, searchParams, filterOpen]);
+  }, [
+    keys,
+    team.role,
+    flatOrderedIssues,
+    focusedIdx,
+    mode,
+    selected,
+    statusMenuIssueId,
+    searchParams,
+    filterOpen,
+    nextIssue,
+    previous,
+  ]);
   useEffect(() => {
     document.querySelector("[data-issue-focused=true]")?.scrollIntoView({ block: "nearest" });
   }, [focusedIdx]);
@@ -317,37 +374,6 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
           actor: { name: string | null };
         }>;
       }>(`/api/teams/${team.id}/issues/${selected!.id}/activity`),
-  });
-
-  const createMut = useMutation({
-    mutationFn: () =>
-      apiFetch<{ issue: Issue }>(`/api/teams/${team.id}/issues`, {
-        method: "POST",
-        body: JSON.stringify({
-          title: newTitle.trim(),
-          description: newDescription.trim(),
-          priority: newPriority,
-          status: newStatus,
-        }),
-      }),
-    onSuccess: (res) => {
-      setCreating(false);
-      setNewTitle("");
-      setNewDescription("");
-      void qc.invalidateQueries({ queryKey: ["issues", team.id] });
-      toast({
-        title: `Created ${res.issue.identifier}`,
-        description: `Added to ${statusLabel(res.issue.status)}`,
-        tone: "success",
-      });
-    },
-    onError: (err) => {
-      toast({
-        title: "Failed to create issue",
-        description: userMessage(err),
-        tone: "danger",
-      });
-    },
   });
 
   // Board / status move sends strictly { status, order } with If-Match revision check
@@ -429,8 +455,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
       toast({
         title: `Updated ${count} issue${count === 1 ? "" : "s"}`,
-        description:
-          vars.action === "delete" ? "Moved to Recently deleted" : "Your changes were saved.",
+        description: vars.action === "delete" ? "Moved to Recently deleted" : "Your changes were saved.",
         tone: "success",
       });
     },
@@ -448,32 +473,50 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     },
   });
 
-  const handleUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !selected) return;
-    const form = new FormData();
-    form.append("issueId", selected.id);
-    form.append("file", file);
-    await apiFetch(`/api/teams/${team.id}/uploads`, {
-      method: "POST",
-      body: form,
-    });
-    e.target.value = "";
-    void qc.invalidateQueries({ queryKey: ["attachments", team.id, selected.id] });
-    toast({ title: "Attachment uploaded", description: file.name, tone: "success" });
+  const [uploading, setUploading] = useState("");
+  const uploadLock = useRef(false);
+  const uploadFiles = async (files: File[]) => {
+    if (!files.length || !selected || uploadLock.current || team.role === "GUEST" || selected.archivedAt)
+      return;
+    uploadLock.current = true;
+    let done = 0;
+    try {
+      for (const [index, file] of files.entries()) {
+        setUploading("Uploading " + (index + 1) + " of " + files.length);
+        if (file.size > 25 * 1024 * 1024 || file.webkitRelativePath) {
+          toast({ title: "Choose individual files up to 25 MB", description: file.name, tone: "danger" });
+          continue;
+        }
+        const form = new FormData();
+        form.append("issueId", selected.id);
+        form.append("file", file);
+        try {
+          await apiFetch("/api/teams/" + team.id + "/uploads", { method: "POST", body: form });
+          done++;
+        } catch (error) {
+          reportError(error);
+        }
+      }
+    } finally {
+      uploadLock.current = false;
+      setUploading("");
+      if (done) {
+        void qc.invalidateQueries({ queryKey: ["attachments", team.id, selected.id] });
+        toast({
+          title: done === 1 ? "Attachment uploaded" : done + " attachments uploaded",
+          tone: "success",
+        });
+      }
+    }
   };
 
   const toggleChecked = (id: string) => {
     setCheckedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const handleCreate = (e: FormEvent) => {
-    e.preventDefault();
-    if (!newTitle.trim()) return;
-    createMut.mutate();
-  };
-
-  const quickAddToStatus = (status: string) => {
+  const quickAddToStatus = (status: string, priority?: string | null) => {
+    if (team.role === "GUEST") return;
+    setNewPriority(priority ?? undefined);
     setNewStatus(status);
     setCreating(true);
   };
@@ -481,7 +524,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
   // Drag-and-drop handlers for Kanban board
   const onDragStart = (e: DragEvent, issue: Issue) => {
     setDragIssueId(issue.id);
-    e.dataTransfer.setData("text/plain", issue.id);
+    e.dataTransfer.setData("application/x-verk-issue", issue.id);
     e.dataTransfer.effectAllowed = "move";
   };
 
@@ -491,14 +534,15 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     if (dropStatus !== status) setDropStatus(status);
   };
 
-  const onDropCol = (e: DragEvent, targetStatus: string) => {
+  const onDropCol = (e: DragEvent, targetStatus: string, lane: string | null) => {
     e.preventDefault();
-    const id = e.dataTransfer.getData("text/plain") || dragIssueId;
+    const id = e.dataTransfer.getData("application/x-verk-issue") || dragIssueId;
     setDragIssueId(null);
     setDropStatus(null);
-    if (!id) return;
+    if (!id || id !== dragIssueId || team.role === "GUEST") return;
     const issue = issues.find((i) => i.id === id);
-    if (!issue || issue.status === targetStatus) return;
+    if (!issue || issue.archivedAt || issue.status === targetStatus || (lane && issue.priority !== lane))
+      return;
     moveMut.mutate({ issue, status: targetStatus });
   };
 
@@ -509,12 +553,10 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
   }, [issues]);
 
   const hasActiveFilters = Boolean(
-    filterSearch.trim() || filterStatus || filterPriority || includeArchived,
+    filterSearch.trim() || filterStatus || filterPriority || includeArchived || rootsOnly || parentFilter,
   );
 
-  const isDirty = Boolean(
-    selected && (editTitle !== selected.title || editDesc !== selected.description),
-  );
+  const isDirty = Boolean(selected && (editTitle !== selected.title || editDesc !== selected.description));
 
   const base = `/t/${team.slug}`;
 
@@ -539,7 +581,29 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
               </h1>
               <span className="rounded-full bg-surface px-2 py-0.5 font-mono text-[11px] font-medium text-muted">
                 {issues.length}
+                {more ? "+" : ""}
               </span>
+              {(page > 0 || more) && (
+                <div className="flex items-center gap-1 text-xs text-muted">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={!page}
+                    onClick={() => setFilter("page", String(page - 1))}
+                  >
+                    Previous
+                  </Button>
+                  <span>Page {page + 1}</span>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={!more}
+                    onClick={() => setFilter("page", String(page + 1))}
+                  >
+                    Next
+                  </Button>
+                </div>
+              )}
             </div>
 
             {/* Segmented List / Board switcher */}
@@ -555,9 +619,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                     ? "bg-overlay text-foreground shadow-card"
                     : "text-muted hover:text-foreground"
                 }`}
-                onClick={() =>
-                  navigate({ pathname: `${base}/issues`, search: searchParams.toString() })
-                }
+                onClick={() => navigate({ pathname: `${base}/issues`, search: searchParams.toString() })}
                 type="button"
               >
                 <IconList size={12} />
@@ -570,9 +632,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                     ? "bg-overlay text-foreground shadow-card"
                     : "text-muted hover:text-foreground"
                 }`}
-                onClick={() =>
-                  navigate({ pathname: `${base}/board`, search: searchParams.toString() })
-                }
+                onClick={() => navigate({ pathname: `${base}/board`, search: searchParams.toString() })}
                 type="button"
               >
                 <IconBoard size={12} />
@@ -582,6 +642,23 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
           </div>
 
           <div className="flex items-center gap-2">
+            {mode === "board" && (
+              <Button
+                size="sm"
+                aria-pressed={lanes}
+                variant={lanes ? "subtle" : "ghost"}
+                onClick={() => {
+                  setLanes(!lanes);
+                  try {
+                    localStorage.setItem(laneKey, lanes ? "none" : "priority");
+                  } catch {
+                    /* Session only */
+                  }
+                }}
+              >
+                Priority lanes
+              </Button>
+            )}
             <Button
               aria-expanded={filterOpen}
               variant={hasActiveFilters ? "subtle" : "ghost"}
@@ -589,7 +666,12 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
             >
               <IconFilter size={14} /> Filter{hasActiveFilters && ` (${qs.size})`}
             </Button>
-            <Button variant="primary" title="New issue (C)" onClick={() => setCreating(true)}>
+            <Button
+              variant="primary"
+              disabled={team.role === "GUEST"}
+              title={"New issue (" + keyLabel(keys.create) + ")"}
+              onClick={() => setCreating(true)}
+            >
               <IconPlus size={14} />
               New issue
             </Button>
@@ -651,6 +733,14 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
               <span>Archived</span>
             </label>
 
+            <label className="inline-flex items-center gap-1.5 text-muted">
+              <input
+                type="checkbox"
+                checked={rootsOnly}
+                onChange={(e) => setFilter("rootsOnly", e.target.checked ? "true" : "")}
+              />{" "}
+              Top-level only
+            </label>
             {hasActiveFilters && (
               <Button onClick={clearFilters} size="xs" variant="ghost">
                 <IconX size={11} />
@@ -661,14 +751,14 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
             {mode === "list" && (
               <div className="ml-auto hidden items-center gap-2 text-[11px] text-muted lg:flex">
                 <span className="flex items-center gap-1">
-                  <Kbd>J</Kbd>
-                  <Kbd>K</Kbd> navigate
+                  <Kbd>{keyLabel(keys.next)}</Kbd>
+                  <Kbd>{keyLabel(keys.previous)}</Kbd> navigate
                 </span>
                 <span className="flex items-center gap-1">
                   <Kbd>Enter</Kbd> open
                 </span>
                 <span className="flex items-center gap-1">
-                  <Kbd>X</Kbd> select
+                  <Kbd>{keyLabel(keys.select)}</Kbd> select
                 </span>
               </div>
             )}
@@ -677,60 +767,17 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       </header>
 
       {creating && (
-        <Dialog title="New issue" onClose={() => setCreating(false)}>
-          <form className="flex flex-wrap items-center gap-1.5" onSubmit={handleCreate}>
-            <input
-              data-initial-focus
-              aria-label="New issue title"
-              className="h-10 w-full rounded-md border border-transparent bg-transparent px-2 text-[16px] font-semibold text-foreground placeholder:text-muted transition-colors focus:border-accent focus:outline-none"
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="New issue title…"
-              value={newTitle}
-            />
-            <textarea
-              aria-label="New issue description"
-              placeholder="Add a description…"
-              value={newDescription}
-              onChange={(event) => setNewDescription(event.target.value)}
-              className="mb-3 min-h-20 w-full resize-y rounded-md border border-transparent bg-transparent px-2 py-1.5 text-[14px] placeholder:text-muted"
-            />
-            <select
-              aria-label="New issue status"
-              className="h-7 rounded-md border border-separator bg-field-background px-2.5 pr-6 text-[12px] text-foreground shadow-card focus:border-accent focus:outline-none"
-              onChange={(e) => setNewStatus(e.target.value)}
-              value={newStatus}
-            >
-              {WORKFLOW_STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {statusLabel(s)}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="New issue priority"
-              className="h-7 rounded-md border border-separator bg-field-background px-2.5 pr-6 text-[12px] text-foreground shadow-card focus:border-accent focus:outline-none"
-              onChange={(e) => setNewPriority(e.target.value)}
-              value={newPriority}
-            >
-              {PRIORITIES.map((p) => (
-                <option key={p} value={p}>
-                  {priorityLabel(p)}
-                </option>
-              ))}
-            </select>
-            <Button
-              className="ml-auto"
-              disabled={!newTitle.trim()}
-              loading={createMut.isPending}
-              size="sm"
-              type="submit"
-              variant="primary"
-            >
-              <IconPlus size={13} />
-              Create
-            </Button>
-          </form>
-        </Dialog>
+        <IssueComposer
+          key={team.id}
+          team={team}
+          status={newStatus}
+          priority={newPriority ?? (filterPriority || undefined)}
+          close={() => {
+            setCreating(false);
+            setNewStatus("TODO");
+            setNewPriority(undefined);
+          }}
+        />
       )}
 
       {/* Optimistic Conflict Banner */}
@@ -843,151 +890,154 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                     {!isCollapsed && (
                       <div className="divide-y divide-separator/60">
                         {groupIssues.map((issue) => {
-                          const flatIndex = flatOrderedIssues.findIndex((x) => x.id === issue.id);
+                          const flatIndex = indexById.get(issue.id);
                           const isChecked = checkedIds.includes(issue.id);
                           const isSelected = selected?.id === issue.id;
                           const isFocused = flatIndex === focusedIdx;
                           const menuOpen = statusMenuIssueId === issue.id;
 
                           return (
-                            <div
+                            <IssueWindow
                               key={issue.id}
-                              className={`issue-row group relative flex cursor-pointer min-h-[var(--row-h)] items-center gap-2.5 px-5 py-1.5 transition-colors ${
-                                isSelected
-                                  ? "bg-accent-soft/60"
-                                  : isFocused
-                                    ? "bg-default/70"
-                                    : "hover:bg-default/45"
-                              }`}
-                              data-issue-focused={isFocused}
-                              onClick={() => openDetail(issue)}
+                              label={issue.identifier}
+                              pinned={groupIssues.length < 25 || isFocused || menuOpen || isSelected}
                             >
-                              {/* Checkbox */}
                               <div
-                                className="flex shrink-0 items-center"
-                                onClick={(e) => e.stopPropagation()}
+                                key={issue.id}
+                                className={`issue-row group relative flex cursor-pointer min-h-[var(--row-h)] items-center gap-2.5 px-5 py-1.5 transition-colors ${
+                                  isSelected
+                                    ? "bg-accent-soft/60"
+                                    : isFocused
+                                      ? "bg-default/70"
+                                      : "hover:bg-default/45"
+                                }`}
+                                data-issue-focused={isFocused}
+                                onClick={() => openDetail(issue)}
                               >
-                                <input
-                                  aria-label={`Select ${issue.identifier}`}
-                                  checked={isChecked}
-                                  className={`h-3.5 w-3.5 cursor-pointer accent-[var(--accent)] transition-opacity ${
-                                    isChecked
-                                      ? "opacity-100"
-                                      : "opacity-25 group-hover:opacity-100 focus:opacity-100"
-                                  }`}
-                                  onChange={() => toggleChecked(issue.id)}
-                                  type="checkbox"
-                                />
-                              </div>
-
-                              <label
-                                className="relative grid size-6 shrink-0 place-items-center rounded-md hover:bg-default focus-within:ring-2 focus-within:ring-accent"
-                                onClick={(e) => e.stopPropagation()}
-                                title={priorityLabel(issue.priority)}
-                              >
-                                <PriorityIcon priority={issue.priority} size={14} />
-                                <select
-                                  className="verk-select-overlay absolute inset-0 size-full"
-                                  aria-label={`Change priority for ${issue.identifier}`}
-                                  value={issue.priority}
-                                  onChange={(event) =>
-                                    priorityMut.mutate({ issue, priority: event.target.value })
-                                  }
+                                {/* Checkbox */}
+                                <div
+                                  className="flex shrink-0 items-center"
+                                  onClick={(e) => e.stopPropagation()}
                                 >
-                                  {PRIORITIES.map((priority) => (
-                                    <option key={priority} value={priority}>
-                                      {priorityLabel(priority)}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-                              {/* Identifier */}
-                              <span className="min-w-[46px] shrink-0 font-mono text-[12px] text-muted">
-                                {issue.identifier}
-                              </span>
+                                  <input
+                                    aria-label={`Select ${issue.identifier}`}
+                                    checked={isChecked}
+                                    className={`h-3.5 w-3.5 cursor-pointer accent-[var(--accent)] transition-opacity ${
+                                      isChecked
+                                        ? "opacity-100"
+                                        : "opacity-25 group-hover:opacity-100 focus:opacity-100"
+                                    }`}
+                                    onChange={() => toggleChecked(issue.id)}
+                                    type="checkbox"
+                                  />
+                                </div>
 
-                              {/* Status Quick-Switcher */}
-                              <div
-                                className="relative shrink-0"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <button
-                                  aria-label={`Change status for ${issue.identifier}`}
-                                  className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-default"
-                                  onClick={() => setStatusMenuIssueId(menuOpen ? null : issue.id)}
-                                  title={`Status: ${statusLabel(issue.status)}`}
-                                  type="button"
+                                <label
+                                  className="relative grid size-6 shrink-0 place-items-center rounded-md hover:bg-default focus-within:ring-2 focus-within:ring-accent"
+                                  onClick={(e) => e.stopPropagation()}
+                                  title={priorityLabel(issue.priority)}
                                 >
-                                  <StatusIcon size={14} status={issue.status} />
-                                </button>
-                                {menuOpen && (
-                                  <div
-                                    className="animate-verk-fade-in absolute top-full left-0 z-30 mt-1 w-40 rounded-lg border border-separator bg-overlay p-1 shadow-popover"
-                                    role="menu"
+                                  <PriorityIcon priority={issue.priority} size={14} />
+                                  <select
+                                    className="verk-select-overlay absolute inset-0 size-full"
+                                    aria-label={`Change priority for ${issue.identifier}`}
+                                    value={issue.priority}
+                                    onChange={(event) =>
+                                      priorityMut.mutate({ issue, priority: event.target.value })
+                                    }
                                   >
-                                    {WORKFLOW_STATUSES.map((s) => (
-                                      <button
-                                        key={s}
-                                        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[12px] transition-colors ${
-                                          issue.status === s
-                                            ? "bg-default font-medium text-foreground"
-                                            : "text-foreground/90 hover:bg-default/60"
-                                        }`}
-                                        onClick={() => {
-                                          setStatusMenuIssueId(null);
-                                          if (issue.status !== s) {
-                                            moveMut.mutate({ issue, status: s });
-                                          }
-                                        }}
-                                        role="menuitem"
-                                        type="button"
-                                      >
-                                        <StatusIcon size={13} status={s} />
-                                        <span>{statusLabel(s)}</span>
-                                      </button>
+                                    {PRIORITIES.map((priority) => (
+                                      <option key={priority} value={priority}>
+                                        {priorityLabel(priority)}
+                                      </option>
                                     ))}
-                                  </div>
-                                )}
-                              </div>
-
-                              {/* Title + Labels */}
-                              <div className="flex min-w-0 flex-1 items-center gap-2">
-                                <button
-                                  type="button"
-                                  className={`truncate text-left text-[var(--ui-text)] font-medium ${
-                                    issue.status === "DONE" || issue.status === "CANCELLED"
-                                      ? "text-muted"
-                                      : "text-foreground"
-                                  }`}
-                                >
-                                  {issue.title}
-                                </button>
-                                {issue.archivedAt && (
-                                  <Badge mono tone="neutral">
-                                    Archived
-                                  </Badge>
-                                )}
-                                {issue.labels?.slice(0, 2).map((lbl) => (
-                                  <span
-                                    key={lbl.id}
-                                    className="hidden items-center gap-1 rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] text-muted sm:inline-flex"
-                                  >
-                                    <span
-                                      aria-hidden="true"
-                                      className="h-1.5 w-1.5 rounded-full bg-accent"
-                                    />
-                                    {lbl.name}
-                                  </span>
-                                ))}
-                              </div>
-
-                              {/* Trailing Metadata */}
-                              <div className="hidden shrink-0 items-center gap-3 text-[11px] text-muted md:flex">
-                                <span className="w-16 text-right">
-                                  {formatRelativeTime(issue.updatedAt)}
+                                  </select>
+                                </label>
+                                {/* Identifier */}
+                                <span className="min-w-[46px] shrink-0 font-mono text-[12px] text-muted">
+                                  {issue.identifier}
                                 </span>
+
+                                {/* Status Quick-Switcher */}
+                                <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                                  <button
+                                    aria-label={`Change status for ${issue.identifier}`}
+                                    className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-default"
+                                    onClick={() => setStatusMenuIssueId(menuOpen ? null : issue.id)}
+                                    title={`Status: ${statusLabel(issue.status)}`}
+                                    type="button"
+                                  >
+                                    <StatusIcon size={14} status={issue.status} />
+                                  </button>
+                                  {menuOpen && (
+                                    <div
+                                      className="animate-verk-fade-in absolute top-full left-0 z-30 mt-1 w-40 rounded-lg border border-separator bg-overlay p-1 shadow-popover"
+                                      role="menu"
+                                    >
+                                      {WORKFLOW_STATUSES.map((s) => (
+                                        <button
+                                          key={s}
+                                          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[12px] transition-colors ${
+                                            issue.status === s
+                                              ? "bg-default font-medium text-foreground"
+                                              : "text-foreground/90 hover:bg-default/60"
+                                          }`}
+                                          onClick={() => {
+                                            setStatusMenuIssueId(null);
+                                            if (issue.status !== s) {
+                                              moveMut.mutate({ issue, status: s });
+                                            }
+                                          }}
+                                          role="menuitem"
+                                          type="button"
+                                        >
+                                          <StatusIcon size={13} status={s} />
+                                          <span>{statusLabel(s)}</span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* Title + Labels */}
+                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                  <button
+                                    type="button"
+                                    className={`truncate text-left text-[var(--ui-text)] font-medium ${
+                                      issue.status === "DONE" || issue.status === "CANCELLED"
+                                        ? "text-muted"
+                                        : "text-foreground"
+                                    }`}
+                                  >
+                                    {issue.title}
+                                  </button>
+                                  {issue.archivedAt && (
+                                    <Badge mono tone="neutral">
+                                      Archived
+                                    </Badge>
+                                  )}
+                                  {issue.labels?.slice(0, 2).map((lbl) => (
+                                    <span
+                                      key={lbl.id}
+                                      className="hidden items-center gap-1 rounded-full border border-separator bg-surface px-2 py-0.5 text-[11px] text-muted sm:inline-flex"
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className="h-1.5 w-1.5 rounded-full bg-accent"
+                                      />
+                                      {lbl.name}
+                                    </span>
+                                  ))}
+                                </div>
+
+                                {/* Trailing Metadata */}
+                                <div className="hidden shrink-0 items-center gap-3 text-[11px] text-muted md:flex">
+                                  <span className="w-16 text-right">
+                                    {formatRelativeTime(issue.updatedAt)}
+                                  </span>
+                                </div>
                               </div>
-                            </div>
+                            </IssueWindow>
                           );
                         })}
                       </div>
@@ -998,123 +1048,153 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
             </div>
           ) : (
             /* ── Drag-and-Drop Kanban Board View ──────────────────────────── */
-            <div className="verk-scroll-thin flex h-full items-start gap-3 overflow-x-auto pb-4">
-              {WORKFLOW_STATUSES.map((status) => {
-                const colIssues = issues.filter((i) => i.status === status);
-                const isDropTarget = dropStatus === status && dragIssueId !== null;
+            <div className="verk-scroll-thin h-full overflow-auto pb-4">
+              {laneOrder.map((lane) => (
+                <section
+                  key={lane ?? "all"}
+                  className={lane ? "mb-6 w-max min-w-full" : "h-full w-max min-w-full"}
+                >
+                  {lane && (
+                    <h2 className="sticky left-0 mb-2 flex w-fit items-center gap-2 text-xs font-medium">
+                      <PriorityIcon priority={lane} size={14} />
+                      {priorityLabel(lane)}
+                      <span className="text-muted">{issues.filter((i) => i.priority === lane).length}</span>
+                    </h2>
+                  )}
+                  <div className={lane ? "flex h-80 items-start gap-3" : "flex h-full items-start gap-3"}>
+                    {WORKFLOW_STATUSES.map((status) => {
+                      const colIssues = issues.filter(
+                        (i) => i.status === status && (!lane || lane === i.priority),
+                      );
+                      const dropKey = (lane ?? "all") + "-" + status;
+                      const canDrop =
+                        !!dragIssueId &&
+                        (!lane || issues.some((i) => i.id === dragIssueId && i.priority === lane));
+                      const isDropTarget = dropStatus === dropKey && canDrop;
 
-                return (
-                  <div
-                    key={status}
-                    className={`flex h-full w-[278px] shrink-0 flex-col rounded-xl border p-2.5 transition-colors ${
-                      isDropTarget
-                        ? "border-accent bg-accent-soft/40 ring-2 ring-accent/20"
-                        : "border-transparent bg-surface/70"
-                    }`}
-                    onDragLeave={() => {
-                      if (dropStatus === status) setDropStatus(null);
-                    }}
-                    onDragOver={(e) => onDragOverCol(e, status)}
-                    onDrop={(e) => onDropCol(e, status)}
-                  >
-                    {/* Column Header */}
-                    <div className="mb-2 flex items-center justify-between px-1 py-0.5">
-                      <div className="flex items-center gap-2 text-[12px] font-semibold text-foreground">
-                        <StatusIcon size={14} status={status} />
-                        <span>{statusLabel(status)}</span>
-                        <span className="rounded-full bg-default px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none text-muted">
-                          {colIssues.length}
-                        </span>
-                      </div>
-                      <button
-                        aria-label={`Add issue to ${statusLabel(status)}`}
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
-                        onClick={() => quickAddToStatus(status)}
-                        type="button"
-                      >
-                        <IconPlus size={13} />
-                      </button>
-                    </div>
-
-                    {/* Cards */}
-                    <div className="verk-scroll-thin flex-1 space-y-2 overflow-y-auto pr-0.5">
-                      {colIssues.map((issue) => {
-                        const isDragging = dragIssueId === issue.id;
-                        const isSelected = selected?.id === issue.id;
-                        return (
-                          <div
-                            key={issue.id}
-                            className={`cursor-grab rounded-lg border bg-overlay p-3 shadow-card transition-all active:cursor-grabbing ${
-                              isDragging
-                                ? "opacity-45 scale-[0.98]"
-                                : isSelected
-                                  ? "border-accent ring-1 ring-accent/30"
-                                  : "border-separator hover:border-foreground/25 hover:shadow-popover"
-                            }`}
-                            draggable
-                            onClick={() => openDetail(issue)}
-                            onDragEnd={() => {
-                              setDragIssueId(null);
-                              setDropStatus(null);
-                            }}
-                            onDragStart={(e) => onDragStart(e, issue)}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-[11px] text-muted">
-                                {issue.identifier}
+                      return (
+                        <div
+                          key={status}
+                          className={`flex h-full w-[278px] shrink-0 flex-col rounded-xl border p-2.5 transition-colors ${
+                            isDropTarget
+                              ? "border-accent bg-accent-soft/40 ring-2 ring-accent/20"
+                              : "border-transparent bg-surface/70"
+                          }`}
+                          onDragLeave={() => {
+                            if (dropStatus === dropKey) setDropStatus(null);
+                          }}
+                          onDragOver={(e) => canDrop && onDragOverCol(e, dropKey)}
+                          onDrop={(e) => onDropCol(e, status, lane)}
+                        >
+                          {/* Column Header */}
+                          <div className="mb-2 flex items-center justify-between px-1 py-0.5">
+                            <div className="flex items-center gap-2 text-[12px] font-semibold text-foreground">
+                              <StatusIcon size={14} status={status} />
+                              <span>{statusLabel(status)}</span>
+                              <span className="rounded-full bg-default px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none text-muted">
+                                {colIssues.length}
                               </span>
-                              <PriorityIcon priority={issue.priority} size={13} />
                             </div>
                             <button
+                              aria-label={`Add issue to ${statusLabel(status)}`}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
+                              onClick={() => quickAddToStatus(status, lane)}
                               type="button"
-                              className="mt-1.5 w-full text-left text-[13px] font-medium leading-snug text-foreground break-words"
                             >
-                              {issue.title}
+                              <IconPlus size={13} />
                             </button>
-                            {issue.labels?.length > 0 && (
-                              <div className="mt-2 flex flex-wrap gap-1">
-                                {issue.labels.slice(0, 3).map((lbl) => (
-                                  <span
-                                    key={lbl.id}
-                                    className="inline-flex items-center gap-1 rounded-full border border-separator bg-surface px-1.5 py-0.5 text-[11px] text-muted"
+                          </div>
+
+                          {/* Cards */}
+                          <div className="verk-scroll-thin flex-1 space-y-2 overflow-y-auto pr-0.5">
+                            {colIssues.map((issue) => {
+                              const isDragging = dragIssueId === issue.id;
+                              const isSelected = selected?.id === issue.id;
+                              return (
+                                <IssueWindow
+                                  key={issue.id}
+                                  label={issue.identifier}
+                                  card
+                                  pinned={colIssues.length < 15 || isSelected || isDragging}
+                                >
+                                  <div
+                                    key={issue.id}
+                                    className={`cursor-grab rounded-lg border bg-overlay p-3 shadow-card transition-all active:cursor-grabbing ${
+                                      isDragging
+                                        ? "opacity-45 scale-[0.98]"
+                                        : isSelected
+                                          ? "border-accent ring-1 ring-accent/30"
+                                          : "border-separator hover:border-foreground/25 hover:shadow-popover"
+                                    }`}
+                                    draggable={team.role !== "GUEST" && !issue.archivedAt}
+                                    onClick={() => openDetail(issue)}
+                                    onDragEnd={() => {
+                                      setDragIssueId(null);
+                                      setDropStatus(null);
+                                    }}
+                                    onDragStart={(e) => onDragStart(e, issue)}
                                   >
-                                    <span
-                                      aria-hidden="true"
-                                      className="h-1.5 w-1.5 rounded-full bg-accent"
-                                    />
-                                    {lbl.name}
-                                  </span>
-                                ))}
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-mono text-[11px] text-muted">
+                                        {issue.identifier}
+                                      </span>
+                                      <PriorityIcon priority={issue.priority} size={13} />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className="mt-1.5 w-full text-left text-[13px] font-medium leading-snug text-foreground break-words"
+                                    >
+                                      {issue.title}
+                                    </button>
+                                    {issue.labels?.length > 0 && (
+                                      <div className="mt-2 flex flex-wrap gap-1">
+                                        {issue.labels.slice(0, 3).map((lbl) => (
+                                          <span
+                                            key={lbl.id}
+                                            className="inline-flex items-center gap-1 rounded-full border border-separator bg-surface px-1.5 py-0.5 text-[11px] text-muted"
+                                          >
+                                            <span
+                                              aria-hidden="true"
+                                              className="h-1.5 w-1.5 rounded-full bg-accent"
+                                            />
+                                            {lbl.name}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    <div className="mt-2.5 flex items-center justify-between text-[11px] text-muted">
+                                      <select
+                                        disabled={team.role === "GUEST" || !!issue.archivedAt}
+                                        aria-label={`Move ${issue.identifier}`}
+                                        className="max-w-32 rounded-md bg-surface px-1 py-1"
+                                        value={issue.status}
+                                        onClick={(e) => e.stopPropagation()}
+                                        onChange={(e) => moveMut.mutate({ issue, status: e.target.value })}
+                                      >
+                                        {WORKFLOW_STATUSES.map((status) => (
+                                          <option key={status} value={status}>
+                                            {statusLabel(status)}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <span>{formatRelativeTime(issue.updatedAt)}</span>
+                                    </div>
+                                  </div>
+                                </IssueWindow>
+                              );
+                            })}
+                            {colIssues.length === 0 && (
+                              <div className="rounded-lg border border-dashed border-separator/80 px-3 py-6 text-center text-[11px] text-muted">
+                                No issues
                               </div>
                             )}
-                            <div className="mt-2.5 flex items-center justify-between text-[11px] text-muted">
-                              <select
-                                aria-label={`Move ${issue.identifier}`}
-                                className="max-w-32 rounded-md bg-surface px-1 py-1"
-                                value={issue.status}
-                                onClick={(e) => e.stopPropagation()}
-                                onChange={(e) => moveMut.mutate({ issue, status: e.target.value })}
-                              >
-                                {WORKFLOW_STATUSES.map((status) => (
-                                  <option key={status} value={status}>
-                                    {statusLabel(status)}
-                                  </option>
-                                ))}
-                              </select>
-                              <span>{formatRelativeTime(issue.updatedAt)}</span>
-                            </div>
                           </div>
-                        );
-                      })}
-                      {colIssues.length === 0 && (
-                        <div className="rounded-lg border border-dashed border-separator/80 px-3 py-6 text-center text-[11px] text-muted">
-                          No issues
                         </div>
-                      )}
-                    </div>
+                      );
+                    })}
                   </div>
-                );
-              })}
+                </section>
+              ))}
             </div>
           )}
         </div>
@@ -1141,6 +1221,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                     try {
                       await apiFetch(`/api/teams/${team.id}/issues/${selected.id}/archive`, {
                         method: selected.archivedAt ? "DELETE" : "POST",
+                        ifMatchRevision: selected.revision,
                       });
                       toast({
                         title: selected.archivedAt
@@ -1183,6 +1264,34 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
 
             {/* Scrollable Body */}
             <div className="issue-body verk-scroll-thin flex-1 overflow-y-auto p-5">
+              {currentIndex >= 0 && (
+                <nav
+                  className="mb-3 flex items-center justify-between text-xs text-muted"
+                  aria-label="Filtered issues"
+                >
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={!previous}
+                    title={"Previous issue (" + keyLabel(keys.previous) + ")"}
+                    onClick={() => previous && openDetail(previous)}
+                  >
+                    ← Previous
+                  </Button>
+                  <span>
+                    {currentIndex + 1} of {flatOrderedIssues.length}
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={!nextIssue}
+                    title={"Next issue (" + keyLabel(keys.next) + ")"}
+                    onClick={() => nextIssue && openDetail(nextIssue)}
+                  >
+                    Next →
+                  </Button>
+                </nav>
+              )}
               {/* Editable Title */}
               <input
                 aria-label="Issue title"
@@ -1217,9 +1326,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                     <PriorityIcon priority={selected.priority} size={13} />
                     <select
                       className="h-6 flex-1 rounded-md border border-separator bg-field-background px-1.5 text-[12px] text-foreground focus:border-accent focus:outline-none"
-                      onChange={(e) =>
-                        priorityMut.mutate({ issue: selected, priority: e.target.value })
-                      }
+                      onChange={(e) => priorityMut.mutate({ issue: selected, priority: e.target.value })}
                       value={selected.priority}
                     >
                       {PRIORITIES.map((p) => (
@@ -1250,6 +1357,20 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                 <IssueSchedule key={selected.id} teamId={team.id} issueId={selected.id} />
               )}
 
+              <IssueHierarchy
+                key={"hierarchy-" + selected.id}
+                team={team}
+                issue={selected}
+                open={openDetail}
+                update={(issue) => setSelected((current) => (current?.id === issue.id ? issue : current))}
+              />
+              <IssueCollaboration
+                key={selected.id}
+                team={team}
+                issueId={selected.id}
+                editable={team.role !== "GUEST" && !selected.archivedAt}
+              />
+
               {/* Description with Write / Preview toggle */}
               <div className="mt-4">
                 <div className="mb-1.5 flex items-center justify-between">
@@ -1261,9 +1382,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                       <button
                         key={m}
                         className={`rounded-md px-2 py-0.5 text-[11px] font-medium capitalize transition-colors ${
-                          descMode === m
-                            ? "bg-default text-foreground"
-                            : "text-muted hover:text-foreground"
+                          descMode === m ? "bg-default text-foreground" : "text-muted hover:text-foreground"
                         }`}
                         onClick={() => setDescMode(m)}
                         type="button"
@@ -1275,13 +1394,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                 </div>
 
                 {descMode === "write" ? (
-                  <textarea
-                    aria-label="Issue description"
-                    className="h-28 w-full resize-y rounded-lg border border-separator bg-field-background p-3 text-[14px] leading-relaxed text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
-                    onChange={(e) => setEditDesc(e.target.value)}
-                    placeholder="Add a description…"
-                    value={editDesc}
-                  />
+                  <DescriptionEditor value={editDesc} change={setEditDesc} />
                 ) : (
                   <div className="min-h-28 rounded-lg border border-separator bg-overlay p-3">
                     <MarkdownView
@@ -1363,13 +1476,10 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                 className="font-medium text-accent hover:underline"
                                 onClick={async () => {
                                   try {
-                                    await apiFetch(
-                                      `/api/teams/${team.id}/comments/${c.id}/resolve`,
-                                      {
-                                        method: "POST",
-                                        body: JSON.stringify({ resolved: !c.resolvedAt }),
-                                      },
-                                    );
+                                    await apiFetch(`/api/teams/${team.id}/comments/${c.id}/resolve`, {
+                                      method: "POST",
+                                      body: JSON.stringify({ resolved: !c.resolvedAt }),
+                                    });
                                     void qc.invalidateQueries({
                                       queryKey: ["comments", team.id, selected.id],
                                     });
@@ -1421,20 +1531,48 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
 
                 {drawerTab === "attachments" && (
                   <div className="space-y-2.5">
-                    <label className="flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border border-dashed border-separator bg-overlay px-4 py-5 text-center transition-colors hover:border-accent hover:bg-accent-soft/25">
-                      <IconUpload className="text-muted" size={16} />
-                      <span className="text-[12px] font-medium text-foreground">
-                        Upload attachment
-                      </span>
-                      <span className="text-[11px] text-muted">
-                        Click to choose a file (max 25 MB)
-                      </span>
-                      <input
-                        className="hidden"
-                        onChange={(e) => void handleUpload(e).catch(reportError)}
-                        type="file"
-                      />
-                    </label>
+                    {team.role !== "GUEST" && !selected.archivedAt && (
+                      <label
+                        className="flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border border-dashed border-separator bg-overlay px-4 py-5 text-center transition-colors hover:border-accent focus-within:border-accent focus-within:ring-1 focus-within:ring-accent"
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.dataTransfer.dropEffect = uploading ? "none" : "copy";
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (
+                            Array.from(e.dataTransfer.items).some(
+                              (item) => item.webkitGetAsEntry?.()?.isDirectory,
+                            )
+                          ) {
+                            toast({ title: "Select individual files instead of folders", tone: "danger" });
+                            return;
+                          }
+                          void uploadFiles(Array.from(e.dataTransfer.files));
+                        }}
+                      >
+                        <IconUpload className="text-muted" size={16} />
+                        <span className="text-[12px] font-medium text-foreground" aria-live="polite">
+                          {uploading || "Upload attachment"}
+                        </span>
+                        <span className="text-[11px] text-muted">
+                          Choose or drop files up to 25 MB each
+                        </span>
+                        <input
+                          className="sr-only"
+                          multiple
+                          disabled={!!uploading}
+                          onChange={(e) => {
+                            const files = Array.from(e.target.files ?? []);
+                            e.target.value = "";
+                            void uploadFiles(files);
+                          }}
+                          type="file"
+                        />
+                      </label>
+                    )}
                     {(attachmentsQuery.data?.attachments ?? []).map((a) => (
                       <a
                         key={a.id}
@@ -1465,30 +1603,22 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                         />
                         <div className="rounded-lg border border-separator bg-overlay px-3 py-2">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-foreground">
-                              {a.actor.name || "Member"}
-                            </span>
+                            <span className="font-medium text-foreground">{a.actor.name || "Member"}</span>
                             <span className="text-[11px] text-muted">
                               {formatRelativeTime(a.createdAt)}
                             </span>
                           </div>
                           <div className="mt-0.5 text-[11px] text-muted">
                             Updated{" "}
-                            {a.field.endsWith("Id")
-                              ? a.field.slice(0, -2)
-                              : a.field.replaceAll("_", " ")}
+                            {a.field.endsWith("Id") ? a.field.slice(0, -2) : a.field.replaceAll("_", " ")}
                             {a.field === "status" && a.toValue && ` to ${statusLabel(a.toValue)}`}
-                            {a.field === "priority" &&
-                              a.toValue &&
-                              ` to ${priorityLabel(a.toValue)}`}
+                            {a.field === "priority" && a.toValue && ` to ${priorityLabel(a.toValue)}`}
                           </div>
                         </div>
                       </div>
                     ))}
                     {(activityQuery.data?.activity.length ?? 0) === 0 && (
-                      <p className="py-4 text-center text-[12px] text-muted">
-                        No activity recorded yet.
-                      </p>
+                      <p className="py-4 text-center text-[12px] text-muted">No activity recorded yet.</p>
                     )}
                   </div>
                 )}
@@ -1567,11 +1697,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
           >
             Mark Done
           </Button>
-          <Button
-            onClick={() => bulkMut.mutate({ action: "archive" })}
-            size="xs"
-            variant="secondary"
-          >
+          <Button onClick={() => bulkMut.mutate({ action: "archive" })} size="xs" variant="secondary">
             <IconArchive size={11} />
             Archive
           </Button>

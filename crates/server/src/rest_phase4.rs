@@ -8,10 +8,10 @@ use verk_services::AppServices;
 use verk_services::jobs::{EnqueueJobInput, enqueue_job};
 use verk_services::phase4_areas1_4::{
     accept_team_invite, accept_workspace_invite, create_triage_rule, delete_attachment,
-    delete_draft, delete_relation, delete_team, get_workspace, invite_workspace_member, leave_team,
-    list_sub_issues, list_triage_rules, list_workspace_invites, list_workspace_members,
-    publish_draft, remove_workspace_member, reorder_workflow_statuses, resend_workspace_invite,
-    revoke_team_invite, revoke_workspace_invite, update_workflow_status,
+    delete_draft_checked, delete_relation, delete_team, get_workspace, invite_workspace_member,
+    leave_team, list_sub_issues, list_triage_rules, list_workspace_invites, list_workspace_members,
+    publish_draft_checked, remove_workspace_member, reorder_workflow_statuses,
+    resend_workspace_invite, revoke_team_invite, revoke_workspace_invite, update_workflow_status,
     update_workspace_member_role,
 };
 use verk_services::teams::{CreateTeamInput, create_team};
@@ -271,7 +271,13 @@ pub async fn draft_delete(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    delete_draft(&services.db, &actor, &draft_id).await?;
+    delete_draft_checked(
+        &services.db,
+        &actor,
+        &draft_id,
+        crate::extractors::parse_if_match(&headers),
+    )
+    .await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -281,11 +287,12 @@ pub async fn draft_publish_post(
     headers: HeaderMap,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    let issue = publish_draft(
+    let issue = publish_draft_checked(
         &services.db,
         &actor,
         &draft_id,
         services.config.webhook_allow_private,
+        crate::extractors::parse_if_match(&headers),
     )
     .await?;
     Ok((StatusCode::CREATED, Json(json!({ "issue": issue }))))

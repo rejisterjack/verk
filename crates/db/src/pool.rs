@@ -41,6 +41,30 @@ const MIGRATIONS: &[Migration] = &[
         id: "0007_workspace_membership",
         sql: include_str!("../migrations/0007_workspace_membership.sql"),
     },
+    Migration {
+        id: "0008_effects_and_source_map",
+        sql: include_str!("../migrations/0008_effects_and_source_map.sql"),
+    },
+    Migration {
+        id: "0009_workspace_hierarchy",
+        sql: include_str!("../migrations/0009_workspace_hierarchy.sql"),
+    },
+    Migration {
+        id: "0010_portals_reviews_extensions",
+        sql: include_str!("../migrations/0010_portals_reviews_extensions.sql"),
+    },
+    Migration {
+        id: "0011_agent_runs",
+        sql: include_str!("../migrations/0011_agent_runs.sql"),
+    },
+    Migration {
+        id: "0012_entitlements",
+        sql: include_str!("../migrations/0012_entitlements.sql"),
+    },
+    Migration {
+        id: "0013_inbox_delivery",
+        sql: include_str!("../migrations/0013_inbox_delivery.sql"),
+    },
 ];
 
 struct Migration {

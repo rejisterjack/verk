@@ -278,6 +278,13 @@ pub async fn create_team(
         }
     };
 
+    crate::entitlements::account(
+        tx.conn(),
+        &workspace_id,
+        crate::entitlements::Resource::Team,
+        &team_id,
+    )
+    .await?;
     sqlx::query(
         r#"
         INSERT INTO "Team"

@@ -219,31 +219,35 @@ pub async fn move_issue_to_team(
 
 /// Lists soft-deleted issues eligible for recovery (`IssueDeletion`).
 pub async fn list_deleted_issues(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("issues:read")?;
     assert_role(actor.role, Role::Member)?;
-    let rows: Vec<(String, i64, String, i64)> = sqlx::query_as(
+    let rows: Vec<(String, i64, String, i64, i64, bool)> = sqlx::query_as(
         r#"
-        SELECT i."id", i."number", i."title", d."deletedAt"
+        SELECT i."id", i."number", i."title", d."deletedAt",i.revision,d.wasArchived
         FROM "IssueDeletion" d
         JOIN "Issue" i ON i."id" = d."issueId"
-        WHERE d."teamId" = ? AND d."purgedAt" IS NULL
+        WHERE d."teamId" = ? AND d."purgedAt" IS NULL AND d.teamId=i.teamId
+          AND (i.visibility<>'RESTRICTED' OR ? OR ? IN (i.creatorId,i.assigneeId))
         ORDER BY d."deletedAt" DESC
         LIMIT 100
         "#,
     )
     .bind(&actor.team_id)
+    .bind(actor.role.satisfies(Role::Admin))
+    .bind(&actor.principal.user_id)
     .fetch_all(db.reader())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     Ok(rows
         .into_iter()
-        .map(|(id, num, title, deleted_at)| {
+        .map(|(id, num, title, deleted_at, revision, archived)| {
             json!({
                 "id": id,
                 "number": num,
                 "identifier": format!("{}-{num}", actor.team_key),
                 "title": title,
-                "deletedAt": ms_to_iso(deleted_at),
+                "deletedAt": ms_to_iso(deleted_at),"revision":revision,"wasArchived":archived,
             })
         })
         .collect())
@@ -254,19 +258,7 @@ pub async fn recover_deleted_issue(
     actor: &TeamActor,
     issue_id: &str,
 ) -> DomainResult<()> {
-    assert_role(actor.role, Role::Member)?;
-    let mut tx = db.begin_write().await?;
-    let res = sqlx::query(r#"DELETE FROM "IssueDeletion" WHERE "issueId" = ? AND "teamId" = ?"#)
-        .bind(issue_id)
-        .bind(&actor.team_id)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-    if res.rows_affected() == 0 {
-        return Err(DomainError::not_found("Deleted issue not found"));
-    }
-    tx.commit().await?;
-    Ok(())
+    crate::issues::recover_tombstone(db, actor, issue_id, None, false).await
 }
 
 // --- Comment edit / delete / resolve ---
@@ -469,6 +461,93 @@ pub async fn create_template(
 
 // --- Issue Subscriptions, Presence, External Links ---
 
+pub async fn issue_people(
+    db: &Database,
+    actor: &TeamActor,
+    issue_ref: &str,
+) -> DomainResult<Value> {
+    let issue = get_issue(db, actor, issue_ref).await?;
+    let people = issue_people_rows(db, &issue, None, actor).await?;
+    let subscribed = people
+        .iter()
+        .any(|p| p["self"] == true && p["watching"] == true);
+    Ok(json!({"people":people, "subscribed":subscribed}))
+}
+
+async fn issue_people_rows(
+    db: &Database,
+    issue: &crate::issues::IssueDto,
+    cutoff: Option<i64>,
+    actor: &TeamActor,
+) -> DomainResult<Vec<Value>> {
+    let rows: Vec<(
+        String,
+        Option<String>,
+        String,
+        String,
+        bool,
+        bool,
+        Option<i64>,
+    )> = sqlx::query_as(
+        r#"
+        WITH participants(uid) AS (
+            SELECT "userId" FROM "IssuePresence" WHERE "issueId"=?1 AND "seenAt">=?2
+            UNION SELECT "authorId" FROM "Comment" WHERE ?2 IS NULL AND "issueId"=?1
+            UNION SELECT "userId" FROM "IssueSubscription" WHERE ?2 IS NULL AND "issueId"=?1
+            UNION SELECT ?3 WHERE ?2 IS NULL
+            UNION SELECT ?4 WHERE ?2 IS NULL
+        )
+        SELECT u.id,u.name,m.role,m.guestProjectIds,
+            EXISTS(SELECT 1 FROM "IssueSubscription" s WHERE s.issueId=?1 AND s.userId=u.id),
+            EXISTS(SELECT 1 FROM "Comment" c WHERE c.issueId=?1 AND c.authorId=u.id), p.seenAt
+        FROM participants JOIN "User" u ON u.id=participants.uid
+        JOIN "Membership" m ON m.userId=u.id AND m.teamId=?5
+        LEFT JOIN "IssuePresence" p ON p.issueId=?1 AND p.userId=u.id
+        WHERE u.disabled=0 ORDER BY u.name COLLATE NOCASE,u.id
+    "#,
+    )
+    .bind(&issue.id)
+    .bind(cutoff)
+    .bind(&issue.creator_id)
+    .bind(&issue.assignee_id)
+    .bind(&issue.team_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(uid, name, role, projects, watching, commented, seen)| {
+            let role: Role = role.parse().ok()?;
+            let scope: Vec<String> = if role == Role::Guest {
+                serde_json::from_str(&projects).ok()?
+            } else {
+                Vec::new()
+            };
+            if !verk_domain::can_see_issue(
+                role,
+                &uid,
+                &scope,
+                &issue.visibility,
+                issue.project_id.as_deref(),
+                &issue.creator_id,
+                issue.assignee_id.as_deref(),
+            ) {
+                return None;
+            }
+            let mut person = json!({"userId":uid,"name":name,"self":uid==actor.principal.user_id});
+            if cutoff.is_some() {
+                person["seenAt"] = json!(seen.map(ms_to_iso));
+            } else {
+                person["watching"] = json!(watching);
+                person["creator"] = json!(uid == issue.creator_id);
+                person["assignee"] = json!(issue.assignee_id.as_ref() == Some(&uid));
+                person["commented"] = json!(commented);
+            }
+            Some(person)
+        })
+        .collect())
+}
+
 pub async fn set_issue_subscription(
     db: &Database,
     actor: &TeamActor,
@@ -477,8 +556,9 @@ pub async fn set_issue_subscription(
 ) -> DomainResult<Value> {
     let issue = get_issue(db, actor, issue_ref).await?;
     let mut tx = db.begin_write().await?;
+    actor.principal.require_scope("issues:write")?;
     if subscribed {
-        let _ = sqlx::query(
+        sqlx::query(
             r#"INSERT OR IGNORE INTO "IssueSubscription" ("id", "issueId", "userId", "createdAt") VALUES (?, ?, ?, ?)"#,
         )
         .bind(new_id())
@@ -486,14 +566,14 @@ pub async fn set_issue_subscription(
         .bind(&actor.principal.user_id)
         .bind(now_ms())
         .execute(tx.conn())
-        .await;
+        .await.map_err(|e| DomainError::Internal(e.to_string()))?;
     } else {
-        let _ =
-            sqlx::query(r#"DELETE FROM "IssueSubscription" WHERE "issueId" = ? AND "userId" = ?"#)
-                .bind(&issue.id)
-                .bind(&actor.principal.user_id)
-                .execute(tx.conn())
-                .await;
+        sqlx::query(r#"DELETE FROM "IssueSubscription" WHERE "issueId" = ? AND "userId" = ?"#)
+            .bind(&issue.id)
+            .bind(&actor.principal.user_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
     tx.commit().await?;
     Ok(json!({ "issueId": issue.id, "subscribed": subscribed }))
@@ -507,7 +587,7 @@ pub async fn touch_issue_presence(
     let issue = get_issue(db, actor, issue_ref).await?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;
-    let _ = sqlx::query(
+    sqlx::query(
         r#"
         INSERT INTO "IssuePresence" ("issueId", "userId", "seenAt")
         VALUES (?, ?, ?)
@@ -518,30 +598,12 @@ pub async fn touch_issue_presence(
     .bind(&actor.principal.user_id)
     .bind(now)
     .execute(tx.conn())
-    .await;
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
 
     let cutoff = now - 60_000;
-    let rows: Vec<(String, Option<String>, String, i64)> = sqlx::query_as(
-        r#"
-        SELECT u."id", u."name", u."email", p."seenAt"
-        FROM "IssuePresence" p
-        JOIN "User" u ON u."id" = p."userId"
-        WHERE p."issueId" = ? AND p."seenAt" >= ?
-        "#,
-    )
-    .bind(&issue.id)
-    .bind(cutoff)
-    .fetch_all(db.reader())
-    .await
-    .unwrap_or_default();
-
-    Ok(rows
-        .into_iter()
-        .map(|(uid, name, email, seen)| {
-            json!({ "userId": uid, "name": name, "email": email, "seenAt": ms_to_iso(seen) })
-        })
-        .collect())
+    issue_people_rows(db, &issue, Some(cutoff), actor).await
 }
 
 pub async fn list_issue_links(
@@ -581,6 +643,28 @@ pub async fn add_issue_link(
     kind: Option<&str>,
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
+    actor.principal.require_scope("issues:write")?;
+    let url = url.trim();
+    let parsed =
+        url::Url::parse(url).map_err(|_| DomainError::validation("Enter a valid web address"))?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.has_host()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || url.len() > 4096
+        || url.chars().any(char::is_control)
+    {
+        return Err(DomainError::validation(
+            "Use an HTTP or HTTPS address without credentials",
+        ));
+    }
+    let url = parsed.as_str();
+    let title = title.map(str::trim).filter(|t| !t.is_empty());
+    if title.is_some_and(|t| t.chars().count() > 256) {
+        return Err(DomainError::validation(
+            "Link titles can contain up to 256 characters",
+        ));
+    }
     let issue = get_issue(db, actor, issue_ref).await?;
     let id = new_id();
     let now = now_ms();
@@ -594,6 +678,17 @@ pub async fn add_issue_link(
         }
     });
     let mut tx = db.begin_write().await?;
+    if sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(SELECT 1 FROM "IssueLink" WHERE issueId=? AND url=?)"#,
+    )
+    .bind(&issue.id)
+    .bind(url)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?
+    {
+        return Err(DomainError::validation("This link is already attached"));
+    }
     sqlx::query(
         r#"INSERT INTO "IssueLink" ("id", "issueId", "kind", "url", "title", "createdAt") VALUES (?, ?, ?, ?, ?, ?)"#,
     )
@@ -608,4 +703,29 @@ pub async fn add_issue_link(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
     Ok(json!({ "id": id, "kind": inferred_kind, "url": url, "title": title.unwrap_or(url) }))
+}
+
+pub async fn remove_issue_link(
+    db: &Database,
+    actor: &TeamActor,
+    issue_ref: &str,
+    link: &str,
+) -> DomainResult<()> {
+    assert_role(actor.role, Role::Member)?;
+    actor.principal.require_scope("issues:write")?;
+    let issue = get_issue(db, actor, issue_ref).await?;
+    let mut tx = db.begin_write().await?;
+    if sqlx::query(r#"DELETE FROM "IssueLink" WHERE id=? AND issueId=?"#)
+        .bind(link)
+        .bind(&issue.id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?
+        .rows_affected()
+        == 0
+    {
+        return Err(DomainError::not_found("Issue link not found"));
+    }
+    tx.commit().await?;
+    Ok(())
 }

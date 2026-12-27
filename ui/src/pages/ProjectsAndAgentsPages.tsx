@@ -1,3 +1,4 @@
+import { LocalAssistance } from "../components/WorkspaceControls";
 import { ProposalReview } from "../components/ProposalReview";
 import { ProjectPhases } from "../components/ProjectPhases";
 import { CreateDialog } from "../components/Dialog";
@@ -461,6 +462,7 @@ export function AgentsPage() {
       />
 
       <div className="verk-scroll-thin flex-1 space-y-5 overflow-auto p-5">
+        {team.role !== "GUEST" && <LocalAssistance key={team.id} team={team} />}
         {team.role !== "GUEST" && <ProposalReview key={team.id} team={team} />}
         {/* Claim Form */}
         <section className="rounded-lg border border-separator bg-background p-4">

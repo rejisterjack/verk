@@ -1,3 +1,4 @@
+import { WorkspaceControls } from "../components/WorkspaceControls";
 import { WorkspaceDirectory } from "../components/WorkspaceDirectory";
 import { DataTransfer } from "../components/DataTransfer";
 import { LoadError } from "../components/UI";
@@ -36,6 +37,7 @@ function hookHost(url: string) {
 }
 
 type Tab =
+  | "controls"
   | "appearance"
   | "integrations"
   | "desktop"
@@ -57,7 +59,7 @@ export function SettingsHubPage() {
   const canAdminister = team.role === "OWNER" || team.role === "ADMIN";
 
   const requested = searchParams.get("tab");
-  const adminTabs: Tab[] = ["integrations", "workflow", "members", "automations", "import"];
+  const adminTabs: Tab[] = ["controls", "integrations", "workflow", "members", "automations", "import"];
   const requestedTab = [
     "desktop",
     ...adminTabs,
@@ -221,6 +223,7 @@ export function SettingsHubPage() {
     { id: "automations", label: "Automations", icon: <IconBolt size={13} />, admin: true },
     { id: "import", label: "Import and export", icon: <IconDatabase size={13} />, admin: true },
     { id: "security", label: "Security & 2FA", icon: <IconShield size={13} /> },
+    { id: "controls", label: "Workspace controls", icon: <IconBolt size={13} />, admin: true },
     { id: "integrations", label: "Advanced integrations", icon: <IconKey size={13} />, admin: true },
   ];
   const tabs = allTabs.filter((item) => canAdminister || !item.admin);
@@ -265,6 +268,7 @@ export function SettingsHubPage() {
         {/* Active Panel */}
         <div className="verk-scroll-thin flex-1 overflow-y-auto p-5 md:p-6">
           <div className="settings-content">
+            {tab === "controls" && <WorkspaceControls key={team.id} team={team} />}
             {tab === "directory" && <WorkspaceDirectory workspaceId={team.workspaceId} userId={user.id} />}
             {failedSection && <LoadError query={failedSection} />}
             {tab === "appearance" && (

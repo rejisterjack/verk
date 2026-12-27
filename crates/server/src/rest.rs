@@ -25,10 +25,11 @@ use verk_services::import_export::{
 };
 use verk_services::integrations::{create_webhook, delete_webhook, list_webhooks, scim_list_users};
 use verk_services::issues::{
-    CreateIssueInput, ListIssuesFilter, UpdateIssueInput, add_comment, add_relation, archive_issue,
-    create_attachment_record, create_issue, create_label, delete_issue, get_issue,
-    list_attachments, list_comments, list_drafts, list_issue_activity, list_issues, list_labels,
-    list_relations, reorder_issue, save_draft, toggle_comment_reaction, update_issue,
+    CreateIssueInput, ListIssuesFilter, UpdateIssueInput, add_comment, add_relation,
+    archive_issue_checked, create_attachment_record, create_issue, create_label, delete_issue,
+    get_issue, list_attachments, list_comments, list_drafts, list_issue_activity, list_issues,
+    list_labels, list_relations, reorder_issue, save_draft_checked, toggle_comment_reaction,
+    update_issue,
 };
 use verk_services::jobs::{list_jobs, run_due_jobs};
 use verk_services::knowledge::{
@@ -535,9 +536,7 @@ pub async fn issue_patch(
     } else {
         let mut input: UpdateIssueInput = serde_json::from_value(raw)
             .map_err(|e| ApiError(DomainError::validation(format!("Invalid payload: {e}"))))?;
-        if input.revision.is_none() {
-            input.revision = if_match_rev;
-        }
+        input.revision = if_match_rev.or(input.revision);
         update_issue(
             &services.db,
             &actor,
@@ -579,11 +578,12 @@ pub async fn issue_archive(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    let updated = archive_issue(
+    let updated = archive_issue_checked(
         &services.db,
         &actor,
         &issue_id,
         true,
+        parse_if_match(&headers),
         services.config.webhook_allow_private,
     )
     .await?;
@@ -596,11 +596,12 @@ pub async fn issue_restore(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    let updated = archive_issue(
+    let updated = archive_issue_checked(
         &services.db,
         &actor,
         &issue_id,
         false,
+        parse_if_match(&headers),
         services.config.webhook_allow_private,
     )
     .await?;
@@ -748,12 +749,13 @@ pub async fn drafts_save(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    let draft = save_draft(
+    let draft = save_draft_checked(
         &services.db,
         &actor,
         body.get("id").and_then(|v| v.as_str()),
         body["title"].as_str().unwrap_or(""),
         body.get("fields").cloned().unwrap_or_else(|| json!({})),
+        parse_if_match(&headers).or_else(|| body["revision"].as_i64()),
     )
     .await?;
     Ok(Json(json!({ "draft": draft })))
@@ -2129,6 +2131,14 @@ pub async fn upload_file_post(
     let Some((filename, content_type, bytes)) = uploaded else {
         return Err(ApiError(DomainError::validation("Missing file field")));
     };
+    if filename.trim().is_empty()
+        || matches!(filename.trim(), "." | "..")
+        || filename.contains(['/', '\\', ':'])
+        || filename.chars().any(char::is_control)
+        || filename.len() > 1024
+    {
+        return Err(ApiError(DomainError::validation("Invalid attachment name")));
+    }
     let safe_name: String = filename
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
@@ -2159,7 +2169,14 @@ pub async fn upload_file_post(
             &content_type,
             services.config.webhook_allow_private,
         )
-        .await?;
+        .await;
+        let att = match att {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = services.storage.delete(&key).await;
+                return Err(ApiError(error));
+            }
+        };
         return Ok((
             StatusCode::CREATED,
             Json(json!({ "attachment": att, "url": url })),

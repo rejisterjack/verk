@@ -570,6 +570,13 @@ async fn apply_issue_batch(
         let started_at = (row.status == "IN_PROGRESS").then_some(now);
         let completed_at = (row.status == "DONE").then_some(now);
         let canceled_at = (row.status == "CANCELLED").then_some(now);
+        crate::entitlements::account(
+            tx.conn(),
+            &actor.workspace_id,
+            crate::entitlements::Resource::Issue,
+            &issue_id,
+        )
+        .await?;
         sqlx::query(
                 r#"INSERT INTO "Issue"
                     ("id", "teamId", "number", "title", "description", "status", "workflowStatusId", "priority",

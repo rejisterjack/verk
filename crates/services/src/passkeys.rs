@@ -356,3 +356,148 @@ pub async fn delete_passkey(
     }
     Ok(())
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasskeyHandoffCreateInput {
+    pub kind: String,
+    pub email: Option<String>,
+}
+
+// The initiating window alone holds the WebAuthn ceremony and pickup token.
+// Only public browser options and the signed answer cross the browser bridge.
+// Domain-separated digests cannot be redeemed by the normal finish endpoints.
+fn bridge_digest(stage: &str, token: &str) -> String {
+    sha256_hex(&format!("passkey-bridge:{stage}:{token}"))
+}
+
+pub async fn create_passkey_handoff(
+    db: &Database,
+    config: &AppConfig,
+    principal: Option<&Principal>,
+    input: PasskeyHandoffCreateInput,
+) -> DomainResult<Value> {
+    let kind = input.kind.as_str();
+    let options = match kind {
+        "login" => begin_passkey_login(db, config, input.email.as_deref()).await?,
+        "register" => {
+            begin_passkey_registration(db, config, principal.ok_or_else(rejected)?).await?
+        }
+        _ => return Err(DomainError::validation("Invalid passkey operation")),
+    };
+    let ceremony = options["ceremony"].as_str().ok_or_else(rejected)?;
+    let browser = random_token(32);
+    let pickup = random_token(32);
+    let mut tx = db.begin_write().await?;
+    let (user, expires): (String, i64) =
+        sqlx::query_as("SELECT userId,expiresAt FROM AuthCeremony WHERE digest=? AND kind=?")
+            .bind(sha256_hex(ceremony))
+            .bind(kind)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(storage)?;
+    let pickup_hash = bridge_digest("pickup", &pickup);
+    for (digest, state) in [
+        (
+            bridge_digest("open", &browser),
+            json!({"pickup":pickup_hash,"publicKey":options["publicKey"]}),
+        ),
+        (pickup_hash, json!({"pending":true})),
+    ] {
+        sqlx::query(
+            "INSERT INTO AuthCeremony(digest,kind,userId,state,expiresAt) VALUES(?,?,?,?,?)",
+        )
+        .bind(digest)
+        .bind(kind)
+        .bind(&user)
+        .bind(state.to_string())
+        .bind(expires)
+        .execute(tx.conn())
+        .await
+        .map_err(storage)?;
+    }
+    tx.commit().await?;
+    Ok(
+        json!({"browserToken":browser,"pickupToken":pickup,"ceremony":ceremony,"expiresAt":ms_to_iso(expires)}),
+    )
+}
+
+pub async fn consume_passkey_handoff(db: &Database, token: &str) -> DomainResult<Value> {
+    let mut tx = db.begin_write().await?;
+    let (user,kind,state,expires):(String,String,String,i64)=sqlx::query_as(
+        "DELETE FROM AuthCeremony WHERE digest=? AND expiresAt>? RETURNING userId,kind,state,expiresAt")
+        .bind(bridge_digest("open",token)).bind(now_ms()).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(rejected)?;
+    let data: Value = serde_json::from_str(&state).map_err(storage)?;
+    let answer = random_token(32);
+    sqlx::query("INSERT INTO AuthCeremony(digest,kind,userId,state,expiresAt) VALUES(?,?,?,?,?)")
+        .bind(bridge_digest("answer", &answer))
+        .bind(&kind)
+        .bind(user)
+        .bind(data["pickup"].as_str().ok_or_else(rejected)?)
+        .bind(expires)
+        .execute(tx.conn())
+        .await
+        .map_err(storage)?;
+    tx.commit().await?;
+    Ok(json!({"kind":kind,"publicKey":data["publicKey"],"answerToken":answer}))
+}
+
+pub async fn answer_passkey_handoff(
+    db: &Database,
+    token: &str,
+    credential: &Value,
+) -> DomainResult<Value> {
+    if !credential.is_null() && (!credential.is_object() || credential.to_string().len() > 131072) {
+        return Err(rejected());
+    }
+    let mut tx = db.begin_write().await?;
+    let pickup: String = sqlx::query_scalar(
+        "DELETE FROM AuthCeremony WHERE digest=? AND expiresAt>? RETURNING state",
+    )
+    .bind(bridge_digest("answer", token))
+    .bind(now_ms())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(storage)?
+    .ok_or_else(rejected)?;
+    let changed = sqlx::query("UPDATE AuthCeremony SET state=? WHERE digest=? AND expiresAt>?")
+        .bind(json!({"pending":false,"credential":credential}).to_string())
+        .bind(pickup)
+        .bind(now_ms())
+        .execute(tx.conn())
+        .await
+        .map_err(storage)?;
+    if changed.rows_affected() != 1 {
+        return Err(rejected());
+    }
+    tx.commit().await?;
+    Ok(json!({"ok":true}))
+}
+
+pub async fn pickup_passkey_handoff(db: &Database, token: &str) -> DomainResult<Value> {
+    let digest = bridge_digest("pickup", token);
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM AuthCeremony WHERE digest=? AND expiresAt>?")
+            .bind(&digest)
+            .bind(now_ms())
+            .fetch_optional(db.reader())
+            .await
+            .map_err(storage)?
+            .ok_or_else(rejected)?;
+    let data: Value = serde_json::from_str(&state).map_err(storage)?;
+    if data["pending"] == true {
+        return Ok(data);
+    }
+    let mut tx = db.begin_write().await?;
+    let changed = sqlx::query("DELETE FROM AuthCeremony WHERE digest=? AND expiresAt>?")
+        .bind(digest)
+        .bind(now_ms())
+        .execute(tx.conn())
+        .await
+        .map_err(storage)?;
+    if changed.rows_affected() != 1 {
+        return Err(rejected());
+    }
+    tx.commit().await?;
+    Ok(data)
+}

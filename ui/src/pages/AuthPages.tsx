@@ -1,4 +1,10 @@
-import { signInWithPasskey, supportsPasskeys, localBrowserUrl } from "../lib/passkeys";
+import {
+  browserPasskey,
+  respondToHandoff,
+  signInWithPasskey,
+  supportsPasskeys,
+  localBrowserUrl,
+} from "../lib/passkeys";
 import { userMessage, VerkApiError } from "../lib/api";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -92,7 +98,59 @@ function PasswordInput({
   );
 }
 
+export function PasskeyBrowser() {
+  const [partial] = useState(() => window.location.hash.slice(1));
+  const [state, update] = useState<"ready" | "busy" | "done" | "error">("ready");
+  return (
+    <AuthShell>
+      <h1 className="text-xl font-semibold">Continue with a passkey</h1>
+      {state === "done" ? (
+        <p role="status">Return to Verk to finish. You can close this window.</p>
+      ) : !supportsPasskeys() || !/^[a-f0-9]{58}$/.test(partial) || state === "error" ? (
+        <p role="alert">
+          This request is unavailable or expired. Start again in Verk or use your password.
+        </p>
+      ) : (
+        <form
+          className="mt-4 space-y-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const code = String(new FormData(e.currentTarget).get("code")).trim().toLowerCase();
+            update("busy");
+            try {
+              await respondToHandoff(partial + code);
+              update("done");
+            } catch {
+              update("error");
+            }
+          }}
+        >
+          <p>
+            Only continue if you started this request in Verk on this device. Never use a code sent by
+            someone else.
+          </p>
+          <label className="block">
+            Pairing code from Verk
+            <input
+              required
+              autoComplete="off"
+              className="mt-1 w-full rounded-md border border-separator bg-background p-2 font-mono"
+              maxLength={6}
+              pattern="[0-9a-fA-F]{6}"
+              name="code"
+            />
+          </label>
+          <Button type="submit" variant="primary" loading={state === "busy"}>
+            Continue
+          </Button>
+        </form>
+      )}
+    </AuthShell>
+  );
+}
+
 export function LoginPage() {
+  const [pairing, setPairing] = useState("");
   const locationState = useLocation().state as { identifier?: unknown; returnTo?: unknown } | null;
   const identifier = locationState?.identifier;
   const returnTo =
@@ -205,18 +263,18 @@ export function LoginPage() {
             />
           </div>
         )}
-        <Button
-          className="h-9 w-full text-[13px]"
-          loading={busy}
-          size="md"
-          type="submit"
-          variant="primary"
-        >
+        <Button className="h-9 w-full text-[13px]" loading={busy} size="md" type="submit" variant="primary">
           {busy ? "Signing in…" : "Sign in"}
         </Button>
       </form>
 
-      {supportsPasskeys() ? (
+      {pairing && (
+        <p role="status" className="my-3 text-center">
+          Enter <strong className="font-mono">{pairing}</strong> in the browser on this device. The code
+          expires in two minutes.
+        </p>
+      )}
+      {(supportsPasskeys() || location.hostname !== "localhost") && (
         <Button
           className="mt-2.5 h-9 w-full text-[13px]"
           disabled={busy}
@@ -228,14 +286,19 @@ export function LoginPage() {
                 setError("Enter your email to use a passkey.");
                 return;
               }
-              await signInWithPasskey(email.trim());
+              if (supportsPasskeys()) await signInWithPasskey(email.trim());
+              else await browserPasskey("login", email.trim(), setPairing);
               await qc.invalidateQueries({ queryKey: ["me"] });
               const me = await apiFetch<{ teams: Team[]; workspaces: { id: string }[] }>("/api/auth/me");
               if (returnTo) navigate(returnTo, { replace: true });
               else if (me.teams[0]) navigate(`/t/${me.teams[0].slug}/issues`);
               else navigate(me.workspaces[0] ? "/w/" + me.workspaces[0].id + "/directory" : "/onboarding");
             } catch (err) {
-              setError(err instanceof DOMException && err.name === "NotAllowedError" ? "Passkey sign-in was cancelled. You can still use your password." : "Could not sign in with a passkey. Check your email or use your password.");
+              setError(
+                err instanceof DOMException && err.name === "NotAllowedError"
+                  ? "Passkey sign-in was cancelled. You can still use your password."
+                  : "Could not sign in with a passkey. Check your email or use your password.",
+              );
             } finally {
               setBusy(false);
             }
@@ -244,12 +307,16 @@ export function LoginPage() {
           type="button"
           variant="secondary"
         >
-          Sign in with passkey
+          {supportsPasskeys() ? "Sign in with passkey" : "Use a passkey in your browser"}
         </Button>
-      ) : (
+      )}
+      {!supportsPasskeys() && (
         <p className="mt-3 text-center text-[12px] text-muted">
-          Use passkeys in a supported browser at{" "}
-          <a className="text-accent underline" href={localBrowserUrl("/login" + location.search)}>{localBrowserUrl("/login")}</a>
+          To sign in with a passkey,{" "}
+          <a className="text-accent underline" href={localBrowserUrl("/login" + location.search)}>
+            open Verk in a supported browser
+          </a>
+          .
         </p>
       )}
 
@@ -339,21 +406,9 @@ export function RegisterPage() {
           <label className="block text-[12px] font-medium text-foreground" htmlFor="reg-pw">
             Password (at least 8 characters)
           </label>
-          <PasswordInput
-            id="reg-pw"
-            minLength={8}
-            onChange={setPassword}
-            required
-            value={password}
-          />
+          <PasswordInput id="reg-pw" minLength={8} onChange={setPassword} required value={password} />
         </div>
-        <Button
-          className="h-9 w-full text-[13px]"
-          loading={busy}
-          size="md"
-          type="submit"
-          variant="primary"
-        >
+        <Button className="h-9 w-full text-[13px]" loading={busy} size="md" type="submit" variant="primary">
           {busy ? "Creating…" : "Create account"}
         </Button>
       </form>
@@ -401,12 +456,8 @@ export function OnboardingPage() {
 
   return (
     <AuthShell wide>
-      <h1 className="text-center text-[24px] font-semibold tracking-tight">
-        Create your first team
-      </h1>
-      <p className="mt-2 text-center text-muted">
-        Your team is where you’ll organize issues and projects.
-      </p>
+      <h1 className="text-center text-[24px] font-semibold tracking-tight">Create your first team</h1>
+      <p className="mt-2 text-center text-muted">Your team is where you’ll organize issues and projects.</p>
 
       {error && (
         <div
@@ -469,13 +520,7 @@ export function OnboardingPage() {
           </div>
         </div>
         <p className="text-[12px] text-muted">Leave these blank to use the suggestions.</p>
-        <Button
-          className="h-9 w-full text-[13px]"
-          loading={busy}
-          size="md"
-          type="submit"
-          variant="primary"
-        >
+        <Button className="h-9 w-full text-[13px]" loading={busy} size="md" type="submit" variant="primary">
           Create team
         </Button>
       </form>

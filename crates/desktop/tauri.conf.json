@@ -12,6 +12,7 @@
       {
         "label": "main",
         "create": false,
+        "dragDropEnabled": false,
         "title": "Verk",
         "width": 1280,
         "height": 820,
@@ -22,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' http://localhost:23817 http://127.0.0.1:23817; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://localhost:23817 http://127.0.0.1:23817 data: blob:; font-src 'self' data:; connect-src 'self' http://localhost:23817 http://127.0.0.1:23817 ws://localhost:23817 ws://127.0.0.1:23817"
+      "csp": "default-src 'self' http://localhost:23817 http://127.0.0.1:23817; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http://localhost:23817 http://127.0.0.1:23817 data: blob:; font-src 'self' data:; connect-src 'self' http://localhost:23817 http://127.0.0.1:23817 ws://localhost:23817 ws://127.0.0.1:23817; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' http://localhost:23817 http://127.0.0.1:23817"
     }
   },
   "bundle": {

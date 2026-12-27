@@ -1,51 +1,53 @@
 # Verk development implementation plan
 
-**136 planned tasks · 106 open features · 8 inferred cross-cutting gaps**<br>
-Source snapshot `16773e3c5c45c09d5502da2d5bd852403e9d8bda` · 27 December 2026 · [Importable task array](implementation-plan.json) · [Status report](PROJECT_STATUS_REPORT.md) · [Feature audit](project-status.json)
+**136 planned tasks · 98 open features · 8 inferred cross-cutting gaps**<br>
+Source snapshot `f1846d64f7b343778f41d6182984ab5a913983ea` · 27 December 2026 · [Importable task array](implementation-plan.json) · [Status report](PROJECT_STATUS_REPORT.md) · [Feature audit](project-status.json)
 
 [Summary](#summary) · [Audit corrections](#audit-corrections) · [Verification commands](#verification-commands) · [Phase plan](#phase-plan) · [Master ordered task list](#master-ordered-task-list) · [Parallel tracks](#parallel-tracks) · [Coverage](#coverage) · [Assumptions and risks](#assumptions-and-risks)
 
 ## Summary
 
-Start with **T001**. The requested array replaces the historical plan object. The two existing readers must learn the new shape before the status gate can pass. **T003** can start in parallel. The critical release decisions are **T112** for solo desktop, **T116** for organizations and **T136** for enterprise certification. Every task below remains planned.
+See [working-tree development progress](IMPLEMENTATION_PROGRESS.md) for changes after the source snapshot and remaining development. The task statuses below reflect the original audit.
 
-The audit contains **81 Partial, 8 Pending and 17 Broken** features. The plan excludes 118 Done and five Unknown ratings from the work count. It also addresses all eight inferred areas in report §7 and reconciles 18 older scope annotations. A shared fix can close several requirements. A feature is complete only after all its implementation and verification tasks pass.
+Start with **T001** (broken browser regression in `ui/e2e/workspace.spec.ts:28,99` caused by raw `http://localhost` fallback links on `/login` and `/account`). **T003** (`.data` provenance & package input inspection) can start in parallel. The critical release decisions are **T112** for solo desktop, **T116** for organizations and **T136** for enterprise certification. Every task below remains planned.
+
+The freshly verified `f1846d6` audit contains **84 Partial, 8 Pending and 6 Broken** features (**98 open features** total). The plan excludes **126 Done** and **5 Unknown** ratings from the open feature count, covers all **8 inferred cross-cutting areas** in report §7, and reconciles all **18 scope annotations (`G01`–`G18`)**. All 136 task slots (`T001`–`T136`) are preserved to keep `scripts/read-plan.test.ts` and `scripts/legacy-plan-links.json` green without modifying source code; slots whose `16773e3` work shipped in `f1846d6` have been re-scoped to verified remaining gaps, and all file actions and migration numbers (`0008_`–`0012_`) have been verified against disk.
 
 ### Effort by phase
 
-| Delivery phase | Task range | Tasks | S | M | L | Distinct feature links |
+| Delivery phase | Task range | Tasks | S | M | L | Open features covered |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Phase 1 · Foundations, CI and reference parity](#p1) | T001–T012 | 12 | 1 | 6 | 5 | 8 |
-| [Phase 2 · Technical validation](#p2) | T013–T021 | 9 | 1 | 4 | 4 | 7 |
-| [Phase 3 · Database, authentication and security](#p3) | T022–T034 | 13 | 2 | 6 | 5 | 11 |
-| [Phase 4 · Backend and API completion](#p4) | T035–T068 | 34 | 1 | 12 | 21 | 36 |
-| [Phase 5 · Desktop UX, SDK and extensions](#p5) | T069–T096 | 28 | 1 | 19 | 8 | 37 |
-| [Phase 6 · Reliability and quality assurance](#p6) | T097–T103 | 7 | 0 | 2 | 5 | 8 |
-| [Phase 7 · Final solo desktop release](#p7) | T104–T112 | 9 | 0 | 4 | 5 | 8 |
-| [Phase 8 · Organizations and enterprise controls](#p8) | T113–T116 | 4 | 0 | 2 | 2 | 11 |
-| [L8 · Asks, Reviews and integrations](#pL8) | T117–T124 | 8 | 0 | 2 | 6 | 4 |
-| [L9 · AI and agent workflows](#pL9) | T125–T130 | 6 | 0 | 1 | 5 | 4 |
-| [L10 · Platform qualification](#pL10) | T131–T132 | 2 | 1 | 1 | 0 | 2 |
-| [L11 · Final enterprise certification](#pL11) | T133–T136 | 4 | 0 | 1 | 3 | 2 |
-| **Total** | T001–T136 | 136 | 7 | 60 | 69 | 106 unique |
+| [Phase 1 · Foundations, CI and reference parity](#p1) | T001–T012 | 12 | 2 | 5 | 5 | F217, F185, F002, F004, F186, F009, F010, F011, F187 |
+| [Phase 2 · Technical validation](#p2) | T013–T021 | 9 | 1 | 7 | 1 | F016, F209, F217, F018, F021, F015, F020 |
+| [Phase 3 · Database, authentication and security](#p3) | T022–T034 | 13 | 2 | 6 | 5 | F024, F169, F054, F044, F191, F105, F217, F188, F189, F190, F110 |
+| [Phase 4 · Backend and API completion](#p4) | T035–T068 | 34 | 1 | 12 | 21 | F099, F094, F208, F054, F219, F131, F132, F136, F044, F213, F121, F199, F134, F110, F133, F114, F105, F107, F206, F207, F210, F211, F212, F123, F192, F124, F193, F194, F125, F195, F196, F116, F120, F198, F004, F009, F185, F159 |
+| [Phase 5 · Desktop UX, SDK and extensions](#p5) | T069–T096 | 28 | 1 | 19 | 8 | F146, F215, F219, F217, F136, F018, F159, F197, F071, F200, F074, F201, F084, F205, F075, F202, F203, F094, F211, F208, F099, F209, F105, F204, F206, F207, F210, F212, F114, F213, F123, F124, F125, F143, F150, F154, F155, F182 |
+| [Phase 6 · Reliability and quality assurance](#p6) | T097–T103 | 7 | 0 | 2 | 5 | F167, F161, F169, F166, F170, F217, F171, F226 |
+| [Phase 7 · Final solo desktop release](#p7) | T104–T112 | 9 | 0 | 4 | 5 | F173, F185, F184, F177, F178, F179, F174, F176 |
+| [Phase 8 · Organizations and enterprise controls](#p8) | T113–T116 | 4 | 0 | 2 | 2 | F216, F134, F016, F018, F099, F114, F131, F136, F167 |
+| [L8 · Asks, Reviews and integrations](#pL8) | T117–T124 | 8 | 0 | 2 | 6 | F219, F220, F221, F214 |
+| [L9 · AI and agent workflows](#pL9) | T125–T130 | 6 | 0 | 1 | 5 | F222, F223, F224, F225 |
+| [L10 · Platform qualification](#pL10) | T131–T132 | 2 | 1 | 1 | 0 | F227, F226 |
+| [L11 · Final enterprise certification](#pL11) | T133–T136 | 4 | 0 | 1 | 3 | F229, F228 |
+| **Total** | T001–T136 | 136 | 8 | 62 | 66 | **98 unique open features** |
 
 ### Effort by primary app or package
 
-| Owner | Tasks | S | M | L | Distinct feature links |
-| --- | --- | --- | --- | --- | --- |
-| CI | 12 | 1 | 6 | 5 | 8 |
-| QA | 16 | 0 | 7 | 9 | 23 |
-| DB | 6 | 0 | 4 | 2 | 15 |
-| Services | 44 | 0 | 14 | 30 | 45 |
-| UI | 31 | 3 | 16 | 12 | 46 |
-| Domain | 1 | 0 | 1 | 0 | 1 |
-| Server | 14 | 2 | 5 | 7 | 18 |
-| CLI | 2 | 0 | 2 | 0 | 2 |
-| SDK | 2 | 0 | 1 | 1 | 2 |
-| Desktop | 5 | 0 | 2 | 3 | 5 |
-| Extension | 1 | 0 | 1 | 0 | 1 |
-| Docs | 2 | 1 | 1 | 0 | 2 |
-| **Total** | 136 | 7 | 60 | 69 | 106 unique |
+| Owner | Tasks | S | M | L |
+| --- | --- | --- | --- | --- |
+| Services | 43 | 0 | 15 | 28 |
+| UI | 32 | 4 | 17 | 11 |
+| QA | 17 | 0 | 8 | 9 |
+| Server | 14 | 2 | 5 | 7 |
+| CI | 11 | 1 | 5 | 5 |
+| Desktop | 6 | 0 | 3 | 3 |
+| DB | 5 | 0 | 3 | 2 |
+| CLI | 2 | 0 | 2 | 0 |
+| SDK | 2 | 0 | 1 | 1 |
+| Docs | 2 | 1 | 1 | 0 |
+| Domain | 1 | 0 | 1 | 0 |
+| Extension | 1 | 0 | 1 | 0 |
+| **Total** | **136** | **8** | **62** | **66** |
 
 S means a bounded change or focused test, M spans a component and its contract, and L spans multiple layers, data migration or external qualification. Sizes include the listed tests. The primary owner counts each task once. The file groups identify every participating package. Feature links overlap across owners and phases.
 
@@ -70,10 +72,17 @@ S means a bounded change or focused test, M spans a component and its contract, 
 
 ## Audit corrections
 
-The requested MONOREPO filenames are absent. `docs/status/audit-scope.json:4-8` identifies the PROJECT_STATUS pair. The old plan described 23 capabilities and 55 tasks. Its original text remains available with `git show 16773e3:docs/status/IMPLEMENTATION_PLAN.md`. Interpret historical plan line references against that commit. The audit and older scope files remain unchanged.
+Spot-checking the `16773e3` plan against HEAD `f1846d6` and the updated status audit (`docs/status/PROJECT_STATUS_REPORT.md` & `docs/status/project-status.json`) identified the following concrete corrections:
 
-| Finding | Evidence from the checkout | Planning consequence |
+| Finding | Evidence from HEAD `f1846d6` | Planning consequence |
 | --- | --- | --- |
+| 8 previously open features are now Done | `F012`, `F017` (`collab.rs` + `ui/e2e/knowledge.spec.ts:20`), `F037` (`delivery.rs` + `password-reset.spec.ts`), `F053` (`middleware.rs` + `hardening.rs`), `F055` (`secrets.rs` Windows cold-process vault test passed), `F062` (`WorkspaceDirectory.tsx` + `directory.spec.ts`), `F080` (`jobs_contract.rs`), `F103` (`inbound_and_mcp.rs` + `WorkspaceExtrasPages.test.tsx`) | Removed all Done `F` links from `implementation-plan.json` and re-scoped those task slots to remaining open gaps (cross-OS vault, release CSP, HTTPS mail relay, Ask throttling, multi-workspace directory policies, interrupted collab trials) while preserving `T001`–`T136` for `scripts/read-plan.test.ts`. |
+| Live Playwright regression on `F217` (Broken) | `ui/e2e/workspace.spec.ts:28,99` fail because `AuthPages.tsx:252` and `AccountPasskeys.tsx:53` display raw `http://localhost:23819/...` URLs | Promoted to **T001** (Phase 1 first task) so the browser suite turns green immediately. |
+| Migrations `0003`–`0007` already exist | `crates/db/migrations/` contains `0003_document_collaboration.sql`, `0004_reset_delivery.sql`, `0005_grant_and_search_constraints.sql`, `0006_auth_ceremonies.sql`, `0007_workspace_membership.sql` | Renumbered all new additive migrations to **`0008_effects_and_source_map.sql`** (T026), **`0009_workspace_hierarchy.sql`** (T031), **`0010_portals_reviews_extensions.sql`** (T117), **`0011_agent_runs.sql`** (T125), **`0012_entitlements.sql`** (T133). Removed redundant `0003_identity_collaboration.sql` from T013. |
+| 9 files previously marked `create` already exist | `scripts/read-plan.mts`, `scripts/read-plan.test.ts`, `scripts/legacy-plan-links.json`, `scripts/evidence.test.ts`, `scripts/package-inputs.test.ts`, `scripts/compare-schema.mts`, `scripts/installer-matrix.test.ts`, `crates/services/src/delivery.rs`, `ui/e2e/passkeys.spec.ts`, `ui/e2e/password-reset.spec.ts` | Corrected every existing file action from `create` to `modify`. Verified zero `create`-on-existing and zero invalid `modify`-on-missing across all 136 tasks. |
+| `saml-rs` & `openidconnect` declared but unused | `crates/services/Cargo.toml:38-39` declares both crates, but `crates/services/src/federated_auth.rs` still uses manual XML/HMAC checks | T018 and T040 replace the custom parsers/callbacks with the already-declared `saml-rs` and `openidconnect` crates (no new Cargo dependency needed). |
+| SCIM Group contract divergences (`F134` Partial) | `Team.scimGroupRoles` exists only in `0001_initial.sql:237`; `scim.rs:93-119` creates an ownerless `Team` on `POST /Groups`; `phase4_completion.rs:1679-1696` deletes the `Team` row on `DELETE /Groups/{id}` instead of emptying membership (`docs/integrations/saml-scim.md:9-13`) | T044 explicitly closes `scimGroupRoles`, link-existing `POST`, empty-not-delete `DELETE`, and SCIM audit logging (`F110`). |
+| Native desktop tests now verified on Windows | `cargo check -p verk-desktop` and `cargo test -p verk-desktop` pass (10/10: 2 lib + 8 `native_contract`) | Packaged WebView trials, macOS/Linux signing, and clean-OS installer runs remain open under Phase 6–7 (`T102`–`T112`). |
 | Legacy plan format | `scripts/check-status-plan-coverage.mts:21-26,99-117` and `scripts/check-release-readiness.mts:35-37,93-99` | The readers require an object with tasks, completion state and old links. T001 must support array validation alongside preserved historical coverage. The new array alone cannot authorize publication. |
 | The comparison tag resolves | `git rev-parse v0.1.0-reference^{}` returned `aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e` | The older unavailable-tag annotation describes another checkout. T004 still needs a reproducible runtime. |
 | Evidence is stale | `bun scripts/generate-parity-ledger.mts --check` failed at `scripts/generate-parity-ledger.mts:178` with 774e04d versus 16773e3. | T002 and T105 require fresh, independent evidence. The 745 verified and 207 replaced ledger labels are historical claims. |
@@ -146,41 +155,40 @@ Make the plan readable by CI, isolate reference data and establish repeatable co
 
 <a id="t001"></a>
 
-##### T001 · Teach both plan readers to validate the task array and preserve legacy coverage
+##### T001 · Fix raw localhost fallback copy breaking Playwright auth and account journeys
 
-**CI** · fix · **M** · No prerequisites<br>
-F012 Broken · G01 · I5 inferred CI/CD
+**UI** · fix · **S** · No prerequisites<br>
+F217 Broken · G01 · I4 inferred Testing
 
-- **Scripts** — Modify `scripts/check-status-plan-coverage.mts`, `scripts/check-release-readiness.mts` · Create `scripts/read-plan.mts`, `scripts/read-plan.test.ts`, `scripts/legacy-plan-links.json`
+- **UI** — Modify `ui/src/pages/AuthPages.tsx`, `ui/src/components/AccountPasskeys.tsx`, `ui/e2e/workspace.spec.ts`
 
-1. Read the historical object and the new array through one adapter. Resolve F numbers from the ordered audit and join old task IDs through audit coverage plus explicit mappings for ledger-only IDs.
-2. Validate the graph, scope and evidence separately. Give the release reader a signed completion record per required task. Missing records fail closed, including when the input lacks a status field.
+1. Replace the visible raw `http://localhost:23819/...` URLs rendered in passkey fallback prompts on `/login` (`AuthPages.tsx:252`) and `/account` (`AccountPasskeys.tsx:53`) with descriptive product link text while keeping the `localhost` `href`.
+2. Re-run the full Playwright browser suite (`ui/e2e/workspace.spec.ts:28,99` and all 25 tests) to restore a green browser baseline before starting feature work.
 
 **Acceptance**
 
-- [ ] Both input formats pass structural fixtures.
-- [ ] Duplicate IDs, forward edges and uncovered eligible rows fail.
-- [ ] Old links resolve through the historical coverage map.
-- [ ] Release eligibility fails separately when a required completion record is missing or self-issued.
-- [ ] Pass [the required checks](#verification-commands) **Core + V01**.
+- [ ] No raw `localhost`, `127.0.0.1`, `SQLite`, `Rust`, `Tauri`, `FTS5` or `RFC 6238` strings appear in `/login` or `/account` body text.
+- [ ] Passkey fallback links retain valid `localhost` destinations.
+- [ ] All 25 Playwright browser tests pass on installed Chrome.
+- [ ] Pass [the required checks](#verification-commands) **Core + V07**.
 
 <a id="t002"></a>
 
-##### T002 · Bind contract and release evidence to an immutable candidate
+##### T002 · Bind contract, status and release evidence to an immutable candidate
 
 **CI** · fix · **L** · Depends on T001<br>
-F012 Broken · G18 · I5 inferred CI/CD
+F185 Broken · G18 · I5 inferred CI/CD
 
-- **Scripts** — Modify `scripts/generate-parity-ledger.mts`, `scripts/check-contract-drift.mts`, `scripts/check-release-readiness.mts` · Create `scripts/evidence.test.ts`
+- **Scripts** — Modify `scripts/read-plan.mts`, `scripts/read-plan.test.ts`, `scripts/check-status-plan-coverage.mts`, `scripts/generate-parity-ledger.mts`, `scripts/check-contract-drift.mts`, `scripts/check-release-readiness.mts`, `scripts/evidence.mts`, `scripts/evidence.test.ts`
 - **CI** — Modify `.github/workflows/desktop.yml`, `.github/workflows/release-desktop.yml`
 
-1. Separate deterministic schema and inventory checks from candidate evidence validation. Key the latter by the tested commit, workflow run and artifact digest.
-2. Fetch the signed result in a separate verification job. Check the source and reference revisions, signature, digest, command outcome and row IDs before promotion.
+1. Separate deterministic schema and inventory checks from candidate evidence validation. Key candidate evidence by the tested commit, workflow run and artifact digest.
+2. Fetch the signed result in a separate verification job. Reject stale `774e04d` catalog entries, missing signatures, untrusted keys and mismatched row IDs before promotion.
 
 **Acceptance**
 
 - [ ] Resolve a signed CI artifact by source SHA and digest.
-- [ ] Reject stale, missing, untrusted and mismatched results.
+- [ ] Reject stale `774e04d` catalog entries, missing, untrusted and mismatched results.
 - [ ] Local checks never promote unverified rows.
 - [ ] Pass [the required checks](#verification-commands) **Core + V02**.
 
@@ -188,13 +196,14 @@ F012 Broken · G18 · I5 inferred CI/CD
 
 <a id="t003"></a>
 
-##### T003 · Audit tracked database provenance and exclude local data from packages
+##### T003 · Audit tracked `.data` provenance and enforce clean package inputs on every build
 
 **CI** · infra · **S** · No prerequisites<br>
 I8 inferred Repository hygiene
 
-- **Scripts** — Modify `scripts/verify-desktop-artifacts.mts` · Create `scripts/package-inputs.test.ts`
+- **Scripts** — Modify `scripts/package-inputs.mts`, `scripts/package-inputs.test.ts`, `scripts/verify-desktop-artifacts.mts`
 - **CI** — Modify `.github/workflows/desktop.yml`, `.github/workflows/release-desktop.yml`
+- **Docs** — Modify `docs/status/RELEASE_READINESS.md`
 
 1. Inventory tracked data paths by name and ownership. Record a disposition without opening personal data or removing tracked content.
 2. Allowlist distribution inputs, inspect packaged paths and reject database files, WAL sidecars, private environment files and credentials.
@@ -351,7 +360,7 @@ F187 Partial
 ##### T011 · Enforce router, OpenAPI, DTO and protocol inventory drift checks
 
 **CI** · infra · **M** · Depends on T002, T005<br>
-F012 Broken · G02 · G03 · G04
+F185 Broken · G02 · G03 · G04 · I5 inferred CI/CD
 
 - **Server** — Modify `crates/server/src/openapi.rs`, `crates/server/tests/openapi_contract.rs`, `crates/server/tests/route_catalog.rs`
 - **CLI** — Modify `crates/cli/tests/export_types.rs`
@@ -398,118 +407,111 @@ Resolve the highest-risk identity and collaboration failures first. Establish re
 
 <a id="t013"></a>
 
-##### T013 · Persist credential metadata, one-use challenges and versioned document updates
+##### T013 · Add one-use browser handoff tokens for WebView and non-localhost passkeys
 
-**DB** · feature · **M** · Depends on T012<br>
-F016 Broken · F017 Broken · F018 Partial · F055 Broken · I1 inferred Auth
+**Services** · feature · **M** · Depends on T012<br>
+F016 Partial · I1 inferred Auth
 
-- **DB** — Create `crates/db/migrations/0003_identity_collaboration.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`
+- **Services** — Modify `crates/services/src/passkeys.rs`
+- **Server** — Modify `crates/server/src/rest_completion.rs`, `crates/server/src/route_catalog.rs`, `crates/server/tests/phase4_completion_contract.rs`
 
-1. Extend the existing Passkey and document data with additive storage for scoped ceremony state, expiry, authenticator metadata and uniquely identified document changes.
-2. Register migration 0003 with the checksummed migration list. Exercise fresh and prior databases, including an interrupted upgrade and restore.
+1. Reuse the existing `AuthCeremony` table (`0006_auth_ceremonies.sql`) to issue and consume single-use loopback handoff tokens when WebView or `127.0.0.1` origins cannot invoke `PublicKeyCredential` directly.
+2. Reject replayed, expired or cross-origin handoff tokens while preserving existing `webauthn-rs` registration and authentication checks.
 
 **Acceptance**
 
-- [ ] Fresh and upgraded databases preserve existing credentials and documents.
-- [ ] Duplicate update IDs cannot create a second change and challenges cannot be reused.
-- [ ] Rollback restores a pre-upgrade copy.
+- [ ] Issue and consume single-use handoff tokens over loopback without leaking credentials or permitting replay.
 - [ ] Pass [the required checks](#verification-commands) **Core**.
 
 <a id="t014"></a>
 
-##### T014 · Replace custom passkey checks with standard WebAuthn ceremonies
+##### T014 · Wire native WebView passkey handoff and physical authenticator verification
 
-**Services** · fix · **L** · Depends on T013<br>
-F016 Broken · I1 inferred Auth
+**Desktop** · feature · **M** · Depends on T013<br>
+F016 Partial · I1 inferred Auth
 
-- **Workspace** — Modify `Cargo.toml`, `Cargo.lock`
-- **Services** — Modify `crates/services/Cargo.toml`, `crates/services/src/federated_auth.rs`
-- **Server** — Modify `crates/server/src/rest_completion.rs`, `crates/server/tests/phase4_completion_contract.rs`
+- **Desktop** — Modify `crates/desktop/src/lib.rs`, `crates/desktop/tests/native_contract.rs`
+- **UI** — Modify `ui/src/lib/passkeys.ts`
 
-1. Use a maintained WebAuthn verifier for scoped registration and login challenges. Persist only supported public credential data and consume challenge state atomically.
-2. Validate origin, relying party, authenticator flags and replay semantics before issuing a session. Provide safe re-enrollment for incompatible legacy records.
+1. Launch the trusted loopback browser handoff from the installed Tauri WebView when WebAuthn is unsupported and return focus via the `verk://` callback.
+2. Exercise physical authenticator registration and sign-in on installed Windows, macOS and Linux WebViews.
 
 **Acceptance**
 
-- [ ] Verify registration, repeat login, zero-counter authenticators and rejection of wrong origin, replay and changed challenges with a virtual authenticator.
-- [ ] Pass [the required checks](#verification-commands) **Core**.
+- [ ] Unsupported WebViews complete passkey login via trusted browser handoff and return via `verk://`.
+- [ ] Retain physical authenticator evidence.
+- [ ] Pass [the required checks](#verification-commands) **Core + V11**.
 
 <a id="t015"></a>
 
-##### T015 · Apply authorized collaborative writes with revision checks and atomic search updates
+##### T015 · Qualify interrupted collaborative writes, offline reconnect and mid-edit revocation
 
-**Services** · fix · **L** · Depends on T013<br>
-F017 Broken · I2 inferred Authorization and security
+**Services** · test · **M** · Depends on T013<br>
+F209 Partial · I2 inferred Authorization and security
 
 - **DB** — Modify `crates/db/src/triggers.rs`
 - **Services** — Modify `crates/services/src/knowledge.rs`
 - **Server** — Modify `crates/server/src/collab.rs`, `crates/server/tests/knowledge_contract.rs`
 
-1. Resolve the actor on connection and recheck document write permission for each save. Merge binary updates via the existing Yrs room and enforce base revision on replacement writes.
-2. Commit content, revision, update ID, index projection and domain effects together. Acknowledge after commit and forward conflicts or failed writes to the sender.
+1. Extend the verified Yrs WebSocket collaboration suite (`F017` Done) to test interrupted binary writes, cross-process SQLite updates and search-index projection parity.
+2. Revoke document edit grants mid-session and confirm further frames fail closed with `FORBIDDEN` without mutating SQLite.
 
 **Acceptance**
 
-- [ ] Recheck access per save.
-- [ ] Reject stale replacement edits with conflict, merge valid binary updates, acknowledge only committed changes and verify the search index.
+- [ ] Interrupted binary writes, cross-process updates and search-index parity pass.
+- [ ] Mid-session revocation stops further saves immediately.
 - [ ] Pass [the required checks](#verification-commands) **Core**.
 
 #### Browser sign-in, editing and federation
 
 <a id="t016"></a>
 
-##### T016 · Enroll and sign in with passkeys from browser and WebView
+##### T016 · Verify passkey re-enrollment of retired version-0 records and fallback UX
 
-**UI** · fix · **M** · Depends on T014<br>
-F016 Broken
+**UI** · test · **M** · Depends on T014<br>
+F016 Partial · F217 Broken
 
-- **Server** — Modify `crates/server/src/rest_completion.rs`, `crates/server/src/route_catalog.rs`
-- **Desktop** — Modify `crates/desktop/src/lib.rs`
-- **UI** — Modify `ui/src/pages/AuthPages.tsx`, `ui/src/pages/AccountPage.tsx` · Create `ui/e2e/passkeys.spec.ts`
+- **UI** — Modify `ui/src/pages/AuthPages.tsx`, `ui/src/components/AccountPasskeys.tsx`, `ui/e2e/passkeys.spec.ts`
 
-1. Add registration to account settings and serialize browser credential responses for both ceremonies. Remove the fixed counter and synthetic assertions.
-2. Where WebView support is missing, establish a one-use loopback handoff in the server before wiring the native callback. Preserve ordinary sign-in on cancellation.
+1. Exercise retired `webauthnVersion = 0` passkey notices, re-enrollment and removal in `AccountPasskeys.tsx`.
+2. Verify browser handoff completion and password fallback cancellation without exposing raw `localhost` URLs in visible text.
 
 **Acceptance**
 
-- [ ] Exercise platform credential creation and two logins.
-- [ ] Unsupported WebViews use a trusted browser handoff.
-- [ ] Cancellation preserves password access.
+- [ ] Retired passkeys prompt re-enrollment cleanly and never authenticate.
+- [ ] Browser handoff and cancellation preserve password access and clean product copy.
 - [ ] Pass [the required checks](#verification-commands) **Core + V07 + V11**.
 
 <a id="t017"></a>
 
-##### T017 · Connect the editor to binary synchronization with visible retry state
+##### T017 · Verify collaborative editor retry, conflict reconciliation and revocation states across reconnect
 
-**UI** · fix · **L** · Depends on T015<br>
-F017 Broken · I3 inferred Error handling
+**UI** · test · **M** · Depends on T015<br>
+F209 Partial · I3 inferred Error handling
 
-- **Server** — Modify `crates/server/src/collab.rs`
-- **UI** — Modify `ui/package.json`, `ui/bun.lock`, `ui/src/pages/DocsAndCyclesPages.tsx`, `ui/e2e/knowledge.spec.ts`
+- **UI** — Modify `ui/src/lib/collaboration.ts`, `ui/src/pages/DocsAndCyclesPages.tsx`, `ui/e2e/knowledge.spec.ts`
 
-1. Bind the editor document to Yjs and exchange binary updates and state vectors with the room. Keep unacknowledged local updates through reconnect.
-2. Show saved, retry, conflict and revoked states. Stop writes after revocation and reconcile the durable server version before resuming.
+1. Extend `ui/e2e/knowledge.spec.ts` to drop the WebSocket mid-edit, verify edits stay visibly pending/unsaved until acknowledged after reconnect, and converge cleanly.
+2. Verify epoch replacement surfaces explicit conflict reconciliation and revoked access terminates editing immediately.
 
 **Acceptance**
 
-- [ ] Two windows converge after simultaneous edits and reconnect.
-- [ ] Failed persistence leaves edits visibly unsaved.
-- [ ] Revoked access terminates the session.
+- [ ] Disconnected edits stay visibly unsaved until acknowledged after reconnect.
+- [ ] Epoch conflict and revoked access states render and halt local writes.
 - [ ] Pass [the required checks](#verification-commands) **Core + V07**.
 
 <a id="t018"></a>
 
-##### T018 · Validate signed SAML assertions and bind provider sessions
+##### T018 · Replace manual SAML XML and HMAC parsing with `saml-rs` X.509 XML-DSIG verification
 
 **Services** · feature · **L** · Depends on T013<br>
-F018 Partial · G15
+F018 Partial · G15 · I1 inferred Auth
 
-- **Workspace** — Modify `Cargo.toml`, `Cargo.lock`
-- **Services** — Modify `crates/services/Cargo.toml`, `crates/services/src/federated_auth.rs`
+- **Services** — Modify `crates/services/src/federated_auth.rs`
 - **Server** — Modify `crates/server/src/rest_completion.rs`, `crates/server/tests/phase4_completion_contract.rs`, `crates/server/src/rest_inbound.rs`
 
-1. Load trusted IdP metadata per workspace and issue a correlated login request. Verify the signed assertion via a maintained SAML implementation.
-2. Consume request and assertion identifiers once, check validity and destination, then resolve the scoped identity before creating a local session.
+1. Replace the manual XML tag/HMAC parser in `federated_auth.rs` with the already-declared `saml-rs` crate (`crates/services/Cargo.toml:39`), loading per-workspace X.509 IdP metadata and correlating requests via `AuthCeremony`.
+2. Consume request and assertion identifiers once, validate signature, validity window, audience and destination, then resolve the scoped workspace identity before creating a local session.
 
 **Acceptance**
 
@@ -588,64 +590,63 @@ Make credentials, job effects and source identities durable. Enforce the local b
 
 <a id="t022"></a>
 
-##### T022 · Compare 139 source models with SQLite at field and constraint level
+##### T022 · Extend schema comparison to partial indexes, raw SQL constraints and runtime behavior
 
 **DB** · test · **L** · Depends on T005, T013<br>
 F024 Partial
 
 - **DB** — Modify `crates/db/tests/phase3_db.rs`, `crates/db/tests/migration_upgrade.rs`
-- **Scripts** — Create `scripts/compare-schema.mts`
+- **Scripts** — Modify `scripts/compare-schema.mts`, `scripts/compare-schema.test.ts`
 
-1. Extract model fields, nullability, defaults, relations, enum values and indexes from the pinned schema. Compare them with migrated SQLite metadata.
-2. Probe behavior for checks, cascading deletion and uniqueness. Record intentional translations separately and route real omissions to additive migrations.
+1. Extend the existing `scripts/compare-schema.mts` (which already checks 139 models, 1,374 columns, 341 indexes/keys, 263 relations and 46 enum checks) to verify partial indexes and raw SQL constraints from legacy migrations.
+2. Probe runtime SQLite vs Postgres behavior for checks, cascading deletion and uniqueness; record intentional translations and fail on unresolved omissions.
 
 **Acceptance**
 
-- [ ] Detect omitted indexes, enum checks, defaults, foreign keys and cascades.
+- [ ] Detect omitted partial indexes, raw SQL constraints, defaults, foreign keys and cascades.
 - [ ] Record intentional mappings and fail on unresolved differences.
 - [ ] Pass [the required checks](#verification-commands) **Core**.
 
 <a id="t023"></a>
 
-##### T023 · Enable persistent OS keyring backends and recover existing keys safely
+##### T023 · Qualify persistent OS keyring recovery on macOS Keychain and Linux Secret Service
 
-**Services** · fix · **M** · Depends on T013<br>
-F055 Broken · I1 inferred Auth
+**QA** · test · **M** · Depends on T013<br>
+F169 Partial · I1 inferred Auth
 
-- **Workspace** — Modify `Cargo.toml`, `Cargo.lock`
-- **Services** — Modify `crates/services/Cargo.toml`, `crates/services/src/secrets.rs`, `crates/services/src/lib.rs`, `crates/services/tests/phase3_core.rs`
+- **Services** — Modify `crates/services/src/secrets.rs`
+- **CI** — Modify `.github/workflows/desktop.yml`
+- **Docs** — Modify `docs/desktop-user-guide.md`
 
-1. Select the native credential backend for each target. Probe existing OS and approved fallback keys before generating a new key for an empty installation.
-2. Validate decryption before moving secrets. Preserve old material and expose recovery instructions when existing ciphertext cannot be opened.
+1. Run `native_key_survives_a_cold_process` on macOS Keychain and Linux Secret Service (Windows Credential Manager already passes at `f1846d6`).
+2. Verify locked vaults preserve ciphertext and `.master-key-id` without overwriting inaccessible keys and surface clear operator recovery guidance.
 
 **Acceptance**
 
-- [ ] Two cold processes decrypt the same fixture on each OS with default settings.
-- [ ] Locked stores preserve ciphertext and report recovery needs.
-- [ ] Never overwrite an inaccessible key.
+- [ ] Two cold processes decrypt the same fixture on macOS and Linux with default settings.
+- [ ] Locked vaults preserve ciphertext and report recovery needs without overwriting keys.
 - [ ] Pass [the required checks](#verification-commands) **Core**.
 
 #### Local network and native permissions
 
 <a id="t024"></a>
 
-##### T024 · Enforce production loopback port 23817 and origin checks
+##### T024 · Verify release-build loopback port lock, WebSocket origin checks and packaged CSP
 
-**Server** · fix · **S** · Depends on T007<br>
-F053 Partial
+**Server** · test · **S** · Depends on T007<br>
+F054 Partial · I2 inferred Authorization and security
 
-- **Services** — Modify `crates/services/src/config.rs`
-- **Server** — Modify `crates/server/src/lib.rs`, `crates/server/src/middleware.rs`, `crates/server/tests/hardening.rs`
-- **CLI** — Modify `crates/cli/src/main.rs`
-- **UI** — Modify `ui/playwright.config.ts`
+- **Server** — Modify `crates/server/tests/hardening.rs`
+- **Desktop** — Modify `crates/desktop/tests/native_contract.rs`
+- **CI** — Modify `.github/workflows/desktop.yml`
 
-1. Centralize production address selection and reject conflicting CLI and environment overrides. Isolate test-only port selection from shipping binaries.
-2. Use the same normalized loopback origin policy for HTTP and socket upgrades. Cover malformed ports, host aliases and browser preflight.
+1. Verify release-profile binaries reject non-23817 ports and spoofed HTTP/WebSocket origins (`cfg!(debug_assertions)` test ports disabled in release builds).
+2. Confirm packaged Tauri capabilities (`default.json` and `workspace.json`) enforce least privilege and block unapproved resources.
 
 **Acceptance**
 
-- [ ] Reject runtime overrides and disallowed origins on HTTP and sockets.
-- [ ] Isolated tests can bind ephemeral ports without shipping a bypass.
+- [ ] Release builds reject non-23817 ports and disallowed HTTP/WebSocket origins.
+- [ ] Packaged CSP and capabilities block unapproved commands and resources.
 - [ ] Pass [the required checks](#verification-commands) **Core**.
 
 <a id="t025"></a>
@@ -671,15 +672,15 @@ F054 Partial
 
 <a id="t026"></a>
 
-##### T026 · Add durable effect receipts, delivery outbox and scoped external entity maps
+##### T026 · Add migration `0008` for durable effect receipts, delivery outbox and scoped external entity maps
 
 **DB** · feature · **L** · Depends on T022<br>
-F044 Partial · F037 Broken · F191 Partial
+F044 Partial · F191 Partial
 
-- **DB** — Create `crates/db/migrations/0004_effects_and_source_map.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`
+- **DB** — Create `crates/db/migrations/0008_effects_and_source_map.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`
 
-1. Reuse SourceMapping and existing job state. Add only missing workspace-scoped keys, effect receipts, delivery attempts and unresolved-edge tracking.
-2. Register migration 0004. Enforce unique operation identities, validate historic data during upgrade and preserve the previous restore point.
+1. Reuse `SourceMapping` and existing job tables (`0001`–`0007`). Add only missing workspace-scoped keys, effect receipts, delivery attempts and unresolved-edge tracking.
+2. Register migration `0008_effects_and_source_map` in `crates/db/src/pool.rs`. Enforce unique operation identities, validate historic data during upgrade and preserve the previous restore point.
 
 **Acceptance**
 
@@ -709,41 +710,38 @@ F044 Partial · I3 inferred Error handling · G05
 
 <a id="t028"></a>
 
-##### T028 · Deliver one-time password resets through a configured trusted mail channel
+##### T028 · Qualify trusted HTTPS mail relay delivery, bounce handling and restart replay
 
-**Services** · fix · **M** · Depends on T023, T025, T027<br>
-F037 Broken
+**Services** · test · **M** · Depends on T023, T025, T027<br>
+F105 Partial · I1 inferred Auth
 
-- **Services** — Modify `crates/services/src/oauth_and_privacy.rs`, `crates/services/src/auth.rs`, `crates/services/src/jobs.rs`, `crates/services/src/lib.rs` · Create `crates/services/src/delivery.rs`
-- **Server** — Modify `crates/server/src/rest_wave2.rs`, `crates/server/tests/oauth_and_roadmap.rs`
+- **Services** — Modify `crates/services/src/delivery.rs`, `crates/services/src/jobs.rs`
+- **Server** — Modify `crates/server/tests/oauth_and_roadmap.rs`
 
-1. Connect the existing reset issuer to the durable delivery queue. Store token verifiers and protect any short-lived queued delivery material.
-2. Send outside the write transaction through the configured mail adapter. Enforce expiry, single consumption and session invalidation without revealing account existence.
+1. Extend the verified `MailAdapter` (`delivery.rs`, `F037` Done) to support reusable notification/digest delivery envelopes, TLS verification against an HTTPS relay fixture and idempotent replay across host restarts.
+2. Confirm bounce/retry ceilings and ensure no credentials, reset URLs or message contents appear in logs or queue diagnostics.
 
 **Acceptance**
 
-- [ ] A test mailbox receives the link once.
-- [ ] Account enumeration returns uniform responses.
-- [ ] Expired and reused tokens fail.
-- [ ] No credentials appear in logs or queue diagnostics.
+- [ ] HTTPS relay fixture verifies TLS, bearer auth, idempotent retry across restart and bounce limits.
+- [ ] No credentials or message bodies appear in logs or queue diagnostics.
 - [ ] Pass [the required checks](#verification-commands) **Core**.
 
 <a id="t029"></a>
 
-##### T029 · Send newPassword and complete the browser reset journey
+##### T029 · Verify account recovery error states, throttling and disabled-relay UX in browser
 
-**UI** · fix · **S** · Depends on T028<br>
-F037 Broken
+**UI** · test · **S** · Depends on T028<br>
+F054 Partial · F217 Broken
 
-- **UI** — Modify `ui/src/pages/WorkspaceExtrasPages.tsx` · Create `ui/e2e/reset-password.spec.ts`
+- **UI** — Modify `ui/src/pages/WorkspaceExtrasPages.tsx`, `ui/e2e/password-reset.spec.ts`
 
-1. Submit token and newPassword to the reset handler. Display generic request responses and actionable expired-link errors without exposing token values.
-2. Run the entire browser journey with the controlled mailbox and confirm old credentials and used links fail.
+1. Extend `ui/e2e/password-reset.spec.ts` (which already covers successful reset and replay rejection) to verify 429 rate-limit feedback, expired-link guidance and uniform responses when no relay is configured.
+2. Confirm recovery screens expose zero implementation jargon or token values.
 
 **Acceptance**
 
-- [ ] Request recovery, consume the test message, change password and sign in.
-- [ ] The old password and replayed link fail.
+- [ ] Rate-limited, expired-link and disabled-relay recovery paths display clear product copy without leaking tokens.
 - [ ] Pass [the required checks](#verification-commands) **Core + V07**.
 
 #### Source identities and workspaces
@@ -768,16 +766,16 @@ F191 Partial
 
 <a id="t031"></a>
 
-##### T031 · Support nested teams, workspace labels, aliases and cross-team portfolios
+##### T031 · Add migration `0009` for nested teams, workspace labels, aliases and cross-team portfolios
 
 **Services** · feature · **L** · Depends on T030<br>
 F188 Partial
 
-- **DB** — Create `crates/db/migrations/0005_workspace_hierarchy.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`
+- **DB** — Create `crates/db/migrations/0009_workspace_hierarchy.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`
 - **Services** — Modify `crates/services/src/teams.rs`, `crates/services/src/portfolio_and_templates.rs`
 - **Server** — Modify `crates/server/src/route_catalog.rs`, `crates/server/src/rest_phase4.rs`, `crates/server/tests/teams_contract.rs`
 
-1. Register migration 0005 for missing hierarchy, workspace-label and alias relationships. Backfill existing teams conservatively and enforce acyclic ancestry.
+1. Register migration `0009_workspace_hierarchy` for missing hierarchy, workspace-label and alias relationships. Backfill existing teams conservatively and enforce acyclic ancestry.
 2. Resolve effective visibility before returning nested teams or portfolio totals. Preserve former keys on rename and expose scoped service methods through the router.
 
 **Acceptance**
@@ -875,43 +873,38 @@ F099 Broken · G13 · I2 inferred Authorization and security
 
 <a id="t036"></a>
 
-##### T036 · Repair initiative PATCH using name, health and targetDate
+##### T036 · Complete portfolio detail, multi-initiative associations and release-stage APIs
 
-**Services** · fix · **M** · Depends on T022, T031<br>
-F094 Broken · F208 Broken
+**Services** · feature · **M** · Depends on T022, T031<br>
+F094 Partial · F208 Partial
 
 - **Services** — Modify `crates/services/src/planning.rs`, `crates/services/src/phase4_completion.rs`
 - **Server** — Modify `crates/server/src/rest_completion.rs`, `crates/server/tests/planning_contract.rs`
 
-1. Match initiative reads and writes to the actual name, health and targetDate fields. Preserve omitted values and support clearing a nullable date.
-2. Validate the health enum and team ownership, perform the update in a transaction and reread the result with the same representation used for creation.
+1. Build on the already-repaired initiative `PATCH` (`name`, `health`, nullable `targetDate`) to support nested parent/sub-initiatives, many-to-many `ProjectInitiative` associations and custom project-state transitions.
+2. Expose release-stage queries and portfolio rollup filters with strict team isolation.
 
 **Acceptance**
 
-- [ ] Run the real migration and PATCH.
-- [ ] Reread persisted values.
-- [ ] Reject invalid health, unknown fields and foreign teams.
-- [ ] Verify rollback on failure.
+- [ ] Nested initiatives, multi-initiative links and release-stage queries persist and enforce team isolation.
 - [ ] Pass [the required checks](#verification-commands) **Core**.
 
 <a id="t037"></a>
 
-##### T037 · Pin the public Ask request and response contract
+##### T037 · Add external requester verification, abuse throttling and status lookup for Ask intake
 
-**Server** · fix · **S** · Depends on T025, T034<br>
-F103 Broken
+**Server** · feature · **S** · Depends on T025, T034<br>
+F054 Partial · F219 Partial
 
 - **Services** — Modify `crates/services/src/webhooks_inbound.rs`
 - **Server** — Modify `crates/server/src/rest_inbound.rs`, `crates/server/tests/inbound_and_mcp.rs`
 
-1. Normalize the optional email input and validate the public token before resolving the requester in the correct team.
-2. Create the issue and its requester relationship together. Return the established flat issueId and number response and test both attributed and anonymous cases.
+1. Build on the verified Ask contract (`F103` Done) to enforce per-link and global 429 limits before DB writes and issue scoped requester status tokens.
+2. Audit Ask link creation/rotation and reject revoked tokens cleanly.
 
 **Acceptance**
 
-- [ ] Accept email, title and description.
-- [ ] Return issueId and number.
-- [ ] Verify accurate requester attribution, anonymous handling, revoked links and invalid input.
+- [ ] Flooded Ask requests return 429 before writing and scoped status lookup enforces requester boundaries.
 - [ ] Pass [the required checks](#verification-commands) **Core**.
 
 #### Provider identity and signed inbound traffic
@@ -957,7 +950,7 @@ F132 Broken
 
 <a id="t040"></a>
 
-##### T040 · Exchange GitHub, Google and OIDC callback codes for verified workspace identities
+##### T040 · Replace custom SSO HMAC callbacks with `openidconnect` code exchange for GitHub, Google and OIDC
 
 **Services** · fix · **L** · Depends on T023, T024, T031<br>
 F136 Broken · G15
@@ -965,12 +958,12 @@ F136 Broken · G15
 - **Services** — Modify `crates/services/src/federated_auth.rs`
 - **Server** — Modify `crates/server/src/route_catalog.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/identity_integrations_contract.rs`
 
-1. Accept provider authorization-code callbacks, validate the originating workspace and single-use state, then exchange the code outside the database transaction.
-2. Use provider-specific verified identity data, including issuer and audience checks for OIDC. Require a safe account-linking decision and consume the login once.
+1. Wire the already-declared `openidconnect` crate (`crates/services/Cargo.toml:38`) with workspace-scoped credentials, `AuthCeremony` state and PKCE, performing authorization-code token exchange outside SQLite write transactions.
+2. Enforce provider-specific issuer, nonce and audience checks and safe account-linking before issuing a session.
 
 **Acceptance**
 
-- [ ] Enforce state, PKCE and provider-specific issuer, nonce and audience rules.
+- [ ] Enforce state, PKCE and provider-specific issuer, nonce and audience rules via `openidconnect`.
 - [ ] Verify successful, canceled, replayed and cross-workspace callbacks with provider sandboxes.
 - [ ] Pass [the required checks](#verification-commands) **Core**.
 
@@ -978,21 +971,21 @@ F136 Broken · G15
 
 <a id="t041"></a>
 
-##### T041 · Run scheduled rules only for the due team and interval
+##### T041 · Prove crash-recovery and missed-interval catch-up for team-scoped scheduled automations
 
-**Services** · fix · **M** · Depends on T027, T034<br>
-F080 Partial
+**Services** · test · **M** · Depends on T027, T034<br>
+F044 Partial · F213 Partial
 
 - **Services** — Modify `crates/services/src/workflow.rs`, `crates/services/src/jobs.rs`, `crates/services/src/events.rs`, `crates/services/tests/jobs_contract.rs`
 - **Server** — Modify `crates/server/tests/workflow_contract.rs`
 
-1. Compute each rule’s next due interval and enqueue by team, rule and time slot. Replace the global scan inside each team worker with a scoped query.
-2. Use the existing AutomationRun slot constraint to suppress replays. Catch up missed intervals without changing synchronous event-handler ordering.
+1. Build on the verified team-scoped scheduled automation runner (`F080` Done) to prove crash-before-ack replay executes once per team slot via `0008` effect receipts.
+2. Verify deterministic missed-interval catch-up after downtime without altering synchronous event-handler ordering.
 
 **Acceptance**
 
-- [ ] Two teams with sub-hour rules fire once per window across restarts.
-- [ ] A retry for one team leaves the other untouched and event order unchanged.
+- [ ] Interrupted scheduled runs replay once per team slot across restarts.
+- [ ] Missed windows catch up without cross-team bleed or event-order drift.
 - [ ] Pass [the required checks](#verification-commands) **Core**.
 
 <a id="t042"></a>
@@ -1036,21 +1029,22 @@ F199 Partial
 
 <a id="t044"></a>
 
-##### T044 · Implement SCIM group membership patching and role mapping
+##### T044 · Align SCIM Groups with `docs/integrations/saml-scim.md` (`scimGroupRoles`, link-existing `POST`, empty-not-delete `DELETE` and audit)
 
-**Services** · feature · **L** · Depends on T031, T034, T042<br>
-F134 Partial
+**Services** · fix · **L** · Depends on T031, T034, T042<br>
+F134 Partial · F110 Partial
 
-- **Services** — Modify `crates/services/src/webhooks_inbound.rs`, `crates/services/src/phase4_completion.rs`
-- **Server** — Modify `crates/server/src/rest_inbound.rs`, `crates/server/tests/identity_integrations_contract.rs`, `crates/server/src/rest_completion.rs`
+- **Services** — Modify `crates/services/src/scim.rs`, `crates/services/src/webhooks_inbound.rs`, `crates/services/src/phase4_completion.rs`
+- **Server** — Modify `crates/server/src/rest_inbound.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/identity_integrations_contract.rs`
 
-1. Parse SCIM add, remove and replace operations including filtered member paths. Map external groups and workspace members to team roles.
-2. Apply the complete patch atomically, enforce ownership limits and audit all membership changes. Invalidate affected access on deprovisioning.
+1. Read `Team.scimGroupRoles` (`0001_initial.sql:237`) to map SCIM group display names to `MEMBER` or `ADMIN` (never `OWNER`). Change `POST /api/scim/Groups` to link an existing team by `displayName`/`externalId` rather than creating an ownerless `Team` row.
+2. Change `DELETE /api/scim/Groups/{id}` (`phase4_completion.rs:1679-1696`) to empty non-owner memberships instead of deleting the `Team` row, and record redacted audit log entries for every SCIM group mutation.
 
 **Acceptance**
 
-- [ ] Add, replace and remove users idempotently.
-- [ ] Deprovisioning revokes access and invalid operations return SCIM errors without partial writes.
+- [ ] `scimGroupRoles` maps groups to `MEMBER`/`ADMIN` without elevating to `OWNER`.
+- [ ] `POST /Groups` links existing teams and `DELETE /Groups/{id}` empties non-owner members without deleting the team.
+- [ ] Every SCIM group change writes an audit entry and invalid operations roll back atomically.
 - [ ] Pass [the required checks](#verification-commands) **Core**.
 
 <a id="t045"></a>
@@ -1565,20 +1559,19 @@ F146 Broken
 
 <a id="t071"></a>
 
-##### T071 · Use email and read issueId and number from Ask submissions
+##### T071 · Connect Ask rate-limit recovery, requester tracking link and revoked-link UX
 
-**UI** · fix · **S** · Depends on T037, T068<br>
-F103 Broken
+**UI** · feature · **S** · Depends on T037, T068<br>
+F219 Partial · F217 Broken
 
 - **UI** — Modify `ui/src/pages/WorkspaceExtrasPages.tsx`, `ui/e2e/conformance.spec.ts`
 
-1. Map the form’s requesterEmail state to the email wire field, omitting blank values. Read the returned issueId and number directly.
-2. Display success only on a confirmed creation. Verify the stored requester through an authorized session and handle throttled or revoked submissions.
+1. Build on the verified Ask submission form (`F103` Done) to display requester tracking links, actionable 429 retry guidance and explicit revoked-link error states.
+2. Exercise throttled, anonymous and revoked submissions in Playwright without leaking implementation jargon.
 
 **Acceptance**
 
-- [ ] Browser success shows the correct issue number and persisted requester.
-- [ ] Anonymous submissions, throttling and revoked links show the expected state.
+- [ ] Browser success displays the confirmed issue number and tracking link; 429 throttling and revoked links render clear product guidance.
 - [ ] Pass [the required checks](#verification-commands) **Core + V07**.
 
 <a id="t072"></a>
@@ -2179,7 +2172,7 @@ F170 Partial · F217 Partial
 **CI** · infra · **L** · Depends on T002, T003, T092, T093, T094, T097, T098, T099, T100, T101<br>
 F171 Partial · G09 · G12 · G18
 
-- **Scripts** — Modify `scripts/desktop-smoke.mts`, `scripts/verify-desktop-artifacts.mts` · Create `scripts/installer-matrix.test.ts`
+- **Scripts** — Modify `scripts/desktop-smoke.mts`, `scripts/verify-desktop-artifacts.mts`, `scripts/installer-matrix.test.ts`
 - **CI** — Modify `.github/workflows/desktop.yml`, `.github/workflows/release-desktop.yml`
 
 1. Replace the matrix-print shortcut with jobs that provision isolated systems, run package-specific commands and collect exit status and version evidence.
@@ -2442,20 +2435,19 @@ F216 Partial · F134 Partial
 
 <a id="t114"></a>
 
-##### T114 · Build workspace directory, role changes, removal and ownership transfer
+##### T114 · Add multi-workspace private-team policy, domain restrictions and delegated roles to workspace directory
 
 **UI** · feature · **M** · Depends on T113<br>
-F062 Partial
+F216 Partial
 
-- **UI** — Modify `ui/src/pages/SettingsHubPage.tsx`, `ui/src/pages/WorkspaceExtrasPages.tsx`, `ui/src/App.tsx`, `ui/e2e/team-settings.spec.ts`
+- **UI** — Modify `ui/src/components/WorkspaceDirectory.tsx`, `ui/src/pages/SettingsHubPage.tsx`, `ui/e2e/directory.spec.ts`
 
-1. Expose the workspace directory, current roles and invite state. Bind role, removal and ownership operations to the scoped membership APIs.
-2. Confirm sensitive changes, prevent last-owner removal and refresh affected sessions and permissions after the server acknowledges the change.
+1. Extend the verified `WorkspaceDirectory.tsx` (`F062` Done) with allowed email domain restrictions, private-team policy controls and delegated role management.
+2. Confirm policy updates refresh effective permissions and block non-admin actions in multi-workspace browser tests.
 
 **Acceptance**
 
-- [ ] An owner invites and transfers control.
-- [ ] Block last-owner removal, stale membership changes and non-admin actions.
+- [ ] Domain restrictions, private-team policy enforcement and delegated role changes persist across reload and deny non-admin callers.
 - [ ] Pass [the required checks](#verification-commands) **Core + V07**.
 
 <a id="t115"></a>
@@ -2480,10 +2472,10 @@ F216 Partial
 
 <a id="t116"></a>
 
-##### T116 · Qualify all ten open organization checks across two isolated workspaces
+##### T116 · Qualify all eight open organization checks across two isolated workspaces
 
 **QA** · test · **L** · Depends on T016, T017, T038, T072, T085, T089, T097, T115<br>
-F016 Broken · F017 Broken · F018 Partial · F062 Partial · F099 Broken · F114 Partial · F131 Broken · F134 Partial · F136 Broken · F167 Partial · I1 inferred Auth
+F016 Partial · F018 Partial · F099 Partial · F114 Partial · F131 Broken · F134 Partial · F136 Broken · F167 Partial · I1 inferred Auth
 
 - **Server** — Modify `crates/server/tests/identity_integrations_contract.rs`, `crates/server/tests/authorization_matrix.rs`
 - **UI** — Modify `ui/e2e/knowledge.spec.ts`, `ui/e2e/admin-journeys.spec.ts`
@@ -2508,14 +2500,14 @@ Extend the desktop architecture with permission-scoped portals, provider review 
 
 <a id="t117"></a>
 
-##### T117 · Store scoped requests, conversations, provider installations and review state
+##### T117 · Add migration `0010` for scoped requests, conversations, provider installations and review state
 
 **DB** · feature · **M** · Depends on T116<br>
 F219 Partial · F220 Pending · F221 Partial
 
-- **DB** — Create `crates/db/migrations/0006_portals_reviews_extensions.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`
+- **DB** — Create `crates/db/migrations/0010_portals_reviews_extensions.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`
 
-1. Register migration 0006 for missing portal records, scoped conversation membership, provider installations and review revision state. Preserve existing Ask identities.
+1. Register migration `0010_portals_reviews_extensions` for missing portal records, scoped conversation membership, provider installations and review revision state. Preserve existing Ask identities.
 2. Define workspace uniqueness, event deduplication and revocation behavior. Validate a populated upgrade and rollback using the supported backup path.
 
 **Acceptance**
@@ -2672,9 +2664,9 @@ Bound model access, spending and repository execution. Preserve evidence and a h
 **DB** · feature · **M** · Depends on T116, T117<br>
 F222 Partial · F223 Partial · F224 Pending · F225 Partial
 
-- **DB** — Create `crates/db/migrations/0007_agent_runs.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`
+- **DB** — Create `crates/db/migrations/0011_agent_runs.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`
 
-1. Register migration 0007 extending agent runs with workspace budgets, reservations, delegated permission scope, output evidence and decision history.
+1. Register migration `0011_agent_runs` extending agent runs with workspace budgets, reservations, delegated permission scope, output evidence and decision history.
 2. Make reservation and release atomic and bind findings to immutable run and revision IDs. Retain prior claims and test recovery after interruption.
 
 **Acceptance**
@@ -2841,11 +2833,11 @@ Deliver optional usage controls, localize the extended client and retest the ent
 **Services** · feature · **L** · Depends on T113, T116, T125, T132<br>
 F229 Pending
 
-- **DB** — Create `crates/db/migrations/0008_entitlements.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`
+- **DB** — Create `crates/db/migrations/0012_entitlements.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`
 - **Services** — Create `crates/services/src/entitlements.rs` · Modify `crates/services/src/lib.rs`
 - **Server** — Modify `crates/server/src/route_catalog.rs`, `crates/server/src/rest_completion.rs` · Create `crates/server/tests/entitlements.rs`
 
-1. Register migration 0008 for optional entitlements, policy changes and deduplicated usage events. Default existing workspaces to unchanged local behavior.
+1. Register migration `0012_entitlements` for optional entitlements, policy changes and deduplicated usage events. Default existing workspaces to unchanged local behavior.
 2. Enforce scoped quotas at the service boundary and expose administrative totals by period. Reconcile concurrent events, reservations and reversals.
 
 **Acceptance**
@@ -2920,9 +2912,9 @@ IDs give a valid execution order. Each row contains its prerequisite IDs, all fi
 
 | Order | Phase | App | Task | Size | Files | Prerequisites | Acceptance and checks |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [T001](#t001) | 1 | CI | Teach both plan readers to validate the task array and preserve legacy coverage | M | Modify `scripts/check-status-plan-coverage.mts`, `scripts/check-release-readiness.mts` · Create `scripts/read-plan.mts`, `scripts/read-plan.test.ts`, `scripts/legacy-plan-links.json` | None | Both input formats pass structural fixtures. Duplicate IDs, forward edges and uncovered eligible rows fail. Old links resolve through the historical coverage map. Release eligibility fails separately when a required completion record is missing or self-issued. **Core + V01** |
-| [T002](#t002) | 1 | CI | Bind contract and release evidence to an immutable candidate | L | Modify `scripts/generate-parity-ledger.mts`, `scripts/check-contract-drift.mts`, `scripts/check-release-readiness.mts`, `.github/workflows/desktop.yml`, `.github/workflows/release-desktop.yml` · Create `scripts/evidence.test.ts` | T001 | Resolve a signed CI artifact by source SHA and digest. Reject stale, missing, untrusted and mismatched results. Local checks never promote unverified rows. **Core + V02** |
-| [T003](#t003) | 1 | CI | Audit tracked database provenance and exclude local data from packages | S | Modify `.github/workflows/desktop.yml`, `.github/workflows/release-desktop.yml`, `scripts/verify-desktop-artifacts.mts` · Create `scripts/package-inputs.test.ts` | None | Record owner disposition for .data. A synthetic database or secret in any bundle fails inspection without printing its content. **Core + V03** |
+| [T001](#t001) | 1 | UI | Fix raw localhost fallback copy breaking Playwright auth and account journeys | S | Modify `ui/src/pages/AuthPages.tsx`, `ui/src/components/AccountPasskeys.tsx`, `ui/e2e/workspace.spec.ts` | None | Replace visible raw http://localhost URLs in passkey fallback links on /login and /account with descriptive product copy while keeping the localhost href. All 25 Playwright browser tests pass on installed Chrome. **Core + V07** |
+| [T002](#t002) | 1 | CI | Bind contract, status and release evidence to an immutable candidate | L | Modify `scripts/read-plan.mts`, `scripts/read-plan.test.ts`, `scripts/check-status-plan-coverage.mts`, `scripts/generate-parity-ledger.mts`, `scripts/check-contract-drift.mts`, `scripts/check-release-readiness.mts`, `scripts/evidence.mts`, `scripts/evidence.test.ts`, `.github/workflows/desktop.yml`, `.github/workflows/release-desktop.yml` | T001 | Resolve a signed CI artifact by source SHA and digest. Reject stale 774e04d catalog entries, missing, untrusted and mismatched results. Local checks never promote unverified rows. **Core + V02** |
+| [T003](#t003) | 1 | CI | Audit tracked .data provenance and enforce clean package inputs on every build | S | Modify `.github/workflows/desktop.yml`, `.github/workflows/release-desktop.yml`, `scripts/package-inputs.mts`, `scripts/package-inputs.test.ts`, `scripts/verify-desktop-artifacts.mts`, `docs/status/RELEASE_READINESS.md` | None | Record owner disposition for the 1,908 tracked .data paths. A synthetic database or secret in any extracted installer or resource bundle fails inspection without printing its content. **Core + V03** |
 | [T004](#t004) | 1 | QA | Reproduce the tagged application in an isolated test environment | M | Modify `scripts/capture-reference-issue.mts`, `docs/status/DEVELOPMENT.md` · Create `scripts/reference-environment.mts`, `scripts/reference-environment.test.ts` | T003 | Resolve aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e. Two clean starts complete login and teardown without contacting production or seeding the desktop database. **Core + V04** |
 | [T005](#t005) | 1 | CI | Extract and reconcile all 952 legacy contracts from the tag | L | Modify `scripts/generate-parity-ledger.mts`, `docs/parity.md`, `docs/status/parity-mapping.json`, `docs/status/parity-ledger.json` · Create `scripts/extract-reference.mts`, `scripts/extract-reference.test.ts` | T004 | Two runs yield identical row IDs and both schemas. Report additions and removals, preserve reviewed permissions and track 908 solo and 44 organization rows. **Core + V05** |
 | [T006](#t006) | 1 | QA | Inventory authorized workspaces, clients and environment boundaries | M | Modify `docs/status/DEVELOPMENT.md`, `scripts/capture-reference-issue.mts` · Create `scripts/consumer-inventory.test.ts` | T004 | List every consenting consumer, credential scope and fixture owner. Deny production mutation and redact identifiers. Missing authorization blocks live capture. **Core + V06** |
@@ -2932,38 +2924,38 @@ IDs give a valid execution order. Each row contains its prerequisite IDs, all fi
 | [T010](#t010) | 1 | QA | Validate seven Linear source selections with read-only canaries | M | Modify `crates/services/src/import_export/issues.graphql`, `crates/services/src/import_export/linear.rs`, `crates/services/tests/linear_contract.rs`, `sdk/linear-documents.test.ts` | T006, T007 | Validate each query against the pinned schema, then record paginated authorized results with no mutations. Reject malformed selections and scope loss. **Core + V08 + V09 + V10** |
 | [T011](#t011) | 1 | CI | Enforce router, OpenAPI, DTO and protocol inventory drift checks | M | Modify `crates/server/src/openapi.rs`, `crates/server/tests/openapi_contract.rs`, `crates/server/tests/route_catalog.rs`, `crates/cli/tests/export_types.rs`, `scripts/check-contract-drift.mts`, `.github/workflows/desktop.yml` | T002, T005 | An omitted operation, changed DTO or snapshot difference breaks CI. Exported UI and SDK types agree with the CLI. **Core + V10** |
 | [T012](#t012) | 1 | QA | Exercise real migrated databases and browser failure paths in CI | M | Modify `crates/server/tests/surface_parity.rs`, `ui/e2e/helpers.ts`, `ui/e2e/conformance.spec.ts`, `.github/workflows/desktop.yml` | T003, T007, T011 | The harness detects a deliberately missing column, denied mutation and injected transport error. No negative control fails silently. Retain redacted Vitest and Playwright results. **Core + V07** |
-| [T013](#t013) | 2 | DB | Persist credential metadata, one-use challenges and versioned document updates | M | Create `crates/db/migrations/0003_identity_collaboration.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs` | T012 | Fresh and upgraded databases preserve existing credentials and documents. Duplicate update IDs cannot create a second change and challenges cannot be reused. Rollback restores a pre-upgrade copy. **Core** |
-| [T014](#t014) | 2 | Services | Replace custom passkey checks with standard WebAuthn ceremonies | L | Modify `Cargo.toml`, `Cargo.lock`, `crates/services/Cargo.toml`, `crates/services/src/federated_auth.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/phase4_completion_contract.rs` | T013 | Verify registration, repeat login, zero-counter authenticators and rejection of wrong origin, replay and changed challenges with a virtual authenticator. **Core** |
-| [T015](#t015) | 2 | Services | Apply authorized collaborative writes with revision checks and atomic search updates | L | Modify `crates/services/src/knowledge.rs`, `crates/server/src/collab.rs`, `crates/db/src/triggers.rs`, `crates/server/tests/knowledge_contract.rs` | T013 | Recheck access per save. Reject stale replacement edits with conflict, merge valid binary updates, acknowledge only committed changes and verify the search index. **Core** |
-| [T016](#t016) | 2 | UI | Enroll and sign in with passkeys from browser and WebView | M | Modify `ui/src/pages/AuthPages.tsx`, `ui/src/pages/AccountPage.tsx`, `crates/desktop/src/lib.rs`, `crates/server/src/rest_completion.rs`, `crates/server/src/route_catalog.rs` · Create `ui/e2e/passkeys.spec.ts` | T014 | Exercise platform credential creation and two logins. Unsupported WebViews use a trusted browser handoff. Cancellation preserves password access. **Core + V07 + V11** |
-| [T017](#t017) | 2 | UI | Connect the editor to binary synchronization with visible retry state | L | Modify `ui/package.json`, `ui/bun.lock`, `ui/src/pages/DocsAndCyclesPages.tsx`, `crates/server/src/collab.rs`, `ui/e2e/knowledge.spec.ts` | T015 | Two windows converge after simultaneous edits and reconnect. Failed persistence leaves edits visibly unsaved. Revoked access terminates the session. **Core + V07** |
-| [T018](#t018) | 2 | Services | Validate signed SAML assertions and bind provider sessions | L | Modify `Cargo.toml`, `Cargo.lock`, `crates/services/Cargo.toml`, `crates/services/src/federated_auth.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/phase4_completion_contract.rs`, `crates/server/src/rest_inbound.rs` | T013 | Test IdP login succeeds. Reject tampering, replay, expiration and wrong tenant, audience or destination. Retain local recovery. **Core** |
+| [T013](#t013) | 2 | Services | Add one-use browser handoff tokens for WebView and non-localhost passkeys | M | Modify `crates/services/src/passkeys.rs`, `crates/server/src/rest_completion.rs`, `crates/server/src/route_catalog.rs`, `crates/server/tests/phase4_completion_contract.rs` | T012 | Issue and consume single-use AuthCeremony handoff tokens over loopback without leaking credentials or permitting replay. **Core** |
+| [T014](#t014) | 2 | Desktop | Wire native WebView passkey handoff and physical authenticator verification | M | Modify `crates/desktop/src/lib.rs`, `crates/desktop/tests/native_contract.rs`, `ui/src/lib/passkeys.ts` | T013 | Launch trusted loopback browser handoff from the installed Tauri WebView when WebAuthn is unsupported, return via verk:// callback, and retain physical authenticator evidence. **Core + V11** |
+| [T015](#t015) | 2 | Services | Qualify interrupted collaborative writes, offline reconnect and mid-edit revocation | M | Modify `crates/services/src/knowledge.rs`, `crates/server/src/collab.rs`, `crates/db/src/triggers.rs`, `crates/server/tests/knowledge_contract.rs` | T013 | Prove interrupted binary writes, cross-process SQLite updates, search-index consistency and mid-session grant revocation deny further saves. **Core** |
+| [T016](#t016) | 2 | UI | Verify passkey re-enrollment of retired version-0 records and fallback UX | M | Modify `ui/src/pages/AuthPages.tsx`, `ui/src/components/AccountPasskeys.tsx`, `ui/e2e/passkeys.spec.ts` | T014 | Exercise retired webauthnVersion=0 re-enrollment prompts, browser handoff completion and password fallback cancellation without exposing raw localhost URLs. **Core + V07 + V11** |
+| [T017](#t017) | 2 | UI | Verify collaborative editor retry, conflict reconciliation and revocation states across reconnect | M | Modify `ui/src/lib/collaboration.ts`, `ui/src/pages/DocsAndCyclesPages.tsx`, `ui/e2e/knowledge.spec.ts` | T015 | Prove disconnected edits stay visibly unsaved until acknowledged after reconnect, epoch replacements prompt conflict reconciliation and revoked sessions stop writing. **Core + V07** |
+| [T018](#t018) | 2 | Services | Replace manual SAML XML and HMAC parsing with saml-rs X.509 XML-DSIG verification | L | Modify `crates/services/src/federated_auth.rs`, `crates/server/src/rest_completion.rs`, `crates/server/src/rest_inbound.rs`, `crates/server/tests/phase4_completion_contract.rs` | T013 | Use declared saml-rs crate with per-workspace X.509 IdP metadata and AuthCeremony request correlation. Test IdP login succeeds; reject tampering, replay, expiration and wrong tenant, audience or destination. **Core** |
 | [T019](#t019) | 2 | QA | Build an isolated 100k issue and 1M activity benchmark | M | Modify `crates/server/tests/perf_budget.rs` · Create `ui/e2e/large-workspace.spec.ts`, `scripts/measure-workspace.mts` | T012 | Assert fixture cardinality and retain cold and warm list, board and search p50, p95, p99 and peak memory with hardware metadata. Production starts empty. **Core + V07** |
 | [T020](#t020) | 2 | Domain | Qualify ranked search and parser compatibility on Windows | M | Modify `crates/domain/src/search.rs`, `crates/services/src/views_search.rs`, `crates/server/tests/views_search_contract.rs`, `crates/server/tests/perf_budget.rs` | T019 | Compare parsed filters, typo handling and stable result order on reference cases across 100k issues. Save timings for the Phase 6 limit. **Core** |
 | [T021](#t021) | 2 | UI | Compare the first Vite login page in both themes | S | Modify after T009 `ui/e2e/reference-pages.spec.ts` · Modify `ui/e2e/accessibility.spec.ts`, `ui/src/styles/globals.css` | T009 | Both deterministic snapshots pass with no unreviewed differences. A focus or contrast regression fails. **Core + V07** |
-| [T022](#t022) | 3 | DB | Compare 139 source models with SQLite at field and constraint level | L | Modify `crates/db/tests/phase3_db.rs`, `crates/db/tests/migration_upgrade.rs` · Create `scripts/compare-schema.mts` | T005, T013 | Detect omitted indexes, enum checks, defaults, foreign keys and cascades. Record intentional mappings and fail on unresolved differences. **Core** |
-| [T023](#t023) | 3 | Services | Enable persistent OS keyring backends and recover existing keys safely | M | Modify `Cargo.toml`, `Cargo.lock`, `crates/services/Cargo.toml`, `crates/services/src/secrets.rs`, `crates/services/src/lib.rs`, `crates/services/tests/phase3_core.rs` | T013 | Two cold processes decrypt the same fixture on each OS with default settings. Locked stores preserve ciphertext and report recovery needs. Never overwrite an inaccessible key. **Core** |
-| [T024](#t024) | 3 | Server | Enforce production loopback port 23817 and origin checks | S | Modify `crates/services/src/config.rs`, `crates/cli/src/main.rs`, `crates/server/src/lib.rs`, `crates/server/src/middleware.rs`, `ui/playwright.config.ts`, `crates/server/tests/hardening.rs` | T007 | Reject runtime overrides and disallowed origins on HTTP and sockets. Isolated tests can bind ephemeral ports without shipping a bypass. **Core** |
+| [T022](#t022) | 3 | DB | Extend schema comparison to partial indexes, raw SQL constraints and runtime behavior | L | Modify `crates/db/tests/phase3_db.rs`, `crates/db/tests/migration_upgrade.rs`, `scripts/compare-schema.mts`, `scripts/compare-schema.test.ts` | T005, T013 | Detect omitted partial indexes, raw SQL constraints, defaults, foreign keys and cascades. Record intentional SQLite translations and fail on unresolved differences. **Core** |
+| [T023](#t023) | 3 | QA | Qualify persistent OS keyring recovery on macOS Keychain and Linux Secret Service | M | Modify `crates/services/src/secrets.rs`, `.github/workflows/desktop.yml`, `docs/desktop-user-guide.md` | T013 | Run native_key_survives_a_cold_process on macOS and Linux (Windows passed at f1846d6). Locked vaults preserve ciphertext and .master-key-id without overwriting keys. **Core** |
+| [T024](#t024) | 3 | Server | Verify release-build loopback port lock, WebSocket origin checks and packaged CSP | S | Modify `crates/server/tests/hardening.rs`, `crates/desktop/tests/native_contract.rs`, `.github/workflows/desktop.yml` | T007 | Release builds reject non-23817 ports and spoofed HTTP/WebSocket origins; packaged capabilities enforce least privilege. **Core** |
 | [T025](#t025) | 3 | Server | Limit public intake and narrow desktop permissions | M | Modify `crates/server/src/rate_limit.rs`, `crates/server/src/middleware.rs`, `crates/server/src/rest_inbound.rs`, `crates/desktop/capabilities/default.json`, `crates/desktop/tauri.conf.json`, `crates/server/tests/hardening.rs` | T024 | Flooded Ask and authentication calls return 429 before writing. Test recovery and verify packaged CSP blocks unapproved resources. **Core + V11** |
-| [T026](#t026) | 3 | DB | Add durable effect receipts, delivery outbox and scoped external entity maps | L | Create `crates/db/migrations/0004_effects_and_source_map.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs` | T022 | Uniqueness prevents replay across restarts without merging tenants. Upgrade, rollback and integrity checks pass on existing workspaces. **Core** |
+| [T026](#t026) | 3 | DB | Add migration 0008 for durable effect receipts, delivery outbox and scoped external entity maps | L | Create `crates/db/migrations/0008_effects_and_source_map.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs` | T022 | Register migration 0008 after 0001-0007. Uniqueness prevents replay across restarts without merging tenants. Upgrade, rollback and integrity checks pass. **Core** |
 | [T027](#t027) | 3 | Services | Recover startup failures and make recurring effects replay-safe | L | Modify `crates/services/src/lib.rs`, `crates/services/src/jobs.rs`, `crates/server/src/lib.rs`, `crates/services/src/integrations.rs`, `crates/services/tests/jobs_contract.rs` | T026 | Kill after each of 17 job effects before acknowledgement. Replay local effects once and reconcile ambiguous external deliveries without blind retries. Surface degraded startup health. **Core** |
-| [T028](#t028) | 3 | Services | Deliver one-time password resets through a configured trusted mail channel | M | Modify `crates/services/src/oauth_and_privacy.rs`, `crates/services/src/auth.rs`, `crates/services/src/jobs.rs`, `crates/server/src/rest_wave2.rs`, `crates/services/src/lib.rs`, `crates/server/tests/oauth_and_roadmap.rs` · Create `crates/services/src/delivery.rs` | T023, T025, T027 | A test mailbox receives the link once. Account enumeration returns uniform responses. Expired and reused tokens fail. No credentials appear in logs or queue diagnostics. **Core** |
-| [T029](#t029) | 3 | UI | Send newPassword and complete the browser reset journey | S | Modify `ui/src/pages/WorkspaceExtrasPages.tsx` · Create `ui/e2e/reset-password.spec.ts` | T028 | Request recovery, consume the test message, change password and sign in. The old password and replayed link fail. **Core + V07** |
+| [T028](#t028) | 3 | Services | Qualify trusted HTTPS mail relay delivery, bounce handling and restart replay | M | Modify `crates/services/src/delivery.rs`, `crates/services/src/jobs.rs`, `crates/server/tests/oauth_and_roadmap.rs` | T023, T025, T027 | Extend MailAdapter with notification/digest envelopes, HTTPS relay TLS verification, idempotent restart replay and zero credential leakage in logs. **Core** |
+| [T029](#t029) | 3 | UI | Verify account recovery error states, throttling and disabled-relay UX in browser | S | Modify `ui/src/pages/WorkspaceExtrasPages.tsx`, `ui/e2e/password-reset.spec.ts` | T028 | Extend password-reset.spec.ts to verify 429 rate-limit messages, expired-link UX and disabled-relay responses without exposing implementation terms or tokens. **Core + V07** |
 | [T030](#t030) | 3 | DB | Map every source entity, relationship and unresolved reference | M | Modify `crates/services/src/import_export.rs`, `crates/services/src/import_export/linear.rs`, `crates/services/tests/import_export_contract.rs` | T026 | Import duplicate external IDs in separate workspaces without collision. Retry forward references and reconcile or explicitly report each orphan. **Core** |
-| [T031](#t031) | 3 | Services | Support nested teams, workspace labels, aliases and cross-team portfolios | L | Create `crates/db/migrations/0005_workspace_hierarchy.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`, `crates/services/src/teams.rs`, `crates/services/src/portfolio_and_templates.rs`, `crates/server/src/route_catalog.rs`, `crates/server/src/rest_phase4.rs`, `crates/server/tests/teams_contract.rs` | T030 | Preserve canonical identifiers and membership through rename and reparent. Reject cycles and private team leakage. **Core** |
+| [T031](#t031) | 3 | Services | Add migration 0009 for nested teams, workspace labels, aliases and cross-team portfolios | L | Create `crates/db/migrations/0009_workspace_hierarchy.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`, `crates/services/src/teams.rs`, `crates/services/src/portfolio_and_templates.rs`, `crates/server/src/route_catalog.rs`, `crates/server/src/rest_phase4.rs`, `crates/server/tests/teams_contract.rs` | T030 | Preserve canonical identifiers and membership through rename and reparent. Reject cycles and private team leakage. **Core** |
 | [T032](#t032) | 3 | Services | Preserve exact workflow states, duplicate links and intake decisions | M | Modify `crates/services/src/issues.rs`, `crates/services/src/workflow.rs`, `crates/services/src/webhooks_inbound.rs`, `crates/services/src/import_export/linear.rs`, `crates/server/tests/workflow_contract.rs` | T031 | Round-trip equal-category states with distinct IDs. Reordering sends only status and order plus revision metadata. Duplicate resolution and stale updates preserve links. **Core** |
 | [T033](#t033) | 3 | Services | Separate archive, tombstone, automatic close and recovery behavior | M | Modify `crates/services/src/issues.rs`, `crates/services/src/issues_extra.rs`, `crates/services/src/operations.rs`, `crates/services/src/jobs.rs`, `crates/server/tests/surface_parity.rs` | T027, T032 | Test scheduled close, cascading visibility, retention edges and repeated restoration across linked records. **Core** |
 | [T034](#t034) | 3 | Services | Record actor and resource audit entries for every successful mutation | L | Modify `crates/services/src/teams.rs`, `crates/services/src/reporting.rs`, `crates/services/src/phase4_completion.rs`, `crates/server/src/rest.rs`, `crates/server/tests/security_audit.rs` | T027, T031 | Cross-check the write inventory including SCIM rename. Every committed change has a filterable redacted record. Denials leave data unchanged. **Core** |
 | [T035](#t035) | 4 | Services | Enforce document permissions on workspace list, search, export and sharing | L | Modify `crates/services/src/knowledge.rs`, `crates/services/src/phase4_completion.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/knowledge_contract.rs` | T015, T031, T034 | Guests cannot discover titles, snippets, parents or bodies of restricted pages. Revoke a share and verify link denial, expected response and unaffected authorized access. **Core** |
-| [T036](#t036) | 4 | Services | Repair initiative PATCH using name, health and targetDate | M | Modify `crates/services/src/planning.rs`, `crates/services/src/phase4_completion.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/planning_contract.rs` | T022, T031 | Run the real migration and PATCH. Reread persisted values. Reject invalid health, unknown fields and foreign teams. Verify rollback on failure. **Core** |
-| [T037](#t037) | 4 | Server | Pin the public Ask request and response contract | S | Modify `crates/services/src/webhooks_inbound.rs`, `crates/server/src/rest_inbound.rs`, `crates/server/tests/inbound_and_mcp.rs` | T025, T034 | Accept email, title and description. Return issueId and number. Verify accurate requester attribution, anonymous handling, revoked links and invalid input. **Core** |
+| [T036](#t036) | 4 | Services | Complete portfolio detail, multi-initiative associations and release-stage APIs | M | Modify `crates/services/src/planning.rs`, `crates/services/src/phase4_completion.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/planning_contract.rs` | T022, T031 | Build on repaired initiative PATCH to support parent/sub-initiatives, ProjectInitiative links, project-state transitions and release-stage queries with team isolation. **Core** |
+| [T037](#t037) | 4 | Server | Add external requester verification, abuse throttling and status lookup for Ask intake | S | Modify `crates/services/src/webhooks_inbound.rs`, `crates/server/src/rest_inbound.rs`, `crates/server/tests/inbound_and_mcp.rs` | T025, T034 | Build on verified Ask intake to enforce per-link and global 429 limits before DB writes, issue scoped requester status tokens and audit Ask link rotation. **Core** |
 | [T038](#t038) | 4 | Services | Authenticate Slack commands, shortcuts and interactive events by mapped member and channel | L | Modify `crates/services/src/webhooks_inbound.rs`, `crates/services/src/phase4_completion.rs`, `crates/server/src/rest_completion.rs`, `docs/integrations/slack.md`, `crates/server/tests/inbound_and_mcp.rs`, `crates/server/src/rest_inbound.rs` | T023, T027, T031, T034 | Verify the signed raw body, resolve the exact member and team, process each event once, deny missing mappings and retain the actor. **Core** |
 | [T039](#t039) | 4 | Services | Align email setup with signed intake and sender attribution | M | Modify `crates/services/src/phase4_completion.rs`, `crates/server/src/rest_completion.rs`, `docs/integrations/email-intake.md`, `crates/server/tests/phase4_completion_contract.rs` | T023, T027, T034 | Exercise documented setup against signed mail. Reject invalid credentials, suppress loops and duplicates and attach the correct customer. **Core** |
-| [T040](#t040) | 4 | Services | Exchange GitHub, Google and OIDC callback codes for verified workspace identities | L | Modify `crates/services/src/federated_auth.rs`, `crates/server/src/route_catalog.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/identity_integrations_contract.rs` | T023, T024, T031 | Enforce state, PKCE and provider-specific issuer, nonce and audience rules. Verify successful, canceled, replayed and cross-workspace callbacks with provider sandboxes. **Core** |
-| [T041](#t041) | 4 | Services | Run scheduled rules only for the due team and interval | M | Modify `crates/services/src/workflow.rs`, `crates/services/src/jobs.rs`, `crates/services/src/events.rs`, `crates/services/tests/jobs_contract.rs`, `crates/server/tests/workflow_contract.rs` | T027, T034 | Two teams with sub-hour rules fire once per window across restarts. A retry for one team leaves the other untouched and event order unchanged. **Core** |
+| [T040](#t040) | 4 | Services | Replace custom SSO HMAC callbacks with openidconnect code exchange for GitHub, Google and OIDC | L | Modify `crates/services/src/federated_auth.rs`, `crates/server/src/route_catalog.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/identity_integrations_contract.rs` | T023, T024, T031 | Use declared openidconnect crate and workspace-scoped credentials with AuthCeremony state and PKCE outside SQLite write transactions. Enforce issuer, nonce and audience checks across sandboxes. **Core** |
+| [T041](#t041) | 4 | Services | Prove crash-recovery and missed-interval catch-up for team-scoped scheduled automations | M | Modify `crates/services/src/workflow.rs`, `crates/services/src/jobs.rs`, `crates/services/src/events.rs`, `crates/services/tests/jobs_contract.rs`, `crates/server/tests/workflow_contract.rs` | T027, T034 | Prove crash-before-ack replay executes once per team slot via 0008 effect receipts and missed windows catch up without altering event-handler order. **Core** |
 | [T042](#t042) | 4 | Services | Restore domain facts and outbound subscription payloads | L | Modify `crates/services/src/events.rs`, `crates/services/src/integrations.rs`, `crates/db/src/triggers.rs`, `crates/services/tests/event_inventory.rs` | T005, T027, T034 | Compare all 83 facts and 45 webhook names with captured payloads. Verify search, webhooks, notifications and synchronous automations run in order with handler isolation. **Core** |
 | [T043](#t043) | 4 | Services | Deliver both webhook formats with filters and safe replay | M | Modify `crates/services/src/integrations.rs`, `crates/services/src/events.rs`, `crates/services/src/jobs.rs`, `crates/services/tests/event_inventory.rs`, `crates/services/tests/jobs_contract.rs` | T042 | Independent subscribers validate signatures, selected event types, stable delivery IDs and retry backoff. Revocation stops queued deliveries Revoke an active subscription during retry and verify isolation. **Core** |
-| [T044](#t044) | 4 | Services | Implement SCIM group membership patching and role mapping | L | Modify `crates/services/src/webhooks_inbound.rs`, `crates/services/src/phase4_completion.rs`, `crates/server/src/rest_inbound.rs`, `crates/server/tests/identity_integrations_contract.rs`, `crates/server/src/rest_completion.rs` | T031, T034, T042 | Add, replace and remove users idempotently. Deprovisioning revokes access and invalid operations return SCIM errors without partial writes. **Core** |
+| [T044](#t044) | 4 | Services | Align SCIM Groups with docs/integrations/saml-scim.md (scimGroupRoles, link-existing POST, empty-not-delete DELETE and audit) | L | Modify `crates/services/src/scim.rs`, `crates/services/src/webhooks_inbound.rs`, `crates/services/src/phase4_completion.rs`, `crates/server/src/rest_inbound.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/identity_integrations_contract.rs` | T031, T034, T042 | Implement Team.scimGroupRoles mapping, link existing teams on POST /Groups, empty non-owner memberships on DELETE /Groups/{id} instead of deleting Team, and audit all SCIM group mutations. **Core** |
 | [T045](#t045) | 4 | Services | Filter Sentry events and map severity with durable delivery IDs | M | Modify `crates/services/src/phase4_completion.rs`, `crates/server/src/rest_completion.rs`, `docs/integrations/sentry.md`, `crates/server/tests/phase4_completion_contract.rs` | T027, T042 | Replay a signed event with changed text and verify one issue. Check ignored classes, priority mapping and invalid signatures. **Core** |
 | [T046](#t046) | 4 | Services | Extend reviewed proposals to document and project changes | L | Modify `crates/services/src/governance.rs`, `crates/services/src/phase4_completion.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/governance_contract.rs`, `crates/server/src/rest_extra.rs` | T034, T035, T036, T042 | Apply explicit target policies. Test self-approval denial, changed permissions, stale revisions, rejection, idempotent approval and traceable execution. **Core** |
 | [T047](#t047) | 4 | Services | Dispatch email, digests and browser notifications according to preferences | L | Modify `crates/services/src/customers_inbox.rs`, `crates/services/src/jobs.rs`, `crates/server/src/rest_phase4_b.rs`, `crates/services/tests/customer_reporting_security.rs` · Modify after T028 `crates/services/src/delivery.rs` | T027, T028, T042 | Test quiet hours, channel opt-out, snooze, batching and retry across restart. A revoked recipient gets no payload. **Core** |
@@ -2990,7 +2982,7 @@ IDs give a valid execution order. Each row contains its prerequisite IDs, all fi
 | [T068](#t068) | 4 | CLI | Publish typed operation contracts for client work | M | Modify `crates/server/src/openapi.rs`, `crates/cli/src/main.rs`, `crates/cli/tests/export_types.rs`, `sdk/openapi-operations.json`, `sdk/generated-types.ts`, `ui/src/lib/generated-types.ts` | T067 | Check the manifest against the router and generate both DTO copies. Current operations have request, response and error types with no stale names. **Core + V08 + V09 + V10** |
 | [T069](#t069) | 5 | Server | Resolve canonical workspace, team and nested object identifiers | M | Modify `crates/server/src/lib.rs`, `crates/server/src/route_catalog.rs`, `crates/server/src/rest.rs`, `crates/services/src/teams.rs`, `crates/server/tests/teams_contract.rs` | T031, T067 | Resolve aliases within the requested workspace only. Test duplicate team keys, changed slugs, denied membership and missing objects without first-team fallback. **Core** |
 | [T070](#t070) | 5 | UI | Preserve browser and native destinations through redirects and login | M | Modify `ui/src/App.tsx`, `ui/src/pages/WorkspaceExtrasPages.tsx`, `crates/desktop/src/lib.rs`, `ui/e2e/workspace.spec.ts` | T069 | Open project, document, view and issue links with nested IDs, query and fragment preserved. Invalid links show an explicit error. **Core + V07 + V11** |
-| [T071](#t071) | 5 | UI | Use email and read issueId and number from Ask submissions | S | Modify `ui/src/pages/WorkspaceExtrasPages.tsx`, `ui/e2e/conformance.spec.ts` | T037, T068 | Browser success shows the correct issue number and persisted requester. Anonymous submissions, throttling and revoked links show the expected state. **Core + V07** |
+| [T071](#t071) | 5 | UI | Connect Ask rate-limit recovery, requester tracking link and revoked-link UX | S | Modify `ui/src/pages/WorkspaceExtrasPages.tsx`, `ui/e2e/conformance.spec.ts` | T037, T068 | Display requester tracking links, actionable 429 retry guidance and clear revoked-link states in browser tests. **Core + V07** |
 | [T072](#t072) | 5 | UI | Connect workspace provider setup and real browser sign-in | M | Modify `ui/src/pages/AuthPages.tsx`, `ui/src/pages/SettingsHubPage.tsx`, `ui/e2e/admin-journeys.spec.ts` | T018, T040, T068 | Verify SAML, GitHub, Google and generic OIDC return to the correct workspace. Canceled logins and provider failures preserve local access. **Core + V07** |
 | [T073](#t073) | 5 | SDK | Type all SDK operations and exercise them against a running server | L | Modify `sdk/verk.ts`, `sdk/operations.test.ts`, `sdk/verk.test.ts`, `ui/e2e/conformance.spec.ts` | T068 | Run at least the 39 audited methods including grants, reviews, templates, sharing and proposals. Assert success, schema errors, revoked access and conflicts. **Core + V07 + V08 + V09 + V10** |
 | [T074](#t074) | 5 | SDK | Pin and run the upstream SDK against the compatibility profile | M | Modify `sdk/package.json`, `sdk/bun.lock`, `sdk/linear-documents.test.ts` · Create `sdk/upstream.test.ts` | T063, T073 | An unchanged caller traverses pages, writes and handles errors through local URLs with external access disabled. **Core + V08 + V09 + V10** |
@@ -3021,7 +3013,7 @@ IDs give a valid execution order. Each row contains its prerequisite IDs, all fi
 | [T099](#t099) | 6 | Services | Redact logs, diagnostics and recovery evidence and expose job health | M | Modify `crates/services/src/operations.rs`, `crates/services/src/jobs.rs`, `crates/server/src/rest.rs`, `crates/server/tests/security_audit.rs`, `crates/server/tests/governance_contract.rs`, `docs/runbooks/incident-response.md` | T027, T097 | Inject canaries for every credential type. Inspect JSON, ZIP and logs. Stale queue and retry alerts name recovery steps without exposing secrets. Require independent review. **Core** |
 | [T100](#t100) | 6 | QA | Gate sustained large-workspace performance on reference hardware | L | Modify `crates/server/tests/perf_budget.rs`, `.github/workflows/desktop.yml` · Modify after T019 `ui/e2e/large-workspace.spec.ts`, `scripts/measure-workspace.mts` | T019, T020, T081, T085, T087 | Freeze reviewed Phase 2 time and memory limits. Retain raw p50, p95 and p99 traces for all views and reject an injected regression Also check provisional cached interactions ≤100ms, API p95 list ≤500ms, search and writes ≤750ms, live propagation ≤2s. **Core + V07** |
 | [T101](#t101) | 6 | QA | Extend inclusive review across authenticated screens and all interaction states | L | Modify `ui/e2e/accessibility.spec.ts`, `ui/lighthouse.config.cjs`, `ui/src/styles/globals.css`, `docs/status/evidence/accessibility.md` · Modify after T009 `ui/e2e/reference-pages.spec.ts` | T009, T016, T021, T029, T070, T071, T072, T080, T082, T083, T084, T085, T086, T087, T088, T089, T090, T091, T095 | Cover keyboard, focus, zoom, motion, screen readers, empty, loading and error states in both themes. Verify 4.5 to 1 text contrast, axe and Lighthouse results Require Lighthouse accessibility ≥95. **Core + V07 + V15** |
-| [T102](#t102) | 6 | CI | Replace matrix printouts with executable package qualification jobs | L | Modify `.github/workflows/desktop.yml`, `.github/workflows/release-desktop.yml`, `scripts/desktop-smoke.mts`, `scripts/verify-desktop-artifacts.mts` · Create `scripts/installer-matrix.test.ts` | T002, T003, T092, T093, T094, T097, T098, T099, T100, T101 | Run disposable OS images for five formats and five journeys. Reject missing logs, skipped cells and package hash mismatches. Keep publication disabled until signed trials pass. **Core + V16 + V17** |
+| [T102](#t102) | 6 | CI | Replace matrix printouts with executable package qualification jobs | L | Modify `.github/workflows/desktop.yml`, `.github/workflows/release-desktop.yml`, `scripts/desktop-smoke.mts`, `scripts/verify-desktop-artifacts.mts`, `scripts/installer-matrix.test.ts` | T002, T003, T092, T093, T094, T097, T098, T099, T100, T101 | Run disposable OS images for five formats and five journeys. Reject missing logs, skipped cells and package hash mismatches. Keep publication disabled until signed trials pass. **Core + V16 + V17** |
 | [T103](#t103) | 6 | QA | Qualify supported browsers and native shells on the OS matrix | M | Modify `ui/e2e/conformance.spec.ts`, `crates/desktop/tests/native_contract.rs`, `scripts/desktop-smoke.mts`, `docs/status/evidence/installer-smoke.md` | T092, T093, T094, T101, T102 | Record versions and outcomes for deep links, permission denial, reconnect, file dialogs, screen readers and browser fallback. Exclude retired remote PWA behavior. **Core + V07 + V11 + V17** |
 | [T104](#t104) | 7 | Desktop | Require verified updater manifests and installers on every path | L | Modify `crates/desktop/src/lib.rs`, `crates/desktop/tauri.conf.json`, `ui/src/components/AppUpdater.tsx`, `scripts/verify-desktop-artifacts.mts`, `.github/workflows/release-desktop.yml`, `crates/desktop/tests/native_contract.rs` | T002, T102, T103 | Remove unverified fallback. Test missing signature, wrong platform, altered download and invalid metadata. No failed check starts installation. **Core + V11** |
 | [T105](#t105) | 7 | CI | Reconcile every legacy row with executable evidence or reviewed disposition | L | Modify `scripts/generate-parity-ledger.mts`, `scripts/check-contract-drift.mts`, `docs/status/parity-mapping.json`, `docs/status/parity-ledger.json`, `docs/status/evidence/catalog.json`, `docs/parity.md`, `scripts/check-release-readiness.mts` · Modify after T002 `scripts/evidence.test.ts` | T005, T008, T043, T063, T065, T067, T074, T096, T097, T099, T100, T101, T103, T104 | All 952 rows link to current behavior, tested replacements or individually accepted gaps. No automatic exemption for organization rows. Require candidate-specific replay. **Core + V18 + V02 + V19** |
@@ -3033,10 +3025,10 @@ IDs give a valid execution order. Each row contains its prerequisite IDs, all fi
 | [T111](#t111) | 7 | Desktop | Rehearse offline binary and data rollback after new writes | L | Modify `crates/desktop/src/lib.rs`, `crates/services/src/operations.rs`, `ui/src/pages/SettingsHubPage.tsx`, `docs/runbooks/desktop-cutover.md`, `scripts/desktop-smoke.mts`, `crates/desktop/tests/native_contract.rs` | T061, T110 | Restore the matched prior executable, compatible database, sidecars and files. Reconcile later changes or block downgrade with an export. Never open an incompatible database. **Core + V11 + V17** |
 | [T112](#t112) | 7 | CI | Run the solo release decision, staged distribution and rollback monitoring | L | Modify `docs/runbooks/desktop-cutover.md`, `docs/runbooks/incident-response.md`, `docs/status/RELEASE_READINESS.md`, `.github/workflows/release-desktop.yml`, `scripts/check-release-readiness.mts` · Modify after T106 `scripts/publication.test.ts` | T096, T103, T106, T111 | Require a clean frozen revision, contractual and package evidence, owners and signed release decision. Prove a simulated bad update halts rollout and triggers rollback. Keep unapproved releases blocked Promote in stages only after preflight evidence for tasks 001–111 is available. **Core + V18 + V21 + V20 + V19 + V17 + V08 + V09 + V10 + V12 + V14 + V11 + V07** |
 | [T113](#t113) | 8 | Services | Enforce private-team policy, delegated roles and credential revocation across organizations | L | Modify `crates/services/src/teams.rs`, `crates/services/src/auth.rs`, `crates/services/src/identity_extra.rs`, `crates/server/src/route_catalog.rs`, `crates/server/src/rest_phase4.rs`, `crates/server/tests/teams_contract.rs` | T044, T097, T112 | Check nesting, removal, ownership transfer and recovery. Membership changes revoke access on every transport without affecting another workspace. **Core** |
-| [T114](#t114) | 8 | UI | Build workspace directory, role changes, removal and ownership transfer | M | Modify `ui/src/pages/SettingsHubPage.tsx`, `ui/src/pages/WorkspaceExtrasPages.tsx`, `ui/src/App.tsx`, `ui/e2e/team-settings.spec.ts` | T113 | An owner invites and transfers control. Block last-owner removal, stale membership changes and non-admin actions. **Core + V07** |
+| [T114](#t114) | 8 | UI | Add multi-workspace private-team policy, domain restrictions and delegated roles to workspace directory | M | Modify `ui/src/components/WorkspaceDirectory.tsx`, `ui/src/pages/SettingsHubPage.tsx`, `ui/e2e/directory.spec.ts` | T113 | Extend WorkspaceDirectory with allowed email domains, private-team policy enforcement and delegated role controls verified across multi-workspace browser tests. **Core + V07** |
 | [T115](#t115) | 8 | UI | Expose organization sign-in, private-team policy and credential administration | M | Modify `ui/src/pages/SettingsHubPage.tsx`, `ui/src/pages/AccountPage.tsx`, `ui/e2e/admin-journeys.spec.ts` | T072, T091, T113, T114 | An admin configures and tests a provider and deprovisions a user. Verify scope boundaries, audit history and local recovery. **Core + V07** |
-| [T116](#t116) | 8 | QA | Qualify all ten open organization checks across two isolated workspaces | L | Modify `crates/server/tests/identity_integrations_contract.rs`, `crates/server/tests/authorization_matrix.rs`, `ui/e2e/knowledge.spec.ts`, `ui/e2e/admin-journeys.spec.ts`, `docs/runbooks/desktop-cutover.md` | T016, T017, T038, T072, T085, T089, T097, T115 | Retain real provider, SCIM, passkey and Slack sandbox results. Revoke a collaborator during an edit, check approval separation and repeat the authorization matrix after restore. **Core + V07 + V18 + V21 + V19 + V08 + V09 + V10 + V12 + V14 + V11** |
-| [T117](#t117) | L8 | DB | Store scoped requests, conversations, provider installations and review state | M | Create `crates/db/migrations/0006_portals_reviews_extensions.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs` | T116 | Migrate existing links and retain scope. Verify tenant keys, unique delivery IDs and revocation boundaries on fresh and upgraded databases. **Core** |
+| [T116](#t116) | 8 | QA | Qualify all eight open organization checks across two isolated workspaces | L | Modify `crates/server/tests/identity_integrations_contract.rs`, `crates/server/tests/authorization_matrix.rs`, `ui/e2e/knowledge.spec.ts`, `ui/e2e/admin-journeys.spec.ts`, `docs/runbooks/desktop-cutover.md` | T016, T017, T038, T072, T085, T089, T097, T115 | Retain real provider, SCIM, passkey and Slack sandbox results across two isolated workspaces. Revoke a collaborator during an edit, check approval separation and repeat the authorization matrix after restore. **Core + V07 + V18 + V21 + V19 + V08 + V09 + V10 + V12 + V14 + V11** |
+| [T117](#t117) | L8 | DB | Add migration 0010 for scoped requests, conversations, provider installations and review state | M | Create `crates/db/migrations/0010_portals_reviews_extensions.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs` | T116 | Migrate existing links and retain scope. Verify tenant keys, unique delivery IDs and revocation boundaries on fresh and upgraded databases. **Core** |
 | [T118](#t118) | L8 | Server | Validate extension manifests, grant scopes, installation health and revocation | L | Modify `crates/services/src/identity_extra.rs`, `crates/services/src/integrations.rs`, `crates/services/src/events.rs`, `crates/server/src/route_catalog.rs`, `crates/server/src/rest_completion.rs`, `crates/server/tests/identity_integrations_contract.rs` | T117 | Reject excessive grants and malformed manifests. Rotate or revoke access while queued callbacks are pending and verify health transitions. **Core** |
 | [T119](#t119) | L8 | Services | Implement Teams, Jira, design and calendar adapters with diagnostics and replay | L | Modify `crates/services/src/integrations.rs`, `crates/services/src/webhooks_inbound.rs`, `crates/services/src/jobs.rs`, `crates/server/src/rest_completion.rs`, `crates/services/src/lib.rs`, `crates/server/tests/inbound_and_mcp.rs` · Create `crates/services/src/connectors.rs` | T118 | For each provider exercise authorization, ingestion, duplicate handling, retry, revoked permissions and redacted health using a sandbox. **Core** |
 | [T120](#t120) | L8 | Server | Add scoped Ask forms, requester conversations, approvals and status | L | Modify `crates/services/src/webhooks_inbound.rs`, `crates/services/src/customers_inbox.rs`, `crates/server/src/route_catalog.rs`, `crates/server/src/rest_inbound.rs`, `crates/server/tests/inbound_and_mcp.rs` | T071, T117 | Only the verified requester can view a thread. Test approval before issue creation, rate limits, revoked access and status synchronization. **Core** |
@@ -3044,7 +3036,7 @@ IDs give a valid execution order. Each row contains its prerequisite IDs, all fi
 | [T122](#t122) | L8 | UI | Expose extension discovery, consent, health, replay and removal | M | Modify `ui/src/App.tsx`, `ui/src/pages/SettingsHubPage.tsx`, `ui/e2e/admin-journeys.spec.ts` · Create `ui/src/pages/ExtensionsPage.tsx` | T119 | Install a scoped connector, inspect failed delivery, retry once, revoke and verify data isolation. **Core + V07** |
 | [T123](#t123) | L8 | UI | Build portal designer, requester status and approver views | L | Modify `ui/src/App.tsx`, `ui/src/pages/WorkspaceExtrasPages.tsx` · Create `ui/src/pages/RequestsPage.tsx`, `ui/e2e/requests.spec.ts` | T120 | Publish a form, submit, converse, approve and track. Verify another requester cannot access the thread. **Core + V07** |
 | [T124](#t124) | L8 | UI | Build the review inbox, diff, discussion and explicit merge workflow | L | Modify `ui/src/App.tsx` · Create `ui/src/pages/ReviewsPage.tsx`, `ui/e2e/reviews.spec.ts` | T118, T121 | View a scoped diff, resolve comments, refresh changed checks and require confirmation before an authorized merge. **Core + V07** |
-| [T125](#t125) | L9 | DB | Persist delegated runs, budgets, evidence, findings and human decisions | M | Create `crates/db/migrations/0007_agent_runs.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs` | T116, T117 | Concurrent budget reservations respect limits. Enforce workspace and actor scope, rollback compatibility and immutable decision history. **Core** |
+| [T125](#t125) | L9 | DB | Persist delegated runs, budgets, evidence, findings and human decisions | M | Create `crates/db/migrations/0011_agent_runs.sql` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs` | T116, T117 | Concurrent budget reservations respect limits. Enforce workspace and actor scope, rollback compatibility and immutable decision history. **Core** |
 | [T126](#t126) | L9 | Services | Gate generation by permission, explicit provider selection and spending limits | L | Create `crates/services/src/model_gateway.rs`, `crates/server/tests/ai_policy.rs` · Modify `crates/services/src/lib.rs`, `crates/services/src/embeddings.rs`, `crates/services/src/views_search.rs`, `crates/server/src/route_catalog.rs`, `crates/server/src/rest_completion.rs` | T035, T113, T125 | Feature defaults off. Denied context stays local, source links resolve to visible documents, and concurrent requests cannot exceed the limit. **Core** |
 | [T127](#t127) | L9 | Services | Version skill installation and bind delegated work to approvals and attributable results | L | Modify `crates/services/src/agents.rs`, `crates/services/src/governance.rs`, `crates/services/src/skill_bundle.rs`, `crates/server/src/mcp.rs`, `crates/services/tests/agents_contract.rs` | T046, T125 | Test grant, expiration, cancel, scoped resumption, replay denial and human approval before changing shared state. **Core** |
 | [T128](#t128) | L9 | Services | Validate proposed changes in isolated workspaces and prepare reviewed pull requests | L | Modify `crates/services/src/agents.rs`, `crates/services/src/jobs.rs`, `crates/services/src/lib.rs`, `crates/services/tests/agents_contract.rs` · Create `crates/services/src/isolated_runs.rs` | T121, T126, T127 | An ephemeral worker cannot read host secrets, write protected branches or exceed time and resource limits. Failed tests block handoff and publication requires human approval. **Core** |
@@ -3052,7 +3044,7 @@ IDs give a valid execution order. Each row contains its prerequisite IDs, all fi
 | [T130](#t130) | L9 | UI | Expose drafts, suggestions, summaries, budgets and human review for agent output | L | Modify `ui/src/pages/McpHubPage.tsx`, `ui/src/pages/ProjectsAndAgentsPages.tsx`, `ui/src/components/ProposalReview.tsx` · Modify after T124 `ui/src/pages/ReviewsPage.tsx` · Create `ui/e2e/agent-review.spec.ts` | T124, T128, T129 | Verify evidence links, cost display, cancellation, independent reviewer approval and dismissal. Unapproved output cannot publish or mutate records. **Core + V07** |
 | [T131](#t131) | L10 | Docs | Record the explicit mobile exclusion and reopening requirements | S | Modify `docs/desktop-plan.md` · Modify after T001 `scripts/read-plan.test.ts` | T116 | The scope test requires mobile.included to remain false and decision to remain accepted_gap. The documentation lists approved transport, touch, share, push, camera and background sync as prerequisites for reopening. No mobile delivery credit is awarded. **Core + V01** |
 | [T132](#t132) | L10 | QA | Repeat desktop and browser certification on the extended product | M | Modify `scripts/desktop-smoke.mts`, `ui/e2e/accessibility.spec.ts`, `ui/e2e/conformance.spec.ts`, `docs/status/evidence/installer-smoke.md` | T122, T123, T125, T130, T131 | Exercise final workflows on supported WebViews and browsers. Record accessibility, connectivity, upgrades and limitations. Do not claim mobile or remote PWA support. **Core + V07 + V15 + V17** |
-| [T133](#t133) | L11 | Services | Implement optional organization entitlements and usage accounting | L | Create `crates/db/migrations/0008_entitlements.sql`, `crates/services/src/entitlements.rs`, `crates/server/tests/entitlements.rs` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`, `crates/services/src/lib.rs`, `crates/server/src/route_catalog.rs`, `crates/server/src/rest_completion.rs` | T113, T116, T125, T132 | Disabled mode preserves local use. Repeated events count once per organization. Enforce configured limits in services and prevent cross-tenant reporting. **Core** |
+| [T133](#t133) | L11 | Services | Implement optional organization entitlements and usage accounting | L | Create `crates/db/migrations/0012_entitlements.sql`, `crates/services/src/entitlements.rs`, `crates/server/tests/entitlements.rs` · Modify `crates/db/src/pool.rs`, `crates/db/tests/migration_upgrade.rs`, `crates/services/src/lib.rs`, `crates/server/src/route_catalog.rs`, `crates/server/src/rest_completion.rs` | T113, T116, T125, T132 | Disabled mode preserves local use. Repeated events count once per organization. Enforce configured limits in services and prevent cross-tenant reporting. **Core** |
 | [T134](#t134) | L11 | UI | Expose usage, allowances and policy changes to authorized administrators | M | Modify `ui/src/pages/SettingsHubPage.tsx`, `ui/src/App.tsx`, `ui/e2e/admin-journeys.spec.ts` | T133 | Show accurate period totals and audit each adjustment. Deny ordinary members and preserve local behavior when disabled. **Core + V07** |
 | [T135](#t135) | L11 | UI | Localize desktop workflows and verify layout and accessible formatting | L | Modify `ui/src/main.tsx`, `ui/src/lib/appearance.ts`, `ui/e2e/accessibility.spec.ts`, `ui/src/pages/AccountPage.tsx`, `ui/src/pages/AuthPages.tsx`, `ui/src/pages/CustomersPage.tsx`, `ui/src/pages/DocsAndCyclesPages.tsx`, `ui/src/pages/IssuesPage.tsx`, `ui/src/pages/McpHubPage.tsx`, `ui/src/pages/OAuthAuthorizePage.tsx`, `ui/src/pages/PlanningAndOpsPages.tsx`, `ui/src/pages/ProjectsAndAgentsPages.tsx`, `ui/src/pages/PublicSharePage.tsx`, `ui/src/pages/QuickCapturePage.tsx`, `ui/src/pages/RoadmapPage.tsx`, `ui/src/pages/SettingsHubPage.tsx`, `ui/src/pages/TriageAndInboxPages.tsx`, `ui/src/pages/ViewsAndDeletedPage.tsx`, `ui/src/pages/WorkspaceExtrasPages.tsx` · Create `ui/src/lib/localization.ts`, `ui/e2e/localization.spec.ts` | T132, T134 | Run pseudo-localized, right-to-left and locale-sensitive number and date cases across supported workflows without clipped controls or untranslated critical errors. **Core + V07 + V15** |
 | [T136](#t136) | L11 | QA | Certify enterprise scale, isolation, recovery and monitored cutover | L | Modify `.github/workflows/desktop.yml`, `crates/server/tests/perf_budget.rs`, `crates/server/tests/authorization_matrix.rs`, `scripts/desktop-smoke.mts`, `docs/runbooks/desktop-cutover.md`, `docs/runbooks/incident-response.md`, `docs/status/RELEASE_READINESS.md` | T112, T116, T132, T135 | Rerun the full candidate, role, package and accessibility gates. Stress multi-workspace workloads and exercise outages, recovery and rollback after writes. Require independent evidence and named approval before final signoff. **Core + V15 + V18 + V21 + V19 + V17 + V08 + V09 + V10 + V12 + V14 + V11 + V07** |
@@ -3125,31 +3117,23 @@ The [audit table](PROJECT_STATUS_REPORT.md#5-master-feature-status-table) contai
 | F009 | 1 | Partial | Dual-target HTTP, GraphQL, MCP and browser conformance harness | [T007](#t007), [T067](#t067) |
 | F010 | 1 | Partial | Record fixed legacy HTTP requests and responses | [T008](#t008) |
 | F011 | 1 | Pending | Capture every reference page in both themes | [T009](#t009) |
-| F012 | 1 | Broken | Validate status coverage and generated contracts in CI | [T001](#t001), [T002](#t002), [T011](#t011) |
 | F015 | 2 | Partial | Windows parser and ranked 100k-issue search | [T020](#t020) |
-| F016 | 2 | Broken | WebView and browser passkey registration and login | [T013](#t013), [T014](#t014), [T016](#t016), [T116](#t116) |
-| F017 | 2 | Broken | Live editing and convergence between two windows | [T013](#t013), [T015](#t015), [T017](#t017), [T116](#t116) |
-| F018 | 2 | Partial | SAML test IdP login and tamper rejection | [T013](#t013), [T018](#t018), [T072](#t072), [T116](#t116) |
+| F016 | 2 | Partial | WebView and browser passkey registration and login | [T013](#t013), [T014](#t014), [T016](#t016), [T116](#t116) |
+| F018 | 2 | Partial | SAML test IdP login and tamper rejection | [T018](#t018), [T072](#t072), [T116](#t116) |
 | F020 | 2 | Pending | First Vite page visual equivalence | [T021](#t021) |
 | F021 | 2 | Partial | Large list, board and activity stress trial | [T019](#t019) |
 | F024 | 3 | Partial | Full equivalence with the old schema | [T022](#t022) |
-| F037 | 3 | Broken | Self-service password reset | [T026](#t026), [T028](#t028), [T029](#t029) |
-| F044 | 3 | Partial | Restart catch-up, recurring scheduling and exactly-once effects | [T026](#t026), [T027](#t027) |
-| F053 | 3 | Partial | Loopback host, fixed port and strict origin validation | [T024](#t024) |
-| F054 | 3 | Partial | CSP, native permissions and request throttling | [T025](#t025) |
-| F055 | 3 | Broken | Encrypt integration secrets and persist the key in OS credentials | [T013](#t013), [T023](#t023) |
-| F062 | 4 | Partial | 1 · Workspace and team admin screens | [T114](#t114), [T116](#t116) |
+| F044 | 3 | Partial | Restart catch-up, recurring scheduling and exactly-once effects | [T026](#t026), [T027](#t027), [T041](#t041) |
+| F054 | 3 | Partial | CSP, native permissions and request throttling | [T024](#t024), [T025](#t025), [T029](#t029), [T037](#t037) |
 | F071 | 4 | Partial | 2 · Reusable issue templates and drafts | [T075](#t075) |
 | F074 | 4 | Partial | 2 · Watchers, link management and live presence | [T077](#t077) |
 | F075 | 4 | Partial | 2 · Large collections, keyboard commands and composer depth | [T081](#t081), [T082](#t082) |
-| F080 | 4 | Partial | 3 · Event-driven and scheduled rule execution | [T041](#t041) |
 | F084 | 4 | Partial | 4 · Personal navigation and view editing | [T079](#t079), [T080](#t080) |
-| F094 | 4 | Broken | 5 · Full portfolio detail and release workflows | [T036](#t036), [T066](#t066), [T083](#t083) |
-| F099 | 4 | Broken | 6 · Knowledge library, templates, grants and export | [T035](#t035), [T085](#t085), [T116](#t116) |
-| F103 | 4 | Broken | 7 · Ask links and requester intake | [T037](#t037), [T071](#t071) |
-| F105 | 4 | Partial | 7 · Snooze, bulk inbox actions, channel preferences and delivery | [T047](#t047), [T086](#t086) |
+| F094 | 4 | Partial | 5 · Full portfolio detail and release workflows | [T036](#t036), [T066](#t066), [T083](#t083) |
+| F099 | 4 | Partial | 6 · Knowledge library, templates, grants and export | [T035](#t035), [T085](#t085), [T116](#t116) |
+| F105 | 4 | Partial | 7 · Snooze, bulk inbox actions, channel preferences and delivery | [T028](#t028), [T047](#t047), [T086](#t086) |
 | F107 | 4 | Partial | 8 · Historical snapshots, selectable windows and risk analysis | [T048](#t048) |
-| F110 | 4 | Partial | 8 · Filterable audit evidence for every mutation | [T034](#t034) |
+| F110 | 4 | Partial | 8 · Filterable audit evidence for every mutation | [T034](#t034), [T044](#t044) |
 | F114 | 4 | Partial | 9 · Broader proposal targets, approvals and operator UX | [T046](#t046), [T089](#t089), [T116](#t116) |
 | F116 | 4 | Partial | 9 · Preserve Team and Linear GraphQL contracts | [T063](#t063) |
 | F120 | 4 | Partial | 9 · Preserve full legacy tool schemas, authorization and idempotency | [T064](#t064) |
@@ -3163,7 +3147,7 @@ The [audit table](PROJECT_STATUS_REPORT.md#5-master-feature-status-table) contai
 | F134 | 4 | Partial | 11 · SCIM discovery, user lifecycle and groups | [T044](#t044), [T113](#t113), [T116](#t116) |
 | F136 | 4 | Broken | 11 · Workspace-configured GitHub, Google and generic OIDC sign-in | [T040](#t040), [T072](#t072), [T116](#t116) |
 | F143 | 4 | Partial | 12 · Administration across reporting, imports, automation and governance | [T091](#t091) |
-| F146 | 5 | Broken | Legacy canonical links and replacement routes | [T069](#t069), [T070](#t070) |
+| F146 | 5 | Partial | Legacy canonical links and replacement routes | [T069](#t069), [T070](#t070) |
 | F150 | 5 | Partial | Native notifications | [T092](#t092) |
 | F154 | 5 | Partial | Native file dialogs and OS file drops | [T093](#t093) |
 | F155 | 5 | Partial | Configure Cursor, Claude, Codex, VS Code and Windsurf MCP | [T094](#t094), [T095](#t095) |
@@ -3171,10 +3155,10 @@ The [audit table](PROJECT_STATUS_REPORT.md#5-master-feature-status-table) contai
 | F161 | 6 | Partial | Crash and power-loss durability | [T098](#t098) |
 | F166 | 6 | Partial | Enforce measured release performance budgets | [T100](#t100) |
 | F167 | 6 | Partial | Authorization matrix across all credential, role, resource and transport combinations | [T097](#t097), [T116](#t116) |
-| F169 | 6 | Partial | Team diagnostics JSON, ZIP, logs and final security review | [T099](#t099) |
+| F169 | 6 | Partial | Team diagnostics JSON, ZIP, logs and final security review | [T023](#t023), [T099](#t099) |
 | F170 | 6 | Partial | Both themes, keyboard, zoom, motion, contrast and assistive technology | [T101](#t101) |
 | F171 | 6 | Partial | CI matrices and retained evidence | [T102](#t102) |
-| F173 | 7 | Broken | Signed updater discovery, platform manifest and authenticity checks | [T104](#t104) |
+| F173 | 7 | Partial | Signed updater discovery, platform manifest and authenticity checks | [T104](#t104) |
 | F174 | 7 | Partial | Back up, download and install an available update | [T110](#t110) |
 | F176 | 7 | Partial | Offline rollback, sidecar preservation and binary recovery | [T111](#t111) |
 | F177 | 7 | Partial | macOS signing, notarization and DMG qualification | [T107](#t107) |
@@ -3182,7 +3166,7 @@ The [audit table](PROJECT_STATUS_REPORT.md#5-master-feature-status-table) contai
 | F179 | 7 | Partial | DEB and AppImage metadata, checksums and provenance | [T109](#t109) |
 | F182 | 7 | Partial | Keep CLI, SDK and operator procedures synchronized | [T096](#t096) |
 | F184 | 7 | Broken | Freeze, approve, distribute and monitor a releasable candidate | [T106](#t106), [T112](#t112) |
-| F185 | 7 | Broken | Close every legacy contract by test, reviewed replacement or accepted gap | [T067](#t067), [T105](#t105) |
+| F185 | 7 | Broken | Close every legacy contract by test, reviewed replacement or accepted gap | [T002](#t002), [T011](#t011), [T067](#t067), [T105](#t105) |
 | F186 | L0 | Partial | Reference capture, consumer inventory and environment separation | [T006](#t006) |
 | F187 | L0 | Partial | Importer corrections and read-only canaries | [T010](#t010) |
 | F188 | L1 | Partial | Workspace identity, nested teams, common labels and cross-team portfolio | [T031](#t031) |
@@ -3205,17 +3189,17 @@ The [audit table](PROJECT_STATUS_REPORT.md#5-master-feature-status-table) contai
 | F205 | L5 | Partial | Four personal work tabs and independent display preferences | [T079](#t079), [T080](#t080) |
 | F206 | L5 | Partial | Assignment, wake-up, required properties and SLA triage | [T049](#t049), [T087](#t087) |
 | F207 | L5 | Partial | Automatic cycles, exceptions, capacity and burndown | [T050](#t050), [T087](#t087) |
-| F208 | L5 | Broken | Nested portfolio, timelines, status updates and Pulse | [T036](#t036), [T084](#t084) |
-| F209 | L5 | Partial | Nested knowledge, real-time editing, embeds and export | [T085](#t085) |
+| F208 | L5 | Partial | Nested portfolio, timelines, status updates and Pulse | [T036](#t036), [T084](#t084) |
+| F209 | L5 | Partial | Nested knowledge, real-time editing, embeds and export | [T015](#t015), [T017](#t017), [T085](#t085) |
 | F210 | L6 | Partial | Customer demand aggregation and communication | [T051](#t051), [T088](#t088) |
 | F211 | L6 | Partial | Release stages, commit attribution and deployment history | [T052](#t052), [T083](#t083) |
 | F212 | L6 | Partial | Interactive metrics, shared dashboards and scheduled reports | [T053](#t053), [T088](#t088) |
-| F213 | L6 | Partial | Nested automation designer, dry runs, priority and recovery | [T054](#t054), [T089](#t089) |
+| F213 | L6 | Partial | Nested automation designer, dry runs, priority and recovery | [T041](#t041), [T054](#t054), [T089](#t089) |
 | F214 | L6 | Partial | Connector ecosystem, diagnostics and replay | [T119](#t119), [T122](#t122) |
-| F215 | L7 | Broken | Canonical workspace URLs, alias preservation and migration redirects | [T069](#t069) |
-| F216 | L7 | Partial | Administrative policies, identity, credentials and operator console | [T113](#t113), [T115](#t115) |
-| F217 | L7 | Partial | Visual consistency and inclusive states | [T101](#t101) |
-| F219 | L8 | Partial | Asks portals, request discussions and approvals | [T117](#t117), [T120](#t120), [T123](#t123) |
+| F215 | L7 | Partial | Canonical workspace URLs, alias preservation and migration redirects | [T069](#t069) |
+| F216 | L7 | Partial | Administrative policies, identity, credentials and operator console | [T113](#t113), [T114](#t114), [T115](#t115) |
+| F217 | L7 | Broken | Visual consistency and inclusive states | [T001](#t001), [T016](#t016), [T029](#t029), [T071](#t071), [T101](#t101) |
+| F219 | L8 | Partial | Asks portals, request discussions and approvals | [T037](#t037), [T071](#t071), [T117](#t117), [T120](#t120), [T123](#t123) |
 | F220 | L8 | Pending | Provider-authorized code reviews | [T117](#t117), [T121](#t121), [T124](#t124) |
 | F221 | L8 | Partial | Integration manifests, extension catalog, health and revocation | [T117](#t117), [T118](#t118), [T122](#t122) |
 | F222 | L9 | Partial | AI gateway, retrieval, drafting, suggestions, summaries and spending controls | [T125](#t125), [T126](#t126), [T130](#t130) |

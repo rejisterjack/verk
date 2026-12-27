@@ -37,6 +37,19 @@ impl MailAdapter {
         })
     }
 
+    pub(crate) async fn send_request_code(&self, to: &str, code: &str) -> DomainResult<()> {
+        let error = || DomainError::Unavailable("Could not deliver the verification code".into());
+        let response=self.client.post(self.endpoint.clone()).bearer_auth(&self.key)
+            .header("Idempotency-Key",verk_domain::new_id())
+            .json(&serde_json::json!({"to":to,"template":"request-verification","code":code,"expiresInMinutes":10}))
+            .send().await.map_err(|_|error())?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(error())
+        }
+    }
+
     pub async fn deliver_next(&self, app: &AppServices) -> DomainResult<bool> {
         let now = now_ms();
         let mut tx = app.db.begin_write().await?;
@@ -87,6 +100,128 @@ impl MailAdapter {
             .execute(tx.conn())
             .await
             .map_err(|_| unavailable())?;
+        tx.commit().await?;
+        Ok(true)
+    }
+}
+
+const DAY: i64 = 86_400_000;
+fn delivery_error(_: sqlx::Error) -> DomainError {
+    DomainError::Unavailable("Notification queue unavailable".into())
+}
+
+/// Queue references, never addresses or notification bodies. A daily digest
+/// represents one UTC day for one recipient and team.
+pub(crate) async fn queue_inbox_tx(
+    tx: &mut verk_db::WriteTx,
+    user: &str,
+    team: &str,
+    id: &str,
+    now: i64,
+) -> DomainResult<()> {
+    let mode: Option<String> = sqlx::query_scalar(
+        r#"SELECT emailMode FROM NotificationPreference WHERE userId=? AND emailMode<>'off'"#,
+    )
+    .bind(user)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(delivery_error)?;
+    let Some(mode) = mode else { return Ok(()) };
+    let daily = mode == "daily";
+    let start = now - now % DAY;
+    let channel = if daily { "digest" } else { "mail" };
+    let key = if daily {
+        format!("inbox:{team}:{user}:{start}")
+    } else {
+        format!("inbox:{id}")
+    };
+    let payload = serde_json::json!({"team":team,"notice":id,"start":start,"mode":mode});
+    sqlx::query(r#"
+        INSERT INTO OutboundDelivery (id,workspaceId,channel,recipient,dedupeKey,nextAttemptAt,payloadJson,createdAt,updatedAt)
+        SELECT ?,t.workspaceId,?,?,?,?,?,?,? FROM Team t JOIN Membership m ON m.teamId=t.id AND m.userId=?
+        WHERE t.id=? AND t.workspaceId IS NOT NULL
+        ON CONFLICT(workspaceId,channel,dedupeKey) DO NOTHING
+    "#).bind(verk_domain::new_id()).bind(channel).bind(user).bind(key)
+      .bind(if daily{start+DAY}else{now}).bind(payload.to_string()).bind(now).bind(now).bind(user).bind(team)
+      .execute(tx.conn()).await.map_err(delivery_error)?;
+    Ok(())
+}
+
+impl MailAdapter {
+    pub async fn deliver_inbox(&self, app: &AppServices) -> DomainResult<bool> {
+        let now = now_ms();
+        let mut tx = app.db.begin_write().await?;
+        let next:Option<(String,String,i64)>=sqlx::query_as(r#"
+            UPDATE OutboundDelivery SET status='sending',attempts=attempts+1,nextAttemptAt=?,updatedAt=?
+            WHERE id=(SELECT id FROM OutboundDelivery WHERE status IN ('sending','pending')
+              AND channel IN ('mail','digest') AND dedupeKey LIKE 'inbox:%' AND nextAttemptAt<=?
+              ORDER BY nextAttemptAt,id LIMIT 1)
+            RETURNING id,channel,attempts
+        "#).bind(now+60000).bind(now).bind(now).fetch_optional(tx.conn()).await.map_err(delivery_error)?;
+        let Some((id, channel, attempt)) = next else {
+            tx.commit().await?;
+            return Ok(false);
+        };
+        // Re-evaluate authorization, mutes, snoozes and read state on every retry.
+        let recipient:Option<(String,i64)>=sqlx::query_as(r#"
+            SELECT u.email,count(*) FROM OutboundDelivery d
+            JOIN "User" u ON u.id=d.recipient AND u.disabled=0 AND u.emailVerified IS NOT NULL
+            JOIN NotificationPreference p ON p.userId=u.id AND p.emailMode=json_extract(d.payloadJson,'$.mode')
+            JOIN Team t ON t.id=json_extract(d.payloadJson,'$.team') AND t.workspaceId=d.workspaceId
+            JOIN Membership m ON m.userId=u.id AND m.teamId=t.id
+            JOIN Notification n ON n.userId=u.id AND n.teamId=t.id
+            LEFT JOIN Issue i ON i.id=n.issueId AND i.teamId=t.id
+            WHERE d.id=? AND n.readAt IS NULL AND n.archivedAt IS NULL
+              AND (n.snoozedUntil IS NULL OR n.snoozedUntil<=?)
+              AND ((d.channel='mail' AND n.id=json_extract(d.payloadJson,'$.notice'))
+               OR (d.channel='digest' AND n.createdAt>=json_extract(d.payloadJson,'$.start')
+                AND n.createdAt<json_extract(d.payloadJson,'$.start')+86400000 AND n.createdAt>=d.createdAt))
+              AND NOT EXISTS(SELECT 1 FROM json_each(p.mutedTypes) WHERE upper(value) IN ('*',n.type))
+              AND NOT EXISTS(SELECT 1 FROM json_each(p.emailMuted) WHERE upper(value) IN ('*',n.type))
+              AND (n.issueId IS NULL OR (i.id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM IssueDeletion x WHERE x.issueId=i.id AND x.purgedAt IS NULL)
+                AND (i.visibility<>'RESTRICTED' OR m.role IN ('ADMIN','OWNER') OR u.id IN (i.creatorId,i.assigneeId))
+                AND (m.role<>'GUEST' OR json_array_length(m.guestProjectIds)=0 OR i.projectId IN (SELECT value FROM json_each(m.guestProjectIds)))))
+            GROUP BY u.id,u.email
+        "#).bind(&id).bind(now).fetch_optional(tx.conn()).await.map_err(delivery_error)?;
+        tx.commit().await?;
+        let status = if let Some((to, count)) = recipient {
+            let template = if channel == "digest" {
+                "inbox-digest"
+            } else {
+                "inbox-alert"
+            };
+            let response = self
+                .client
+                .post(self.endpoint.clone())
+                .bearer_auth(&self.key)
+                .header("Idempotency-Key", &id)
+                .json(&serde_json::json!({"to":to,"template":template,"count":count}))
+                .send()
+                .await;
+            match response {
+                Ok(r) if r.status().is_success() => "sent",
+                Ok(r)
+                    if r.status().is_client_error()
+                        && !matches!(r.status().as_u16(), 408 | 429) =>
+                {
+                    "failed"
+                }
+                _ if attempt >= 8 => "failed",
+                _ => "pending",
+            }
+        } else {
+            "suppressed"
+        };
+        let mut tx = app.db.begin_write().await?;
+        let finished = now_ms();
+        let retry =
+            (status == "pending").then(|| finished + 30_000 * (1i64 << attempt.clamp(0, 7)));
+        sqlx::query(r#"UPDATE OutboundDelivery SET status=?,nextAttemptAt=?,deliveredAt=?,updatedAt=?,lastError=?
+            WHERE id=? AND status='sending' AND attempts=?"#)
+            .bind(status).bind(retry).bind((status=="sent").then_some(finished)).bind(finished)
+            .bind(matches!(status,"pending"|"failed").then_some("Relay delivery failed"))
+            .bind(id).bind(attempt).execute(tx.conn()).await.map_err(delivery_error)?;
         tx.commit().await?;
         Ok(true)
     }

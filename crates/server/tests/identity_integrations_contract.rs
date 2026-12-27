@@ -389,19 +389,52 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
     let session = verk_services::auth::create_session_for_user(&services.db, provisioned_id)
         .await
         .unwrap();
-    let (status, group) = call_scim(
-        &app,
-        "POST",
-        "/api/scim/Groups",
-        &scim_headers,
-        Some(json!({"displayName":"Support","members":[{"value":provisioned_id}]}).to_string()),
-    )
-    .await;
+    for invalid in [
+        json!({"displayName":"Nonexistent"}),
+        json!({"displayName":"Workspace One","externalId":team_two}),
+    ] {
+        let (status, _) = call_scim(
+            &app,
+            "POST",
+            "/api/scim/Groups",
+            &scim_headers,
+            Some(invalid.to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let mut tx = services.db.begin_write().await.unwrap();
+    sqlx::query("UPDATE Team SET scimGroupRoles=? WHERE id=?")
+        .bind(json!({"Workspace One":"ADMIN"}).to_string())
+        .bind(&team_one)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE WorkspaceMember SET role='ADMIN' WHERE workspaceId=? AND userId=?")
+        .bind(&workspace_one)
+        .bind(provisioned_id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (status,group)=call_scim(&app,"POST","/api/scim/Groups",&scim_headers,
+        Some(json!({"displayName":"workspace one","members":[{"value":"provisioned@example.com"},{"value":user_two}]}).to_string())).await;
     assert_eq!(status, StatusCode::CREATED, "{group}");
-    assert_eq!(group["members"][0]["role"], "MEMBER");
+    assert_eq!(group["id"], team_one);
+    let role = |group: &Value, user: &str| {
+        group["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["value"] == user)
+            .map(|m| m["role"].clone())
+    };
+    assert_eq!(role(&group, provisioned_id), Some(json!("ADMIN")));
+    assert_eq!(role(&group, &user_one), Some(json!("OWNER")));
+    assert_eq!(role(&group, &user_two), None);
     let id = group["id"].as_str().unwrap();
     let path = format!("/api/scim/Groups/{id}");
-    let operations = json!({"Operations":[{"op":"replace","path":"displayName","value":"Should roll back"},{"op":"add","path":"members","value":[{"value":user_two}]}]});
+    let operations = json!({"Operations":[{"op":"replace","path":"displayName","value":"Should roll back"},{"op":"add","path":"members","value":[{"value":provisioned_id,"role":"OWNER"}]}]});
     let (status, err) = call_scim(
         &app,
         "PATCH",
@@ -429,7 +462,8 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{empty}");
-        assert_eq!(empty["members"], json!([]));
+        assert_eq!(empty["members"].as_array().unwrap().len(), 1);
+        assert_eq!(role(&empty, &user_one), Some(json!("OWNER")));
     }
     assert!(
         sqlx::query_scalar::<_, bool>(
@@ -444,8 +478,9 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
         let (status, updated) =
             call_scim(&app, "PATCH", &path, &scim_headers, Some(patch.to_string())).await;
         assert_eq!(status, StatusCode::OK, "{updated}");
-        assert_eq!(updated["members"].as_array().unwrap().len(), 1);
-        assert_eq!(updated["members"][0]["role"], "GUEST");
+        assert_eq!(updated["members"].as_array().unwrap().len(), 2);
+        assert_eq!(role(&updated, provisioned_id), Some(json!("GUEST")));
+        assert_eq!(role(&updated, &user_one), Some(json!("OWNER")));
     }
     let (status, _) = call_scim(
         &app,
@@ -459,15 +494,43 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, _) = call_scim(
+    let (status, replaced) = call_scim(
         &app,
         "PUT",
-        &format!("/api/scim/Groups/{team_one}"),
+        &path,
         &scim_headers,
-        Some(json!({"displayName":"No","members":[]}).to_string()),
+        Some(
+            json!({
+                "displayName":"Workspace One","members":[{"value":provisioned_id}]
+            })
+            .to_string(),
+        ),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(role(&replaced, &user_one), Some(json!("OWNER")));
+    assert_eq!(role(&replaced, provisioned_id), Some(json!("GUEST")));
+    let (status, _) = call_scim(&app, "DELETE", &path, &scim_headers, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, remaining) = call_scim(&app, "GET", &path, &scim_headers, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(remaining["members"].as_array().unwrap().len(), 1);
+    assert_eq!(role(&remaining, &user_one), Some(json!("OWNER")));
+    let actions:Vec<String>=sqlx::query_scalar("SELECT action FROM AuditLog WHERE workspaceId=? AND teamId=? AND targetType='SCIM_GROUP' ORDER BY rowid")
+        .bind(&workspace_one).bind(&team_one).fetch_all(services.db.reader()).await.unwrap();
+    assert_eq!(
+        actions,
+        [
+            "scim.group.linked",
+            "scim.group.patched",
+            "scim.group.patched",
+            "scim.group.patched",
+            "scim.group.patched",
+            "scim.group.patched",
+            "scim.group.replaced",
+            "scim.group.emptied"
+        ]
+    );
     let (status, _, patched) = call_app(
         &app,
         "PATCH",

@@ -1050,7 +1050,7 @@ pub async fn rotate_ask_link(db: &Database, actor: &TeamActor) -> DomainResult<V
         ON CONFLICT ("teamId") DO UPDATE SET
             "tokenHash" = excluded."tokenHash",
             "prefix" = excluded."prefix",
-            "rotatedAt" = excluded."rotatedAt"
+            "enabled" = 1, "rotatedAt" = excluded."rotatedAt"
         "#,
     )
     .bind(&actor.team_id)
@@ -1061,6 +1061,15 @@ pub async fn rotate_ask_link(db: &Database, actor: &TeamActor) -> DomainResult<V
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+    crate::reporting::actor_audit_tx(
+        &mut tx,
+        actor,
+        "ask.link_rotated",
+        "AskLink",
+        &actor.team_id,
+        "Rotated public request link",
+    )
+    .await?;
     tx.commit().await?;
 
     Ok(serde_json::json!({ "token": token, "prefix": prefix, "enabled": true }))
@@ -1121,6 +1130,7 @@ pub(crate) async fn create_notification_tx(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
+    crate::delivery::queue_inbox_tx(tx, user_id, team_id, &id, now).await?;
     Ok(id)
 }
 
@@ -1130,25 +1140,24 @@ pub async fn list_inbox(
     include_archived: bool,
 ) -> DomainResult<Vec<Value>> {
     actor.principal.require_scope("notifications:read")?;
-    let sql = if include_archived {
-        r#"
-        SELECT "id", "issueId", "type", "title", "body", "threadKey",
-               "readAt", "snoozedUntil", "archivedAt", "surfacedAt", "createdAt"
-        FROM "Notification"
-        WHERE "userId" = ? AND "teamId" = ?
-        ORDER BY "surfacedAt" DESC
+    // Apply current membership and issue restrictions before paging the inbox.
+    let sql = r#"
+        SELECT n.id,n.issueId,n.type,n.title,n.body,n.threadKey,
+               n.readAt,n.snoozedUntil,n.archivedAt,n.surfacedAt,n.createdAt
+        FROM "Notification" n
+        JOIN "Membership" m ON m.userId=n.userId AND m.teamId=n.teamId
+        JOIN "User" u ON u.id=m.userId AND u.disabled=0
+        LEFT JOIN "Issue" i ON i.id=n.issueId AND i.teamId=n.teamId
+        WHERE n.userId=? AND n.teamId=? AND (? OR n.archivedAt IS NULL)
+        AND (n.issueId IS NULL OR (
+            i.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "IssueDeletion" d WHERE d.issueId=i.id AND d.purgedAt IS NULL) AND
+            (i.visibility<>'RESTRICTED' OR m.role IN ('OWNER','ADMIN') OR n.userId IN (i.creatorId,i.assigneeId))
+            AND (m.role<>'GUEST' OR json_array_length(m.guestProjectIds)=0
+                 OR i.projectId IN (SELECT value FROM json_each(m.guestProjectIds)))
+        ))
+        ORDER BY n.surfacedAt DESC,n.id DESC
         LIMIT 100
-        "#
-    } else {
-        r#"
-        SELECT "id", "issueId", "type", "title", "body", "threadKey",
-               "readAt", "snoozedUntil", "archivedAt", "surfacedAt", "createdAt"
-        FROM "Notification"
-        WHERE "userId" = ? AND "teamId" = ? AND "archivedAt" IS NULL
-        ORDER BY "surfacedAt" DESC
-        LIMIT 100
-        "#
-    };
+    "#;
 
     let rows: Vec<(
         String,
@@ -1165,6 +1174,7 @@ pub async fn list_inbox(
     )> = sqlx::query_as(sql)
         .bind(&actor.principal.user_id)
         .bind(&actor.team_id)
+        .bind(include_archived)
         .fetch_all(db.reader())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -1201,6 +1211,42 @@ pub async fn list_inbox(
             },
         )
         .collect())
+}
+
+/// Desktop notifications contain only opaque references. Re-read this feed on
+/// activation so an old notification cannot reveal a revoked or snoozed issue.
+pub async fn desktop_notifications(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
+    let now = now_ms();
+    let preferences = get_notification_preferences(db, actor).await?;
+    let mut muted = value_string_list(&preferences, "mutedTypes");
+    muted.extend(value_string_list(&preferences, "browserMuted"));
+    let entries = list_inbox(db, actor, false)
+        .await?
+        .into_iter()
+        .filter_map(|item| {
+            let kind = item["type"].as_str()?;
+            let surfaced = item["surfacedAt"]
+                .as_str()
+                .and_then(verk_domain::parse_iso_to_ms)?;
+            let snoozed = item["snoozedUntil"]
+                .as_str()
+                .and_then(verk_domain::parse_iso_to_ms)
+                .unwrap_or(0);
+            if !item["readAt"].is_null()
+                || snoozed > now
+                || surfaced > now
+                || muted
+                    .iter()
+                    .any(|t| t.eq_ignore_ascii_case(kind) || t == "*")
+            {
+                return None;
+            }
+            Some(json!({"id":item["id"],"issueId":item["issueId"],"at":surfaced.max(snoozed)}))
+        })
+        .collect::<Vec<_>>();
+    Ok(
+        json!({"userId":actor.principal.user_id,"slug":actor.team_slug,"notifications":entries,"now":now}),
+    )
 }
 
 pub async fn mark_notification(
@@ -1359,7 +1405,9 @@ pub async fn mark_all_notifications(
             "surfacedAt" = CASE WHEN ? THEN ? ELSE "surfacedAt" END,
             "updatedAt" = ?
         WHERE "userId" = ? AND "teamId" = ?
-          AND (? OR ("archivedAt" IS NULL AND ("snoozedUntil" IS NULL OR "snoozedUntil" <= ?)))
+          AND ("archivedAt" IS NULL OR ?)
+          AND (CASE WHEN ? THEN "snoozedUntil" IS NOT NULL AND "snoozedUntil">?
+               ELSE "snoozedUntil" IS NULL OR "snoozedUntil"<=? END)
         "#,
     )
     .bind(read.is_some())
@@ -1377,7 +1425,9 @@ pub async fn mark_all_notifications(
     .bind(now)
     .bind(&actor.principal.user_id)
     .bind(&actor.team_id)
-    .bind(archive.is_some() || snoozed_until.is_some())
+    .bind(archive == Some(false))
+    .bind(unsnoozing)
+    .bind(now)
     .bind(now)
     .execute(tx.conn())
     .await
@@ -1388,29 +1438,41 @@ pub async fn mark_all_notifications(
 
 pub async fn get_notification_preferences(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
     actor.principal.require_scope("notifications:read")?;
-    let row: Option<(String, String, String, i64)> = sqlx::query_as(
+    let mut conn = db
+        .reader()
+        .acquire()
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    read_preferences(&mut conn, actor).await
+}
+
+async fn read_preferences(
+    conn: &mut sqlx::SqliteConnection,
+    actor: &TeamActor,
+) -> DomainResult<Value> {
+    let row: Option<(String, String, String, String, i64)> = sqlx::query_as(
         r#"
-        SELECT "mutedTypes", "emailMuted", "browserMuted", "updatedAt"
+        SELECT "mutedTypes", "emailMuted", "browserMuted", "emailMode", "updatedAt"
         FROM "NotificationPreference"
         WHERE "userId" = ?
         "#,
     )
     .bind(&actor.principal.user_id)
-    .fetch_optional(db.reader())
+    .fetch_optional(conn)
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let Some((muted, email, browser, updated)) = row else {
+    let Some((muted, email, browser, mode, updated)) = row else {
         return Ok(json!({
             "mutedTypes": [],
             "emailMuted": [],
-            "browserMuted": [],
+            "browserMuted": [], "emailMode":"off",
             "updatedAt": null,
         }));
     };
     Ok(json!({
         "mutedTypes": parse_string_list(&muted),
         "emailMuted": parse_string_list(&email),
-        "browserMuted": parse_string_list(&browser),
+        "browserMuted": parse_string_list(&browser), "emailMode":mode,
         "updatedAt": ms_to_iso(updated),
     }))
 }
@@ -1421,14 +1483,30 @@ pub async fn save_notification_preferences(
     muted_types: Option<Vec<String>>,
     email_muted: Option<Vec<String>>,
     browser_muted: Option<Vec<String>>,
+    email_mode: Option<&str>,
 ) -> DomainResult<Value> {
     actor.principal.require_scope("notifications:write")?;
-    if muted_types.is_none() && email_muted.is_none() && browser_muted.is_none() {
+    if muted_types.is_none()
+        && email_muted.is_none()
+        && browser_muted.is_none()
+        && email_mode.is_none()
+    {
         return Err(DomainError::validation(
             "No notification preference fields were provided",
         ));
     }
-    let current = get_notification_preferences(db, actor).await?;
+    let mut tx = db.begin_write().await?;
+    let current = read_preferences(tx.conn(), actor).await?;
+    let mode = email_mode
+        .or_else(|| current["emailMode"].as_str())
+        .unwrap_or("off");
+    if !matches!(mode, "off" | "immediate" | "daily") {
+        return Err(DomainError::validation("Unknown inbox delivery mode"));
+    }
+    if mode != "off" && email_mode.is_some() && actor.principal.via != verk_domain::AuthVia::Session
+    {
+        return Err(DomainError::forbidden("Sign in to enable mail delivery"));
+    }
     let muted = normalize_string_list(
         muted_types.unwrap_or_else(|| value_string_list(&current, "mutedTypes")),
     );
@@ -1445,16 +1523,16 @@ pub async fn save_notification_preferences(
     let browser_json =
         serde_json::to_string(&browser).map_err(|e| DomainError::Internal(e.to_string()))?;
     let now = now_ms();
-    let mut tx = db.begin_write().await?;
     sqlx::query(
         r#"
         INSERT INTO "NotificationPreference"
-            ("userId", "mutedTypes", "emailMuted", "browserMuted", "updatedAt")
-        VALUES (?, ?, ?, ?, ?)
+            ("userId", "mutedTypes", "emailMuted", "browserMuted", "emailMode", "updatedAt")
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT ("userId") DO UPDATE SET
             "mutedTypes" = excluded."mutedTypes",
             "emailMuted" = excluded."emailMuted",
             "browserMuted" = excluded."browserMuted",
+            "emailMode"=excluded."emailMode",
             "updatedAt" = excluded."updatedAt"
         "#,
     )
@@ -1462,6 +1540,7 @@ pub async fn save_notification_preferences(
     .bind(muted_json)
     .bind(email_json)
     .bind(browser_json)
+    .bind(mode)
     .bind(now)
     .execute(tx.conn())
     .await
@@ -1470,7 +1549,7 @@ pub async fn save_notification_preferences(
     Ok(json!({
         "mutedTypes": muted,
         "emailMuted": email,
-        "browserMuted": browser,
+        "browserMuted": browser, "emailMode":mode,
         "updatedAt": ms_to_iso(now),
     }))
 }

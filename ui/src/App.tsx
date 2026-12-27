@@ -30,6 +30,7 @@ const SearchPage = lazy(() =>
 const SimpleResourcePage = lazy(() =>
   import("./pages/PlanningAndOpsPages").then((m) => ({ default: m.SimpleResourcePage })),
 );
+const ReviewsPage = lazy(() => import("./pages/ReviewsPage"));
 const AgentsPage = lazy(() =>
   import("./pages/ProjectsAndAgentsPages").then((m) => ({ default: m.AgentsPage })),
 );
@@ -63,6 +64,8 @@ const ResetPasswordPage = lazy(() =>
 const InviteAcceptPage = lazy(() =>
   import("./pages/WorkspaceExtrasPages").then((m) => ({ default: m.InviteAcceptPage })),
 );
+const RequestStatus = lazy(() => import("./components/RequestInbox"));
+const PasskeyBrowser = lazy(() => import("./pages/AuthPages").then(m=>({default:m.PasskeyBrowser})));
 const PublicAskPage = lazy(() =>
   import("./pages/WorkspaceExtrasPages").then((m) => ({ default: m.PublicAskPage })),
 );
@@ -105,12 +108,14 @@ export function App() {
             <Suspense fallback={<RouteFallback />}>
               <Routes>
           <Route element={<DirectoryPage />} path="/w/:workspaceId/directory" />
+          <Route element={<PasskeyBrowser />} path="/passkey-browser" />
           <Route element={<LoginPage />} path="/login" />
           <Route element={<RegisterPage />} path="/register" />
           <Route element={<ForgotPasswordPage />} path="/forgot" />
           <Route element={<ResetPasswordPage />} path="/reset/:token" />
           <Route element={<InviteAcceptPage scope="team" />} path="/invite/:token" />
           <Route element={<InviteAcceptPage scope="workspace" />} path="/invite/workspace/:token" />
+          <Route element={<RequestStatus />} path="/request-status" />
           <Route element={<PublicAskPage />} path="/ask/:token" />
           <Route element={<CustomerProgressPage />} path="/customer-progress" />
           <Route element={<OnboardingPage />} path="/onboarding" />
@@ -175,6 +180,7 @@ export function App() {
             <Route element={<CustomersPage />} path="customers" />
             <Route element={<AnalyticsPage />} path="insights" />
             <Route element={<McpHubPage />} path="mcp" />
+            <Route element={<ReviewsPage />} path="reviews" />
             <Route element={<AgentsPage />} path="agents" />
             <Route element={<DeletedIssuesPage />} path="deleted" />
             <Route element={<AccountPage />} path="account" />

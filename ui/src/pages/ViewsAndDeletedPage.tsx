@@ -1,9 +1,9 @@
-import { CreateDialog } from "../components/Dialog";
+import { CreateDialog, Dialog } from "../components/Dialog";
 import { LoadError } from "../components/UI";
 import { useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiFetch, type Team } from "../lib/api";
+import { apiFetch, type Team, userMessage } from "../lib/api";
 import {
   IconArrowRight,
   IconBoard,
@@ -17,14 +17,7 @@ import {
   statusLabel,
 } from "../components/Icons";
 import { useToast } from "../components/Toast";
-import {
-  Badge,
-  Button,
-  EmptyState,
-  formatRelativeTime,
-  PageHeader,
-  SkeletonRows,
-} from "../components/UI";
+import { Badge, Button, EmptyState, formatRelativeTime, PageHeader, SkeletonRows } from "../components/UI";
 
 function parseFilter(json: string): Record<string, string> {
   try {
@@ -34,8 +27,19 @@ function parseFilter(json: string): Record<string, string> {
   }
 }
 
+type SavedView = {
+  id: string;
+  name: string;
+  layout: string;
+  filterJson: string;
+  pinned: boolean;
+  shared: boolean;
+  ownerId: string | null;
+};
+type Favorite = { id: string; kind: string; targetId: string; folder: string | null };
+
 export function SavedViewsPage() {
-  const { team } = useOutletContext<{ team: Team }>();
+  const { team, user } = useOutletContext<{ team: Team; user: { id: string } }>();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -48,13 +52,62 @@ export function SavedViewsPage() {
     queryKey: ["views", team.id],
     queryFn: () =>
       apiFetch<{
-        views: Array<{
-          id: string;
-          name: string;
-          layout: string;
-          filterJson: string;
-        }>;
+        views: SavedView[];
       }>(`/api/teams/${team.id}/views`),
+  });
+
+  const [editing, setEditing] = useState<SavedView | null>(null);
+  const [shared, setShared] = useState(false);
+  const [folder, setFolder] = useState("");
+  const favorites = useQuery({
+    queryKey: ["view-favorites", team.id],
+    queryFn: () => apiFetch<{ favorites: Favorite[] }>("/api/teams/" + team.id + "/favorites"),
+  });
+  const favoritesList = favorites.data?.favorites ?? [];
+  const folders = Array.from(
+    new Set(favoritesList.filter((f) => f.kind === "view" && f.folder).map((f) => f.folder as string)),
+  );
+  const favorite = useMutation({
+    mutationFn: (body: unknown) =>
+      apiFetch("/api/teams/" + team.id + "/favorites", { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: () => {
+      void favorites.refetch();
+      setFolder("");
+    },
+  });
+  function move(item: Favorite, direction: number) {
+    const order = favoritesList.map((f) => f.id);
+    const index = order.indexOf(item.id);
+    const adjacent = order[index + direction];
+    if (!adjacent) return;
+    order[index] = adjacent;
+    order[index + direction] = item.id;
+    favorite.mutate({ orderedIds: order });
+  }
+  const update = useMutation({
+    mutationFn: ({ view, data }: { view: SavedView; data: FormData }) => {
+      const filter = { ...parseFilter(view.filterJson) };
+      for (const key of ["status", "priority"]) {
+        const value = String(data.get(key) ?? "");
+        if (value) filter[key] = value;
+        else delete filter[key];
+      }
+      return apiFetch("/api/teams/" + team.id + "/views/" + view.id, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: data.get("name"),
+          layout: data.get("layout"),
+          shared: data.has("shared"),
+          pinned: data.has("pinned"),
+          filter,
+        }),
+      });
+    },
+    onSuccess: () => {
+      setEditing(null);
+      void viewsQ.refetch();
+      toast({ title: "View updated", tone: "success" });
+    },
   });
 
   const createMut = useMutation({
@@ -66,7 +119,7 @@ export function SavedViewsPage() {
           layout,
           filter: { ...(status && { status }), ...(priority && { priority }) },
           pinned: true,
-          shared: true,
+          shared,
         }),
       }),
     onSuccess: () => {
@@ -86,7 +139,15 @@ export function SavedViewsPage() {
 
   const [params] = useSearchParams();
   const selected = params.get("view");
-  const views = (viewsQ.data?.views ?? []).filter(item => !selected || item.id === selected);
+  const saved = new Map(
+    favoritesList.filter((f) => f.kind === "view").map((item, index) => [item.targetId, { item, index }]),
+  );
+  const views = (viewsQ.data?.views ?? [])
+    .filter(
+      (item) =>
+        (!selected || item.id === selected) && (!folder || saved.get(item.id)?.item.folder === folder),
+    )
+    .sort((a, b) => (saved.get(a.id)?.index ?? Infinity) - (saved.get(b.id)?.index ?? Infinity));
 
   const openView = (v: { layout: string; filterJson: string }) => {
     const f = parseFilter(v.filterJson);
@@ -120,11 +181,7 @@ export function SavedViewsPage() {
             </label>
             <label>
               Status
-              <select
-                aria-label="Filter status"
-                onChange={(e) => setStatus(e.target.value)}
-                value={status}
-              >
+              <select aria-label="Filter status" onChange={(e) => setStatus(e.target.value)} value={status}>
                 <option value="">All statuses</option>
                 {WORKFLOW_STATUSES.map((s) => (
                   <option key={s} value={s}>
@@ -150,14 +207,14 @@ export function SavedViewsPage() {
             </label>
             <label>
               Layout
-              <select
-                aria-label="Layout"
-                onChange={(e) => setLayout(e.target.value)}
-                value={layout}
-              >
+              <select aria-label="Layout" onChange={(e) => setLayout(e.target.value)} value={layout}>
                 <option value="LIST">List</option>
                 <option value="BOARD">Board</option>
               </select>
+            </label>
+            <label>
+              <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} /> Share
+              with team
             </label>
           </CreateDialog>
         }
@@ -167,6 +224,79 @@ export function SavedViewsPage() {
       />
 
       <div className="verk-scroll-thin flex-1 overflow-auto p-5">
+        {editing && (
+          <Dialog title="Edit saved view" onClose={() => setEditing(null)}>
+            <form
+              className="creation-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                update.mutate({ view: editing, data: new FormData(e.currentTarget) });
+              }}
+            >
+              <label>
+                Name
+                <input name="name" required defaultValue={editing.name} />
+              </label>
+              <label>
+                Layout
+                <select name="layout" defaultValue={editing.layout}>
+                  <option value="LIST">List</option>
+                  <option value="BOARD">Board</option>
+                </select>
+              </label>
+              <label>
+                Status
+                <select name="status" defaultValue={parseFilter(editing.filterJson).status ?? ""}>
+                  <option value="">All statuses</option>
+                  {WORKFLOW_STATUSES.map((value) => (
+                    <option key={value} value={value}>
+                      {statusLabel(value)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Priority
+                <select name="priority" defaultValue={parseFilter(editing.filterJson).priority ?? ""}>
+                  <option value="">All priorities</option>
+                  {PRIORITIES.map((value) => (
+                    <option key={value} value={value}>
+                      {priorityLabel(value)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <input type="checkbox" name="shared" defaultChecked={editing.shared} /> Share with team
+              </label>
+              <label>
+                <input type="checkbox" name="pinned" defaultChecked={editing.pinned} /> Pin view
+              </label>
+              {update.isError && <p role="alert">{userMessage(update.error)}</p>}
+              <Button type="submit" variant="primary" loading={update.isPending}>
+                Save changes
+              </Button>
+            </form>
+          </Dialog>
+        )}
+        {!!folders.length && (
+          <label className="mb-4 block text-xs">
+            Favorite folder
+            <select
+              className="ml-2 rounded-md border border-separator bg-surface px-2 py-1"
+              value={folder}
+              onChange={(e) => setFolder(e.target.value)}
+            >
+              <option value="">All views</option>
+              {folders.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {(favorite.isError || deleteMut.isError) && (
+          <p role="alert">{userMessage(favorite.error ?? deleteMut.error)}</p>
+        )}
         {viewsQ.isError ? (
           <LoadError query={viewsQ} />
         ) : viewsQ.isLoading ? (
@@ -180,6 +310,9 @@ export function SavedViewsPage() {
         ) : (
           <div className="resource-grid">
             {views.map((v) => {
+              const bookmark = saved.get(v.id)?.item;
+              const mayEdit =
+                team.role !== "GUEST" && (v.ownerId === user?.id || ["OWNER", "ADMIN"].includes(team.role));
               const filters = Object.entries(parseFilter(v.filterJson));
               const isBoard = v.layout.toUpperCase() === "BOARD";
               return (
@@ -213,15 +346,83 @@ export function SavedViewsPage() {
                     ))}
                   </div>
 
-                  <div className="mt-4 flex items-center justify-between border-t border-separator/70 pt-3">
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-muted">{v.shared ? "Shared" : "Personal"}</span>
+                    <Button
+                      size="xs"
+                      disabled={favorite.isPending || !favorites.isSuccess}
+                      onClick={() => favorite.mutate({ kind: "view", targetId: v.id })}
+                    >
+                      {bookmark ? "Remove favorite" : "Add favorite"}
+                    </Button>
+                    {bookmark && (
+                      <>
+                        <Button
+                          size="xs"
+                          disabled={favorite.isPending || bookmark === favoritesList[0]}
+                          onClick={() => move(bookmark, -1)}
+                        >
+                          Move up
+                        </Button>
+                        <Button
+                          size="xs"
+                          disabled={favorite.isPending || bookmark === favoritesList.at(-1)}
+                          onClick={() => move(bookmark, 1)}
+                        >
+                          Move down
+                        </Button>
+                        <form
+                          className="flex w-full gap-2"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            favorite.mutate({
+                              favoriteId: bookmark.id,
+                              folder: new FormData(e.currentTarget).get("folder"),
+                            });
+                          }}
+                        >
+                          <input
+                            aria-label="Favorite folder name"
+                            className="min-w-0 flex-1 rounded-md border border-separator bg-surface px-2 text-xs"
+                            name="folder"
+                            maxLength={40}
+                            defaultValue={bookmark.folder ?? ""}
+                            placeholder="Folder name"
+                          />
+                          <Button size="xs" disabled={favorite.isPending} type="submit">
+                            Set folder
+                          </Button>
+                        </form>
+                      </>
+                    )}
+                  </div>
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-separator pt-3">
                     <Button onClick={() => openView(v)} size="xs" variant="secondary">
                       Open view
                       <IconArrowRight size={11} />
                     </Button>
-                    <Button onClick={() => deleteMut.mutate(v.id)} size="xs" variant="ghost">
-                      <IconTrash size={12} />
-                      Delete
-                    </Button>
+                    {mayEdit && (
+                      <>
+                        <Button
+                          size="xs"
+                          onClick={() => {
+                            update.reset();
+                            setEditing(v);
+                          }}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          onClick={() => {
+                            if (window.confirm("Delete this saved view?")) deleteMut.mutate(v.id);
+                          }}
+                          size="xs"
+                          variant="ghost"
+                        >
+                          <IconTrash size={12} /> Delete
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </div>
               );
@@ -247,15 +448,20 @@ export function DeletedIssuesPage() {
           identifier: string;
           title: string;
           deletedAt: string;
+          revision: number;
+          wasArchived: boolean;
         }>;
       }>(`/api/teams/${team.id}/deleted`),
   });
 
   const recoverMut = useMutation({
-    mutationFn: (id: string) =>
+    mutationFn: ({ id, revision }: { id: string; revision: number }) =>
       apiFetch(`/api/teams/${team.id}/deleted/${id}/recover`, {
         method: "POST",
+        ifMatchRevision: revision,
       }),
+    onError: (error) =>
+      toast({ title: "Recovery failed", description: userMessage(error), tone: "danger" }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["deleted-issues", team.id] });
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
@@ -291,17 +497,15 @@ export function DeletedIssuesPage() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-mono text-[12px] text-muted">{i.identifier}</span>
-                      <span className="truncate text-[13px] font-medium text-foreground">
-                        {i.title}
-                      </span>
+                      <span className="truncate text-[13px] font-medium text-foreground">{i.title}</span>
                     </div>
                     <div className="mt-0.5 text-[11px] text-muted">
-                      Deleted {formatRelativeTime(i.deletedAt)}
+                      Deleted {formatRelativeTime(i.deletedAt)} {i.wasArchived && "· Recovers to archive"}
                     </div>
                   </div>
                   <Button
                     loading={recoverMut.isPending}
-                    onClick={() => recoverMut.mutate(i.id)}
+                    onClick={() => recoverMut.mutate(i)}
                     size="sm"
                     variant="secondary"
                   >

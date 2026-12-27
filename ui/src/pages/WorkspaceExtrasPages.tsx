@@ -1,10 +1,10 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { workspaceLink } from "../lib/workspaceLinks";
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Team, userMessage, VerkApiError } from "../lib/api";
 import { IconIssues } from "../components/Icons";
-import { Badge, Button, EmptyState, PageHeader, SkeletonRows } from "../components/UI";
+import { Badge, Button, EmptyState, LoadError, PageHeader, SkeletonRows } from "../components/UI";
 
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -47,8 +47,8 @@ export function ForgotPasswordPage() {
         {sent ? (
           <div className="mt-5 space-y-4">
             <p className="rounded-md border border-separator bg-background p-3 text-[13px] text-foreground">
-              If mail delivery is configured and <span className="font-medium">{email}</span> has
-              an account, check your email. Open the link on this device within one hour.
+              If mail delivery is configured and <span className="font-medium">{email}</span> has an
+              account, check your email. Open the link on this device within one hour.
             </p>
             <Link className="inline-block text-[13px] font-medium text-accent hover:underline" to="/login">
               Back to sign in
@@ -158,7 +158,7 @@ export function InviteAcceptPage({ scope }: { scope: "team" | "workspace" }) {
         scope === "workspace"
           ? `/api/workspace-invites/${encodeURIComponent(token)}/accept`
           : `/api/invites/${encodeURIComponent(token)}/accept`;
-      const result = await apiFetch<{workspaceId?: string}>(endpoint, { method: "POST" });
+      const result = await apiFetch<{ workspaceId?: string }>(endpoint, { method: "POST" });
       setStatus("done");
       if (scope === "workspace" && result.workspaceId) {
         navigate("/w/" + encodeURIComponent(result.workspaceId) + "/directory", { replace: true });
@@ -197,7 +197,11 @@ export function InviteAcceptPage({ scope }: { scope: "team" | "workspace" }) {
           <Button disabled={status === "busy"} onClick={() => void accept()} variant="primary">
             {status === "busy" ? "Joining…" : "Accept invitation"}
           </Button>
-          <Link className="text-[12px] text-muted hover:text-foreground" to="/login" state={{returnTo: location.pathname}}>
+          <Link
+            className="text-[12px] text-muted hover:text-foreground"
+            to="/login"
+            state={{ returnTo: location.pathname }}
+          >
             Sign in first
           </Link>
         </div>
@@ -211,6 +215,20 @@ export function PublicAskPage() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [requesterEmail, setRequesterEmail] = useState("");
+  const [retryAt, setRetryAt] = useState(0);
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!retryAt) return;
+    const update = () => {
+      const left = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+      setSeconds(left);
+      if (!left) setRetryAt(0);
+    };
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [retryAt]);
+  const [tracking, setTracking] = useState("");
   const [submittedId, setSubmittedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -223,26 +241,41 @@ export function PublicAskPage() {
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy || seconds > 0 || !infoQuery.isSuccess) return;
     setBusy(true);
     setError(null);
     try {
-      const res = await apiFetch<{ issueId: string; number: number }>(
-        `/api/ask/${encodeURIComponent(token)}`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            title: title.trim(),
-            description: description.trim(),
-            email: requesterEmail.trim() || undefined,
-          }),
-        },
-      );
-      if (!res.issueId || !Number.isInteger(res.number)) {
+      const res = await apiFetch<{
+        issueId?: string;
+        number?: number;
+        approvalStatus?: string;
+        requestId?: string;
+        statusToken?: string;
+      }>(`/api/ask/${encodeURIComponent(token)}`, {
+        method: "POST",
+        body: JSON.stringify({
+          title: title.trim(),
+          description: description.trim(),
+          email: requesterEmail.trim() || undefined,
+        }),
+      });
+      if (res.approvalStatus !== "pending" && (!res.issueId || !Number.isInteger(res.number))) {
         throw new Error("The server did not confirm the request.");
       }
-      setSubmittedId("#" + res.number);
+      setSubmittedId(res.approvalStatus === "pending" ? "Awaiting team approval" : "#" + res.number);
+      if (res.requestId && res.statusToken)
+        setTracking(
+          "/request-status#" +
+            encodeURIComponent(res.requestId) +
+            "." +
+            encodeURIComponent(res.statusToken),
+        );
     } catch (err) {
-      setError(userMessage(err, "Could not submit request."));
+      if (err instanceof VerkApiError && err.status === 429) {
+        setRetryAt(Date.now() + 1000 * (err.retryAfterSeconds ?? 60));
+      } else if (err instanceof VerkApiError && [403, 404].includes(err.status)) {
+        setError("This form has been closed. Ask the team for a new link.");
+      } else setError(userMessage(err, "Could not submit request."));
     } finally {
       setBusy(false);
     }
@@ -252,7 +285,8 @@ export function PublicAskPage() {
     <main className="verk-scroll-thin flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto bg-background px-6 py-16">
       <div className="my-auto w-full max-w-[480px] rounded-xl border border-separator bg-surface p-6">
         <h1 className="text-[20px] font-semibold text-foreground">
-          {infoQuery.data?.heading || `Submit a request${infoQuery.data?.teamName ? ` · ${infoQuery.data.teamName}` : ""}`}
+          {infoQuery.data?.heading ||
+            `Submit a request${infoQuery.data?.teamName ? ` · ${infoQuery.data.teamName}` : ""}`}
         </h1>
         {error && (
           <div
@@ -262,9 +296,23 @@ export function PublicAskPage() {
             {error}
           </div>
         )}
-        {submittedId ? (
+        {infoQuery.isError ? (
+          <p className="mt-4 text-muted" role="alert">
+            {infoQuery.error instanceof VerkApiError && [403, 404].includes(infoQuery.error.status)
+              ? "This form is no longer available. Ask the team for a new link."
+              : userMessage(infoQuery.error)}
+          </p>
+        ) : submittedId ? (
           <div className="mt-5 rounded-lg border border-separator bg-background p-4 text-[13px] text-foreground">
             Request received: <span className="font-mono font-semibold">{submittedId}</span>
+            {tracking && (
+              <p className="mt-3">
+                <Link to={tracking} className="text-accent underline">
+                  Track your request and reply
+                </Link>
+                . Save this private link. Anyone with it can read and reply to the conversation.
+              </p>
+            )}
           </div>
         ) : (
           <form className="mt-5 space-y-4" onSubmit={onSubmit}>
@@ -293,7 +341,7 @@ export function PublicAskPage() {
             </div>
             <div>
               <label className="block text-[12px] font-medium text-foreground" htmlFor="ask-email">
-                Your email (optional)
+                Your email (optional, verify from your private tracking link)
               </label>
               <input
                 className="mt-1 h-9 w-full rounded-md border border-separator bg-field-background px-3 text-[14px] text-foreground focus:border-accent focus:outline-none"
@@ -303,7 +351,12 @@ export function PublicAskPage() {
                 value={requesterEmail}
               />
             </div>
-            <Button disabled={busy} type="submit" variant="primary">
+            {seconds > 0 && (
+              <p className="text-xs text-muted" role="status">
+                Too many requests. Your draft is still here. Try again in {seconds} seconds.
+              </p>
+            )}
+            <Button disabled={busy || seconds > 0 || !infoQuery.isSuccess} type="submit" variant="primary">
               {busy ? "Submitting…" : "Submit request"}
             </Button>
           </form>
@@ -393,10 +446,45 @@ export function MyIssuesPage() {
     ? (tab as MyIssuesTab)
     : "assigned";
 
+  return (
+    <MyIssuesTabPage key={team.id + activeTab} team={team} activeTab={activeTab} navigate={navigate} />
+  );
+}
+
+type TabSettings = { compact: boolean; openOnly: boolean; unreadOnly: boolean };
+function MyIssuesTabPage({
+  team,
+  activeTab,
+  navigate,
+}: {
+  team: Team;
+  activeTab: MyIssuesTab;
+  navigate: ReturnType<typeof useNavigate>;
+}) {
+  const [page, setPage] = useState(0);
+  const client = useQueryClient();
+  const key = ["tab-settings", team.id, activeTab];
+  const url = "/api/teams/" + team.id + "/my-issues/" + activeTab + "/settings";
+  const settings = useQuery({ queryKey: key, queryFn: () => apiFetch<TabSettings>(url) });
+  const save = useMutation({
+    mutationFn: (input: TabSettings) =>
+      apiFetch<TabSettings>(url, { method: "PUT", body: JSON.stringify(input) }),
+    onSuccess: (result) => {
+      client.setQueryData(key, result);
+      setPage(0);
+    },
+  });
+  const { compact, openOnly, unreadOnly } = settings.data ?? {
+    compact: false,
+    openOnly: false,
+    unreadOnly: false,
+  };
   const query = useQuery({
-    queryKey: ["my-issues", team.id, activeTab],
+    queryKey: ["my-issues", team.id, activeTab, page, openOnly, unreadOnly],
+    enabled: settings.isSuccess,
     queryFn: () =>
       apiFetch<{
+        more: boolean;
         issues: Array<{
           id: string;
           identifier: string;
@@ -404,7 +492,9 @@ export function MyIssuesPage() {
           status: string;
           priority: string;
         }>;
-      }>(`/api/teams/${team.id}/my-issues?tab=${activeTab}`),
+      }>(
+        `/api/teams/${team.id}/my-issues?tab=${activeTab}&open=${openOnly}&unread=${unreadOnly}&page=${page}`,
+      ),
   });
 
   return (
@@ -433,7 +523,33 @@ export function MyIssuesPage() {
         title="My Issues"
       />
       <div className="verk-scroll-thin flex-1 overflow-auto p-6">
-        {query.isLoading ? (
+        <div className="mb-4 flex flex-wrap items-center gap-4 text-xs">
+          {(
+            [
+              ["openOnly", "Open only"],
+              ["unreadOnly", "Unread only"],
+              ["compact", "Compact"],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key} className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={settings.data?.[key] ?? false}
+                disabled={save.isPending || !settings.data}
+                onChange={(e) => {
+                  if (settings.data) save.mutate({ ...settings.data, [key]: e.target.checked });
+                }}
+              />
+              {label}
+            </label>
+          ))}
+          {save.isError && <span role="alert">{userMessage(save.error)}</span>}
+        </div>
+        {settings.isError ? (
+          <LoadError query={settings} />
+        ) : query.isError ? (
+          <LoadError query={query} />
+        ) : query.isPending ? (
           <SkeletonRows count={6} />
         ) : !query.data?.issues?.length ? (
           <EmptyState
@@ -445,7 +561,10 @@ export function MyIssuesPage() {
           <div className="divide-y divide-separator rounded-lg border border-separator bg-surface">
             {query.data.issues.map((issue) => (
               <Link
-                className="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-default"
+                className={
+                  "flex items-center justify-between gap-3 px-4 text-[13px] transition-colors hover:bg-default " +
+                  (compact ? "py-1" : "py-2.5")
+                }
                 key={issue.id}
                 to={`/t/${team.slug}/issues?issue=${encodeURIComponent(issue.id)}`}
               >
@@ -459,6 +578,17 @@ export function MyIssuesPage() {
                 </div>
               </Link>
             ))}
+          </div>
+        )}
+        {(page > 0 || query.data?.more) && (
+          <div className="mt-3 flex items-center gap-2 text-xs">
+            <Button disabled={!page} onClick={() => setPage(page - 1)}>
+              Previous
+            </Button>
+            Page {page + 1}
+            <Button disabled={!query.data?.more} onClick={() => setPage(page + 1)}>
+              Next
+            </Button>
           </div>
         )}
       </div>
@@ -477,12 +607,12 @@ export function CanonicalWorkspaceRedirect({ target }: { target: string }) {
     const { signal } = controller;
     setFailed(false);
     void workspaceLink({ target, workspaceSlug, identifier, teamKey, tail, search, hash }, signal)
-      .then(path => {
+      .then((path) => {
         if (signal.aborted) return;
         if (path) navigate(path, { replace: true });
         else setFailed(true);
       })
-      .catch(error => {
+      .catch((error) => {
         if (signal.aborted) return;
         if (error instanceof VerkApiError && error.status === 401) {
           navigate("/login", { replace: true, state: { returnTo: pathname + search + hash } });
@@ -493,11 +623,17 @@ export function CanonicalWorkspaceRedirect({ target }: { target: string }) {
 
   return (
     <main className="flex h-full flex-col items-center justify-center gap-3 bg-background text-sm text-muted">
-      {failed ? <>
-        <h1 className="font-semibold text-foreground">This link is unavailable</h1>
-        <p>Check the address and your workspace access.</p>
-        <Link className="text-accent underline" to="/t">Open Verk</Link>
-      </> : "Opening Verk..."}
+      {failed ? (
+        <>
+          <h1 className="font-semibold text-foreground">This link is unavailable</h1>
+          <p>Check the address and your workspace access.</p>
+          <Link className="text-accent underline" to="/t">
+            Open Verk
+          </Link>
+        </>
+      ) : (
+        "Opening Verk..."
+      )}
     </main>
   );
 }

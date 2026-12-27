@@ -8,10 +8,11 @@ use serde_json::{Value, json};
 use verk_domain::{DomainError, Role};
 use verk_services::AppServices;
 use verk_services::federated_auth::{
-    PasskeyLoginFinishInput, PasskeyRegisterFinishInput, SamlAcsInput, SsoCallbackInput,
-    begin_passkey_login, begin_passkey_registration, begin_saml_login, complete_saml_login,
-    complete_sso_callback, delete_passkey, finish_passkey_login, finish_passkey_registration,
-    list_auth_providers, list_passkeys, process_saml_acs, start_sso_signin,
+    PasskeyHandoffCreateInput, PasskeyLoginFinishInput, PasskeyRegisterFinishInput, SamlAcsInput,
+    SsoCallbackInput, begin_passkey_login, begin_passkey_registration, begin_saml_login,
+    complete_saml_login, complete_sso_callback, consume_passkey_handoff, create_passkey_handoff,
+    delete_passkey, finish_passkey_login, finish_passkey_registration, list_auth_providers,
+    list_passkeys, process_saml_acs, start_sso_signin,
 };
 use verk_services::phase4_completion::{
     apply_triage_rules_to_issue, create_approval_policy, create_project_state, create_space_grant,
@@ -19,7 +20,7 @@ use verk_services::phase4_completion::{
     delete_initiative, delete_insight_report, delete_project_state, delete_release,
     delete_space_grant, delete_triage_rule, export_analytics_report,
     export_knowledge_page_markdown, get_cycle, get_project_detail, get_release,
-    handle_slack_command, handle_slack_interactivity, ingest_email_to_issue,
+    handle_slack_command_mapped, handle_slack_interactivity, ingest_email_to_issue,
     ingest_sentry_event_to_issue, list_approval_policies, list_project_states, list_space_grants,
     list_space_pages, reorder_triage_rules, revoke_single_session, run_insight_report,
     scim_create_group, scim_delete_group, scim_get_group, scim_update_group,
@@ -167,6 +168,7 @@ pub async fn saml_acs_post(
     State(services): State<AppServices>,
     Json(body): Json<SamlAcsInput>,
 ) -> ApiResult<Json<Value>> {
+    crate::rate_limit::check_rate_limit("saml:acs", 30, 60_000)?;
     Ok(Json(
         process_saml_acs(&services.db, &services.secrets, body).await?,
     ))
@@ -229,6 +231,56 @@ pub async fn passkey_login_finish(
     Ok(resp)
 }
 
+pub async fn passkey_handoff_create(
+    State(services): State<AppServices>,
+    headers: HeaderMap,
+    Json(body): Json<PasskeyHandoffCreateInput>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    crate::rate_limit::check_rate_limit("passkey:handoff_create", 30, 60_000)?;
+    let principal = authenticate_principal(&services, &headers).await.ok();
+    let res =
+        create_passkey_handoff(&services.db, &services.config, principal.as_ref(), body).await?;
+    Ok((StatusCode::CREATED, Json(res)))
+}
+
+pub async fn passkey_handoff_consume(
+    State(services): State<AppServices>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    crate::rate_limit::check_rate_limit("passkey:handoff_consume", 30, 60_000)?;
+    let token = body["token"].as_str().unwrap_or("");
+    Ok(Json(consume_passkey_handoff(&services.db, token).await?))
+}
+
+pub async fn passkey_handoff_answer(
+    State(s): State<AppServices>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    crate::rate_limit::check_rate_limit("passkey:answer", 30, 60_000)?;
+    Ok(Json(
+        verk_services::federated_auth::answer_passkey_handoff(
+            &s.db,
+            body["token"].as_str().unwrap_or_default(),
+            &body["credential"],
+        )
+        .await?,
+    ))
+}
+
+pub async fn passkey_handoff_pickup(
+    State(s): State<AppServices>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    crate::rate_limit::check_rate_limit("passkey:pickup", 600, 60_000)?;
+    Ok(Json(
+        verk_services::federated_auth::pickup_passkey_handoff(
+            &s.db,
+            body["token"].as_str().unwrap_or_default(),
+        )
+        .await?,
+    ))
+}
+
 pub async fn account_passkeys_list(
     State(services): State<AppServices>,
     headers: HeaderMap,
@@ -266,6 +318,7 @@ pub async fn auth_sso_callback(
     Path(provider): Path<String>,
     Json(body): Json<SsoCallbackInput>,
 ) -> ApiResult<Response> {
+    crate::rate_limit::check_rate_limit(&format!("sso:callback:{provider}"), 30, 60_000)?;
     let res = complete_sso_callback(&services.db, &services.secrets, &provider, body).await?;
     let cookie = build_session_cookie(&res.session_token, 30 * 86_400);
     let mut resp = (StatusCode::OK, Json(res)).into_response();
@@ -733,6 +786,7 @@ pub async fn email_intake_post(
     crate::rate_limit::check_rate_limit(&format!("email-intake:{team_id}"), 60, 60_000)?;
     let sig = headers
         .get("x-verk-signature")
+        .or_else(|| headers.get(header::AUTHORIZATION))
         .and_then(|v| v.to_str().ok());
     let result =
         ingest_email_to_issue(&services.db, &services.secrets, &team_id, &raw_body, sig).await?;
@@ -756,45 +810,30 @@ pub async fn sentry_intake_post(
     Ok((StatusCode::CREATED, Json(result)))
 }
 
+fn slack_payload(services: &AppServices, headers: &HeaderMap, raw_body: &str) -> ApiResult<Value> {
+    use verk_services::webhooks_inbound::{parse_slack_payload, verify_slack_request};
+    let field = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    verify_slack_request(
+        raw_body,
+        field("x-slack-request-timestamp"),
+        field("x-slack-signature"),
+        services
+            .config
+            .inbound_security
+            .slack_signing_secret
+            .as_deref(),
+    )?;
+    Ok(parse_slack_payload(raw_body)?)
+}
+
 pub async fn slack_command_post(
     State(services): State<AppServices>,
     headers: HeaderMap,
     raw_body: String,
 ) -> ApiResult<Json<Value>> {
-    let secret = services
-        .config
-        .inbound_security
-        .slack_signing_secret
-        .as_deref()
-        .ok_or_else(|| {
-            ApiError(DomainError::unauthorized(
-                "Slack signing secret not configured",
-            ))
-        })?;
-    let sig = headers
-        .get("x-slack-signature")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let ts = headers
-        .get("x-slack-request-timestamp")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let base = format!("v0:{ts}:{raw_body}");
-    let expected = verk_domain::sign_webhook_payload(secret, &base).replace("sha256=", "v0=");
-    if !verk_domain::constant_time_eq(expected.as_bytes(), sig.as_bytes()) {
-        return Err(ApiError(DomainError::unauthorized(
-            "Invalid Slack command signature",
-        )));
-    }
-    let body: Value = serde_json::from_str(&raw_body).map_err(|_| {
-        ApiError(DomainError::validation(
-            "Expected JSON Slack command payload",
-        ))
-    })?;
-    let slack_team_id = body["team_id"].as_str().unwrap_or("");
-    let text = body["text"].as_str().unwrap_or("");
+    let body = slack_payload(&services, &headers, &raw_body)?;
     Ok(Json(
-        handle_slack_command(&services.db, slack_team_id, text).await?,
+        handle_slack_command_mapped(&services.db, &body).await?,
     ))
 }
 
@@ -803,33 +842,7 @@ pub async fn slack_interactivity_post(
     headers: HeaderMap,
     raw_body: String,
 ) -> ApiResult<Json<Value>> {
-    let secret = services
-        .config
-        .inbound_security
-        .slack_signing_secret
-        .as_deref()
-        .ok_or_else(|| {
-            ApiError(DomainError::unauthorized(
-                "Slack signing secret not configured",
-            ))
-        })?;
-    let sig = headers
-        .get("x-slack-signature")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let ts = headers
-        .get("x-slack-request-timestamp")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let base = format!("v0:{ts}:{raw_body}");
-    let expected = verk_domain::sign_webhook_payload(secret, &base).replace("sha256=", "v0=");
-    if !verk_domain::constant_time_eq(expected.as_bytes(), sig.as_bytes()) {
-        return Err(ApiError(DomainError::unauthorized(
-            "Invalid Slack interactivity signature",
-        )));
-    }
-    let body: Value = serde_json::from_str(&raw_body)
-        .map_err(|_| ApiError(DomainError::validation("Invalid JSON Slack payload")))?;
+    let body = slack_payload(&services, &headers, &raw_body)?;
     Ok(Json(handle_slack_interactivity(&services.db, &body).await?))
 }
 

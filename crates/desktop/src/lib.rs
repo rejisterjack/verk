@@ -280,7 +280,7 @@ fn open_main_window(app: &AppHandle, server_url: &str) {
             .inner_size(1200.0, 800.0)
             .center();
         #[cfg(target_os = "windows")]
-        let builder = builder.decorations(false);
+        let builder = builder.disable_drag_drop_handler().decorations(false);
         let _ = builder.build();
     }
 }
@@ -571,6 +571,35 @@ async fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
+fn enable_inbox_alerts(app: AppHandle) -> Result<bool, String> {
+    app.notification()
+        .request_permission()
+        .map(|p| p == tauri_plugin_notification::PermissionState::Granted)
+        .map_err(|_| "Could not request permission to send alerts".to_owned())
+}
+
+#[tauri::command]
+fn notify_inbox(app: AppHandle, ticket: String) -> Result<(), String> {
+    if ticket.len() != 36 || !ticket.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return Err("Invalid alert reference".into());
+    }
+    let notifications = app.notification();
+    if !matches!(
+        notifications.permission_state(),
+        Ok(tauri_plugin_notification::PermissionState::Granted)
+    ) {
+        return Err("Desktop alerts are disabled".into());
+    }
+    notifications
+        .builder()
+        .title("Verk")
+        .body("New activity in your inbox")
+        .extra("ticket", ticket)
+        .show()
+        .map_err(|_| "Could not show a desktop alert".to_owned())
+}
+
+#[tauri::command]
 async fn send_native_notification(
     app: AppHandle,
     title: String,
@@ -599,7 +628,7 @@ async fn open_new_window(
         .inner_size(1200.0, 800.0)
         .center();
     #[cfg(target_os = "windows")]
-    let builder = builder.decorations(false);
+    let builder = builder.disable_drag_drop_handler().decorations(false);
     builder.build().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -608,6 +637,27 @@ async fn open_new_window(
 async fn open_quick_capture(app: AppHandle, state: State<'_, DesktopState>) -> Result<(), String> {
     open_quick_capture_window(&app, &state.server_url);
     Ok(())
+}
+
+#[tauri::command]
+async fn open_passkey_browser(token: String) -> Result<bool, String> {
+    if token.len() != 58 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid passkey handoff".into());
+    }
+    let destination = format!("http://localhost:23817/passkey-browser#{token}");
+    #[cfg(target_os = "windows")]
+    let result = std::process::Command::new("explorer.exe")
+        .arg(destination)
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(destination).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open")
+        .arg(destination)
+        .spawn();
+    result
+        .map(|_| true)
+        .map_err(|_| "Could not launch the passkey browser".into())
 }
 
 #[tauri::command]
@@ -1008,6 +1058,18 @@ pub fn run() {
                 warn!(error = %e, "Could not register global quick-capture shortcut");
             }
 
+            let alert_app = app.handle().clone();
+            app.notification().on_action(move |action| {
+                if action.action_id() == "tap"
+                    && let Some(ticket) = action
+                        .notification()
+                        .and_then(|n| n.extra().get("ticket"))
+                        .and_then(serde_json::Value::as_str)
+                {
+                    emit_to_main(&alert_app, "verk://inbox-alert", ticket);
+                }
+            })?;
+
             // Deep link handler (`verk://...`)
             let handle_for_dl = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
@@ -1116,12 +1178,15 @@ pub fn run() {
             set_background_mode,
             set_autostart,
             send_native_notification,
+            enable_inbox_alerts,
+            notify_inbox,
             open_new_window,
             open_quick_capture,
             trigger_local_backup,
             rollback_last_upgrade,
             setup_mcp_client,
             install_verk_skill,
+            open_passkey_browser,
             open_external_link,
         ])
         .run(tauri::generate_context!());

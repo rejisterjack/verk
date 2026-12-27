@@ -16,8 +16,8 @@ use verk_services::identity_extra::{
 };
 use verk_services::issues_extra::{
     add_issue_link, bulk_update_issues, create_template, delete_comment, list_deleted_issues,
-    list_issue_links, list_templates, move_issue_to_team, recover_deleted_issue, resolve_comment,
-    set_issue_subscription, touch_issue_presence, update_comment, update_label,
+    list_issue_links, list_templates, move_issue_to_team, resolve_comment, set_issue_subscription,
+    touch_issue_presence, update_comment, update_label,
 };
 use verk_services::knowledge_extra::{
     decide_document_review, list_document_revisions, request_document_review,
@@ -100,7 +100,14 @@ pub async fn deleted_issue_recover(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    recover_deleted_issue(&services.db, &actor, &issue_id).await?;
+    verk_services::issues::recover_tombstone(
+        &services.db,
+        &actor,
+        &issue_id,
+        parse_if_match(&headers),
+        services.config.webhook_allow_private,
+    )
+    .await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -196,6 +203,27 @@ pub async fn templates_create(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(json!({ "template": tpl }))))
+}
+
+pub async fn issue_subscribe_get(
+    State(services): State<AppServices>,
+    Path((team_id, issue_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
+    Ok(Json(
+        verk_services::issues_extra::issue_people(&services.db, &actor, &issue_id).await?,
+    ))
+}
+
+pub async fn issue_link_delete(
+    State(services): State<AppServices>,
+    Path((team_id, issue_id, link)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    verk_services::issues_extra::remove_issue_link(&services.db, &actor, &issue_id, &link).await?;
+    Ok(Json(json!({"deleted":true})))
 }
 
 pub async fn issue_subscribe_post(

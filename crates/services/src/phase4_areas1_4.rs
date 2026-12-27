@@ -7,7 +7,7 @@ use verk_domain::{
 };
 
 use crate::auth::resolve_workspace_role;
-use crate::issues::{CreateIssueInput, create_issue, get_issue};
+use crate::issues::{CreateIssueInput, create_issue_tx, get_issue};
 
 use crate::reporting::record_audit;
 
@@ -93,7 +93,8 @@ pub async fn accept_team_invite(
                 .await
                 .map_err(|e| DomainError::Internal(e.to_string()))?;
                 if ws_exists.is_none() {
-                    sqlx::query(
+                    crate::entitlements::account(&mut *conn,&ws,crate::entitlements::Resource::Member,&uid).await?;
+sqlx::query(
                         r#"INSERT INTO "WorkspaceMember" ("id","workspaceId","userId","role","createdAt") VALUES (?,?,?,'MEMBER',?)"#,
                     )
                     .bind(new_id())
@@ -644,7 +645,8 @@ pub async fn accept_workspace_invite(
                     None,
                 ));
             }
-            sqlx::query(
+            crate::entitlements::account(&mut *conn,&workspace_id,crate::entitlements::Resource::Member,&user_id).await?;
+sqlx::query(
                 r#"
                 INSERT INTO "WorkspaceMember" ("id", "workspaceId", "userId", "role", "createdAt")
                 VALUES (?, ?, ?, ?, ?)
@@ -983,25 +985,25 @@ pub async fn delete_attachment(
 }
 
 pub async fn delete_draft(db: &Database, actor: &TeamActor, draft_id: &str) -> DomainResult<()> {
+    delete_draft_checked(db, actor, draft_id, None).await
+}
+
+pub async fn delete_draft_checked(
+    db: &Database,
+    actor: &TeamActor,
+    draft_id: &str,
+    expected: Option<i64>,
+) -> DomainResult<()> {
+    actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
-    db.with_write_tx(|conn| {
-        let did = draft_id.to_string();
-        let tid = actor.team_id.clone();
-        let uid = actor.principal.user_id.clone();
-        Box::pin(async move {
-            sqlx::query(
-                r#"DELETE FROM "IssueDraft" WHERE "id" = ? AND "teamId" = ? AND "userId" = ?"#,
-            )
-            .bind(&did)
-            .bind(&tid)
-            .bind(&uid)
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-            Ok(())
-        })
-    })
-    .await
+    let mut tx = db.begin_write().await?;
+    let changed=sqlx::query("DELETE FROM IssueDraft WHERE id=? AND teamId=? AND userId=? AND (? IS NULL OR updatedAt=?)")
+        .bind(draft_id).bind(&actor.team_id).bind(&actor.principal.user_id).bind(expected).bind(expected)
+        .execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    if changed.rows_affected() == 0 && expected.is_some() {
+        return Err(DomainError::conflict("Draft changed", None));
+    }
+    tx.commit().await
 }
 
 pub async fn publish_draft(
@@ -1010,46 +1012,50 @@ pub async fn publish_draft(
     draft_id: &str,
     webhook_allow_private: bool,
 ) -> DomainResult<Value> {
+    publish_draft_checked(db, actor, draft_id, webhook_allow_private, None).await
+}
+
+pub async fn publish_draft_checked(
+    db: &Database,
+    actor: &TeamActor,
+    draft_id: &str,
+    webhook_allow_private: bool,
+    expected: Option<i64>,
+) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
-    let row: Option<(String, String)> = sqlx::query_as(
-        r#"SELECT "title","fields" FROM "IssueDraft" WHERE "id" = ? AND "teamId" = ? AND "userId" = ?"#,
-    )
-    .bind(draft_id)
-    .bind(&actor.team_id)
-    .bind(&actor.principal.user_id)
-    .fetch_optional(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    let Some((title, fields_json)) = row else {
-        return Err(DomainError::not_found("Draft not found"));
-    };
-    let fields: Value = serde_json::from_str(&fields_json).unwrap_or_else(|_| json!({}));
-    let created = create_issue(
-        db,
-        actor,
-        CreateIssueInput {
-            title,
-            description: fields
-                .get("description")
-                .and_then(|v| v.as_str())
-                .map(ToOwned::to_owned),
-            status: fields
-                .get("status")
-                .and_then(|v| v.as_str())
-                .map(ToOwned::to_owned),
-            priority: fields
-                .get("priority")
-                .and_then(|v| v.as_str())
-                .map(ToOwned::to_owned),
-            ..Default::default()
-        },
-        webhook_allow_private,
-    )
-    .await?;
-
-    delete_draft(db, actor, draft_id).await?;
-    Ok(serde_json::to_value(created).unwrap_or(Value::Null))
+    let mut tx = db.begin_write().await?;
+    let (title,raw,revision):(String,String,i64)=sqlx::query_as("DELETE FROM IssueDraft WHERE id=? AND teamId=? AND userId=? RETURNING title,fields,updatedAt")
+        .bind(draft_id).bind(&actor.team_id).bind(&actor.principal.user_id)
+        .fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?
+        .ok_or_else(||DomainError::not_found("Draft not found"))?;
+    if expected.is_some_and(|v| v != revision) {
+        return Err(DomainError::conflict("Draft changed", Some(revision)));
+    }
+    let mut fields: Value =
+        serde_json::from_str(&raw).map_err(|_| DomainError::validation("Invalid draft"))?;
+    let object = fields
+        .as_object_mut()
+        .ok_or_else(|| DomainError::validation("Invalid draft fields"))?;
+    object.retain(|key, _| {
+        matches!(
+            key.as_str(),
+            "description"
+                | "priority"
+                | "status"
+                | "workflowStatusId"
+                | "estimate"
+                | "dueDate"
+                | "startDate"
+                | "visibility"
+        )
+    });
+    object.insert("title".into(), Value::String(title));
+    let input: CreateIssueInput = serde_json::from_value(fields)
+        .map_err(|_| DomainError::validation("Invalid draft fields"))?;
+    let (id, event) = create_issue_tx(&mut tx, actor, input).await?;
+    tx.commit().await?;
+    crate::events::dispatch_domain_event(db, webhook_allow_private, &event).await;
+    Ok(json!(get_issue(db, actor, &id).await?))
 }
 
 // ============================================================================
