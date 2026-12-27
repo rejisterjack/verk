@@ -12,6 +12,7 @@ type Run = {
   revision: number;
   status: string;
   own: boolean;
+  canApprove?: boolean;
   actorId: string;
   reviewerId?: string;
   reason?: string;
@@ -249,7 +250,7 @@ export function DelegatedWork({ team }: { team: Team }) {
                       Generate preview
                     </Button>
                   )}
-                  {!run.own && run.status === "awaiting_approval" && (
+                  {(run.canApprove ?? !run.own) && run.status === "awaiting_approval" && (
                     <>
                       <input
                         aria-label={"Decision reason for " + run.identifier}

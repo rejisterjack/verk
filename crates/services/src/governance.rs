@@ -110,10 +110,15 @@ pub async fn list_proposals(
     .await
     .map_err(|_| DomainError::Internal("Could not load change proposals".into()))?;
 
+    let solo_owner = is_solo_owner_session_db(db, actor).await?;
     let mut proposals=rows.into_iter().map(
         |(id, kind, status, reason, payload, base_revision, last_error, created, number, title, revision,author)| {
+            let own = author.as_ref() == Some(&actor.principal.user_id);
+            let can_approve = actor.role.satisfies(Role::Admin)
+                && actor.principal.via == verk_domain::AuthVia::Session
+                && (!own || solo_owner);
             json!({
-                "id": id, "kind": kind,"own":author.as_ref()==Some(&actor.principal.user_id), "status": status, "reason": reason,
+                "id": id, "kind": kind, "own": own, "canApprove": can_approve, "status": status, "reason": reason,
                 "payload": serde_json::from_str::<Value>(&payload).unwrap_or(Value::Null),
                 "baseRevision": base_revision, "lastError": last_error, "createdAt": ms_to_iso(created),
                 "issue": { "identifier": format!("{}-{number}",actor.team_key), "title": title, "revision": revision }
@@ -148,7 +153,11 @@ pub async fn list_proposals(
             {
                 continue;
             }
-            proposals.push(json!({"id":id,"kind":kind,"own":author.as_ref()==Some(&actor.principal.user_id),"status":status,"reason":reason,"baseRevision":base,"createdAt":ms_to_iso(created),
+            let own = author.as_ref() == Some(&actor.principal.user_id);
+            let can_approve = actor.role.satisfies(Role::Admin)
+                && actor.principal.via == verk_domain::AuthVia::Session
+                && (!own || solo_owner);
+            proposals.push(json!({"id":id,"kind":kind,"own":own,"canApprove":can_approve,"status":status,"reason":reason,"baseRevision":base,"createdAt":ms_to_iso(created),
                 "payload":serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null),
                 "target":{"identifier":if kind=="document.update"{"Document"}else{"Project"},"title":title,"revision":revision}}));
         }
@@ -160,6 +169,53 @@ pub async fn list_proposals(
 
 fn proposal_storage(_: sqlx::Error) -> DomainError {
     DomainError::Internal("Could not persist proposal".into())
+}
+
+/// Returns true iff `actor` is an interactive human OWNER session and the team has no other active
+/// non-disabled ADMIN or OWNER who could serve as a second reviewer (solo-developer mode).
+/// API keys, OAuth bearers, and service accounts NEVER satisfy this check.
+pub(crate) async fn is_solo_owner_session_conn(
+    conn: &mut sqlx::SqliteConnection,
+    actor: &TeamActor,
+) -> DomainResult<bool> {
+    if actor.role != Role::Owner || actor.principal.via != verk_domain::AuthVia::Session {
+        return Ok(false);
+    }
+    let admin_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM "Membership" m
+        JOIN "User" u ON u."id" = m."userId"
+        WHERE m."teamId" = ? AND m."role" IN ('OWNER', 'ADMIN') AND u."disabled" = 0
+        "#,
+    )
+    .bind(&actor.team_id)
+    .fetch_one(conn)
+    .await
+    .map_err(proposal_storage)?;
+    Ok(admin_count == 1)
+}
+
+pub(crate) async fn is_solo_owner_session_db(
+    db: &Database,
+    actor: &TeamActor,
+) -> DomainResult<bool> {
+    if actor.role != Role::Owner || actor.principal.via != verk_domain::AuthVia::Session {
+        return Ok(false);
+    }
+    let admin_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM "Membership" m
+        JOIN "User" u ON u."id" = m."userId"
+        WHERE m."teamId" = ? AND m."role" IN ('OWNER', 'ADMIN') AND u."disabled" = 0
+        "#,
+    )
+    .bind(&actor.team_id)
+    .fetch_one(db.reader())
+    .await
+    .map_err(proposal_storage)?;
+    Ok(admin_count == 1)
 }
 
 fn target_patch<'a>(kind: &str, payload: &'a Value) -> DomainResult<(&'a str, &'a Value)> {
@@ -326,7 +382,10 @@ pub async fn review_proposal(
         "SELECT kind,payload,baseRevision,status,proposedById,reviewedById FROM ChangeProposal WHERE id=? AND workspaceId=? AND teamId=?")
         .bind(proposal_id).bind(&actor.workspace_id).bind(&actor.team_id)
         .fetch_optional(tx.conn()).await.map_err(proposal_storage)?.ok_or_else(||DomainError::not_found("Proposal not found"))?;
-    if approve && author.as_ref() == Some(&actor.principal.user_id) {
+    if approve
+        && author.as_ref() == Some(&actor.principal.user_id)
+        && !is_solo_owner_session_conn(tx.conn(), actor).await?
+    {
         return Err(DomainError::forbidden(
             "Another administrator must approve this change",
         ));

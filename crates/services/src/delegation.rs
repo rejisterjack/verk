@@ -62,13 +62,16 @@ pub async fn overview(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
         ORDER BY r.createdAt DESC,r.id DESC LIMIT 100")
         .bind(&actor.workspace_id).bind(&actor.team_id).bind(&actor.principal.user_id).bind(actor.role.satisfies(Role::Admin)).bind(NAME)
         .fetch_all(db.reader()).await.map_err(storage)?;
+    let solo_owner = crate::governance::is_solo_owner_session_db(db, actor).await?;
     let mut runs = Vec::new();
     for (id, issue_id, status, author, raw, log, budget, spent, reason, reviewer, created) in rows {
         let Ok(issue) = get_issue(db, actor, &issue_id).await else {
             continue;
         };
         let evidence: Value = serde_json::from_str(&raw).map_err(|_| stale())?;
-        runs.push(json!({"id":id,"status":status,"own":author.as_ref()==Some(&actor.principal.user_id),"actorId":author,"reviewerId":reviewer,"reason":reason,
+        let own = author.as_ref() == Some(&actor.principal.user_id);
+        let can_approve = actor.role.satisfies(Role::Admin) && (!own || solo_owner);
+        runs.push(json!({"id":id,"status":status,"own":own,"canApprove":can_approve,"actorId":author,"reviewerId":reviewer,"reason":reason,
             "identifier":issue.identifier,"revision":issue.revision,"issueId":issue_id,"evidence":evidence,"validation":log,"budgetCents":budget,"spentCents":spent,"createdAt":ms_to_iso(created)}));
     }
     Ok(
@@ -211,9 +214,10 @@ pub async fn transition(
     if reason.is_some_and(|r| r.len() > 1000) {
         return Err(DomainError::validation("Use a shorter decision reason"));
     }
+    let solo_owner = crate::governance::is_solo_owner_session_conn(tx.conn(), actor).await?;
     let next = match (status.as_str(), input.action.as_str()) {
         (_, "cancel") => "canceled",
-        ("awaiting_approval", "reject") if !own && reason.is_some() => "rejected",
+        ("awaiting_approval", "reject") if (!own || solo_owner) && reason.is_some() => "rejected",
         ("queued", "resume") if own => {
             active(&mut tx, actor, &grant, now).await?;
             let source = get_issue(db, actor, &issue).await?;
@@ -286,7 +290,7 @@ pub async fn transition(
                 .bind(request).bind(&actor.workspace_id).bind(&author).bind(NAME).bind(json!([issue]).to_string()).bind(now).bind(now).execute(tx.conn()).await.map_err(storage)?;
             "awaiting_approval"
         }
-        ("awaiting_approval", "approve") if !own => {
+        ("awaiting_approval", "approve") if !own || solo_owner => {
             active(&mut tx, actor, &grant, now).await?;
             let role:String=sqlx::query_scalar("SELECT m.role FROM Membership m JOIN User u ON u.id=m.userId WHERE m.teamId=? AND m.userId=? AND m.role!='GUEST' AND u.disabled=0")
               .bind(&actor.team_id).bind(&author).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(||DomainError::forbidden("The author is no longer a member"))?;

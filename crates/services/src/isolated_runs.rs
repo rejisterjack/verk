@@ -539,14 +539,20 @@ pub async fn list_runs(db: &Database, actor: &TeamActor) -> DomainResult<Value> 
     .await
     .map_err(storage)?;
 
+    let solo_owner = crate::governance::is_solo_owner_session_db(db, actor).await?;
     let runs: Vec<Value> = rows
         .into_iter()
         .map(|r| {
+            let own = r.actor_id.as_deref() == Some(actor.principal.user_id.as_str());
+            let can_approve = actor.role.satisfies(Role::Admin)
+                && actor.principal.via == verk_domain::AuthVia::Session
+                && (!own || solo_owner);
             json!({
                 "id": r.id,
                 "issueId": r.issue_id,
                 "actorId": r.actor_id,
-                "own": r.actor_id.as_deref() == Some(actor.principal.user_id.as_str()),
+                "own": own,
+                "canApprove": can_approve,
                 "repository": r.repository,
                 "baseBranch": r.base_branch,
                 "workingBranch": r.working_branch,
@@ -828,8 +834,11 @@ pub async fn decide_run(
             "Cannot approve an isolated run whose validation failed",
         ));
     }
-    // Independent human review required: initiator cannot self-approve.
-    if initiator.as_deref() == Some(actor.principal.user_id.as_str()) {
+    // Independent human review required whenever another admin exists; in solo-owner workspaces
+    // only an interactive signed-in owner session (never an API key/agent token) may approve.
+    if initiator.as_deref() == Some(actor.principal.user_id.as_str())
+        && !crate::governance::is_solo_owner_session_conn(tx.conn(), actor).await?
+    {
         return Err(DomainError::forbidden(
             "An independent human reviewer must approve or reject this coding run",
         ));

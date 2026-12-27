@@ -20,6 +20,7 @@ interface IsolatedRun {
   id: string;
   issueId: string;
   own: boolean;
+  canApprove?: boolean;
   repository: string;
   baseBranch: string;
   workingBranch: string;
@@ -410,7 +411,7 @@ export function IsolatedRunsPanel({ team }: { team: Team }) {
                     Cancel run
                   </Button>
                 )}
-                {run.status === "awaiting_review" && isAdmin && !run.own && (
+                {run.status === "awaiting_review" && (run.canApprove ?? (isAdmin && !run.own)) && (
                   <>
                     <Button
                       size="xs"
@@ -448,7 +449,7 @@ export function IsolatedRunsPanel({ team }: { team: Team }) {
                     </Button>
                   </>
                 )}
-                {run.status === "awaiting_review" && run.own && (
+                {run.status === "awaiting_review" && !(run.canApprove ?? (isAdmin && !run.own)) && (
                   <span className="text-[11px] text-muted">
                     Awaiting approval from a different administrator.
                   </span>

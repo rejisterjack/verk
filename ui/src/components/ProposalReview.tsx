@@ -9,6 +9,7 @@ type Proposal = {
   id: string;
   status: string;
   own?: boolean;
+  canApprove?: boolean;
   target?: { identifier: string; title: string; revision: number };
   issue?: { identifier: string; title: string; revision: number };
   payload: Record<string, unknown>;
@@ -121,14 +122,14 @@ export function ProposalReview({ team }: { team: Team }) {
             {proposal.status === "FAILED" && (
               <p className="text-danger">Update failed. Check the record before proposing changes again.</p>
             )}
-            {proposal.status === "PENDING" && proposal.own && (
+            {proposal.status === "PENDING" && !(proposal.canApprove ?? !proposal.own) && (
               <p className="text-muted">Another administrator must approve your proposal.</p>
             )}
             {proposal.status === "PENDING" && admin && (
               <div className="flex flex-wrap gap-2">
                 <Button
                   size="sm"
-                  disabled={proposal.own || stale || review.isPending}
+                  disabled={!(proposal.canApprove ?? !proposal.own) || stale || review.isPending}
                   onClick={() => {
                     if (
                       window.confirm(

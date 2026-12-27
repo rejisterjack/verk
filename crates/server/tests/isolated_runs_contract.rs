@@ -255,3 +255,102 @@ async fn isolated_coding_runs_enforce_allowlist_branches_redaction_and_independe
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn solo_owner_session_can_approve_validated_isolated_runs_without_a_second_user() {
+    let services = AppServices::initialize_in_memory().await.unwrap();
+    let app = build_router(services);
+
+    let (st, owner_cookie, _) = req(
+        &app,
+        "POST",
+        "/api/auth/register",
+        None,
+        Some(json!({"name":"Solo Dev","email":"solo@verk.local","password":"password123"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let owner_cookie = owner_cookie.unwrap();
+
+    let (st, _, team_body) = req(
+        &app,
+        "POST",
+        "/api/teams",
+        Some(&owner_cookie),
+        Some(json!({"name":"Solo SaaS","key":"SOL"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let team_id = team_body["team"]["id"].as_str().unwrap().to_string();
+
+    let (st, _, issue_body) = req(
+        &app,
+        "POST",
+        &format!("/api/teams/{team_id}/issues"),
+        Some(&owner_cookie),
+        Some(json!({"title":"Ship billing portal"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let issue_id = issue_body["issue"]["id"].as_str().unwrap().to_string();
+
+    let (st, _, _) = req(
+        &app,
+        "PUT",
+        &format!("/api/teams/{team_id}/agents/isolated/policy"),
+        Some(&owner_cookie),
+        Some(json!({"allowlistedRepos":["solo/saas"],"maxBudgetCents":300,"networkEgress":"none"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, created) = req(
+        &app,
+        "POST",
+        &format!("/api/teams/{team_id}/agents/isolated/runs"),
+        Some(&owner_cookie),
+        Some(json!({"issueId":issue_id,"repository":"solo/saas","workingBranch":"agent/sol-1"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let run_id = created["id"].as_str().unwrap().to_string();
+
+    let (st, _, _) = req(
+        &app,
+        "POST",
+        &format!("/api/teams/{team_id}/agents/isolated/runs/{run_id}/validate"),
+        Some(&owner_cookie),
+        Some(json!({
+            "baseSha":"aaaaaaa",
+            "headSha":"bbbbbbb",
+            "diffText":"diff --git a/billing.ts b/billing.ts\n+export const ok = true;\n",
+            "validationPassed":true,
+            "validationLog":"all tests passed",
+            "spentCents":15
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, listed) = req(
+        &app,
+        "GET",
+        &format!("/api/teams/{team_id}/agents/isolated/runs"),
+        Some(&owner_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(listed["runs"][0]["canApprove"], true);
+
+    let (st, _, decided) = req(
+        &app,
+        "POST",
+        &format!("/api/teams/{team_id}/agents/isolated/runs/{run_id}/decide"),
+        Some(&owner_cookie),
+        Some(json!({"decision":"approve","reason":"Solo owner verified patch"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(decided["status"], "approved");
+}
