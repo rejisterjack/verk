@@ -177,6 +177,44 @@ async fn assemble(
         .bind(team).fetch_all(&mut *snapshot).await.map_err(failed)?;
     let attachments:Vec<(String,String,String,String)>=sqlx::query_as(r#"SELECT a."id",a."name",a."url",a."issueId" FROM "Attachment" a JOIN "Issue" i ON i."id"=a."issueId" WHERE i."teamId"=? AND i."archivedAt" IS NULL ORDER BY a."id""#)
         .bind(team).fetch_all(&mut *snapshot).await.map_err(failed)?;
+    let mut graph = json!({});
+    for (kind, query) in [
+        (
+            "projects",
+            r#"SELECT json_object('id',id,'name',name,'summary',summary,'status',status,'start',startDate,'target',targetDate) FROM Project WHERE teamId=? AND archivedAt IS NULL ORDER BY id"#,
+        ),
+        (
+            "cycles",
+            r#"SELECT json_object('id',id,'name',name,'number',number,'start',startDate,'end',endDate,'exceptions',exceptionDates) FROM Cycle WHERE teamId=? AND archivedAt IS NULL ORDER BY number"#,
+        ),
+        (
+            "labels",
+            r#"SELECT DISTINCT json_object('id',l.id,'name',l.name,'color',l.color,'group',l."group") FROM Label l JOIN IssueLabel il ON il.labelId=l.id JOIN Issue i ON i.id=il.issueId JOIN Team t ON t.id=i.teamId AND t.workspaceId=l.workspaceId WHERE i.teamId=? AND i.archivedAt IS NULL AND (l.teamId IS NULL OR l.teamId=i.teamId) ORDER BY 1"#,
+        ),
+        (
+            "issues",
+            r#"SELECT json_object('id',i.id,'number',i.number,'title',i.title,'description',i.description,'priority',i.priority,'status',i.status,'visibility',i.visibility,'estimate',i.estimate,'project',i.projectId,'parent',i.parentId,'cycle',i.cycleId,'start',i.startDate,'due',i.dueDate,'triage',i.triageAt,'labels',json((SELECT json_group_array(labelId) FROM IssueLabel WHERE issueId=i.id))) FROM Issue i WHERE teamId=? AND archivedAt IS NULL ORDER BY number"#,
+        ),
+        (
+            "relations",
+            r#"SELECT json_object('from',r.fromIssueId,'to',r.toIssueId,'type',r.type) FROM IssueRelation r JOIN Issue i ON i.id=r.fromIssueId JOIN Issue j ON j.id=r.toIssueId AND i.teamId=j.teamId WHERE i.teamId=? AND i.archivedAt IS NULL AND j.archivedAt IS NULL ORDER BY r.id"#,
+        ),
+        (
+            "comments",
+            r#"SELECT json_object('id',c.id,'issue',c.issueId,'parent',c.parentId,'body',c.body,'author',coalesce(c.sourceAuthorName,u.name,'Imported author'),'created',c.createdAt,'resolved',c.resolvedAt) FROM Comment c JOIN Issue i ON i.id=c.issueId JOIN User u ON u.id=c.authorId WHERE i.teamId=? AND i.archivedAt IS NULL ORDER BY c.createdAt,c.id"#,
+        ),
+    ] {
+        let rows: Vec<String> = sqlx::query_scalar(query)
+            .bind(team)
+            .fetch_all(&mut *snapshot)
+            .await
+            .map_err(failed)?;
+        graph[kind] = Value::Array(
+            rows.into_iter()
+                .map(|v| serde_json::from_str(&v).map_err(failed))
+                .collect::<DomainResult<Vec<_>>>()?,
+        );
+    }
     snapshot.commit().await.map_err(failed)?;
 
     let mut csv = csv::Writer::from_writer(Vec::new());
@@ -217,6 +255,11 @@ async fn assemble(
         &csv.into_inner().map_err(failed)?,
         json!({"count":issues.len()}),
     )?;
+    add(
+        "team.json".into(),
+        &serde_json::to_vec(&graph).map_err(failed)?,
+        json!({}),
+    )?;
     for (index, (doc, title, body)) in docs.iter().enumerate() {
         add(
             format!("documents/{index}.md"),
@@ -241,7 +284,7 @@ async fn assemble(
         )?;
     }
     let summary = json!({"issues":issues.len(),"documents":docs.len(),"attachments":attachments.len()-skipped,"externalAttachmentsSkipped":skipped});
-    let manifest = json!({"version":1,"teamId":team,"runId":id,"summary":summary,"files":files});
+    let manifest = json!({"version":2,"teamId":team,"runId":id,"summary":summary,"files":files});
     zip.start_file("manifest.json", opts).map_err(failed)?;
     zip.write_all(manifest.to_string().as_bytes())
         .map_err(failed)?;

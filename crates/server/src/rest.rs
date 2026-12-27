@@ -59,9 +59,8 @@ use verk_services::views_search::{
     set_favorite_folder, toggle_favorite,
 };
 use verk_services::workflow::{
-    create_automation, create_workflow_status, decide_triage_issue, delete_automation,
-    delete_workflow_status, list_automations, list_triage_queue, list_workflow_statuses,
-    update_automation,
+    create_automation, create_workflow_status, delete_automation, delete_workflow_status,
+    list_automations, list_workflow_statuses, update_automation,
 };
 
 use crate::extractors::{
@@ -184,7 +183,7 @@ pub async fn auth_logout(
     Ok(resp)
 }
 
-async fn credential_teams(
+pub(crate) async fn credential_teams(
     services: &AppServices,
     auth: &crate::extractors::ResolvedAuth,
 ) -> ApiResult<Vec<verk_services::teams::TeamSummary>> {
@@ -813,10 +812,11 @@ pub async fn triage_list(
     State(services): State<AppServices>,
     Path(team_id): Path<String>,
     headers: HeaderMap,
+    Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
     Ok(Json(
-        json!({ "issues": list_triage_queue(&services.db, &actor).await? }),
+        json!({ "issues": verk_services::workflow::triage_page(&services.db,&actor,query.get("snoozed").is_some_and(|s|s=="true")).await? }),
     ))
 }
 
@@ -830,7 +830,15 @@ pub async fn triage_decide(
     let decision = body["decision"].as_str().unwrap_or("accept");
     let snooze = body.get("snoozeUntilMs").and_then(|v| v.as_i64());
     Ok(Json(
-        decide_triage_issue(&services.db, &actor, &issue_id, decision, snooze).await?,
+        verk_services::triage::decide(
+            &services.db,
+            &actor,
+            &issue_id,
+            decision,
+            snooze,
+            parse_if_match(&headers).or_else(|| body["revision"].as_i64()),
+        )
+        .await?,
     ))
 }
 

@@ -313,6 +313,7 @@ pub async fn require_document_capability(
 // --- Team Documents ---
 
 pub async fn list_documents(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("knowledge:read")?;
     let rows: Vec<(String, String, String, String, i64, Option<String>, i64)> = sqlx::query_as(
         r#"
         SELECT "id", "title", "body", "lifecycle", "revision", "projectId", "updatedAt"
@@ -375,13 +376,26 @@ pub async fn create_document(
             "EDIT capability is required to create a document in this space",
         ));
     }
+    let mut tx = db.begin_write().await?;
+    let result = create_document_tx(&mut tx, actor, clean, body, project_id, space_id).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+pub(crate) async fn create_document_tx(
+    tx: &mut verk_db::WriteTx,
+    actor: &TeamActor,
+    clean: &str,
+    body: &str,
+    project_id: Option<&str>,
+    space_id: Option<&str>,
+) -> DomainResult<Value> {
     let id = new_id();
     let rev_id = new_id();
     let slug = slugify(clean);
     let now = now_ms();
     let hash = sha256_hex(body);
 
-    let mut tx = db.begin_write().await?;
     sqlx::query(
         r#"
         INSERT INTO "Document"
@@ -432,7 +446,7 @@ pub async fn create_document(
         .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     crate::views_search::upsert_search_doc_in_tx(
-        &mut tx,
+        tx,
         &actor.team_id,
         "doc",
         &id,
@@ -447,7 +461,6 @@ pub async fn create_document(
         None,
     )
     .await?;
-    tx.commit().await?;
 
     Ok(serde_json::json!({
         "id": id,

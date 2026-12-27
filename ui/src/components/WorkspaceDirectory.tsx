@@ -1,3 +1,4 @@
+import {locale as regionalLocale} from "../lib/localization";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
@@ -142,7 +143,7 @@ export function WorkspaceDirectory({ workspaceId, userId }: { workspaceId: strin
         const path = base + "/invites/" + encodeURIComponent(i.id);
         return <div key={i.id} className={row}>
           <div className="min-w-0 flex-1 break-words"><p>{i.email}</p>
-            <p className="text-muted">{i.role} · Expires {new Date(i.expiresAt).toLocaleDateString()}</p></div>
+            <p className="text-muted">{i.role} · Expires {new Date(i.expiresAt).toLocaleDateString(regionalLocale)}</p></div>
           {(owner || i.role !== "OWNER") && <>
             <Button disabled={busy} size="xs" onClick={() => void change(path + "/resend", "POST")}>Replace link</Button>
             <Button disabled={busy} size="xs" onClick={() => void change(path, "DELETE")}>Revoke</Button>

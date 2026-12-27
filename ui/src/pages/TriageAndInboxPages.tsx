@@ -1,3 +1,5 @@
+import {locale as regionalLocale} from "../lib/localization";
+import { TriagePolicy } from "../components/TriagePolicy";
 import { canUseShortcuts, useKeyMap, keyLabel } from "../lib/shortcuts";
 import { DeliveryPreferences } from "../components/DeliveryPreferences";
 import { AlertButton } from "../components/InboxAlerts";
@@ -35,6 +37,8 @@ interface TriageItem {
   title: string;
   priority: string;
   triageAt: string;
+  revision: number;
+  escalatedAt?: string;
 }
 
 export function TriagePage() {
@@ -44,21 +48,32 @@ export function TriagePage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const { keys } = useKeyMap();
+  const reportTriageError = useReportError();
+  const [snoozed, setSnoozed] = useState(false);
   const triageQuery = useQuery({
-    queryKey: ["triage", team.id],
-    queryFn: () => apiFetch<{ issues: TriageItem[] }>(`/api/teams/${team.id}/triage`),
+    refetchInterval: 60000,
+    queryKey: ["triage", team.id, snoozed],
+    queryFn: () => apiFetch<{ issues: TriageItem[] }>(`/api/teams/${team.id}/triage?snoozed=${snoozed}`),
   });
 
   const decideMut = useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: string }) =>
       apiFetch(`/api/teams/${team.id}/triage/${id}`, {
         method: "POST",
-        body: JSON.stringify({ decision }),
+        body: JSON.stringify({
+          decision,
+          revision: triageQuery.data?.issues.find((i) => i.id === id)?.revision,
+        }),
       }),
+    onError: (error) => {
+      reportTriageError(error);
+      void qc.invalidateQueries({ queryKey: ["triage", team.id] });
+    },
     onSuccess: (_, vars) => {
       void qc.invalidateQueries({ queryKey: ["triage", team.id] });
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
       const labels: Record<string, string> = {
+        wake: "Returned to triage",
         accept: "Accepted into Todo",
         snooze: "Snoozed for 24h",
         duplicate: "Marked as duplicate",
@@ -87,7 +102,7 @@ export function TriagePage() {
       } else if (k === keys.previous) {
         e.preventDefault();
         setSelectedId(items[Math.max(idx - 1, 0)].id);
-      } else if (e.repeat || decideMut.isPending || team.role === "GUEST") {
+      } else if (snoozed || e.repeat || decideMut.isPending || team.role === "GUEST") {
         return;
       } else if (k === keys.accept) {
         e.preventDefault();
@@ -102,7 +117,7 @@ export function TriagePage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, decideMut, items, keys, team.role]);
+  }, [active, decideMut, items, keys, team.role, snoozed]);
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
@@ -125,6 +140,15 @@ export function TriagePage() {
         title="Triage Queue"
       />
 
+      <div className="flex flex-wrap items-center gap-2 border-b border-separator px-4 py-2">
+        <Button size="xs" variant={!snoozed ? "primary" : "secondary"} onClick={() => setSnoozed(false)}>
+          Ready
+        </Button>
+        <Button size="xs" variant={snoozed ? "primary" : "secondary"} onClick={() => setSnoozed(true)}>
+          Snoozed
+        </Button>
+        {["OWNER", "ADMIN"].includes(team.role) && <TriagePolicy key={team.id} team={team} />}
+      </div>
       {["OWNER", "ADMIN"].includes(team.role) && <RequestInbox key={team.id} team={team} />}
       {triageQuery.isError ? (
         <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
@@ -139,7 +163,7 @@ export function TriagePage() {
           <EmptyState
             description="All incoming requests have been reviewed. Nice work keeping the queue spotless."
             icon={<IconTriage size={18} />}
-            title="Triage queue is clear"
+            title={snoozed ? "No snoozed issues" : "Triage queue is clear"}
           />
         </div>
       ) : (
@@ -195,43 +219,67 @@ export function TriagePage() {
                   </div>
                   <div className="flex items-center gap-1.5 text-muted">
                     <IconClock size={13} />
-                    <span>Queued {formatRelativeTime(active.triageAt)}</span>
+                    <span>
+                      {snoozed
+                        ? "Returns " + new Date(active.triageAt).toLocaleString(regionalLocale)
+                        : "Queued " + formatRelativeTime(active.triageAt)}
+                    </span>
+                    {active.escalatedAt && <span className="text-warning">Escalated</span>}
                   </div>
                 </div>
 
                 <div className="mt-6 flex flex-wrap items-center gap-2">
-                  <Button
-                    loading={decideMut.isPending}
-                    onClick={() => decideMut.mutate({ id: active.id, decision: "accept" })}
-                    size="md"
-                    variant="primary"
+                  <Link
+                    className="text-accent"
+                    to={"/resolve/issue/" + encodeURIComponent(active.identifier)}
                   >
-                    <IconCheck size={14} />
-                    Accept into Todo
-                  </Button>
-                  <Button
-                    onClick={() => decideMut.mutate({ id: active.id, decision: "snooze" })}
-                    size="md"
-                    variant="secondary"
-                  >
-                    <IconClock size={14} />
-                    Snooze 24h
-                  </Button>
-                  <Button
-                    onClick={() => decideMut.mutate({ id: active.id, decision: "duplicate" })}
-                    size="md"
-                    variant="subtle"
-                  >
-                    Duplicate
-                  </Button>
-                  <Button
-                    onClick={() => decideMut.mutate({ id: active.id, decision: "decline" })}
-                    size="md"
-                    variant="danger"
-                  >
-                    <IconX size={14} />
-                    Decline
-                  </Button>
+                    Edit issue
+                  </Link>
+                  {snoozed ? (
+                    <Button
+                      size="sm"
+                      loading={decideMut.isPending}
+                      onClick={() => decideMut.mutate({ id: active.id, decision: "wake" })}
+                    >
+                      Wake now
+                    </Button>
+                  ) : (
+                    <>
+                      {" "}
+                      <Button
+                        loading={decideMut.isPending}
+                        onClick={() => decideMut.mutate({ id: active.id, decision: "accept" })}
+                        size="md"
+                        variant="primary"
+                      >
+                        <IconCheck size={14} />
+                        Accept into Todo
+                      </Button>
+                      <Button
+                        onClick={() => decideMut.mutate({ id: active.id, decision: "snooze" })}
+                        size="md"
+                        variant="secondary"
+                      >
+                        <IconClock size={14} />
+                        Snooze 24h
+                      </Button>
+                      <Button
+                        onClick={() => decideMut.mutate({ id: active.id, decision: "duplicate" })}
+                        size="md"
+                        variant="subtle"
+                      >
+                        Duplicate
+                      </Button>
+                      <Button
+                        onClick={() => decideMut.mutate({ id: active.id, decision: "decline" })}
+                        size="md"
+                        variant="danger"
+                      >
+                        <IconX size={14} />
+                        Decline
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -512,7 +560,7 @@ export function InboxPage() {
                 )}
                 {snoozed(active) && (
                   <p className="mt-2 text-xs text-muted">
-                    Snoozed until {new Date(active.snoozedUntil!).toLocaleString()}
+                    Snoozed until {new Date(active.snoozedUntil!).toLocaleString(regionalLocale)}
                   </p>
                 )}
                 {active.body && (

@@ -1,3 +1,4 @@
+import { formatRevenue } from "../lib/localization";
 import { CreateDialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
@@ -7,15 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Team } from "../lib/api";
 import { IconCustomers, IconLink, IconX } from "../components/Icons";
 import { useToast } from "../components/Toast";
-import {
-  Avatar,
-  Badge,
-  Button,
-  CopyButton,
-  EmptyState,
-  PageHeader,
-  SkeletonRows,
-} from "../components/UI";
+import { Avatar, Badge, Button, CopyButton, EmptyState, PageHeader, SkeletonRows } from "../components/UI";
 
 interface Customer {
   id: string;
@@ -135,7 +128,7 @@ export function CustomersPage() {
             <div className="rounded-lg border border-separator bg-background p-4">
               <div className="text-[12px] font-medium text-muted">Tracked ARR</div>
               <div className="mt-1 tabular-nums text-[24px] font-semibold tracking-tight text-success">
-                ${totalArr.toLocaleString()}
+                {formatRevenue(totalArr)}
               </div>
             </div>
             <div className="rounded-lg border border-separator bg-background p-4">
@@ -182,10 +175,7 @@ export function CustomersPage() {
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-2.5">
                             <Avatar name={c.name} size="sm" />
-                            <button
-                              type="button"
-                              className="font-medium text-foreground hover:text-accent"
-                            >
+                            <button type="button" className="font-medium text-foreground hover:text-accent">
                               {c.name}
                             </button>
                           </div>
@@ -193,9 +183,7 @@ export function CustomersPage() {
                         <td className="px-4 py-2.5 font-mono text-muted">{c.domain || "—"}</td>
                         <td className="px-4 py-2.5">
                           {c.tier ? (
-                            <Badge
-                              tone={c.tier.toLowerCase() === "enterprise" ? "accent" : "neutral"}
-                            >
+                            <Badge tone={c.tier.toLowerCase() === "enterprise" ? "accent" : "neutral"}>
                               {c.tier}
                             </Badge>
                           ) : (
@@ -203,7 +191,7 @@ export function CustomersPage() {
                           )}
                         </td>
                         <td className="px-4 py-2.5 text-right font-mono font-medium text-foreground">
-                          ${c.arr.toLocaleString()}
+                          {formatRevenue(c.arr)}
                         </td>
                       </tr>
                     );
@@ -223,7 +211,7 @@ export function CustomersPage() {
                 <div>
                   <h2 className="text-[14px] font-semibold text-foreground">{selected.name}</h2>
                   <p className="font-mono text-[11px] text-muted">
-                    {selected.domain || "No domain"} · ${selected.arr.toLocaleString()} ARR
+                    {selected.domain || "No domain"} · {formatRevenue(selected.arr)} ARR
                   </p>
                 </div>
               </div>
@@ -417,8 +405,7 @@ function CustomerDetails({ teamId, customerId }: { teamId: string; customerId: s
                 <Button
                   variant="ghost"
                   onClick={() => {
-                    if (window.confirm("Remove this contact?"))
-                      saveContact.mutate({ id: contact.id });
+                    if (window.confirm("Remove this contact?")) saveContact.mutate({ id: contact.id });
                   }}
                 >
                   Remove
@@ -449,9 +436,7 @@ function RequestDetails({
     queryKey: ["request-history", path, request.revision],
     enabled: open,
     queryFn: () =>
-      apiFetch<{ updates: Array<{ id: string; body: string; published: boolean }> }>(
-        `${path}/updates`,
-      ),
+      apiFetch<{ updates: Array<{ id: string; body: string; published: boolean }> }>(`${path}/updates`),
   });
   const change = useMutation({
     mutationFn: (action: "note" | "archive") =>

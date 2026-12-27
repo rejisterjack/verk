@@ -129,24 +129,34 @@ pub async fn advance_cycle(
     let advance_id = new_id();
 
     let mut tx = db.begin_write().await?;
-    let source: Option<(String, i64, i64, Option<i64>)> = sqlx::query_as(
-        r#"SELECT "name", "startDate", "endDate", "number" FROM "Cycle" WHERE "id" = ? AND "teamId" = ?"#,
-    )
-    .bind(source_cycle_id)
-    .bind(&actor.team_id)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    let Some((_sname, start_ms, end_ms, snum)) = source else {
-        return Err(DomainError::not_found("Source cycle not found"));
+    let source:Option<(i64,i64,String,i64,i64,Option<i64>)>=sqlx::query_as("SELECT c.startDate,c.endDate,t.timezone,t.cycleCooldownDays,c.skipWeeks,c.pausedAt FROM Cycle c JOIN Team t ON t.id=c.teamId WHERE c.id=? AND c.teamId=? AND c.archivedAt IS NULL AND c.completedAt IS NULL")
+        .bind(source_cycle_id).bind(&actor.team_id).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    let Some((start_ms, end_ms, zone, cooldown, skip, paused)) = source else {
+        return Err(DomainError::conflict(
+            "Cycle missing or already advanced",
+            None,
+        ));
     };
-
-    let duration = (end_ms - start_ms).max(7 * 86_400_000);
-    let next_num = snum.unwrap_or(1) + 1;
+    if paused.is_some() {
+        return Err(DomainError::validation(
+            "Resume this cycle before advancing",
+        ));
+    }
+    let next_num: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(number),0)+1 FROM Cycle WHERE teamId=?")
+            .bind(&actor.team_id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     let target_id = new_id();
-    let next_start = end_ms;
-    let next_end = end_ms + duration;
+    let (next_start, next_end) =
+        crate::capacity::next_window(start_ms, end_ms, &zone, cooldown, skip)?;
+    sqlx::query("UPDATE Cycle SET isActive=0,updatedAt=? WHERE teamId=? AND isActive=1")
+        .bind(now)
+        .bind(&actor.team_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     sqlx::query(
         r#"UPDATE "Cycle" SET "isActive" = 0, "completedAt" = ?, "updatedAt" = ? WHERE "id" = ?"#,
@@ -183,10 +193,10 @@ pub async fn advance_cycle(
         r#"
         SELECT "id", "number", "estimate", "status", "assigneeId", "createdAt"
         FROM "Issue"
-        WHERE "cycleId" = ? AND "archivedAt" IS NULL AND "status" NOT IN ('DONE', 'CANCELLED')
+        WHERE "cycleId" = ? AND teamId=? AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=Issue.id AND d.purgedAt IS NULL) AND "archivedAt" IS NULL AND "status" NOT IN ('DONE', 'CANCELLED')
         "#,
     )
-    .bind(source_cycle_id)
+    .bind(source_cycle_id).bind(&actor.team_id)
     .fetch_all(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;

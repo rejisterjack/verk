@@ -65,6 +65,18 @@ const MIGRATIONS: &[Migration] = &[
         id: "0013_inbox_delivery",
         sql: include_str!("../migrations/0013_inbox_delivery.sql"),
     },
+    Migration {
+        id: "0014_review_evidence",
+        sql: include_str!("../migrations/0014_review_evidence.sql"),
+    },
+    Migration {
+        id: "0015_triage_policy",
+        sql: include_str!("../migrations/0015_triage_policy.sql"),
+    },
+    Migration {
+        id: "0016_issue_lifecycle",
+        sql: include_str!("../migrations/0016_issue_lifecycle.sql"),
+    },
 ];
 
 struct Migration {

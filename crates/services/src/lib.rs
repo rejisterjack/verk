@@ -2,9 +2,11 @@
 
 pub mod agents;
 pub mod auth;
+pub mod capacity;
 pub mod config;
 pub mod connectors;
 pub mod customers_inbox;
+pub mod delegation;
 pub mod delivery;
 pub mod embeddings;
 pub mod entitlements;
@@ -39,6 +41,7 @@ pub mod secrets;
 pub mod skill_bundle;
 pub mod storage;
 pub mod teams;
+pub mod triage;
 pub mod views_search;
 pub mod webhooks_inbound;
 pub mod workflow;

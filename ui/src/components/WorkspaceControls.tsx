@@ -1,3 +1,4 @@
+import {locale as regionalLocale} from "../lib/localization";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, userMessage, type Team } from "../lib/api";
@@ -134,7 +135,7 @@ function UsageEditor({ team, data }: { team: Team; data: Usage }) {
       <div className="grid gap-3 sm:grid-cols-2">
         {fields.map(([metric, key, label]) => (
           <label key={key}>
-            {label} <span className={hint}>? {data.used[metric].toLocaleString()} used</span>
+            {label} <span className={hint}>? {data.used[metric].toLocaleString(regionalLocale)} used</span>
             <input
               name={key}
               className={field}

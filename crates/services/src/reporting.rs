@@ -188,7 +188,7 @@ fn day_start(timestamp: i64) -> i64 {
     timestamp - timestamp.rem_euclid(DAY_MS)
 }
 
-fn estimate_points(estimate: &str) -> i64 {
+pub(crate) fn estimate_points(estimate: &str) -> i64 {
     match estimate {
         "XS" | "ONE" => 1,
         "S" | "TWO" => 2,
@@ -433,18 +433,14 @@ pub async fn get_team_analytics_for_window(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     let mut capacity = CapacityMetrics::default();
     if let Some((cycle_id, fallback_capacity)) = active_cycle {
-        let (allocated_capacity,): (i64,) = sqlx::query_as(
-            r#"SELECT COALESCE(sum("points"), 0) FROM "CycleCapacity" WHERE "cycleId" = ?"#,
+        let (allocated_capacity,): (Option<i64>,) = sqlx::query_as(
+            r#"SELECT sum(points) FROM CycleCapacity cc JOIN Cycle c ON c.id=cc.cycleId JOIN Membership m ON m.teamId=c.teamId AND m.userId=cc.userId JOIN User u ON u.id=m.userId WHERE cc.cycleId=? AND u.disabled=0 AND m.role<>'GUEST'"#,
         )
         .bind(&cycle_id)
         .fetch_one(db.reader())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
-        capacity.available_points = if allocated_capacity > 0 {
-            allocated_capacity
-        } else {
-            fallback_capacity.unwrap_or(0)
-        };
+        capacity.available_points = allocated_capacity.or(fallback_capacity).unwrap_or(0);
         capacity.planned_points = issues
             .iter()
             .filter(|issue| issue.cycle_id.as_deref() == Some(cycle_id.as_str()))
@@ -762,7 +758,7 @@ pub(crate) async fn actor_audit_tx(
     .await
 }
 
-async fn audit_tx(
+pub(crate) async fn audit_tx(
     tx: &mut verk_db::WriteTx,
     team_id: &str,
     workspace_id: Option<&str>,

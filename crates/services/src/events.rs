@@ -271,10 +271,12 @@ pub async fn dispatch_domain_event(
         outcomes.push(record_outcome(db, event, "notifications", started, notif_res).await);
 
         // 4. Automations (always last, synchronous)
-        if matches!(
-            event.event_type.as_str(),
-            "issue.created" | "issue.updated" | "comment.created" | "issue.labeled"
-        ) {
+        if event.payload["automated"] != true
+            && matches!(
+                event.event_type.as_str(),
+                "issue.created" | "issue.updated" | "comment.created" | "issue.labeled"
+            )
+        {
             let started = now_ms();
             match crate::workflow::run_automations_for_event(db, event).await {
                 Ok(ran) => {

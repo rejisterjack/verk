@@ -456,3 +456,168 @@ pub async fn verify_request_email(
         .await?,
     ))
 }
+
+pub async fn simulate_rule(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    Json(input): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        verk_services::workflow::simulate(&s.db, &actor, &input).await?,
+    ))
+}
+pub async fn order_rules(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    Json(ids): Json<Vec<String>>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    verk_services::workflow::order_automations(&s.db, &actor, &ids).await?;
+    Ok(Json(json!({"updated":true})))
+}
+
+pub async fn restore_archive(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    bytes: axum::body::Bytes,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    let confirm = headers
+        .get("x-verk-restore-sha256")
+        .and_then(|h| h.to_str().ok());
+    Ok(Json(
+        verk_services::import_export::restore::restore(
+            &s.db,
+            &s.storage,
+            &actor,
+            bytes.to_vec(),
+            confirm,
+        )
+        .await?,
+    ))
+}
+
+use verk_services::delegation;
+pub async fn delegation_overview(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(delegation::overview(&s.db, &actor).await?))
+}
+pub async fn delegation_grant(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    Json(input): Json<delegation::Grant>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(delegation::grant(&s.db, &actor, input).await?))
+}
+pub async fn delegation_start(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    Json(input): Json<delegation::Start>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(delegation::start(&s.db, &actor, input).await?))
+}
+pub async fn delegation_transition(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, id)): Path<(String, String)>,
+    Json(input): Json<delegation::Action>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        delegation::transition(&s.db, &actor, &id, input).await?,
+    ))
+}
+
+pub async fn scan_review(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, id)): Path<(String, String)>,
+    Json(input): Json<Approval>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        reviews::scan(&s.db, &actor, &id, &input.expected_head_sha).await?,
+    ))
+}
+
+pub async fn triage_policy(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(verk_services::triage::policy(&s.db, &actor).await?))
+}
+pub async fn set_triage_policy(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    Json(input): Json<verk_services::triage::Policy>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        verk_services::triage::configure(&s.db, &actor, input).await?,
+    ))
+}
+
+pub async fn capacity(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        verk_services::capacity::details(&s.db, &actor, &id).await?,
+    ))
+}
+pub async fn update_capacity(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, id)): Path<(String, String)>,
+    Json(input): Json<verk_services::capacity::Edit>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        verk_services::capacity::update(&s.db, &actor, &id, input).await?,
+    ))
+}
+
+use verk_services::issues::lifecycle;
+pub async fn cleanup(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(lifecycle::preview(&s.db, &actor, None).await?))
+}
+pub async fn preview_cleanup(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    Json(input): Json<lifecycle::Policy>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(lifecycle::preview(&s.db, &actor, Some(input)).await?))
+}
+pub async fn configure_cleanup(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    Json(input): Json<lifecycle::Policy>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(lifecycle::save(&s.db, &actor, input).await?))
+}

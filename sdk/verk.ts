@@ -128,16 +128,223 @@ export class VerkClient {
     }
   }
 
-  listIssues(
+  private teamOperation<T>(
     teamId: string,
-    query: { limit?: number; offset?: number; search?: string } = {},
+    path: string,
+    method: "GET" | "PUT" | "POST" | "PATCH",
+    body: unknown,
+    options: VerkRequestOptions,
+  ) {
+    return this.request<T>(
+      "/api/teams/" + encodeURIComponent(teamId) + "/" + path,
+      { method, body: body === undefined ? undefined : JSON.stringify(body) },
+      options,
+    );
+  }
+
+  triage(teamId: string, snoozed = false, options: VerkRequestOptions = {}) {
+    return this.teamOperation<{ issues: VerkTriageItem[] }>(
+      teamId,
+      "triage?snoozed=" + snoozed,
+      "GET",
+      undefined,
+      options,
+    );
+  }
+
+  decideTriage(
+    teamId: string,
+    issueId: string,
+    input: {
+      revision: number;
+      decision: "accept" | "decline" | "duplicate" | "wake" | "snooze";
+      snoozeUntilMs?: number;
+    },
     options: VerkRequestOptions = {},
   ) {
+    return this.teamOperation<{ ok: boolean; issueId: string; decision: string; revision: number }>(
+      teamId,
+      "triage/" + encodeURIComponent(issueId),
+      "POST",
+      input,
+      options,
+    );
+  }
+
+  triagePolicy(teamId: string, options: VerkRequestOptions = {}) {
+    return this.teamOperation<{
+      policy: VerkTriagePolicy;
+      onCall: string | null;
+      members: Array<{ userId: string; role: string; name: string | null; email: string }>;
+    }>(teamId, "triage/policy", "GET", undefined, options);
+  }
+
+  saveTriagePolicy(teamId: string, policy: VerkTriagePolicy, options: VerkRequestOptions = {}) {
+    return this.teamOperation<VerkTriagePolicy>(teamId, "triage/policy", "PUT", policy, options);
+  }
+
+  cycleCapacity(teamId: string, cycleId: string, options: VerkRequestOptions = {}) {
+    return this.teamOperation<VerkCapacity>(
+      teamId,
+      "cycles/" + encodeURIComponent(cycleId) + "/capacity",
+      "GET",
+      undefined,
+      options,
+    );
+  }
+
+  saveCycleCapacity(
+    teamId: string,
+    cycleId: string,
+    plan: VerkCapacityInput,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.teamOperation<VerkCapacity>(
+      teamId,
+      "cycles/" + encodeURIComponent(cycleId) + "/capacity",
+      "PUT",
+      plan,
+      options,
+    );
+  }
+
+  previewCleanup(teamId: string, policy?: VerkCleanupPolicy, options: VerkRequestOptions = {}) {
+    return this.teamOperation<VerkCleanupPreview>(
+      teamId,
+      "issue-lifecycle",
+      policy ? "POST" : "GET",
+      policy,
+      options,
+    );
+  }
+
+  saveCleanupPolicy(teamId: string, policy: VerkCleanupPolicy, options: VerkRequestOptions = {}) {
+    return this.teamOperation<VerkCleanupPreview>(teamId, "issue-lifecycle", "PUT", policy, options);
+  }
+
+  scanReview(teamId: string, reviewId: string, expectedHeadSha: string, options: VerkRequestOptions = {}) {
+    return this.teamOperation<{ id: string; replayed: boolean }>(
+      teamId,
+      "reviews/" + encodeURIComponent(reviewId) + "/scan",
+      "POST",
+      { expectedHeadSha },
+      options,
+    );
+  }
+
+  delegatedWork(teamId: string, options: VerkRequestOptions = {}) {
+    return this.teamOperation<VerkDelegation>(teamId, "agent/runs", "GET", undefined, options);
+  }
+
+  setSkillGrant(
+    teamId: string,
+    input: { version: string } & ({ days: number } | { revokeId: string }),
+    options: VerkRequestOptions = {},
+  ) {
+    return this.teamOperation<{ id: string }>(teamId, "agent/grant", "PUT", input, options);
+  }
+
+  queueDeliveryChecklist(
+    teamId: string,
+    input: { grantId: string; issue: string; revision: number; requestId: string },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.teamOperation<{ id: string; status: "queued" }>(
+      teamId,
+      "agent/runs",
+      "POST",
+      input,
+      options,
+    );
+  }
+
+  updateRun(
+    teamId: string,
+    id: string,
+    input:
+      | { action: "approve" | "cancel" | "resume"; reason?: string }
+      | { action: "reject"; reason: string },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.teamOperation<{ id: string; status: VerkDelegatedRun["status"] }>(
+      teamId,
+      "agent/runs/" + encodeURIComponent(id),
+      "PATCH",
+      input,
+      options,
+    );
+  }
+
+  graphql<T>(
+    query: string,
+    variables: Record<string, unknown> = {},
+    options: VerkRequestOptions & { workspaceId?: string } = {},
+  ) {
+    return this.request<{
+      data?: T | null;
+      errors?: Array<{ message: string; path?: (string | number)[] }>;
+    }>(
+      "/api/graphql/linear",
+      {
+        method: "POST",
+        headers: options.workspaceId ? { "X-Verk-Workspace-Id": options.workspaceId } : {},
+        body: JSON.stringify({ query, variables }),
+      },
+      options,
+    );
+  }
+
+  restoreArchive(
+    teamId: string,
+    zip: ArrayBuffer,
+    previewSha256?: string,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<VerkRestoreReport>(
+      "/api/teams/" + encodeURIComponent(teamId) + "/import/archive",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/zip",
+          ...(previewSha256 ? { "X-Verk-Restore-Sha256": previewSha256 } : {}),
+        },
+        body: zip,
+      },
+      options,
+    );
+  }
+
+  simulateAutomation(
+    teamId: string,
+    input: { issueId: string; trigger: string; conditions?: unknown; actions: Record<string, unknown>[] },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{
+      matched: boolean;
+      identifier: string;
+      preview: unknown;
+      actions: Record<string, unknown>[];
+    }>(
+      "/api/teams/" + encodeURIComponent(teamId) + "/automations/simulate",
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  orderAutomations(teamId: string, ids: string[], options: VerkRequestOptions = {}) {
+    return this.request<{ updated: boolean }>(
+      "/api/teams/" + encodeURIComponent(teamId) + "/automations/order",
+      { method: "PUT", body: JSON.stringify(ids) },
+      options,
+    );
+  }
+
+  listIssues(teamId: string, query: VerkIssueFilters = {}, options: VerkRequestOptions = {}) {
     const params = new URLSearchParams();
 
-    if (query.limit) params.set("limit", String(query.limit));
-    if (query.offset) params.set("offset", String(query.offset));
-    if (query.search) params.set("search", query.search);
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined) params.set(key, String(value));
+    }
 
     return this.request<{ issues: VerkIssue[] }>(
       `/api/teams/${encodeURIComponent(teamId)}/issues?${params}`,
@@ -252,20 +459,18 @@ export class VerkClient {
   }
 
   getContextSnapshot(teamId: string, snapshotId: string, options: VerkRequestOptions = {}) {
-    return this.request<VerkContextPack & {
-      items: (VerkContextSource & { reason: string; content: string })[];
-    }>(
+    return this.request<
+      VerkContextPack & {
+        items: (VerkContextSource & { reason: string; content: string })[];
+      }
+    >(
       `/api/teams/${encodeURIComponent(teamId)}/agent/context/${encodeURIComponent(snapshotId)}`,
-      {}, options,
+      {},
+      options,
     );
   }
 
-  getPhaseReport(
-    teamId: string,
-    _projectId: string,
-    phaseId: string,
-    options: VerkRequestOptions = {},
-  ) {
+  getPhaseReport(teamId: string, _projectId: string, phaseId: string, options: VerkRequestOptions = {}) {
     return this.request<Record<string, unknown>>(
       `/api/teams/${encodeURIComponent(teamId)}/phases/${encodeURIComponent(phaseId)}/evaluate`,
       {},
@@ -298,12 +503,7 @@ export class VerkClient {
     );
   }
 
-  revokeShareLink(
-    workspaceId: string,
-    pageId: string,
-    linkId: string,
-    options: VerkRequestOptions = {},
-  ) {
+  revokeShareLink(workspaceId: string, pageId: string, linkId: string, options: VerkRequestOptions = {}) {
     return this.request<void>(
       `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/pages/${encodeURIComponent(pageId)}/share-links`,
       { method: "DELETE", body: JSON.stringify({ id: linkId }) },
@@ -319,11 +519,7 @@ export class VerkClient {
     );
   }
 
-  createPhaseTemplate(
-    workspaceId: string,
-    input: TemplateInput,
-    options: VerkRequestOptions = {},
-  ) {
+  createPhaseTemplate(workspaceId: string, input: TemplateInput, options: VerkRequestOptions = {}) {
     return this.request<{ template: PhaseTemplate }>(
       `/api/workspaces/${encodeURIComponent(workspaceId)}/phase-templates`,
       { method: "POST", body: JSON.stringify(input) },
@@ -378,7 +574,7 @@ export class VerkClient {
     return this.request<{
       id: string;
       status: "PENDING";
-      kind: "issue.update";
+      kind: VerkChangeProposalKind;
       baseRevision: number;
       createdAt: string;
     }>(
@@ -388,16 +584,13 @@ export class VerkClient {
     );
   }
 
-  listProposals(
-    teamId: string,
-    status?: VerkProposalStatus,
-    options: VerkRequestOptions = {},
-  ) {
+  listProposals(teamId: string, status?: VerkProposalStatus, options: VerkRequestOptions = {}) {
     const params = new URLSearchParams();
     if (status) params.set("status", status);
     return this.request<{ proposals: IssueProposal[] }>(
       `/api/teams/${encodeURIComponent(teamId)}/proposals?${params}`,
-      {}, options,
+      {},
+      options,
     );
   }
 
@@ -527,7 +720,9 @@ export class VerkClient {
   downloadTeamExport(teamId: string, runId: string, options: VerkRequestOptions = {}) {
     return this.request<ArrayBuffer>(
       `/api/teams/${encodeURIComponent(teamId)}/export/linear/${encodeURIComponent(runId)}`,
-      {}, options, true,
+      {},
+      options,
+      true,
     );
   }
 
@@ -546,11 +741,7 @@ export class VerkClient {
         contacts: CustomerContact[];
         requests: CustomerRequest[];
       };
-    }>(
-      `/api/teams/${encodeURIComponent(teamId)}/customers/${encodeURIComponent(customerId)}`,
-      {},
-      options,
-    );
+    }>(`/api/teams/${encodeURIComponent(teamId)}/customers/${encodeURIComponent(customerId)}`, {}, options);
   }
 
   listCustomerContacts(teamId: string, customerId: string, options: VerkRequestOptions = {}) {
@@ -658,13 +849,48 @@ export type VerkContextPack = {
   manifest: { kind: VerkContextTargetKind; targetId: string; items: VerkContextSource[] };
 };
 
-export type VerkChangeProposalKind = "issue.update";
+export type VerkIssueFilters = {
+  limit?: number;
+  offset?: number;
+  search?: string;
+  status?: string;
+  priority?: string;
+  workflowStatusId?: string;
+  titleContains?: string;
+  titleEquals?: string;
+  projectId?: string;
+  cycleId?: string;
+  assigneeId?: string;
+  parentId?: string;
+  rootsOnly?: boolean;
+  includeArchived?: boolean;
+};
+
+export type VerkRestoreReport = {
+  applied: boolean;
+  replayed?: boolean;
+  sha256: string;
+  issues: number;
+  projects: number;
+  cycles: number;
+  labels: number;
+  comments: number;
+  relations: number;
+  documents: number;
+  attachments: number;
+  externalAttachmentsSkipped: number;
+  unresolvedReferences: number;
+};
+
+export type VerkChangeProposalKind = "issue.update" | "project.update" | "document.update";
 
 export type IssueProposal = {
   id: string;
   kind: VerkChangeProposalKind;
   status: VerkProposalStatus;
-  issue: { identifier: string; title: string; revision: number };
+  own: boolean;
+  target?: { identifier: string; title: string; revision: number };
+  issue?: { identifier: string; title: string; revision: number };
   payload: Record<string, unknown>;
   reason: string | null;
   baseRevision: number;
@@ -762,4 +988,86 @@ export type TeamExport = {
   expiresAt: string;
   size: number | null;
   sha256: string | null;
+};
+
+export type VerkTriageItem = {
+  id: string;
+  number: number;
+  identifier: string;
+  title: string;
+  status: string;
+  priority: string;
+  revision: number;
+  triageAt: string;
+  createdAt: string;
+  escalatedAt: string | null;
+  assigneeId: string | null;
+};
+export type VerkTriagePolicy = {
+  revision: number;
+  rotation: string[];
+  holidays: string[];
+  slaHours: number | null;
+  required: Array<"priority" | "project" | "assignee" | "estimate" | "description" | "label" | "dueDate">;
+};
+export type VerkCleanupPolicy = { revision: number; closeDays: number | null; archiveDays: number | null };
+export type VerkCleanupPreview = {
+  policy: VerkCleanupPolicy;
+  more: boolean;
+  items: Array<{ identifier: string; title: string; action: "Archive" | "Cancel" }>;
+};
+export type VerkCapacityInput = {
+  version: number;
+  exceptionDates: string[];
+  skipWeeks: number;
+  members: Array<{ userId: string; points: number; daysOff: number }>;
+};
+export type VerkCapacity = Omit<VerkCapacityInput, "members"> & {
+  id: string;
+  timezone: string;
+  closed: boolean;
+  workingDays: number;
+  capacity: number;
+  members: Array<{ userId: string; name: string; points: number | null; daysOff: number }>;
+  series: Array<{
+    date: string;
+    working: boolean;
+    remaining: number | null;
+    scope: number | null;
+    unestimated: number | null;
+    ideal: number | null;
+  }>;
+};
+export type VerkDelegation = {
+  skill: string;
+  version: string;
+  scopes: string[];
+  enabled: boolean;
+  canManage: boolean;
+  grant: { id: string; expiresAt: string } | null;
+  runs: VerkDelegatedRun[];
+};
+export type VerkDelegatedRun = {
+  id: string;
+  actorId: string | null;
+  reviewerId: string | null;
+  own: boolean;
+  reason: string | null;
+  issueId: string;
+  identifier: string;
+  revision: number;
+  createdAt: string;
+  status: "queued" | "awaiting_approval" | "rejected" | "canceled" | "published";
+  evidence: {
+    skill: string;
+    version: string;
+    revision: number;
+    requestId?: string;
+    append?: string;
+    provider: string;
+    model: string;
+  };
+  validation: string;
+  spentCents: number;
+  budgetCents: number;
 };

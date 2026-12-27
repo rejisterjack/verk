@@ -1,3 +1,4 @@
+import {locale as regionalLocale} from "../lib/localization";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiFetch, userMessage } from "../lib/api";
@@ -59,7 +60,7 @@ export function AccountPasskeys({ userId }: { userId: string }) {
               {key.needsEnrollment
                 ? "Retired format. Add a new passkey."
                 : key.lastUsedAt
-                  ? "Last used " + new Date(key.lastUsedAt).toLocaleDateString()
+                  ? "Last used " + new Date(key.lastUsedAt).toLocaleDateString(regionalLocale)
                   : "Not used yet"}
             </p>
           </div>

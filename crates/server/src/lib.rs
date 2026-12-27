@@ -3,6 +3,7 @@
 pub mod collab;
 pub mod extractors;
 pub mod graphql;
+pub mod linear_graphql;
 pub mod mcp;
 pub mod middleware;
 pub mod openapi;

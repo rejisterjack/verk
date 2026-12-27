@@ -126,6 +126,38 @@ pub async fn upsert_code_review(
                 "A new revision requires a new diff",
             ));
         }
+        if prev_sha == head_sha {
+            let (prior_base, prior_diff): (String, String) =
+                sqlx::query_as("SELECT baseSha,diffSummaryJson FROM CodeReview WHERE id=?")
+                    .bind(&existing_id)
+                    .fetch_one(tx.conn())
+                    .await
+                    .map_err(storage)?;
+            if prior_base != base_sha
+                || input
+                    .diff_summary
+                    .as_ref()
+                    .is_some_and(|v| v.to_string() != prior_diff)
+            {
+                return Err(DomainError::conflict(
+                    "Assign a new revision when changing the base or diff",
+                    None,
+                ));
+            }
+        } else if sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM CodeReviewRevision WHERE reviewId=? AND headSha=?)",
+        )
+        .bind(&existing_id)
+        .bind(head_sha)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(storage)?
+        {
+            return Err(DomainError::conflict(
+                "This revision was superseded. Use a new head.",
+                None,
+            ));
+        }
         sqlx::query(
             r#"
             UPDATE "CodeReview"
@@ -194,6 +226,17 @@ pub async fn upsert_code_review(
         .map_err(storage)?;
         id
     };
+    sqlx::query("INSERT INTO CodeReviewRevision(reviewId,headSha,baseSha,diffSummaryJson,createdAt) SELECT id,headSha,baseSha,diffSummaryJson,updatedAt FROM CodeReview WHERE id=? ON CONFLICT(reviewId,headSha) DO NOTHING")
+        .bind(&review_id).execute(tx.conn()).await.map_err(storage)?;
+    crate::reporting::actor_audit_tx(
+        &mut tx,
+        actor,
+        "review.snapshot",
+        "CodeReview",
+        &review_id,
+        "Updated review snapshot",
+    )
+    .await?;
     tx.commit().await?;
 
     get_code_review(db, actor, &review_id).await
@@ -310,10 +353,13 @@ pub async fn get_code_review(
         String,
         Option<String>,
         i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
     )> = sqlx::query_as(
         r#"
         SELECT "id", "criterion", "severity", "filePath", "lineNumber", "headSha",
-               "message", "status", "dismissReason", "createdAt"
+               "message", "status", "dismissReason", "createdAt",reportedById,scanId,decidedById
         FROM "CodeReviewFinding"
         WHERE "reviewId" = ?
         ORDER BY "createdAt" ASC
@@ -324,6 +370,8 @@ pub async fn get_code_review(
     .await
     .map_err(storage)?;
 
+    let scan:Option<(String,String,Option<String>,i64,i64,i64)>=sqlx::query_as("SELECT id,engine,actorId,addedLines,findingCount,createdAt FROM CodeReviewScan WHERE reviewId=? AND headSha=? ORDER BY createdAt DESC LIMIT 1")
+     .bind(&id).bind(&head).fetch_optional(db.reader()).await.map_err(storage)?;
     Ok(json!({
         "id": id,
         "provider": provider,
@@ -347,7 +395,9 @@ pub async fn get_code_review(
             "resolvedAt": resolved.map(ms_to_iso),
             "createdAt": ms_to_iso(created),
         })).collect::<Vec<_>>(),
-        "findings": findings.into_iter().map(|(fid, crit, sev, path, line, sha, msg, st, reason, created)| json!({
+        "scan":scan.map(|(id,engine,actor,lines,count,created)|json!({"id":id,"engine":engine,"actorId":actor,"addedLines":lines,"findingCount":count,"createdAt":ms_to_iso(created)})),
+        "findings": findings.into_iter().map(|(fid, crit, sev, path, line, sha, msg, st, reason, created, author, scan, decided)| json!({
+            "reportedById":author,"scanId":scan,"decidedById":decided,
             "id": fid,
             "criterion": crit,
             "severity": sev,
@@ -494,7 +544,8 @@ pub async fn record_review_finding(
     if actor.role == Role::Guest {
         return Err(DomainError::forbidden("Guests cannot record findings"));
     }
-    if input.criterion.trim().is_empty()
+    if input.criterion.trim().starts_with("verk/")
+        || input.criterion.trim().is_empty()
         || input.message.trim().is_empty()
         || input.line_number < 1
         || input.file_path.trim().is_empty()
@@ -551,8 +602,8 @@ pub async fn record_review_finding(
         r#"
         INSERT INTO "CodeReviewFinding"
             ("id", "reviewId", "criterion", "severity", "filePath", "lineNumber",
-             "headSha", "message", "status", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+             "headSha", "message", "status", "createdAt", "updatedAt",reportedById)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)
         "#,
     )
     .bind(&id)
@@ -565,6 +616,7 @@ pub async fn record_review_finding(
     .bind(input.message.trim())
     .bind(now)
     .bind(now)
+    .bind(&actor.principal.user_id)
     .execute(tx.conn())
     .await
     .map_err(storage)?;
@@ -720,4 +772,197 @@ pub async fn approve_code_review(
     Ok(
         json!({ "id": review_id, "status": "approved", "headSha": head_sha, "approvedAt": ms_to_iso(now) }),
     )
+}
+
+const ENGINE: &str = "verk/diff-v1";
+struct Finding<'a> {
+    file: &'a str,
+    line: i64,
+    criterion: &'static str,
+    severity: &'static str,
+    message: &'static str,
+}
+fn invalid_diff() -> DomainError {
+    DomainError::validation(
+        "Supply a complete unified diff with file paths and matching hunk ranges",
+    )
+}
+fn range(raw: &str, prefix: char) -> DomainResult<(i64, i64)> {
+    let raw = raw.strip_prefix(prefix).ok_or_else(invalid_diff)?;
+    let (start, count) = raw.split_once(',').unwrap_or((raw, "1"));
+    let start = start.parse::<u32>().map_err(|_| invalid_diff())?;
+    let count = count.parse::<u32>().map_err(|_| invalid_diff())?;
+    if start == 0 && count != 0 {
+        return Err(invalid_diff());
+    }
+    Ok((start.into(), count.into()))
+}
+
+// Inspect only added lines. File names are labels and are never opened.
+fn inspect(diff: &str) -> DomainResult<(i64, Vec<Finding<'_>>)> {
+    let mut file = None;
+    let mut old_header = false;
+    let mut remaining = (0i64, 0i64);
+    let mut next = 0;
+    let mut lines = 0;
+    let mut hunks = 0;
+    let mut findings = Vec::new();
+    for line in diff.lines() {
+        if line.starts_with("\\ No newline at end of file") {
+            continue;
+        }
+        if remaining == (0, 0) {
+            if line.starts_with("diff --git ") {
+                file = None;
+                old_header = false;
+                continue;
+            }
+            if line.starts_with("--- ") {
+                old_header = true;
+                file = None;
+                continue;
+            }
+            if let Some(path) = line.strip_prefix("+++ ") {
+                if !old_header {
+                    return Err(invalid_diff());
+                }
+                let path = path.split('\t').next().unwrap_or_default().trim();
+                if path.is_empty() || path.len() > 1024 {
+                    return Err(invalid_diff());
+                }
+                file = Some(path.strip_prefix("b/").unwrap_or(path));
+                old_header = false;
+                continue;
+            }
+            if let Some(header) = line.strip_prefix("@@ ") {
+                let mut parts = header.split_whitespace();
+                let (_, old) = range(parts.next().ok_or_else(invalid_diff)?, '-')?;
+                let (start, new) = range(parts.next().ok_or_else(invalid_diff)?, '+')?;
+                if file.is_none() || parts.next() != Some("@@") || (old == 0 && new == 0) {
+                    return Err(invalid_diff());
+                }
+                hunks += 1;
+                remaining = (old, new);
+                next = start;
+                continue;
+            }
+            if line.starts_with(['+', '-', '@']) {
+                return Err(invalid_diff());
+            }
+            continue;
+        }
+        match line.as_bytes().first() {
+            Some(b'-') => remaining.0 -= 1,
+            Some(b' ') => {
+                remaining.0 -= 1;
+                remaining.1 -= 1;
+                next += 1;
+            }
+            Some(b'+') => {
+                let file = file.ok_or_else(invalid_diff)?;
+                if file == "/dev/null" {
+                    return Err(invalid_diff());
+                }
+                let body = &line[1..];
+                let trimmed = body.trim();
+                if trimmed.starts_with("<<<<<<< ")
+                    || trimmed == "======="
+                    || trimmed.starts_with(">>>>>>> ")
+                {
+                    findings.push(Finding {
+                        file,
+                        line: next,
+                        criterion: "verk/conflict-marker",
+                        severity: "error",
+                        message: "Resolve the merge conflict marker before approval.",
+                    });
+                }
+                if body.ends_with([' ', '\t']) {
+                    findings.push(Finding {
+                        file,
+                        line: next,
+                        criterion: "verk/trailing-space",
+                        severity: "info",
+                        message: "Check whether the trailing whitespace is intentional.",
+                    });
+                }
+                if trimmed.starts_with("debugger;")
+                    || trimmed.starts_with("dbg!(")
+                    || trimmed.starts_with("breakpoint()")
+                {
+                    findings.push(Finding {
+                        file,
+                        line: next,
+                        criterion: "verk/debug-statement",
+                        severity: "warning",
+                        message: "Check whether this debugging statement should ship.",
+                    });
+                }
+                if findings.len() > 500 {
+                    return Err(DomainError::validation(
+                        "Split this diff into smaller reviews before scanning",
+                    ));
+                }
+                lines += 1;
+                remaining.1 -= 1;
+                next += 1;
+            }
+            _ => return Err(invalid_diff()),
+        }
+        if remaining.0 < 0 || remaining.1 < 0 {
+            return Err(invalid_diff());
+        }
+    }
+    if hunks == 0 || remaining != (0, 0) || old_header {
+        return Err(invalid_diff());
+    }
+    Ok((lines, findings))
+}
+
+pub async fn scan(
+    db: &Database,
+    actor: &TeamActor,
+    review: &str,
+    head: &str,
+) -> DomainResult<Value> {
+    verk_domain::assert_role(actor.role, Role::Member)?;
+    let raw:String=sqlx::query_scalar("SELECT diffSummaryJson FROM CodeReview WHERE teamId=? AND id=? AND headSha=? AND status='open'")
+        .bind(&actor.team_id).bind(review).bind(head).fetch_optional(db.reader()).await.map_err(storage)?.ok_or_else(||DomainError::conflict("Refresh the open review",None))?;
+    let diff: String = serde_json::from_str(&raw).map_err(|_| invalid_diff())?;
+    let (lines, findings) = inspect(&diff)?;
+    let mut tx = db.begin_write().await?;
+    let now = now_ms();
+    let id = new_id();
+    let current:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM CodeReview WHERE id=? AND teamId=? AND headSha=? AND diffSummaryJson=? AND status='open')")
+        .bind(review).bind(&actor.team_id).bind(head).bind(&raw).fetch_one(tx.conn()).await.map_err(storage)?;
+    if !current {
+        return Err(DomainError::conflict(
+            "The revision changed during the scan",
+            None,
+        ));
+    }
+    if let Some(previous) = sqlx::query_scalar::<_, String>(
+        "SELECT id FROM CodeReviewScan WHERE reviewId=? AND headSha=? AND engine=?",
+    )
+    .bind(review)
+    .bind(head)
+    .bind(ENGINE)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(storage)?
+    {
+        tx.commit().await?;
+        return Ok(json!({"id":previous,"replayed":true}));
+    }
+    sqlx::query("INSERT INTO CodeReviewScan(id,reviewId,headSha,engine,actorId,addedLines,findingCount,createdAt) VALUES(?,?,?,?,?,?,?,?)")
+        .bind(&id).bind(review).bind(head).bind(ENGINE).bind(&actor.principal.user_id).bind(lines).bind(findings.len() as i64).bind(now).execute(tx.conn()).await.map_err(storage)?;
+    for f in findings {
+        sqlx::query("INSERT INTO CodeReviewFinding(id,reviewId,criterion,severity,filePath,lineNumber,headSha,message,reportedById,scanId,createdAt,updatedAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(new_id()).bind(review).bind(f.criterion).bind(f.severity).bind(f.file).bind(f.line).bind(head).bind(f.message)
+            .bind(&actor.principal.user_id).bind(&id).bind(now).bind(now).execute(tx.conn()).await.map_err(storage)?;
+    }
+    crate::reporting::actor_audit_tx(&mut tx, actor, "review.scan", "CodeReview", review, ENGINE)
+        .await?;
+    tx.commit().await?;
+    Ok(json!({"id":id,"replayed":false}))
 }

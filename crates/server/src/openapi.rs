@@ -121,7 +121,7 @@ pub fn build_openapi_document(base_url: &str) -> Value {
             "/api/teams/{teamId}/labels": { "get": { "tags": ["Issues"], "summary": "List labels" }, "post": { "tags": ["Issues"], "summary": "Create label" } },
             "/api/teams/{teamId}/workflow": { "get": { "tags": ["Workflow"], "summary": "List workflow statuses" }, "post": { "tags": ["Workflow"], "summary": "Create workflow status (Admin)" } },
             "/api/teams/{teamId}/triage": { "get": { "tags": ["Workflow"], "summary": "List triage queue" } },
-            "/api/teams/{teamId}/triage/{issueId}": { "post": { "tags": ["Workflow"], "summary": "Accept, decline, duplicate, or snooze triage issue" } },
+            "/api/teams/{teamId}/triage/{issueId}": { "post": { "tags": ["Workflow"], "summary": "Accept, decline, duplicate, snooze or wake a triage issue" } },
             "/api/teams/{teamId}/automations": { "get": { "tags": ["Workflow"], "summary": "List automations (Admin)" }, "post": { "tags": ["Workflow"], "summary": "Create automation (Admin)" } },
             "/api/teams/{teamId}/views": { "get": { "tags": ["Search"], "summary": "List saved views" }, "post": { "tags": ["Search"], "summary": "Create saved view" } },
             "/api/teams/{teamId}/search": { "get": { "tags": ["Search"], "summary": "SQLite FTS5 full-text search" } },
@@ -153,7 +153,7 @@ pub fn build_openapi_document(base_url: &str) -> Value {
             "/api/teams/{teamId}/uploads": { "post": { "tags": ["Files"], "summary": "Multipart file upload (max 25 MB)" } },
             "/api/files/{key}": { "get": { "tags": ["Files"], "summary": "Stream authenticated local file (traversal-guarded)" } },
             "/api/teams/{teamId}/graphql": { "post": { "tags": ["GraphQL"], "summary": "Team GraphQL schema endpoint" } },
-            "/api/graphql": { "post": { "tags": ["GraphQL"], "summary": "Linear-compatible GraphQL schema endpoint" } },
+            "/api/graphql": { "post": { "tags": ["GraphQL"], "summary": "Native GraphQL. Select connections using X-Verk-GraphQL-Profile set to linear." } },
             "/api/mcp": { "post": { "tags": ["MCP"], "summary": "Streamable HTTP MCP JSON-RPC 2.0 endpoint (?tools=all|core|linear|readonly)" } },
             "/api/mcp/readonly": { "post": { "tags": ["MCP"], "summary": "Read-only Streamable HTTP MCP endpoint" } }
         }
@@ -182,6 +182,7 @@ pub fn build_openapi_document(base_url: &str) -> Value {
                 "operationId".to_string(),
                 Value::String(operation_id(route.method.as_openapi_str(), path.as_ref())),
             );
+        workflow_contract(&mut operation, method, path.as_ref());
         ensure_operation_contract(&mut operation, path.as_ref());
 
         paths
@@ -276,4 +277,118 @@ fn operation_id(method: &str, path: &str) -> String {
         }
     }
     id.trim_end_matches('_').to_string()
+}
+
+// Preserve catalog-derived method names and path parameters.
+fn workflow_contract(op: &mut Value, method: &str, path: &str) {
+    if path == "/api/graphql" || path == "/api/graphql/linear" || path.ends_with("/graphql") {
+        op["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","required":["query"],"properties":{"query":{"type":"string"},"operationName":{"type":"string"},"variables":{"type":"object"}}}}}});
+        if path == "/api/graphql" {
+            op["parameters"] = json!([{"name":"X-Verk-GraphQL-Profile","in":"header","schema":{"type":"string","enum":["linear"]}},{"name":"X-Verk-Team-Id","in":"header","schema":{"type":"string"}}]);
+        }
+        if path == "/api/graphql/linear" {
+            op["summary"] = json!("Connection-based GraphQL for accessible teams");
+            op["parameters"] =
+                json!([{"name":"X-Verk-Workspace-Id","in":"header","schema":{"type":"string"}}]);
+        }
+        return;
+    }
+    let Some(route) = path.strip_prefix("/api/teams/{teamId}/") else {
+        return;
+    };
+    if route == "issues" && method == "get" {
+        op["parameters"] = Value::Array(
+            [
+                "status",
+                "priority",
+                "search",
+                "assigneeId",
+                "projectId",
+                "cycleId",
+                "parentId",
+                "titleContains",
+                "titleEquals",
+                "workflowStatusId",
+                "limit",
+                "offset",
+                "includeArchived",
+                "rootsOnly",
+            ]
+            .into_iter()
+            .map(|name| {
+                let kind = match name {
+                    "offset" | "limit" => "integer",
+                    "includeArchived" | "rootsOnly" => "boolean",
+                    _ => "string",
+                };
+                json!({"name":name,"in":"query","schema":{"type":kind}})
+            })
+            .collect(),
+        );
+        return;
+    }
+    if route == "triage" && method == "get" {
+        op["parameters"] =
+            json!([{"name":"snoozed","in":"query","schema":{"type":"boolean","default":false}}]);
+        return;
+    }
+    if route == "import/archive" {
+        op["summary"] =
+            json!("Preview a version 2 ZIP or restore the matching preview into an empty team");
+        op["security"] = json!([{"cookieAuth":[]}]);
+        op["parameters"] = json!([{"in":"header","name":"X-Verk-Restore-Sha256","schema":{"type":"string","pattern":"^[0-9a-f]{64}$"},"description":"Omit for preview. Supply the archive digest to apply."}]);
+        op["requestBody"] = json!({"required":true,"content":{"application/zip":{"schema":{"type":"string","format":"binary"}}}});
+        return;
+    }
+    let summary = match (route, method) {
+        ("issue-lifecycle", "get") => "Get daily issue cleanup rules and preview",
+        ("issue-lifecycle", "post") => "Preview proposed daily cleanup rules",
+        ("issue-lifecycle", "put") => "Save daily cleanup rules",
+        ("triage/policy", "get") => "Get team rotation, active owner and response settings",
+        ("triage/policy", "put") => "Update the triage rotation and response settings",
+        ("cycles/{cycleId}/capacity", "get") => "Get team capacity and visible daily cycle scope",
+        ("cycles/{cycleId}/capacity", "put") => "Replace capacity, exceptions and skipped weeks",
+        ("reviews/{review}/scan", "post") => "Scan added lines of a pinned unified diff",
+        ("agent/grant", "put") => "Grant or revoke the built-in checklist skill",
+        ("agent/runs", "post") => "Queue a local checklist draft",
+        ("agent/runs", "get") => "List visible runs and grant information",
+        ("agent/runs/{run}", "patch") => "Resume, cancel, approve or reject a run",
+        ("automations/simulate", "post") => "Preview a rule in a rolled-back transaction",
+        ("automations/order", "put") => "Set the complete rule priority order",
+        _ => return,
+    };
+    op["summary"] = json!(summary);
+    op["security"] = json!([{"cookieAuth":[]}]);
+    if method == "get" {
+        return;
+    }
+    let schema = match route {
+        "issue-lifecycle" => {
+            json!({"type":"object","properties":{"revision":{"type":"integer"},"closeDays":{"type":["integer","null"],"minimum":1,"maximum":3650},"archiveDays":{"type":["integer","null"],"minimum":1,"maximum":3650}},"required":["revision","closeDays","archiveDays"]})
+        }
+        "triage/policy" => {
+            json!({"type":"object","properties":{"revision":{"type":"integer"},"rotation":{"type":"array","items":{"type":"string"},"uniqueItems":true},"holidays":{"type":"array","items":{"type":"string"},"uniqueItems":true},"required":{"type":"array","items":{"type":"string"},"uniqueItems":true},"slaHours":{"type":["integer","null"],"minimum":1,"maximum":8760}},"required":["revision","rotation","holidays","required","slaHours"]})
+        }
+        "cycles/{cycleId}/capacity" => {
+            json!({"type":"object","properties":{"version":{"type":"integer"},"skipWeeks":{"type":"integer","minimum":0,"maximum":52},"exceptionDates":{"type":"array","items":{"type":"string"},"uniqueItems":true},"members":{"type":"array","items":{"type":"object","properties":{"userId":{"type":"string"},"points":{"type":"integer"},"daysOff":{"type":"integer"}},"required":["userId","points","daysOff"]}}},"required":["version","skipWeeks","exceptionDates","members"]})
+        }
+        "reviews/{review}/scan" => {
+            json!({"type":"object","properties":{"expectedHeadSha":{"type":"string"}},"required":["expectedHeadSha"]})
+        }
+        "agent/grant" => {
+            json!({"oneOf":[{"type":"object","properties":{"version":{"type":"string"},"days":{"type":"integer","minimum":1,"maximum":90}},"required":["version","days"]},{"type":"object","properties":{"version":{"type":"string"},"revokeId":{"type":"string"}},"required":["version","revokeId"]}]})
+        }
+        "agent/runs" => {
+            json!({"type":"object","properties":{"grantId":{"type":"string"},"issue":{"type":"string"},"revision":{"type":"integer"},"requestId":{"type":"string"}},"required":["grantId","issue","revision","requestId"]})
+        }
+        "agent/runs/{run}" => {
+            json!({"type":"object","properties":{"action":{"type":"string","enum":["cancel","resume","approve","reject"]},"reason":{"type":"string"}},"required":["action"]})
+        }
+        "automations/order" => json!({"type":"array","items":{"type":"string"},"uniqueItems":true}),
+        "automations/simulate" => {
+            json!({"type":"object","properties":{"trigger":{"type":"string"},"issueId":{"type":"string"},"actions":{"type":"array","items":{"type":"object"}},"conditions":{}},"required":["trigger","issueId","actions"]})
+        }
+        _ => return,
+    };
+    op["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":schema}}});
 }

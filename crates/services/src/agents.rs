@@ -560,7 +560,7 @@ pub async fn save_tool_idempotency(
     let now = now_ms();
     let expires = now + 24 * 60 * 60 * 1000;
     let mut tx = db.begin_write().await?;
-    let _ = sqlx::query(
+    sqlx::query(
         r#"
         INSERT OR REPLACE INTO "ToolIdempotencyKey"
             ("id", "teamId", "tool", "key", "argsHash", "status", "result", "createdAt", "expiresAt")
@@ -576,7 +576,7 @@ pub async fn save_tool_idempotency(
     .bind(now)
     .bind(expires)
     .execute(tx.conn())
-    .await;
+    .await.map_err(|e|DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
     Ok(())
 }

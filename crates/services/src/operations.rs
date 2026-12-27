@@ -48,8 +48,10 @@ pub async fn run_daily_maintenance(db: &Database) -> DomainResult<Value> {
 
     tx.commit().await?;
     let retention = crate::governance::enforce_retention(db, now).await?;
+    let issues = crate::issues::lifecycle::run(db, now).await?;
     Ok(serde_json::json!({
         "prunedSessions": sessions,
+        "issuesUpdated":issues,
         "prunedEvents": events,
         "prunedJobs": jobs,
         "prunedImportRuns": retention["prunedImportRuns"],

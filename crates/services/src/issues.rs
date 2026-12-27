@@ -1,3 +1,5 @@
+#[path = "issue_lifecycle.rs"]
+pub mod lifecycle;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use verk_db::{
@@ -107,6 +109,9 @@ pub struct UpdateIssueInput {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListIssuesFilter {
+    pub workflow_status_id: Option<String>,
+    pub title_contains: Option<String>,
+    pub title_equals: Option<String>,
     pub parent_id: Option<String>,
     pub roots_only: Option<bool>,
     pub status: Option<String>,
@@ -259,84 +264,56 @@ async fn fetch_labels_for_issue(db: &Database, issue_id: &str) -> Vec<Value> {
         .collect()
 }
 
-pub async fn list_issues(
-    db: &Database,
-    actor: &TeamActor,
-    filter: ListIssuesFilter,
-) -> DomainResult<Vec<IssueDto>> {
-    actor.principal.require_scope("issues:read")?;
-    let include_archived = filter.include_archived.unwrap_or(false);
-    let limit = filter.limit.unwrap_or(200).clamp(1, 500);
-    let offset = filter.offset.unwrap_or(0).max(0);
-
-    let mut sql = format!(
-        r#"{ISSUE_SELECT} WHERE "teamId" = ? AND "id" NOT IN (SELECT "issueId" FROM "IssueDeletion" WHERE "purgedAt" IS NULL)"#
-    );
-    // Apply visibility before LIMIT/OFFSET. Otherwise a page of restricted
-    // issues can conceal subsequent pages from a caller.
+// Keep connection counts and native pagination under the same visibility predicates.
+fn issue_query<'a>(
+    base: &str,
+    actor: &'a TeamActor,
+    filter: &'a ListIssuesFilter,
+) -> sqlx::QueryBuilder<'a, sqlx::Sqlite> {
+    let mut q = sqlx::QueryBuilder::new(base.to_owned());
+    q.push(" WHERE teamId=")
+        .push_bind(&actor.team_id)
+        .push(" AND id NOT IN (SELECT issueId FROM IssueDeletion WHERE purgedAt IS NULL)");
     if !actor.role.satisfies(Role::Admin) {
-        sql.push_str(r#" AND ("visibility"<>'RESTRICTED' OR "creatorId"=? OR "assigneeId"=?)"#);
+        q.push(" AND (visibility<>'RESTRICTED' OR creatorId=")
+            .push_bind(&actor.principal.user_id)
+            .push(" OR assigneeId=")
+            .push_bind(&actor.principal.user_id)
+            .push(")");
     }
     if actor.role == Role::Guest && !actor.guest_project_ids.is_empty() {
-        sql.push_str(r#" AND "projectId" IN (SELECT value FROM json_each(?))"#);
-    }
-    if filter.parent_id.is_some() {
-        sql.push_str(r#" AND "parentId"=?"#);
+        q.push(" AND projectId IN (SELECT value FROM json_each(")
+            .push_bind(serde_json::json!(actor.guest_project_ids).to_string())
+            .push("))");
     }
     if filter.roots_only.unwrap_or(false) {
-        sql.push_str(r#" AND "parentId" IS NULL"#);
+        q.push(" AND parentId IS NULL");
     }
-    if !include_archived {
-        sql.push_str(r#" AND "archivedAt" IS NULL"#);
+    if !filter.include_archived.unwrap_or(false) {
+        q.push(" AND archivedAt IS NULL");
     }
-    if filter.status.is_some() {
-        sql.push_str(r#" AND "status" = ?"#);
+    for (column, value) in [
+        ("parentId", &filter.parent_id),
+        ("assigneeId", &filter.assignee_id),
+        ("cycleId", &filter.cycle_id),
+        ("projectId", &filter.project_id),
+        ("workflowStatusId", &filter.workflow_status_id),
+        ("title", &filter.title_equals),
+    ] {
+        if let Some(v) = value {
+            q.push(" AND ").push(column).push("=").push_bind(v);
+        }
     }
-    if filter.priority.is_some() {
-        sql.push_str(r#" AND "priority" = ?"#);
+    if let Some(v) = &filter.status {
+        q.push(" AND status=").push_bind(v.to_uppercase());
     }
-    if filter.assignee_id.is_some() {
-        sql.push_str(r#" AND "assigneeId" = ?"#);
+    if let Some(v) = &filter.priority {
+        q.push(" AND priority=").push_bind(v.to_uppercase());
     }
-    if filter.project_id.is_some() {
-        sql.push_str(r#" AND "projectId" = ?"#);
-    }
-    if filter.cycle_id.is_some() {
-        sql.push_str(r#" AND "cycleId" = ?"#);
-    }
-    if filter.search.as_ref().is_some_and(|s| !s.trim().is_empty()) {
-        sql.push_str(
-            r#" AND (lower("title") LIKE ? OR lower("description") LIKE ? OR "number"=?)"#,
-        );
-    }
-    sql.push_str(r#" ORDER BY "order" ASC, "number" DESC LIMIT ? OFFSET ?"#);
-
-    let mut q = sqlx::query_as::<_, IssueRow>(&sql).bind(&actor.team_id);
-    if !actor.role.satisfies(Role::Admin) {
-        q = q
-            .bind(&actor.principal.user_id)
-            .bind(&actor.principal.user_id);
-    }
-    if actor.role == Role::Guest && !actor.guest_project_ids.is_empty() {
-        q = q.bind(serde_json::json!(actor.guest_project_ids).to_string());
-    }
-    if let Some(parent) = &filter.parent_id {
-        q = q.bind(parent);
-    }
-    if let Some(s) = &filter.status {
-        q = q.bind(s.to_uppercase());
-    }
-    if let Some(p) = &filter.priority {
-        q = q.bind(p.to_uppercase());
-    }
-    if let Some(a) = &filter.assignee_id {
-        q = q.bind(a);
-    }
-    if let Some(pr) = &filter.project_id {
-        q = q.bind(pr);
-    }
-    if let Some(c) = &filter.cycle_id {
-        q = q.bind(c);
+    if let Some(v) = &filter.title_contains {
+        q.push(" AND instr(lower(title),lower(")
+            .push_bind(v)
+            .push(")) > 0");
     }
     if let Some(search) = filter.search.as_ref().filter(|s| !s.trim().is_empty()) {
         let pattern = format!("%{}%", search.trim().to_lowercase());
@@ -346,11 +323,43 @@ pub async fn list_issues(
                     .is_none_or(|k| k.eq_ignore_ascii_case(&actor.team_key))
             })
             .map(|(_, n)| n);
-        q = q.bind(pattern.clone()).bind(pattern).bind(number);
+        q.push(" AND (lower(title) LIKE ")
+            .push_bind(pattern.clone())
+            .push(" OR lower(description) LIKE ")
+            .push_bind(pattern)
+            .push(" OR number=")
+            .push_bind(number)
+            .push(")");
     }
-    q = q.bind(limit).bind(offset);
+    q
+}
 
+pub async fn count_filtered_issues(
+    db: &Database,
+    actor: &TeamActor,
+    filter: &ListIssuesFilter,
+) -> DomainResult<i64> {
+    actor.principal.require_scope("issues:read")?;
+    issue_query("SELECT COUNT(*) FROM Issue", actor, filter)
+        .build_query_scalar::<i64>()
+        .fetch_one(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))
+}
+
+pub async fn list_issues(
+    db: &Database,
+    actor: &TeamActor,
+    filter: ListIssuesFilter,
+) -> DomainResult<Vec<IssueDto>> {
+    actor.principal.require_scope("issues:read")?;
+    let mut q = issue_query(ISSUE_SELECT, actor, &filter);
+    q.push(r#" ORDER BY "order" ASC, number DESC LIMIT "#)
+        .push_bind(filter.limit.unwrap_or(200).clamp(1, 500))
+        .push(" OFFSET ")
+        .push_bind(filter.offset.unwrap_or(0).max(0));
     let rows = q
+        .build_query_as::<IssueRow>()
         .fetch_all(db.reader())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -606,10 +615,38 @@ async fn validate_parent_tx(
     Ok(())
 }
 
+async fn validate_issue_refs(
+    tx: &mut verk_db::WriteTx,
+    team: &str,
+    assignee: Option<&str>,
+    project: Option<&str>,
+    cycle: Option<&str>,
+    labels: Option<&[String]>,
+) -> DomainResult<()> {
+    if assignee.is_none() && project.is_none() && cycle.is_none() && labels.is_none() {
+        return Ok(());
+    }
+    let valid:bool=sqlx::query_scalar(r#"
+       SELECT (?2 IS NULL OR EXISTS(SELECT 1 FROM Membership m JOIN User u ON u.id=m.userId WHERE m.teamId=?1 AND u.id=?2 AND u.disabled=0))
+       AND (?3 IS NULL OR EXISTS(SELECT 1 FROM Project WHERE teamId=?1 AND id=?3))
+       AND (?4 IS NULL OR EXISTS(SELECT 1 FROM Cycle WHERE teamId=?1 AND id=?4))
+       AND NOT EXISTS(SELECT 1 FROM json_each(?5) j WHERE NOT EXISTS (
+          SELECT 1 FROM Label l JOIN Team t ON t.workspaceId=l.workspaceId
+          WHERE l.id=j.value AND t.id=?1 AND (l.teamId=?1 OR l.teamId IS NULL)
+          AND l.retiredAt IS NULL AND l.isGroup=0))
+    "#).bind(team).bind(assignee).bind(project).bind(cycle).bind(serde_json::json!(labels.unwrap_or_default()).to_string()).fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    if !valid {
+        return Err(DomainError::validation(
+            "Choose an active team member, project, cycle and labels available to this team",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) async fn create_issue_tx(
     tx: &mut verk_db::WriteTx,
     actor: &TeamActor,
-    input: CreateIssueInput,
+    mut input: CreateIssueInput,
 ) -> DomainResult<(String, crate::events::DomainEventRecord)> {
     actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
@@ -618,6 +655,15 @@ pub(crate) async fn create_issue_tx(
         return Err(DomainError::validation("Issue title is required"));
     }
 
+    validate_issue_refs(
+        tx,
+        &actor.team_id,
+        input.assignee_id.as_deref(),
+        input.project_id.as_deref(),
+        input.cycle_id.as_deref(),
+        input.label_ids.as_deref(),
+    )
+    .await?;
     let priority = if let Some(pv) = input.priority_value {
         Priority::from_linear_value(pv)?
     } else if let Some(p) = &input.priority {
@@ -646,7 +692,12 @@ pub(crate) async fn create_issue_tx(
     let started_at = (status == IssueStatus::InProgress).then_some(now);
     let completed_at = (status == IssueStatus::Done).then_some(now);
     let canceled_at = (status == IssueStatus::Cancelled).then_some(now);
-    let triage_at = input.to_triage.unwrap_or(false).then_some(now);
+    let triage_at =
+        (input.to_triage.unwrap_or(false) && completed_at.is_none() && canceled_at.is_none())
+            .then_some(now);
+    if triage_at.is_some() && input.assignee_id.is_none() && visibility == "TEAM" {
+        input.assignee_id = crate::triage::assignee(tx, &actor.team_id, now).await?;
+    }
 
     // Atomically increment team's issueCounter inside the serialized write tx
     let (next_number,): (i64,) = sqlx::query_as(
@@ -719,13 +770,14 @@ pub(crate) async fn create_issue_tx(
 
     if let Some(label_ids) = &input.label_ids {
         for lid in label_ids {
-            let _ = sqlx::query(
+            sqlx::query(
                 r#"INSERT OR IGNORE INTO "IssueLabel" ("issueId", "labelId") VALUES (?, ?)"#,
             )
             .bind(&issue_id)
             .bind(lid)
             .execute(tx.conn())
-            .await;
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
         }
     }
 
@@ -954,6 +1006,32 @@ pub(crate) async fn complete_merged_issue_tx(
     .map(Some)
 }
 
+pub(crate) async fn automated_update_tx(
+    tx: &mut verk_db::WriteTx,
+    team: &str,
+    id: &str,
+    patch: UpdateIssueInput,
+) -> DomainResult<crate::events::DomainEventRecord> {
+    let old = sqlx::query_as::<_, IssueRow>(&format!(
+        "{ISSUE_SELECT} WHERE id=? AND teamId=? AND archivedAt IS NULL"
+    ))
+    .bind(id)
+    .bind(team)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?
+    .ok_or_else(|| DomainError::not_found("Issue unavailable"))?;
+    let mut event = apply_update_tx(tx, &old, patch, None).await?;
+    event.payload["automated"] = Value::Bool(true);
+    sqlx::query("UPDATE DomainEvent SET payload=? WHERE id=?")
+        .bind(event.payload.to_string())
+        .bind(&event.id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    Ok(event)
+}
+
 async fn apply_update_tx(
     tx: &mut verk_db::WriteTx,
     old: &IssueRow,
@@ -977,6 +1055,15 @@ async fn apply_update_tx(
         ));
     }
 
+    validate_issue_refs(
+        tx,
+        &old.team_id,
+        input.assignee_id.as_ref().and_then(|v| v.as_deref()),
+        input.project_id.as_ref().and_then(|v| v.as_deref()),
+        input.cycle_id.as_ref().and_then(|v| v.as_deref()),
+        input.label_ids.as_deref(),
+    )
+    .await?;
     let now = now_ms();
     let new_title = input
         .title
@@ -1062,7 +1149,11 @@ async fn apply_update_tx(
         &old.team_id,
         old.archived_at,
         TriageClockFields {
-            triage_at: old.triage_at,
+            triage_at: if matches!(new_status.as_str(), "DONE" | "CANCELLED") {
+                None
+            } else {
+                old.triage_at
+            },
             triage_elapsed_hours: old.triage_elapsed_hours,
             triage_escalated_at: old.triage_escalated_at,
             triage_snoozed_at: old.triage_snoozed_at,
@@ -1119,13 +1210,14 @@ async fn apply_update_tx(
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
         for lid in label_ids {
-            let _ = sqlx::query(
+            sqlx::query(
                 r#"INSERT OR IGNORE INTO "IssueLabel" ("issueId", "labelId") VALUES (?, ?)"#,
             )
             .bind(&old.id)
             .bind(lid)
             .execute(tx.conn())
-            .await;
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
         }
     }
 
@@ -1271,11 +1363,26 @@ pub async fn archive_issue_checked(
             Some(old.revision),
         ));
     }
+    if old.archived_at.is_some() == archive {
+        return get_issue(db, actor, &old.id).await;
+    }
+    let mut tx = db.begin_write().await?;
+    let event = change_archive_tx(&mut tx, &old, archive, Some(&actor.principal.user_id)).await?;
+    tx.commit().await?;
+    dispatch_domain_event(db, webhook_allow_private, &event).await;
+    get_issue(db, actor, &old.id).await
+}
+
+async fn change_archive_tx(
+    tx: &mut verk_db::WriteTx,
+    old: &IssueRow,
+    archive: bool,
+    user: Option<&str>,
+) -> DomainResult<crate::events::DomainEventRecord> {
     let now = now_ms();
     let new_archived = archive.then_some(now);
 
-    let mut tx = db.begin_write().await?;
-    guard_issue_tx(&mut tx, &old.id, &actor.team_id, old.revision).await?;
+    guard_issue_tx(tx, &old.id, &old.team_id, old.revision).await?;
     sqlx::query(
         r#"
         UPDATE "Issue"
@@ -1284,7 +1391,7 @@ pub async fn archive_issue_checked(
         "#,
     )
     .bind(new_archived)
-    .bind(archive.then_some(actor.principal.user_id.as_str()))
+    .bind(user.filter(|_| archive))
     .bind(now)
     .bind(&old.id)
     .execute(tx.conn())
@@ -1292,7 +1399,7 @@ pub async fn archive_issue_checked(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     if archive {
-        crate::schedules::archive_tx(&mut tx, &old.id).await?;
+        crate::schedules::archive_tx(tx, &old.id).await?;
         // Explicit trigger 5: revoke customer progress links when archiving an issue
         revoke_linked_progress(tx.conn(), ProgressTarget::Issue, &old.id).await?;
     }
@@ -1315,19 +1422,17 @@ pub async fn archive_issue_checked(
     };
     let event = record_domain_event_tx(
         tx.conn(),
-        &actor.team_id,
-        Some(&actor.workspace_id),
+        &old.team_id,
+        None,
         event_type,
-        Some(&actor.principal.user_id),
+        user,
         "issue",
         Some(&old.id),
         serde_json::json!({ "id": old.id, "number": old.number, "title": old.title }),
     )
     .await?;
 
-    tx.commit().await?;
-    dispatch_domain_event(db, webhook_allow_private, &event).await;
-    get_issue(db, actor, &old.id).await
+    Ok(event)
 }
 
 pub async fn delete_issue(
@@ -1552,6 +1657,7 @@ pub async fn add_comment(
     parent_id: Option<&str>,
     webhook_allow_private: bool,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("issues:write")?;
     let issue = get_issue(db, actor, issue_ref).await?;
     let clean = body.trim();
     if clean.is_empty() {
@@ -1560,6 +1666,19 @@ pub async fn add_comment(
     let id = new_id();
     let now = now_ms();
     let mut tx = db.begin_write().await?;
+    guard_issue_tx(&mut tx, &issue.id, &actor.team_id, issue.revision).await?;
+    if let Some(parent) = parent_id {
+        let valid: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Comment WHERE id=? AND issueId=?)")
+                .bind(parent)
+                .bind(&issue.id)
+                .fetch_one(tx.conn())
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if !valid {
+            return Err(DomainError::not_found("Parent comment unavailable"));
+        }
+    }
     sqlx::query(
         r#"
         INSERT INTO "Comment"

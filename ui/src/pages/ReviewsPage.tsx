@@ -1,3 +1,4 @@
+import {locale as regionalLocale} from "../lib/localization";
 import { useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,6 +19,14 @@ type Review = {
 type Anchor = { id: string; filePath: string; lineNumber: number; headSha: string };
 type Detail = Review & {
   diffSummary: string;
+  scan?: {
+    id: string;
+    engine: string;
+    actorId?: string;
+    addedLines: number;
+    findingCount: number;
+    createdAt: string;
+  };
   threads: (Anchor & { body: string; resolvedAt: string | null })[];
   findings: (Anchor & {
     criterion: string;
@@ -25,6 +34,9 @@ type Detail = Review & {
     severity: string;
     status: string;
     dismissReason?: string;
+    reportedById?: string;
+    scanId?: string;
+    decidedById?: string;
   })[];
 };
 type Command = { path: string; body?: unknown; method?: string; after?: () => void };
@@ -310,6 +322,28 @@ function ReviewBody({
         <pre className="max-h-96 overflow-auto rounded-md bg-background p-3 font-mono text-xs">
           {typeof r.diffSummary === "string" ? r.diffSummary : "No diff supplied."}
         </pre>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className={hint}>
+            Local review checks added lines for conflict markers, debugging statements and trailing
+            whitespace.
+          </p>
+          {open && !r.scan && (
+            <Button
+              size="xs"
+              disabled={busy || typeof r.diffSummary !== "string" || !r.diffSummary.trim()}
+              onClick={() => submit({ path: "/scan", body: { expectedHeadSha: r.headSha } })}
+            >
+              Scan unified diff
+            </Button>
+          )}
+        </div>
+        {r.scan && (
+          <p className={hint + " break-all"}>
+            {r.scan.engine} · {r.scan.addedLines.toLocaleString(regionalLocale)} added lines ·{" "}
+            {r.scan.findingCount.toLocaleString(regionalLocale)} findings · {new Date(r.scan.createdAt).toLocaleString(regionalLocale)}{" "}
+            · Requested by {r.scan.actorId ?? "former member"}
+          </p>
+        )}
       </div>
       <section className={card}>
         <h3 className="font-semibold">Discussion and findings</h3>
@@ -318,7 +352,7 @@ function ReviewBody({
           <div key={t.id} className="space-y-1 border-t border-separator pt-3 break-words">
             <p className={hint}>
               {t.filePath} · line {t.lineNumber}
-              {t.headSha !== r.headSha ? " ? previous revision" : ""}
+              {t.headSha !== r.headSha ? " · previous revision" : ""}
             </p>
             <p className="whitespace-pre-wrap">{t.body}</p>
             {t.resolvedAt ? (
@@ -335,11 +369,18 @@ function ReviewBody({
         {r.findings.map((f) => (
           <div className="space-y-2 border-t border-separator pt-3 break-words" key={f.id}>
             <p className={hint}>
-              {f.filePath} · line {f.lineNumber} · {f.severity} ? {f.status}
+              {f.filePath} · line {f.lineNumber} · {f.severity} · {f.status}{" "}
+              {f.headSha !== r.headSha ? "· previous revision" : ""}
             </p>
             <p>
               <strong>{f.criterion}</strong> {f.message}
             </p>
+            {f.reportedById && (
+              <p className={hint + " break-all"}>
+                {f.scanId ? "Scan requested" : "Reported"} by {f.reportedById}
+                {f.decidedById ? " · Decision by " + f.decidedById : ""}
+              </p>
+            )}
             {f.dismissReason && <p className={hint}>{f.dismissReason}</p>}
             {open && f.status === "open" && (
               <form

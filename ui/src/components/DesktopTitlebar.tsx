@@ -1,3 +1,4 @@
+import {locale as regionalLocale} from "../lib/localization";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -123,7 +124,7 @@ export function DesktopTitlebar() {
         toast({
           title: "Database backup saved",
           description: res?.bytes
-            ? `${Math.ceil(res.bytes / 1024).toLocaleString()} KB verified on this device.`
+            ? `${Math.ceil(res.bytes / 1024).toLocaleString(regionalLocale)} KB verified on this device.`
             : undefined,
           tone: "success",
         });

@@ -1,3 +1,5 @@
+import {locale as regionalLocale} from "../lib/localization";
+import { DelegatedWork } from "../components/DelegatedWork";
 import { LocalAssistance } from "../components/WorkspaceControls";
 import { ProposalReview } from "../components/ProposalReview";
 import { ProjectPhases } from "../components/ProjectPhases";
@@ -179,17 +181,13 @@ export function ProjectsPage() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <StatusIcon size={14} status={p.status} />
-                        <span className="truncate text-[13px] font-semibold text-foreground">
-                          {p.name}
-                        </span>
+                        <span className="truncate text-[13px] font-semibold text-foreground">{p.name}</span>
                       </div>
                       <Badge mono tone={healthTone(p.status)}>
                         {statusLabel(p.status)}
                       </Badge>
                     </div>
-                    {p.summary && (
-                      <p className="mt-2 line-clamp-2 text-[12px] text-muted">{p.summary}</p>
-                    )}
+                    {p.summary && <p className="mt-2 line-clamp-2 text-[12px] text-muted">{p.summary}</p>}
                     <div className="mt-auto pt-4">
                       <div className="flex items-center text-[12px] text-muted">
                         <span className="inline-flex items-center gap-1">
@@ -238,9 +236,7 @@ export function ProjectsPage() {
             <ProjectPhases key={active.id} team={team} projectId={active.id} />
 
             <section>
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                Milestones
-              </h3>
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">Milestones</h3>
               <div className="mt-2 space-y-1.5">
                 {(milestonesQuery.data?.milestones ?? []).map((m) => (
                   <div
@@ -250,9 +246,7 @@ export function ProjectsPage() {
                     <IconCheck className="text-accent" size={12} />
                     <span className="flex-1 truncate font-medium text-foreground">{m.name}</span>
                     {m.targetDate && (
-                      <span className="font-mono text-[11px] text-muted">
-                        {m.targetDate.slice(0, 10)}
-                      </span>
+                      <span className="font-mono text-[11px] text-muted">{m.targetDate.slice(0, 10)}</span>
                     )}
                   </div>
                 ))}
@@ -273,12 +267,7 @@ export function ProjectsPage() {
                   placeholder="Add milestone…"
                   value={milestoneName}
                 />
-                <Button
-                  loading={addMilestone.isPending}
-                  size="sm"
-                  type="submit"
-                  variant="secondary"
-                >
+                <Button loading={addMilestone.isPending} size="sm" type="submit" variant="secondary">
                   Add
                 </Button>
               </form>
@@ -324,17 +313,12 @@ export function ProjectsPage() {
 
               <div className="mt-3 space-y-2">
                 {(updatesQuery.data?.updates ?? []).map((u) => (
-                  <div
-                    key={u.id}
-                    className="rounded-lg border border-separator bg-overlay p-3 shadow-card"
-                  >
+                  <div key={u.id} className="rounded-lg border border-separator bg-overlay p-3 shadow-card">
                     <div className="flex items-center justify-between">
                       <Badge dot tone={healthTone(u.health)}>
                         {healthLabel(u.health)}
                       </Badge>
-                      <span className="text-[11px] text-muted">
-                        {formatRelativeTime(u.createdAt)}
-                      </span>
+                      <span className="text-[11px] text-muted">{formatRelativeTime(u.createdAt)}</span>
                     </div>
                     <p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed text-foreground">
                       {u.body}
@@ -410,10 +394,13 @@ export function AgentsPage() {
   const generateSnapshot = async () => {
     setGenerating(true);
     try {
-      const res = await apiFetch<Omit<NonNullable<typeof snapshot>, "teamId">>(`/api/teams/${team.id}/agent/context`, {
-        method: "POST",
-        body: JSON.stringify({ kind: "team", targetId: team.id, tokenBudget: Number(budget) }),
-      });
+      const res = await apiFetch<Omit<NonNullable<typeof snapshot>, "teamId">>(
+        `/api/teams/${team.id}/agent/context`,
+        {
+          method: "POST",
+          body: JSON.stringify({ kind: "team", targetId: team.id, tokenBudget: Number(budget) }),
+        },
+      );
       setSnapshot({ ...res, teamId: team.id });
       toast({ title: "Agent brief generated", tone: "success" });
     } finally {
@@ -446,9 +433,15 @@ export function AgentsPage() {
           >
             <label className="text-[12px] text-muted">
               Token limit
-              <input type="number" min={256} max={128000} required
+              <input
+                type="number"
+                min={256}
+                max={128000}
+                required
                 className="ml-2 w-24 rounded-md border border-separator bg-field-background px-2 py-1 text-foreground"
-                value={budget} onChange={(event) => setBudget(event.target.value)} />
+                value={budget}
+                onChange={(event) => setBudget(event.target.value)}
+              />
             </label>
             <Button loading={generating} size="sm" variant="secondary" type="submit">
               <IconBolt size={12} />
@@ -463,6 +456,7 @@ export function AgentsPage() {
 
       <div className="verk-scroll-thin flex-1 space-y-5 overflow-auto p-5">
         {team.role !== "GUEST" && <LocalAssistance key={team.id} team={team} />}
+        {team.role !== "GUEST" && <DelegatedWork key={"runs-" + team.id} team={team} />}
         {team.role !== "GUEST" && <ProposalReview key={team.id} team={team} />}
         {/* Claim Form */}
         <section className="rounded-lg border border-separator bg-background p-4">
@@ -521,9 +515,7 @@ export function AgentsPage() {
                     </div>
                     <div className="mt-0.5 text-[12px] text-muted">
                       {c.note || "In progress"} · expires{" "}
-                      <span className="font-mono">
-                        {new Date(c.leaseExpiresAt).toLocaleString()}
-                      </span>
+                      <span className="font-mono">{new Date(c.leaseExpiresAt).toLocaleString(regionalLocale)}</span>
                     </div>
                   </div>
                   <Button onClick={() => releaseMut.mutate(c.issueId)} size="sm" variant="danger">
@@ -540,17 +532,13 @@ export function AgentsPage() {
           <section className="animate-verk-rise overflow-hidden rounded-xl border border-separator bg-overlay shadow-card">
             <div className="flex items-center justify-between border-b border-separator bg-surface/60 px-4 py-2">
               <div className="flex items-center gap-2">
-                <span className="text-[12px] font-semibold text-foreground">
-                  Agent Context Brief
-                </span>
+                <span className="text-[12px] font-semibold text-foreground">Agent Context Brief</span>
                 <div className="inline-flex rounded-md border border-separator bg-overlay p-0.5">
                   {(["rendered", "raw"] as const).map((v) => (
                     <button
                       key={v}
                       className={`rounded-md px-2 py-0.5 text-[11px] font-medium capitalize ${
-                        snapView === v
-                          ? "bg-default text-foreground"
-                          : "text-muted hover:text-foreground"
+                        snapView === v ? "bg-default text-foreground" : "text-muted hover:text-foreground"
                       }`}
                       onClick={() => setSnapView(v)}
                       type="button"
@@ -563,16 +551,15 @@ export function AgentsPage() {
               <CopyButton label="Copy Markdown" value={snapshotMd} />
             </div>
             <p role="status" className="px-4 pt-3 text-[12px] text-muted">
-              Estimated tokens {snapshot.tokenEstimate.toLocaleString()} of {snapshot.tokenBudget.toLocaleString()}.
-              {" "}{snapshot.manifest.items.filter((item) => item.elided).length} sources shortened.
+              Estimated tokens {snapshot.tokenEstimate.toLocaleString(regionalLocale)} of{" "}
+              {snapshot.tokenBudget.toLocaleString(regionalLocale)}.{" "}
+              {snapshot.manifest.items.filter((item) => item.elided).length} sources shortened.
             </p>
             <div className="verk-scroll-thin max-h-96 overflow-auto p-4">
               {snapView === "rendered" ? (
                 <MarkdownView content={snapshotMd} />
               ) : (
-                <pre className="font-mono text-[12px] leading-relaxed text-foreground">
-                  {snapshotMd}
-                </pre>
+                <pre className="font-mono text-[12px] leading-relaxed text-foreground">{snapshotMd}</pre>
               )}
             </div>
           </section>

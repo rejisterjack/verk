@@ -187,8 +187,12 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/drafts", GET => rest::drafts_list, POST => rest::drafts_save);
     route!(builder, "/api/teams/{teamId}/workflow", GET => rest::workflow_list, POST => rest::workflow_create);
     route!(builder, "/api/teams/{teamId}/workflow/{statusId}", PATCH => rest_phase4::workflow_patch, DELETE => rest::workflow_delete);
+    route!(builder, "/api/teams/{teamId}/triage/policy", GET => rest_workspace::triage_policy, PUT => rest_workspace::set_triage_policy);
     route!(builder, "/api/teams/{teamId}/triage", GET => rest::triage_list);
     route!(builder, "/api/teams/{teamId}/triage/{issueId}", POST => rest::triage_decide);
+    route!(builder, "/api/teams/{teamId}/issue-lifecycle", GET => rest_workspace::cleanup, POST => rest_workspace::preview_cleanup, PUT => rest_workspace::configure_cleanup);
+    route!(builder, "/api/teams/{teamId}/automations/simulate", POST => rest_workspace::simulate_rule);
+    route!(builder, "/api/teams/{teamId}/automations/order", PUT => rest_workspace::order_rules);
     route!(builder, "/api/teams/{teamId}/automations", GET => rest::automations_list, POST => rest::automations_create);
     route!(builder, "/api/teams/{teamId}/automations/{automationId}", PATCH => rest::automations_patch, DELETE => rest::automations_delete);
     route!(builder, "/api/teams/{teamId}/views", GET => rest::views_list, POST => rest::views_create);
@@ -196,6 +200,7 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/favorites", GET => rest::favorites_list, POST => rest::favorites_toggle);
     route!(builder, "/api/teams/{teamId}/search", GET => rest::search_handler);
     route!(builder, "/api/teams/{teamId}/cycles", GET => rest::cycles_list, POST => rest::cycles_create);
+    route!(builder, "/api/teams/{teamId}/cycles/{cycleId}/capacity", GET => rest_workspace::capacity, PUT => rest_workspace::update_capacity);
     route!(builder, "/api/teams/{teamId}/cycles/{cycleId}/history", GET => rest::cycle_history_get);
     route!(builder, "/api/teams/{teamId}/projects", GET => rest::projects_list, POST => rest::projects_create);
     route!(builder, "/api/teams/{teamId}/projects/{projectId}/archive", POST => rest::project_archive_post, DELETE => rest_completion::project_unarchive_delete);
@@ -231,6 +236,9 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/audit", GET => rest::audit_list);
     route!(builder, "/api/teams/{teamId}/api-keys", GET => rest::api_keys_list, POST => rest::api_keys_create);
     route!(builder, "/api/teams/{teamId}/api-keys/{keyId}", DELETE => rest::api_keys_revoke);
+    route!(builder, "/api/teams/{teamId}/agent/grant", PUT => rest_workspace::delegation_grant);
+    route!(builder, "/api/teams/{teamId}/agent/runs", GET => rest_workspace::delegation_overview, POST => rest_workspace::delegation_start);
+    route!(builder, "/api/teams/{teamId}/agent/runs/{run}", PATCH => rest_workspace::delegation_transition);
     route!(builder, "/api/teams/{teamId}/agent/claims", GET => rest::agent_claims_list, POST => rest::agent_claims_create);
     route!(builder, "/api/teams/{teamId}/agent/claims/{issueId}/heartbeat", POST => rest::agent_claim_heartbeat);
     route!(builder, "/api/teams/{teamId}/agent/claims/{issueId}/release", POST => rest::agent_claim_release);
@@ -276,6 +284,7 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
         post(rest::upload_file_post).layer(axum::extract::DefaultBodyLimit::max(26 * 1024 * 1024)),
     );
     route!(builder, "/api/files/{*key}", GET => rest::serve_file_get);
+    route!(builder, "/api/graphql/linear", POST => crate::linear_graphql::handler);
     route!(builder, "/api/graphql", POST => graphql::root_graphql_handler);
     route!(builder, "/api/teams/{teamId}/graphql", POST => graphql::team_graphql_handler);
     route!(builder, "/api/teams/{teamId}/issues/bulk", POST => rest_extra::issues_bulk_post);
@@ -327,6 +336,12 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/pipelines", GET => rest_wave2::pipelines_list, POST => rest_wave2::pipelines_create);
     route!(builder, "/api/teams/{teamId}/page-templates", GET => rest_wave2::page_templates_list, POST => rest_wave2::page_templates_create);
     route!(builder, "/api/teams/{teamId}/audit/export", GET => rest_wave2::audit_export_csv_get);
+    builder.add(
+        "/api/teams/{teamId}/import/archive",
+        RouteMethod::Post,
+        post(rest_workspace::restore_archive)
+            .layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)),
+    );
     route!(builder, "/api/teams/{teamId}/export/linear", GET => rest_wave2::export_linear_list, POST => rest_wave2::export_linear_post);
     route!(builder, "/api/teams/{teamId}/export/linear/{runId}", GET => rest_wave2::export_linear_download);
     route!(builder, "/api/teams/{teamId}/documents/{docId}/collab", GET => collab::document_collab_ws);
@@ -363,6 +378,7 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/reviews/{review}/threads/{thread}/resolve", POST => rest_workspace::resolve);
     route!(builder, "/api/teams/{teamId}/reviews/{review}/findings", POST => rest_workspace::finding);
     route!(builder, "/api/teams/{teamId}/reviews/{review}/findings/{finding}", PATCH => rest_workspace::decide);
+    route!(builder, "/api/teams/{teamId}/reviews/{review}/scan", POST => rest_workspace::scan_review);
     route!(builder, "/api/teams/{teamId}/reviews/{review}/approve", POST => rest_workspace::approve);
     route!(builder, "/api/auth/passkeys/handoff/create", POST => rest_completion::passkey_handoff_create);
     route!(builder, "/api/auth/passkeys/handoff/consume", POST => rest_completion::passkey_handoff_consume);

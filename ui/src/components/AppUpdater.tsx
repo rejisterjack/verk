@@ -1,3 +1,4 @@
+import {locale as regionalLocale} from "../lib/localization";
 import {
   createContext,
   type ReactNode,
@@ -272,8 +273,8 @@ export function AppUpdaterProvider({ children }: { children: ReactNode }) {
                     ? "Your database was backed up. Restart to finish updating."
                     : status === "downloading"
                       ? progress.percent !== null
-                        ? `${progress.percent}% · ${Math.ceil(progress.downloaded / 1024).toLocaleString()} KB`
-                        : `${Math.ceil(progress.downloaded / 1024).toLocaleString()} KB downloaded`
+                        ? `${progress.percent}% · ${Math.ceil(progress.downloaded / 1024).toLocaleString(regionalLocale)} KB`
+                        : `${Math.ceil(progress.downloaded / 1024).toLocaleString(regionalLocale)} KB downloaded`
                       : `Installed v${info.currentVersion} · GitHub Release`}
                 </div>
               </div>

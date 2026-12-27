@@ -1,0 +1,843 @@
+//! Connection-based GraphQL profile. Native team operations retain their list shapes.
+use crate::extractors::{ApiResult, authenticate_request};
+use async_graphql::connection::{Connection, Edge};
+use async_graphql::{
+    Context, EmptySubscription, InputObject, MaybeUndefined, Object, Result, Schema, SimpleObject,
+};
+use async_graphql_axum::{GraphQLRequest, GraphQLResponse};
+use axum::{extract::State, http::HeaderMap};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use verk_domain::{DomainError, Role, TeamActor};
+use verk_services::{
+    AppServices,
+    auth::resolve_team_actor,
+    issues::{self, CreateIssueInput, IssueDto, ListIssuesFilter, UpdateIssueInput},
+    teams::TeamSummary,
+};
+
+#[derive(SimpleObject, Clone)]
+struct User {
+    id: String,
+    name: String,
+    email: String,
+}
+#[derive(SimpleObject, Clone, serde::Deserialize)]
+struct WorkflowState {
+    id: String,
+    name: String,
+    #[graphql(name = "type")]
+    #[serde(rename = "type")]
+    kind: String,
+}
+#[derive(SimpleObject, Clone)]
+#[graphql(complex)]
+struct Issue {
+    #[graphql(skip)]
+    label_nodes: Vec<serde_json::Value>,
+    id: String,
+    number: i64,
+    identifier: String,
+    title: String,
+    description: String,
+    priority: i32,
+    priority_label: String,
+    state: WorkflowState,
+    team: Team,
+    assignee_id: Option<String>,
+    project_id: Option<String>,
+    cycle_id: Option<String>,
+    parent_id: Option<String>,
+    revision: i64,
+    created_at: String,
+    updated_at: String,
+    archived_at: Option<String>,
+    due_date: Option<String>,
+}
+#[derive(SimpleObject, Clone)]
+#[graphql(complex)]
+struct Team {
+    id: String,
+    name: String,
+    key: String,
+}
+impl From<&TeamSummary> for Team {
+    fn from(t: &TeamSummary) -> Self {
+        Self {
+            id: t.id.clone(),
+            name: t.name.clone(),
+            key: t.key.clone(),
+        }
+    }
+}
+
+struct Scope {
+    teams: Vec<TeamSummary>,
+    auth: crate::extractors::ResolvedAuth,
+}
+impl Scope {
+    async fn resolve(&self, s: &AppServices, id: &str) -> Result<TeamActor> {
+        let team = self
+            .teams
+            .iter()
+            .find(|t| t.id == id)
+            .ok_or_else(|| DomainError::not_found("Team unavailable"))?;
+        let actor = resolve_team_actor(
+            &s.db,
+            self.auth.principal.clone(),
+            &team.id,
+            Role::Guest,
+            self.auth.key_role_cap,
+        )
+        .await?;
+        if actor.team_id != team.id || actor.workspace_id != team.workspace_id {
+            return Err(DomainError::not_found("Team unavailable").into());
+        }
+        Ok(actor)
+    }
+    async fn issue(&self, s: &AppServices, id: &str) -> Result<(TeamActor, IssueDto)> {
+        if id.chars().all(|c| c.is_ascii_digit()) && self.teams.len() != 1 {
+            return Err("Use an issue key or ID".into());
+        }
+        let mut found = None;
+        for t in &self.teams {
+            let actor = self.resolve(s, &t.id).await?;
+            if let Ok(dto) = issues::get_issue(&s.db, &actor, id).await {
+                if found.is_some() {
+                    return Err("Ambiguous issue reference".into());
+                }
+                found = Some((actor, dto));
+            }
+        }
+        found.ok_or_else(|| async_graphql::Error::new("Issue unavailable"))
+    }
+}
+async fn convert(
+    s: &AppServices,
+    actor: &TeamActor,
+    team: &Team,
+    rows: Vec<IssueDto>,
+) -> Result<Vec<Issue>> {
+    let states = verk_services::workflow::list_workflow_statuses(&s.db, actor).await?;
+    Ok(rows
+        .into_iter()
+        .map(|d| {
+            let state = states
+                .iter()
+                .find(|v| v["id"].as_str() == d.workflow_status_id.as_deref());
+            let kind = state
+                .and_then(|v| v["type"].as_str())
+                .unwrap_or_else(|| match d.status.as_str() {
+                    "TODO" => "unstarted",
+                    "IN_PROGRESS" => "started",
+                    "DONE" => "completed",
+                    "CANCELLED" => "canceled",
+                    _ => "backlog",
+                })
+                .to_string();
+            let name = state
+                .and_then(|v| v["name"].as_str())
+                .unwrap_or(&d.status)
+                .to_string();
+            Issue {
+                id: d.id,
+                number: d.number,
+                identifier: d.identifier,
+                label_nodes: d.labels,
+                title: d.title,
+                description: d.description,
+                priority: d.priority_value,
+                priority_label: d.priority_label,
+                state: WorkflowState {
+                    id: d.workflow_status_id.unwrap_or(d.status),
+                    name,
+                    kind,
+                },
+                team: team.clone(),
+                assignee_id: d.assignee_id,
+                project_id: d.project_id,
+                cycle_id: d.cycle_id,
+                parent_id: d.parent_id,
+                revision: d.revision,
+                created_at: d.created_at,
+                updated_at: d.updated_at,
+                archived_at: d.archived_at,
+                due_date: d.due_date,
+            }
+        })
+        .collect())
+}
+#[derive(InputObject, Clone, Default, serde::Serialize)]
+struct StringComparator {
+    eq: Option<String>,
+    contains_ignore_case: Option<String>,
+}
+#[derive(InputObject, Clone, Default, serde::Serialize)]
+struct EntityFilter {
+    id: StringComparator,
+}
+#[derive(InputObject, Clone, Default, serde::Serialize)]
+struct IntComparator {
+    eq: i32,
+}
+#[derive(InputObject, Clone, Default, serde::Serialize)]
+struct IssueFilter {
+    team: Option<EntityFilter>,
+    project: Option<EntityFilter>,
+    assignee: Option<EntityFilter>,
+    cycle: Option<EntityFilter>,
+    parent: Option<EntityFilter>,
+    priority: Option<IntComparator>,
+    title: Option<StringComparator>,
+    state: Option<EntityFilter>,
+}
+fn eq(filter: Option<EntityFilter>) -> Result<Option<String>> {
+    filter
+        .map(|v| {
+            v.id.eq
+                .ok_or_else(|| async_graphql::Error::new("Specify id.eq"))
+        })
+        .transpose()
+}
+fn cursor(scope: &str, index: usize) -> String {
+    URL_SAFE_NO_PAD.encode(format!("{scope}:{index}"))
+}
+fn paging(first: Option<i32>, after: Option<String>, scope: &str) -> Result<(usize, usize)> {
+    let n = first.unwrap_or(50);
+    if !(1..=100).contains(&n) {
+        return Err("first must be between 1 and 100".into());
+    }
+    let start = match after {
+        None => 0,
+        Some(v) => URL_SAFE_NO_PAD
+            .decode(v)
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+            .and_then(|v| {
+                v.strip_prefix(&format!("{scope}:"))
+                    .and_then(|s| s.parse::<usize>().ok())
+            })
+            .filter(|x| *x <= 10_000_000)
+            .ok_or_else(|| async_graphql::Error::new("Invalid or out-of-scope cursor"))?,
+    };
+    Ok((start, n as usize))
+}
+async fn connection(
+    ctx: &Context<'_>,
+    first: Option<i32>,
+    after: Option<String>,
+    filter: Option<IssueFilter>,
+    team: Option<&str>,
+    archived: bool,
+) -> Result<Connection<String, Issue>> {
+    let scope = ctx.data::<Scope>()?;
+    let services = ctx.data::<AppServices>()?;
+    let f = filter.unwrap_or_default();
+    let team_filter = eq(f.team.clone())?;
+    if let (Some(parent), Some(id)) = (team, team_filter.as_deref())
+        && parent != id
+    {
+        return Ok(Connection::new(false, false));
+    }
+    let selected = team.map(str::to_owned).or(team_filter);
+    let signature = verk_domain::sha256_hex(
+        &serde_json::json!([
+            "issues",
+            scope.auth.principal.user_id,
+            scope.teams.iter().map(|t| &t.id).collect::<Vec<_>>(),
+            selected,
+            archived,
+            f
+        ])
+        .to_string(),
+    );
+    let (start, n) = paging(first, after, &signature)?;
+    let mut offset = start;
+    let mut out = Vec::new();
+    let mut query = ListIssuesFilter {
+        assignee_id: eq(f.assignee)?,
+        cycle_id: eq(f.cycle)?,
+        project_id: eq(f.project)?,
+        parent_id: eq(f.parent)?,
+        workflow_status_id: eq(f.state)?,
+        title_equals: f.title.as_ref().and_then(|t| t.eq.clone()),
+        title_contains: f.title.and_then(|t| t.contains_ignore_case),
+        priority: f
+            .priority
+            .map(|p| verk_domain::Priority::from_linear_value(p.eq))
+            .transpose()?
+            .map(|p| p.as_str().to_string()),
+        include_archived: Some(archived),
+        ..Default::default()
+    };
+    for t in scope
+        .teams
+        .iter()
+        .filter(|t| selected.as_ref().is_none_or(|id| id == &t.id))
+    {
+        let actor = scope.resolve(services, &t.id).await?;
+        if offset > 0 {
+            let count = issues::count_filtered_issues(&services.db, &actor, &query).await? as usize;
+            if offset >= count {
+                offset -= count;
+                continue;
+            }
+        }
+        query.limit = Some((n + 1 - out.len()) as i64);
+        query.offset = Some(offset as i64);
+        let list = issues::list_issues(&services.db, &actor, query.clone()).await?;
+        offset = 0;
+        if !list.is_empty() {
+            out.extend(convert(services, &actor, &Team::from(t), list).await?)
+        }
+        if out.len() > n {
+            break;
+        }
+    }
+    let mut connection = Connection::new(start > 0, out.len() > n);
+    for (i, item) in out.into_iter().take(n).enumerate() {
+        connection
+            .edges
+            .push(Edge::new(cursor(&signature, start + i + 1), item))
+    }
+    Ok(connection)
+}
+
+#[derive(SimpleObject, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Project {
+    id: String,
+    name: String,
+    #[serde(rename = "summary")]
+    description: String,
+    status: String,
+    start_date: Option<String>,
+    target_date: Option<String>,
+    revision: i64,
+}
+#[derive(SimpleObject, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Cycle {
+    id: String,
+    name: String,
+    number: Option<i64>,
+    #[serde(rename = "startDate")]
+    starts_at: String,
+    #[serde(rename = "endDate")]
+    ends_at: String,
+    is_active: bool,
+}
+#[derive(SimpleObject, serde::Deserialize)]
+struct IssueLabel {
+    id: String,
+    name: String,
+    color: String,
+}
+#[derive(SimpleObject, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Comment {
+    id: String,
+    issue_id: String,
+    body: String,
+    parent_id: Option<String>,
+    created_at: String,
+    updated_at: String,
+}
+#[derive(InputObject)]
+struct CommentCreateInput {
+    issue_id: String,
+    body: String,
+    parent_id: Option<String>,
+}
+#[derive(SimpleObject)]
+struct CommentPayload {
+    success: bool,
+    comment: Comment,
+}
+
+fn node<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T> {
+    serde_json::from_value(value)
+        .map_err(|_| async_graphql::Error::new("Invalid record in the requested collection"))
+}
+
+fn page<T: async_graphql::OutputType + serde::de::DeserializeOwned>(
+    ctx: &Context<'_>,
+    key: &str,
+    rows: Vec<serde_json::Value>,
+    first: Option<i32>,
+    after: Option<String>,
+) -> Result<Connection<String, T>> {
+    let scope = ctx.data::<Scope>()?;
+    let signature = verk_domain::sha256_hex(
+        &serde_json::json!([
+            scope.auth.principal.user_id,
+            scope.teams.iter().map(|t| &t.id).collect::<Vec<_>>(),
+            key
+        ])
+        .to_string(),
+    );
+    let (offset, take) = paging(first, after, &signature)?;
+    let mut connection = Connection::new(offset > 0, offset + take < rows.len());
+    for (index, row) in rows.into_iter().enumerate().skip(offset).take(take) {
+        connection
+            .edges
+            .push(Edge::new(cursor(&signature, index + 1), node::<T>(row)?));
+    }
+    Ok(connection)
+}
+
+async fn catalog<T: async_graphql::OutputType + serde::de::DeserializeOwned>(
+    ctx: &Context<'_>,
+    name: &str,
+    team: Option<&str>,
+    first: Option<i32>,
+    after: Option<String>,
+) -> Result<Connection<String, T>> {
+    let s = ctx.data::<AppServices>()?;
+    let scope = ctx.data::<Scope>()?;
+    let mut ids = std::collections::HashSet::new();
+    let mut rows = vec![];
+    for t in scope
+        .teams
+        .iter()
+        .filter(|t| team.is_none_or(|id| t.id == id))
+    {
+        let actor = scope.resolve(s, &t.id).await?;
+        let list = match name {
+            "projects" => verk_services::planning::list_projects(&s.db, &actor).await?,
+            "cycles" => verk_services::planning::list_cycles(&s.db, &actor).await?,
+            "states" => verk_services::workflow::list_workflow_statuses(&s.db, &actor).await?,
+            "labels" => issues::list_labels(&s.db, &actor).await?,
+            _ => return Err("Unknown collection".into()),
+        };
+        for row in list {
+            if let Some(id) = row["id"].as_str()
+                && ids.insert(id.to_string())
+            {
+                rows.push(row)
+            }
+        }
+    }
+    page(
+        ctx,
+        &format!("{name}:{}", team.unwrap_or("*")),
+        rows,
+        first,
+        after,
+    )
+}
+
+#[async_graphql::ComplexObject]
+impl Issue {
+    async fn labels(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, IssueLabel>> {
+        page(
+            ctx,
+            &format!("labels:{}", self.id),
+            self.label_nodes.clone(),
+            first,
+            after,
+        )
+    }
+    async fn comments(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, Comment>> {
+        let s = ctx.data::<AppServices>()?;
+        let actor = ctx.data::<Scope>()?.resolve(s, &self.team.id).await?;
+        page(
+            ctx,
+            &format!("comments:{}", self.id),
+            issues::list_comments(&s.db, &actor, &self.id).await?,
+            first,
+            after,
+        )
+    }
+    async fn children(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, Issue>> {
+        let filter = IssueFilter {
+            parent: Some(EntityFilter {
+                id: StringComparator {
+                    eq: Some(self.id.clone()),
+                    ..Default::default()
+                },
+            }),
+            ..Default::default()
+        };
+        connection(ctx, first, after, Some(filter), Some(&self.team.id), false).await
+    }
+}
+#[async_graphql::ComplexObject]
+impl Team {
+    async fn projects(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, Project>> {
+        catalog(ctx, "projects", Some(&self.id), first, after).await
+    }
+
+    async fn cycles(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, Cycle>> {
+        catalog(ctx, "cycles", Some(&self.id), first, after).await
+    }
+
+    async fn labels(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, IssueLabel>> {
+        catalog(ctx, "labels", Some(&self.id), first, after).await
+    }
+
+    async fn states(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, WorkflowState>> {
+        catalog(ctx, "states", Some(&self.id), first, after).await
+    }
+
+    async fn issues(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        filter: Option<IssueFilter>,
+        include_archived: Option<bool>,
+    ) -> Result<Connection<String, Issue>> {
+        connection(
+            ctx,
+            first,
+            after,
+            filter,
+            Some(&self.id),
+            include_archived.unwrap_or(false),
+        )
+        .await
+    }
+}
+struct Query;
+#[Object]
+impl Query {
+    async fn projects(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, Project>> {
+        catalog(ctx, "projects", None, first, after).await
+    }
+
+    async fn cycles(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, Cycle>> {
+        catalog(ctx, "cycles", None, first, after).await
+    }
+
+    async fn issue_labels(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, IssueLabel>> {
+        catalog(ctx, "labels", None, first, after).await
+    }
+
+    async fn workflow_states(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, WorkflowState>> {
+        catalog(ctx, "states", None, first, after).await
+    }
+
+    async fn viewer(&self, ctx: &Context<'_>) -> Result<User> {
+        let p = &ctx.data::<Scope>()?.auth.principal;
+        Ok(User {
+            id: p.user_id.clone(),
+            name: p.name.clone().unwrap_or_else(|| p.email.clone()),
+            email: p.email.clone(),
+        })
+    }
+    async fn teams(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> Result<Connection<String, Team>> {
+        let scope = ctx.data::<Scope>()?;
+        let signature = verk_domain::sha256_hex(&format!("teams:{}", scope.auth.principal.user_id));
+        let (start, n) = paging(first, after, &signature)?;
+        let mut result = Connection::new(start > 0, start + n < scope.teams.len());
+        for (i, t) in scope.teams.iter().enumerate().skip(start).take(n) {
+            result
+                .edges
+                .push(Edge::new(cursor(&signature, i + 1), Team::from(t)))
+        }
+        Ok(result)
+    }
+    async fn team(&self, ctx: &Context<'_>, id: String) -> Result<Option<Team>> {
+        Ok(ctx
+            .data::<Scope>()?
+            .teams
+            .iter()
+            .find(|t| t.id == id)
+            .map(Team::from))
+    }
+    async fn issues(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+        filter: Option<IssueFilter>,
+        include_archived: Option<bool>,
+    ) -> Result<Connection<String, Issue>> {
+        connection(
+            ctx,
+            first,
+            after,
+            filter,
+            None,
+            include_archived.unwrap_or(false),
+        )
+        .await
+    }
+    async fn issue(&self, ctx: &Context<'_>, id: String) -> Result<Issue> {
+        lookup(ctx, &id).await
+    }
+}
+async fn lookup(ctx: &Context<'_>, id: &str) -> Result<Issue> {
+    let scope = ctx.data::<Scope>()?;
+    let services = ctx.data::<AppServices>()?;
+    let (actor, dto) = scope.issue(services, id).await?;
+    as_node(ctx, &actor, dto).await
+}
+async fn as_node(ctx: &Context<'_>, actor: &TeamActor, dto: IssueDto) -> Result<Issue> {
+    let team = ctx
+        .data::<Scope>()?
+        .teams
+        .iter()
+        .find(|t| t.id == actor.team_id)
+        .ok_or_else(|| async_graphql::Error::new("Team unavailable"))?;
+    convert(
+        ctx.data::<AppServices>()?,
+        actor,
+        &Team::from(team),
+        vec![dto],
+    )
+    .await?
+    .pop()
+    .ok_or_else(|| async_graphql::Error::new("Issue unavailable"))
+}
+#[derive(InputObject)]
+struct IssueCreateInput {
+    team_id: String,
+    title: String,
+    description: Option<String>,
+    state_id: Option<String>,
+    priority: Option<i32>,
+    assignee_id: Option<String>,
+    project_id: Option<String>,
+    cycle_id: Option<String>,
+    parent_id: Option<String>,
+    label_ids: Option<Vec<String>>,
+}
+#[derive(InputObject)]
+struct IssueUpdateInput {
+    title: Option<String>,
+    description: Option<String>,
+    state_id: Option<String>,
+    priority: Option<i32>,
+    assignee_id: MaybeUndefined<String>,
+    project_id: MaybeUndefined<String>,
+    cycle_id: MaybeUndefined<String>,
+    parent_id: MaybeUndefined<String>,
+    revision: Option<i64>,
+    label_ids: Option<Vec<String>>,
+}
+#[derive(SimpleObject)]
+struct IssuePayload {
+    success: bool,
+    issue: Issue,
+}
+fn patch(value: MaybeUndefined<String>) -> Option<Option<String>> {
+    match value {
+        MaybeUndefined::Undefined => None,
+        MaybeUndefined::Null => Some(None),
+        MaybeUndefined::Value(v) => Some(Some(v)),
+    }
+}
+struct Mutation;
+#[Object]
+impl Mutation {
+    async fn comment_create(
+        &self,
+        ctx: &Context<'_>,
+        input: CommentCreateInput,
+    ) -> Result<CommentPayload> {
+        let s = ctx.data::<AppServices>()?;
+        let (actor, issue) = ctx.data::<Scope>()?.issue(s, &input.issue_id).await?;
+        let value = issues::add_comment(
+            &s.db,
+            &actor,
+            &issue.id,
+            &input.body,
+            input.parent_id.as_deref(),
+            s.config.webhook_allow_private,
+        )
+        .await?;
+        Ok(CommentPayload {
+            success: true,
+            comment: node(value)?,
+        })
+    }
+    async fn issue_archive(
+        &self,
+        ctx: &Context<'_>,
+        id: String,
+        revision: Option<i64>,
+    ) -> Result<IssuePayload> {
+        set_archived(ctx, id, true, revision).await
+    }
+    async fn issue_unarchive(
+        &self,
+        ctx: &Context<'_>,
+        id: String,
+        revision: Option<i64>,
+    ) -> Result<IssuePayload> {
+        set_archived(ctx, id, false, revision).await
+    }
+
+    async fn issue_create(
+        &self,
+        ctx: &Context<'_>,
+        input: IssueCreateInput,
+    ) -> Result<IssuePayload> {
+        let s = ctx.data::<AppServices>()?;
+        let actor = ctx.data::<Scope>()?.resolve(s, &input.team_id).await?;
+        let dto = issues::create_issue(
+            &s.db,
+            &actor,
+            CreateIssueInput {
+                title: input.title,
+                description: input.description,
+                workflow_status_id: input.state_id,
+                priority_value: input.priority,
+                assignee_id: input.assignee_id,
+                project_id: input.project_id,
+                cycle_id: input.cycle_id,
+                parent_id: input.parent_id,
+                label_ids: input.label_ids,
+                ..Default::default()
+            },
+            s.config.webhook_allow_private,
+        )
+        .await?;
+        Ok(IssuePayload {
+            success: true,
+            issue: as_node(ctx, &actor, dto).await?,
+        })
+    }
+    async fn issue_update(
+        &self,
+        ctx: &Context<'_>,
+        id: String,
+        input: IssueUpdateInput,
+    ) -> Result<IssuePayload> {
+        let s = ctx.data::<AppServices>()?;
+        let (actor, old) = ctx.data::<Scope>()?.issue(s, &id).await?;
+        let dto = issues::update_issue(
+            &s.db,
+            &actor,
+            &old.id,
+            UpdateIssueInput {
+                title: input.title,
+                description: input.description,
+                workflow_status_id: input.state_id,
+                priority_value: input.priority,
+                assignee_id: patch(input.assignee_id),
+                project_id: patch(input.project_id),
+                cycle_id: patch(input.cycle_id),
+                parent_id: patch(input.parent_id),
+                revision: input.revision.or(Some(old.revision)),
+                label_ids: input.label_ids,
+                ..Default::default()
+            },
+            s.config.webhook_allow_private,
+        )
+        .await?;
+        Ok(IssuePayload {
+            success: true,
+            issue: as_node(ctx, &actor, dto).await?,
+        })
+    }
+}
+pub async fn handler(
+    State(services): State<AppServices>,
+    headers: HeaderMap,
+    req: GraphQLRequest,
+) -> ApiResult<GraphQLResponse> {
+    let auth = authenticate_request(&services, &headers).await?;
+    auth.principal.require_scope("issues:read")?;
+    let mut teams = crate::rest::credential_teams(&services, &auth).await?;
+    if let Some(id) = headers
+        .get("x-verk-workspace-id")
+        .and_then(|h| h.to_str().ok())
+    {
+        teams.retain(|t| t.workspace_id == id);
+    }
+    teams.sort_by(|a, b| a.id.cmp(&b.id));
+    let schema = Schema::build(Query, Mutation, EmptySubscription)
+        .limit_depth(10)
+        .limit_complexity(500)
+        .data(services)
+        .finish();
+    Ok(schema
+        .execute(req.into_inner().data(Scope { teams, auth }))
+        .await
+        .into())
+}
+
+async fn set_archived(
+    ctx: &Context<'_>,
+    id: String,
+    archive: bool,
+    revision: Option<i64>,
+) -> Result<IssuePayload> {
+    let s = ctx.data::<AppServices>()?;
+    let (actor, issue) = ctx.data::<Scope>()?.issue(s, &id).await?;
+    let dto = issues::archive_issue_checked(
+        &s.db,
+        &actor,
+        &issue.id,
+        archive,
+        revision.or(Some(issue.revision)),
+        s.config.webhook_allow_private,
+    )
+    .await?;
+    Ok(IssuePayload {
+        success: true,
+        issue: as_node(ctx, &actor, dto).await?,
+    })
+}

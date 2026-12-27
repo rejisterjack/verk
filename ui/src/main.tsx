@@ -1,3 +1,4 @@
+import { applyDisplay } from "./lib/localization";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import { StrictMode } from "react";
@@ -10,6 +11,7 @@ import "./styles/globals.css";
 
 // Apply persisted appearance preferences before first React render
 applyAppearance(readAppearancePrefs());
+applyDisplay();
 
 const queryClient = new QueryClient({
   defaultOptions: {

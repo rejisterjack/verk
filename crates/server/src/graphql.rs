@@ -140,6 +140,9 @@ impl QueryRoot {
         let list = list_my_teams(&services.db, &actor.principal.user_id).await?;
         Ok(list
             .into_iter()
+            .filter(|t| {
+                actor.principal.via == verk_domain::AuthVia::Session || t.id == actor.team_id
+            })
             .map(|t| GqlJsonItem {
                 id: t.id.clone(),
                 name: t.name.clone(),
@@ -513,16 +516,19 @@ pub type VerkSchema = Schema<QueryRoot, MutationRoot, EmptySubscription>;
 
 /// Returns the deterministic SDL for the schema shared by both GraphQL HTTP routes.
 ///
-/// Verk does not currently expose a separate Linear-compatible schema at `/api/graphql`;
-/// that route and `/api/teams/{teamId}/graphql` intentionally use the same roots.
+/// The connection profile at /api/graphql/linear has its own schema.
 pub fn graphql_schema_sdl() -> String {
     Schema::build(QueryRoot, MutationRoot, EmptySubscription)
+        .limit_depth(12)
+        .limit_complexity(500)
         .finish()
         .sdl()
 }
 
 pub fn build_graphql_schema(services: AppServices) -> VerkSchema {
     Schema::build(QueryRoot, MutationRoot, EmptySubscription)
+        .limit_depth(12)
+        .limit_complexity(500)
         .data(services)
         .finish()
 }
@@ -546,16 +552,21 @@ pub async fn root_graphql_handler(
     headers: HeaderMap,
     req: GraphQLRequest,
 ) -> Result<GraphQLResponse, ApiError> {
+    if headers
+        .get("x-verk-graphql-profile")
+        .and_then(|h| h.to_str().ok())
+        == Some("linear")
+    {
+        return crate::linear_graphql::handler(State(services), headers, req).await;
+    }
     let auth = authenticate_request(&services, &headers).await?;
-    let target_team = if let Some(tid) = auth.scoped_team_id.clone() {
-        tid
-    } else {
-        let teams = list_my_teams(&services.db, &auth.principal.user_id).await?;
-        teams
-            .first()
-            .map(|t| t.id.clone())
-            .ok_or_else(|| ApiError(verk_domain::DomainError::not_found("No team found")))?
-    };
+    let requested = headers.get("x-verk-team-id").and_then(|v| v.to_str().ok());
+    let teams = crate::rest::credential_teams(&services, &auth).await?;
+    let target_team = teams
+        .iter()
+        .find(|team| requested.is_none_or(|id| team.id == id))
+        .map(|team| team.id.clone())
+        .ok_or_else(|| ApiError(verk_domain::DomainError::not_found("No team found")))?;
     let actor = verk_services::auth::resolve_team_actor(
         &services.db,
         auth.principal,

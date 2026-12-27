@@ -1,3 +1,4 @@
+import {locale as regionalLocale} from "../lib/localization";
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -131,7 +132,7 @@ function Messages({
       {record.messages.map((m) => (
         <div key={m.id} className="rounded-lg bg-default p-3">
           <p className="mb-1 text-xs text-muted">
-            {m.author === "member" ? "Team" : "Requester"} · {new Date(m.time).toLocaleString()}
+            {m.author === "member" ? "Team" : "Requester"} · {new Date(m.time).toLocaleString(regionalLocale)}
           </p>
           <p className="whitespace-pre-wrap">{m.body}</p>
         </div>

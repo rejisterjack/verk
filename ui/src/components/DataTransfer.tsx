@@ -1,3 +1,4 @@
+import {locale as regionalLocale} from "../lib/localization";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
@@ -71,8 +72,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
     refetchInterval: (query) => (query.state.data?.exports.some(active) ? 4000 : false),
   });
   const linear =
-    runs.data?.runs.filter((run) => run.source === "linear" && run.stage !== "source_required") ??
-    [];
+    runs.data?.runs.filter((run) => run.source === "linear" && run.stage !== "source_required") ?? [];
   function reset() {
     setPlan(null);
     setResult("");
@@ -121,8 +121,8 @@ export function DataTransfer({ teamId }: { teamId: string }) {
       <section className={card}>
         <h2 className={heading}>Import CSV</h2>
         <p className="text-muted">
-          Preview up to 5,000 rows or 5 MB. An ID column lets Verk skip issues already imported from
-          this source.
+          Preview up to 5,000 rows or 5 MB. An ID column lets Verk skip issues already imported from this
+          source.
         </p>
         <label className="block">
           CSV data
@@ -206,8 +206,8 @@ export function DataTransfer({ teamId }: { teamId: string }) {
       <section className={card}>
         <h2 className={heading}>Import from Linear</h2>
         <p className="text-muted">
-          Copy active issues with their descriptions, priorities and workflow states. Existing
-          matches are skipped. Only workspace administrators can start an import.
+          Copy active issues with their descriptions, priorities and workflow states. Existing matches are
+          skipped. Only workspace administrators can start an import.
         </p>
         <form
           className="space-y-3"
@@ -254,8 +254,8 @@ export function DataTransfer({ teamId }: { teamId: string }) {
             </label>
           </div>
           <p className="text-muted">
-            Verk stores the key encrypted until completion or cancellation. Cancelling keeps issues
-            already imported.
+            Verk stores the key encrypted until completion or cancellation. Cancelling keeps issues already
+            imported.
           </p>
           <Button type="submit" loading={submitting}>
             Start Linear import
@@ -297,8 +297,9 @@ export function DataTransfer({ teamId }: { teamId: string }) {
       <section className={card}>
         <h2 className={heading}>Export team data</h2>
         <p className="text-muted">
-          ZIP files include active issues, documents, local attachments and a checksum manifest.
-          External attachments are skipped. Archives up to 25 MB are available for 24 hours.
+          ZIP files include active issues, projects, cycles, labels, comments, documents, local attachments
+          and a checksum manifest. External attachments are skipped. Archives up to 25 MB are available for
+          24 hours.
         </p>
         <div className="flex flex-wrap gap-2">
           <a className={link} href={root + "/export"}>
@@ -316,7 +317,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
         {exports.data?.exports.map((item) => (
           <div key={item.id} className="space-y-1 border-t border-separator pt-3">
             <p>
-              {new Date(item.createdAt).toLocaleString()} · {item.status}
+              {new Date(item.createdAt).toLocaleString(regionalLocale)} · {item.status}
             </p>
             {item.status === "completed" && (
               <>
@@ -324,8 +325,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
                   Download ZIP
                 </a>
                 <p className="text-muted">
-                  {item.size.toLocaleString()} bytes · Expires{" "}
-                  {new Date(item.expiresAt).toLocaleString()}
+                  {item.size.toLocaleString(regionalLocale)} bytes · Expires {new Date(item.expiresAt).toLocaleString(regionalLocale)}
                 </p>
                 <p className="break-all font-mono text-[11px] text-muted">SHA-256 {item.sha256}</p>
               </>
@@ -338,6 +338,110 @@ export function DataTransfer({ teamId }: { teamId: string }) {
           </div>
         ))}
       </section>
+      <ArchiveRestore key={teamId} root={root} />
     </div>
+  );
+}
+
+type RestoreReport = {
+  applied: boolean;
+  replayed?: boolean;
+  sha256: string;
+  projects: number;
+  cycles: number;
+  issues: number;
+  labels: number;
+  comments: number;
+  relations: number;
+  documents: number;
+  attachments: number;
+  externalAttachmentsSkipped: number;
+  unresolvedReferences: number;
+};
+function ArchiveRestore({ root }: { root: string }) {
+  const [file, select] = useState<File | null>(null);
+  const [report, setReport] = useState<RestoreReport | null>(null);
+  const [error, setError] = useState("");
+  const client = useQueryClient();
+  const restore = useMutation({
+    mutationFn: (confirm: boolean) =>
+      apiFetch<RestoreReport>(root + "/import/archive", {
+        method: "POST",
+        body: file,
+        headers: {
+          "Content-Type": "application/zip",
+          ...(confirm && report ? { "X-Verk-Restore-Sha256": report.sha256 } : {}),
+        },
+      }),
+    onMutate: () => setError(""),
+    onSuccess: (result) => {
+      setReport(result);
+      if (result.applied) void client.invalidateQueries();
+    },
+    onError: () =>
+      setError(
+        "Restore unavailable. Check that you own an empty team and selected an intact version 2 Verk ZIP within your workspace limits.",
+      ),
+  });
+  return (
+    <section className={card}>
+      <h2 className={heading}>Restore a team archive</h2>
+      <p className="text-muted">
+        Select a version 2 ZIP up to 25 MB. A team owner can restore into an empty team. Documents go into a
+        restricted space. Cycles start inactive. Account permissions, assignments and external files are
+        excluded.
+      </p>
+      <input
+        className={field}
+        aria-label="Team archive"
+        type="file"
+        accept=".zip,application/zip"
+        disabled={restore.isPending}
+        onChange={(e) => {
+          setReport(null);
+          const chosen = e.target.files?.[0] ?? null;
+          setError(chosen && chosen.size > 25 * 1024 * 1024 ? "Select a ZIP up to 25 MB." : "");
+          select(chosen);
+        }}
+      />
+      {file && !report && (
+        <Button
+          disabled={file.size > 25 * 1024 * 1024}
+          loading={restore.isPending}
+          onClick={() => restore.mutate(false)}
+        >
+          Preview restore
+        </Button>
+      )}
+      {error && (
+        <p className="text-danger" role="alert">
+          {error}
+        </p>
+      )}
+      {report && (
+        <>
+          <h3 className="font-medium" role="status">
+            {report.replayed ? "Already restored" : report.applied ? "Restored" : "Preview only"}
+          </h3>
+          <p>
+            {report.issues} issues · {report.comments} comments · {report.relations} relations ·{" "}
+            {report.labels} labels · {report.projects} projects · {report.cycles} cycles ·{" "}
+            {report.documents} documents · {report.attachments} attachments
+          </p>
+          {(report.unresolvedReferences > 0 || report.externalAttachmentsSkipped > 0) && (
+            <p className="text-warning">
+              {report.unresolvedReferences} references could not be linked.{" "}
+              {report.externalAttachmentsSkipped} external attachments were skipped.
+            </p>
+          )}
+          <p className="break-all font-mono text-muted">SHA-256 {report.sha256}</p>
+          {!report.applied && (
+            <Button variant="primary" loading={restore.isPending} onClick={() => restore.mutate(true)}>
+              Restore into this team
+            </Button>
+          )}
+        </>
+      )}
+    </section>
   );
 }

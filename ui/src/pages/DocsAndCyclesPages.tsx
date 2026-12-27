@@ -1,3 +1,5 @@
+import {locale as regionalLocale} from "../lib/localization";
+import { CycleCapacity } from "../components/CycleCapacity";
 import { openDocument } from "../lib/collaboration";
 import { CreateDialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
@@ -57,7 +59,9 @@ export function DocsPage() {
   const [editorMode, setEditorMode] = useState<"write" | "split" | "preview">("split");
   const [showHistory, setShowHistory] = useState(false);
   const [shareToken, setShareToken] = useState<string | null>(null);
-  const [syncStatus, setSyncStatus] = useState<"connecting" | "pending" | "live" | "offline" | "conflict" | "revoked">("connecting");
+  const [syncStatus, setSyncStatus] = useState<
+    "connecting" | "pending" | "live" | "offline" | "conflict" | "revoked"
+  >("connecting");
   const session = useRef<ReturnType<typeof openDocument> | null>(null);
   const [generation, setGeneration] = useState(0);
 
@@ -83,7 +87,7 @@ export function DocsPage() {
 
   const selectDoc = (d: DocItem) => {
     session.current?.stop();
-    setGeneration(g => g + 1);
+    setGeneration((g) => g + 1);
     setSyncStatus("connecting");
     setSelected(d);
     setEditTitle(d.title);
@@ -105,19 +109,30 @@ export function DocsPage() {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${window.location.host}/api/teams/${team.id}/documents/${documentId}/collab`;
     let previousTitle: string | undefined;
-    const live = openDocument(url, (frame, visible) => {
-      setSelected(current => current?.id === documentId ? {
-        ...current, revision: frame.revision, title: frame.title, body: frame.content,
-      } : current);
-      const oldTitle = previousTitle;
-      setEditTitle(current => oldTitle === undefined || current === oldTitle ? frame.title : current);
-      previousTitle = frame.title;
-      setBaseBody(frame.content);
-      setEditBody(visible);
-      if (frame.type === "ack") {
-        void qc.invalidateQueries({ queryKey: ["doc-revs", team.id, documentId] });
-      }
-    }, setSyncStatus);
+    const live = openDocument(
+      url,
+      (frame, visible) => {
+        setSelected((current) =>
+          current?.id === documentId
+            ? {
+                ...current,
+                revision: frame.revision,
+                title: frame.title,
+                body: frame.content,
+              }
+            : current,
+        );
+        const oldTitle = previousTitle;
+        setEditTitle((current) => (oldTitle === undefined || current === oldTitle ? frame.title : current));
+        previousTitle = frame.title;
+        setBaseBody(frame.content);
+        setEditBody(visible);
+        if (frame.type === "ack") {
+          void qc.invalidateQueries({ queryKey: ["doc-revs", team.id, documentId] });
+        }
+      },
+      setSyncStatus,
+    );
     session.current = live;
     return () => {
       live.stop();
@@ -319,17 +334,21 @@ export function DocsPage() {
                   <IconClock size={12} />
                   History
                 </Button>
-                <Button
-                  onClick={() => void createShare().catch(reportError)}
-                  size="sm"
-                  variant="secondary"
-                >
+                <Button onClick={() => void createShare().catch(reportError)} size="sm" variant="secondary">
                   <IconLink size={12} />
                   Share
                 </Button>
                 <Badge tone={syncStatus === "live" ? "success" : "warning"}>
-                  {{ live: "Live sync", pending: "Saving edits", connecting: "Connecting", offline: "Offline - retrying",
-                    conflict: "Conflict - copy edits before reloading", revoked: "Access revoked" }[syncStatus]}
+                  {
+                    {
+                      live: "Live sync",
+                      pending: "Saving edits",
+                      connecting: "Connecting",
+                      offline: "Offline - retrying",
+                      conflict: "Conflict - copy edits before reloading",
+                      revoked: "Access revoked",
+                    }[syncStatus]
+                  }
                 </Badge>
                 <Button
                   disabled={syncStatus !== "live"}
@@ -369,7 +388,13 @@ export function DocsPage() {
                 {editorMode !== "preview" && (
                   <textarea
                     aria-label="Markdown editor"
-                    readOnly={syncStatus === "connecting" || syncStatus === "conflict" || syncStatus === "revoked" || syncStatus === "offline" || saveMut.isPending}
+                    readOnly={
+                      syncStatus === "connecting" ||
+                      syncStatus === "conflict" ||
+                      syncStatus === "revoked" ||
+                      syncStatus === "offline" ||
+                      saveMut.isPending
+                    }
                     className="verk-scroll-thin min-w-0 flex-1 resize-none rounded-md bg-background p-3 text-[14px] leading-7 text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
                     onChange={(e) => {
                       const next = e.target.value;
@@ -404,9 +429,7 @@ export function DocsPage() {
                         className="rounded-lg border border-separator bg-overlay p-2.5 shadow-card"
                       >
                         <div className="flex items-center justify-between font-mono text-[11px]">
-                          <span className="font-semibold text-foreground">
-                            Version {r.revisionNumber}
-                          </span>
+                          <span className="font-semibold text-foreground">Version {r.revisionNumber}</span>
                           <span className="text-muted">{r.kind}</span>
                         </div>
                         <div className="mt-0.5 text-[11px] text-muted">
@@ -463,11 +486,12 @@ export function CyclesPage() {
   const reportError = useReportError();
   const [name, setName] = useState("");
   const [params, setParams] = useSearchParams();
-  const setHistoryCycleId = (id: string | null) => setParams(previous => {
-    if (id) previous.set("cycle", id);
-    else previous.delete("cycle");
-    return previous;
-  });
+  const setHistoryCycleId = (id: string | null) =>
+    setParams((previous) => {
+      if (id) previous.set("cycle", id);
+      else previous.delete("cycle");
+      return previous;
+    });
 
   const cyclesQuery = useQuery({
     queryKey: ["cycles", team.id],
@@ -485,7 +509,7 @@ export function CyclesPage() {
       }>(`/api/teams/${team.id}/cycles`),
   });
 
-  const historyCycleId = cyclesQuery.data?.cycles.find(c => c.id === params.get("cycle"))?.id;
+  const historyCycleId = cyclesQuery.data?.cycles.find((c) => c.id === params.get("cycle"))?.id;
   const historyQuery = useQuery({
     queryKey: ["cycle-history", team.id, historyCycleId],
     enabled: Boolean(historyCycleId),
@@ -518,14 +542,10 @@ export function CyclesPage() {
     },
   });
 
-  const lifecycleAction = async (
-    id: string,
-    action: "activate" | "pause" | "resume" | "advance",
-  ) => {
-    const res = await apiFetch<{ carried?: number }>(
-      `/api/teams/${team.id}/cycles/${id}/${action}`,
-      { method: "POST" },
-    );
+  const lifecycleAction = async (id: string, action: "activate" | "pause" | "resume" | "advance") => {
+    const res = await apiFetch<{ carried?: number }>(`/api/teams/${team.id}/cycles/${id}/${action}`, {
+      method: "POST",
+    });
     if (action === "advance") {
       toast({
         title: "Cycle advanced",
@@ -614,9 +634,7 @@ export function CyclesPage() {
                         </span>
                       </div>
                     </div>
-                    <span className="font-mono text-[11px] font-medium text-muted">
-                      {prog.label}
-                    </span>
+                    <span className="font-mono text-[11px] font-medium text-muted">{prog.label}</span>
                   </div>
 
                   {/* Progress Track */}
@@ -643,9 +661,7 @@ export function CyclesPage() {
                     )}
                     <Button
                       onClick={() =>
-                        void lifecycleAction(c.id, c.pausedAt ? "resume" : "pause").catch(
-                          reportError,
-                        )
+                        void lifecycleAction(c.id, c.pausedAt ? "resume" : "pause").catch(reportError)
                       }
                       size="xs"
                       variant="secondary"
@@ -667,7 +683,7 @@ export function CyclesPage() {
                       variant="ghost"
                     >
                       <IconClock size={11} />
-                      Scope History
+                      Capacity and history
                     </Button>
                   </div>
                 </div>
@@ -684,6 +700,7 @@ export function CyclesPage() {
                 Close
               </Button>
             </div>
+            <CycleCapacity key={historyCycleId} team={team} id={historyCycleId} />
             <div className="relative mt-3 space-y-2 pl-4 before:absolute before:top-2 before:bottom-2 before:left-[5px] before:w-px before:bg-separator">
               {(historyQuery.data?.events ?? []).map((ev) => (
                 <div
@@ -699,7 +716,7 @@ export function CyclesPage() {
                     {ev.status?.replaceAll("_", " ").toLowerCase()}{" "}
                     {ev.reason?.replaceAll("_", " ").toLowerCase()}
                   </span>
-                  <span className="text-muted">{new Date(ev.at).toLocaleString()}</span>
+                  <span className="text-muted">{new Date(ev.at).toLocaleString(regionalLocale)}</span>
                 </div>
               ))}
               {(historyQuery.data?.events ?? []).length === 0 && (

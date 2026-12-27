@@ -1,3 +1,4 @@
+import { display, locales, storeDisplay, type DisplayPrefs } from "../lib/localization";
 import { AccountPasskeys } from "../components/AccountPasskeys";
 import { userMessage } from "../lib/api";
 import { type FormEvent, useState } from "react";
@@ -89,10 +90,7 @@ export function AccountPage() {
             </div>
             <form className="mt-4 space-y-3" onSubmit={saveProfile}>
               <div>
-                <label
-                  className="block text-[12px] font-medium text-foreground"
-                  htmlFor="profile-name"
-                >
+                <label className="block text-[12px] font-medium text-foreground" htmlFor="profile-name">
                   Display name
                 </label>
                 <div className="mt-1.5 flex gap-2">
@@ -110,6 +108,7 @@ export function AccountPage() {
             </form>
           </section>
 
+          <RegionalDisplay />
           {/* Password Card */}
           <section className="rounded-lg border border-separator bg-background p-5">
             <div className="flex items-center gap-2">
@@ -149,9 +148,7 @@ export function AccountPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <IconShield className="text-muted" size={14} />
-                <h2 className="text-[14px] font-semibold text-foreground">
-                  Sessions & personal data
-                </h2>
+                <h2 className="text-[14px] font-semibold text-foreground">Sessions & personal data</h2>
               </div>
               <a
                 className="inline-flex h-7 items-center gap-1.5 rounded-md border border-separator bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
@@ -243,5 +240,72 @@ export function AccountPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function RegionalDisplay() {
+  const [prefs, set] = useState<DisplayPrefs>(display);
+  const [failed, setFailed] = useState(false);
+  const language = prefs.locale === "system" ? undefined : prefs.locale;
+  const field = "rounded-md border border-separator bg-field-background px-2 py-1 text-foreground";
+  return (
+    <section className="space-y-3 rounded-lg border border-separator bg-background p-5 text-[13px]">
+      <h2 className="text-[14px] font-semibold text-foreground">Regional display</h2>
+      <p className="text-muted">
+        Choose date and number formats for this device. Spanish and Arabic include common errors and
+        relative times. Other interface text remains in English.
+      </p>
+      <div className="flex flex-wrap gap-3">
+        <label>
+          Region{" "}
+          <select
+            className={field}
+            value={prefs.locale}
+            onChange={(e) => set({ ...prefs, locale: e.target.value as DisplayPrefs["locale"] })}
+          >
+            {Object.entries(locales).map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Layout{" "}
+          <select
+            className={field}
+            value={prefs.direction}
+            onChange={(e) => set({ ...prefs, direction: e.target.value as DisplayPrefs["direction"] })}
+          >
+            <option value="auto">Automatic</option>
+            <option value="ltr">Left to right</option>
+            <option value="rtl">Right to left</option>
+          </select>
+        </label>
+      </div>
+      <p aria-live="polite">
+        <bdi>{new Date().toLocaleString(language)}</bdi> ·{" "}
+        <bdi>{(1234567.89).toLocaleString(language)}</bdi>
+      </p>
+      <Button
+        size="sm"
+        disabled={prefs.locale === display.locale && prefs.direction === display.direction}
+        onClick={() => {
+          try {
+            storeDisplay(prefs);
+            window.location.reload();
+          } catch {
+            setFailed(true);
+          }
+        }}
+      >
+        Save and reload
+      </Button>
+      {failed && (
+        <p role="alert" className="text-danger">
+          This device could not save your preferences.
+        </p>
+      )}
+    </section>
   );
 }

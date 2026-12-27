@@ -18,6 +18,7 @@ use crate::storage::FileStorage;
 
 pub mod archive;
 pub mod linear;
+pub mod restore;
 
 pub const MAX_CSV_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_CSV_ROWS: usize = 5_000;

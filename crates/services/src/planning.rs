@@ -112,6 +112,8 @@ pub async fn get_cycle_history(
     actor: &TeamActor,
     cycle_id: &str,
 ) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("issues:read")?;
+    assert_role(actor.role, Role::Member)?;
     let rows: Vec<(
         String,
         String,
@@ -126,11 +128,15 @@ pub async fn get_cycle_history(
             SELECT "id", "issueId", "issueNumber", "kind", "at", "estimate", "status", "reason"
             FROM "CycleScopeEvent"
             WHERE "cycleId" = ? AND "teamId" = ?
-            ORDER BY "at" ASC
+            AND EXISTS(SELECT 1 FROM Issue i WHERE i.id=CycleScopeEvent.issueId AND i.teamId=CycleScopeEvent.teamId
+            AND (? OR i.visibility!='RESTRICTED' OR i.creatorId=? OR i.assigneeId=?)
+            AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=i.id AND d.purgedAt IS NULL))
+            ORDER BY "at" ASC, rowid ASC
             "#,
     )
     .bind(cycle_id)
     .bind(&actor.team_id)
+    .bind(actor.role.satisfies(Role::Admin)).bind(&actor.principal.user_id).bind(&actor.principal.user_id)
     .fetch_all(db.reader())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
