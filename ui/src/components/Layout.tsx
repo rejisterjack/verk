@@ -167,7 +167,7 @@ export function Layout() {
     : [];
   const activeTeam = identifier
     ? linkedTeams[0]
-    : teams.find((t) => t.slug === teamSlug || t.id === teamSlug) ?? teams[0];
+    : teams.find((t) => t.slug === teamSlug || t.id === teamSlug);
 
   // Live sidebar counters (quiet, cached)
   const inboxQuery = useQuery({
@@ -274,7 +274,7 @@ export function Layout() {
     );
   }
   if (meQuery.isError) {
-    return <Navigate replace to="/login" state={{ identifier }} />;
+    return <Navigate replace to="/login" state={{ identifier, returnTo: location.pathname + location.search + location.hash }} />;
   }
 
   if (identifier) {
@@ -287,7 +287,17 @@ export function Layout() {
         </main>
       );
     }
-    return <Navigate replace to={`/t/${activeTeam.slug}/issues?issue=${encodeURIComponent(identifier.toUpperCase())}`} />;
+    const query = new URLSearchParams(location.search);
+    query.set("issue", identifier.toUpperCase());
+    return <Navigate replace to={"/t/" + activeTeam.slug + "/issues?" + query + location.hash} />;
+  }
+  if (!activeTeam && teams.length) {
+    return (
+      <main className="flex h-full flex-col items-center justify-center gap-3">
+        <h1 className="font-semibold">This team is unavailable</h1>
+        <NavLink className="text-accent underline" to="/t">Open Verk</NavLink>
+      </main>
+    );
   }
   if (!activeTeam) {
     return <Navigate replace to="/onboarding" />;

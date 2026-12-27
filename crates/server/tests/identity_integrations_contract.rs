@@ -386,6 +386,88 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{provisioned}");
     let provisioned_id = provisioned["id"].as_str().unwrap();
+    let session = verk_services::auth::create_session_for_user(&services.db, provisioned_id)
+        .await
+        .unwrap();
+    let (status, group) = call_scim(
+        &app,
+        "POST",
+        "/api/scim/Groups",
+        &scim_headers,
+        Some(json!({"displayName":"Support","members":[{"value":provisioned_id}]}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{group}");
+    assert_eq!(group["members"][0]["role"], "MEMBER");
+    let id = group["id"].as_str().unwrap();
+    let path = format!("/api/scim/Groups/{id}");
+    let operations = json!({"Operations":[{"op":"replace","path":"displayName","value":"Should roll back"},{"op":"add","path":"members","value":[{"value":user_two}]}]});
+    let (status, err) = call_scim(
+        &app,
+        "PATCH",
+        &path,
+        &scim_headers,
+        Some(operations.to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(err["scimType"], "invalidValue");
+    let (_, unchanged) = call_scim(&app, "GET", &path, &scim_headers, None).await;
+    assert_eq!(group, unchanged);
+    let mut tx = services.db.begin_write().await.unwrap();
+    sqlx::query("INSERT INTO ApiKey(id,teamId,createdById,name,keyHash,prefix) VALUES ('directory-fixture',?,?,'fixture','synthetic','fixture')")
+        .bind(id).bind(provisioned_id).execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    for _ in 0..2 {
+        let remove = json!({"Operations":[{"op":"Remove","path":format!("members[value eq \"{provisioned_id}\"]")}]});
+        let (status, empty) = call_scim(
+            &app,
+            "PATCH",
+            &path,
+            &scim_headers,
+            Some(remove.to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{empty}");
+        assert_eq!(empty["members"], json!([]));
+    }
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT revokedAt IS NOT NULL FROM ApiKey WHERE id='directory-fixture'"
+        )
+        .fetch_one(services.db.reader())
+        .await
+        .unwrap()
+    );
+    for op in ["add", "add", "replace"] {
+        let patch = json!({"Operations":[{"op":op,"path":"members","value":[{"value":provisioned_id,"role":"guest"}]}]});
+        let (status, updated) =
+            call_scim(&app, "PATCH", &path, &scim_headers, Some(patch.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        assert_eq!(updated["members"].as_array().unwrap().len(), 1);
+        assert_eq!(updated["members"][0]["role"], "GUEST");
+    }
+    let (status, _) = call_scim(
+        &app,
+        "PUT",
+        &path,
+        &scim_headers,
+        Some(
+            json!({"displayName":"Support","members":[{"value":provisioned_id,"role":"OWNER"}]})
+                .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call_scim(
+        &app,
+        "PUT",
+        &format!("/api/scim/Groups/{team_one}"),
+        &scim_headers,
+        Some(json!({"displayName":"No","members":[]}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
     let (status, _, patched) = call_app(
         &app,
         "PATCH",
@@ -397,6 +479,19 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
     .await;
     assert_eq!(status, StatusCode::OK, "{patched}");
     assert!(!patched["active"].as_bool().unwrap());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM Session WHERE userId=?")
+            .bind(provisioned_id)
+            .fetch_one(services.db.reader())
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(
+        verk_services::auth::authenticate_session(&services.db, &session.session_token)
+            .await
+            .is_err()
+    );
 
     let filtered = scim_list_users_page(
         &services.db,

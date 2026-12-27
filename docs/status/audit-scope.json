@@ -18,7 +18,8 @@
   "mobile": {
     "included": false,
     "decision": "accepted_gap",
-    "reason": "No mobile application exists in this repository; mobile remains out of scope unless separately approved."
+    "reason": "Mobile is excluded from desktop delivery and earns no completion credit.",
+    "reopeningRequirements": ["approved transport", "touch", "share", "push", "camera", "background sync"]
   },
   "inferredGaps": {
     "G01": "Requested MONOREPO status filenames are absent; PROJECT_STATUS artifacts are authoritative.",

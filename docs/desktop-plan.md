@@ -1,8 +1,11 @@
 # Verk desktop rewrite: the final plan
 
-Status: **In progress (`v0.2.0`), parity unverified — Phases 0–7 implemented, hardened, verified, and legacy Next.js/Prisma/Docker/Vercel stack retired (reference preserved at tag `v0.1.0-reference`).**
+**Development is in progress.** The current [implementation plan](status/IMPLEMENTATION_PLAN.md)
+tracks open work, and [release readiness](status/RELEASE_READINESS.md) records the release decision.
+The original rewrite checklist below describes the historical migration milestones.
+Its checkboxes do not certify current feature parity, installers or performance.
 
-## Live Execution Tasklist
+## Historical rewrite checklist
 
 - [x] **Phase 0**: Reference version committed & tagged (`v0.1.0-reference`), ADR 0028 accepted
 - [x] **Phase 1 (Inventory)**: `docs/parity.md` generated from reference codebase (952 rows, none yet mapped to a test)
@@ -160,3 +163,12 @@ One task covers one group of inventory rows. For each task read the TypeScript s
 - The database is never seeded (ADR 0016).
 - The service worker and offline outbox are removed in the desktop rewrite; optimistic-concurrency revision checks (`If-Match`) stay.
 - UI follows the `VERK DESIGN SYSTEM` header at the top of `styles/globals.css`.
+
+## Mobile scope decision
+
+Mobile is excluded from desktop delivery. The decision is recorded as
+`accepted_gap` with `included` set to false in [audit scope](status/audit-scope.json).
+Reopening it requires an approved transport for off-device access, touch
+interaction design, share integration, push notification consent, camera
+permissions and background sync behavior. No desktop release receives
+completion credit for mobile.

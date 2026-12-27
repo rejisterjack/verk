@@ -6,7 +6,6 @@ use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 use verk_server::build_router;
 use verk_services::AppServices;
-use verk_services::oauth_and_privacy::issue_password_reset_token;
 
 async fn req_json(
     app: &axum::Router,
@@ -230,10 +229,20 @@ async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(forgot, json!({ "ok": true }));
-    let reset_tok = issue_password_reset_token(&services.db, "alice@verk.local")
+    let payload: String = sqlx::query_scalar(r#"SELECT "payload" FROM "ResetDelivery""#)
+        .fetch_one(services.db.reader())
         .await
-        .unwrap()
         .unwrap();
+    assert!(!payload.contains("alice@verk.local"));
+    let message: Value =
+        serde_json::from_str(&services.secrets.decrypt(&payload).unwrap()).unwrap();
+    assert_eq!(message["to"], "alice@verk.local");
+    let reset_tok = message["resetUrl"]
+        .as_str()
+        .unwrap()
+        .strip_prefix(&format!("{}/reset/", services.config.base_url))
+        .unwrap();
+    assert!(!payload.contains(reset_tok));
 
     let (st, _, _) = req_json(
         &app,
@@ -245,6 +254,22 @@ async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+
+    let remaining: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "ResetDelivery""#)
+        .fetch_one(services.db.reader())
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+    let (st, _, _) = req_json(
+        &app,
+        "POST",
+        "/api/auth/reset-password",
+        None,
+        None,
+        Some(json!({"token":reset_tok,"newPassword":"replayedpassword"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
 
     let (st, _, _) = req_json(&app, "GET", "/api/auth/me", Some(&cookie), None, None).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);

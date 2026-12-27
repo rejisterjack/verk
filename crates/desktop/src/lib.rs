@@ -131,11 +131,11 @@ pub fn write_mcp_client_config(
     if !existing.is_object() {
         return Err("Existing MCP configuration must be a JSON object".to_string());
     }
-    if existing
-        .get("mcpServers")
-        .and_then(|value| value.as_object())
-        .is_none()
-    {
+    if let Some(servers) = existing.get("mcpServers") {
+        if !servers.is_object() || servers.get("verk").is_some_and(|value| !value.is_object()) {
+            return Err("Existing MCP configuration contains invalid server settings".into());
+        }
+    } else {
         existing["mcpServers"] = serde_json::json!({});
     }
     existing["mcpServers"]["verk"] = if api_key.trim().is_empty() {
@@ -184,11 +184,46 @@ pub fn route_from_deep_link(url: &str) -> String {
         }
         return "/".into();
     }
+    let (trimmed, suffix) = trimmed.split_at(trimmed.find(['?', '#']).unwrap_or(trimmed.len()));
     if trimmed.starts_with('/')
-        || trimmed.contains(['?', '#', '%', '\\'])
-        || trimmed
-            .split('/')
-            .any(|segment| matches!(segment, "." | ".."))
+        || trimmed.len() + suffix.len() > 4096
+        || !trimmed
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'/'))
+        || trimmed.contains("//")
+        || suffix.contains(['\\', '\r', '\n'])
+        || suffix.chars().any(char::is_control)
+    {
+        return "/".into();
+    }
+    let (query, fragment) = suffix.split_once('#').unwrap_or((suffix, ""));
+    if !fragment
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return "/".into();
+    }
+    if !query.is_empty()
+        && !query.trim_start_matches('?').split('&').all(|pair| {
+            pair.split_once('=').is_some_and(|(key, val)| {
+                matches!(
+                    key,
+                    "issue"
+                        | "project"
+                        | "document"
+                        | "view"
+                        | "cycle"
+                        | "initiative"
+                        | "tab"
+                        | "priority"
+                        | "status"
+                        | "mode"
+                ) && !val.is_empty()
+                    && val
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            })
+        })
     {
         return "/".into();
     }
@@ -204,12 +239,25 @@ pub fn route_from_deep_link(url: &str) -> String {
             && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
             && number.parse::<u64>().is_ok_and(|n| n > 0)
         {
-            return format!("/resolve/issue/{ident}");
+            return format!("/resolve/issue/{ident}{suffix}");
         }
         return "/".into();
     }
-    if trimmed.starts_with("t/") {
-        format!("/{trimmed}")
+    let segments: Vec<_> = trimmed.split('/').collect();
+    if matches!(
+        segments.as_slice(),
+        ["t", _, _, ..]
+            | ["w", _]
+            | ["w", _, "knowledge", ..]
+            | [
+                _,
+                "team" | "project" | "document" | "issue" | "cycle" | "view" | "initiative",
+                _,
+                ..
+            ]
+    ) && segments[0] != "api"
+    {
+        format!("/{trimmed}{suffix}")
     } else {
         "/".into()
     }
@@ -572,49 +620,14 @@ async fn open_external_link(url: String) -> Result<(), String> {
     Ok(())
 }
 
-const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/rejisterjack/verk/releases/latest";
 const GITHUB_RELEASE_DOWNLOAD_PREFIX: &str =
     "https://github.com/rejisterjack/verk/releases/download/";
-const MAX_UPDATE_BYTES: u64 = 250 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GitHubReleaseAsset {
     pub name: String,
     pub browser_download_url: String,
     pub size: u64,
-}
-
-#[derive(Debug, Deserialize)]
-struct GitHubLatestRelease {
-    tag_name: String,
-    name: Option<String>,
-    body: Option<String>,
-    html_url: String,
-    published_at: Option<String>,
-    assets: Vec<GitHubReleaseAsset>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppUpdateInfo {
-    pub update_available: bool,
-    pub current_version: String,
-    pub latest_version: String,
-    pub release_name: String,
-    pub notes: String,
-    pub published_at: Option<String>,
-    pub release_url: String,
-    pub download_url: Option<String>,
-    pub asset_name: Option<String>,
-    pub asset_size: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateProgressPayload {
-    downloaded: u64,
-    total: Option<u64>,
-    percent: Option<u8>,
 }
 
 pub fn parse_semver_triplet(raw: &str) -> Option<(u64, u64, u64)> {
@@ -710,232 +723,6 @@ pub fn select_platform_asset<'a>(
 }
 
 #[tauri::command]
-async fn check_app_update() -> Result<AppUpdateInfo, String> {
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .user_agent(format!("Verk-Desktop/{current}"))
-        .build()
-        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
-
-    let response = client
-        .get(GITHUB_RELEASES_API)
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|e| format!("Could not reach GitHub Releases: {e}"))?;
-
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(AppUpdateInfo {
-            update_available: false,
-            current_version: current.clone(),
-            latest_version: current,
-            release_name: "No published release yet".to_string(),
-            notes: String::new(),
-            published_at: None,
-            release_url: "https://github.com/rejisterjack/verk/releases".to_string(),
-            download_url: None,
-            asset_name: None,
-            asset_size: None,
-        });
-    }
-
-    if !response.status().is_success() {
-        return Err(format!(
-            "GitHub Releases returned HTTP {}",
-            response.status().as_u16()
-        ));
-    }
-
-    let release: GitHubLatestRelease = response
-        .json()
-        .await
-        .map_err(|e| format!("Invalid GitHub Releases payload: {e}"))?;
-
-    let latest_clean = release
-        .tag_name
-        .trim()
-        .trim_start_matches(['v', 'V'])
-        .to_string();
-    let update_available = is_newer_version(&current, &latest_clean);
-    let asset = select_platform_asset(&release.assets, std::env::consts::OS);
-
-    Ok(AppUpdateInfo {
-        update_available,
-        current_version: current,
-        latest_version: latest_clean.clone(),
-        release_name: release
-            .name
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| format!("Verk v{latest_clean}")),
-        notes: release.body.unwrap_or_default(),
-        published_at: release.published_at,
-        release_url: release.html_url,
-        download_url: asset.map(|a| a.browser_download_url.clone()),
-        asset_name: asset.map(|a| a.name.clone()),
-        asset_size: asset.map(|a| a.size),
-    })
-}
-
-#[tauri::command]
-async fn download_app_update(
-    app: AppHandle,
-    state: State<'_, DesktopState>,
-    download_url: String,
-    asset_name: String,
-) -> Result<String, String> {
-    validate_github_release_download_url(&download_url)?;
-    validate_update_asset_name(&asset_name)?;
-
-    // Preserve pre-upgrade SQLite backup invariant before applying any update.
-    create_backup(
-        &state.services.db,
-        &state.services.config.backups_dir,
-        "pre-upgrade",
-    )
-    .await
-    .map_err(|e| format!("Pre-update backup failed: {e}"))?;
-
-    let updates_dir = state.services.config.data_dir.join("updates");
-    std::fs::create_dir_all(&updates_dir).map_err(|e| e.to_string())?;
-    let part_path = updates_dir.join(format!("{asset_name}.part"));
-    let final_path = updates_dir.join(&asset_name);
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(300))
-        .user_agent(format!("Verk-Desktop/{}", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
-
-    let mut response = client
-        .get(&download_url)
-        .send()
-        .await
-        .map_err(|e| format!("Download failed: {e}"))?;
-
-    if !response.status().is_success() {
-        return Err(format!(
-            "Installer download returned HTTP {}",
-            response.status().as_u16()
-        ));
-    }
-
-    let total = response.content_length();
-    if let Some(len) = total
-        && len > MAX_UPDATE_BYTES
-    {
-        return Err("Update installer exceeds maximum allowed size".to_string());
-    }
-
-    let mut file = std::fs::File::create(&part_path).map_err(|e| e.to_string())?;
-    let mut downloaded: u64 = 0;
-    let mut last_percent: Option<u8> = None;
-
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| format!("Interrupted download: {e}"))?
-    {
-        downloaded = downloaded.saturating_add(chunk.len() as u64);
-        if downloaded > MAX_UPDATE_BYTES {
-            let _ = std::fs::remove_file(&part_path);
-            return Err("Update installer exceeds maximum allowed size".to_string());
-        }
-        file.write_all(&chunk).map_err(|e| e.to_string())?;
-        let percent = total
-            .filter(|&t| t > 0)
-            .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8);
-        if percent != last_percent || total.is_none() {
-            last_percent = percent;
-            let _ = app.emit(
-                "verk://update-progress",
-                UpdateProgressPayload {
-                    downloaded,
-                    total,
-                    percent,
-                },
-            );
-        }
-    }
-    file.flush().map_err(|e| e.to_string())?;
-    drop(file);
-
-    if final_path.exists() {
-        let _ = std::fs::remove_file(&final_path);
-    }
-    std::fs::rename(&part_path, &final_path).map_err(|e| e.to_string())?;
-    let _ = app.emit(
-        "verk://update-progress",
-        UpdateProgressPayload {
-            downloaded,
-            total: Some(downloaded),
-            percent: Some(100),
-        },
-    );
-
-    Ok(final_path.display().to_string())
-}
-
-#[tauri::command]
-async fn install_downloaded_update(
-    app: AppHandle,
-    state: State<'_, DesktopState>,
-    installer_path: String,
-) -> Result<(), String> {
-    let updates_dir = state.services.config.data_dir.join("updates");
-    let canonical_dir = std::fs::canonicalize(&updates_dir)
-        .map_err(|_| "Update directory does not exist".to_string())?;
-    let canonical_installer = std::fs::canonicalize(&installer_path)
-        .map_err(|_| "Downloaded update installer was not found".to_string())?;
-    if !canonical_installer.starts_with(&canonical_dir) || !canonical_installer.is_file() {
-        return Err("Refusing to execute installer outside Verk updates directory".to_string());
-    }
-
-    let filename = canonical_installer
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| "Invalid installer path".to_string())?;
-    validate_update_asset_name(filename)?;
-
-    #[cfg(target_os = "windows")]
-    {
-        if filename.to_ascii_lowercase().ends_with(".msi") {
-            std::process::Command::new("msiexec")
-                .arg("/i")
-                .arg(&canonical_installer)
-                .arg("/passive")
-                .spawn()
-                .map_err(|e| format!("Failed to launch MSI installer: {e}"))?;
-        } else {
-            // NSIS passive mode updates Verk in-place without tedious wizard clicks.
-            std::process::Command::new(&canonical_installer)
-                .arg("/P")
-                .spawn()
-                .map_err(|e| format!("Failed to launch setup installer: {e}"))?;
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&canonical_installer)
-            .spawn()
-            .map_err(|e| format!("Failed to open DMG installer: {e}"))?;
-    }
-
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&canonical_installer)
-            .spawn()
-            .map_err(|e| format!("Failed to open installer: {e}"))?;
-    }
-
-    app.exit(0);
-    Ok(())
-}
-
-#[tauri::command]
 async fn trigger_local_backup(
     state: State<'_, DesktopState>,
     pre_upgrade: Option<bool>,
@@ -993,7 +780,7 @@ async fn setup_mcp_client(
 ) -> Result<String, String> {
     let home = directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
+        .ok_or("Could not locate the user home directory")?;
 
     let target = match client.to_lowercase().as_str() {
         "cursor" => home.join(".cursor").join("mcp.json"),
@@ -1064,7 +851,7 @@ pub fn write_verk_skill_bundle(target_dir: &Path) -> Result<usize, String> {
 async fn install_verk_skill(target: String) -> Result<String, String> {
     let home = directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
+        .ok_or("Could not locate the user home directory")?;
 
     let dest = match target.to_lowercase().as_str() {
         "cursor" => home.join(".cursor").join("skills").join("verk"),
@@ -1098,7 +885,8 @@ pub fn run() {
             return;
         }
     }
-    let server_url = format!("http://127.0.0.1:{}", config.port);
+    // WebAuthn requires a DNS relying party. The listener remains IPv4 loopback only.
+    let server_url = format!("http://localhost:{}", config.port);
     let app_dir = std::env::var_os("APPDIR").map(PathBuf::from);
     let bundled_ui = std::env::current_exe()
         .ok()
@@ -1198,7 +986,15 @@ pub fn run() {
                 .first()
                 .cloned()
                 .ok_or("Missing main window config")?;
-            main_window.url = WebviewUrl::External(url_for_tray.parse()?);
+            let initial = std::env::args_os()
+                .skip(1)
+                .find_map(|arg| {
+                    arg.to_str()
+                        .filter(|arg| arg.starts_with("verk://"))
+                        .map(route_from_deep_link)
+                })
+                .unwrap_or_else(|| "/".into());
+            main_window.url = WebviewUrl::External(format!("{url_for_tray}{initial}").parse()?);
             #[cfg(target_os = "windows")]
             {
                 // On Windows, render a unified single-row VS Code-style titlebar + menu inside
@@ -1327,9 +1123,6 @@ pub fn run() {
             setup_mcp_client,
             install_verk_skill,
             open_external_link,
-            check_app_update,
-            download_app_update,
-            install_downloaded_update,
         ])
         .run(tauri::generate_context!());
 
@@ -1349,10 +1142,25 @@ mod tests {
         for invalid in [
             "verk:////other.host",
             "verk://t/../api",
+            "verk://api/team/id",
+            "verk://t/acme/docs?document=../private",
+            "verk://t/acme/%2e%2e/api",
             "verk://issue/ENG-2?redirect=elsewhere",
             "https://other.host",
         ] {
             assert_eq!(route_from_deep_link(invalid), "/");
+        }
+        for path in [
+            "t/acme/docs?document=doc-1#intro",
+            "acme/project/p1?mode=detail",
+            "w/acme/knowledge/doc-1",
+            "acme/view/v1",
+            "acme/team/ENG/board?priority=HIGH",
+        ] {
+            assert_eq!(
+                route_from_deep_link(&format!("verk://{path}")),
+                format!("/{path}")
+            );
         }
         assert_eq!(route_from_deep_link("verk://new"), "/quick-capture");
         assert_eq!(

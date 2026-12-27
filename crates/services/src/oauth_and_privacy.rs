@@ -527,46 +527,66 @@ pub async fn revoke_oauth_token(db: &Database, token: &str) -> DomainResult<()> 
 
 // --- Password Reset Tokens ---
 
-pub async fn request_password_reset(db: &Database, email: &str) -> DomainResult<Value> {
-    let _ = issue_password_reset_token(db, email).await?;
+pub async fn request_password_reset(app: &crate::AppServices, email: &str) -> DomainResult<Value> {
+    issue_reset(&app.db, email, Some((&app.secrets, &app.config.base_url))).await?;
     Ok(json!({ "ok": true }))
 }
 
-/// Creates the one-time token for a trusted delivery adapter. HTTP handlers must
-/// call `request_password_reset`, which deliberately discards this secret.
+/// Internal one-time issuance for a trusted caller. Never serialize this result publicly.
 pub async fn issue_password_reset_token(
     db: &Database,
     email: &str,
 ) -> DomainResult<Option<String>> {
+    issue_reset(db, email, None).await
+}
+
+async fn issue_reset(
+    db: &Database,
+    email: &str,
+    delivery: Option<(&crate::SecretStore, &str)>,
+) -> DomainResult<Option<String>> {
     let clean = email.trim().to_lowercase();
-    let user_exists: Option<(String,)> =
-        sqlx::query_as(r#"SELECT "id" FROM "User" WHERE lower("email") = ?"#)
-            .bind(&clean)
-            .fetch_optional(db.reader())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    if user_exists.is_none() {
-        // Never reveal whether an email exists
-        return Ok(None);
-    }
-
     let token = random_token(24);
     let hash = sha256_hex(&token);
-    let expires = now_ms() + 60 * 60 * 1000;
+    let now = now_ms();
+    let payload = delivery
+        .map(|(store, base)| {
+            store.encrypt(
+                &json!({"to":clean,"template":"password-reset",
+            "resetUrl":format!("{base}/reset/{token}"),"expiresInMinutes":60})
+                .to_string(),
+            )
+        })
+        .transpose()?;
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        r#"INSERT INTO "VerificationToken" ("identifier", "token", "expires") VALUES (?, ?, ?)"#,
+        r#"DELETE FROM "VerificationToken" WHERE "resetUserId" IS NOT NULL AND "expires"<=?"#,
     )
-    .bind(format!("reset:{clean}"))
-    .bind(&hash)
-    .bind(expires)
+    .bind(now)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let inserted = sqlx::query(
+        r#"INSERT INTO "VerificationToken" ("identifier", "token", "expires", "resetUserId")
+           SELECT ?, ?, ?, "id" FROM "User" WHERE lower("email") = ?"#,
+    )
+    .bind(format!("reset:{clean}"))
+    .bind(&hash)
+    .bind(now + 3_600_000)
+    .bind(&clean)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?
+    .rows_affected();
+    if inserted == 1
+        && let Some(payload) = payload
+    {
+        sqlx::query(r#"INSERT INTO "ResetDelivery" ("id","tokenHash","payload","nextAttempt") VALUES (?,?,?,?)"#)
+            .bind(new_id()).bind(&hash).bind(payload).bind(now).execute(tx.conn()).await
+            .map_err(|e|DomainError::Internal(e.to_string()))?;
+    }
     tx.commit().await?;
-
-    Ok(Some(token))
+    Ok((inserted == 1).then_some(token))
 }
 
 pub async fn complete_password_reset(
@@ -579,43 +599,30 @@ pub async fn complete_password_reset(
     let next_pw = hash_password(new_password)?;
 
     let mut tx = db.begin_write().await?;
-    let row: Option<(String, i64)> = sqlx::query_as(
-        r#"SELECT "identifier", "expires" FROM "VerificationToken" WHERE "token" = ?"#,
+    let user_id: Option<String> = sqlx::query_scalar(
+        r#"SELECT u."id" FROM "VerificationToken" v JOIN "User" u ON u."id"=v."resetUserId"
+           WHERE v."token"=? AND v."expires">? AND v."identifier"='reset:' || lower(u."email")"#,
     )
-    .bind(&hash)
+    .bind(hash)
+    .bind(now)
     .fetch_optional(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    let Some((ident, expires)) = row else {
-        return Err(DomainError::validation("Invalid or expired reset token"));
-    };
-    let _ = sqlx::query(r#"DELETE FROM "VerificationToken" WHERE "token" = ?"#)
-        .bind(&hash)
+    let user_id =
+        user_id.ok_or_else(|| DomainError::validation("Invalid or expired reset token"))?;
+    sqlx::query(r#"DELETE FROM "VerificationToken" WHERE "resetUserId"=?"#)
+        .bind(&user_id)
         .execute(tx.conn())
-        .await;
-
-    if expires <= now {
-        tx.commit().await?;
-        return Err(DomainError::validation("Reset token expired"));
-    }
-    let Some(email) = ident.strip_prefix("reset:") else {
-        tx.commit().await?;
-        return Err(DomainError::validation("Invalid reset token"));
-    };
-    let user_id: String = sqlx::query_scalar(r#"SELECT "id" FROM "User" WHERE lower("email") = ?"#)
-        .bind(email)
-        .fetch_one(tx.conn())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     sqlx::query(
-        r#"UPDATE "User" SET "passwordHash" = ?, "passwordChangedAt" = ?, "updatedAt" = ? WHERE lower("email") = ?"#,
+        r#"UPDATE "User" SET "passwordHash" = ?, "passwordChangedAt" = ?, "updatedAt" = ? WHERE "id" = ?"#,
     )
     .bind(&next_pw)
     .bind(now)
     .bind(now)
-    .bind(email)
+    .bind(&user_id)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;

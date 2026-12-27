@@ -446,7 +446,7 @@ function RequestDetails({
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<{ body: string; revision: number } | null>(null);
   const history = useQuery({
-    queryKey: ["request-history", path],
+    queryKey: ["request-history", path, request.revision],
     enabled: open,
     queryFn: () =>
       apiFetch<{ updates: Array<{ id: string; body: string; published: boolean }> }>(
@@ -484,7 +484,7 @@ function RequestDetails({
       {history.isError && <LoadError query={history} />}
       {history.data?.updates.map((item) => (
         <p key={item.id} className="break-words">
-          <span className="text-muted">{item.published ? "Published" : "Internal"} ? </span>
+          <span className="text-muted">{item.published ? "Published" : "Internal"} &middot; </span>
           {item.body}
         </p>
       ))}
@@ -500,7 +500,10 @@ function RequestDetails({
         />
       </label>
       {stale && (
-        <Button onClick={() => setDraft({ ...draft, revision: request.revision })}>
+        <Button
+          disabled={!history.isSuccess || history.isFetching}
+          onClick={() => setDraft({ ...draft, revision: request.revision })}
+        >
           Use latest revision after review
         </Button>
       )}

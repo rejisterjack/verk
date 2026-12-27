@@ -8,7 +8,7 @@ use verk_db::{
 };
 use verk_domain::{DomainError, new_id, now_ms};
 
-/// Verifies the SQLite migration creates all 139 core tables, the FTS5 virtual table,
+/// Verifies the SQLite migration creates all 139 core tables, the recovery outbox, the FTS5 virtual table,
 /// >= 300 indexes, required columns across core tables, foreign keys, and table-level CHECK constraints.
 #[tokio::test]
 async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
@@ -34,8 +34,8 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
         .collect();
     assert_eq!(
         core_tables.len(),
-        139,
-        "Expected all 139 domain tables in SQLite schema"
+        142,
+        "Expected 139 reference tables, reset delivery, WebAuthn handles and ceremony state"
     );
 
     let required_columns: &[(&str, &[&str])] = &[
@@ -68,7 +68,27 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
             "ProjectDependency",
             &["id", "teamId", "projectId", "dependsOnId"],
         ),
-        ("Document", &["id", "teamId", "title"]),
+        (
+            "Document",
+            &["id", "teamId", "title", "collabState", "collabEpoch"],
+        ),
+        (
+            "VerificationToken",
+            &["identifier", "token", "expires", "resetUserId"],
+        ),
+        (
+            "ResetDelivery",
+            &["id", "tokenHash", "payload", "nextAttempt", "attempts"],
+        ),
+        ("WebauthnUser", &["userId", "handle"]),
+        (
+            "AuthCeremony",
+            &["digest", "kind", "userId", "state", "expiresAt"],
+        ),
+        (
+            "Passkey",
+            &["credentialId", "publicKey", "counter", "webauthnVersion"],
+        ),
         ("KnowledgeSpace", &["id", "workspaceId", "name", "slug"]),
         ("Customer", &["id", "teamId", "name"]),
         ("Notification", &["id", "userId", "teamId", "threadKey"]),
@@ -382,4 +402,40 @@ async fn all_six_rust_triggers_match_postgres_behaviour() {
         None,
         None
     ));
+}
+
+#[tokio::test]
+async fn cancelled_writer_cannot_leak_changes_or_wake_jobs() {
+    let db = Database::open_in_memory().await.unwrap();
+    let writer = db.clone();
+    let (started, wait) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        let mut tx = writer.begin_write().await.unwrap();
+        sqlx::query(
+            "INSERT INTO SamlSeen(key,value,expiresAt) VALUES('interrupted','synthetic',1)",
+        )
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.notify_jobs_on_commit();
+        started.send(()).unwrap();
+        std::future::pending::<()>().await;
+        tx.commit().await.unwrap();
+    });
+    wait.await.unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM SamlSeen")
+            .fetch_one(db.reader())
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(25), db.wait_for_jobs())
+            .await
+            .is_err()
+    );
+    db.begin_write().await.unwrap().commit().await.unwrap();
 }

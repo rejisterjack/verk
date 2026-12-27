@@ -54,7 +54,12 @@ async fn migration_rows(db: &Database) -> Vec<(String, String)> {
 async fn migrations_are_checksum_pinned_and_idempotent() {
     let db = Database::open_in_memory().await.unwrap();
     let first = migration_rows(&db).await;
-    assert_eq!(first.len(), 2);
+    assert_eq!(first.len(), 7);
+    assert_eq!(first[6].0, "0007_workspace_membership");
+    assert_eq!(first[5].0, "0006_auth_ceremonies");
+    assert_eq!(first[4].0, "0005_grant_and_search_constraints");
+    assert_eq!(first[3].0, "0004_reset_delivery");
+    assert_eq!(first[2].0, "0003_document_collaboration");
     assert_eq!(first[0].0, "0001_initial");
     assert_eq!(first[0].1.len(), 64);
     assert_eq!(first[1].0, "0002_api_key_scopes");
@@ -76,7 +81,15 @@ async fn synthetic_previous_desktop_upgrade_preserves_data_and_runtime_behaviour
             .iter()
             .map(|(id, _)| id.as_str())
             .collect::<Vec<_>>(),
-        ["0001_initial", "0002_api_key_scopes"]
+        [
+            "0001_initial",
+            "0002_api_key_scopes",
+            "0003_document_collaboration",
+            "0004_reset_delivery",
+            "0005_grant_and_search_constraints",
+            "0006_auth_ceremonies",
+            "0007_workspace_membership"
+        ]
     );
     assert!(
         migrations.iter().all(|(_, checksum)| checksum.len() == 64),
@@ -347,4 +360,61 @@ async fn synthetic_previous_desktop_with_future_schema_is_refused_on_open() {
             .await
             .unwrap();
     assert_eq!(issue_title, "Preserved fixture issue");
+}
+
+#[tokio::test]
+async fn grant_upgrade_preserves_capabilities_and_releases_deleted_workspace_links() {
+    let fixture = SyntheticPreviousDesktop::create().await;
+    let mut conn = raw_connection(&fixture.path, false).await;
+    conn.execute(r#"
+        INSERT INTO "Workspace" ("id","name","slug","updatedAt") VALUES ('link','Linked','linked',1);
+        INSERT INTO "KnowledgeSpace" ("id","workspaceId","name","slug","updatedAt")
+          VALUES ('space','fixture-workspace','Notes','notes',1);
+        INSERT INTO "KnowledgeSpaceGrant" ("id","spaceId","workspaceId","subjectType","subjectId","capability","grantedById")
+          VALUES ('sg','space','link','USER','fixture-user','COMMENT','fixture-user');
+        INSERT INTO "DocumentGrant" ("id","documentId","workspaceId","subjectType","subjectId","capability","grantedById")
+          VALUES ('dg','fixture-document','link','USER','fixture-user','EDIT','fixture-user');
+    "#).await.unwrap();
+    drop(conn);
+    let db = Database::open(&fixture.path).await.unwrap();
+    let grants = || {
+        sqlx::query_as::<_, (String, String, Option<String>)>(
+            r#"
+        SELECT "id","capability","workspaceId" FROM "KnowledgeSpaceGrant"
+        UNION ALL SELECT "id","capability","workspaceId" FROM "DocumentGrant" ORDER BY "id"
+    "#,
+        )
+        .fetch_all(db.reader())
+    };
+    let mut before = grants().await.unwrap();
+    assert_eq!(
+        before,
+        vec![
+            ("dg".into(), "EDIT".into(), Some("link".into())),
+            ("sg".into(), "COMMENT".into(), Some("link".into()))
+        ]
+    );
+    let mut tx = db.begin_write().await.unwrap();
+    sqlx::query(r#"DELETE FROM "Workspace" WHERE "id"='link'"#)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for row in &mut before {
+        row.2 = None;
+    }
+    assert_eq!(grants().await.unwrap(), before);
+    let key: String =
+        sqlx::query_scalar("SELECT name FROM pragma_index_info('SearchDocument_title_idx')")
+            .fetch_one(db.reader())
+            .await
+            .unwrap();
+    assert_eq!(key, "title");
+    assert!(
+        sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(db.reader())
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

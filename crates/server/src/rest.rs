@@ -44,7 +44,8 @@ use verk_services::planning::{
     list_projects, list_releases,
 };
 use verk_services::reporting::{
-    export_issues_csv, get_flow_report, get_team_analytics, list_audit_logs,
+    ReportWindow, export_issues_csv, get_flow_report_for_window, get_team_analytics_for_window,
+    list_audit_logs,
 };
 use verk_services::teams::{
     CreateTeamInput, create_team, get_preferences, get_team, invite_team_member, list_my_teams,
@@ -182,13 +183,39 @@ pub async fn auth_logout(
     Ok(resp)
 }
 
+async fn credential_teams(
+    services: &AppServices,
+    auth: &crate::extractors::ResolvedAuth,
+) -> ApiResult<Vec<verk_services::teams::TeamSummary>> {
+    let mut teams = list_my_teams(&services.db, &auth.principal.user_id).await?;
+    if auth.principal.via != verk_domain::AuthVia::Session {
+        teams.retain(|team| Some(&team.id) == auth.scoped_team_id.as_ref());
+        for team in &mut teams {
+            let actor = verk_services::auth::resolve_team_actor(
+                &services.db,
+                auth.principal.clone(),
+                &team.id,
+                Role::Guest,
+                auth.key_role_cap,
+            )
+            .await?;
+            team.role = actor.role.as_str().to_string();
+        }
+    }
+    Ok(teams)
+}
+
 pub async fn auth_me(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let auth = authenticate_request(&services, &headers).await?;
-    let teams = list_my_teams(&services.db, &auth.principal.user_id).await?;
-    let workspaces = list_my_workspaces(&services.db, &auth.principal.user_id).await?;
+    let teams = credential_teams(&services, &auth).await?;
+    let workspaces = if auth.principal.via == verk_domain::AuthVia::Session {
+        list_my_workspaces(&services.db, &auth.principal.user_id).await?
+    } else {
+        Vec::new()
+    };
     Ok(Json(json!({
         "user": {
             "id": auth.principal.user_id,
@@ -212,7 +239,7 @@ pub async fn auth_change_password(
     headers: HeaderMap,
     Json(body): Json<ChangePasswordBody>,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = crate::extractors::require_session(&services, &headers).await?;
     change_password(
         &services.db,
         &auth.principal.user_id,
@@ -227,7 +254,7 @@ pub async fn account_sessions(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = crate::extractors::require_session(&services, &headers).await?;
     let sessions = list_user_sessions(&services.db, &auth.principal.user_id).await?;
     Ok(Json(json!({ "sessions": sessions })))
 }
@@ -236,7 +263,7 @@ pub async fn account_revoke_all_sessions(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = crate::extractors::require_session(&services, &headers).await?;
     revoke_all_user_sessions(&services.db, &auth.principal.user_id).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -245,7 +272,7 @@ pub async fn account_export(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = crate::extractors::require_session(&services, &headers).await?;
     let data = export_account_data(&services.db, &auth.principal.user_id).await?;
     Ok(Json(data))
 }
@@ -256,7 +283,7 @@ pub async fn workspaces_list(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = crate::extractors::require_session(&services, &headers).await?;
     let workspaces = list_my_workspaces(&services.db, &auth.principal.user_id).await?;
     Ok(Json(json!({ "workspaces": workspaces })))
 }
@@ -266,7 +293,7 @@ pub async fn teams_list(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let auth = authenticate_request(&services, &headers).await?;
-    let teams = list_my_teams(&services.db, &auth.principal.user_id).await?;
+    let teams = credential_teams(&services, &auth).await?;
     Ok(Json(json!({ "teams": teams })))
 }
 
@@ -275,7 +302,7 @@ pub async fn teams_create(
     headers: HeaderMap,
     Json(input): Json<CreateTeamInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = crate::extractors::require_session(&services, &headers).await?;
     let team = create_team(&services.db, &auth.principal, input).await?;
     Ok((StatusCode::CREATED, Json(json!({ "team": team }))))
 }
@@ -1464,22 +1491,44 @@ pub async fn inbox_mark(
 
 // --- Reporting, Audit, CSV Export ---
 
+#[derive(Deserialize)]
+pub struct AnalyticsRange {
+    days: Option<u16>,
+    through: Option<String>,
+}
+impl AnalyticsRange {
+    fn window(self) -> Result<ReportWindow, DomainError> {
+        let end = self
+            .through
+            .map(|v| {
+                parse_iso_to_ms(&v).ok_or_else(|| DomainError::validation("Invalid window end"))
+            })
+            .transpose()?
+            .unwrap_or_else(now_ms);
+        ReportWindow::days_ending_at(self.days.unwrap_or(30), end)
+    }
+}
+
 pub async fn analytics_get(
     State(services): State<AppServices>,
     Path(team_id): Path<String>,
     headers: HeaderMap,
+    Query(range): Query<AnalyticsRange>,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
-    Ok(Json(get_team_analytics(&services.db, &actor).await?))
+    let data = get_team_analytics_for_window(&services.db, &actor, range.window()?).await?;
+    Ok(Json(json!(data)))
 }
 
 pub async fn flow_report_get(
     State(services): State<AppServices>,
     Path(team_id): Path<String>,
     headers: HeaderMap,
+    Query(range): Query<AnalyticsRange>,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
-    Ok(Json(get_flow_report(&services.db, &actor).await?))
+    let data = get_flow_report_for_window(&services.db, &actor, range.window()?).await?;
+    Ok(Json(json!(data)))
 }
 
 pub async fn export_csv_get(
@@ -2139,7 +2188,7 @@ pub async fn serve_file_get(
         let actor = authenticate_team(&services, &headers, team_id, Role::Member).await?;
         verk_services::issues::authorize_team_file(&services.db, &actor, &key).await?;
     } else {
-        let auth = authenticate_request(&services, &headers).await?;
+        let auth = crate::extractors::require_session(&services, &headers).await?;
         // Team archives have a separate, expiring owner-only download endpoint.
         let segments: Vec<_> = key.split('/').collect();
         let ["exports", "knowledge", space, file] = segments.as_slice() else {

@@ -638,3 +638,116 @@ async fn planning_http_routes_reject_stale_and_cross_team_writes_and_require_ove
     assert_eq!(body["status"], "COMPLETED");
     assert_eq!(body["revision"], 2);
 }
+
+#[tokio::test]
+async fn initiative_patch_matches_persisted_schema_and_preserves_omitted_fields() {
+    let app = build_router(AppServices::initialize_in_memory().await.unwrap());
+    let cookie = register_http_owner(&app).await;
+    let team = create_http_team(&app, &cookie, "Portfolio", "PORT").await;
+    let other = create_http_team(&app, &cookie, "Outside", "OUT").await;
+    let base = format!("/api/teams/{team}/initiatives");
+    let (status, _, created) = call(
+        &app,
+        "POST",
+        &base,
+        Some(&cookie),
+        &[],
+        Some(json!({"name":"Original"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["initiative"]["id"].as_str().unwrap();
+    let url = format!("{base}/{id}");
+    let date = "2028-01-03T00:00:00.000Z";
+    let (status, _, body) = call(
+        &app,
+        "PATCH",
+        &url,
+        Some(&cookie),
+        &[],
+        Some(json!({"health":"AT_RISK","targetDate":date})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["initiative"]["name"], "Original");
+    for bad in [
+        json!({"name":"changed","health":"DONE"}),
+        json!({"targetDate":true}),
+        json!({"name":"  "}),
+        json!({"status":"DONE"}),
+        json!({}),
+    ] {
+        assert_eq!(
+            call(&app, "PATCH", &url, Some(&cookie), &[], Some(bad))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        call(
+            &app,
+            "PATCH",
+            &format!("/api/teams/{other}/initiatives/{id}"),
+            Some(&cookie),
+            &[],
+            Some(json!({"name":"Other"}))
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, _, list) = call(&app, "GET", &base, Some(&cookie), &[], None).await;
+    let record = &list["initiatives"][0];
+    assert_eq!(record["name"], "Original");
+    assert_eq!(record["health"], "AT_RISK");
+    assert_eq!(record["targetDate"], date);
+    let (_, _, body) = call(
+        &app,
+        "PATCH",
+        &url,
+        Some(&cookie),
+        &[],
+        Some(json!({"name":" Updated ","targetDate":null})),
+    )
+    .await;
+    assert_eq!(body["initiative"]["name"], "Updated");
+    assert_eq!(body["initiative"]["health"], "AT_RISK");
+    assert!(body["initiative"]["targetDate"].is_null());
+}
+
+#[tokio::test]
+async fn reporting_windows_are_validated_on_both_routes() {
+    let app = build_router(AppServices::initialize_in_memory().await.unwrap());
+    let cookie = register_http_owner(&app).await;
+    let team = create_http_team(&app, &cookie, "Reports", "REP").await;
+    for path in ["analytics", "flow"] {
+        let uri = format!("/api/teams/{team}/{path}");
+        let (status, _, data) = call(
+            &app,
+            "GET",
+            &format!("{uri}?days=7&through=2026-08-07T23:59:59.999Z"),
+            Some(&cookie),
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{data}");
+        assert_eq!(data["window"]["from"], "2026-08-01T00:00:00.000Z");
+        for query in ["days=0", "days=3661", "through=bad"] {
+            assert_eq!(
+                call(
+                    &app,
+                    "GET",
+                    &format!("{uri}?{query}"),
+                    Some(&cookie),
+                    &[],
+                    None
+                )
+                .await
+                .0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+    }
+}

@@ -68,3 +68,29 @@ cargo test --workspace
 cargo build --release -p verk-cli
 bun run build:desktop
 ```
+
+## Local account recovery and encrypted data
+
+Verk listens on the IPv4 loopback interface on port 23817. A reset link opens
+on the device running that profile. It expires after one hour. Changing the
+password invalidates earlier links and signs out all sessions. After upgrading
+from a version with unbound recovery tokens, request a new link.
+
+An operator can configure a trusted HTTPS mail relay using `VERK_MAIL_ENDPOINT`
+and `VERK_MAIL_TOKEN` before starting Verk. The endpoint receives a bearer-authenticated
+JSON POST containing `to`, `template` (password-reset), `resetUrl` and
+`expiresInMinutes`. It must deduplicate the `Idempotency-Key` header and return
+a successful HTTP response only after accepting delivery. Disable request-body
+and authorization logging. Redirects are rejected. A failed delivery is retried
+at most ten attempts total, at least a minute apart. With no relay configured,
+the request still returns the same response and the encrypted message waits
+until expiry or a configured restart. No email is sent while offline.
+
+Keep the original OS credential store and the profile together. The
+`.master-key-id` file identifies the profile's vault entry. A file-backed
+profile instead needs its private `.master-key`. When a deployment supplies
+`CREDENTIAL_ENCRYPTION_KEY` or `AUTH_SECRET`, keep that value in its secret
+manager across restarts. Losing the original key can make encrypted credentials
+unrecoverable. Restore the original vault access or key before restarting.
+A password reset cannot recover an encryption key. Never attach key files,
+live databases, reset links or provider tokens to support requests.

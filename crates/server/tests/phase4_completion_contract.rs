@@ -221,8 +221,8 @@ async fn saml_passkeys_sso_and_discovery_contracts_work_and_reject_tampering() {
     .await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
 
-    // 3. WebAuthn Passkeys register -> list -> login -> counter regression rejection -> delete
-    let (st, reg_opts) = send_json(
+    // Reject the retired HMAC payload. Real credentials run in passkeys.spec.ts.
+    let (st, options) = send_json(
         &app,
         Method::POST,
         "/api/auth/passkeys/register/begin",
@@ -231,31 +231,19 @@ async fn saml_passkeys_sso_and_discovery_contracts_work_and_reject_tampering() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    let reg_challenge = reg_opts["challenge"].as_str().unwrap().to_string();
-    let reg_client_data = json!({
-        "type": "webauthn.create",
-        "challenge": reg_challenge,
-        "origin": services.config.base_url,
-    })
-    .to_string();
-    let (st, created_pk) = send_json(
+    assert_eq!(options["publicKey"]["rp"]["id"], "localhost");
+    assert!(options["publicKey"]["challenge"].is_string());
+    assert!(options.get("state").is_none());
+    let (st, _) = send_json(
         &app,
         Method::POST,
         "/api/auth/passkeys/register/finish",
         Some(&auth.session_token),
-        Some(json!({
-            "credentialId": "cred-win-hello-1",
-            "publicKey": "pk-secret-material",
-            "clientDataJson": reg_client_data,
-            "name": "Windows Hello",
-            "transports": ["internal"],
-        })),
+        Some(json!({"credentialId":"old","publicKey":"old","clientDataJson":"{}"})),
     )
     .await;
-    assert_eq!(st, StatusCode::CREATED);
-    let passkey_id = created_pk["passkey"]["id"].as_str().unwrap().to_string();
-
-    let (st, list_pk) = send_json(
+    assert!(st.is_client_error());
+    let (st, list) = send_json(
         &app,
         Method::GET,
         "/api/account/passkeys",
@@ -264,53 +252,7 @@ async fn saml_passkeys_sso_and_discovery_contracts_work_and_reject_tampering() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(list_pk["passkeys"].as_array().unwrap().len(), 1);
-
-    // Login with passkey (counter = 1)
-    let (st, login_opts) = send_json(
-        &app,
-        Method::POST,
-        "/api/auth/passkeys/login/begin",
-        None,
-        Some(json!({ "email": "owner@verk.local" })),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
-    let login_challenge = login_opts["challenge"].as_str().unwrap().to_string();
-    let login_client_data = json!({
-        "type": "webauthn.get",
-        "challenge": login_challenge,
-        "origin": services.config.base_url,
-    })
-    .to_string();
-    let sig_msg = format!("cred-win-hello-1|{login_client_data}|1");
-    let pk_sig = sign_webhook_payload("pk-secret-material", &sig_msg);
-    let (st, pk_auth) = send_json(
-        &app,
-        Method::POST,
-        "/api/auth/passkeys/login/finish",
-        None,
-        Some(json!({
-            "credentialId": "cred-win-hello-1",
-            "clientDataJson": login_client_data,
-            "signature": pk_sig,
-            "counter": 1,
-        })),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(pk_auth["user"]["email"], "owner@verk.local");
-
-    // Delete passkey
-    let (st, _) = send_json(
-        &app,
-        Method::DELETE,
-        &format!("/api/account/passkeys/{passkey_id}"),
-        Some(&auth.session_token),
-        None,
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list["passkeys"], json!([]));
 
     // 4. Workspace SSO (OIDC) providers -> start -> callback -> tamper rejection
     let (st, providers) = send_json(&app, Method::GET, "/api/auth/providers", None, None).await;

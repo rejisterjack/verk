@@ -46,7 +46,7 @@ pub async fn oauth_authorize_post(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = crate::extractors::require_session(&services, &headers).await?;
     let code = issue_oauth_code(
         &services.db,
         &auth.principal,
@@ -182,7 +182,7 @@ pub async fn connected_apps_list(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = crate::extractors::require_session(&services, &headers).await?;
     Ok(Json(json!({
         "apps": list_connected_apps(&services.db, &auth.principal).await?
     })))
@@ -193,7 +193,7 @@ pub async fn connected_app_revoke(
     Path(grant_id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = crate::extractors::require_session(&services, &headers).await?;
     revoke_connected_app(&services.db, &auth.principal, &grant_id).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -202,15 +202,21 @@ pub async fn forgot_password_post(
     State(services): State<AppServices>,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(
-        request_password_reset(&services.db, body["email"].as_str().unwrap_or("")).await?,
-    ))
+    let email = body["email"].as_str().unwrap_or("").trim().to_lowercase();
+    crate::rate_limit::check_rate_limit("reset:all", 60, 60_000)?;
+    crate::rate_limit::check_rate_limit(
+        &format!("reset:{}", verk_domain::sha256_hex(&email)),
+        3,
+        60_000,
+    )?;
+    Ok(Json(request_password_reset(&services, &email).await?))
 }
 
 pub async fn reset_password_post(
     State(services): State<AppServices>,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
+    crate::rate_limit::check_rate_limit("reset:finish", 20, 60_000)?;
     complete_password_reset(
         &services.db,
         body["token"].as_str().unwrap_or(""),
@@ -225,7 +231,7 @@ pub async fn account_profile_patch(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = crate::extractors::require_session(&services, &headers).await?;
     Ok(Json(
         update_profile(
             &services.db,
@@ -242,7 +248,7 @@ pub async fn account_erase_post(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = crate::extractors::require_session(&services, &headers).await?;
     let result = erase_account(
         &services.db,
         &auth.principal.user_id,

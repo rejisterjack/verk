@@ -82,6 +82,10 @@ const McpHubPage = lazy(() =>
   import("./pages/McpHubPage").then((m) => ({ default: m.McpHubPage })),
 );
 
+const DirectoryPage = lazy(() =>
+  import("./components/WorkspaceDirectory").then(m => ({ default: m.DirectoryPage })),
+);
+
 function RouteFallback() {
   return (
     <div className="flex h-full min-h-[240px] items-center justify-center p-8 text-[12px] text-muted">
@@ -100,6 +104,7 @@ export function App() {
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <Suspense fallback={<RouteFallback />}>
               <Routes>
+          <Route element={<DirectoryPage />} path="/w/:workspaceId/directory" />
           <Route element={<LoginPage />} path="/login" />
           <Route element={<RegisterPage />} path="/register" />
           <Route element={<ForgotPasswordPage />} path="/forgot" />

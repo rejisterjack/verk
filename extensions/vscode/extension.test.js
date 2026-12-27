@@ -15,7 +15,7 @@ function harness(initial = {}) {
     },
     workspace: {
       getConfiguration: () => ({
-        get: (key) => values[key],
+        inspect: (key) => ({ globalValue: values[key] }),
         update: async (key, value) => {
           if (value === undefined) delete values[key]; else values[key] = value;
         },
@@ -28,6 +28,7 @@ function harness(initial = {}) {
   const context = {
     secrets: {
       get: async (key) => secrets.get(key),
+      delete: async (key) => secrets.delete(key),
       store: async (key, value) => secrets.set(key, value),
     },
     subscriptions: [],
@@ -43,7 +44,7 @@ test("base URL requires HTTPS except loopback", () => {
 });
 
 test("legacy plaintext key migrates to SecretStorage", async () => {
-  const h = harness({ apiKey: "legacy-secret" });
+  const h = harness({ baseUrl: "https://verk.example", apiKey: "legacy-secret" });
   await createExtension(h.vscode).migrateLegacySecret(h.context);
   assert.equal(h.secrets.get(SECRET_KEY), "legacy-secret");
   assert.equal(h.values.apiKey, undefined);
@@ -52,6 +53,7 @@ test("legacy plaintext key migrates to SecretStorage", async () => {
 test("create issue unwraps the response and opens only the configured origin", async () => {
   const h = harness({ baseUrl: "https://verk.example", teamId: "team/id" });
   h.secrets.set(SECRET_KEY, "secret");
+  await createExtension(h.vscode).migrateLegacySecret(h.context);
   h.vscode.window.showInputBox = async () => "Created from VS Code";
   const originalFetch = global.fetch;
   global.fetch = async (url, init) => {
@@ -64,5 +66,35 @@ test("create issue unwraps the response and opens only the configured origin", a
   } finally {
     global.fetch = originalFetch;
   }
-  assert.deepEqual(h.opened, ["https://verk.example/resolve/issue/ENG-42"]);
+  assert.deepEqual(h.opened, ["https://verk.example/t/team%2Fid/issues?issue=i1"]);
+});
+
+test("workspace overrides cannot redirect a key and a revoked key is forgotten", async () => {
+  const h = harness({ baseUrl: "https://verk.example", teamId: "team", apiKey: "legacy-secret" });
+  const extension = createExtension(h.vscode);
+  await extension.migrateLegacySecret(h.context);
+  h.values.apiKey = "stale-secret";
+  await extension.migrateLegacySecret(h.context);
+  assert.equal(h.values.apiKey, undefined);
+  const original = global.fetch;
+  const calls = [];
+  global.fetch = async (url, init) => {
+    calls.push([url, init.headers.Authorization, init.redirect]);
+    return { ok: false, status: 401 };
+  };
+  try {
+    h.vscode.window.showInputBox = async ({prompt}) => prompt === "Issue title" ? "Test" : undefined;
+    h.values.baseUrl = "https://other.example";
+    await extension.createIssue(h.context);
+    assert.deepEqual(calls, []);
+    h.values.baseUrl = "https://verk.example";
+    await extension.createIssue(h.context);
+    await extension.createIssue(h.context);
+    assert.deepEqual(calls, [["https://verk.example/api/teams/team/issues", "Bearer legacy-secret", "error"]]);
+    assert.equal(h.secrets.has(SECRET_KEY), false);
+    assert.deepEqual(h.opened, []);
+    assert.match(h.messages.at(-1), /Sign in again/);
+  } finally {
+    global.fetch = original;
+  }
 });

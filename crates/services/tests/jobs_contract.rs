@@ -706,3 +706,57 @@ async fn outcomes_distinguish_retried_from_terminal_failed_and_redact_credential
         .unwrap();
     assert_eq!((malformed.retried, malformed.failed), (0, 1));
 }
+
+#[tokio::test]
+async fn scheduled_jobs_observe_team_and_interval_boundaries() {
+    let (services, _, ws, team) = fixture().await;
+    let other = new_id();
+    let mut tx = services.db.begin_write().await.unwrap();
+    sqlx::query(r#"INSERT INTO "Team" ("id","name","slug","key","workspaceId","updatedAt") VALUES (?, 'Other','other','OTH',?,?)"#)
+        .bind(&other).bind(&ws).bind(now_ms()).execute(tx.conn()).await.unwrap();
+    for id in [&team, &other] {
+        sqlx::query(r#"INSERT INTO "Automation" ("id","teamId","name","trigger","conditions","actions","updatedAt")
+            VALUES (?,?,'Minute','scheduled','{"intervalMinutes":1}','[]',?)"#)
+            .bind(new_id()).bind(id).bind(now_ms()).execute(tx.conn()).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    let read_times = || {
+        sqlx::query_as::<_, (String, Option<i64>)>(
+            r#"SELECT "teamId","lastRunAt" FROM "Automation" ORDER BY "teamId""#,
+        )
+        .fetch_all(services.db.reader())
+    };
+    let run = || verk_services::workflow::run_scheduled_automations(&services.db, &team);
+    run().await.unwrap();
+    let first = read_times().await.unwrap();
+    assert_eq!(first.len(), 2);
+    for (id, ts) in &first {
+        assert_eq!(ts.is_some(), id == &team);
+    }
+    run().await.unwrap();
+    assert_eq!(first, read_times().await.unwrap());
+}
+
+#[tokio::test]
+async fn only_committed_due_work_wakes_the_local_consumer() {
+    use tokio::time::{Duration, timeout};
+    let (app, _, workspace, team) = fixture().await;
+    let job = |when| EnqueueJobInput {
+        kind: "knowledge.stale_detect".into(),
+        payload: json!({"teamId":team}),
+        team_id: Some(team.clone()),
+        workspace_id: Some(workspace.clone()),
+        run_at_ms: Some(when),
+        max_attempts: None,
+        dedupe_key: None,
+    };
+    let wait = || timeout(Duration::from_millis(30), app.db.wait_for_jobs());
+    let mut tx = app.db.begin_write().await.unwrap();
+    tx.notify_jobs_on_commit();
+    assert!(wait().await.is_err());
+    tx.rollback().await.unwrap();
+    enqueue_job(&app.db, job(now_ms() + 60_000)).await.unwrap();
+    assert!(wait().await.is_err());
+    enqueue_job(&app.db, job(now_ms())).await.unwrap();
+    assert!(wait().await.is_ok());
+}

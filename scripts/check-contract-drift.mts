@@ -78,12 +78,10 @@ if (missingManifest.length > 0 || missingSdkMethod.length > 0) {
 }
 console.log(`All ${publicMethods.size} public SDK methods have OpenAPI operation manifest entries`);
 
-run(["bun", "scripts/generate-parity-ledger.mts", "--check"]);
+run(["bun", "scripts/generate-parity-ledger.mts", "--check", "--snapshot"]);
 run(["bun", "scripts/check-status-plan-coverage.mts"]);
 run(["cargo", "test", "--quiet", "-p", "verk-server", "--test", "route_catalog", "--test", "openapi_contract"]);
-if (await Bun.file(resolve(root, "crates/cli/tests/export_types.rs")).exists()) {
-  run(["cargo", "test", "--quiet", "-p", "verk-cli", "--test", "export_types"]);
-}
+run(["cargo", "test", "--quiet", "-p", "verk-cli", "--test", "export_types"]);
 
 const directory = mkdtempSync(join(tmpdir(), "verk-contract-drift-"));
 try {
@@ -97,16 +95,9 @@ try {
   }
   console.log("Generated UI types match a fresh temporary export");
   const sdkTypes = resolve(root, "sdk/generated-types.ts");
-  if (await Bun.file(sdkTypes).exists()) {
-    const sdk = await Bun.file(sdkTypes).text();
-    if (sdk !== actual) {
-      console.error("sdk/generated-types.ts differs from the canonical temporary export");
-      process.exit(1);
-    }
-    console.log("Generated SDK types match the canonical temporary export");
-  } else {
-    console.log("Generated SDK type comparison skipped: sdk/generated-types.ts is not present yet");
-  }
+  const sdk = await Bun.file(sdkTypes).text();
+  if (sdk !== actual) throw new Error("sdk/generated-types.ts differs from the canonical temporary export");
+  console.log("Generated SDK types match the canonical temporary export");
 } finally {
   rmSync(directory, { recursive: true, force: true });
 }

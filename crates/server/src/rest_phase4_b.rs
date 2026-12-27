@@ -19,7 +19,7 @@ use verk_services::phase4_areas5_12::{
     satisfy_phase_requirement, save_workspace_controls, update_customer_contact, update_project,
 };
 
-use crate::extractors::{ApiResult, authenticate_request, authenticate_team, parse_if_match};
+use crate::extractors::{ApiResult, authenticate_team, parse_if_match, require_session};
 
 fn revision_from_request(headers: &HeaderMap, body: &Value) -> Result<Option<i64>, DomainError> {
     let revision = parse_if_match(headers).or_else(|| body.get("revision").and_then(Value::as_i64));
@@ -449,7 +449,7 @@ pub async fn workspace_controls_get(
     Path(workspace_id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     Ok(Json(
         get_workspace_controls(&services.db, &auth.principal.user_id, &workspace_id).await?,
     ))
@@ -461,7 +461,7 @@ pub async fn workspace_controls_put(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     let paused = match body.get("pausedWorkers") {
         None => None,
         Some(Value::Array(values)) => Some(

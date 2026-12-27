@@ -871,7 +871,11 @@ pub async fn import_csv_issues(
     import_csv_issues_with_mapping(db, actor, csv_text, None, false, webhook_allow_private).await
 }
 
-pub async fn run_import_step(db: &Database, run_id: &str) -> DomainResult<()> {
+pub async fn run_import_step(
+    db: &Database,
+    run_id: &str,
+    data_dir: &std::path::Path,
+) -> DomainResult<()> {
     let run: Option<(String, String)> =
         sqlx::query_as(r#"SELECT "source", "status" FROM "ImportRun" WHERE "id" = ?"#)
             .bind(run_id)
@@ -889,7 +893,7 @@ pub async fn run_import_step(db: &Database, run_id: &str) -> DomainResult<()> {
     }
 
     if source == "linear" && linear::has_source(db, run_id).await? {
-        return linear::advance(db, &crate::SecretStore::initialize(), run_id).await;
+        return linear::advance(db, &crate::SecretStore::open(data_dir, false)?, run_id).await;
     }
     let message = format!("Missing source configuration for {source} import");
     let now = now_ms();

@@ -50,3 +50,28 @@ test("SDK template changes persist in the signed-in workspace", async ({ page })
   expect((await sdk.deletePhaseTemplate(workspace, template.id)).deleted).toBe(true);
   expect((await sdk.listPhaseTemplates(workspace)).templates).toEqual([]);
 });
+
+test("an owner can edit an initiative and explicitly clear its target", async ({ page }) => {
+  const slug = await bootstrapTeam(page, "portfolio");
+  await page.goto("/t/" + slug + "/initiatives");
+  await page.getByRole("button", { name: "New initiative" }).click();
+  await page.getByLabel("New initiative name").fill("Launch");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const edit = page.getByRole("button", { name: "Edit initiative" });
+  await edit.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Launch plan");
+  await dialog.getByLabel("Health").selectOption("AT_RISK");
+  await dialog.getByLabel("Target date").fill("2030-05-01");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("Launch plan", { exact: true })).toBeVisible();
+  await expect(page.getByText("Target 2030-05-01")).toBeVisible();
+  await edit.click();
+  await expect(dialog.getByLabel("Health")).toHaveValue("AT_RISK");
+  await dialog.getByLabel("Target date").fill("");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("No target date")).toBeVisible();
+  await expect(page.getByText("at risk", { exact: true })).toBeVisible();
+});

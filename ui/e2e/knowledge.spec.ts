@@ -16,3 +16,29 @@ test("document editor creates and updates a knowledge page", async ({ page }) =>
     "# Launch\n\nVerified browser content.",
   );
 });
+
+test("two windows converge and a cleared document survives reload", async ({ page, context }) => {
+  const slug = await bootstrapTeam(page, "live");
+  await page.goto(`/t/${slug}/docs`);
+  await page.getByLabel("New document title").fill("Shared notes");
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await expect(page.getByText("Live sync")).toBeVisible();
+  const peer = await context.newPage();
+  await peer.goto(page.url());
+  await expect(peer.getByText("Live sync")).toBeVisible();
+  const first = page.getByLabel("Markdown editor");
+  const second = peer.getByLabel("Markdown editor");
+  const start = await first.inputValue();
+  await Promise.all([first.fill("first " + start), second.fill(start + "second")]);
+  const merged = "first " + start + "second";
+  await expect(first).toHaveValue(merged);
+  await expect(second).toHaveValue(merged);
+  await page.reload();
+  await expect(first).toHaveValue(merged);
+  await expect(page.getByText("Live sync")).toBeVisible();
+  await second.fill("");
+  await expect(first).toHaveValue("");
+  await peer.reload();
+  await expect(peer.getByText("Live sync")).toBeVisible();
+  await expect(second).toHaveValue("");
+});

@@ -35,12 +35,20 @@ test("customer requests preserve concurrent drafts and revoke shared access on a
   // Simulate a second writer after this editor has started a private note.
   await page.getByLabel("Internal note").fill("Preserve this draft");
   const { revision } = await (await page.request.get(item)).json();
-  const concurrent = await page.request.patch(item, {
-    headers: { "If-Match": `"${revision}"` },
-    data: { updateBody: "Another writer", published: false },
-  });
-  expect(concurrent.status()).toBe(200);
+  // Interleave writes after the browser submits its revision. An earlier
+  // update can otherwise reach the UI first and correctly disable Save.
+  await page.route(item, async route => {
+    const concurrent = await page.request.patch(item, {
+      headers: { "If-Match": JSON.stringify(String(revision)) },
+      data: { updateBody: "Another writer", published: false },
+    });
+    expect(concurrent.status()).toBe(200);
+    await route.continue();
+  }, { times: 1 });
+  const conflict = page.waitForResponse(response =>
+    response.url() === item && response.request().method() === "PATCH");
   await page.getByRole("button", { name: "Save note" }).click();
+  expect((await conflict).status()).toBe(409);
   await expect(page.getByText(/Another writer/)).toBeVisible();
   await expect(page.getByLabel("Internal note")).toHaveValue("Preserve this draft");
   await page.getByRole("button", { name: "Use latest revision after review" }).click();

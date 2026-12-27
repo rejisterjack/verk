@@ -97,6 +97,9 @@ test("workspace sections fit narrow windows and use product language", async ({ 
     await page.goto(`/t/${slug}/${section}`);
     await expect(page.locator("main h1")).toBeVisible();
     await expect(page.locator("body")).not.toContainText(implementation);
+    if (section === "settings?tab=integrations") {
+      await expect(page.getByLabel("MCP server address")).toHaveValue(new URL("/api/mcp", page.url()).href);
+    }
     const overflow = await page.locator("main").evaluate((el) => el.scrollWidth - el.clientWidth);
     expect(overflow, section).toBeLessThanOrEqual(1);
   }
@@ -104,4 +107,21 @@ test("workspace sections fit narrow windows and use product language", async ({ 
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a signed-out workspace link returns to the correct team, query and fragment", async ({ page }) => {
+  const slug = await bootstrapTeam(page, "links");
+  const { teams, workspaces } = await (await page.request.get("/api/auth/me")).json();
+  const nested = "/" + workspaces[0].slug + "/team/" + teams[0].key + "/board?priority=HIGH#active";
+  await page.context().clearCookies();
+  await page.goto(nested);
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Email").fill("links@verk.test");
+  await page.getByLabel("Password", { exact: true }).fill("test-password-123");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL("/t/" + slug + "/board?priority=HIGH#active");
+  await page.goto("/" + workspaces[0].slug + "/team/NOTAMEMBER/board");
+  await expect(page.getByRole("heading", { name: "This link is unavailable" })).toBeVisible();
+  await page.goto("/t/unknown-team/issues");
+  await expect(page.getByRole("heading", { name: "This team is unavailable" })).toBeVisible();
 });

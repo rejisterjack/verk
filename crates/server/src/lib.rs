@@ -31,22 +31,29 @@ use verk_services::AppServices;
 pub fn build_router(services: AppServices) -> Router {
     let ui_dist = services.config.ui_dist_dir.clone();
     let catalog = route_catalog::build_catalog_router();
-    let api = catalog
-        .router
-        .layer(RequestBodyLimitLayer::new(30 * 1024 * 1024))
-        .layer(TraceLayer::new_for_http())
-        .layer(axum_mw::from_fn(middleware::local_security_middleware))
-        .with_state(services);
-
+    let mut api = catalog.router;
     if let Some(dist_dir) = ui_dist
         && dist_dir.exists()
     {
         let index = dist_dir.join("index.html");
         let serve_spa = ServeDir::new(dist_dir).not_found_service(ServeFile::new(index));
-        return api.fallback_service(serve_spa);
+        api = api.fallback_service(serve_spa);
     }
 
-    api
+    api.layer(RequestBodyLimitLayer::new(30 * 1024 * 1024))
+        .layer(TraceLayer::new_for_http().make_span_with(
+            |request: &axum::http::Request<axum::body::Body>| {
+                // Never record raw URIs. Share links, recovery links and OAuth
+                // callbacks carry secrets in path segments and query parameters.
+                let route = request
+                    .extensions()
+                    .get::<axum::extract::MatchedPath>()
+                    .map_or("static", |path| path.as_str());
+                tracing::debug_span!("http.request", method = %request.method(), route)
+            },
+        ))
+        .layer(axum_mw::from_fn(middleware::local_security_middleware))
+        .with_state(services)
 }
 
 /// Starts the loopback-only HTTP server on `127.0.0.1:<port>` with graceful shutdown and WAL checkpoint.
@@ -54,22 +61,36 @@ pub async fn serve<F>(services: AppServices, shutdown: F) -> anyhow::Result<()>
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    let addr: SocketAddr = format!("{}:{}", services.config.host, services.config.port).parse()?;
+    let port = services.config.port;
+    anyhow::ensure!(
+        services.config.host == "127.0.0.1"
+            && (port == 23817 || (cfg!(debug_assertions) && port == 23819)),
+        "Invalid Verk bind address"
+    );
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let router = build_router(services.clone());
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     info!(%addr, "Verk local server listening");
 
-    // Periodic background job ticker (runs every 60s while app is open)
+    // Local submissions wake this worker after COMMIT. Retain the timer for
+    // delayed jobs, other processes, expired leases and startup recovery.
     let job_services = services.clone();
     let job_worker = tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut more = false;
         loop {
-            interval.tick().await;
-            if let Err(error) = verk_services::jobs::enqueue_periodic_jobs(&job_services.db).await {
-                warn!(%error, "Periodic job scheduling failed");
+            tokio::select! {
+                _ = interval.tick() => {
+                    if let Err(error) = verk_services::jobs::enqueue_periodic_jobs(&job_services.db).await {
+                        warn!(code = error.code(), "Periodic job scheduling failed");
+                    }
+                }
+                _ = job_services.db.wait_for_jobs() => {}
+                _ = tokio::task::yield_now(), if more => {}
             }
-            if let Err(error) = verk_services::jobs::run_due_jobs(
+            more = match verk_services::jobs::run_due_jobs(
                 &job_services.db,
                 &job_services.config,
                 &job_services.storage,
@@ -77,8 +98,12 @@ where
             )
             .await
             {
-                warn!(%error, "Periodic job execution failed");
-            }
+                Ok(report) => report.claimed == 25,
+                Err(error) => {
+                    warn!(code = error.code(), "Periodic job execution failed");
+                    false
+                }
+            };
         }
     });
 
@@ -90,17 +115,31 @@ where
             if let Err(error) =
                 verk_services::import_export::linear::run_next(&imports.db, &imports.secrets).await
             {
-                warn!(%error, "Linear import worker tick failed");
+                warn!(code = error.code(), "Linear import worker tick failed");
             }
         }
     });
 
+    let mail_worker = verk_services::delivery::MailAdapter::configured().map(|adapter| {
+        let app = services.clone();
+        tokio::spawn(async move {
+            loop {
+                if adapter.deliver_next(&app).await.is_err() {
+                    warn!("Recovery delivery failed. A retry is scheduled.");
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        })
+    });
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown)
         .await?;
 
     job_worker.abort();
     import_worker.abort();
+    if let Some(worker) = mail_worker {
+        worker.abort();
+    }
     // Checkpoint WAL cleanly on exit
     let _ = services.db.checkpoint_wal().await;
     Ok(())

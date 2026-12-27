@@ -364,7 +364,9 @@ async fn unconfigured_import_fails_without_touching_the_network_and_remains_retr
         .await
         .unwrap();
 
-    let error = run_import_step(&services.db, &run_id).await.unwrap_err();
+    let error = run_import_step(&services.db, &run_id, &services.config.data_dir)
+        .await
+        .unwrap_err();
     assert!(matches!(error, DomainError::Unavailable(_)));
     let row: (String, String, Option<String>, Option<i64>) = sqlx::query_as(
         r#"SELECT "status", "stage", "error", "finishedAt" FROM "ImportRun" WHERE "id" = ? AND "teamId" = ?"#,
@@ -379,7 +381,9 @@ async fn unconfigured_import_fails_without_touching_the_network_and_remains_retr
     assert!(row.2.unwrap().contains("Missing source configuration"));
     assert!(row.3.is_some());
 
-    let retry_error = run_import_step(&services.db, &run_id).await.unwrap_err();
+    let retry_error = run_import_step(&services.db, &run_id, &services.config.data_dir)
+        .await
+        .unwrap_err();
     assert!(matches!(retry_error, DomainError::Unavailable(_)));
 
     let listed = list_import_runs(&services.db, &actor).await.unwrap();

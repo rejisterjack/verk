@@ -1,3 +1,4 @@
+import { openDocument } from "../lib/collaboration";
 import { CreateDialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
@@ -56,8 +57,9 @@ export function DocsPage() {
   const [editorMode, setEditorMode] = useState<"write" | "split" | "preview">("split");
   const [showHistory, setShowHistory] = useState(false);
   const [shareToken, setShareToken] = useState<string | null>(null);
-  const [collabConnected, setCollabConnected] = useState(false);
-  const collabSocketRef = useRef<WebSocket | null>(null);
+  const [syncStatus, setSyncStatus] = useState<"connecting" | "pending" | "live" | "offline" | "conflict" | "revoked">("connecting");
+  const session = useRef<ReturnType<typeof openDocument> | null>(null);
+  const [generation, setGeneration] = useState(0);
 
   const docsQuery = useQuery({
     queryKey: ["documents", team.id],
@@ -80,6 +82,9 @@ export function DocsPage() {
   });
 
   const selectDoc = (d: DocItem) => {
+    session.current?.stop();
+    setGeneration(g => g + 1);
+    setSyncStatus("connecting");
     setSelected(d);
     setEditTitle(d.title);
     setEditBody(d.body);
@@ -94,42 +99,31 @@ export function DocsPage() {
     if (!params.has("document") && selected) setSelected(null);
   }, [params, docsQuery.data, selected?.id]);
 
-  // Live collaborative WebSocket sync across multiple desktop windows.
+  const documentId = selected?.id;
   useEffect(() => {
-    if (!selected?.id) {
-      setCollabConnected(false);
-      return;
-    }
+    if (!documentId) return;
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${proto}//${window.location.host}/api/teams/${team.id}/documents/${selected.id}/collab`;
-    let socket: WebSocket | null = null;
-    try {
-      socket = new WebSocket(wsUrl);
-      collabSocketRef.current = socket;
-      socket.onopen = () => setCollabConnected(true);
-      socket.onclose = () => setCollabConnected(false);
-      socket.onerror = () => setCollabConnected(false);
-      socket.onmessage = (event) => {
-        if (typeof event.data !== "string") return;
-        try {
-          const msg = JSON.parse(event.data) as { type?: string; content?: string };
-          if ((msg.type === "update" || msg.type === "state") && typeof msg.content === "string") {
-            const incoming = msg.content;
-            setEditBody((current) => (current === incoming ? current : incoming));
-          }
-        } catch {
-          // Ignore non-JSON binary frames handled by Yjs peers.
-        }
-      };
-    } catch {
-      setCollabConnected(false);
-    }
+    const url = `${proto}//${window.location.host}/api/teams/${team.id}/documents/${documentId}/collab`;
+    let previousTitle: string | undefined;
+    const live = openDocument(url, (frame, visible) => {
+      setSelected(current => current?.id === documentId ? {
+        ...current, revision: frame.revision, title: frame.title, body: frame.content,
+      } : current);
+      const oldTitle = previousTitle;
+      setEditTitle(current => oldTitle === undefined || current === oldTitle ? frame.title : current);
+      previousTitle = frame.title;
+      setBaseBody(frame.content);
+      setEditBody(visible);
+      if (frame.type === "ack") {
+        void qc.invalidateQueries({ queryKey: ["doc-revs", team.id, documentId] });
+      }
+    }, setSyncStatus);
+    session.current = live;
     return () => {
-      if (collabSocketRef.current === socket) collabSocketRef.current = null;
-      socket?.close();
-      setCollabConnected(false);
+      live.stop();
+      session.current = null;
     };
-  }, [team.id, selected?.id]);
+  }, [team.id, documentId, generation, qc]);
 
   const createMut = useMutation({
     mutationFn: () =>
@@ -147,8 +141,9 @@ export function DocsPage() {
   });
 
   const saveMut = useMutation({
-    mutationFn: () =>
-      apiFetch<{ document: DocItem }>(`/api/teams/${team.id}/documents/${selected!.id}`, {
+    mutationFn: async () => {
+      if (!isDirty && syncStatus === "live") return { document: selected! };
+      return apiFetch<{ document: DocItem }>(`/api/teams/${team.id}/documents/${selected!.id}`, {
         method: "PATCH",
         ifMatchRevision: selected!.revision,
         body: JSON.stringify({
@@ -156,9 +151,10 @@ export function DocsPage() {
           body: editBody,
           baseBody,
         }),
-      }),
+      });
+    },
     onSuccess: (res) => {
-      selectDoc(res.document);
+      if (res.document !== selected) selectDoc(res.document);
       void qc.invalidateQueries({ queryKey: ["documents", team.id] });
       void qc.invalidateQueries({ queryKey: ["doc-revs", team.id, res.document.id] });
       toast({ title: "Document saved", tone: "success" });
@@ -331,11 +327,12 @@ export function DocsPage() {
                   <IconLink size={12} />
                   Share
                 </Button>
-                {collabConnected && (
-                  <Badge tone="success">Live sync</Badge>
-                )}
+                <Badge tone={syncStatus === "live" ? "success" : "warning"}>
+                  {{ live: "Live sync", pending: "Saving edits", connecting: "Connecting", offline: "Offline - retrying",
+                    conflict: "Conflict - copy edits before reloading", revoked: "Access revoked" }[syncStatus]}
+                </Badge>
                 <Button
-                  disabled={!isDirty}
+                  disabled={syncStatus !== "live"}
                   loading={saveMut.isPending}
                   onClick={() => saveMut.mutate()}
                   size="sm"
@@ -372,14 +369,12 @@ export function DocsPage() {
                 {editorMode !== "preview" && (
                   <textarea
                     aria-label="Markdown editor"
+                    readOnly={syncStatus === "connecting" || syncStatus === "conflict" || syncStatus === "revoked" || syncStatus === "offline" || saveMut.isPending}
                     className="verk-scroll-thin min-w-0 flex-1 resize-none rounded-md bg-background p-3 text-[14px] leading-7 text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
                     onChange={(e) => {
                       const next = e.target.value;
                       setEditBody(next);
-                      const ws = collabSocketRef.current;
-                      if (ws && ws.readyState === WebSocket.OPEN) {
-                        ws.send(JSON.stringify({ type: "sync", content: next }));
-                      }
+                      session.current?.edit(next);
                     }}
                     placeholder="Write Markdown…"
                     value={editBody}
@@ -467,7 +462,12 @@ export function CyclesPage() {
   const { toast } = useToast();
   const reportError = useReportError();
   const [name, setName] = useState("");
-  const [historyCycleId, setHistoryCycleId] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const setHistoryCycleId = (id: string | null) => setParams(previous => {
+    if (id) previous.set("cycle", id);
+    else previous.delete("cycle");
+    return previous;
+  });
 
   const cyclesQuery = useQuery({
     queryKey: ["cycles", team.id],
@@ -485,6 +485,7 @@ export function CyclesPage() {
       }>(`/api/teams/${team.id}/cycles`),
   });
 
+  const historyCycleId = cyclesQuery.data?.cycles.find(c => c.id === params.get("cycle"))?.id;
   const historyQuery = useQuery({
     queryKey: ["cycle-history", team.id, historyCycleId],
     enabled: Boolean(historyCycleId),

@@ -1,7 +1,7 @@
 import { CreateDialog } from "../components/Dialog";
 import { LoadError } from "../components/UI";
 import { useState } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Team } from "../lib/api";
 import {
@@ -84,7 +84,9 @@ export function SavedViewsPage() {
     },
   });
 
-  const views = viewsQ.data?.views ?? [];
+  const [params] = useSearchParams();
+  const selected = params.get("view");
+  const views = (viewsQ.data?.views ?? []).filter(item => !selected || item.id === selected);
 
   const openView = (v: { layout: string; filterJson: string }) => {
     const f = parseFilter(v.filterJson);

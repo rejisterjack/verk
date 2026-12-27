@@ -387,6 +387,7 @@ pub async fn authenticate_bearer(
                k."revokedAt", k."expiresAt", k."oauthAppId", k."scopes"
         FROM "ApiKey" k
         JOIN "User" u ON u."id" = k."createdById"
+        JOIN Membership m ON m.userId=u.id AND m.teamId=k.teamId
         WHERE k."keyHash" = ? AND u."disabled" = 0
         "#,
     )
@@ -411,7 +412,7 @@ pub async fn authenticate_bearer(
         if revoked_at.is_some() || expires_at.is_some_and(|exp| exp <= now) {
             return Err(DomainError::unauthorized("API key is revoked or expired"));
         }
-        let role: Role = role_str.parse().unwrap_or(Role::Member);
+        let role: Role = role_str.parse()?;
         let db_clone = db.clone();
         let kid = key_id.clone();
         tokio::spawn(async move {
@@ -437,7 +438,7 @@ pub async fn authenticate_bearer(
                 api_key_id: Some(key_id),
                 service_account_id: None,
                 scopes: serde_json::from_str(&scopes_json)
-                    .unwrap_or_else(|_| vec!["*".to_string()]),
+                    .map_err(|_| DomainError::unauthorized("Invalid credential scopes"))?,
             },
             Some(team_id),
             Some(role),
@@ -467,8 +468,7 @@ pub async fn authenticate_bearer(
     .bind(&hash)
     .fetch_optional(db.reader())
     .await
-    .ok()
-    .flatten();
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     if let Some((
         sa_id,
@@ -488,9 +488,17 @@ pub async fn authenticate_bearer(
             ));
         }
         let scopes: Vec<String> = serde_json::from_str(&scopes_json).unwrap_or_default();
-        let allowed_teams: Vec<String> =
-            serde_json::from_str(&allowed_teams_json).unwrap_or_default();
-        let role: Role = role_str.parse().unwrap_or(Role::Member);
+        let allowed_teams: Vec<String> = serde_json::from_str(&allowed_teams_json)
+            .map_err(|_| DomainError::unauthorized("Invalid service account teams"))?;
+        let default_team = allowed_teams
+            .first()
+            .ok_or_else(|| DomainError::forbidden("A service account needs an assigned team"))?;
+        let permitted:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ServiceAccount s JOIN Team t ON t.workspaceId=s.workspaceId JOIN Membership m ON m.teamId=t.id AND m.userId=s.createdById WHERE s.id=? AND t.id=?)")
+            .bind(&sa_id).bind(default_team).fetch_one(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+        if !permitted {
+            return Err(DomainError::forbidden("Invalid service account membership"));
+        }
+        let role: Role = role_str.parse()?;
         return Ok((
             Principal {
                 user_id,
@@ -540,22 +548,16 @@ pub async fn resolve_team_actor(
         return Err(DomainError::not_found("Team not found"));
     };
 
-    // Enforce ServiceAccount allowedTeamIds boundary when applicable
     if let Some(ref sa_id) = principal.service_account_id {
-        let allowed_json: Option<String> =
-            sqlx::query_scalar(r#"SELECT "allowedTeamIds" FROM "ServiceAccount" WHERE "id" = ?"#)
-                .bind(sa_id)
-                .fetch_optional(db.reader())
-                .await
-                .ok()
-                .flatten();
-        if let Some(raw) = allowed_json {
-            let allowed: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
-            if !allowed.is_empty() && !allowed.iter().any(|t| t == &team_id) {
-                return Err(DomainError::forbidden(
-                    "Service account is not permitted to access this team",
-                ));
-            }
+        let allowed:Option<String>=sqlx::query_scalar("SELECT allowedTeamIds FROM ServiceAccount WHERE id=? AND workspaceId=? AND createdById=? AND revokedAt IS NULL AND (expiresAt IS NULL OR expiresAt>?)")
+            .bind(sa_id).bind(&workspace_id).bind(&principal.user_id).bind(now_ms()).fetch_optional(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+        if !allowed
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .is_some_and(|ids| ids.contains(&team_id))
+        {
+            return Err(DomainError::forbidden(
+                "Service account is not permitted to access this team",
+            ));
         }
     }
 

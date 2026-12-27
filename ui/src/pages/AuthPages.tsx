@@ -1,3 +1,4 @@
+import { signInWithPasskey, supportsPasskeys, localBrowserUrl } from "../lib/passkeys";
 import { userMessage, VerkApiError } from "../lib/api";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -97,7 +98,9 @@ export function LoginPage() {
   const returnTo =
     typeof locationState?.returnTo === "string" &&
     locationState.returnTo.startsWith("/") &&
-    !locationState.returnTo.startsWith("//")
+    !locationState.returnTo.startsWith("//") &&
+    !locationState.returnTo.includes("\\") &&
+    !/\s/.test(locationState.returnTo)
       ? locationState.returnTo
       : null;
   const navigate = useNavigate();
@@ -123,7 +126,7 @@ export function LoginPage() {
         }),
       });
       await qc.invalidateQueries({ queryKey: ["me"] });
-      const me = await apiFetch<{ teams: Team[] }>("/api/auth/me");
+      const me = await apiFetch<{ teams: Team[]; workspaces: { id: string }[] }>("/api/auth/me");
       if (returnTo) {
         navigate(returnTo, { replace: true });
       } else if (typeof identifier === "string" && /^[a-z0-9_]+-[1-9]\d*$/i.test(identifier)) {
@@ -131,7 +134,7 @@ export function LoginPage() {
       } else if (me.teams[0]) {
         navigate(`/t/${me.teams[0].slug}/issues`);
       } else {
-        navigate("/onboarding");
+        navigate(me.workspaces[0] ? "/w/" + me.workspaces[0].id + "/directory" : "/onboarding");
       }
     } catch (err) {
       if (err instanceof VerkApiError && err.needsCode) {
@@ -213,7 +216,7 @@ export function LoginPage() {
         </Button>
       </form>
 
-      {typeof navigator !== "undefined" && "credentials" in navigator && (
+      {supportsPasskeys() ? (
         <Button
           className="mt-2.5 h-9 w-full text-[13px]"
           disabled={busy}
@@ -221,42 +224,18 @@ export function LoginPage() {
             setError(null);
             setBusy(true);
             try {
-              const opts = await apiFetch<{ challenge: string; rpId: string }>(
-                "/api/auth/passkeys/login/begin",
-                {
-                  method: "POST",
-                  body: JSON.stringify({ email: email.trim() || undefined }),
-                },
-              );
-              const cred = (await navigator.credentials.get({
-                publicKey: {
-                  challenge: new TextEncoder().encode(opts.challenge),
-                  rpId: opts.rpId,
-                  userVerification: "preferred",
-                },
-              })) as PublicKeyCredential | null;
-              if (!cred) throw new Error("Passkey sign-in was cancelled.");
-              const response = cred.response as AuthenticatorAssertionResponse;
-              const clientDataJson = new TextDecoder().decode(response.clientDataJSON);
-              const sigHex = Array.from(new Uint8Array(response.signature))
-                .map((b) => b.toString(16).padStart(2, "0"))
-                .join("");
-              await apiFetch("/api/auth/passkeys/login/finish", {
-                method: "POST",
-                body: JSON.stringify({
-                  credentialId: cred.id,
-                  clientDataJson,
-                  signature: sigHex,
-                  counter: 1,
-                }),
-              });
+              if (!email.trim()) {
+                setError("Enter your email to use a passkey.");
+                return;
+              }
+              await signInWithPasskey(email.trim());
               await qc.invalidateQueries({ queryKey: ["me"] });
-              const me = await apiFetch<{ teams: Team[] }>("/api/auth/me");
+              const me = await apiFetch<{ teams: Team[]; workspaces: { id: string }[] }>("/api/auth/me");
               if (returnTo) navigate(returnTo, { replace: true });
               else if (me.teams[0]) navigate(`/t/${me.teams[0].slug}/issues`);
-              else navigate("/onboarding");
+              else navigate(me.workspaces[0] ? "/w/" + me.workspaces[0].id + "/directory" : "/onboarding");
             } catch (err) {
-              setError(userMessage(err, "Passkey sign-in failed."));
+              setError(err instanceof DOMException && err.name === "NotAllowedError" ? "Passkey sign-in was cancelled. You can still use your password." : "Could not sign in with a passkey. Check your email or use your password.");
             } finally {
               setBusy(false);
             }
@@ -267,6 +246,11 @@ export function LoginPage() {
         >
           Sign in with passkey
         </Button>
+      ) : (
+        <p className="mt-3 text-center text-[12px] text-muted">
+          Use passkeys in a supported browser at{" "}
+          <a className="text-accent underline" href={localBrowserUrl("/login" + location.search)}>{localBrowserUrl("/login")}</a>
+        </p>
       )}
 
       <div className="mt-5 flex items-center justify-between text-[12px] text-muted">

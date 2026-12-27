@@ -80,6 +80,10 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Commands::Serve { port } => {
             if let Some(p) = port {
+                anyhow::ensure!(
+                    p == 23817 || (cfg!(debug_assertions) && p == 23819),
+                    "Verk only serves on 127.0.0.1:23817"
+                );
                 config.port = p;
                 config.base_url = format!("http://localhost:{p}");
             }

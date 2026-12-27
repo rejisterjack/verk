@@ -247,3 +247,51 @@ fn in_app_updater_validates_versions_github_urls_and_platform_assets() {
         Some("Verk_0.2.1_amd64.AppImage")
     );
 }
+
+#[test]
+fn mcp_setup_is_repeatable_and_preserves_malformed_settings() {
+    let root = temporary_dir("mcp-safe");
+    let target = root.join("mcp.json");
+    let install = || write_mcp_client_config(&target, "http://127.0.0.1:23817", "");
+    install().unwrap();
+    let first = std::fs::read(&target).unwrap();
+    install().unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), first);
+    for malformed in [
+        r#"{"mcpServers":[]}"#,
+        r#"{"mcpServers":{"verk":"custom"}}"#,
+        "{",
+    ] {
+        std::fs::write(&target, malformed).unwrap();
+        assert!(install().is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), malformed);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn native_setup_and_installation_are_limited_to_workspace_windows() {
+    let basic: serde_json::Value =
+        serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+    let workspace: serde_json::Value =
+        serde_json::from_str(include_str!("../capabilities/workspace.json")).unwrap();
+    assert_eq!(
+        workspace["windows"],
+        serde_json::json!(["main", "window-*"])
+    );
+    for permission in [
+        "allow-install-verk-skill",
+        "allow-setup-mcp-client",
+        "updater:allow-install",
+        "allow-rollback-last-upgrade",
+    ] {
+        let value = serde_json::json!(permission);
+        assert!(!basic["permissions"].as_array().unwrap().contains(&value));
+        assert!(
+            workspace["permissions"]
+                .as_array()
+                .unwrap()
+                .contains(&value)
+        );
+    }
+}

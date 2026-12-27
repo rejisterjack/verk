@@ -270,6 +270,9 @@ pub(crate) async fn enqueue_job_tx(
     .await
     .map_err(|e| DomainError::Internal(format!("Failed to enqueue job: {e}")))?;
 
+    if run_at <= now {
+        tx.notify_jobs_on_commit();
+    }
     Ok(id)
 }
 
@@ -486,7 +489,8 @@ pub async fn run_due_jobs(
                     (30_000i64 * (1i64 << (job.attempts - 1).clamp(0, 10))).min(6 * 60 * 60_000);
                 let next_status = if exhausted { "failed" } else { "queued" };
                 let next_run = if exhausted { now } else { now + backoff_ms };
-                let msg = err.error.to_string().chars().take(500).collect::<String>();
+                // Provider errors can contain credential-bearing URLs or message bodies.
+                let msg = err.error.code();
 
                 sqlx::query(
                     r#"
@@ -498,7 +502,7 @@ pub async fn run_due_jobs(
                 )
                 .bind(next_status)
                 .bind(next_run)
-                .bind(&msg)
+                .bind(msg)
                 .bind(now)
                 .bind(&job.id)
                 .bind(&worker_id)
@@ -581,7 +585,7 @@ async fn execute_job(
         }
         "import.run" => {
             let run_id = required_string(&job.payload, "runId", &job.kind)?;
-            crate::import_export::run_import_step(db, run_id).await?;
+            crate::import_export::run_import_step(db, run_id, &config.data_dir).await?;
         }
         "export.linear" => {
             let run_id = required_string(&job.payload, "runId", &job.kind)?;
@@ -592,7 +596,9 @@ async fn execute_job(
             crate::import_export::cleanup_linear_export(db, storage, run_id).await?;
         }
         "automation.schedule" => {
-            crate::workflow::run_scheduled_automations(db).await?;
+            let team_id = required_string(&job.payload, "teamId", &job.kind)?;
+            validate_job_team(job, team_id)?;
+            crate::workflow::run_scheduled_automations(db, team_id).await?;
         }
         "search.repair_document" => {
             let TypedJobPayload::SearchRepair(payload) = typed_payload(job)? else {
@@ -892,7 +898,18 @@ pub async fn list_jobs(db: &Database, team_id: &str, limit: i64) -> DomainResult
                     attempts,
                     max_attempts,
                     run_at: ms_to_iso(run_at),
-                    last_error,
+                    // Older profiles may still contain provider text.
+                    last_error: last_error.map(|value| match value.as_str() {
+                        "UNAUTHORIZED"
+                        | "FORBIDDEN"
+                        | "NOT_FOUND"
+                        | "VALIDATION_ERROR"
+                        | "CONFLICT"
+                        | "RATE_LIMITED"
+                        | "SERVICE_UNAVAILABLE"
+                        | "INTERNAL_ERROR" => value,
+                        _ => "JOB_FAILED".to_string(),
+                    }),
                     completed_at: completed_at.map(ms_to_iso),
                     created_at: ms_to_iso(created_at),
                 }
@@ -962,12 +979,11 @@ pub async fn job_health(db: &Database, team_id: Option<&str>) -> DomainResult<Va
 }
 
 /// Enqueues recurring maintenance, automation, analytics, webhook retry, and knowledge
-/// upkeep jobs using deterministic UTC day/hour dedupe keys so startup catch-up and
+/// upkeep jobs using deterministic UTC day/minute dedupe keys so startup catch-up and
 /// periodic ticks are strictly idempotent.
 pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
     let now = now_ms();
     let day_bucket = now / 86_400_000;
-    let hour_bucket = now / 3_600_000;
     let minute_bucket = now / 60_000;
     let mut scheduled = 0usize;
 
@@ -1007,16 +1023,20 @@ pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
     }
 
     // Per-team periodic jobs (scheduled automations, knowledge reminders/staleness/compaction)
-    let team_ids: Vec<(String,)> = sqlx::query_as(r#"SELECT "id" FROM "Team""#)
-        .fetch_all(db.reader())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let team_ids: Vec<(String, bool)> = sqlx::query_as(
+        r#"SELECT t."id", EXISTS(SELECT 1 FROM "Automation" a
+            WHERE a."teamId"=t."id" AND a."enabled"=1 AND a."trigger"='scheduled')
+           FROM "Team" t"#,
+    )
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    for (team_id,) in team_ids {
+    for (team_id, has_schedules) in team_ids {
         let team_jobs = [
             (
                 "automation.schedule",
-                format!("periodic:automation.schedule:{team_id}:{hour_bucket}"),
+                format!("periodic:automation.schedule:{team_id}:{minute_bucket}"),
                 json!({ "teamId": team_id }),
             ),
             (
@@ -1036,6 +1056,9 @@ pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
             ),
         ];
         for (kind, dedupe_key, payload) in team_jobs {
+            if kind == "automation.schedule" && !has_schedules {
+                continue;
+            }
             enqueue_job(
                 db,
                 EnqueueJobInput {

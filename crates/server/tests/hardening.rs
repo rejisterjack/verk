@@ -385,3 +385,32 @@ async fn backup_and_restore_round_trip() {
     drop(services);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn spa_recovery_pages_get_loopback_and_referrer_protection() {
+    let mut services = verk_services::AppServices::initialize_in_memory()
+        .await
+        .unwrap();
+    let config = std::sync::Arc::make_mut(&mut services.config);
+    let dist = config.data_dir.join("dist");
+    std::fs::create_dir(&dist).unwrap();
+    std::fs::write(dist.join("index.html"), "fixture").unwrap();
+    config.ui_dist_dir = Some(dist);
+    let router = build_router(services);
+    let page = |host| {
+        Request::builder()
+            .uri("/reset/fixture")
+            .header(header::HOST, host)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let denied = router
+        .clone()
+        .oneshot(page("another.example"))
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let response = router.oneshot(page("127.0.0.1:23817")).await.unwrap();
+    assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+    assert_eq!(response.headers()[header::X_FRAME_OPTIONS], "DENY");
+}

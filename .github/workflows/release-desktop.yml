@@ -11,6 +11,10 @@ on:
       - ".github/workflows/deploy-site.yml"
   workflow_dispatch:
     inputs:
+      candidate_run:
+        description: "Promote the previously qualified candidate from this build run ID. Leave empty to build only."
+        type: string
+        default: ""
       bump:
         description: "SemVer bump strategy when the base version tag already exists"
         type: choice
@@ -26,7 +30,7 @@ on:
         default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: desktop-release-main
@@ -104,7 +108,7 @@ jobs:
 
   build-installers:
     needs: resolve-version
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.candidate_run
     strategy:
       fail-fast: false
       matrix:
@@ -134,7 +138,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
-      - name: Stamp release version and optional updater signing config
+      - name: Require signed updater packages for every release
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
@@ -148,7 +152,9 @@ jobs:
             const ver = process.env.RELEASE_VERSION;
             const repo = process.env.REPO;
             const pubkey = (process.env.UPDATER_PUBKEY || "").trim();
-            const signed = process.env.HAS_PRIVATE_KEY === "true" && pubkey.length > 0;
+            if (process.env.HAS_PRIVATE_KEY !== "true" || !pubkey.length) {
+              throw new Error("Release signing keys are required");
+            }
 
             const cargo = readFileSync("Cargo.toml", "utf8").replace(
               /^version = "[^"]+"/m,
@@ -165,21 +171,14 @@ jobs:
             const tauriPath = "crates/desktop/tauri.conf.json";
             const tauri = JSON.parse(readFileSync(tauriPath, "utf8"));
             tauri.version = ver;
-            tauri.bundle.createUpdaterArtifacts = signed;
+            tauri.bundle.createUpdaterArtifacts = true;
             tauri.plugins = tauri.plugins || {};
-            tauri.plugins.updater = signed
-              ? {
-                  pubkey,
-                  endpoints: [
-                    `https://github.com/${repo}/releases/latest/download/latest.json`,
-                  ],
-                }
-              : {
-                  pubkey: "",
-                  endpoints: [],
-                };
+            tauri.plugins.updater = {
+              pubkey,
+              endpoints: [`https://github.com/${repo}/releases/latest/download/latest.json`],
+            };
             writeFileSync(tauriPath, `${JSON.stringify(tauri, null, 2)}\n`);
-            console.log(`Stamped v${ver} (signed updater artifacts: ${signed})`);
+            console.log(`Stamped v${ver} for signed updater artifacts`);
           '
 
       - name: Build Vite desktop UI
@@ -188,6 +187,8 @@ jobs:
           bun install --frozen-lockfile
           bun run build
 
+      - name: Inspect desktop resource inputs
+        run: bun scripts/package-inputs.mts
       - name: Build Tauri 2 installers
         working-directory: crates/desktop
         env:
@@ -200,7 +201,7 @@ jobs:
         run: |
           mkdir -p release-stage
           bun -e '
-            import { copyFileSync, existsSync, readdirSync, statSync } from "node:fs";
+            import { copyFileSync, existsSync, readdirSync, lstatSync } from "node:fs";
             import { basename, join } from "node:path";
 
             const allowed = /\.(?:exe|msi|dmg|AppImage|deb|tar\.gz|sig)$/i;
@@ -208,7 +209,7 @@ jobs:
               if (!existsSync(dir)) return;
               for (const entry of readdirSync(dir)) {
                 const full = join(dir, entry);
-                const st = statSync(full);
+                const st = lstatSync(full);
                 if (st.isDirectory()) {
                   walk(full);
                 } else if (
@@ -217,6 +218,7 @@ jobs:
                   allowed.test(entry)
                 ) {
                   const dest = join("release-stage", basename(full));
+                  if (existsSync(dest)) throw new Error("Duplicate package input");
                   copyFileSync(full, dest);
                   console.log(`Collected: ${full} -> ${dest}`);
                 }
@@ -233,38 +235,35 @@ jobs:
           path: release-stage/*
           if-no-files-found: error
 
-  publish-release:
+  prepare-candidate:
     needs: [resolve-version, build-installers]
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.5
-
       - name: Download all platform artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist-release
           merge-multiple: true
 
-      - name: Generate SHA256SUMS and optional signed latest.json
+      - name: Generate signed updater manifest
         env:
           RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
           RELEASE_TAG: ${{ needs.resolve-version.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
+          export SOURCE_DATE="$(git show -s --format=%cI HEAD)"
           cd dist-release
-          sha256sum * > SHA256SUMS
           bun -e '
             import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 
             const files = readdirSync(".");
             const sigs = files.filter((f) => f.endsWith(".sig"));
             if (sigs.length === 0) {
-              console.log("No .sig files present; skipping latest.json (in-app GitHub Releases updater will be used).");
-              process.exit(0);
+              throw new Error("No updater signatures found");
             }
 
             const version = process.env.RELEASE_VERSION;
@@ -274,7 +273,7 @@ jobs:
 
             for (const sigFile of sigs) {
               const asset = sigFile.slice(0, -4);
-              if (!files.includes(asset)) continue;
+              if (!files.includes(asset)) throw new Error("Missing updater asset");
               const signature = readFileSync(sigFile, "utf8").trim();
               const url = `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(asset)}`;
               const lower = asset.toLowerCase();
@@ -292,7 +291,7 @@ jobs:
               const manifest = {
                 version,
                 notes: `Verk Desktop v${version}`,
-                pub_date: new Date().toISOString(),
+                pub_date: process.env.SOURCE_DATE,
                 platforms,
               };
               writeFileSync("latest.json", `${JSON.stringify(manifest, null, 2)}\n`);
@@ -301,6 +300,66 @@ jobs:
           '
           ls -la
 
+      - name: Write the candidate package inventory
+        env:
+          RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
+        run: |
+          bun scripts/verify-desktop-artifacts.mts --directory dist-release --version "$RELEASE_VERSION" --require-updater --require-platforms windows-x86_64,darwin-aarch64,darwin-x86_64,linux-x86_64 --write-checksums
+      - name: Preserve the exact candidate for qualification
+        uses: actions/upload-artifact@v4
+        with:
+          name: verk-candidate-${{ github.sha }}
+          path: dist-release/*
+          if-no-files-found: error
+
+  publish-release:
+    environment: desktop-release
+    permissions:
+      contents: write
+      actions: read
+    needs: resolve-version
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.candidate_run != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+
+      - name: Verify the reference commit and inventory
+        run: |
+          bun scripts/check-reference-inventory.mts
+          bun scripts/compare-schema.mts
+      - name: Download independent qualification evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: verk-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/verk-evidence
+          github-token: ${{ github.token }}
+          run-id: ${{ vars.VERK_EVIDENCE_RUN }}
+      - name: Require approved source and complete evidence
+        env:
+          VERK_EVIDENCE_DIR: ${{ runner.temp }}/verk-evidence
+          VERK_EVIDENCE_RUN: ${{ vars.VERK_EVIDENCE_RUN }}
+          VERK_EVIDENCE_PUBLIC_KEY: ${{ vars.VERK_EVIDENCE_PUBLIC_KEY }}
+          RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
+        run: bun run release:check
+      - name: Download the tested installers without rebuilding
+        uses: actions/download-artifact@v4
+        with:
+          name: verk-candidate-${{ github.sha }}
+          path: dist-release
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run }}
+      - name: Match the approved package digests and updater signatures
+        env:
+          RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
+        run: |
+          bun scripts/verify-desktop-artifacts.mts --directory dist-release --version "$RELEASE_VERSION" --require-updater --require-platforms windows-x86_64,darwin-aarch64,darwin-x86_64,linux-x86_64 --verify-checksums
+          cmp dist-release/SHA256SUMS "$RUNNER_TEMP/verk-evidence/SHA256SUMS"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -308,10 +367,11 @@ jobs:
           RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist-release/* --clobber
+            echo "Refusing to overwrite a published version"
+            exit 1
           else
             gh release create "$RELEASE_TAG" dist-release/* \
-              --target main \
+              --target "$GITHUB_SHA" \
               --title "Verk v${RELEASE_VERSION}" \
               --generate-notes \
               --latest

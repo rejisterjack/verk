@@ -1062,9 +1062,43 @@ pub async fn upsert_search_doc(
     body: &str,
     archived_at: Option<i64>,
 ) -> DomainResult<()> {
-    let now = now_ms();
     let mut tx = db.begin_write().await?;
+    upsert_search_doc_in_tx(
+        &mut tx,
+        team_id,
+        kind,
+        resource_id,
+        issue_id,
+        issue_number,
+        project_id,
+        creator_id,
+        assignee_id,
+        is_restricted,
+        title,
+        body,
+        archived_at,
+    )
+    .await?;
+    tx.commit().await
+}
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn upsert_search_doc_in_tx(
+    tx: &mut verk_db::WriteTx,
+    team_id: &str,
+    kind: &str,
+    resource_id: &str,
+    issue_id: Option<&str>,
+    issue_number: Option<i64>,
+    project_id: Option<&str>,
+    creator_id: Option<&str>,
+    assignee_id: Option<&str>,
+    is_restricted: bool,
+    title: &str,
+    body: &str,
+    archived_at: Option<i64>,
+) -> DomainResult<()> {
+    let now = now_ms();
     let existing: Option<(String,)> = sqlx::query_as(
         r#"SELECT "id" FROM "SearchDocument" WHERE "teamId" = ? AND "kind" = ? AND "resourceId" = ?"#,
     )
@@ -1134,7 +1168,6 @@ pub async fn upsert_search_doc(
 
     // Trigger 6: sync FTS5 table inside the same write transaction
     sync_search_document_fts(tx.conn(), &doc_id, team_id, kind, title, body).await?;
-    tx.commit().await?;
     Ok(())
 }
 

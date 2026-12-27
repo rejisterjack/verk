@@ -36,7 +36,9 @@ async fn authenticate_principal(
     services: &AppServices,
     headers: &HeaderMap,
 ) -> ApiResult<verk_domain::Principal> {
-    Ok(authenticate_request(services, headers).await?.principal)
+    Ok(crate::extractors::require_session(services, headers)
+        .await?
+        .principal)
 }
 
 // ---------------------------------------------------------------------------
@@ -186,6 +188,7 @@ pub async fn passkey_register_begin(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
+    crate::rate_limit::check_rate_limit("passkey:register_begin", 30, 60_000)?;
     let principal = authenticate_principal(&services, &headers).await?;
     Ok(Json(
         begin_passkey_registration(&services.db, &services.config, &principal).await?,
@@ -207,6 +210,7 @@ pub async fn passkey_login_begin(
     State(services): State<AppServices>,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
+    crate::rate_limit::check_rate_limit("passkey:login_begin", 30, 60_000)?;
     let email = body.get("email").and_then(Value::as_str);
     Ok(Json(
         begin_passkey_login(&services.db, &services.config, email).await?,
@@ -217,6 +221,7 @@ pub async fn passkey_login_finish(
     State(services): State<AppServices>,
     Json(body): Json<PasskeyLoginFinishInput>,
 ) -> ApiResult<Response> {
+    crate::rate_limit::check_rate_limit("passkey:login_finish", 30, 60_000)?;
     let res = finish_passkey_login(&services.db, &services.config, body).await?;
     let cookie = build_session_cookie(&res.session_token, 30 * 86_400);
     let mut resp = (StatusCode::OK, Json(res)).into_response();
@@ -548,13 +553,29 @@ pub async fn knowledge_space_grants_delete(
     Ok(Json(json!({ "ok": true })))
 }
 
+async fn knowledge_access(
+    services: &AppServices,
+    headers: &HeaderMap,
+    workspace_id: &str,
+) -> ApiResult<verk_services::phase4_completion::KnowledgeAccess> {
+    let auth = authenticate_request(services, headers).await?;
+    Ok(verk_services::phase4_completion::KnowledgeAccess::resolve(
+        &services.db,
+        auth.principal,
+        workspace_id,
+        auth.scoped_team_id.as_deref(),
+        auth.key_role_cap,
+    )
+    .await?)
+}
+
 pub async fn knowledge_space_pages_list(
     State(services): State<AppServices>,
     Path((workspace_id, space_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let principal = authenticate_principal(&services, &headers).await?;
-    let pages = list_space_pages(&services.db, &principal, &workspace_id, &space_id).await?;
+    let access = knowledge_access(&services, &headers, &workspace_id).await?;
+    let pages = list_space_pages(&services.db, &access, &space_id).await?;
     Ok(Json(json!({ "pages": pages })))
 }
 
@@ -563,9 +584,8 @@ pub async fn knowledge_page_export_get(
     Path((workspace_id, page_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let principal = authenticate_principal(&services, &headers).await?;
-    let (title, md) =
-        export_knowledge_page_markdown(&services.db, &principal, &workspace_id, &page_id).await?;
+    let access = knowledge_access(&services, &headers, &workspace_id).await?;
+    let (title, md) = export_knowledge_page_markdown(&services.db, &access, &page_id).await?;
     let safe_name: String = title
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -592,9 +612,9 @@ pub async fn knowledge_workspace_search_get(
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let principal = authenticate_principal(&services, &headers).await?;
+    let access = knowledge_access(&services, &headers, &workspace_id).await?;
     let q = query.get("q").map(String::as_str).unwrap_or("");
-    let results = search_knowledge_workspace(&services.db, &principal, &workspace_id, q).await?;
+    let results = search_knowledge_workspace(&services.db, &access, q).await?;
     Ok(Json(json!({ "results": results })))
 }
 
@@ -843,13 +863,21 @@ pub async fn scim_group_update(
     State(services): State<AppServices>,
     Path(group_id): Path<String>,
     headers: HeaderMap,
+    method: axum::http::Method,
     Json(body): Json<Value>,
 ) -> Result<Response, ScimApiError> {
     let workspace_id = verify_scim_guard(&services.config.inbound_security, &headers)
         .map_err(|error| ScimApiError(error.0))?;
     Ok(scim_json(
         StatusCode::OK,
-        scim_update_group(&services.db, workspace_id, &group_id, &body).await?,
+        scim_update_group(
+            &services.db,
+            workspace_id,
+            &group_id,
+            &body,
+            method == axum::http::Method::PUT,
+        )
+        .await?,
     ))
 }
 

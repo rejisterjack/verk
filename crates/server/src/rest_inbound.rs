@@ -248,6 +248,18 @@ pub async fn public_ask_post(
     Path(token): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
+    crate::rate_limit::check_rate_limit("ask:all", 120, 60_000)?;
+    crate::rate_limit::check_rate_limit(
+        &format!("ask:{}", verk_domain::sha256_hex(&token)),
+        10,
+        60_000,
+    )?;
+    if body
+        .get("email")
+        .is_some_and(|v| !v.is_null() && !v.is_string())
+    {
+        return Err(DomainError::validation("Invalid email").into());
+    }
     let res = submit_public_ask(
         &services.db,
         &token,

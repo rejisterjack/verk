@@ -6,8 +6,8 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{Executor, SqliteConnection, SqlitePool};
-use tokio::sync::{Mutex, OwnedMutexGuard};
-use tracing::{info, warn};
+use tokio::sync::{Mutex, Notify, OwnedMutexGuard};
+use tracing::info;
 use verk_domain::{DomainError, DomainResult, now_ms};
 
 const INITIAL_SCHEMA_SQL: &str = include_str!("../migrations/0001_initial.sql");
@@ -20,6 +20,26 @@ const MIGRATIONS: &[Migration] = &[
     Migration {
         id: "0002_api_key_scopes",
         sql: API_KEY_SCOPES_SQL,
+    },
+    Migration {
+        id: "0003_document_collaboration",
+        sql: include_str!("../migrations/0003_document_collaboration.sql"),
+    },
+    Migration {
+        id: "0004_reset_delivery",
+        sql: include_str!("../migrations/0004_reset_delivery.sql"),
+    },
+    Migration {
+        id: "0005_grant_and_search_constraints",
+        sql: include_str!("../migrations/0005_grant_and_search_constraints.sql"),
+    },
+    Migration {
+        id: "0006_auth_ceremonies",
+        sql: include_str!("../migrations/0006_auth_ceremonies.sql"),
+    },
+    Migration {
+        id: "0007_workspace_membership",
+        sql: include_str!("../migrations/0007_workspace_membership.sql"),
     },
 ];
 
@@ -41,15 +61,17 @@ pub struct Database {
     reader: SqlitePool,
     writer: SqlitePool,
     write_lock: Arc<Mutex<()>>,
+    jobs_ready: Arc<Notify>,
     path: Option<PathBuf>,
     _lifetime_lock: Option<Arc<std::fs::File>>,
 }
 
 /// An active serialized SQLite write transaction (`BEGIN IMMEDIATE`).
 pub struct WriteTx {
-    conn: sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    conn: sqlx::Transaction<'static, sqlx::Sqlite>,
     _guard: OwnedMutexGuard<()>,
-    committed: bool,
+    jobs_ready: Arc<Notify>,
+    wake_jobs: bool,
 }
 
 impl WriteTx {
@@ -57,33 +79,27 @@ impl WriteTx {
         &mut self.conn
     }
 
-    pub async fn commit(mut self) -> DomainResult<()> {
-        sqlx::query("COMMIT")
-            .execute(&mut *self.conn)
+    /// Wake a local consumer only if the enclosing write commits.
+    pub fn notify_jobs_on_commit(&mut self) {
+        self.wake_jobs = true;
+    }
+
+    pub async fn commit(self) -> DomainResult<()> {
+        self.conn
+            .commit()
             .await
             .map_err(|e| DomainError::Internal(format!("Failed to commit transaction: {e}")))?;
-        self.committed = true;
-        Ok(())
-    }
-
-    pub async fn rollback(mut self) -> DomainResult<()> {
-        sqlx::query("ROLLBACK")
-            .execute(&mut *self.conn)
-            .await
-            .map_err(|e| DomainError::Internal(format!("Failed to rollback transaction: {e}")))?;
-        self.committed = true;
-        Ok(())
-    }
-}
-
-impl Drop for WriteTx {
-    fn drop(&mut self) {
-        if !self.committed {
-            // Connection returns to pool; roll back any uncommitted transaction asynchronously.
-            // Because max_connections=1 and the mutex is held until Drop completes, we detach
-            // a rollback on the runtime if available; better yet, callers always commit or rollback.
-            warn!("WriteTx dropped without explicit commit or rollback");
+        if self.wake_jobs {
+            self.jobs_ready.notify_one();
         }
+        Ok(())
+    }
+
+    pub async fn rollback(self) -> DomainResult<()> {
+        self.conn
+            .rollback()
+            .await
+            .map_err(|e| DomainError::Internal(format!("Failed to rollback transaction: {e}")))
     }
 }
 
@@ -169,6 +185,7 @@ impl Database {
             reader,
             writer,
             write_lock: Arc::new(Mutex::new(())),
+            jobs_ready: Arc::new(Notify::new()),
             path: Some(db_path.to_path_buf()),
             _lifetime_lock: Some(Arc::new(lock)),
         };
@@ -195,11 +212,17 @@ impl Database {
             reader: pool.clone(),
             writer: pool,
             write_lock: Arc::new(Mutex::new(())),
+            jobs_ready: Arc::new(Notify::new()),
             path: None,
             _lifetime_lock: None,
         };
         db.migrate().await?;
         Ok(db)
+    }
+
+    /// The durable queue remains authoritative on restart and across processes.
+    pub async fn wait_for_jobs(&self) {
+        self.jobs_ready.notified().await;
     }
 
     pub fn reader(&self) -> &SqlitePool {
@@ -240,23 +263,19 @@ impl Database {
     /// Begins a serialized `BEGIN IMMEDIATE` write transaction.
     pub async fn begin_write(&self) -> DomainResult<WriteTx> {
         let guard = self.write_lock.clone().lock_owned().await;
-        let mut conn =
-            self.writer.acquire().await.map_err(|e| {
-                DomainError::Internal(format!("Failed to acquire writer conn: {e}"))
-            })?;
-
-        // Clean up any dangling transaction if a previous WriteTx panicked/dropped without commit.
-        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-
-        sqlx::query("BEGIN IMMEDIATE")
-            .execute(&mut *conn)
+        // SQLx queues rollback on drop before releasing the connection, even
+        // on early returns, panic or cancellation. Readers may share this pool.
+        let conn = self
+            .writer
+            .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|e| DomainError::Internal(format!("Failed to BEGIN IMMEDIATE: {e}")))?;
 
         Ok(WriteTx {
             conn,
             _guard: guard,
-            committed: false,
+            jobs_ready: self.jobs_ready.clone(),
+            wake_jobs: false,
         })
     }
 

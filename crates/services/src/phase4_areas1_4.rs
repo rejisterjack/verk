@@ -253,9 +253,9 @@ pub async fn list_workspace_members(
 ) -> DomainResult<Vec<Value>> {
     let (ws_id, caller_role) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Guest).await?;
-    let rows: Vec<(String, String, String, Option<String>, String, i64)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, Option<String>, String, i64, i64)> = sqlx::query_as(
         r#"
-        SELECT wm."id", u."id", u."email", u."name", wm."role", wm."createdAt"
+        SELECT wm."id", u."id", u."email", u."name", wm."role", wm."createdAt",wm.revision
         FROM "WorkspaceMember" wm
         JOIN "User" u ON u."id" = wm."userId"
         WHERE wm."workspaceId" = ?
@@ -269,14 +269,14 @@ pub async fn list_workspace_members(
 
     Ok(rows
         .into_iter()
-        .map(|(id, uid, email, name, role, created)| {
+        .map(|(id, uid, email, name, role, created, revision)| {
             let visible_email = if caller_role.satisfies(Role::Admin) || uid == principal.user_id {
                 Some(email)
             } else {
                 None
             };
             json!({
-                "id": id, "userId": uid, "email": visible_email, "name": name,
+                "id": id, "revision": revision, "userId": uid, "email": visible_email, "name": name,
                 "role": role, "createdAt": ms_to_iso(created),
             })
         })
@@ -675,16 +675,50 @@ pub async fn accept_workspace_invite(
     .await
 }
 
+// Check both participants under the same writer lock as the mutation.
+async fn check_membership_write(
+    tx: &mut verk_db::WriteTx,
+    principal: &Principal,
+    workspace: &str,
+    membership: &str,
+    expected: Option<i64>,
+) -> DomainResult<Role> {
+    let caller: Option<String> =
+        sqlx::query_scalar("SELECT role FROM WorkspaceMember WHERE userId=? AND workspaceId=?")
+            .bind(&principal.user_id)
+            .bind(workspace)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let role = caller
+        .ok_or_else(|| DomainError::forbidden("Workspace membership required"))?
+        .parse::<Role>()?;
+    assert_role(role, Role::Admin)?;
+    let current:i64=sqlx::query_scalar("SELECT m.revision FROM WorkspaceMember m JOIN User u ON u.id=m.userId WHERE m.id=? AND m.workspaceId=?")
+        .bind(membership).bind(workspace).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?.ok_or_else(||DomainError::not_found("Workspace membership not found"))?;
+    if expected.is_some_and(|v| v != current) {
+        return Err(DomainError::conflict(
+            "Workspace membership changed",
+            Some(current),
+        ));
+    }
+    Ok(role)
+}
+
 pub async fn update_workspace_member_role(
     db: &Database,
     principal: &Principal,
     workspace_id: &str,
     membership_id: &str,
+    expected: Option<i64>,
     new_role: Role,
+    transfer: bool,
 ) -> DomainResult<()> {
-    let (ws_id, caller_role) =
+    let (ws_id, _) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
     let mut tx = db.begin_write().await?;
+    let caller_role =
+        check_membership_write(&mut tx, principal, &ws_id, membership_id, expected).await?;
     let current_role: Option<String> = sqlx::query_scalar(
         r#"SELECT "role" FROM "WorkspaceMember" WHERE "id" = ? AND "workspaceId" = ?"#,
     )
@@ -720,6 +754,39 @@ pub async fn update_workspace_member_role(
             ));
         }
     }
+    if new_role == Role::Owner {
+        let disabled: bool = sqlx::query_scalar(
+            "SELECT disabled FROM User WHERE id=(SELECT userId FROM WorkspaceMember WHERE id=?)",
+        )
+        .bind(membership_id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if disabled {
+            return Err(DomainError::validation("Choose an active member"));
+        }
+    }
+    if transfer {
+        if caller_role != Role::Owner || new_role != Role::Owner || expected.is_none() {
+            return Err(DomainError::forbidden(
+                "Ownership transfer requires a current owner and target revision",
+            ));
+        }
+        let changed=sqlx::query("UPDATE WorkspaceMember SET role='ADMIN' WHERE workspaceId=? AND userId=? AND role='OWNER'")
+            .bind(&ws_id).bind(&principal.user_id).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+        if changed.rows_affected() != 1 {
+            return Err(DomainError::conflict("Ownership changed", None));
+        }
+        crate::scim::revoke_workspace_credentials(&mut tx, &principal.user_id, &ws_id).await?;
+    }
+    if new_role < current_role {
+        let target: String = sqlx::query_scalar("SELECT userId FROM WorkspaceMember WHERE id=?")
+            .bind(membership_id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        crate::scim::revoke_workspace_credentials(&mut tx, &target, &ws_id).await?;
+    }
     let result = sqlx::query(
         r#"UPDATE "WorkspaceMember" SET "role" = ? WHERE "id" = ? AND "workspaceId" = ?"#,
     )
@@ -741,11 +808,13 @@ pub async fn remove_workspace_member(
     principal: &Principal,
     workspace_id: &str,
     membership_id: &str,
+    expected: Option<i64>,
 ) -> DomainResult<()> {
-    let (ws_id, caller_role) =
+    let (ws_id, _) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
-    let now = now_ms();
     let mut tx = db.begin_write().await?;
+    let caller_role =
+        check_membership_write(&mut tx, principal, &ws_id, membership_id, expected).await?;
     let target: Option<(String, String)> = sqlx::query_as(
         r#"SELECT "userId", "role" FROM "WorkspaceMember" WHERE "id" = ? AND "workspaceId" = ?"#,
     )
@@ -777,20 +846,15 @@ pub async fn remove_workspace_member(
             ));
         }
     }
-    sqlx::query(
-        r#"
-        UPDATE "ApiKey" SET "revokedAt" = COALESCE("revokedAt", ?)
-        WHERE "createdById" = ? AND "teamId" IN (
-            SELECT "id" FROM "Team" WHERE "workspaceId" = ?
-        )
-        "#,
-    )
-    .bind(now)
-    .bind(&user_id)
-    .bind(&ws_id)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let orphan:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Membership m JOIN Team t ON t.id=m.teamId WHERE t.workspaceId=? AND m.userId=? AND m.role='OWNER' AND NOT EXISTS(SELECT 1 FROM Membership other WHERE other.teamId=t.id AND other.userId<>m.userId AND other.role='OWNER'))")
+        .bind(&ws_id).bind(&user_id).fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    if orphan {
+        return Err(DomainError::conflict(
+            "Transfer team ownership before removing this member",
+            None,
+        ));
+    }
+    crate::scim::revoke_workspace_credentials(&mut tx, &user_id, &ws_id).await?;
     sqlx::query(
         r#"
         DELETE FROM "Membership"

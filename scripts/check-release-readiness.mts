@@ -1,3 +1,6 @@
+import { qualifyInstallers } from "./installer-matrix.mts";
+import { readPlan } from "./read-plan.mts";
+import { verifyCandidate } from "./evidence.mts";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
@@ -22,7 +25,10 @@ const worktreeStatus = new TextDecoder().decode(statusResult.stdout).trim();
 check(statusResult.exitCode === 0, "Git worktree status cannot be resolved");
 check(worktreeStatus.length === 0, "Release candidate worktree is not clean");
 
-const generatorResult = Bun.spawnSync(["bun", "scripts/generate-parity-ledger.mts", "--check"], {
+const coverage = Bun.spawnSync(["bun", "scripts/check-status-plan-coverage.mts"], { cwd: root });
+check(coverage.exitCode === 0, "Status and plan coverage failed");
+
+const generatorResult = Bun.spawnSync(["bun", "scripts/generate-parity-ledger.mts", "--check", "--snapshot"], {
   cwd: root,
   stdout: "pipe",
   stderr: "pipe",
@@ -32,11 +38,10 @@ if (generatorResult.exitCode !== 0) {
   failures.push(`Parity ledger generation check failed${detail ? `: ${detail}` : ""}`);
 }
 
-const plan = await Bun.file(resolve(root, "docs/status/implementation-plan.json")).json() as {
-  tasks: Array<{ id: string; status: string; dependsOn: string[] }>;
-};
+const plan = await Bun.file(resolve(root, "docs/status/implementation-plan.json")).json();
+const tasks = readPlan(plan);
 const ledger = await Bun.file(resolve(root, "docs/status/parity-ledger.json")).json() as {
-  baseline: { catalogSnapshot: string | null };
+  baseline: { catalogSnapshot: string | null; resolvedCommit: string };
   rows: Array<{
     id: string;
     status: string;
@@ -86,12 +91,30 @@ check(
   `CHANGELOG.md has no ${cargoVersion} release section`,
 );
 
-const taskById = new Map(plan.tasks.map((task) => [task.id, task]));
-for (const task of plan.tasks) {
-  check(task.status === "Completed", `${task.id} is ${task.status}, not Completed`);
-  for (const dependency of task.dependsOn) {
-    check(taskById.get(dependency)?.status === "Completed", `${task.id} depends on incomplete ${dependency}`);
+// T112 is the solo release decision itself. Its preflight requires the
+// preceding tasks, independently signed by qualification CI before promotion.
+const signed = new Set<string>();
+const required = Array.isArray(plan) ? tasks.filter(task =>
+  typeof task.phase === "number" && task.phase <= 7 && task.id !== "T112") : tasks;
+if (!Array.isArray(plan)) {
+  for (const task of tasks) check(task.status === "Completed", task.id + " is incomplete");
+}
+try {
+  const results = verifyCandidate(process.env.VERK_EVIDENCE_DIR ?? "",
+    process.env.VERK_EVIDENCE_PUBLIC_KEY ?? "", {
+      commit: currentCommit, reference: ledger.baseline.resolvedCommit,
+      version: process.env.RELEASE_VERSION ?? cargoVersion ?? "", run: process.env.VERK_EVIDENCE_RUN ?? "",
+    }, required.map(t => t.id), ledger.rows.filter(row => row.status !== "accepted_gap").map(row => row.id));
+  qualifyInstallers(process.env.VERK_EVIDENCE_DIR!, results);
+  for (const evidence of catalog.evidence) {
+    const result = results.get(evidence.id);
+    if (result && sameStrings(result.coveredRowIds, evidence.coveredRowIds) &&
+        result.command === evidence.command && result.testName === evidence.testName &&
+        result.platform === evidence.platform) signed.add(evidence.id);
+    else failures.push("Missing or incompatible candidate evidence for " + evidence.id);
   }
+} catch (error) {
+  failures.push(error instanceof Error ? error.message : "Candidate evidence rejected");
 }
 
 const allowedStatuses = new Set(["missing", "implemented_unverified", "verified", "replaced", "accepted_gap"]);
@@ -106,7 +129,7 @@ check(ledgerById.size === ledger.rows.length, "Parity ledger contains duplicate 
 check(evidenceById.size === catalog.evidence.length, "Evidence catalog contains duplicate evidence IDs");
 
 for (const evidence of catalog.evidence) {
-  check(evidence.commit === currentCommit, `${evidence.id} was recorded for ${evidence.commit}, not current commit ${currentCommit}`);
+  check(signed.has(evidence.id) || evidence.commit === currentCommit, `${evidence.id} was recorded for ${evidence.commit}, not current commit ${currentCommit}`);
   check(Boolean(evidence.command && evidence.testName && evidence.platform && evidence.artifactPath), `${evidence.id} is missing required evidence metadata`);
   check(Array.isArray(evidence.coveredRowIds), `${evidence.id} has no covered row IDs`);
   for (const rowId of evidence.coveredRowIds ?? []) {
@@ -137,7 +160,7 @@ for (const row of ledger.rows) {
     const evidence = evidenceById.get(evidenceId);
     check(Boolean(evidence), `${row.id} cites unknown evidence ${evidenceId}`);
     check(Boolean(evidence?.coveredRowIds.includes(row.id)), `${row.id} is not covered by evidence ${evidenceId}`);
-    check(evidence?.commit === currentCommit, `${row.id} cites evidence from another commit`);
+    check(signed.has(evidenceId) || evidence?.commit === currentCommit, `${row.id} cites evidence from another commit`);
   }
   if (row.status === "replaced") {
     check((row.replacementContractIds?.length ?? 0) > 0, `${row.id} has no replacement contract`);
@@ -179,4 +202,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log(`Release readiness passed for ${cargoVersion}: ${plan.tasks.length} tasks and ${ledger.rows.length} parity rows`);
+console.log(`Release readiness passed for ${cargoVersion}: ${required.length} prerequisite tasks and ${ledger.rows.length} parity rows`);

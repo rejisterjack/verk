@@ -22,7 +22,8 @@
     "@tauri-apps/plugin-updater": "^2.9.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "react-router-dom": "^7.6.0"
+    "react-router-dom": "^7.6.0",
+    "yjs": "^13.6.27"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

@@ -1,10 +1,10 @@
-import { CreateDialog } from "../components/Dialog";
+import { CreateDialog, Dialog } from "../components/Dialog";
 import { LoadError } from "../components/UI";
 import { resultPath } from "../components/navigation";
 import { useState } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiFetch, type Team } from "../lib/api";
+import { apiFetch, type Team, userMessage } from "../lib/api";
 import {
   healthTone,
   IconDocs,
@@ -21,7 +21,7 @@ import {
   statusLabel,
 } from "../components/Icons";
 import { useToast } from "../components/Toast";
-import { Badge, EmptyState, PageHeader, SkeletonRows } from "../components/UI";
+import { Badge, Button, EmptyState, PageHeader, SkeletonRows } from "../components/UI";
 
 export function SearchPage() {
   const { team } = useOutletContext<{ team: Team }>();
@@ -145,6 +145,72 @@ export function SearchPage() {
   );
 }
 
+function InitiativeEditor({ team, item }: { team: Team; item: Record<string, unknown> }) {
+  const [open, setOpen] = useState(false);
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const save = useMutation({
+    mutationFn: (changes: Record<string, string | null>) => apiFetch(
+      "/api/teams/" + team.id + "/initiatives/" + encodeURIComponent(String(item.id)),
+      { method: "PATCH", body: JSON.stringify(changes) },
+    ),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["initiatives", team.id] });
+      setOpen(false);
+      toast({ title: "Initiative saved", tone: "success" });
+    },
+  });
+  if (!["OWNER", "ADMIN"].includes(team.role)) return null;
+  const currentDate = String(item.targetDate ?? "").slice(0, 10);
+  return (
+    <div className="mt-3 self-start">
+      <Button size="xs" variant="secondary" onClick={() => { save.reset(); setOpen(true); }}>
+        Edit initiative
+      </Button>
+      {open && (
+        <Dialog title="Edit initiative" onClose={() => { if (!save.isPending) setOpen(false); }}>
+          <form className="creation-form" onSubmit={event => {
+            event.preventDefault();
+            if (save.isPending) return;
+            const fields = new FormData(event.currentTarget);
+            const name = String(fields.get("name")).trim();
+            const health = String(fields.get("health"));
+            const target = String(fields.get("target"));
+            const changes: Record<string, string | null> = {};
+            if (name !== item.name) changes.name = name;
+            if (health !== item.health) changes.health = health;
+            if (target !== currentDate) changes.targetDate = target ? target + "T00:00:00.000Z" : null;
+            if (Object.keys(changes).length) save.mutate(changes);
+            else setOpen(false);
+          }}>
+            <label>
+              Name
+              <input data-initial-focus required pattern=".*\S.*" name="name" defaultValue={String(item.name)} />
+            </label>
+            <label>
+              Health
+              <select name="health" defaultValue={String(item.health)}>
+                <option value="ON_TRACK">On track</option>
+                <option value="AT_RISK">At risk</option>
+                <option value="OFF_TRACK">Off track</option>
+              </select>
+            </label>
+            <label>
+              Target date
+              <input type="date" name="target" defaultValue={currentDate} />
+            </label>
+            {save.isError && <p role="alert" className="text-danger">{userMessage(save.error, "Could not save initiative.")}</p>}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="ghost" disabled={save.isPending} onClick={() => setOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" loading={save.isPending}>Save changes</Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
 export function SimpleResourcePage({
   title,
   endpoint,
@@ -186,7 +252,9 @@ export function SimpleResourcePage({
     },
   });
 
-  const items = query.data?.[listKey] ?? [];
+  const [params] = useSearchParams();
+  const selected = endpoint === "initiatives" ? params.get("initiative") : null;
+  const items = (query.data?.[listKey] ?? []).filter(item => !selected || item.id === selected);
   const icon = endpoint === "releases" ? <IconReleases size={15} /> : <IconInitiatives size={15} />;
 
   return (
@@ -252,8 +320,14 @@ export function SimpleResourcePage({
                     )}
                   </div>
                   {dateVal && (
-                    <span className="mt-3 font-mono text-[11px] text-muted">{dateVal}</span>
+                    <span className="mt-3 text-[12px] text-muted">Created {dateVal}</span>
                   )}
+                  {endpoint === "initiatives" && <>
+                    <span className="mt-1 text-[12px] text-muted">
+                      {item.targetDate ? "Target " + String(item.targetDate).slice(0, 10) : "No target date"}
+                    </span>
+                    <InitiativeEditor team={team} item={item} />
+                  </>}
                 </div>
               );
             })}
@@ -266,8 +340,12 @@ export function SimpleResourcePage({
 
 export function AnalyticsPage() {
   const { team } = useOutletContext<{ team: Team }>();
+  const [days, setDays] = useState(30);
+  const [through, setThrough] = useState("");
+  const range = new URLSearchParams({ days: String(days) });
+  if (through) range.set("through", through + "T23:59:59.999Z");
   const analytics = useQuery({
-    queryKey: ["analytics", team.id],
+    queryKey: ["analytics", team.id, days, through],
     queryFn: () =>
       apiFetch<{
         totalIssues: number;
@@ -275,14 +353,18 @@ export function AnalyticsPage() {
         completionRate: number;
         byStatus: Record<string, number>;
         byPriority: Record<string, number>;
-      }>(`/api/teams/${team.id}/analytics`),
+        capacity: { plannedPoints: number; availablePoints: number };
+        dependencyHealth: { blockedDependencies: number; dependencies: number };
+        projectRisk: { activeProjects: number; atRiskProjects: number; overdueProjects: number };
+        historicalSeries: Array<{ day: string; wipIssues: number; throughput: number; scopeAdded: number; scopeRemoved: number }>;
+      }>(`/api/teams/${team.id}/analytics?${range}`),
   });
 
   const flow = useQuery({
-    queryKey: ["flow", team.id],
+    queryKey: ["flow", team.id, days, through],
     queryFn: () =>
       apiFetch<{ completedCycleCount: number; averageCycleTimeHours: number }>(
-        `/api/teams/${team.id}/flow`,
+        `/api/teams/${team.id}/flow?${range}`,
       ),
   });
 
@@ -312,6 +394,19 @@ export function AnalyticsPage() {
       />
 
       <div className="verk-scroll-thin flex-1 space-y-5 overflow-auto p-5">
+        <div className="flex flex-wrap items-center gap-3 text-[13px]">
+          <label>Period
+            <select className="ml-2 rounded-md border border-separator bg-surface px-2 py-1" value={days} onChange={e => setDays(Number(e.target.value))}>
+              {[7, 30, 90, 365].map(n => <option key={n} value={n}>{n} days</option>)}
+            </select>
+          </label>
+          <label>Through (UTC)
+            <input type="date" className="ml-2 rounded-md border border-separator bg-surface px-2 py-1"
+              value={through} onChange={e => setThrough(e.target.value)} />
+          </label>
+          {through && <button type="button" className="text-accent" onClick={() => setThrough("")}>Use today</button>}
+        </div>
+        {flow.isError && <LoadError query={flow} />}
         {analytics.isError ? (
           <LoadError query={analytics} />
         ) : analytics.isLoading ? (
@@ -324,6 +419,29 @@ export function AnalyticsPage() {
           />
         ) : (
           <>
+            {analytics.data && (
+              <section className="space-y-3 rounded-lg border border-separator p-4 text-[13px]">
+                <h3 className="font-semibold">Delivery risks</h3>
+                <div className="flex flex-wrap gap-5">
+                  <span>Planned capacity {analytics.data.capacity.plannedPoints} / {analytics.data.capacity.availablePoints} points</span>
+                  <span>{analytics.data.dependencyHealth.blockedDependencies} of {analytics.data.dependencyHealth.dependencies} dependencies blocked</span>
+                  <span>{analytics.data.projectRisk.atRiskProjects} projects at risk, {analytics.data.projectRisk.overdueProjects} overdue</span>
+                </div>
+                <details>
+                  <summary className="cursor-pointer text-muted">Daily history</summary>
+                  {analytics.data.historicalSeries.length === 0 ? <p>No snapshots in this period.</p> : (
+                    <div className="max-h-64 overflow-auto">
+                      <table className="mt-3 w-full text-left tabular-nums">
+                        <thead><tr><th>Day</th><th>In progress</th><th>Completed</th><th>Added</th><th>Removed</th></tr></thead>
+                        <tbody>{analytics.data.historicalSeries.map(point => (
+                          <tr key={point.day}><td>{point.day}</td><td>{point.wipIssues}</td><td>{point.throughput}</td><td>{point.scopeAdded}</td><td>{point.scopeRemoved}</td></tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  )}
+                </details>
+              </section>
+            )}
             {/* KPI Grid */}
             <div className="metrics grid grid-cols-2 gap-4 lg:grid-cols-4">
               <div className="rounded-lg border border-separator bg-background p-4">

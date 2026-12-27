@@ -398,12 +398,29 @@ pub async fn create_document(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    let _ = sqlx::query(r#"UPDATE "Document" SET "currentRevisionId" = ? WHERE "id" = ?"#)
+    sqlx::query(r#"UPDATE "Document" SET "currentRevisionId" = ? WHERE "id" = ?"#)
         .bind(&rev_id)
         .bind(&id)
         .execute(tx.conn())
-        .await;
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
 
+    crate::views_search::upsert_search_doc_in_tx(
+        &mut tx,
+        &actor.team_id,
+        "doc",
+        &id,
+        None,
+        None,
+        project_id,
+        Some(&actor.principal.user_id),
+        None,
+        false,
+        clean,
+        body,
+        None,
+    )
+    .await?;
     tx.commit().await?;
 
     Ok(serde_json::json!({
@@ -428,6 +445,30 @@ pub async fn update_document(
     expected_revision: Option<i64>,
     base_body: Option<&str>,
 ) -> DomainResult<Value> {
+    write_document(
+        db,
+        actor,
+        doc_id,
+        title,
+        body,
+        expected_revision,
+        base_body,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn write_document(
+    db: &Database,
+    actor: &TeamActor,
+    doc_id: &str,
+    title: Option<&str>,
+    body: Option<&str>,
+    expected_revision: Option<i64>,
+    base_body: Option<&str>,
+    collaboration: Option<(&[u8], i64)>,
+) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
     require_document_capability(db, actor, doc_id, KnowledgeCapability::Edit).await?;
     if expected_revision.is_none() && base_body.is_none() {
@@ -436,8 +477,8 @@ pub async fn update_document(
         ));
     }
     let mut tx = db.begin_write().await?;
-    let current: Option<(String, String, String, i64)> = sqlx::query_as(
-        r#"SELECT "title", "body", "lifecycle", "revision" FROM "Document" WHERE "id" = ? AND "teamId" = ?"#,
+    let current: Option<(String, String, String, i64, Option<String>)> = sqlx::query_as(
+        r#"SELECT "title", "body", "lifecycle", "revision", "projectId" FROM "Document" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
     )
     .bind(doc_id)
     .bind(&actor.team_id)
@@ -445,7 +486,7 @@ pub async fn update_document(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    let Some((cur_title, cur_body, cur_lifecycle, cur_rev)) = current else {
+    let Some((cur_title, cur_body, cur_lifecycle, cur_rev, project_id)) = current else {
         return Err(DomainError::not_found("Document not found"));
     };
 
@@ -479,6 +520,7 @@ pub async fn update_document(
         r#"
         UPDATE "Document"
         SET "title" = ?, "body" = ?, "revision" = ?, "updatedById" = ?, "updatedAt" = ?,
+            "collabEpoch" = COALESCE("collabEpoch", "revision"),
             "lifecycle" = CASE WHEN "lifecycle" IN ('APPROVED', 'IN_REVIEW') THEN 'DRAFT' ELSE "lifecycle" END,
             "reviewDueAt" = CASE WHEN "lifecycle" IN ('APPROVED', 'IN_REVIEW') THEN NULL ELSE "reviewDueAt" END
         WHERE "id" = ? AND "teamId" = ? AND "revision" = ?
@@ -515,12 +557,49 @@ pub async fn update_document(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    let _ = sqlx::query(r#"UPDATE "Document" SET "currentRevisionId" = ? WHERE "id" = ?"#)
+    sqlx::query(r#"UPDATE "Document" SET "currentRevisionId" = ? WHERE "id" = ?"#)
         .bind(&rev_id)
         .bind(doc_id)
         .execute(tx.conn())
-        .await;
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
 
+    if let Some((state, epoch)) = collaboration {
+        sqlx::query(r#"UPDATE "Document" SET "collabState"=?, "collabEpoch"=? WHERE "id"=?"#)
+            .bind(state)
+            .bind(epoch)
+            .bind(doc_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        sqlx::query(r#"UPDATE "DocumentRevision" SET "changeSource"='COLLABORATION' WHERE "id"=?"#)
+            .bind(&rev_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    } else if next_body != cur_body {
+        sqlx::query(r#"UPDATE "Document" SET "collabState"=NULL, "collabEpoch"=NULL WHERE "id"=?"#)
+            .bind(doc_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    }
+    crate::views_search::upsert_search_doc_in_tx(
+        &mut tx,
+        &actor.team_id,
+        "doc",
+        doc_id,
+        None,
+        None,
+        project_id.as_deref(),
+        Some(&actor.principal.user_id),
+        None,
+        false,
+        next_title,
+        next_body,
+        None,
+    )
+    .await?;
     tx.commit().await?;
 
     Ok(serde_json::json!({
@@ -991,30 +1070,108 @@ pub async fn detect_stale_documents(
     Ok(result)
 }
 
-/// Reads the current document body for initializing a live collaboration room.
-pub async fn read_document_content(db: &Database, doc_id: &str) -> DomainResult<String> {
-    let content: Option<String> =
-        sqlx::query_scalar(r#"SELECT "body" FROM "Document" WHERE "id" = ?"#)
-            .bind(doc_id)
-            .fetch_optional(db.reader())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-    Ok(content.unwrap_or_default())
+pub struct CollabSnapshot {
+    pub state: Vec<u8>,
+    pub epoch: i64,
+    pub revision: i64,
+    pub body: String,
+    pub title: String,
 }
 
-/// Persists converged collaborative document text back to SQLite inside a serialized write transaction.
-pub async fn persist_collab_content(db: &Database, doc_id: &str, body: &str) -> DomainResult<()> {
-    let now = now_ms();
-    let mut tx = db.begin_write().await?;
-    sqlx::query(
-        r#"UPDATE "Document" SET "body" = ?, "revision" = "revision" + 1, "updatedAt" = ? WHERE "id" = ?"#,
-    )
-    .bind(body)
-    .bind(now)
-    .bind(doc_id)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    tx.commit().await?;
-    Ok(())
+// Give an unedited baseline one stable client ID so simultaneous initial
+// connections refer to exactly the same characters, even across restarts.
+fn initial_state(body: &str) -> Vec<u8> {
+    let doc = Doc::with_client_id(1);
+    let text = doc.get_or_insert_text("content");
+    text.push(&mut doc.transact_mut(), body);
+    doc.transact()
+        .encode_state_as_update_v1(&Default::default())
+}
+
+pub async fn collaboration_snapshot(
+    db: &Database,
+    actor: &TeamActor,
+    id: &str,
+) -> DomainResult<CollabSnapshot> {
+    require_document_capability(db, actor, id, KnowledgeCapability::Edit).await?;
+    let (body, title, revision, epoch, state): (String, String, i64, i64, Option<Vec<u8>>) =
+        sqlx::query_as(
+            r#"SELECT "body","title","revision",COALESCE("collabEpoch","revision"),"collabState"
+        FROM "Document" WHERE "id"=? AND "teamId"=? AND "archivedAt" IS NULL"#,
+        )
+        .bind(id)
+        .bind(&actor.team_id)
+        .fetch_optional(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?
+        .ok_or_else(|| DomainError::not_found("Document not found"))?;
+    let state = state.unwrap_or_else(|| initial_state(&body));
+    Ok(CollabSnapshot {
+        body,
+        title,
+        revision,
+        epoch,
+        state,
+    })
+}
+
+fn merge_update(base: &[u8], incoming: &[u8]) -> DomainResult<(String, Vec<u8>)> {
+    let doc = Doc::new();
+    let text = doc.get_or_insert_text("content");
+    {
+        let mut tx = doc.transact_mut();
+        for bytes in [base, incoming] {
+            let update = yrs::Update::decode_v1(bytes)
+                .map_err(|_| DomainError::validation("Invalid document update"))?;
+            tx.apply_update(update)
+                .map_err(|_| DomainError::validation("Cannot merge document update"))?;
+        }
+    }
+    let tx = doc.transact();
+    Ok((
+        text.get_string(&tx),
+        tx.encode_state_as_update_v1(&Default::default()),
+    ))
+}
+
+pub async fn apply_collaboration_update(
+    db: &Database,
+    actor: &TeamActor,
+    id: &str,
+    epoch: i64,
+    incoming: &[u8],
+) -> DomainResult<()> {
+    for _ in 0..4 {
+        let base = collaboration_snapshot(db, actor, id).await?;
+        if base.epoch != epoch {
+            return Err(DomainError::conflict(
+                "Document was replaced",
+                Some(base.revision),
+            ));
+        }
+        let (body, state) = merge_update(&base.state, incoming)?;
+        if state == base.state {
+            return Ok(());
+        }
+        match write_document(
+            db,
+            actor,
+            id,
+            None,
+            Some(&body),
+            Some(base.revision),
+            None,
+            Some((&state, epoch)),
+        )
+        .await
+        {
+            Ok(_) => return Ok(()),
+            Err(DomainError::Conflict { .. }) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(DomainError::conflict(
+        "Concurrent document changes. Reconnect to retry.",
+        None,
+    ))
 }

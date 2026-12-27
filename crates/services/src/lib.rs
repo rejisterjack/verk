@@ -4,6 +4,7 @@ pub mod agents;
 pub mod auth;
 pub mod config;
 pub mod customers_inbox;
+pub mod delivery;
 pub mod embeddings;
 pub mod events;
 pub mod federated_auth;
@@ -18,6 +19,7 @@ pub mod knowledge;
 pub mod knowledge_extra;
 pub mod oauth_and_privacy;
 pub mod operations;
+mod passkeys;
 pub mod phase4_areas1_4;
 pub mod phase4_areas5_12;
 pub mod phase4_completion;
@@ -27,6 +29,7 @@ pub mod planning_extra;
 pub mod portfolio_and_templates;
 pub mod reporting;
 pub mod schedules;
+mod scim;
 pub mod secrets;
 pub mod skill_bundle;
 pub mod storage;
@@ -59,7 +62,18 @@ impl AppServices {
         })?;
         let db = Database::open(&config.db_path).await?;
         let storage = FileStorage::new(config.files_dir.clone())?;
-        let secrets = SecretStore::initialize_with_data_dir(&config.data_dir);
+        let encrypted: Option<String> = sqlx::query_scalar(
+            r#"SELECT "ciphertext" FROM "IntegrationCredential" WHERE "ciphertext" LIKE 'v1:%' LIMIT 1"#,
+        ).fetch_optional(db.reader()).await.map_err(|e| verk_domain::DomainError::Internal(e.to_string()))?;
+        let secrets = SecretStore::open(&config.data_dir, encrypted.is_none())?;
+        if let Some(value) = encrypted {
+            secrets.decrypt(&value).map_err(|_| {
+                verk_domain::DomainError::Unavailable(
+                    "Cannot decrypt existing credentials. Restore the original credential key."
+                        .into(),
+                )
+            })?;
+        }
 
         let services = Self {
             db,

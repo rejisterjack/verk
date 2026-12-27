@@ -28,7 +28,7 @@ use verk_services::planning_extra::{
     list_project_milestones, list_project_updates, pause_or_resume_cycle, set_cycle_active,
 };
 
-use crate::extractors::{ApiResult, authenticate_request, authenticate_team, parse_if_match};
+use crate::extractors::{ApiResult, authenticate_team, parse_if_match, require_session};
 
 // --- Bulk Issues, Move, Deleted Recovery, Templates, Comments, Labels, Presence, Links ---
 
@@ -503,7 +503,7 @@ pub async fn two_factor_begin(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     Ok(Json(begin_two_factor(&services.db, &auth.principal).await?))
 }
 
@@ -512,7 +512,7 @@ pub async fn two_factor_confirm(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     Ok(Json(
         confirm_two_factor(
             &services.db,
@@ -527,7 +527,7 @@ pub async fn two_factor_disable(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     disable_two_factor(&services.db, &auth.principal).await?;
     Ok(Json(json!({ "disabled": true })))
 }

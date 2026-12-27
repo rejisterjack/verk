@@ -14,13 +14,7 @@
     "allow-send-native-notification",
     "allow-open-new-window",
     "allow-open-quick-capture",
-    "allow-trigger-local-backup",
-    "allow-rollback-last-upgrade",
-    "allow-setup-mcp-client",
     "allow-open-external-link",
-    "allow-check-app-update",
-    "allow-download-app-update",
-    "allow-install-downloaded-update",
     "core:window:allow-set-focus",
     "core:window:allow-show",
     "core:window:allow-hide",
@@ -36,9 +30,6 @@
     "notification:default",
     "autostart:allow-enable",
     "autostart:allow-disable",
-    "autostart:allow-is-enabled",
-    "updater:allow-check",
-    "updater:allow-download",
-    "updater:allow-install"
+    "autostart:allow-is-enabled"
   ]
 }

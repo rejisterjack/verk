@@ -337,7 +337,51 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
-    assert_eq!(serde_json::from_str::<Value>(&sub_txt).unwrap()["ok"], true);
+    let submission: Value = serde_json::from_str(&sub_txt).unwrap();
+    assert_eq!(submission["ok"], true);
+    assert!(submission["number"].as_i64().unwrap() > 0);
+    let requester: String = sqlx::query_scalar(
+        r#"SELECT "externalCreator" FROM "Issue" WHERE "id" = ? AND "teamId" = ?"#,
+    )
+    .bind(submission["issueId"].as_str().unwrap())
+    .bind(&t1_id)
+    .fetch_one(services.db.reader())
+    .await
+    .unwrap();
+    assert_eq!(requester, "ext@customer.io");
+    let ask_path = format!("/api/ask/{ask_token}");
+    let submit = |body: Value| call_app(&app, "POST", &ask_path, None, &[], Some(body.to_string()));
+    assert_eq!(
+        submit(json!({"title":"Invalid","email":"invalid"})).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    for _ in 0..8 {
+        assert_eq!(
+            submit(json!({"title":"Anonymous"})).await.0,
+            StatusCode::CREATED
+        );
+    }
+    assert_eq!(
+        submit(json!({"title":"Limited"})).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        call_app(
+            &app,
+            "POST",
+            &format!("/api/teams/{t1_id}/ask"),
+            Some(&cookie),
+            &[],
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call_app(&app, "GET", &ask_path, None, &[], None).await.0,
+        StatusCode::NOT_FOUND
+    );
 
     // 6. SAML 2.0 SP Metadata XML
     let (st, _, saml_xml) = call_app(&app, "GET", "/api/auth/saml/metadata", None, &[], None).await;

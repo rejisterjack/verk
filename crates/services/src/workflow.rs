@@ -937,7 +937,7 @@ pub async fn run_automations_for_event(
         .map_err(|e| DomainError::Internal(e.to_string()))?;
 
         sqlx::query(
-            r#"UPDATE "Automation" SET "runCount" = "runCount" + 1, "lastRunAt" = ? WHERE "id" = ?"#,
+            r#"UPDATE "Automation" SET "runCount" = "runCount" + 1, "lastRunAt" = CASE WHEN "trigger" = 'scheduled' THEN "lastRunAt" ELSE ? END WHERE "id" = ?"#,
         )
         .bind(now)
         .bind(&rule_id)
@@ -952,13 +952,15 @@ pub async fn run_automations_for_event(
     Ok(ran)
 }
 
-pub async fn run_scheduled_automations(db: &Database) -> DomainResult<()> {
+pub async fn run_scheduled_automations(db: &Database, scheduled_team: &str) -> DomainResult<()> {
     let now = now_ms();
     let rules: Vec<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
         r#"SELECT "id", "teamId", "conditions", "lastRunAt"
            FROM "Automation" WHERE "enabled" = 1 AND "trigger" = 'scheduled'
-           ORDER BY "teamId", "position", "id""#,
+             AND "teamId" = ?
+           ORDER BY "position", "id""#,
     )
+    .bind(scheduled_team)
     .fetch_all(db.reader())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;

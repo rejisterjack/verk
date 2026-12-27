@@ -1,3 +1,4 @@
+import { WorkspaceDirectory } from "../components/WorkspaceDirectory";
 import { DataTransfer } from "../components/DataTransfer";
 import { LoadError } from "../components/UI";
 import { useReportError } from "../components/Toast";
@@ -39,13 +40,14 @@ type Tab =
   | "integrations"
   | "desktop"
   | "workflow"
+  | "directory"
   | "members"
   | "automations"
   | "import"
   | "security";
 
 export function SettingsHubPage() {
-  const { team } = useOutletContext<{ team: Team }>();
+  const { team, user } = useOutletContext<{ team: Team; user: { id: string } }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -59,6 +61,7 @@ export function SettingsHubPage() {
   const requestedTab = [
     "desktop",
     ...adminTabs,
+    "directory",
     "security",
   ].includes(requested ?? "")
     ? (requested as Tab)
@@ -213,6 +216,7 @@ export function SettingsHubPage() {
     { id: "appearance", label: "Appearance", icon: <IconPalette size={13} /> },
     { id: "desktop", label: "App & backups", icon: <IconMonitor size={13} /> },
     { id: "workflow", label: "Workflow & Labels", icon: <IconSettings size={13} />, admin: true },
+    { id: "directory", label: "Workspace directory", icon: <IconUsers size={13} /> },
     { id: "members", label: "Members", icon: <IconUsers size={13} />, admin: true },
     { id: "automations", label: "Automations", icon: <IconBolt size={13} />, admin: true },
     { id: "import", label: "Import and export", icon: <IconDatabase size={13} />, admin: true },
@@ -261,6 +265,7 @@ export function SettingsHubPage() {
         {/* Active Panel */}
         <div className="verk-scroll-thin flex-1 overflow-y-auto p-5 md:p-6">
           <div className="settings-content">
+            {tab === "directory" && <WorkspaceDirectory workspaceId={team.workspaceId} userId={user.id} />}
             {failedSection && <LoadError query={failedSection} />}
             {tab === "appearance" && (
               <>
@@ -380,7 +385,13 @@ export function SettingsHubPage() {
                     disk.
                   </p>
                   <div className="mt-3 flex items-center justify-between gap-2 rounded-md border border-separator bg-surface px-3 py-2 font-mono text-[12px] text-foreground">
-                    <span className="truncate">{`${window.location.origin}/api/mcp`}</span>
+                    <input
+                      aria-label="MCP server address"
+                      className="min-w-0 flex-1 truncate rounded-md bg-surface text-foreground"
+                      onFocus={event => event.currentTarget.select()}
+                      readOnly
+                      value={window.location.origin + "/api/mcp"}
+                    />
                     <CopyButton label="Copy MCP URL" value={`${window.location.origin}/api/mcp`} />
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5">

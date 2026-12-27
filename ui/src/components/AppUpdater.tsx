@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { listen } from "@tauri-apps/api/event";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
 import { invokeTauri, userMessage } from "../lib/api";
 import { IconCheck, IconDownload, IconX } from "./Icons";
@@ -89,150 +88,113 @@ export function AppUpdaterProvider({ children }: { children: ReactNode }) {
   const [dismissed, setDismissed] = useState(false);
 
   const signedUpdateRef = useRef<Update | null>(null);
-  const downloadedPathRef = useRef<string | null>(null);
+  const busy = useRef(false);
+  const ready = useRef(false);
 
-  useEffect(() => {
-    if (!isDesktop) return;
-    const unlistenPromise = listen<UpdateProgress>("verk://update-progress", (event) => {
-      setProgress(event.payload);
-    });
-    return () => {
-      void unlistenPromise.then((unlisten) => unlisten());
-    };
-  }, [isDesktop]);
+  useEffect(() => () => {
+    void signedUpdateRef.current?.close();
+  }, []);
 
   const checkForUpdates = useCallback(
     async ({ silent = false }: { silent?: boolean } = {}): Promise<UpdateStatus> => {
       if (!isDesktop) return "idle";
-      if (!silent) {
-        setStatus("checking");
-        setError(null);
-      }
-
+      if (ready.current) return "ready";
+      if (busy.current) return "checking";
+      busy.current = true;
+      if (!silent) setStatus("checking");
+      setError(null);
       try {
-        // 1. Try native signed Tauri updater first (active on signed release builds).
-        try {
-          if (signedUpdateRef.current) {
-            await signedUpdateRef.current.close();
-            signedUpdateRef.current = null;
-          }
-          const candidate = await check({ timeout: 12_000 });
-          if (candidate) {
-            signedUpdateRef.current = candidate;
-            setInfo({
-              updateAvailable: true,
-              currentVersion: candidate.currentVersion,
-              latestVersion: candidate.version,
-              releaseName: `Verk v${candidate.version}`,
-              notes: candidate.body ?? "",
-              publishedAt: candidate.date ?? null,
-              releaseUrl: `https://github.com/rejisterjack/verk/releases/tag/v${candidate.version}`,
-              downloadUrl: null,
-              assetName: null,
-              assetSize: null,
-            });
-            setDismissed(false);
-            setStatus("available");
-            return "available";
-          }
-        } catch {
-          // Unsigned local or fallback build — fall through to GitHub Releases check.
+        const previous = signedUpdateRef.current;
+        signedUpdateRef.current = null;
+        await previous?.close();
+        const candidate = await check({ timeout: 12_000 });
+        signedUpdateRef.current = candidate;
+        if (!candidate) {
+          setInfo(null);
+          setStatus("up-to-date");
+          return "up-to-date";
         }
-
-        // 2. Check official GitHub Releases directly from Rust host.
-        const gh = await invokeTauri<GitHubUpdateInfo>("check_app_update");
-        if (!gh) {
-          if (!silent) setStatus("idle");
-          return "idle";
-        }
-        setInfo(gh);
-        if (gh.updateAvailable) {
-          setDismissed(false);
-          setStatus("available");
-          return "available";
-        }
-        if (!silent) setStatus("up-to-date");
-        return "up-to-date";
+        setInfo({
+          updateAvailable: true,
+          currentVersion: candidate.currentVersion,
+          latestVersion: candidate.version,
+          releaseName: "Verk v" + candidate.version,
+          notes: candidate.body ?? "",
+          publishedAt: candidate.date ?? null,
+          releaseUrl: "https://github.com/rejisterjack/verk/releases/tag/v" + encodeURIComponent(candidate.version),
+          downloadUrl: null,
+          assetName: null,
+          assetSize: null,
+        });
+        setDismissed(false);
+        setStatus("available");
+        return "available";
       } catch (err) {
+        setInfo(null);
+        if (silent) setStatus("idle");
         if (!silent) {
-          setError(userMessage(err, "Could not check for updates"));
+          setError(userMessage(err, "Could not verify the signed update."));
           setStatus("error");
         }
         return "error";
+      } finally {
+        busy.current = false;
       }
     },
     [isDesktop],
   );
 
   const downloadUpdate = useCallback(async () => {
-    if (!isDesktop || !info) return;
+    const update = signedUpdateRef.current;
+    if (!isDesktop || !info || !update || busy.current || ready.current) return;
+    busy.current = true;
     setError(null);
     setProgress({ downloaded: 0, total: info.assetSize, percent: 0 });
     setStatus("downloading");
 
     try {
-      if (signedUpdateRef.current) {
-        const backup = await invokeTauri("trigger_local_backup", { preUpgrade: true });
-        if (!backup) throw new Error("Pre-update backup unavailable.");
-        let downloaded = 0;
-        let total: number | null = null;
-        await signedUpdateRef.current.download((ev: DownloadEvent) => {
-          if (ev.event === "Started") {
-            downloaded = 0;
-            total = ev.data.contentLength ?? null;
-            setProgress({ downloaded: 0, total, percent: 0 });
-          } else if (ev.event === "Progress") {
-            downloaded += ev.data.chunkLength;
-            const percent = total && total > 0 ? Math.min(100, Math.round((downloaded * 100) / total)) : null;
-            setProgress({ downloaded, total, percent });
-          } else {
-            setProgress({ downloaded, total: total ?? downloaded, percent: 100 });
-          }
-        });
-        setStatus("ready");
-        setDismissed(false);
-        return;
-      }
-
-      if (!info.downloadUrl || !info.assetName) {
-        await invokeTauri("open_external_link", { url: info.releaseUrl });
-        setStatus("available");
-        return;
-      }
-
-      const localPath = await invokeTauri<string>("download_app_update", {
-        downloadUrl: info.downloadUrl,
-        assetName: info.assetName,
+      const backup = await invokeTauri("trigger_local_backup", { preUpgrade: true });
+      if (!backup) throw new Error("Pre-update backup unavailable.");
+      let downloaded = 0;
+      let total: number | null = null;
+      await update.download((ev: DownloadEvent) => {
+        if (ev.event === "Started") {
+          downloaded = 0;
+          total = ev.data.contentLength ?? null;
+          setProgress({ downloaded: 0, total, percent: 0 });
+        } else if (ev.event === "Progress") {
+          downloaded += ev.data.chunkLength;
+          const percent = total && total > 0 ? Math.min(100, Math.round((downloaded * 100) / total)) : null;
+          setProgress({ downloaded, total, percent });
+        } else {
+          setProgress({ downloaded, total: total ?? downloaded, percent: 100 });
+        }
       });
-      if (!localPath) throw new Error("Installer download did not complete.");
-      downloadedPathRef.current = localPath;
+      ready.current = true;
       setStatus("ready");
       setDismissed(false);
     } catch (err) {
-      setError(userMessage(err, "Could not download the update"));
+      setError(userMessage(err, "Could not download or verify the update"));
       setStatus("error");
+    } finally {
+      busy.current = false;
     }
   }, [info, isDesktop]);
 
   const restartToUpdate = useCallback(async () => {
-    if (!isDesktop) return;
+    const update = signedUpdateRef.current;
+    if (!isDesktop || !ready.current || !update || busy.current) return;
+    busy.current = true;
     setError(null);
     setStatus("installing");
     try {
-      if (signedUpdateRef.current) {
-        await signedUpdateRef.current.install();
-        return;
-      }
-      if (downloadedPathRef.current) {
-        await invokeTauri("install_downloaded_update", {
-          installerPath: downloadedPathRef.current,
-        });
-        return;
-      }
-      throw new Error("No downloaded update is ready to install.");
+      await update.install();
     } catch (err) {
+      ready.current = false;
       setError(userMessage(err, "Could not launch the update installer"));
-      setStatus("ready");
+      setStatus("error");
+    } finally {
+      busy.current = false;
     }
   }, [isDesktop]);
 

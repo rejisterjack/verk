@@ -1,7 +1,8 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom";
+import { workspaceLink } from "../lib/workspaceLinks";
+import { Link, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { apiFetch, type Team, userMessage } from "../lib/api";
+import { apiFetch, type Team, userMessage, VerkApiError } from "../lib/api";
 import { IconIssues } from "../components/Icons";
 import { Badge, Button, EmptyState, PageHeader, SkeletonRows } from "../components/UI";
 
@@ -46,8 +47,8 @@ export function ForgotPasswordPage() {
         {sent ? (
           <div className="mt-5 space-y-4">
             <p className="rounded-md border border-separator bg-background p-3 text-[13px] text-foreground">
-              If an account exists for <span className="font-medium">{email}</span>, a reset token
-              has been issued.
+              If mail delivery is configured and <span className="font-medium">{email}</span> has
+              an account, check your email. Open the link on this device within one hour.
             </p>
             <Link className="inline-block text-[13px] font-medium text-accent hover:underline" to="/login">
               Back to sign in
@@ -97,7 +98,7 @@ export function ResetPasswordPage() {
     try {
       await apiFetch("/api/auth/reset-password", {
         method: "POST",
-        body: JSON.stringify({ token, password }),
+        body: JSON.stringify({ token, newPassword: password }),
       });
       navigate("/login", { replace: true });
     } catch (err) {
@@ -157,8 +158,12 @@ export function InviteAcceptPage({ scope }: { scope: "team" | "workspace" }) {
         scope === "workspace"
           ? `/api/workspace-invites/${encodeURIComponent(token)}/accept`
           : `/api/invites/${encodeURIComponent(token)}/accept`;
-      await apiFetch(endpoint, { method: "POST" });
+      const result = await apiFetch<{workspaceId?: string}>(endpoint, { method: "POST" });
       setStatus("done");
+      if (scope === "workspace" && result.workspaceId) {
+        navigate("/w/" + encodeURIComponent(result.workspaceId) + "/directory", { replace: true });
+        return;
+      }
       const me = await apiFetch<{ teams: Team[] }>("/api/auth/me");
       if (me.teams[0]) {
         navigate(`/t/${me.teams[0].slug}/issues`, { replace: true });
@@ -192,7 +197,7 @@ export function InviteAcceptPage({ scope }: { scope: "team" | "workspace" }) {
           <Button disabled={status === "busy"} onClick={() => void accept()} variant="primary">
             {status === "busy" ? "Joining…" : "Accept invitation"}
           </Button>
-          <Link className="text-[12px] text-muted hover:text-foreground" to="/login">
+          <Link className="text-[12px] text-muted hover:text-foreground" to="/login" state={{returnTo: location.pathname}}>
             Sign in first
           </Link>
         </div>
@@ -221,18 +226,21 @@ export function PublicAskPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await apiFetch<{ issue?: { identifier?: string; id?: string } }>(
+      const res = await apiFetch<{ issueId: string; number: number }>(
         `/api/ask/${encodeURIComponent(token)}`,
         {
           method: "POST",
           body: JSON.stringify({
             title: title.trim(),
             description: description.trim(),
-            requesterEmail: requesterEmail.trim() || undefined,
+            email: requesterEmail.trim() || undefined,
           }),
         },
       );
-      setSubmittedId(res.issue?.identifier ?? res.issue?.id ?? "Submitted");
+      if (!res.issueId || !Number.isInteger(res.number)) {
+        throw new Error("The server did not confirm the request.");
+      }
+      setSubmittedId("#" + res.number);
     } catch (err) {
       setError(userMessage(err, "Could not submit request."));
     } finally {
@@ -459,43 +467,37 @@ export function MyIssuesPage() {
 }
 
 export function CanonicalWorkspaceRedirect({ target }: { target: string }) {
-  const { identifier, teamKey } = useParams();
+  const { identifier, teamKey, workspaceSlug, "*": tail } = useParams();
+  const { pathname, search, hash } = useLocation();
   const navigate = useNavigate();
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    let active = true;
-    void (async () => {
-      try {
-        if (target === "issue" && identifier) {
-          navigate(`/resolve/issue/${encodeURIComponent(identifier)}`, { replace: true });
-          return;
-        }
-        const me = await apiFetch<{ teams: Team[] }>("/api/auth/me");
-        if (!active) return;
-        const matched = teamKey
-          ? me.teams.find(
-              (t) =>
-                t.key?.toLowerCase() === teamKey.toLowerCase() ||
-                t.slug.toLowerCase() === teamKey.toLowerCase(),
-            ) ?? me.teams[0]
-          : me.teams[0];
-        if (!matched) {
-          navigate("/onboarding", { replace: true });
-          return;
-        }
-        navigate(`/t/${matched.slug}/${target}`, { replace: true });
-      } catch {
-        if (active) navigate("/login", { replace: true });
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [identifier, navigate, target, teamKey]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    setFailed(false);
+    void workspaceLink({ target, workspaceSlug, identifier, teamKey, tail, search, hash }, signal)
+      .then(path => {
+        if (signal.aborted) return;
+        if (path) navigate(path, { replace: true });
+        else setFailed(true);
+      })
+      .catch(error => {
+        if (signal.aborted) return;
+        if (error instanceof VerkApiError && error.status === 401) {
+          navigate("/login", { replace: true, state: { returnTo: pathname + search + hash } });
+        } else setFailed(true);
+      });
+    return () => controller.abort();
+  }, [identifier, navigate, target, teamKey, workspaceSlug, tail, pathname, search, hash]);
 
   return (
-    <div className="flex h-full min-h-0 flex-1 items-center justify-center overflow-hidden overscroll-none bg-background text-[13px] text-muted">
-      Opening Verk…
-    </div>
+    <main className="flex h-full flex-col items-center justify-center gap-3 bg-background text-sm text-muted">
+      {failed ? <>
+        <h1 className="font-semibold text-foreground">This link is unavailable</h1>
+        <p>Check the address and your workspace access.</p>
+        <Link className="text-accent underline" to="/t">Open Verk</Link>
+      </> : "Opening Verk..."}
+    </main>
   );
 }

@@ -1,3 +1,4 @@
+import { AccountPasskeys } from "../components/AccountPasskeys";
 import { userMessage } from "../lib/api";
 import { type FormEvent, useState } from "react";
 import { useOutletContext } from "react-router-dom";
@@ -140,6 +141,8 @@ export function AccountPage() {
               </Button>
             </form>
           </section>
+
+          <AccountPasskeys userId={user.id} />
 
           {/* Active Sessions & GDPR Export */}
           <section className="rounded-lg border border-separator bg-background p-5">

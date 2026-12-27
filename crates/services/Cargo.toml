@@ -34,6 +34,12 @@ zip.workspace = true
 verk-db.workspace = true
 verk-domain.workspace = true
 chrono-tz = "0.10"
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["danger-allow-state-serialisation", "danger-credential-internals"] }
+openidconnect = "4.1.0"
+saml-rs = { version = "0.12.0", default-features = false, features = ["crypto-rustcrypto", "serde"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust", "vendored"] }
 
 [dev-dependencies]
 async-graphql-parser = "7.0"

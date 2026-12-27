@@ -127,14 +127,9 @@ impl AppConfig {
                     .unwrap_or_else(|| PathBuf::from(".verk-data"))
             });
 
-        let port = std::env::var("VERK_PORT")
-            .ok()
-            .and_then(|v| v.parse::<u16>().ok())
-            .unwrap_or(23817);
-
+        let port = 23817;
         let host = "127.0.0.1".to_string();
-        let base_url =
-            std::env::var("AUTH_URL").unwrap_or_else(|_| format!("http://localhost:{port}"));
+        let base_url = format!("http://localhost:{port}");
 
         let db_path = std::env::var("VERK_DB_PATH")
             .map(PathBuf::from)

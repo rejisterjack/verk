@@ -609,55 +609,59 @@ pub async fn update_initiative(
     body: &Value,
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Admin)?;
-    let existing: Option<(String, String, String)> = sqlx::query_as(
-        r#"SELECT "name", "description", "status" FROM "Initiative" WHERE "id" = ? AND "teamId" = ?"#,
-    )
-    .bind(initiative_id)
-    .bind(&actor.team_id)
-    .fetch_optional(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let Some((cur_name, cur_desc, cur_status)) = existing else {
-        return Err(DomainError::not_found("Initiative not found"));
-    };
-    let name = body
+    let patch = body
+        .as_object()
+        .ok_or_else(|| DomainError::validation("Expected an initiative patch"))?;
+    if patch.is_empty()
+        || patch
+            .keys()
+            .any(|k| !matches!(k.as_str(), "name" | "health" | "targetDate"))
+    {
+        return Err(DomainError::validation(
+            "Expected name, health or targetDate",
+        ));
+    }
+    let name = patch
         .get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&cur_name)
-        .to_string();
-    let description = body
-        .get("description")
-        .and_then(Value::as_str)
-        .unwrap_or(&cur_desc)
-        .to_string();
-    let status = body
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or(&cur_status)
-        .to_string();
-    let now = now_ms();
+        .map(|v| {
+            v.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| DomainError::validation("Initiative name is required"))
+        })
+        .transpose()?;
+    let health = patch
+        .get("health")
+        .map(|v| {
+            v.as_str()
+                .filter(|s| matches!(*s, "ON_TRACK" | "AT_RISK" | "OFF_TRACK"))
+                .ok_or_else(|| DomainError::validation("Invalid initiative health"))
+        })
+        .transpose()?;
+    let target = match patch.get("targetDate") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_str()
+                .and_then(verk_domain::parse_iso_to_ms)
+                .ok_or_else(|| DomainError::validation("Invalid targetDate"))?,
+        ),
+    };
+    // Omitted dates are preserved, explicit null clears a date.
     let mut tx = db.begin_write().await?;
-    sqlx::query(
-        r#"UPDATE "Initiative" SET "name" = ?, "description" = ?, "status" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+    let (name, health, date, parent, created): (String, String, Option<i64>, Option<String>, i64) = sqlx::query_as(
+        r#"UPDATE "Initiative" SET "name" = COALESCE(?, "name"),
+           "health" = COALESCE(?, "health"), "targetDate" = CASE WHEN ? THEN ? ELSE "targetDate" END,
+           "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?
+           RETURNING "name", "health", "targetDate", "parentId", "createdAt""#,
     )
-    .bind(&name)
-    .bind(&description)
-    .bind(&status)
-    .bind(now)
-    .bind(initiative_id)
-    .bind(&actor.team_id)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    .bind(name).bind(health).bind(patch.contains_key("targetDate")).bind(target)
+    .bind(now_ms()).bind(initiative_id).bind(&actor.team_id)
+    .fetch_optional(tx.conn()).await.map_err(|e| DomainError::Internal(e.to_string()))?
+    .ok_or_else(|| DomainError::not_found("Initiative not found"))?;
     tx.commit().await?;
     Ok(json!({
-        "id": initiative_id,
-        "teamId": actor.team_id,
-        "name": name,
-        "description": description,
-        "status": status,
+        "id": initiative_id, "teamId": actor.team_id, "name": name, "health": health,
+        "targetDate": date.map(ms_to_iso), "parentId": parent, "createdAt": ms_to_iso(created)
     }))
 }
 
@@ -947,13 +951,66 @@ pub async fn delete_space_grant(
     Ok(())
 }
 
+pub struct KnowledgeAccess {
+    workspace: crate::knowledge::WorkspaceKnowledgeActor,
+    role_cap: Option<Role>,
+}
+
+impl KnowledgeAccess {
+    pub async fn resolve(
+        db: &Database,
+        principal: Principal,
+        workspace_id: &str,
+        scoped_team_id: Option<&str>,
+        role_cap: Option<Role>,
+    ) -> DomainResult<Self> {
+        principal.require_scope("knowledge:read")?;
+        let workspace = crate::knowledge::resolve_workspace_knowledge_actor(
+            db,
+            principal,
+            workspace_id,
+            scoped_team_id,
+            role_cap,
+        )
+        .await?;
+        Ok(Self {
+            workspace,
+            role_cap,
+        })
+    }
+
+    async fn visible(&self, db: &Database, id: &str) -> DomainResult<bool> {
+        use crate::knowledge::{
+            KnowledgeCapability, require_document_capability, resolve_document_actor,
+        };
+        let workspace = &self.workspace;
+        let result = async {
+            let actor = resolve_document_actor(
+                db,
+                workspace.principal.clone(),
+                &workspace.workspace_id,
+                id,
+                workspace.scoped_team_id.as_deref(),
+                self.role_cap,
+            )
+            .await?;
+            require_document_capability(db, &actor, id, KnowledgeCapability::View).await
+        }
+        .await;
+        match result {
+            Ok(()) => Ok(true),
+            Err(DomainError::Forbidden(_) | DomainError::NotFound(_)) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+}
+
 pub async fn list_space_pages(
     db: &Database,
-    principal: &Principal,
-    workspace_id: &str,
+    access: &KnowledgeAccess,
     space_id: &str,
 ) -> DomainResult<Vec<Value>> {
-    assert_workspace_member(db, principal, workspace_id, Role::Guest).await?;
+    let workspace_id = &access.workspace.workspace_id;
     let rows: Vec<(String, String, Option<String>, f64, String, i64, i64)> = sqlx::query_as(
         r#"
         SELECT "id", "title", "parentId", "position", "lifecycle", "revision", "updatedAt"
@@ -967,10 +1024,16 @@ pub async fn list_space_pages(
     .fetch_all(db.reader())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, title, parent_id, pos, lifecycle, rev, updated)| {
-            json!({
+    let mut pages = Vec::new();
+    for (id, title, parent_id, pos, lifecycle, rev, updated) in rows {
+        if !access.visible(db, &id).await? {
+            continue;
+        }
+        let parent_id = match parent_id {
+            Some(parent) if access.visible(db, &parent).await? => Some(parent),
+            _ => None,
+        };
+        pages.push(json!({
                 "id": id,
                 "spaceId": space_id,
                 "title": title,
@@ -979,23 +1042,24 @@ pub async fn list_space_pages(
                 "lifecycle": lifecycle,
                 "revision": rev,
                 "updatedAt": ms_to_iso(updated),
-            })
-        })
-        .collect())
+        }));
+    }
+    Ok(pages)
 }
 
 pub async fn export_knowledge_page_markdown(
     db: &Database,
-    principal: &Principal,
-    workspace_id: &str,
+    access: &KnowledgeAccess,
     page_id: &str,
 ) -> DomainResult<(String, String)> {
-    assert_workspace_member(db, principal, workspace_id, Role::Guest).await?;
+    let workspace_id = &access.workspace.workspace_id;
+    if !access.visible(db, page_id).await? {
+        return Err(DomainError::not_found("Document page not found"));
+    }
     let row: Option<(String, String)> = sqlx::query_as(
-        r#"SELECT "title", "body" FROM "Document" WHERE "id" = ? AND ("workspaceId" = ? OR "teamId" IN (SELECT "id" FROM "Team" WHERE "workspaceId" = ?))"#,
+        r#"SELECT "title", "body" FROM "Document" WHERE "id" = ? AND "workspaceId" = ? AND "archivedAt" IS NULL"#,
     )
     .bind(page_id)
-    .bind(workspace_id)
     .bind(workspace_id)
     .fetch_optional(db.reader())
     .await
@@ -1009,42 +1073,53 @@ pub async fn export_knowledge_page_markdown(
 
 pub async fn search_knowledge_workspace(
     db: &Database,
-    principal: &Principal,
-    workspace_id: &str,
+    access: &KnowledgeAccess,
     q: &str,
 ) -> DomainResult<Vec<Value>> {
-    assert_workspace_member(db, principal, workspace_id, Role::Guest).await?;
+    let workspace_id = &access.workspace.workspace_id;
     let pattern = format!("%{}%", q.trim().to_lowercase());
-    let rows: Vec<(String, String, Option<String>, String, i64)> = sqlx::query_as(
-        r#"
+    let mut results = Vec::new();
+    let mut offset = 0_i64;
+    loop {
+        let rows: Vec<(String, String, Option<String>, String, i64)> = sqlx::query_as(
+            r#"
         SELECT "id", "title", "spaceId", "lifecycle", "updatedAt"
         FROM "Document"
-        WHERE ("workspaceId" = ? OR "teamId" IN (SELECT "id" FROM "Team" WHERE "workspaceId" = ?))
-          AND "archivedAt" IS NULL
+        WHERE "workspaceId" = ? AND "archivedAt" IS NULL
           AND (lower("title") LIKE ? OR lower("body") LIKE ?)
-        ORDER BY "updatedAt" DESC
-        LIMIT 50
+        ORDER BY "updatedAt" DESC, "id"
+        LIMIT 100 OFFSET ?
         "#,
-    )
-    .bind(workspace_id)
-    .bind(workspace_id)
-    .bind(&pattern)
-    .bind(&pattern)
-    .fetch_all(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, title, space_id, lifecycle, updated)| {
-            json!({
-                "id": id,
-                "title": title,
-                "spaceId": space_id,
-                "lifecycle": lifecycle,
-                "updatedAt": ms_to_iso(updated),
-            })
-        })
-        .collect())
+        )
+        .bind(workspace_id)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(offset)
+        .fetch_all(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        let count = rows.len();
+        for (id, title, space_id, lifecycle, updated) in rows {
+            if !access.visible(db, &id).await? {
+                continue;
+            }
+            results.push(json!({
+                    "id": id,
+                    "title": title,
+                    "spaceId": space_id,
+                    "lifecycle": lifecycle,
+                    "updatedAt": ms_to_iso(updated),
+            }));
+            if results.len() == 50 {
+                return Ok(results);
+            }
+        }
+        if count < 100 {
+            break;
+        }
+        offset += 100;
+    }
+    Ok(results)
 }
 
 // ---------------------------------------------------------------------------
@@ -1599,111 +1674,7 @@ pub async fn handle_slack_interactivity(db: &Database, payload: &Value) -> Domai
     Ok(json!({ "ok": true, "issue": updated }))
 }
 
-/// SCIM Groups CRUD (`POST /api/scim/Groups`, `GET/PATCH/DELETE /api/scim/Groups/{id}`).
-/// Groups map directly to workspace Teams for workspace-scoped directory provisioning.
-pub async fn scim_create_group(
-    db: &Database,
-    workspace_id: &str,
-    body: &Value,
-) -> DomainResult<Value> {
-    let display_name = body["displayName"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| DomainError::validation("SCIM Group displayName is required"))?;
-    let id = new_id();
-    let slug_base: String = display_name
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    let slug = format!("{}-{}", slug_base.trim_matches('-'), &id[..6]);
-    let now = now_ms();
-    let mut tx = db.begin_write().await?;
-    sqlx::query(
-        r#"INSERT INTO "Team" ("id", "name", "slug", "workspaceId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)"#,
-    )
-    .bind(&id)
-    .bind(display_name)
-    .bind(&slug)
-    .bind(workspace_id)
-    .bind(now)
-    .bind(now)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    tx.commit().await?;
-    Ok(json!({
-        "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
-        "id": id,
-        "displayName": display_name,
-        "members": [],
-    }))
-}
-
-pub async fn scim_get_group(
-    db: &Database,
-    workspace_id: &str,
-    group_id: &str,
-) -> DomainResult<Value> {
-    let row: Option<(String, String)> =
-        sqlx::query_as(r#"SELECT "id", "name" FROM "Team" WHERE "id" = ? AND "workspaceId" = ?"#)
-            .bind(group_id)
-            .bind(workspace_id)
-            .fetch_optional(db.reader())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let Some((id, name)) = row else {
-        return Err(DomainError::not_found("SCIM Group not found"));
-    };
-    let members: Vec<(String, String)> = sqlx::query_as(
-        r#"
-        SELECT u."id", u."email"
-        FROM "Membership" tm
-        INNER JOIN "User" u ON u."id" = tm."userId"
-        WHERE tm."teamId" = ?
-        "#,
-    )
-    .bind(&id)
-    .fetch_all(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    Ok(json!({
-        "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
-        "id": id,
-        "displayName": name,
-        "members": members.into_iter().map(|(uid, email)| json!({ "value": uid, "display": email })).collect::<Vec<_>>(),
-    }))
-}
-
-pub async fn scim_update_group(
-    db: &Database,
-    workspace_id: &str,
-    group_id: &str,
-    body: &Value,
-) -> DomainResult<Value> {
-    let _ = scim_get_group(db, workspace_id, group_id).await?;
-    let display_name = body["displayName"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let now = now_ms();
-    let mut tx = db.begin_write().await?;
-    if let Some(name) = display_name {
-        sqlx::query(
-            r#"UPDATE "Team" SET "name" = ?, "updatedAt" = ? WHERE "id" = ? AND "workspaceId" = ?"#,
-        )
-        .bind(name)
-        .bind(now)
-        .bind(group_id)
-        .bind(workspace_id)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-    }
-    tx.commit().await?;
-    scim_get_group(db, workspace_id, group_id).await
-}
+pub use crate::scim::{scim_create_group, scim_get_group, scim_update_group};
 
 pub async fn scim_delete_group(
     db: &Database,

@@ -313,6 +313,27 @@ pub async fn create_team(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
+    initialize_workflow(&mut tx, &team_id).await?;
+    tx.commit().await?;
+
+    Ok(TeamSummary {
+        id: team_id,
+        name: clean_name.to_string(),
+        slug,
+        key,
+        workspace_id,
+        role: "OWNER".to_string(),
+        triage_enabled: true,
+        cycles_enabled: true,
+        estimate_scale: "fibonacci".to_string(),
+        created_at: ms_to_iso(now),
+    })
+}
+
+pub(crate) async fn initialize_workflow(
+    tx: &mut verk_db::WriteTx,
+    team_id: &str,
+) -> DomainResult<()> {
     // Seed default workflow statuses (matching lib/services/workflow.ts)
     let statuses = [
         ("triage", "Triage", "triage", 0, "#d97706", 0),
@@ -332,7 +353,7 @@ pub async fn create_team(
             "#,
         )
         .bind(new_id())
-        .bind(&team_id)
+        .bind(team_id)
         .bind(skey)
         .bind(sname)
         .bind(stype)
@@ -344,20 +365,7 @@ pub async fn create_team(
         .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
 
-    tx.commit().await?;
-
-    Ok(TeamSummary {
-        id: team_id,
-        name: clean_name.to_string(),
-        slug,
-        key,
-        workspace_id,
-        role: "OWNER".to_string(),
-        triage_enabled: true,
-        cycles_enabled: true,
-        estimate_scale: "fibonacci".to_string(),
-        created_at: ms_to_iso(now),
-    })
+    Ok(())
 }
 
 pub async fn update_team(db: &Database, actor: &TeamActor, patch: Value) -> DomainResult<Value> {
@@ -837,17 +845,16 @@ pub async fn update_member_role(
 ) -> DomainResult<()> {
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
-    let target: Option<(String,)> =
-        sqlx::query_as(r#"SELECT "role" FROM "Membership" WHERE "id" = ? AND "teamId" = ?"#)
-            .bind(membership_id)
-            .bind(&actor.team_id)
-            .fetch_optional(tx.conn())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let current_role = target
-        .ok_or_else(|| DomainError::not_found("Membership not found"))?
-        .0
-        .parse::<Role>()?;
+    let target: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT "role","userId" FROM "Membership" WHERE "id" = ? AND "teamId" = ?"#,
+    )
+    .bind(membership_id)
+    .bind(&actor.team_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let (role, user_id) = target.ok_or_else(|| DomainError::not_found("Membership not found"))?;
+    let current_role = role.parse::<Role>()?;
 
     if (current_role == Role::Owner || new_role == Role::Owner) && actor.role != Role::Owner {
         return Err(DomainError::forbidden(
@@ -869,6 +876,9 @@ pub async fn update_member_role(
         }
     }
 
+    if new_role != current_role {
+        crate::scim::revoke_team(&mut tx, &user_id, &actor.team_id).await?;
+    }
     let res = sqlx::query(
         r#"
         UPDATE "Membership"
@@ -908,7 +918,7 @@ pub async fn remove_team_member(
     membership_id: &str,
 ) -> DomainResult<()> {
     assert_role(actor.role, Role::Admin)?;
-    let now = now_ms();
+
     let mut tx = db.begin_write().await?;
     let target: Option<(String, String)> = sqlx::query_as(
         r#"SELECT "userId", "role" FROM "Membership" WHERE "id" = ? AND "teamId" = ?"#,
@@ -942,18 +952,7 @@ pub async fn remove_team_member(
         }
     }
 
-    sqlx::query(
-        r#"
-        UPDATE "ApiKey" SET "revokedAt" = COALESCE("revokedAt", ?)
-        WHERE "teamId" = ? AND "createdById" = ?
-        "#,
-    )
-    .bind(now)
-    .bind(&actor.team_id)
-    .bind(&user_id)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    crate::scim::revoke_team(&mut tx, &user_id, &actor.team_id).await?;
     let result = sqlx::query(r#"DELETE FROM "Membership" WHERE "id" = ? AND "teamId" = ?"#)
         .bind(membership_id)
         .bind(&actor.team_id)
