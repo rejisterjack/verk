@@ -311,6 +311,8 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/projects/{projectId}/updates", GET => rest_extra::project_updates_list, POST => rest_extra::project_updates_create);
     route!(builder, "/api/teams/{teamId}/phases/{phaseId}/evaluate", GET => rest_extra::phase_evaluate_get);
     route!(builder, "/api/teams/{teamId}/phases/{phaseId}/transition", POST => rest_wave2::planning_phase_transition_post);
+    route!(builder, "/api/teams/{teamId}/documents/{docId}/links", PATCH => rest_extra::document_links);
+    route!(builder, "/api/teams/{teamId}/documents/{docId}/export.md", GET => rest_extra::document_markdown);
     route!(builder, "/api/teams/{teamId}/documents/{docId}/revisions", GET => rest_extra::document_revisions_list);
     route!(builder, "/api/teams/{teamId}/documents/{docId}/revisions/{revisionId}/restore", POST => rest_extra::document_revision_restore);
     route!(builder, "/api/teams/{teamId}/documents/{docId}/reviews", POST => rest_extra::document_review_request);
@@ -384,6 +386,11 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/reviews/{review}/findings/{finding}", PATCH => rest_workspace::decide);
     route!(builder, "/api/teams/{teamId}/reviews/{review}/scan", POST => rest_workspace::scan_review);
     route!(builder, "/api/teams/{teamId}/reviews/{review}/approve", POST => rest_workspace::approve);
+    route!(builder, "/api/teams/{teamId}/agents/isolated/policy", GET => rest_workspace::isolated_policy_get, PUT => rest_workspace::isolated_policy_put);
+    route!(builder, "/api/teams/{teamId}/agents/isolated/runs", GET => rest_workspace::isolated_runs_list, POST => rest_workspace::isolated_runs_create);
+    route!(builder, "/api/teams/{teamId}/agents/isolated/runs/{runId}/validate", POST => rest_workspace::isolated_run_validate);
+    route!(builder, "/api/teams/{teamId}/agents/isolated/runs/{runId}/decide", POST => rest_workspace::isolated_run_decide);
+    route!(builder, "/api/teams/{teamId}/agents/isolated/runs/{runId}/cancel", POST => rest_workspace::isolated_run_cancel);
     route!(builder, "/api/auth/passkeys/handoff/create", POST => rest_completion::passkey_handoff_create);
     route!(builder, "/api/auth/passkeys/handoff/consume", POST => rest_completion::passkey_handoff_consume);
     route!(builder, "/api/auth/passkeys/handoff/answer", POST => rest_completion::passkey_handoff_answer);

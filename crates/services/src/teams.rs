@@ -528,7 +528,7 @@ pub async fn update_team(db: &Database, actor: &TeamActor, patch: Value) -> Doma
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
     if let Some(is_private) = is_private {
-        crate::team_access::visibility(tx.conn(),&actor.team_id,is_private).await?;
+        crate::team_access::visibility(tx.conn(), &actor.team_id, is_private).await?;
         sqlx::query(r#"UPDATE "Team" SET "isPrivate" = ?, "updatedAt" = ? WHERE "id" = ?"#)
             .bind(if is_private { 1 } else { 0 })
             .bind(now)
@@ -635,8 +635,12 @@ pub async fn invite_team_member(
     email: &str,
     role: Role,
 ) -> DomainResult<Value> {
-    assert_role(actor.role,Role::Member)?;
-    if actor.role==Role::Member && actor.principal.via!=verk_domain::AuthVia::Session{return Err(DomainError::forbidden("Sign in to use delegated invitation access"))}
+    assert_role(actor.role, Role::Member)?;
+    if actor.role == Role::Member && actor.principal.via != verk_domain::AuthVia::Session {
+        return Err(DomainError::forbidden(
+            "Sign in to use delegated invitation access",
+        ));
+    }
     actor.principal.require_scope("members:write")?;
     if role == Role::Owner && actor.role != Role::Owner {
         return Err(DomainError::forbidden(
@@ -654,8 +658,14 @@ pub async fn invite_team_member(
     let id = new_id();
 
     let mut tx = db.begin_write().await?;
-    crate::team_access::authorize_inviter(tx.conn(),&actor.team_id,&actor.principal.user_id,role.as_str()).await?;
-    crate::team_access::admission(tx.conn(),&actor.team_id,&clean).await?;
+    crate::team_access::authorize_inviter(
+        tx.conn(),
+        &actor.team_id,
+        &actor.principal.user_id,
+        role.as_str(),
+    )
+    .await?;
+    crate::team_access::admission(tx.conn(), &actor.team_id, &clean).await?;
     let existing_member: Option<(String,)> = sqlx::query_as(
         r#"
         SELECT m."id"
@@ -810,8 +820,14 @@ pub async fn resend_team_invite(
             "Only owners may resend an OWNER invite",
         ));
     }
-    crate::team_access::authorize_inviter(tx.conn(),&actor.team_id,&actor.principal.user_id,&role).await?;
-    crate::team_access::admission(tx.conn(),&actor.team_id,&email).await?;
+    crate::team_access::authorize_inviter(
+        tx.conn(),
+        &actor.team_id,
+        &actor.principal.user_id,
+        &role,
+    )
+    .await?;
+    crate::team_access::admission(tx.conn(), &actor.team_id, &email).await?;
     let result = sqlx::query(
         r#"
         UPDATE "Invite"

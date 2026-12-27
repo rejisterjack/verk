@@ -1,4 +1,5 @@
 query ImportIssues($teamId: String!, $after: String) {
+  organization { id }
   team(id: $teamId) {
     id
     issues(first: 50, after: $after, includeArchived: true) {

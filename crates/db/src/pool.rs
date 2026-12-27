@@ -97,6 +97,14 @@ const MIGRATIONS: &[Migration] = &[
         id: "0021_linear_reconciliation",
         sql: include_str!("../migrations/0021_linear_reconciliation.sql"),
     },
+    Migration {
+        id: "0022_document_embeds",
+        sql: include_str!("../migrations/0022_document_embeds.sql"),
+    },
+    Migration {
+        id: "0023_isolated_runs",
+        sql: include_str!("../migrations/0023_isolated_runs.sql"),
+    },
 ];
 
 struct Migration {

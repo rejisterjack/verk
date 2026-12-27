@@ -806,7 +806,239 @@ export class VerkClient {
       options,
     );
   }
+
+  getIsolatedRunPolicy(teamId: string, options: VerkRequestOptions = {}) {
+    return this.request<IsolatedRunPolicy>(
+      `/api/teams/${encodeURIComponent(teamId)}/agents/isolated/policy`,
+      { method: "GET" },
+      options,
+    );
+  }
+
+  updateIsolatedRunPolicy(
+    teamId: string,
+    input: Partial<Omit<IsolatedRunPolicy, "workspaceId" | "updatedAt">>,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<IsolatedRunPolicy & { canceledActiveRuns?: number }>(
+      `/api/teams/${encodeURIComponent(teamId)}/agents/isolated/policy`,
+      { method: "PUT", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  listIsolatedRuns(teamId: string, options: VerkRequestOptions = {}) {
+    return this.request<{ runs: IsolatedCodingRun[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/agents/isolated/runs`,
+      { method: "GET" },
+      options,
+    );
+  }
+
+  createIsolatedRun(
+    teamId: string,
+    input: {
+      issueId: string;
+      repository: string;
+      baseBranch?: string;
+      workingBranch: string;
+      budgetCents?: number;
+      maxDurationSeconds?: number;
+    },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<IsolatedCodingRun & { taskToken: string }>(
+      `/api/teams/${encodeURIComponent(teamId)}/agents/isolated/runs`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  submitIsolatedRunValidation(
+    teamId: string,
+    runId: string,
+    input: {
+      baseSha: string;
+      headSha: string;
+      diffText: string;
+      validationPassed: boolean;
+      validationLog?: string;
+      spentCents?: number;
+    },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{
+      id: string;
+      status: string;
+      validationPassed: boolean;
+      reviewId: string | null;
+      spentCents: number;
+    }>(
+      `/api/teams/${encodeURIComponent(teamId)}/agents/isolated/runs/${encodeURIComponent(runId)}/validate`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  decideIsolatedRun(
+    teamId: string,
+    runId: string,
+    input: { decision: "approve" | "reject"; reason?: string },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{
+      id: string;
+      status: string;
+      reviewId: string | null;
+      decisionById: string;
+      decidedAt: string;
+    }>(
+      `/api/teams/${encodeURIComponent(teamId)}/agents/isolated/runs/${encodeURIComponent(runId)}/decide`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  cancelIsolatedRun(
+    teamId: string,
+    runId: string,
+    reason?: string,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ id: string; status: string }>(
+      `/api/teams/${encodeURIComponent(teamId)}/agents/isolated/runs/${encodeURIComponent(runId)}/cancel`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+      options,
+    );
+  }
+
+  updateDocumentLinks(
+    teamId: string,
+    docId: string,
+    revision: number,
+    change:
+      | { action: "move"; parent: string | null }
+      | { action: "embed" | "remove"; target: string },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ document: Record<string, unknown> }>(
+      `/api/teams/${encodeURIComponent(teamId)}/documents/${encodeURIComponent(docId)}/links`,
+      {
+        method: "PATCH",
+        headers: { "If-Match": `"${revision}"` },
+        body: JSON.stringify(change),
+      },
+      options,
+    );
+  }
+
+  listReleaseDeployments(
+    teamId: string,
+    releaseId: string,
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<{ deployments: Record<string, unknown>[] }>(
+      `/api/teams/${encodeURIComponent(teamId)}/releases/${encodeURIComponent(releaseId)}/deployments`,
+      { method: "GET" },
+      options,
+    );
+  }
+
+  recordReleaseDeployment(
+    teamId: string,
+    releaseId: string,
+    input: {
+      deliveryId: string;
+      sequence: number;
+      commitSha: string;
+      stageId: string;
+      status: "started" | "failed" | "succeeded" | "rollback";
+      revision: number;
+    },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<Record<string, unknown>>(
+      `/api/teams/${encodeURIComponent(teamId)}/releases/${encodeURIComponent(releaseId)}/deployments`,
+      { method: "POST", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  getTeamAccessPolicy(teamId: string, options: VerkRequestOptions = {}) {
+    return this.request<Record<string, unknown>>(
+      `/api/teams/${encodeURIComponent(teamId)}/access-policy`,
+      { method: "GET" },
+      options,
+    );
+  }
+
+  updateTeamAccessPolicy(
+    teamId: string,
+    input: {
+      revision: number;
+      parentId: string | null;
+      allowedDomains: string[];
+      delegates: string[];
+    },
+    options: VerkRequestOptions = {},
+  ) {
+    return this.request<Record<string, unknown>>(
+      `/api/teams/${encodeURIComponent(teamId)}/access-policy`,
+      { method: "PUT", body: JSON.stringify(input) },
+      options,
+    );
+  }
+
+  getCustomerDemand(
+    teamId: string,
+    query: { tier?: string; status?: string } = {},
+    options: VerkRequestOptions = {},
+  ) {
+    const qs = new URLSearchParams();
+    if (query.tier) qs.set("tier", query.tier);
+    if (query.status) qs.set("status", query.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<Record<string, unknown>>(
+      `/api/teams/${encodeURIComponent(teamId)}/customer-demand${suffix}`,
+      { method: "GET" },
+      options,
+    );
+  }
 }
+
+export type IsolatedRunPolicy = {
+  workspaceId: string;
+  emergencyDisabled: boolean;
+  allowlistedRepos: string[];
+  protectedBranches: string[];
+  maxDurationSeconds: number;
+  maxBudgetCents: number;
+  networkEgress: "none" | "loopback" | "allowlist";
+  updatedAt: string;
+};
+
+export type IsolatedCodingRun = {
+  id: string;
+  issueId: string;
+  actorId?: string | null;
+  own?: boolean;
+  repository: string;
+  baseBranch: string;
+  workingBranch: string;
+  status: string;
+  budgetCents: number;
+  spentCents: number;
+  maxDurationSeconds: number;
+  baseSha?: string | null;
+  headSha?: string | null;
+  validationPassed?: boolean;
+  validationLog?: string;
+  reviewId?: string | null;
+  decisionById?: string | null;
+  decisionReason?: string | null;
+  leaseExpiresAt: string;
+  createdAt: string;
+};
 
 export type VerkPhaseStatus = "PLANNED" | "ACTIVE" | "COMPLETED" | "CANCELLED";
 

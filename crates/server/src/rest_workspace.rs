@@ -404,7 +404,7 @@ pub async fn slack_mappings(
 ) -> ApiResult<Json<Value>> {
     let actor = team_actor(&services, &headers, &team).await?;
     Ok(Json(
-        json!({"mappings":connectors::slack_mappings(&services.db,&actor).await?,"signingConfigured":services.config.slack_signing_secret.is_some()}),
+        json!({"mappings":connectors::slack_mappings(&services.db,&actor).await?,"signingConfigured":services.config.inbound_security.slack_signing_secret.is_some()}),
     ))
 }
 pub async fn map_slack(
@@ -623,49 +623,195 @@ pub async fn configure_cleanup(
 }
 
 use verk_services::dashboards;
-pub async fn dashboard(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>)->ApiResult<Json<Value>>{
-    let actor=authenticate_team(&s,&headers,&team,Role::Guest).await?;
-    Ok(Json(dashboards::detail(&s.db,&actor,&id).await?))
+pub async fn dashboard(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&s, &headers, &team, Role::Guest).await?;
+    Ok(Json(dashboards::detail(&s.db, &actor, &id).await?))
 }
-pub async fn edit_dashboard(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>,Json(body):Json<Value>)->ApiResult<Json<Value>>{
-    let actor=team_actor(&s,&headers,&team).await?;
-    Ok(Json(dashboards::edit(&s.db,&actor,&id,body).await?))
+pub async fn edit_dashboard(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(dashboards::edit(&s.db, &actor, &id, body).await?))
 }
-pub async fn schedule_dashboard(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>,Json(body):Json<Value>)->ApiResult<Json<Value>>{
-    let actor=team_actor(&s,&headers,&team).await?;
-    Ok(Json(dashboards::subscribe(&s.db,&actor,&id,body["cadence"].as_str().unwrap_or_default()).await?))
+pub async fn schedule_dashboard(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        dashboards::subscribe(
+            &s.db,
+            &actor,
+            &id,
+            body["cadence"].as_str().unwrap_or_default(),
+        )
+        .await?,
+    ))
 }
 
-pub async fn demand(State(s):State<AppServices>,headers:HeaderMap,Path(team):Path<String>,axum::extract::Query(query):axum::extract::Query<verk_services::customers_inbox::DemandFilter>)->ApiResult<Json<Value>>{
-    let actor=authenticate_team(&s,&headers,&team,Role::Member).await?;
-    Ok(Json(verk_services::customers_inbox::demand(&s.db,&actor,query).await?))
+pub async fn demand(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<verk_services::customers_inbox::DemandFilter>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&s, &headers, &team, Role::Member).await?;
+    Ok(Json(
+        verk_services::customers_inbox::demand(&s.db, &actor, query).await?,
+    ))
 }
 
 use verk_services::deployments;
-pub async fn deployments_list(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>)->ApiResult<Json<Value>>{
-    let actor=team_actor(&s,&headers,&team).await?;
-    Ok(Json(deployments::list(&s.db,&actor,&id).await?))
+pub async fn deployments_list(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(deployments::list(&s.db, &actor, &id).await?))
 }
-pub async fn deployment_record(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>,Json(body):Json<deployments::Deployment>)->ApiResult<Json<Value>>{
-    let actor=team_actor(&s,&headers,&team).await?;
-    Ok(Json(deployments::record(&s.db,&actor,&id,body,s.config.webhook_allow_private).await?))
+pub async fn deployment_record(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, id)): Path<(String, String)>,
+    Json(body): Json<deployments::Deployment>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        deployments::record(&s.db, &actor, &id, body, s.config.webhook_allow_private).await?,
+    ))
 }
 
 use verk_services::team_access;
-pub async fn team_access_get(State(s):State<AppServices>,headers:HeaderMap,Path(team):Path<String>)->ApiResult<Json<Value>>{
-    let actor=team_actor(&s,&headers,&team).await?;
-    Ok(Json(team_access::get(&s.db,&actor).await?))
+pub async fn team_access_get(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(team_access::get(&s.db, &actor).await?))
 }
-pub async fn team_access_save(State(s):State<AppServices>,headers:HeaderMap,Path(team):Path<String>,Json(input):Json<team_access::Edit>)->ApiResult<Json<Value>>{
-    let actor=team_actor(&s,&headers,&team).await?;
-    Ok(Json(team_access::save(&s.db,&actor,input).await?))
+pub async fn team_access_save(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    Json(input): Json<team_access::Edit>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(team_access::save(&s.db, &actor, input).await?))
 }
 
-pub async fn discover_linear(State(s):State<AppServices>,headers:HeaderMap,Path(team):Path<String>,Json(input):Json<Value>)->ApiResult<Json<Value>>{
-    let actor=team_actor(&s,&headers,&team).await?;
-    Ok(Json(verk_services::import_export::linear::discover(&s.db,&actor,input["apiKey"].as_str().unwrap_or_default().trim()).await?))
+pub async fn discover_linear(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    Json(input): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        verk_services::import_export::linear::discover(
+            &s.db,
+            &actor,
+            input["apiKey"].as_str().unwrap_or_default().trim(),
+        )
+        .await?,
+    ))
 }
-pub async fn import_report(State(s):State<AppServices>,headers:HeaderMap,Path((team,id)):Path<(String,String)>)->ApiResult<Json<Value>>{
-    let actor=team_actor(&s,&headers,&team).await?;
-    Ok(Json(verk_services::import_export::linear::report(&s.db,&actor,&id).await?))
+pub async fn import_report(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        verk_services::import_export::linear::report(&s.db, &actor, &id).await?,
+    ))
+}
+
+use verk_services::isolated_runs;
+pub async fn isolated_policy_get(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(isolated_runs::get_policy(&s.db, &actor).await?))
+}
+pub async fn isolated_policy_put(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    Json(input): Json<isolated_runs::UpdatePolicyInput>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        isolated_runs::update_policy(&s.db, &actor, input).await?,
+    ))
+}
+pub async fn isolated_runs_list(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(isolated_runs::list_runs(&s.db, &actor).await?))
+}
+pub async fn isolated_runs_create(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path(team): Path<String>,
+    Json(input): Json<isolated_runs::CreateIsolatedRunInput>,
+) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(isolated_runs::create_run(&s.db, &actor, input).await?),
+    ))
+}
+pub async fn isolated_run_validate(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, run_id)): Path<(String, String)>,
+    Json(input): Json<isolated_runs::SubmitValidationInput>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        isolated_runs::submit_validation(&s.db, &actor, &run_id, input).await?,
+    ))
+}
+pub async fn isolated_run_decide(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, run_id)): Path<(String, String)>,
+    Json(input): Json<isolated_runs::DecideRunInput>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    Ok(Json(
+        isolated_runs::decide_run(&s.db, &actor, &run_id, input).await?,
+    ))
+}
+pub async fn isolated_run_cancel(
+    State(s): State<AppServices>,
+    headers: HeaderMap,
+    Path((team, run_id)): Path<(String, String)>,
+    body: Option<Json<Value>>,
+) -> ApiResult<Json<Value>> {
+    let actor = team_actor(&s, &headers, &team).await?;
+    let reason = body.and_then(|Json(v)| {
+        v.get("reason")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+    });
+    Ok(Json(
+        isolated_runs::cancel_run(&s.db, &actor, &run_id, reason).await?,
+    ))
 }

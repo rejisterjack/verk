@@ -54,7 +54,8 @@ async fn migration_rows(db: &Database) -> Vec<(String, String)> {
 async fn migrations_are_checksum_pinned_and_idempotent() {
     let db = Database::open_in_memory().await.unwrap();
     let first = migration_rows(&db).await;
-    assert_eq!(first.len(), 13);
+    assert_eq!(first.len(), 23);
+    assert_eq!(first[22].0, "0023_isolated_runs");
     assert_eq!(first[6].0, "0007_workspace_membership");
     assert_eq!(first[5].0, "0006_auth_ceremonies");
     assert_eq!(first[4].0, "0005_grant_and_search_constraints");
@@ -94,7 +95,17 @@ async fn synthetic_previous_desktop_upgrade_preserves_data_and_runtime_behaviour
             "0010_portals_reviews_extensions",
             "0011_agent_runs",
             "0012_entitlements",
-            "0013_inbox_delivery"
+            "0013_inbox_delivery",
+            "0014_review_evidence",
+            "0015_triage_policy",
+            "0016_issue_lifecycle",
+            "0017_webhook_outbox",
+            "0018_reporting",
+            "0019_release_deployments",
+            "0020_team_access",
+            "0021_linear_reconciliation",
+            "0022_document_embeds",
+            "0023_isolated_runs"
         ]
     );
     assert!(

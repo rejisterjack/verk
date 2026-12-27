@@ -314,12 +314,12 @@ pub async fn require_document_capability(
 
 pub async fn list_documents(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
     actor.principal.require_scope("knowledge:read")?;
-    let rows: Vec<(String, String, String, String, i64, Option<String>, i64)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, String, i64, Option<String>, i64,Option<String>,Option<String>)> = sqlx::query_as(
         r#"
-        SELECT "id", "title", "body", "lifecycle", "revision", "projectId", "updatedAt"
+        SELECT "id", "title", "body", "lifecycle", "revision", "projectId", "updatedAt","parentId","spaceId"
         FROM "Document"
         WHERE "teamId" = ? AND "archivedAt" IS NULL
-        ORDER BY "updatedAt" DESC
+        ORDER BY "updatedAt" DESC,"id"
         "#,
     )
     .bind(&actor.team_id)
@@ -328,17 +328,45 @@ pub async fn list_documents(db: &Database, actor: &TeamActor) -> DomainResult<Ve
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     let mut documents = Vec::new();
-    for (id, title, body, lifecycle, rev, project_id, updated) in rows {
-        if document_capability(db, actor, &id).await.is_ok() {
+    for (id, title, body, lifecycle, rev, project_id, updated, parent, space) in rows {
+        if let Ok(access) = document_capability(db, actor, &id).await {
             documents.push(serde_json::json!({
                 "id": id,
-                "title": title,
+                "title": title,"parentId":parent,"spaceId":space,
+                "canManage":access>=KnowledgeCapability::Manage,"canEdit":access>=KnowledgeCapability::Edit,
+                "embeds":[],
                 "body": body,
                 "lifecycle": lifecycle,
                 "revision": rev,
                 "projectId": project_id,
                 "updatedAt": ms_to_iso(updated),
             }));
+        }
+    }
+    // Tree edges are navigation only. A visible child never discloses a hidden parent.
+    let mut index = std::collections::HashMap::new();
+    for (i, doc) in documents.iter().enumerate() {
+        if let Some(id) = doc["id"].as_str() {
+            index.insert(id.to_string(), i);
+        }
+    }
+    for doc in &mut documents {
+        if doc["parentId"]
+            .as_str()
+            .is_some_and(|id| !index.contains_key(id))
+        {
+            doc["parentId"] = Value::Null;
+            doc["hiddenParent"] = Value::Bool(true);
+        }
+    }
+    let links:Vec<(String,String)>=sqlx::query_as("SELECT e.documentId,e.targetId FROM DocumentEmbed e JOIN Document d ON e.documentId=d.id WHERE d.teamId=? AND d.archivedAt IS NULL ORDER BY e.createdAt,e.targetId")
+        .bind(&actor.team_id).fetch_all(db.reader()).await.map_err(graph_error)?;
+    for (id, target) in links {
+        if index.contains_key(&target)
+            && let Some(i) = index.get(&id)
+            && let Some(links) = documents[*i]["embeds"].as_array_mut()
+        {
+            links.push(Value::String(target));
         }
     }
     Ok(documents)
@@ -1243,4 +1271,156 @@ pub async fn apply_collaboration_update(
         "Concurrent document changes. Reconnect to retry.",
         None,
     ))
+}
+
+fn graph_error(_: sqlx::Error) -> DomainError {
+    DomainError::Internal("Could not access document links".into())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LinkChange {
+    Move { parent: Option<String> },
+    Embed { target: String },
+    Remove { target: String },
+}
+
+pub async fn change_link(
+    db: &Database,
+    actor: &TeamActor,
+    id: &str,
+    revision: i64,
+    change: LinkChange,
+) -> DomainResult<Value> {
+    assert_role(actor.role, Role::Member)?;
+    actor.principal.require_scope("knowledge:write")?;
+    let mut tx = db.begin_write().await?;
+    let required = if matches!(&change, LinkChange::Move { .. }) {
+        KnowledgeCapability::Manage
+    } else {
+        KnowledgeCapability::Edit
+    };
+    if document_capability_on(tx.conn(), actor, id).await? < required {
+        return Err(DomainError::forbidden("Insufficient document access"));
+    }
+    let operation = match change {
+        LinkChange::Move { parent } => {
+            if let Some(ref target) = parent {
+                if document_capability_on(tx.conn(), actor, target).await?
+                    < KnowledgeCapability::Edit
+                {
+                    return Err(DomainError::forbidden("Parent edit access required"));
+                }
+                let compatible:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Document a JOIN Document b ON a.teamId=b.teamId AND a.spaceId IS b.spaceId AND a.projectId IS b.projectId WHERE a.id=? AND b.id=?)")
+                    .bind(id).bind(target).fetch_one(tx.conn()).await.map_err(graph_error)?;
+                if !compatible {
+                    return Err(DomainError::validation(
+                        "Choose a parent in the same space and project",
+                    ));
+                }
+                let cycle:bool=sqlx::query_scalar("WITH RECURSIVE path(id) AS (SELECT ? UNION SELECT d.parentId FROM Document d JOIN path p ON p.id=d.id WHERE d.parentId IS NOT NULL) SELECT EXISTS(SELECT 1 FROM path WHERE id=?)")
+                    .bind(target).bind(id).fetch_one(tx.conn()).await.map_err(graph_error)?;
+                if cycle {
+                    return Err(DomainError::validation(
+                        "A document cannot be moved inside itself",
+                    ));
+                }
+            }
+            sqlx::query("UPDATE Document SET parentId=? WHERE id=?")
+                .bind(parent)
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .map_err(graph_error)?;
+            "document.moved"
+        }
+        LinkChange::Embed { target } => {
+            document_capability_on(tx.conn(), actor, &target).await?;
+            let invalid:bool=sqlx::query_scalar("WITH RECURSIVE path(id) AS (SELECT ? UNION SELECT e.targetId FROM DocumentEmbed e JOIN path p ON p.id=e.documentId)
+              SELECT EXISTS(SELECT 1 FROM path WHERE id=?) OR EXISTS(SELECT 1 FROM DocumentEmbed WHERE documentId=? AND targetId=?) OR (SELECT count(*) FROM DocumentEmbed WHERE documentId=?)>=16")
+                .bind(&target).bind(id).bind(id).bind(&target).bind(id).fetch_one(tx.conn()).await.map_err(graph_error)?;
+            if invalid {
+                return Err(DomainError::validation(
+                    "Choose up to 16 unique embeds without circular references",
+                ));
+            }
+            sqlx::query(
+                "INSERT INTO DocumentEmbed(documentId,targetId,addedBy,createdAt) VALUES(?,?,?,?)",
+            )
+            .bind(id)
+            .bind(&target)
+            .bind(&actor.principal.user_id)
+            .bind(now_ms())
+            .execute(tx.conn())
+            .await
+            .map_err(graph_error)?;
+            "document.embedded"
+        }
+        LinkChange::Remove { target } => {
+            document_capability_on(tx.conn(), actor, &target).await?;
+            if sqlx::query("DELETE FROM DocumentEmbed WHERE documentId=? AND targetId=?")
+                .bind(id)
+                .bind(target)
+                .execute(tx.conn())
+                .await
+                .map_err(graph_error)?
+                .rows_affected()
+                == 0
+            {
+                return Err(DomainError::not_found("Embed not found"));
+            }
+            "document.unembedded"
+        }
+    };
+    let result =
+        write_document_tx(&mut tx, actor, id, None, None, Some(revision), None, None).await?;
+    crate::reporting::actor_audit_tx(
+        &mut tx,
+        actor,
+        operation,
+        "Document",
+        id,
+        "Changed document links",
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+/// Materialize only direct embeds. No cached export may outlive the access decision.
+pub async fn export_document(db: &Database, actor: &TeamActor, id: &str) -> DomainResult<String> {
+    actor.principal.require_scope("knowledge:read")?;
+    let mut read = db.reader().begin().await.map_err(graph_error)?;
+    document_capability_on(&mut read, actor, id).await?;
+    let refs: Vec<String> = sqlx::query_scalar(
+        "SELECT targetId FROM DocumentEmbed WHERE documentId=? ORDER BY createdAt,targetId",
+    )
+    .bind(id)
+    .fetch_all(&mut *read)
+    .await
+    .map_err(graph_error)?;
+    let mut md = String::new();
+    for doc in std::iter::once(id).chain(refs.iter().map(String::as_str)) {
+        if doc != id {
+            match document_capability_on(&mut read, actor, doc).await {
+                Ok(_) => {}
+                Err(DomainError::NotFound(_) | DomainError::Forbidden(_)) => continue,
+                Err(e) => return Err(e),
+            }
+            md.push_str("\n---\n\n");
+        }
+        let (title, body): (String, String) = sqlx::query_as(
+            "SELECT title,body FROM Document WHERE id=? AND teamId=? AND archivedAt IS NULL",
+        )
+        .bind(doc)
+        .bind(&actor.team_id)
+        .fetch_one(&mut *read)
+        .await
+        .map_err(graph_error)?;
+        if md.len() + body.len() + title.len() > 16 * 1024 * 1024 {
+            return Err(DomainError::validation("Document export exceeds 16 MiB"));
+        }
+        md.push_str(&format!("# {title}\n\n{body}\n"));
+    }
+    Ok(md)
 }

@@ -44,7 +44,11 @@ pub fn parse_search_query(raw: &str) -> ParsedSearchQuery {
             continue;
         }
         let start = i;
-        while i < chars.len() && !chars[i].is_whitespace() {
+        let mut quoted = false;
+        while i < chars.len() && (quoted || !chars[i].is_whitespace()) {
+            if chars[i] == '"' {
+                quoted = !quoted;
+            }
             i += 1;
         }
         let token: String = chars[start..i].iter().collect();
@@ -91,5 +95,34 @@ pub fn to_fts5_match(parsed: &ParsedSearchQuery) -> Option<String> {
         None
     } else {
         Some(clauses.join(" AND "))
+    }
+}
+
+/// One Unicode character insertion, removal, replacement or adjacent swap.
+pub fn search_word_near(needle: &[char], word: &str) -> bool {
+    let mut candidate = [char::default(); 33];
+    let mut n = 0;
+    for ch in word.chars().flat_map(char::to_lowercase) {
+        if n == candidate.len() {
+            return false;
+        }
+        candidate[n] = ch;
+        n += 1;
+    }
+    let word = &candidate[..n];
+    if word.len().abs_diff(needle.len()) > 1 {
+        return false;
+    }
+    let offset = needle.iter().zip(word).take_while(|(a, b)| a == b).count();
+    let (a, b) = (&needle[offset..], &word[offset..]);
+    if a.is_empty() || b.is_empty() {
+        return true;
+    }
+    match a.len().cmp(&b.len()) {
+        std::cmp::Ordering::Less => a == &b[1..],
+        std::cmp::Ordering::Greater => &a[1..] == b,
+        std::cmp::Ordering::Equal => {
+            a[1..] == b[1..] || (a.len() >= 2 && a[0] == b[1] && a[1] == b[0] && a[2..] == b[2..])
+        }
     }
 }

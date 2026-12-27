@@ -70,6 +70,45 @@ const cases = {
     7,
   ],
   archiveCustomerRequest: [team, customer, request, 7],
+  getIsolatedRunPolicy: [team],
+  updateIsolatedRunPolicy: [team, { allowlistedRepos: ["acme/verk"] }],
+  listIsolatedRuns: [team],
+  createIsolatedRun: [
+    team,
+    { issueId: issue, repository: "acme/verk", workingBranch: "agent/fix" },
+  ],
+  submitIsolatedRunValidation: [
+    team,
+    run,
+    {
+      baseSha: "1111111",
+      headSha: "2222222",
+      diffText: "+ok",
+      validationPassed: true,
+    },
+  ],
+  decideIsolatedRun: [team, run, { decision: "approve" }],
+  cancelIsolatedRun: [team, run, "Cancelled"],
+  updateDocumentLinks: [team, "doc/id", 7, { action: "move", parent: null }],
+  listReleaseDeployments: [team, "release/id"],
+  recordReleaseDeployment: [
+    team,
+    "release/id",
+    {
+      deliveryId: "del-1",
+      sequence: 1,
+      commitSha: "abcdef1",
+      stageId: "stage-1",
+      status: "succeeded",
+      revision: 1,
+    },
+  ],
+  getTeamAccessPolicy: [team],
+  updateTeamAccessPolicy: [
+    team,
+    { revision: 1, parentId: null, allowedDomains: [], delegates: [] },
+  ],
+  getCustomerDemand: [team],
 } satisfies { [K in keyof VerkClient]: Parameters<VerkClient[K]> };
 
 it("has one transport case for every declared SDK operation", () => {
@@ -98,6 +137,7 @@ for (const { sdkMethod, method, path } of operations) {
           "updateIssue",
           "updateCustomerRequest",
           "archiveCustomerRequest",
+          "updateDocumentLinks",
         ].includes(sdkMethod)
       ) {
         expect(headers.get("If-Match")).toBe('"7"');

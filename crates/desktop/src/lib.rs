@@ -831,23 +831,28 @@ async fn setup_mcp_client(
     let home = directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
         .ok_or("Could not locate the user home directory")?;
+    let host = verk_services::mcp_hosts::McpHost::parse(&client).map_err(|e| e.to_string())?;
+    let target = host.config_path(&home);
+    let outcome = verk_services::mcp_hosts::install_host_config_at(
+        host,
+        &target,
+        &state.server_url,
+        api_key.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(outcome.target.display().to_string())
+}
 
-    let target = match client.to_lowercase().as_str() {
-        "cursor" => home.join(".cursor").join("mcp.json"),
-        "claude" => home.join(".claude").join("mcp.json"),
-        "claude-code" => home.join(".claude.json"),
-        "codex" => home.join(".codex").join("mcp.json"),
-        "vscode" => home.join(".vscode").join("mcp.json"),
-        "windsurf" => home
-            .join(".codeium")
-            .join("windsurf")
-            .join("mcp_config.json"),
-        "postqode" => home.join(".postqode").join("mcp.json"),
-        other => return Err(format!("Unsupported MCP client: {other}")),
-    };
-
-    write_mcp_client_config(&target, &state.server_url, api_key.as_deref().unwrap_or(""))?;
-    Ok(target.display().to_string())
+#[tauri::command]
+async fn rollback_mcp_client(client: String) -> Result<String, String> {
+    let home = directories::BaseDirs::new()
+        .map(|b| b.home_dir().to_path_buf())
+        .ok_or("Could not locate the user home directory")?;
+    let host = verk_services::mcp_hosts::McpHost::parse(&client).map_err(|e| e.to_string())?;
+    let target = host.config_path(&home);
+    let restored =
+        verk_services::mcp_hosts::rollback_host_config_at(&target).map_err(|e| e.to_string())?;
+    Ok(restored.display().to_string())
 }
 
 /// Writes the canonical Verk AI Agent skill bundle (`SKILL.md` + `references/*.md` + `agents/openai.yaml`)
@@ -1185,6 +1190,7 @@ pub fn run() {
             trigger_local_backup,
             rollback_last_upgrade,
             setup_mcp_client,
+            rollback_mcp_client,
             install_verk_skill,
             open_passkey_browser,
             open_external_link,

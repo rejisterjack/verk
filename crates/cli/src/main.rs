@@ -52,17 +52,20 @@ enum Commands {
         #[arg(long)]
         check: bool,
     },
-    /// Print or install one-click MCP client configuration for Cursor / Claude / Codex / VS Code
+    /// Print, install, or roll back MCP configuration for Cursor, Claude, Claude Code, Codex, VS Code, Windsurf, or PostQode
     SetupMcp {
-        /// Target client: cursor, claude, codex, vscode
+        /// Target client: cursor, claude, claude-code, codex, vscode, windsurf, postqode
         #[arg(long, default_value = "cursor")]
         client: String,
-        /// Team API key (`verk_...`)
+        /// Optional team API key (`verk_...`); omit for zero-key OAuth 2.1 discovery
         #[arg(long)]
-        api_key: String,
-        /// Write directly into the client's local MCP config file
+        api_key: Option<String>,
+        /// Write directly into the client's local MCP config file (with automatic backup & validation)
         #[arg(long)]
         write: bool,
+        /// Restore the previous `.bak` MCP configuration file for this client
+        #[arg(long)]
+        rollback: bool,
     },
 }
 
@@ -188,49 +191,35 @@ async fn main() -> anyhow::Result<()> {
             client,
             api_key,
             write,
+            rollback,
         } => {
-            let url = format!("{}/api/mcp", config.base_url);
-            let snippet = serde_json::json!({
-                "mcpServers": {
-                    "verk": {
-                        "url": url,
-                        "headers": {
-                            "Authorization": format!("Bearer {api_key}")
-                        }
-                    }
-                }
-            });
-            if write {
-                let home = directories::BaseDirs::new()
-                    .map(|b| b.home_dir().to_path_buf())
-                    .unwrap_or_else(|| PathBuf::from("."));
-                let target = match client.to_lowercase().as_str() {
-                    "cursor" => home.join(".cursor").join("mcp.json"),
-                    "claude" => home.join(".claude").join("mcp.json"),
-                    "codex" => home.join(".codex").join("mcp.json"),
-                    "vscode" => home.join(".vscode").join("mcp.json"),
-                    other => anyhow::bail!("Unsupported client: {other}"),
-                };
-                if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                let mut existing: serde_json::Value = if target.exists() {
-                    serde_json::from_str(&std::fs::read_to_string(&target)?)
-                        .unwrap_or_else(|_| serde_json::json!({}))
+            use verk_services::mcp_hosts::{
+                McpHost, install_host_config_at, render_snippet, rollback_host_config_at,
+            };
+            let host = McpHost::parse(&client).map_err(anyhow::Error::msg)?;
+            let home = directories::BaseDirs::new()
+                .map(|b| b.home_dir().to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let target = host.config_path(&home);
+
+            if rollback {
+                let restored = rollback_host_config_at(&target).map_err(anyhow::Error::msg)?;
+                println!("Restored previous MCP config at {}", restored.display());
+            } else if write {
+                let outcome =
+                    install_host_config_at(host, &target, &config.base_url, api_key.as_deref())
+                        .map_err(anyhow::Error::msg)?;
+                if let Some(bak) = outcome.backup {
+                    println!(
+                        "Updated MCP config at {} (backup saved to {})",
+                        outcome.target.display(),
+                        bak.display()
+                    );
                 } else {
-                    serde_json::json!({})
-                };
-                if existing
-                    .get("mcpServers")
-                    .and_then(|v| v.as_object())
-                    .is_none()
-                {
-                    existing["mcpServers"] = serde_json::json!({});
+                    println!("Updated MCP config at {}", outcome.target.display());
                 }
-                existing["mcpServers"]["verk"] = snippet["mcpServers"]["verk"].clone();
-                std::fs::write(&target, serde_json::to_string_pretty(&existing)?)?;
-                println!("Updated MCP config at {}", target.display());
             } else {
+                let snippet = render_snippet(host, &config.base_url, api_key.as_deref());
                 println!("{}", serde_json::to_string_pretty(&snippet)?);
             }
         }

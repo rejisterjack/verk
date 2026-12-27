@@ -1582,7 +1582,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                         target="_blank"
                       >
                         <div className="flex min-w-0 items-center gap-2">
-                          <IconPaperclip className="text-muted" size={12} />
+                          {a.url.startsWith("/api/files/teams/"+team.id+"/issues/"+selected!.id+"/") && ["image/png","image/jpeg","image/gif","image/webp"].includes(a.contentType) ? <img loading="lazy" className="size-12 shrink-0 rounded-md object-cover" alt="" src={a.url}/> : <IconPaperclip className="text-muted" size={12} />}
                           <span className="truncate font-medium text-foreground">{a.name}</span>
                         </div>
                         <span className="shrink-0 font-mono text-[11px] text-muted">

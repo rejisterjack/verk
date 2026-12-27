@@ -22,7 +22,7 @@ type Run = {
   source: string;
   status: string;
   stage: string;
-  counts?: { created: number; skipped: number;updated?:number;archived?:number;unresolved?:number };
+  counts?: { created: number; skipped: number;updated?:number;images?:number;archived?:number;unresolved?:number };
   error?: string;
   cursor?: { sourceTeamId?: string };
 };
@@ -285,7 +285,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
               {run.cursor?.sourceTeamId} · {run.status}
             </p>
             <p className="text-muted">
-              {run.counts?.created ?? 0} imported · {run.counts?.updated??0} updated · {run.counts?.skipped ?? 0} skipped · {run.counts?.archived??0} archived · {run.counts?.unresolved??0} unresolved
+              {run.counts?.created ?? 0} imported · {run.counts?.updated??0} updated · {run.counts?.skipped ?? 0} skipped · {run.counts?.archived??0} archived · {run.counts?.images??0} images · {run.counts?.unresolved??0} unresolved
             </p>
             <ImportReport root={root} run={run}/>
             {run.error && <p className="text-danger">{run.error}</p>}

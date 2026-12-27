@@ -106,9 +106,18 @@ impl ToolDef {
                     | "save_comment"
                     | "list_issues"
                     | "get_issue"
+                    | "list_comments"
                     | "list_projects"
                     | "list_cycles"
                     | "list_labels"
+                    | "list_statuses"
+                    | "list_documents"
+                    | "export_document"
+                    | "list_initiatives"
+                    | "list_releases"
+                    | "list_customers"
+                    | "list_inbox"
+                    | "list_views"
                     | "search"
             ),
         }
@@ -545,6 +554,55 @@ fn all_tool_defs() -> Vec<ToolDef> {
             destructive: false,
             schema: json!({"type":"object","required":["issueId","body"],"properties":{"issueId":{"type":"string"},"body":{"type":"string"}}}),
         },
+        ToolDef {
+            name: "export_document",
+            description: "Export an authorized document and its direct embeds as Markdown.",
+            read_only: true,
+            destructive: false,
+            schema: json!({"type":"object","required":["documentId"],"properties":{"documentId":{"type":"string"}}}),
+        },
+        ToolDef {
+            name: "get_customer_demand",
+            description: "Aggregate deduplicated customer demand by issue or project.",
+            read_only: true,
+            destructive: false,
+            schema: json!({"type":"object","properties":{"tier":{"type":"string"},"status":{"type":"string"}}}),
+        },
+        ToolDef {
+            name: "list_release_deployments",
+            description: "List deployment stage transitions recorded for a release.",
+            read_only: true,
+            destructive: false,
+            schema: json!({"type":"object","required":["releaseId"],"properties":{"releaseId":{"type":"string"}}}),
+        },
+        ToolDef {
+            name: "run_insight_report",
+            description: "Execute a saved analytics insight report with team visibility.",
+            read_only: true,
+            destructive: false,
+            schema: json!({"type":"object","required":["reportId"],"properties":{"reportId":{"type":"string"}}}),
+        },
+        ToolDef {
+            name: "list_isolated_runs",
+            description: "List isolated coding-agent runs for the current team.",
+            read_only: true,
+            destructive: false,
+            schema: json!({"type":"object","properties":{}}),
+        },
+        ToolDef {
+            name: "create_isolated_run",
+            description: "Launch an isolated coding run against an allowlisted repository and unprotected branch.",
+            read_only: false,
+            destructive: false,
+            schema: json!({"type":"object","required":["issueId","repository","workingBranch"],"properties":{"issueId":{"type":"string"},"repository":{"type":"string"},"baseBranch":{"type":"string"},"workingBranch":{"type":"string"},"budgetCents":{"type":"integer"},"maxDurationSeconds":{"type":"integer"}}}),
+        },
+        ToolDef {
+            name: "cancel_isolated_run",
+            description: "Cancel an isolated coding run and immediately revoke its task credential.",
+            read_only: false,
+            destructive: true,
+            schema: json!({"type":"object","required":["runId"],"properties":{"runId":{"type":"string"},"reason":{"type":"string"}}}),
+        },
     ]
 }
 
@@ -698,15 +756,14 @@ async fn execute_tool(
         && let Some(cached) =
             check_tool_idempotency(&services.db, &actor.team_id, name, k, &args_hash).await?
     {
-        if name != "delete_issue" {
-            if let Some(issue) = args
+        if name != "delete_issue"
+            && let Some(issue) = args
                 .get("issue")
                 .or_else(|| cached.get("issueId"))
                 .or_else(|| cached.get("identifier").and_then(|_| cached.get("id")))
                 .and_then(Value::as_str)
-            {
-                get_issue(&services.db, actor, issue).await?;
-            }
+        {
+            get_issue(&services.db, actor, issue).await?;
         }
         if matches!(name, "create_document" | "update_document") {
             let id = cached
@@ -1065,6 +1122,51 @@ async fn execute_tool(
                     .unwrap_or(16000),
             )
             .await?
+        }
+        "export_document" => {
+            let doc_id = str_arg("documentId")?;
+            let markdown =
+                verk_services::knowledge::export_document(&services.db, actor, &doc_id).await?;
+            json!({ "documentId": doc_id, "markdown": markdown })
+        }
+        "get_customer_demand" => {
+            let filter: verk_services::customers_inbox::DemandFilter =
+                serde_json::from_value(args.clone())
+                    .map_err(|_| DomainError::validation("Invalid customer demand filter"))?;
+            verk_services::customers_inbox::demand(&services.db, actor, filter).await?
+        }
+        "list_release_deployments" => {
+            let rel_id = str_arg("releaseId")?;
+            verk_services::deployments::list(&services.db, actor, &rel_id).await?
+        }
+        "run_insight_report" => {
+            let report_id = str_arg("reportId")?;
+            verk_services::dashboards::run(&services.db, actor, &report_id).await?
+        }
+        "list_isolated_runs" => {
+            verk_services::isolated_runs::list_runs(&services.db, actor).await?
+        }
+        "create_isolated_run" => {
+            let input = verk_services::isolated_runs::CreateIsolatedRunInput {
+                issue_id: str_arg("issueId")?,
+                repository: str_arg("repository")?,
+                base_branch: args
+                    .get("baseBranch")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+                working_branch: str_arg("workingBranch")?,
+                budget_cents: args.get("budgetCents").and_then(Value::as_i64),
+                max_duration_seconds: args.get("maxDurationSeconds").and_then(Value::as_i64),
+            };
+            verk_services::isolated_runs::create_run(&services.db, actor, input).await?
+        }
+        "cancel_isolated_run" => {
+            let run_id = str_arg("runId")?;
+            let reason = args
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            verk_services::isolated_runs::cancel_run(&services.db, actor, &run_id, reason).await?
         }
         _ => return Err(DomainError::not_found(format!("Unknown MCP tool: {name}"))),
     };

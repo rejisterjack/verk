@@ -18,6 +18,7 @@ use crate::storage::FileStorage;
 
 pub mod archive;
 pub mod linear;
+mod linear_media;
 pub mod restore;
 
 pub const MAX_CSV_BYTES: usize = 5 * 1024 * 1024;
@@ -468,6 +469,7 @@ async fn apply_issue_batch(
     run_id: &str,
     rows: &[PlannedIssue],
     csv_digest: Option<&str>,
+    reserved: Option<&HashMap<String, String>>,
 ) -> DomainResult<(usize, usize, Vec<DomainEventRecord>)> {
     let now = now_ms();
     let source = if csv_digest.is_some() {
@@ -535,7 +537,10 @@ async fn apply_issue_batch(
     let mut events = Vec::with_capacity(pending.len());
     for (offset, row) in pending.iter().enumerate() {
         let number = first_number + offset as i64;
-        let issue_id = new_id();
+        let issue_id = reserved
+            .and_then(|ids| ids.get(&row.source_id))
+            .cloned()
+            .unwrap_or_else(new_id);
         let workflow_status_id: Option<String> = sqlx::query_scalar(
             r#"SELECT "id" FROM "WorkflowStatus"
                    WHERE "teamId" = ? AND "type" = ?
@@ -739,7 +744,7 @@ async fn execute_csv_import(
             return Err(DomainError::conflict("CSV import run is not restartable from its current state", None));
         }
 
-        let (created, skipped, events) = apply_issue_batch(&mut tx,actor,run_id,&plan.rows,Some(&plan.source.sha256)).await?;
+        let (created, skipped, events) = apply_issue_batch(&mut tx,actor,run_id,&plan.rows,Some(&plan.source.sha256),None).await?;
         let checkpoint_id = new_id();
         let streams = serde_json::json!({
             "version": 1,
@@ -901,7 +906,13 @@ pub async fn run_import_step(
     }
 
     if source == "linear" && linear::has_source(db, run_id).await? {
-        return linear::advance(db, &crate::SecretStore::open(data_dir, false)?, run_id).await;
+        return linear::advance(
+            db,
+            &crate::SecretStore::open(data_dir, false)?,
+            run_id,
+            &FileStorage::new(data_dir.join("files"))?,
+        )
+        .await;
     }
     let message = format!("Missing source configuration for {source} import");
     let now = now_ms();

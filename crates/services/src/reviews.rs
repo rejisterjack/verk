@@ -137,7 +137,7 @@ pub async fn upsert_code_review(
                 || input
                     .diff_summary
                     .as_ref()
-                    .is_some_and(|v| v.to_string() != prior_diff)
+                    .is_some_and(|v| serde_json::to_string(v).is_ok_and(|s| s != prior_diff))
             {
                 return Err(DomainError::conflict(
                     "Assign a new revision when changing the base or diff",

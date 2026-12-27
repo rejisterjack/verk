@@ -114,8 +114,12 @@ where
     let import_worker = tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            if let Err(error) =
-                verk_services::import_export::linear::run_next(&imports.db, &imports.secrets).await
+            if let Err(error) = verk_services::import_export::linear::run_next(
+                &imports.db,
+                &imports.secrets,
+                &imports.storage,
+            )
+            .await
             {
                 warn!(code = error.code(), "Linear import worker tick failed");
             }

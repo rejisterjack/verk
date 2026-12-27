@@ -384,9 +384,11 @@ pub async fn create_customer_request(
     // Serialize retries with the original insert, including unlinked requests.
     let previous:Option<(String,i64)>=sqlx::query_as("SELECT id,revision FROM CustomerRequest WHERE customerId=? AND creatorId=? AND issueId IS ? AND projectId IS ? AND body=? AND archivedAt IS NULL AND status='OPEN' ORDER BY createdAt DESC LIMIT 1")
         .bind(customer_id).bind(&actor.principal.user_id).bind(issue_id).bind(project_id).bind(clean_body).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
-    if let Some((id,revision))=previous{
-       tx.commit().await?;
-       return Ok(serde_json::json!({"id":id,"customerId":customer_id,"issueId":issue_id,"projectId":project_id,"body":clean_body,"status":"OPEN","revision":revision,"deduplicated":true}))
+    if let Some((id, revision)) = previous {
+        tx.commit().await?;
+        return Ok(
+            serde_json::json!({"id":id,"customerId":customer_id,"issueId":issue_id,"projectId":project_id,"body":clean_body,"status":"OPEN","revision":revision,"deduplicated":true}),
+        );
     }
     sqlx::query(
         r#"
@@ -726,10 +728,14 @@ pub async fn update_customer_request(
         Some(Value::Bool(value)) => *value,
         Some(_) => return Err(DomainError::validation("published must be a boolean")),
     };
-    if published{
+    if published {
         let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM CustomerRequest WHERE id=? AND customerId=? AND updatesEnabled=1 AND shareDigest IS NOT NULL AND (shareExpiresAt IS NULL OR shareExpiresAt>?) AND archivedAt IS NULL)")
             .bind(request_id).bind(customer_id).bind(now_ms()).fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
-        if !allowed||update_body.is_none(){return Err(DomainError::forbidden("Updates need an active progress link and recipient permission"))}
+        if !allowed || update_body.is_none() {
+            return Err(DomainError::forbidden(
+                "Updates need an active progress link and recipient permission",
+            ));
+        }
     }
     let has_request_patch = patch.as_object().is_some_and(|body| {
         [
@@ -1661,11 +1667,16 @@ pub async fn handle_notification_event(
 }
 
 #[derive(serde::Deserialize)]
-#[serde(rename_all="camelCase")]
-pub struct DemandFilter{status:Option<String>,priority:Option<String>,tier:Option<String>,project_id:Option<String>}
-pub async fn demand(db:&Database,actor:&TeamActor,query:DemandFilter)->DomainResult<Value>{
+#[serde(rename_all = "camelCase")]
+pub struct DemandFilter {
+    status: Option<String>,
+    priority: Option<String>,
+    tier: Option<String>,
+    project_id: Option<String>,
+}
+pub async fn demand(db: &Database, actor: &TeamActor, query: DemandFilter) -> DomainResult<Value> {
     actor.principal.require_scope("customers:read")?;
-    assert_role(actor.role,Role::Member)?;
+    assert_role(actor.role, Role::Member)?;
     let rows:Vec<(String,String,String,i64,i64)>=sqlx::query_as("SELECT c.id,c.name,c.tier,c.arr,COUNT(DISTINCT r.id)
      FROM Customer c JOIN CustomerRequest r ON r.customerId=c.id LEFT JOIN Issue i ON i.id=r.issueId AND i.teamId=c.teamId
      WHERE c.teamId=?1 AND c.archivedAt IS NULL AND r.archivedAt IS NULL AND (?2 IS NULL OR r.status=?2)
@@ -1675,8 +1686,11 @@ pub async fn demand(db:&Database,actor:&TeamActor,query:DemandFilter)->DomainRes
      GROUP BY c.id ORDER BY COUNT(DISTINCT r.id) DESC,c.arr DESC,c.id")
         .bind(&actor.team_id).bind(query.status).bind(query.priority).bind(query.tier).bind(query.project_id)
         .bind(actor.role.satisfies(Role::Admin)).bind(&actor.principal.user_id).fetch_all(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
-    let arr=rows.iter().map(|r|i128::from(r.3)).sum::<i128>();
-    let requests=rows.iter().map(|r|r.4).sum::<i64>();
-    let arr=i64::try_from(arr).map_err(|_|DomainError::validation("Customer revenue exceeds the report range"))?;
-    Ok(serde_json::json!({"arr":arr,"requests":requests,"customers":rows.len(),"rows":rows.into_iter().map(|(id,name,tier,arr,count)|serde_json::json!({"id":id,"name":name,"tier":tier,"arr":arr,"requests":count})).collect::<Vec<_>>()}))
+    let arr = rows.iter().map(|r| i128::from(r.3)).sum::<i128>();
+    let requests = rows.iter().map(|r| r.4).sum::<i64>();
+    let arr = i64::try_from(arr)
+        .map_err(|_| DomainError::validation("Customer revenue exceeds the report range"))?;
+    Ok(
+        serde_json::json!({"arr":arr,"requests":requests,"customers":rows.len(),"rows":rows.into_iter().map(|(id,name,tier,arr,count)|serde_json::json!({"id":id,"name":name,"tier":tier,"arr":arr,"requests":count})).collect::<Vec<_>>()}),
+    )
 }

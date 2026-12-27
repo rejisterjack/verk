@@ -1,5 +1,6 @@
 import {locale as regionalLocale} from "../lib/localization";
 import { CycleCapacity } from "../components/CycleCapacity";
+import { DocInspector, type KnowledgeDoc } from "../components/DocInspector";
 import { openDocument } from "../lib/collaboration";
 import { CreateDialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
@@ -36,13 +37,60 @@ import {
   SkeletonRows,
 } from "../components/UI";
 
-interface DocItem {
-  id: string;
-  title: string;
-  body: string;
-  lifecycle: string;
-  revision: number;
-  updatedAt: string;
+type DocItem = KnowledgeDoc;
+
+const DOC_TEMPLATES: Record<string, { label: string; body: (title: string) => string }> = {
+  blank: { label: "Blank", body: (t) => `# ${t}\n\n` },
+  spec: {
+    label: "Design Spec",
+    body: (t) =>
+      `# ${t}\n\n## Context\n\n## Goals & Non-goals\n\n## Proposed Design\n\n## Rollout & Verification\n`,
+  },
+  meeting: {
+    label: "Meeting Notes",
+    body: (t) => `# ${t}\n\n## Attendees\n\n## Agenda\n\n## Decisions\n\n## Action Items\n- [ ] \n`,
+  },
+  postmortem: {
+    label: "Incident Review",
+    body: (t) =>
+      `# ${t}\n\n## Summary\n\n## Timeline\n\n## Root Cause\n\n## Follow-up Actions\n- [ ] \n`,
+  },
+  runbook: {
+    label: "Runbook",
+    body: (t) => `# ${t}\n\n## Prerequisites\n\n## Procedure\n\n## Verification\n\n## Rollback\n`,
+  },
+};
+
+interface TreeRow {
+  doc: DocItem;
+  depth: number;
+  hasChildren: boolean;
+}
+
+function buildDocTree(docs: DocItem[], collapsed: Record<string, boolean>): TreeRow[] {
+  const byParent = new Map<string | null, DocItem[]>();
+  const ids = new Set(docs.map((d) => d.id));
+  for (const d of docs) {
+    const parent = d.parentId && ids.has(d.parentId) ? d.parentId : null;
+    const list = byParent.get(parent) ?? [];
+    list.push(d);
+    byParent.set(parent, list);
+  }
+  const rows: TreeRow[] = [];
+  const visited = new Set<string>();
+  const walk = (parentId: string | null, depth: number) => {
+    for (const d of byParent.get(parentId) ?? []) {
+      if (visited.has(d.id)) continue;
+      visited.add(d.id);
+      const children = byParent.get(d.id) ?? [];
+      rows.push({ doc: d, depth, hasChildren: children.length > 0 });
+      if (!collapsed[d.id]) {
+        walk(d.id, depth + 1);
+      }
+    }
+  };
+  walk(null, 0);
+  return rows;
 }
 
 export function DocsPage() {
@@ -51,13 +99,16 @@ export function DocsPage() {
   const { toast } = useToast();
   const reportError = useReportError();
   const [newTitle, setNewTitle] = useState("");
+  const [templateKey, setTemplateKey] = useState<string>("blank");
   const [docSearch, setDocSearch] = useState("");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<DocItem | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editBody, setEditBody] = useState("");
   const [baseBody, setBaseBody] = useState("");
   const [editorMode, setEditorMode] = useState<"write" | "split" | "preview">("split");
   const [showHistory, setShowHistory] = useState(false);
+  const [showInspector, setShowInspector] = useState(false);
   const [shareToken, setShareToken] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<
     "connecting" | "pending" | "live" | "offline" | "conflict" | "revoked"
@@ -141,11 +192,14 @@ export function DocsPage() {
   }, [team.id, documentId, generation, qc]);
 
   const createMut = useMutation({
-    mutationFn: () =>
-      apiFetch<{ document: DocItem }>(`/api/teams/${team.id}/documents`, {
+    mutationFn: () => {
+      const title = newTitle.trim();
+      const tmpl = DOC_TEMPLATES[templateKey] ?? DOC_TEMPLATES.blank;
+      return apiFetch<{ document: DocItem }>(`/api/teams/${team.id}/documents`, {
         method: "POST",
-        body: JSON.stringify({ title: newTitle.trim(), body: `# ${newTitle.trim()}\n\n` }),
-      }),
+        body: JSON.stringify({ title, body: tmpl.body(title) }),
+      });
+    },
     onSuccess: (res) => {
       setNewTitle("");
       setParams({ document: res.document.id });
@@ -207,9 +261,13 @@ export function DocsPage() {
     toast({ title: "Public share link created", tone: "success" });
   };
 
-  const docs = (docsQuery.data?.documents ?? []).filter((d) =>
+  const allDocs = docsQuery.data?.documents ?? [];
+  const docs = allDocs.filter((d) =>
     docSearch.trim() ? d.title.toLowerCase().includes(docSearch.trim().toLowerCase()) : true,
   );
+  const treeRows = docSearch.trim()
+    ? docs.map((doc) => ({ doc, depth: 0, hasChildren: false }))
+    : buildDocTree(docs, collapsed);
   const isDirty = Boolean(selected && (editTitle !== selected.title || editBody !== selected.body));
   const shareUrl = shareToken ? `${window.location.origin}/share/${shareToken}` : "";
 
@@ -223,23 +281,37 @@ export function DocsPage() {
             <h1 className="text-[13px] font-semibold text-foreground">Documents</h1>
           </div>
           <form
-            className="mt-2.5 flex gap-1.5"
+            className="mt-2.5 space-y-1.5"
             onSubmit={(e: FormEvent) => {
               e.preventDefault();
               if (newTitle.trim()) createMut.mutate();
             }}
           >
-            <input
-              aria-label="New document title"
-              className="h-7 flex-1 rounded-md border border-separator bg-field-background px-2.5 text-[12px] text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="New document title…"
-              value={newTitle}
-            />
-            <Button loading={createMut.isPending} size="sm" type="submit" variant="primary">
-              <IconPlus size={12} />
-              New
-            </Button>
+            <div className="flex gap-1.5">
+              <input
+                aria-label="New document title"
+                className="h-7 flex-1 rounded-md border border-separator bg-field-background px-2.5 text-[12px] text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder="New document title…"
+                value={newTitle}
+              />
+              <Button loading={createMut.isPending} size="sm" type="submit" variant="primary">
+                <IconPlus size={12} />
+                New
+              </Button>
+            </div>
+            <select
+              aria-label="Document template"
+              className="h-7 w-full rounded-md border border-separator bg-field-background px-2 text-[11px] text-foreground focus:border-accent focus:outline-none"
+              value={templateKey}
+              onChange={(e) => setTemplateKey(e.target.value)}
+            >
+              {Object.entries(DOC_TEMPLATES).map(([k, v]) => (
+                <option key={k} value={k}>
+                  Template: {v.label}
+                </option>
+              ))}
+            </select>
           </form>
           <div className="relative mt-2 flex items-center">
             <IconSearch className="pointer-events-none absolute left-2 text-muted" size={12} />
@@ -254,24 +326,45 @@ export function DocsPage() {
         </div>
 
         <div className="verk-scroll-thin flex-1 space-y-0.5 overflow-y-auto p-2">
-          {docs.map((d) => {
+          {treeRows.map(({ doc: d, depth, hasChildren }) => {
             const active = selected?.id === d.id;
+            const isCollapsed = Boolean(collapsed[d.id]);
             return (
-              <button
+              <div
                 key={d.id}
-                className={`block w-full rounded-lg px-2.5 py-2 text-left transition-colors ${
-                  active
-                    ? "bg-overlay font-medium text-foreground shadow-card border border-separator"
-                    : "border border-transparent text-muted hover:bg-default/60 hover:text-foreground"
-                }`}
-                onClick={() => setParams({ document: d.id })}
-                type="button"
+                className="flex items-center gap-0.5"
+                style={{ paddingLeft: `${Math.min(depth, 5) * 12}px` }}
               >
-                <div className="truncate text-[12px]">{d.title}</div>
-                <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-muted">
-                  <span>{formatRelativeTime(d.updatedAt)}</span>
-                </div>
-              </button>
+                {hasChildren ? (
+                  <button
+                    type="button"
+                    aria-label={isCollapsed ? `Expand ${d.title}` : `Collapse ${d.title}`}
+                    className="flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-[11px] text-muted hover:bg-default hover:text-foreground"
+                    onClick={() =>
+                      setCollapsed((prev) => ({ ...prev, [d.id]: !prev[d.id] }))
+                    }
+                  >
+                    {isCollapsed ? "▸" : "▾"}
+                  </button>
+                ) : (
+                  <span className="inline-block w-5 shrink-0" />
+                )}
+                <button
+                  className={`block min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                    active
+                      ? "bg-overlay font-medium text-foreground shadow-card border border-separator"
+                      : "border border-transparent text-muted hover:bg-default/60 hover:text-foreground"
+                  }`}
+                  onClick={() => setParams({ document: d.id })}
+                  type="button"
+                >
+                  <div className="truncate text-[12px]">{d.title}</div>
+                  <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-muted">
+                    <span>{formatRelativeTime(d.updatedAt)}</span>
+                    {(d.embeds?.length ?? 0) > 0 && <span>{d.embeds!.length} embeds</span>}
+                  </div>
+                </button>
+              </div>
             );
           })}
           {docsQuery.isError ? (
@@ -327,7 +420,20 @@ export function DocsPage() {
                 </div>
 
                 <Button
-                  onClick={() => setShowHistory((h) => !h)}
+                  onClick={() => {
+                    setShowInspector((v) => !v);
+                    setShowHistory(false);
+                  }}
+                  size="sm"
+                  variant={showInspector ? "secondary" : "ghost"}
+                >
+                  Links & Access
+                </Button>
+                <Button
+                  onClick={() => {
+                    setShowHistory((h) => !h);
+                    setShowInspector(false);
+                  }}
                   size="sm"
                   variant={showHistory ? "secondary" : "ghost"}
                 >
@@ -406,11 +512,55 @@ export function DocsPage() {
                   />
                 )}
                 {editorMode !== "write" && (
-                  <div className="verk-scroll-thin min-w-0 flex-1 overflow-y-auto p-3">
+                  <div className="verk-scroll-thin min-w-0 flex-1 space-y-4 overflow-y-auto p-3">
                     <MarkdownView content={editBody} emptyLabel="Nothing to preview yet." />
+                    {(selected.embeds?.length ?? 0) > 0 && (
+                      <section className="space-y-3 border-t border-separator pt-4">
+                        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                          Embedded pages
+                        </h3>
+                        {selected.embeds!.map((tid) => {
+                          const target = allDocs.find((d) => d.id === tid);
+                          if (!target) return null;
+                          return (
+                            <article
+                              key={tid}
+                              className="rounded-lg border border-separator bg-surface p-3"
+                            >
+                              <div className="mb-2 flex items-center justify-between">
+                                <button
+                                  type="button"
+                                  className="text-[13px] font-semibold text-accent hover:underline"
+                                  onClick={() => setParams({ document: tid })}
+                                >
+                                  {target.title}
+                                </button>
+                                <span className="font-mono text-[10px] text-muted">
+                                  Embedded
+                                </span>
+                              </div>
+                              <MarkdownView content={target.body} emptyLabel="Empty page." />
+                            </article>
+                          );
+                        })}
+                      </section>
+                    )}
                   </div>
                 )}
               </div>
+
+              {showInspector && (
+                <DocInspector
+                  team={team}
+                  doc={selected}
+                  allDocs={allDocs}
+                  onSelectDoc={(id) => setParams({ document: id })}
+                  onDocUpdated={(updated) => {
+                    setSelected(updated);
+                    void qc.invalidateQueries({ queryKey: ["documents", team.id] });
+                  }}
+                />
+              )}
 
               {showHistory && (
                 <aside className="verk-scroll-thin animate-verk-slide-in w-64 shrink-0 overflow-y-auto border-l border-separator bg-surface p-3">

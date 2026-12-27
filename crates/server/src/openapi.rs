@@ -355,6 +355,42 @@ fn workflow_contract(op: &mut Value, method: &str, path: &str) {
         ("agent/runs/{run}", "patch") => "Resume, cancel, approve or reject a run",
         ("automations/simulate", "post") => "Preview a rule in a rolled-back transaction",
         ("automations/order", "put") => "Set the complete rule priority order",
+        ("agents/isolated/policy", "get") => {
+            "Get isolated coding runner policy and allowlisted repositories"
+        }
+        ("agents/isolated/policy", "put") => {
+            "Update isolated coding runner policy or emergency kill switch"
+        }
+        ("agents/isolated/runs", "get") => "List isolated coding runs for the team",
+        ("agents/isolated/runs", "post") => {
+            "Launch an isolated coding run with a short-lived task credential"
+        }
+        ("agents/isolated/runs/{runId}/validate", "post") => {
+            "Submit diff and redacted validation results for an isolated run"
+        }
+        ("agents/isolated/runs/{runId}/decide", "post") => {
+            "Approve or reject a validated isolated coding run (independent admin required)"
+        }
+        ("agents/isolated/runs/{runId}/cancel", "post") => {
+            "Cancel an isolated coding run and revoke its task credential"
+        }
+        ("documents/{docId}/links", "patch") => {
+            "Move a document parent or embed/remove another authorized document"
+        }
+        ("documents/{docId}/export.md", "get") => {
+            "Export a document and its direct authorized embeds as Markdown"
+        }
+        ("releases/{releaseId}/deployments", "get") => {
+            "List deployment stage transitions for a release"
+        }
+        ("releases/{releaseId}/deployments", "post") => {
+            "Record an idempotent deployment event on a release stage"
+        }
+        ("access-policy", "get") => {
+            "Get team parent hierarchy, allowed email domains, and invite delegates"
+        }
+        ("access-policy", "put") => "Update team hierarchy, domain allowlist, and invite delegates",
+        ("customer-demand", "get") => "Aggregate deduplicated customer demand by issue and project",
         _ => return,
     };
     op["summary"] = json!(summary);

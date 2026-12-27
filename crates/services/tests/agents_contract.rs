@@ -501,7 +501,7 @@ async fn service_accounts_can_be_listed_updated_and_revoked_without_token_disclo
 
 #[tokio::test]
 async fn issue_update_proposals_apply_or_fail_against_their_base_revision() {
-    let (services, owner, _) = setup().await;
+    let (services, owner, member) = setup().await;
     let issue = create_issue(
         &services.db,
         &owner,
@@ -515,7 +515,7 @@ async fn issue_update_proposals_apply_or_fail_against_their_base_revision() {
     .unwrap();
     let applied = create_proposal(
         &services.db,
-        &owner,
+        &member,
         "issue.update",
         serde_json::json!({
             "issueId": issue.id.clone(),
@@ -549,7 +549,7 @@ async fn issue_update_proposals_apply_or_fail_against_their_base_revision() {
 
     let stale = create_proposal(
         &services.db,
-        &owner,
+        &member,
         "issue.update",
         serde_json::json!({
             "issueId": issue.id.clone(),
@@ -573,15 +573,16 @@ async fn issue_update_proposals_apply_or_fail_against_their_base_revision() {
     )
     .await
     .unwrap();
-    let review = review_proposal(
-        &services.db,
-        &owner,
-        stale["id"].as_str().unwrap(),
-        "APPROVED",
-    )
-    .await
-    .unwrap();
-    assert_eq!(review["status"], "FAILED");
+    assert!(matches!(
+        review_proposal(
+            &services.db,
+            &owner,
+            stale["id"].as_str().unwrap(),
+            "APPROVED",
+        )
+        .await,
+        Err(DomainError::Conflict { .. })
+    ));
     assert_eq!(
         get_issue(&services.db, &owner, &issue.id)
             .await

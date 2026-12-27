@@ -546,7 +546,10 @@ async fn execute_job(
             crate::operations::run_daily_maintenance(db).await?;
         }
         "dashboard.digest" => crate::dashboards::deliver(db).await?,
-        "triage.tick" => crate::triage::tick(db).await?,
+        "triage.tick" => {
+            crate::triage::tick(db).await?;
+            let _ = crate::isolated_runs::expire_stale_runs(db).await;
+        }
         "webhook.retry_due" => {
             crate::integrations::retry_due_webhook_deliveries(
                 db,
@@ -993,7 +996,11 @@ pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
 
     // Daily global maintenance & analytics snapshot
     let global_jobs = [
-        ("dashboard.digest",format!("periodic:dashboard.digest:{minute_bucket}"),json!({})),
+        (
+            "dashboard.digest",
+            format!("periodic:dashboard.digest:{minute_bucket}"),
+            json!({}),
+        ),
         (
             "triage.tick",
             format!("periodic:triage.tick:{minute_bucket}"),

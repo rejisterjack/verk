@@ -1,4 +1,5 @@
 //! One page per lease, so shutdown and pause never split a page from its checkpoint.
+use super::linear_media::Images;
 use super::*;
 use crate::{
     SecretStore,
@@ -30,10 +31,15 @@ struct Cursor {
 struct Counts {
     total: usize,
     created: usize,
+    #[serde(default)]
+    images: usize,
     skipped: usize,
-    #[serde(default)] updated:usize,
-    #[serde(default)] archived:usize,
-    #[serde(default)] unresolved:usize,
+    #[serde(default)]
+    updated: usize,
+    #[serde(default)]
+    archived: usize,
+    #[serde(default)]
+    unresolved: usize,
 }
 
 #[derive(Deserialize)]
@@ -158,8 +164,24 @@ pub async fn start(
         ));
     }
     // A preflight fetch fails before storing a key or queuing work.
-    let initial=Cursor{source_team_id:source_team_id.into(),after:None,pages:0,complete:false};
-    decode_page(fetch_page(api_key,&initial).await?,&initial)?;
+    let initial = Cursor {
+        source_team_id: source_team_id.into(),
+        after: None,
+        pages: 0,
+        complete: false,
+    };
+    decode_page(fetch_page(api_key, &initial).await?, &initial)?;
+    enqueue_verified(db, secrets, actor, source_team_id, api_key).await
+}
+
+async fn enqueue_verified(
+    db: &Database,
+    secrets: &SecretStore,
+    actor: &TeamActor,
+    source_team_id: &str,
+    api_key: &str,
+) -> DomainResult<String> {
+    authorize(db, actor).await?;
     let encrypted = secrets.encrypt(api_key)?;
     let id = new_id();
     let now = now_ms();
@@ -180,7 +202,7 @@ pub async fn start(
         VALUES (?,?,?,'linear','queued','issues',?,?,?,?,?,?)"#)
         .bind(&id).bind(&actor.team_id).bind(&actor.workspace_id).bind(cursor.to_string())
         .bind(json!(Counts::default()).to_string())
-        .bind(json!({"version":2,"sourceTeamId":source_team_id,"resources":["issues","archives","creator","assignee","parents"],"onExisting":"update unchanged targets","pageSize":50,"queryDigest":verk_domain::sha256_hex(QUERY)}).to_string())
+        .bind(json!({"version":2,"sourceTeamId":source_team_id,"resources":["issues","archives","creator","assignee","parents","inline images"],"onExisting":"update unchanged targets","pageSize":50,"queryDigest":verk_domain::sha256_hex(QUERY)}).to_string())
         .bind(&actor.principal.user_id).bind(now).bind(now).execute(tx.conn()).await.map_err(storage_error)?;
     tx.commit().await?;
     Ok(id)
@@ -230,7 +252,8 @@ pub async fn control(db: &Database, actor: &TeamActor, id: &str, action: &str) -
     if to == "cancelled" {
         forget(&mut tx, id).await?;
     }
-    crate::reporting::actor_audit_tx(&mut tx,actor,"import.control","ImportRun",id,action).await?;
+    crate::reporting::actor_audit_tx(&mut tx, actor, "import.control", "ImportRun", id, action)
+        .await?;
     tx.commit().await
 }
 
@@ -239,51 +262,88 @@ pub(super) async fn has_source(db: &Database, id: &str) -> DomainResult<bool> {
         .bind(id).fetch_one(db.reader()).await.map_err(storage_error)
 }
 
-pub async fn run_next(db: &Database, secrets: &SecretStore) -> DomainResult<()> {
+pub async fn run_next(
+    db: &Database,
+    secrets: &SecretStore,
+    files: &FileStorage,
+) -> DomainResult<()> {
     let id:Option<String>=sqlx::query_scalar(r#"SELECT "id" FROM "ImportRun" WHERE "source"='linear' AND "stage"='issues'
         AND ("status"='queued' OR ("status"='running' AND "lockedAt"<?)) ORDER BY "updatedAt","id" LIMIT 1"#)
         .bind(now_ms()-120_000).fetch_optional(db.reader()).await.map_err(storage_error)?;
     if let Some(id) = id {
-        advance(db, secrets, &id).await?;
+        advance(db, secrets, &id, files).await?;
     }
     Ok(())
 }
 
-async fn fetch_page(key:&str,cursor:&Cursor)->DomainResult<Value>{
-    request(key,QUERY,json!({"teamId":cursor.source_team_id,"after":cursor.after})).await
+async fn fetch_page(key: &str, cursor: &Cursor) -> DomainResult<Value> {
+    request(
+        key,
+        QUERY,
+        json!({"teamId":cursor.source_team_id,"after":cursor.after}),
+    )
+    .await
 }
-pub async fn discover(db:&Database,actor:&TeamActor,key:&str)->DomainResult<Value>{
-    authorize(db,actor).await?;
-    if key.is_empty()||key.len()>512||!key.bytes().all(|v|v.is_ascii_graphic()){return Err(DomainError::validation("Invalid Linear credential"))}
-    let mut teams=Vec::new();
-    let mut after=None::<String>;
-    let mut seen=HashSet::new();
-    let mut ids=HashSet::new();
-    let mut org=None;
-    loop{
-        let page=request(key,include_str!("discovery.graphql"),json!({"after":after})).await?;
-        if page.get("errors").is_some_and(|e|!e.as_array().is_some_and(Vec::is_empty)){return Err(invalid_page())}
-        let data=&page["data"];
-        let current=data["organization"]["id"].as_str().ok_or_else(invalid_page)?;
-        if org.as_deref().is_some_and(|o|o!=current){return Err(invalid_page())}
-        org=Some(current.to_string());
-        let nodes=data["teams"]["nodes"].as_array().ok_or_else(invalid_page)?;
-        if nodes.len()>50||teams.len()+nodes.len()>10000{return Err(invalid_page())}
-        for item in nodes{
-            let id=item["id"].as_str().filter(|v|valid_id(v)).ok_or_else(invalid_page)?;
-            if ids.insert(id.to_owned()){
+pub async fn discover(db: &Database, actor: &TeamActor, key: &str) -> DomainResult<Value> {
+    authorize(db, actor).await?;
+    if key.is_empty() || key.len() > 512 || !key.bytes().all(|v| v.is_ascii_graphic()) {
+        return Err(DomainError::validation("Invalid Linear credential"));
+    }
+    let mut teams = Vec::new();
+    let mut after = None::<String>;
+    let mut seen = HashSet::new();
+    let mut ids = HashSet::new();
+    let mut org = None;
+    loop {
+        let page = request(
+            key,
+            include_str!("discovery.graphql"),
+            json!({"after":after}),
+        )
+        .await?;
+        if page
+            .get("errors")
+            .is_some_and(|e| !e.as_array().is_some_and(Vec::is_empty))
+        {
+            return Err(invalid_page());
+        }
+        let data = &page["data"];
+        let current = data["organization"]["id"]
+            .as_str()
+            .ok_or_else(invalid_page)?;
+        if org.as_deref().is_some_and(|o| o != current) {
+            return Err(invalid_page());
+        }
+        org = Some(current.to_string());
+        let nodes = data["teams"]["nodes"].as_array().ok_or_else(invalid_page)?;
+        if nodes.len() > 50 || teams.len() + nodes.len() > 10000 {
+            return Err(invalid_page());
+        }
+        for item in nodes {
+            let id = item["id"]
+                .as_str()
+                .filter(|v| valid_id(v))
+                .ok_or_else(invalid_page)?;
+            if ids.insert(id.to_owned()) {
                 teams.push(json!({"id":id,"name":item["name"],"key":item["key"],"archived":!item["archivedAt"].is_null()}))
             }
         }
-        let info=&data["teams"]["pageInfo"];
-        if !info["hasNextPage"].as_bool().ok_or_else(invalid_page)?{break}
-        let next=info["endCursor"].as_str().filter(|c|!c.is_empty()&&c.len()<=2048).ok_or_else(invalid_page)?;
-        if nodes.is_empty()||!seen.insert(next.to_string()){return Err(invalid_page())}
-        after=Some(next.to_owned());
+        let info = &data["teams"]["pageInfo"];
+        if !info["hasNextPage"].as_bool().ok_or_else(invalid_page)? {
+            break;
+        }
+        let next = info["endCursor"]
+            .as_str()
+            .filter(|c| !c.is_empty() && c.len() <= 2048)
+            .ok_or_else(invalid_page)?;
+        if nodes.is_empty() || !seen.insert(next.to_string()) {
+            return Err(invalid_page());
+        }
+        after = Some(next.to_owned());
     }
     Ok(json!({"organizationId":org,"teams":teams}))
 }
-async fn request(key:&str,query:&str,variables:Value)->DomainResult<Value>{
+async fn request(key: &str, query: &str, variables: Value) -> DomainResult<Value> {
     let fail = || {
         DomainError::Unavailable("Could not fetch Linear issues. Check access and retry.".into())
     };
@@ -295,9 +355,13 @@ async fn request(key:&str,query:&str,variables:Value)->DomainResult<Value>{
         .map_err(|_| fail())?;
     let mut auth = reqwest::header::HeaderValue::from_str(key).map_err(|_| fail())?;
     auth.set_sensitive(true);
-    let mut response=client.post(ENDPOINT).header(reqwest::header::AUTHORIZATION,auth)
+    let mut response = client
+        .post(ENDPOINT)
+        .header(reqwest::header::AUTHORIZATION, auth)
         .json(&json!({"query":query,"variables":variables}))
-        .send().await.map_err(|_|fail())?;
+        .send()
+        .await
+        .map_err(|_| fail())?;
     if !response.status().is_success() {
         return Err(fail());
     }
@@ -391,9 +455,21 @@ async fn claim(db: &Database, id: &str, worker: &str) -> DomainResult<Lease> {
     })
 }
 
-async fn commit_page(db: &Database, mut lease: Lease, body: Value) -> DomainResult<()> {
-    let (rows,next)=decode_page(body.clone(),&lease.cursor)?;
-    let nodes=body["data"]["team"]["issues"]["nodes"].as_array().ok_or_else(invalid_page)?;
+#[cfg(test)]
+async fn commit_page(db: &Database, lease: Lease, body: Value) -> DomainResult<()> {
+    store_page(db, lease, body, None, &mut Images::default()).await
+}
+async fn store_page(
+    db: &Database,
+    mut lease: Lease,
+    body: Value,
+    files: Option<&FileStorage>,
+    media: &mut Images,
+) -> DomainResult<()> {
+    let (mut rows, next) = decode_page(body.clone(), &lease.cursor)?;
+    let nodes = body["data"]["team"]["issues"]["nodes"]
+        .as_array()
+        .ok_or_else(invalid_page)?;
     let mut tx = db.begin_write().await?;
     let owns:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "ImportRun" WHERE "id"=? AND "lockedBy"=? AND "status"='running')"#)
         .bind(&lease.id).bind(&lease.worker).fetch_one(tx.conn()).await.map_err(storage_error)?;
@@ -408,21 +484,72 @@ async fn commit_page(db: &Database, mut lease: Lease, body: Value) -> DomainResu
             return Err(invalid_page());
         }
     }
-    let mut new_sources=HashSet::new();
-    for row in &rows{
-        let known:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM SourceMapping WHERE workspaceId=? AND source='linear' AND resourceType='issue' AND sourceId=?)").bind(&lease.actor.workspace_id).bind(&row.source_id).fetch_one(tx.conn()).await.map_err(storage_error)?;
-        if !known{new_sources.insert(row.source_id.clone());}
+    let mut new_sources = HashSet::new();
+    let mut reserved = HashMap::new();
+    let mut attachments = HashMap::new();
+    for row in &mut rows {
+        let known:Option<String>=sqlx::query_scalar("SELECT targetId FROM SourceMapping WHERE workspaceId=? AND source='linear' AND resourceType='issue' AND sourceId=?").bind(&lease.actor.workspace_id).bind(&row.source_id).fetch_optional(tx.conn()).await.map_err(storage_error)?;
+        if known.is_none() {
+            new_sources.insert(row.source_id.clone());
+        }
+        let id = known.unwrap_or_else(new_id);
+        let parts = media.prepare(row, &lease.actor.team_id, &id);
+        attachments.insert(row.source_id.clone(), parts);
+        reserved.insert(row.source_id.clone(), id);
     }
-    let (created, skipped, mut events) =
-        apply_issue_batch(&mut tx, &lease.actor, &lease.id, &rows, None).await?;
+    let (created, skipped, mut events) = apply_issue_batch(
+        &mut tx,
+        &lease.actor,
+        &lease.id,
+        &rows,
+        None,
+        Some(&reserved),
+    )
+    .await?;
     lease.counts.created += created;
     lease.counts.skipped += skipped;
     lease.counts.total += rows.len();
-    for (node,row) in nodes.iter().zip(&rows){
-        reconcile(&mut tx,&mut lease,node,row,new_sources.contains(&row.source_id),&mut events).await?;
+    for (node, row) in nodes.iter().zip(&rows) {
+        if reconcile(
+            &mut tx,
+            &mut lease,
+            node,
+            row,
+            new_sources.contains(&row.source_id),
+            &mut events,
+        )
+        .await?
+        {
+            if let Some(files) = files {
+                lease.counts.images += media
+                    .persist(
+                        &mut tx,
+                        files,
+                        &lease.actor,
+                        &reserved[&row.source_id],
+                        attachments.remove(&row.source_id).unwrap_or_default(),
+                    )
+                    .await?;
+            }
+            if media.missed.contains(&row.source_id) {
+                notice(
+                    &mut tx,
+                    &lease.id,
+                    &row.source_id,
+                    "Some images could not be copied. Source links retained.",
+                )
+                .await?;
+            }
+        }
     }
-    resolve_parents(&mut tx,&lease,&mut events,next.is_none()).await?;
-    lease.counts.unresolved=sqlx::query_scalar::<_,i64>("SELECT count(DISTINCT sourceId) FROM ImportNotice WHERE runId=?").bind(&lease.id).fetch_one(tx.conn()).await.map_err(storage_error)? as usize;
+    resolve_parents(&mut tx, &lease, &mut events, next.is_none()).await?;
+    lease.counts.unresolved = sqlx::query_scalar::<_, i64>(
+        "SELECT count(DISTINCT sourceId) FROM ImportNotice WHERE runId=?",
+    )
+    .bind(&lease.id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(storage_error)? as usize;
     let done = next.is_none();
     lease.cursor.pages += 1;
     lease.cursor.after = next;
@@ -449,7 +576,15 @@ async fn commit_page(db: &Database, mut lease: Lease, body: Value) -> DomainResu
     .await
     .map_err(storage_error)?;
     if done {
-        crate::reporting::actor_audit_tx(&mut tx,&lease.actor,"import.completed","ImportRun",&lease.id,"Linear issue reconciliation completed").await?;
+        crate::reporting::actor_audit_tx(
+            &mut tx,
+            &lease.actor,
+            "import.completed",
+            "ImportRun",
+            &lease.id,
+            "Linear issue reconciliation completed",
+        )
+        .await?;
         forget(&mut tx, &lease.id).await?;
     }
     tx.commit().await?;
@@ -468,13 +603,26 @@ async fn fail(db: &Database, id: &str, worker: &str) -> DomainResult<()> {
     tx.commit().await
 }
 
-pub(super) async fn advance(db: &Database, secrets: &SecretStore, id: &str) -> DomainResult<()> {
+pub(super) async fn advance(
+    db: &Database,
+    secrets: &SecretStore,
+    id: &str,
+    files: &FileStorage,
+) -> DomainResult<()> {
     let worker = new_id();
     let result = async {
         let lease = claim(db, id, &worker).await?;
         let key = secrets.decrypt(&lease.encrypted)?;
         let body = fetch_page(&key, &lease.cursor).await?;
-        commit_page(db, lease, body).await
+        let (rows, _) = decode_page(body.clone(), &lease.cursor)?;
+        let mut media = Images::fetch(&body, &key, &rows).await?;
+        let result = store_page(db, lease, body, Some(files), &mut media).await;
+        if result.is_err() {
+            for key in media.written {
+                let _ = files.delete(&key).await;
+            }
+        }
+        result
     }
     .await;
     if result.is_err() {
@@ -483,72 +631,163 @@ pub(super) async fn advance(db: &Database, secrets: &SecretStore, id: &str) -> D
     result
 }
 
-async fn notice(tx:&mut verk_db::WriteTx,run:&str,source:&str,reason:&str)->DomainResult<()>{
+async fn notice(
+    tx: &mut verk_db::WriteTx,
+    run: &str,
+    source: &str,
+    reason: &str,
+) -> DomainResult<()> {
     sqlx::query("INSERT OR IGNORE INTO ImportNotice(runId,sourceId,reason) VALUES(?,?,?)")
-        .bind(run).bind(source).bind(reason).execute(tx.conn()).await.map_err(storage_error)?;
+        .bind(run)
+        .bind(source)
+        .bind(reason)
+        .execute(tx.conn())
+        .await
+        .map_err(storage_error)?;
     Ok(())
 }
-async fn reconcile(tx:&mut verk_db::WriteTx,lease:&mut Lease,node:&Value,row:&PlannedIssue,new:bool,events:&mut Vec<DomainEventRecord>)->DomainResult<()>{
-    let actor=&lease.actor;
-    let source=&row.source_id;
+async fn reconcile(
+    tx: &mut verk_db::WriteTx,
+    lease: &mut Lease,
+    node: &Value,
+    row: &PlannedIssue,
+    new: bool,
+    events: &mut Vec<DomainEventRecord>,
+) -> DomainResult<bool> {
+    let actor = &lease.actor;
+    let source = &row.source_id;
     let (id,mut rev,archived,local_deleted,previous,baseline,previous_team):(String,i64,bool,bool,Option<i64>,Option<i64>,Option<String>)=sqlx::query_as(
       "SELECT i.id,i.revision,i.archivedAt IS NOT NULL,EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=i.id AND d.purgedAt IS NULL),s.sourceUpdatedAt,s.localRevision,s.sourceTeamId
        FROM ImportMapping m JOIN Issue i ON i.id=m.targetId LEFT JOIN LinearIssueSource s ON s.issueId=i.id
        WHERE m.runId=? AND m.sourceId=? AND i.teamId=?")
        .bind(&lease.id).bind(source).bind(&actor.team_id).fetch_one(tx.conn()).await.map_err(storage_error)?;
-    let updated=node["updatedAt"].as_str().and_then(verk_domain::parse_iso_to_ms).unwrap_or(0);
-    if !new{
-        if previous_team.as_deref()!=Some(&lease.cursor.source_team_id){
-            return notice(tx,&lease.id,source,"Existing mapping has no matching source baseline").await
+    let updated = node["updatedAt"]
+        .as_str()
+        .and_then(verk_domain::parse_iso_to_ms)
+        .unwrap_or(0);
+    if !new {
+        if previous_team.as_deref() != Some(&lease.cursor.source_team_id) {
+            notice(
+                tx,
+                &lease.id,
+                source,
+                "Existing mapping has no matching source baseline",
+            )
+            .await?;
+            return Ok(false);
         }
-        if previous.is_some_and(|at|at>=updated){return Ok(())}
-        if local_deleted||baseline!=Some(rev){
-            return notice(tx,&lease.id,source,"Local issue changed or was deleted").await
+        if previous.is_some_and(|at| at >= updated) {
+            return Ok(false);
         }
-        let patch=crate::issues::UpdateIssueInput{title:Some(row.title.clone()),description:Some(row.description.clone()),priority:Some(row.priority.clone()),status:Some(row.status.clone()),revision:Some(rev),..Default::default()};
-        events.push(crate::issues::import_patch_tx(tx,actor,&id,patch).await?);
-        rev+=1;
-        lease.counts.skipped=lease.counts.skipped.saturating_sub(1);
-        lease.counts.updated+=1;
+        if local_deleted || baseline != Some(rev) {
+            notice(tx, &lease.id, source, "Local issue changed or was deleted").await?;
+            return Ok(false);
+        }
+        let patch = crate::issues::UpdateIssueInput {
+            title: Some(row.title.clone()),
+            description: Some(row.description.clone()),
+            priority: Some(row.priority.clone()),
+            status: Some(row.status.clone()),
+            revision: Some(rev),
+            ..Default::default()
+        };
+        events.push(crate::issues::import_patch_tx(tx, actor, &id, patch).await?);
+        rev += 1;
+        lease.counts.skipped = lease.counts.skipped.saturating_sub(1);
+        lease.counts.updated += 1;
     }
-    let trashed=node["trashed"]==true;
-    let archive=trashed||!node["archivedAt"].is_null();
-    if archive!=archived{
-        events.push(crate::issues::import_archive_tx(tx,actor,&id,archive).await?);
-        if archive{lease.counts.archived+=1}
-        rev+=1;
+    let trashed = node["trashed"] == true;
+    let archive = trashed || !node["archivedAt"].is_null();
+    if archive != archived {
+        events.push(crate::issues::import_archive_tx(tx, actor, &id, archive).await?);
+        if archive {
+            lease.counts.archived += 1
+        }
+        rev += 1;
     }
-    let creator=node["creator"]["displayName"].as_str().filter(|s|!s.trim().is_empty());
-    sqlx::query("UPDATE Issue SET externalCreator=COALESCE(?,externalCreator) WHERE id=? AND teamId=?").bind(creator).bind(&id).bind(&actor.team_id).execute(tx.conn()).await.map_err(storage_error)?;
-    let parent=node["parent"]["id"].as_str();
-    if parent.is_some_and(|p|!valid_id(p)){return Err(invalid_page())}
+    let creator = node["creator"]["displayName"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty());
+    sqlx::query(
+        "UPDATE Issue SET externalCreator=COALESCE(?,externalCreator) WHERE id=? AND teamId=?",
+    )
+    .bind(creator)
+    .bind(&id)
+    .bind(&actor.team_id)
+    .execute(tx.conn())
+    .await
+    .map_err(storage_error)?;
+    let parent = node["parent"]["id"].as_str();
+    if parent.is_some_and(|p| !valid_id(p)) {
+        return Err(invalid_page());
+    }
     sqlx::query("INSERT INTO LinearIssueSource(teamId,sourceId,sourceTeamId,issueId,sourceUpdatedAt,localRevision,identifier,creatorJson,assigneeJson,parentSourceId,parentPending,trashed)
         VALUES(?,?,?,?,?,?,?,?,?,?,1,?) ON CONFLICT(teamId,sourceId) DO UPDATE SET sourceUpdatedAt=excluded.sourceUpdatedAt,localRevision=excluded.localRevision,identifier=excluded.identifier,creatorJson=excluded.creatorJson,assigneeJson=excluded.assigneeJson,parentSourceId=excluded.parentSourceId,parentPending=1,trashed=excluded.trashed")
         .bind(&actor.team_id).bind(source).bind(&lease.cursor.source_team_id).bind(&id).bind(updated).bind(rev).bind(node["identifier"].as_str())
         .bind(node["creator"].to_string()).bind(node["assignee"].to_string()).bind(parent).bind(trashed).execute(tx.conn()).await.map_err(storage_error)?;
     sqlx::query("UPDATE SourceMapping SET sourceUpdatedAt=?,updatedAt=? WHERE source='linear' AND workspaceId=? AND resourceType='issue' AND sourceId=? AND targetId=?")
         .bind(updated).bind(now_ms()).bind(&actor.workspace_id).bind(source).bind(&id).execute(tx.conn()).await.map_err(storage_error)?;
-    Ok(())
+    Ok(true)
 }
-async fn resolve_parents(tx:&mut verk_db::WriteTx,lease:&Lease,events:&mut Vec<DomainEventRecord>,final_page:bool)->DomainResult<()>{
-    let actor=&lease.actor;
+async fn resolve_parents(
+    tx: &mut verk_db::WriteTx,
+    lease: &Lease,
+    events: &mut Vec<DomainEventRecord>,
+    final_page: bool,
+) -> DomainResult<()> {
+    let actor = &lease.actor;
     let refs:Vec<(String,String,Option<String>,Option<String>,Option<String>,i64,i64)>=sqlx::query_as(
        "SELECT s.sourceId,s.issueId,s.parentSourceId,p.issueId,i.parentId,s.localRevision,i.revision
         FROM LinearIssueSource s JOIN Issue i ON i.id=s.issueId AND i.teamId=s.teamId LEFT JOIN LinearIssueSource p ON p.teamId=s.teamId AND p.sourceId=s.parentSourceId
         WHERE s.teamId=? AND s.sourceTeamId=? AND s.parentPending=1 AND (? OR p.issueId IS NOT NULL OR s.parentSourceId IS NULL) ORDER BY s.sourceId")
        .bind(&actor.team_id).bind(&lease.cursor.source_team_id).bind(final_page).fetch_all(tx.conn()).await.map_err(storage_error)?;
-    for (source,id,external,parent,current,baseline,mut revision) in refs{
-        if external.is_some()&&parent.is_none(){notice(tx,&lease.id,&source,"Parent unavailable in selected team").await?;continue}
-        if baseline!=revision{notice(tx,&lease.id,&source,"Local hierarchy was edited").await?;continue}
-        if current!=parent{
-            let patch=crate::issues::UpdateIssueInput{revision:Some(revision),parent_id:Some(parent),..Default::default()};
-            match crate::issues::import_patch_tx(tx,actor,&id,patch).await{
-                Ok(event)=>{events.push(event);revision+=1}
-                Err(DomainError::NotFound(_)|DomainError::Validation(_))=>{
-                    notice(tx,&lease.id,&source,"Invalid or archived parent").await?;
-                    continue
+    for (source, id, external, parent, current, baseline, mut revision) in refs {
+        if external.is_some() && parent.is_none() {
+            notice(
+                tx,
+                &lease.id,
+                &source,
+                "Parent unavailable in selected team",
+            )
+            .await?;
+            continue;
+        }
+        if baseline != revision {
+            notice(tx, &lease.id, &source, "Local hierarchy was edited").await?;
+            continue;
+        }
+        if current != parent {
+            let patch = crate::issues::UpdateIssueInput {
+                revision: Some(revision),
+                parent_id: Some(parent),
+                ..Default::default()
+            };
+            sqlx::query("SAVEPOINT import_parent")
+                .execute(tx.conn())
+                .await
+                .map_err(storage_error)?;
+            match crate::issues::import_patch_tx(tx, actor, &id, patch).await {
+                Ok(event) => {
+                    sqlx::query("RELEASE import_parent")
+                        .execute(tx.conn())
+                        .await
+                        .map_err(storage_error)?;
+                    events.push(event);
+                    revision += 1
                 }
-                Err(e)=>return Err(e)
+                Err(DomainError::NotFound(_) | DomainError::Validation(_)) => {
+                    sqlx::query("ROLLBACK TO import_parent")
+                        .execute(tx.conn())
+                        .await
+                        .map_err(storage_error)?;
+                    sqlx::query("RELEASE import_parent")
+                        .execute(tx.conn())
+                        .await
+                        .map_err(storage_error)?;
+                    notice(tx, &lease.id, &source, "Invalid or archived parent").await?;
+                    continue;
+                }
+                Err(e) => return Err(e),
             }
         }
         sqlx::query("UPDATE LinearIssueSource SET parentPending=0,localRevision=? WHERE teamId=? AND issueId=?")
@@ -557,13 +796,21 @@ async fn resolve_parents(tx:&mut verk_db::WriteTx,lease:&Lease,events:&mut Vec<D
     Ok(())
 }
 
-pub async fn report(db:&Database,actor:&TeamActor,id:&str)->DomainResult<Value>{
-    authorize(db,actor).await?;
+pub async fn report(db: &Database, actor: &TeamActor, id: &str) -> DomainResult<Value> {
+    authorize(db, actor).await?;
     let manifest:String=sqlx::query_scalar("SELECT report FROM ImportRun WHERE id=? AND teamId=? AND workspaceId=? AND source='linear'")
         .bind(id).bind(&actor.team_id).bind(&actor.workspace_id).fetch_optional(db.reader()).await.map_err(storage_error)?.ok_or_else(||DomainError::not_found("Import unavailable"))?;
-    let issues:Vec<(String,String)>=sqlx::query_as("SELECT sourceId,reason FROM ImportNotice WHERE runId=? ORDER BY sourceId,reason LIMIT 500").bind(id).fetch_all(db.reader()).await.map_err(storage_error)?;
+    let issues: Vec<(String, String)> = sqlx::query_as(
+        "SELECT sourceId,reason FROM ImportNotice WHERE runId=? ORDER BY sourceId,reason LIMIT 500",
+    )
+    .bind(id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(storage_error)?;
     let checkpoints:Vec<(i64,i64,i64)>=sqlx::query_as("SELECT checkedAt,sourceIssues,imported FROM ImportCheckpoint WHERE runId=? AND teamId=? ORDER BY checkedAt DESC LIMIT 100").bind(id).bind(&actor.team_id).fetch_all(db.reader()).await.map_err(storage_error)?;
-    Ok(json!({"manifest":serde_json::from_str::<Value>(&manifest).unwrap_or_default(),"notices":issues.into_iter().map(|(id,reason)|json!({"id":id,"reason":reason})).collect::<Vec<_>>(),"checkpoints":checkpoints.into_iter().map(|(at,total,created)|json!({"at":ms_to_iso(at),"total":total,"created":created})).collect::<Vec<_>>()}))
+    Ok(
+        json!({"manifest":serde_json::from_str::<Value>(&manifest).unwrap_or_default(),"notices":issues.into_iter().map(|(id,reason)|json!({"id":id,"reason":reason})).collect::<Vec<_>>(),"checkpoints":checkpoints.into_iter().map(|(at,total,created)|json!({"at":ms_to_iso(at),"total":total,"created":created})).collect::<Vec<_>>()}),
+    )
 }
 
 #[cfg(test)]
@@ -615,7 +862,7 @@ mod tests {
         let (app, actor) = setup().await;
         let db = &app.db;
         let key = "private-fixture-key";
-        let id = start(db, &app.secrets, &actor, "source", key)
+        let id = enqueue_verified(db, &app.secrets, &actor, "source", key)
             .await
             .unwrap();
         let first = claim(db, &id, "first").await.unwrap();
@@ -648,7 +895,7 @@ mod tests {
         let runs = list_import_runs(db, &actor).await.unwrap();
         assert_eq!(runs[0]["status"], "completed");
         assert_eq!(runs[0]["counts"]["created"], 2);
-        let replay = start(db, &app.secrets, &actor, "source", key)
+        let replay = enqueue_verified(db, &app.secrets, &actor, "source", key)
             .await
             .unwrap();
         commit_page(
@@ -683,7 +930,7 @@ mod tests {
                 .is_err()
         );
         actor.role = Role::Owner;
-        let run = start(db, &app.secrets, &actor, "source", "fixture")
+        let run = enqueue_verified(db, &app.secrets, &actor, "source", "fixture")
             .await
             .unwrap();
         let lease = claim(db, &run, "worker").await.unwrap();

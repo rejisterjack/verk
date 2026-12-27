@@ -458,7 +458,7 @@ pub async fn add_dashboard_widget(
     title: &str,
     body: &str,
 ) -> DomainResult<Value> {
-    crate::dashboards::add(db,actor,dashboard_id,kind,title,body).await
+    crate::dashboards::add(db, actor, dashboard_id, kind, title, body).await
 }
 
 pub async fn list_webhook_deliveries(

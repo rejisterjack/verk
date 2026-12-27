@@ -927,10 +927,62 @@ pub async fn search_team(
         } else {
             Vec::new()
         };
+    if fts_expr.is_none() && (!parsed.terms.is_empty() || !parsed.phrases.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let mut rows = search_rows(db, actor, &parsed, &visible_doc_ids, fts_expr, lim, None).await?;
+    let mut approximate = false;
+    if rows.is_empty()
+        && parsed.phrases.is_empty()
+        && parsed.terms.len() == 1
+        && parsed.terms[0].chars().all(char::is_alphabetic)
+    {
+        let needle: Vec<char> = parsed.terms[0].to_lowercase().chars().collect();
+        if (4..=32).contains(&needle.len()) {
+            rows = search_rows(
+                db,
+                actor,
+                &parsed,
+                &visible_doc_ids,
+                None,
+                lim,
+                Some(&needle),
+            )
+            .await?;
+            approximate = true;
+        }
+    }
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(serde_json::json!({
+            "id": row.id,
+            "kind": row.kind,
+            "resourceId": row.resource_id,
+            "issueId": row.issue_id,
+            "issueNumber": row.issue_number,
+            "identifier": row.issue_number.map(|n| format!("{}-{n}", actor.team_key)),
+            "title": row.title,
+            "snippet": row.body, "approximate":approximate,
+            "archivedAt": row.archived_at.map(ms_to_iso),
+        }));
+    }
+
+    Ok(out)
+}
+
+async fn search_rows(
+    db: &Database,
+    actor: &TeamActor,
+    parsed: &verk_domain::ParsedSearchQuery,
+    visible_doc_ids: &[String],
+    fts_expr: Option<String>,
+    lim: i64,
+    typo: Option<&[char]>,
+) -> DomainResult<Vec<SearchRow>> {
     let mut query = QueryBuilder::<Sqlite>::new(
         r#"SELECT d."id" AS id, d."kind" AS kind, d."resourceId" AS resource_id,
                   d."issueId" AS issue_id, d."issueNumber" AS issue_number,
-                  d."title" AS title, d."body" AS body, d."archivedAt" AS archived_at
+                  d."title" AS title, substr(d."body",1,180) AS body, d."archivedAt" AS archived_at
            "#,
     );
     if fts_expr.is_some() {
@@ -955,7 +1007,7 @@ pub async fn search_team(
     }
 
     // Exclude stale issue/comment rows and apply all visibility rules before rank and LIMIT.
-    query.push(r#" AND (d."issueId" IS NULL OR i."id" IS NOT NULL)"#);
+    query.push(r#" AND (d."issueId" IS NULL OR (i."id" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM IssueDeletion gone WHERE gone.issueId=i.id AND gone.purgedAt IS NULL)))"#);
     if actor.role == Role::Guest && !actor.guest_project_ids.is_empty() {
         query.push(r#" AND COALESCE(i."projectId", d."projectId") IN ("#);
         let mut separated = query.separated(", ");
@@ -969,7 +1021,7 @@ pub async fn search_team(
     } else {
         query.push(r#" AND (d."kind" != 'doc' OR d."resourceId" IN ("#);
         let mut separated = query.separated(", ");
-        for document_id in &visible_doc_ids {
+        for document_id in visible_doc_ids {
             separated.push_bind(document_id);
         }
         separated.push_unseparated("))");
@@ -1064,10 +1116,32 @@ pub async fn search_team(
     }
     if fts_expr.is_some() {
         query.push(
-            r#" ORDER BY bm25("SearchDocumentFts", 0.0, 0.0, 0.0, 5.0, 1.0) ASC, d."updatedAt" DESC"#,
+            r#" ORDER BY bm25("SearchDocumentFts", 0.0, 0.0, 0.0, 5.0, 1.0) ASC, d."updatedAt" DESC,d."id" ASC"#,
         );
     } else {
-        query.push(r#" ORDER BY d."updatedAt" DESC"#);
+        query.push(r#" ORDER BY d."updatedAt" DESC,d."id" ASC"#);
+    }
+    if let Some(needle) = typo {
+        use futures::TryStreamExt;
+        let mut stream = query.build_query_as::<SearchRow>().fetch(db.reader());
+        let mut matches = Vec::new();
+        while let Some(row) = stream
+            .try_next()
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?
+        {
+            if row
+                .title
+                .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_' && c != '#')
+                .any(|word| verk_domain::search_word_near(needle, word))
+            {
+                matches.push(row);
+                if matches.len() >= lim as usize {
+                    break;
+                }
+            }
+        }
+        return Ok(matches);
     }
     query.push(" LIMIT ").push_bind(lim);
     let rows: Vec<SearchRow> = query
@@ -1076,22 +1150,7 @@ pub async fn search_team(
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(serde_json::json!({
-            "id": row.id,
-            "kind": row.kind,
-            "resourceId": row.resource_id,
-            "issueId": row.issue_id,
-            "issueNumber": row.issue_number,
-            "identifier": row.issue_number.map(|n| format!("{}-{n}", actor.team_key)),
-            "title": row.title,
-            "snippet": row.body.chars().take(180).collect::<String>(),
-            "archivedAt": row.archived_at.map(ms_to_iso),
-        }));
-    }
-
-    Ok(out)
+    Ok(rows)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -1338,16 +1338,36 @@ async fn apply_update_tx(
 
 // Import updates share normal revision checks and trigger handling. The caller holds
 // the source mapping and checkpoint in the same write transaction.
-pub(crate) async fn import_patch_tx(tx:&mut verk_db::WriteTx,actor:&TeamActor,id:&str,patch:UpdateIssueInput)->DomainResult<crate::events::DomainEventRecord>{
-    let old=sqlx::query_as::<_,IssueRow>(&format!("{ISSUE_SELECT} WHERE teamId=? AND id=?"))
-        .bind(&actor.team_id).bind(id).fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
-    if let Some(Some(parent))=&patch.parent_id{validate_parent_tx(tx,actor,id,parent).await?}
-    apply_update_tx(tx,&old,patch,Some(&actor.principal.user_id)).await
+pub(crate) async fn import_patch_tx(
+    tx: &mut verk_db::WriteTx,
+    actor: &TeamActor,
+    id: &str,
+    patch: UpdateIssueInput,
+) -> DomainResult<crate::events::DomainEventRecord> {
+    let old = sqlx::query_as::<_, IssueRow>(&format!("{ISSUE_SELECT} WHERE teamId=? AND id=?"))
+        .bind(&actor.team_id)
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if let Some(Some(parent)) = &patch.parent_id {
+        validate_parent_tx(tx, actor, id, parent).await?
+    }
+    apply_update_tx(tx, &old, patch, Some(&actor.principal.user_id)).await
 }
-pub(crate) async fn import_archive_tx(tx:&mut verk_db::WriteTx,actor:&TeamActor,id:&str,archive:bool)->DomainResult<crate::events::DomainEventRecord>{
-    let old=sqlx::query_as::<_,IssueRow>(&format!("{ISSUE_SELECT} WHERE teamId=? AND id=?"))
-        .bind(&actor.team_id).bind(id).fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
-    change_archive_tx(tx,&old,archive,Some(&actor.principal.user_id)).await
+pub(crate) async fn import_archive_tx(
+    tx: &mut verk_db::WriteTx,
+    actor: &TeamActor,
+    id: &str,
+    archive: bool,
+) -> DomainResult<crate::events::DomainEventRecord> {
+    let old = sqlx::query_as::<_, IssueRow>(&format!("{ISSUE_SELECT} WHERE teamId=? AND id=?"))
+        .bind(&actor.team_id)
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    change_archive_tx(tx, &old, archive, Some(&actor.principal.user_id)).await
 }
 
 pub async fn archive_issue(

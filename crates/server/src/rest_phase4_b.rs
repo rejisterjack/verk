@@ -428,7 +428,10 @@ pub async fn dashboard_widgets_post(
         &dashboard_id,
         body["kind"].as_str().unwrap_or("metric"),
         body["title"].as_str().unwrap_or("Widget"),
-        body["insightReportId"].as_str().or_else(||body["body"].as_str()).unwrap_or(""),
+        body["insightReportId"]
+            .as_str()
+            .or_else(|| body["body"].as_str())
+            .unwrap_or(""),
     )
     .await?;
     Ok((StatusCode::CREATED, Json(w)))

@@ -1,6 +1,7 @@
 import { locale as regionalLocale } from "../lib/localization";
 import { IssueLifecycle } from "../components/IssueLifecycle";
 import { AutomationEditor } from "../components/AutomationEditor";
+import { OperationsConsole } from "../components/OperationsConsole";
 import { WorkspaceControls } from "../components/WorkspaceControls";
 import { WorkspaceDirectory } from "../components/WorkspaceDirectory";
 import { DataTransfer } from "../components/DataTransfer";
@@ -266,7 +267,12 @@ export function SettingsHubPage() {
         {/* Active Panel */}
         <div className="verk-scroll-thin flex-1 overflow-y-auto p-5 md:p-6">
           <div className="settings-content">
-            {tab === "controls" && <WorkspaceControls key={team.id} team={team} />}
+            {tab === "controls" && (
+              <div className="space-y-4">
+                <WorkspaceControls key={team.id} team={team} />
+                <OperationsConsole key={"ops-" + team.id} team={team} />
+              </div>
+            )}
             {tab === "directory" && <WorkspaceDirectory workspaceId={team.workspaceId} userId={user.id} />}
             {failedSection && <LoadError query={failedSection} />}
             {tab === "appearance" && (
@@ -595,7 +601,7 @@ export function SettingsHubPage() {
                           </h3>
                           <p className="mt-0.5 text-[12px] text-muted">
                             Installed version {desktopStatus.version}. Verk checks GitHub Releases
-                            automatically and backs up your SQLite database before installing.
+                            automatically and backs up your local workspace database before installing.
                           </p>
                         </div>
                         <Button

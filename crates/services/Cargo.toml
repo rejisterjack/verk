@@ -12,6 +12,7 @@ bcrypt.workspace = true
 chrono.workspace = true
 csv.workspace = true
 directories.workspace = true
+futures.workspace = true
 hex.workspace = true
 hmac.workspace = true
 keyring.workspace = true

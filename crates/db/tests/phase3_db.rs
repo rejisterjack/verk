@@ -34,8 +34,8 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
         .collect();
     assert_eq!(
         core_tables.len(),
-        165,
-        "Expected 139 reference tables and 26 desktop additions through migration 0013"
+        178,
+        "Expected 139 reference tables and 39 desktop additions through migration 0023"
     );
 
     let required_columns: &[(&str, &[&str])] = &[

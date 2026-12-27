@@ -1,5 +1,6 @@
 import {locale as regionalLocale} from "../lib/localization";
 import { DelegatedWork } from "../components/DelegatedWork";
+import { IsolatedRunsPanel } from "../components/IsolatedRunsPanel";
 import { LocalAssistance } from "../components/WorkspaceControls";
 import { ProposalReview } from "../components/ProposalReview";
 import { ProjectPhases } from "../components/ProjectPhases";
@@ -457,6 +458,7 @@ export function AgentsPage() {
       <div className="verk-scroll-thin flex-1 space-y-5 overflow-auto p-5">
         {team.role !== "GUEST" && <LocalAssistance key={team.id} team={team} />}
         {team.role !== "GUEST" && <DelegatedWork key={"runs-" + team.id} team={team} />}
+        {team.role !== "GUEST" && <IsolatedRunsPanel key={"iso-" + team.id} team={team} />}
         {team.role !== "GUEST" && <ProposalReview key={team.id} team={team} />}
         {/* Claim Form */}
         <section className="rounded-lg border border-separator bg-background p-4">

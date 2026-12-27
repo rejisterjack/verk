@@ -232,5 +232,83 @@
     "method": "GET",
     "path": "/api/teams/{teamId}/agent/context/{snapshotId}",
     "operationId": "get_api_teams_teamid_agent_context_snapshotid"
+  },
+  {
+    "sdkMethod": "getIsolatedRunPolicy",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/agents/isolated/policy",
+    "operationId": "get_api_teams_teamid_agents_isolated_policy"
+  },
+  {
+    "sdkMethod": "updateIsolatedRunPolicy",
+    "method": "PUT",
+    "path": "/api/teams/{teamId}/agents/isolated/policy",
+    "operationId": "put_api_teams_teamid_agents_isolated_policy"
+  },
+  {
+    "sdkMethod": "listIsolatedRuns",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/agents/isolated/runs",
+    "operationId": "get_api_teams_teamid_agents_isolated_runs"
+  },
+  {
+    "sdkMethod": "createIsolatedRun",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/agents/isolated/runs",
+    "operationId": "post_api_teams_teamid_agents_isolated_runs"
+  },
+  {
+    "sdkMethod": "submitIsolatedRunValidation",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/agents/isolated/runs/{runId}/validate",
+    "operationId": "post_api_teams_teamid_agents_isolated_runs_runid_validate"
+  },
+  {
+    "sdkMethod": "decideIsolatedRun",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/agents/isolated/runs/{runId}/decide",
+    "operationId": "post_api_teams_teamid_agents_isolated_runs_runid_decide"
+  },
+  {
+    "sdkMethod": "cancelIsolatedRun",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/agents/isolated/runs/{runId}/cancel",
+    "operationId": "post_api_teams_teamid_agents_isolated_runs_runid_cancel"
+  },
+  {
+    "sdkMethod": "updateDocumentLinks",
+    "method": "PATCH",
+    "path": "/api/teams/{teamId}/documents/{docId}/links",
+    "operationId": "patch_api_teams_teamid_documents_docid_links"
+  },
+  {
+    "sdkMethod": "listReleaseDeployments",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/releases/{releaseId}/deployments",
+    "operationId": "get_api_teams_teamid_releases_releaseid_deployments"
+  },
+  {
+    "sdkMethod": "recordReleaseDeployment",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/releases/{releaseId}/deployments",
+    "operationId": "post_api_teams_teamid_releases_releaseid_deployments"
+  },
+  {
+    "sdkMethod": "getTeamAccessPolicy",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/access-policy",
+    "operationId": "get_api_teams_teamid_access_policy"
+  },
+  {
+    "sdkMethod": "updateTeamAccessPolicy",
+    "method": "PUT",
+    "path": "/api/teams/{teamId}/access-policy",
+    "operationId": "put_api_teams_teamid_access_policy"
+  },
+  {
+    "sdkMethod": "getCustomerDemand",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/customer-demand",
+    "operationId": "get_api_teams_teamid_customer_demand"
   }
 ]

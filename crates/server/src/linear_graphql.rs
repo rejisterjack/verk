@@ -126,7 +126,7 @@ async fn convert(
                 .find(|v| v["id"].as_str() == d.workflow_status_id.as_deref());
             let kind = state
                 .and_then(|v| v["type"].as_str())
-                .unwrap_or_else(|| match d.status.as_str() {
+                .unwrap_or(match d.status.as_str() {
                     "TODO" => "unstarted",
                     "IN_PROGRESS" => "started",
                     "DONE" => "completed",
@@ -626,6 +626,19 @@ impl Query {
     async fn issue(&self, ctx: &Context<'_>, id: String) -> Result<Issue> {
         lookup(ctx, &id).await
     }
+    async fn organization(&self, ctx: &Context<'_>) -> Result<serde_json::Value> {
+        let scope = ctx.data::<Scope>()?;
+        let first = scope
+            .teams
+            .first()
+            .ok_or_else(|| async_graphql::Error::new("Organization unavailable"))?;
+        Ok(serde_json::json!({
+            "id": first.workspace_id,
+            "name": first.name,
+            "urlKey": first.slug,
+            "teamCount": scope.teams.len(),
+        }))
+    }
 }
 async fn lookup(ctx: &Context<'_>, id: &str) -> Result<Issue> {
     let scope = ctx.data::<Scope>()?;
@@ -680,6 +693,44 @@ struct IssueUpdateInput {
 struct IssuePayload {
     success: bool,
     issue: Issue,
+}
+#[derive(SimpleObject)]
+struct DeletePayload {
+    success: bool,
+    entity_id: String,
+}
+#[derive(InputObject)]
+struct ProjectCreateInput {
+    team_id: String,
+    name: String,
+    summary: Option<String>,
+    status: Option<String>,
+    target_date: Option<String>,
+}
+#[derive(InputObject)]
+struct CycleCreateInput {
+    team_id: String,
+    name: Option<String>,
+    starts_at: String,
+    ends_at: String,
+}
+#[derive(InputObject)]
+struct LabelCreateInput {
+    team_id: String,
+    name: String,
+    color: Option<String>,
+}
+#[derive(InputObject)]
+struct CommentUpdateInput {
+    body: String,
+}
+#[derive(InputObject)]
+struct ProjectUpdateInput {
+    team_id: String,
+    name: Option<String>,
+    summary: Option<String>,
+    status: Option<String>,
+    target_date: Option<String>,
 }
 fn patch(value: MaybeUndefined<String>) -> Option<Option<String>> {
     match value {
@@ -791,6 +842,128 @@ impl Mutation {
             success: true,
             issue: as_node(ctx, &actor, dto).await?,
         })
+    }
+    async fn issue_delete(&self, ctx: &Context<'_>, id: String) -> Result<DeletePayload> {
+        let s = ctx.data::<AppServices>()?;
+        let (actor, old) = ctx.data::<Scope>()?.issue(s, &id).await?;
+        issues::delete_issue(
+            &s.db,
+            &actor,
+            &old.id,
+            false,
+            s.config.webhook_allow_private,
+        )
+        .await?;
+        Ok(DeletePayload {
+            success: true,
+            entity_id: old.id,
+        })
+    }
+    async fn project_create(
+        &self,
+        ctx: &Context<'_>,
+        input: ProjectCreateInput,
+    ) -> Result<serde_json::Value> {
+        let s = ctx.data::<AppServices>()?;
+        let actor = ctx.data::<Scope>()?.resolve(s, &input.team_id).await?;
+        let project = verk_services::planning::create_project(
+            &s.db,
+            &actor,
+            &input.name,
+            input.summary.as_deref(),
+            input.status.as_deref(),
+            None,
+            input.target_date.as_deref(),
+            s.config.webhook_allow_private,
+        )
+        .await?;
+        Ok(serde_json::json!({ "success": true, "project": project }))
+    }
+    async fn cycle_create(
+        &self,
+        ctx: &Context<'_>,
+        input: CycleCreateInput,
+    ) -> Result<serde_json::Value> {
+        let s = ctx.data::<AppServices>()?;
+        let actor = ctx.data::<Scope>()?.resolve(s, &input.team_id).await?;
+        let cycle = verk_services::planning::create_cycle(
+            &s.db,
+            &actor,
+            input.name.as_deref().unwrap_or("Cycle"),
+            &input.starts_at,
+            &input.ends_at,
+            false,
+        )
+        .await?;
+        Ok(serde_json::json!({ "success": true, "cycle": cycle }))
+    }
+    async fn label_create(
+        &self,
+        ctx: &Context<'_>,
+        input: LabelCreateInput,
+    ) -> Result<serde_json::Value> {
+        let s = ctx.data::<AppServices>()?;
+        let actor = ctx.data::<Scope>()?.resolve(s, &input.team_id).await?;
+        let label = verk_services::issues::create_label(
+            &s.db,
+            &actor,
+            &input.name,
+            Some(input.color.as_deref().unwrap_or("#6366f1")),
+            None,
+        )
+        .await?;
+        Ok(serde_json::json!({ "success": true, "issueLabel": label }))
+    }
+    async fn comment_update(
+        &self,
+        ctx: &Context<'_>,
+        id: String,
+        input: CommentUpdateInput,
+    ) -> Result<CommentPayload> {
+        let s = ctx.data::<AppServices>()?;
+        let scope = ctx.data::<Scope>()?;
+        for t in &scope.teams {
+            let actor = scope.resolve(s, &t.id).await?;
+            if let Ok(updated) =
+                verk_services::issues_extra::update_comment(&s.db, &actor, &id, &input.body).await
+            {
+                return Ok(CommentPayload {
+                    success: true,
+                    comment: node(updated)?,
+                });
+            }
+        }
+        Err(async_graphql::Error::new("Comment unavailable"))
+    }
+    async fn project_update(
+        &self,
+        ctx: &Context<'_>,
+        id: String,
+        input: ProjectUpdateInput,
+    ) -> Result<serde_json::Value> {
+        let s = ctx.data::<AppServices>()?;
+        let actor = ctx.data::<Scope>()?.resolve(s, &input.team_id).await?;
+        let mut patch = serde_json::Map::new();
+        if let Some(name) = input.name {
+            patch.insert("name".into(), serde_json::Value::String(name));
+        }
+        if let Some(summary) = input.summary {
+            patch.insert("summary".into(), serde_json::Value::String(summary));
+        }
+        if let Some(status) = input.status {
+            patch.insert("status".into(), serde_json::Value::String(status));
+        }
+        if let Some(target_date) = input.target_date {
+            patch.insert("targetDate".into(), serde_json::Value::String(target_date));
+        }
+        let project = verk_services::phase4_areas5_12::update_project(
+            &s.db,
+            &actor,
+            &id,
+            serde_json::Value::Object(patch),
+        )
+        .await?;
+        Ok(serde_json::json!({ "success": true, "project": project }))
     }
 }
 pub async fn handler(

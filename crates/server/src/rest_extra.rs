@@ -522,8 +522,10 @@ pub async fn public_customer_progress_post(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let token = body["token"].as_str().unwrap_or("");
-    if let Some(value)=body["updatesEnabled"].as_bool(){
-        return Ok(Json(verk_services::identity_extra::progress(&services.db,token,Some(value)).await?))
+    if let Some(value) = body["updatesEnabled"].as_bool() {
+        return Ok(Json(
+            verk_services::identity_extra::progress(&services.db, token, Some(value)).await?,
+        ));
     }
     Ok(Json(lookup_customer_progress(&services.db, token).await?))
 }
@@ -720,4 +722,39 @@ pub async fn dashboards_create(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(dash)))
+}
+
+pub async fn document_links(
+    State(services): State<AppServices>,
+    Path((team, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(change): Json<verk_services::knowledge::LinkChange>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team, Role::Member).await?;
+    let revision = parse_if_match(&headers).ok_or_else(|| {
+        verk_domain::DomainError::validation("If-Match is required for link changes")
+    })?;
+    Ok(Json(
+        json!({"document":verk_services::knowledge::change_link(&services.db,&actor,&id,revision,change).await?}),
+    ))
+}
+pub async fn document_markdown(
+    State(services): State<AppServices>,
+    Path((team, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let actor = authenticate_team(&services, &headers, &team, Role::Guest).await?;
+    let content = verk_services::knowledge::export_document(&services.db, &actor, &id).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=document.md",
+            ),
+        ],
+        content,
+    )
+        .into_response())
 }

@@ -1246,7 +1246,7 @@ pub async fn run_insight_report(
     actor: &TeamActor,
     report_id: &str,
 ) -> DomainResult<Value> {
-    crate::dashboards::run(db,actor,report_id).await
+    crate::dashboards::run(db, actor, report_id).await
 }
 
 pub async fn delete_insight_report(
@@ -1256,12 +1256,15 @@ pub async fn delete_insight_report(
 ) -> DomainResult<()> {
     assert_role(actor.role, Role::Member)?;
     let mut tx = db.begin_write().await?;
-    let res = sqlx::query(r#"DELETE FROM "InsightReport" WHERE "id" = ? AND "teamId" = ? AND "ownerId"=?"#)
-        .bind(report_id)
-        .bind(&actor.team_id).bind(&actor.principal.user_id)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let res = sqlx::query(
+        r#"DELETE FROM "InsightReport" WHERE "id" = ? AND "teamId" = ? AND "ownerId"=?"#,
+    )
+    .bind(report_id)
+    .bind(&actor.team_id)
+    .bind(&actor.principal.user_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
     if res.rows_affected() == 0 {
         return Err(DomainError::not_found("Insight report not found"));
@@ -1276,12 +1279,14 @@ pub async fn delete_dashboard(
 ) -> DomainResult<()> {
     assert_role(actor.role, Role::Member)?;
     let mut tx = db.begin_write().await?;
-    let res = sqlx::query(r#"DELETE FROM "Dashboard" WHERE "id" = ? AND "teamId" = ? AND "ownerId"=?"#)
-        .bind(dashboard_id)
-        .bind(&actor.team_id).bind(&actor.principal.user_id)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let res =
+        sqlx::query(r#"DELETE FROM "Dashboard" WHERE "id" = ? AND "teamId" = ? AND "ownerId"=?"#)
+            .bind(dashboard_id)
+            .bind(&actor.team_id)
+            .bind(&actor.principal.user_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
     if res.rows_affected() == 0 {
         return Err(DomainError::not_found("Dashboard not found"));
@@ -1307,7 +1312,8 @@ pub async fn delete_dashboard_widget(
     .bind(widget_id)
     .bind(dashboard_id)
     .bind(dashboard_id)
-    .bind(&actor.team_id).bind(&actor.principal.user_id)
+    .bind(&actor.team_id)
+    .bind(&actor.principal.user_id)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;

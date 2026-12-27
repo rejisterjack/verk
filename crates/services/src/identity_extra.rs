@@ -225,12 +225,12 @@ pub async fn list_integration_credentials(
 }
 
 /// Public Customer Progress lookup by bearer share token (`POST /api/customer-progress`).
-pub async fn lookup_customer_progress(db:&Database,token:&str)->DomainResult<Value>{
-    progress(db,token,None).await
+pub async fn lookup_customer_progress(db: &Database, token: &str) -> DomainResult<Value> {
+    progress(db, token, None).await
 }
-pub async fn progress(db:&Database,token:&str,permission:Option<bool>)->DomainResult<Value>{
-    let now=now_ms();
-    let mut tx=db.begin_write().await?;
+pub async fn progress(db: &Database, token: &str, permission: Option<bool>) -> DomainResult<Value> {
+    let now = now_ms();
+    let mut tx = db.begin_write().await?;
     let (id,body,status,issue,project,mut enabled):(String,String,String,Option<String>,Option<String>,bool)=sqlx::query_as(
         "SELECT r.id,r.body,r.status,i.status,p.status,r.updatesEnabled FROM CustomerRequest r JOIN Customer c ON c.id=r.customerId
          LEFT JOIN Issue i ON i.id=r.issueId AND i.teamId=c.teamId AND i.visibility='TEAM' AND i.archivedAt IS NULL
@@ -239,14 +239,18 @@ pub async fn progress(db:&Database,token:&str,permission:Option<bool>)->DomainRe
          AND (r.issueId IS NULL OR (i.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=i.id AND d.purgedAt IS NULL)))
          AND (r.projectId IS NULL OR p.id IS NOT NULL)")
         .bind(sha256_hex(token)).bind(now).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?.ok_or_else(||DomainError::not_found("Progress link expired or revoked"))?;
-    if let Some(value)=permission && value!=enabled{
+    if let Some(value) = permission
+        && value != enabled
+    {
         sqlx::query("UPDATE CustomerRequest SET updatesEnabled=?,revision=revision+1,updatedAt=? WHERE id=?")
             .bind(value).bind(now).bind(&id).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
-        enabled=value;
+        enabled = value;
     }
     let updates:Vec<(String,String,i64)>=sqlx::query_as("SELECT status,body,createdAt FROM CustomerRequestUpdate WHERE requestId=? AND published=1 AND withdrawnAt IS NULL ORDER BY createdAt DESC,id DESC LIMIT 100")
       .bind(&id).fetch_all(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
-    Ok(json!({"id":id,"body":body,"status":status,"issueStatus":issue,"projectStatus":project,"updatesEnabled":enabled,
-       "updates":updates.into_iter().map(|(status,body,created)|json!({"body":body,"status":status,"createdAt":ms_to_iso(created)})).collect::<Vec<_>>() }))
+    Ok(
+        json!({"id":id,"body":body,"status":status,"issueStatus":issue,"projectStatus":project,"updatesEnabled":enabled,
+       "updates":updates.into_iter().map(|(status,body,created)|json!({"body":body,"status":status,"createdAt":ms_to_iso(created)})).collect::<Vec<_>>() }),
+    )
 }
