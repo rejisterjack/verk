@@ -155,8 +155,48 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
     assert_eq!(bulk["succeeded"], 1);
 
     // 3. GitHub PR webhook links ALP-1
+    // GitHub webhooks must NOT match a missing repository or unconfigured Team.githubRepo.
+    let unmapped_payload = json!({
+        "action": "opened",
+        "pull_request": {
+            "title": "Fix ALP-1 edge case",
+            "body": "Closes ALP-1",
+            "html_url": "https://github.com/acme/repo/pull/42",
+            "merged": false,
+            "head": { "ref": "fix/alp-1" }
+        }
+    })
+    .to_string();
+    let unmapped_sig = sign_webhook_payload("unused", &unmapped_payload);
+    let (st, _, unmapped_txt) = call_app(
+        &app,
+        "POST",
+        "/api/github/webhook",
+        None,
+        &[
+            ("x-github-event", "pull_request"),
+            ("x-hub-signature-256", &unmapped_sig),
+        ],
+        Some(unmapped_payload),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let unmapped: Value = serde_json::from_str(&unmapped_txt).unwrap();
+    assert_eq!(unmapped["linked"], 0);
+
+    let mut tx = services.db.begin_write().await.unwrap();
+    sqlx::query(
+        r#"UPDATE "Team" SET "githubMergeCompletes"=1, "githubRepo"='acme/repo' WHERE "id"=$1"#,
+    )
+    .bind(&t1_id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
     let gh_payload = json!({
         "action": "opened",
+        "repository": { "full_name": "acme/repo" },
         "pull_request": {
             "title": "Fix ALP-1 edge case",
             "body": "Closes ALP-1",
@@ -182,16 +222,6 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
     assert_eq!(st, StatusCode::OK);
     let gh: Value = serde_json::from_str(&gh_txt).unwrap();
     assert_eq!(gh["linked"], 1);
-
-    let mut tx = services.db.begin_write().await.unwrap();
-    sqlx::query(
-        r#"UPDATE "Team" SET "githubMergeCompletes"=1, "githubRepo"='acme/repo' WHERE "id"=$1"#,
-    )
-    .bind(&t1_id)
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
 
     for (repo, completed) in [("acme/other", 0), ("acme/repo", 1), ("acme/repo", 0)] {
         let payload = json!({

@@ -5,8 +5,8 @@ use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use verk_services::AppServices;
 
 use crate::{
-    collab, graphql, mcp, rest, rest_completion, rest_extra, rest_inbound, rest_phase4,
-    rest_phase4_b, rest_wave2, rest_workspace,
+    collab, graphql, mcp, rest, rest_completion, rest_extra, rest_github, rest_inbound,
+    rest_phase4, rest_phase4_b, rest_wave2, rest_workspace,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
@@ -432,6 +432,33 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/sentry", POST => rest_completion::sentry_intake_post);
     route!(builder, "/api/slack/command", POST => rest_completion::slack_command_post);
     route!(builder, "/api/slack/interactivity", POST => rest_completion::slack_interactivity_post);
+
+    // GitHub Desktop integration (owner-session workspace routes + team/issue development routes)
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github", GET => rest_github::github_status_get);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/attempts", POST => rest_github::github_attempt_create);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/attempts/{attemptId}", GET => rest_github::github_attempt_get, DELETE => rest_github::github_attempt_cancel);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/attempts/{attemptId}/confirm", POST => rest_github::github_attempt_confirm);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/installations/refresh", POST => rest_github::github_installations_refresh);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/installations/{installationId}/repositories", GET => rest_github::github_installation_repos_get);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/repositories/preview", POST => rest_github::github_repository_preview);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/repositories", PUT => rest_github::github_repository_upsert);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/repositories/{repositoryId}", DELETE => rest_github::github_repository_delete);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/sync", POST => rest_github::github_sync_post);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/pause", POST => rest_github::github_pause_post);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/resume", POST => rest_github::github_resume_post);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/disconnect", POST => rest_github::github_disconnect_post);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/dashboard", GET => rest_github::github_dashboard_get);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/import/preview", POST => rest_github::github_import_preview_post);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/github/import/run", POST => rest_github::github_import_run_post);
+
+    route!(builder, "/api/teams/{teamId}/issues/{issueId}/development", GET => rest_github::issue_development_get);
+    route!(builder, "/api/teams/{teamId}/issues/{issueId}/development/link", POST => rest_github::issue_development_link_post);
+    route!(builder, "/api/teams/{teamId}/issues/{issueId}/development/references/{referenceId}/confirm", POST => rest_github::issue_development_ref_confirm);
+    route!(builder, "/api/teams/{teamId}/issues/{issueId}/development/references/{referenceId}/ignore", POST => rest_github::issue_development_ref_ignore);
+    route!(builder, "/api/teams/{teamId}/issues/{issueId}/development/references/{referenceId}", PATCH => rest_github::issue_development_ref_patch, DELETE => rest_github::issue_development_ref_delete);
+    route!(builder, "/api/teams/{teamId}/issues/{issueId}/development/opt-out", PUT => rest_github::issue_development_opt_out_put);
+    route!(builder, "/api/teams/{teamId}/integrations/github/policy", GET => rest_github::team_github_policy_get, PUT => rest_github::team_github_policy_put);
+    route!(builder, "/api/teams/{teamId}/integrations/github/policy/preview", POST => rest_github::team_github_policy_preview_post);
 
     builder.finish()
 }

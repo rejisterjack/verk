@@ -308,6 +308,7 @@ function ReviewBody({
         <div className="min-w-0 break-all">
           <p className={hint}>
             {r.repository} #{r.externalNumber} · {r.baseSha.slice(0, 10)} → {r.headSha.slice(0, 10)}
+            {r.provider === "github" && " · GitHub PR (local approval gate pinned to head SHA)"}
           </p>
           <h2 className="mt-1 text-base font-semibold">{r.title}</h2>
         </div>

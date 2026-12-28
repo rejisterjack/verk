@@ -3,6 +3,7 @@ import { useKeyMap, keyLabel, editing } from "../lib/shortcuts";
 import { IssueHierarchy, DescriptionEditor } from "../components/IssueHierarchy";
 import { IssueCollaboration } from "../components/IssueCollaboration";
 import { IssueComposer } from "../components/IssueComposer";
+import { IssueDevelopmentPanel } from "../components/IssueDevelopmentPanel";
 import { IssueSchedule } from "../components/IssueSchedule";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
@@ -1366,6 +1367,12 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
               />
               <IssueCollaboration
                 key={selected.id}
+                team={team}
+                issueId={selected.id}
+                editable={team.role !== "GUEST" && !selected.archivedAt}
+              />
+              <IssueDevelopmentPanel
+                key={"dev-" + selected.id}
                 team={team}
                 issueId={selected.id}
                 editable={team.role !== "GUEST" && !selected.archivedAt}

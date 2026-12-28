@@ -1041,6 +1041,91 @@ pub(crate) async fn automated_update_tx(
     Ok(event)
 }
 
+/// Applies an opt-in GitHub workflow status transition inside an existing write transaction,
+/// enforcing optimistic concurrency (`expected_revision`), workflow status pairing, all Rust
+/// triggers, domain event creation, and a clear `"IssueActivity"` explanation.
+pub(crate) async fn apply_github_status_transition_tx(
+    tx: &mut verk_db::WriteTx,
+    issue_id: &str,
+    team_id: &str,
+    workflow_status_id: &str,
+    expected_revision: i64,
+    actor_user_id: &str,
+    reason: &str,
+) -> DomainResult<(i64, crate::events::DomainEventRecord)> {
+    let old = sqlx::query_as::<_, IssueRow>(&format!(
+        r#"{ISSUE_SELECT} WHERE id=$1 AND "teamId"=$2 AND "archivedAt" IS NULL"#
+    ))
+    .bind(issue_id)
+    .bind(team_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?
+    .ok_or_else(|| DomainError::not_found("Issue unavailable"))?;
+
+    if old.revision != expected_revision {
+        return Err(DomainError::conflict(
+            "Issue changed concurrently",
+            Some(old.revision),
+        ));
+    }
+
+    let wf: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT "name", "type" FROM "WorkflowStatus" WHERE "id" = $1 AND "teamId" = $2"#,
+    )
+    .bind(workflow_status_id)
+    .bind(team_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let (wf_name, wf_type) = wf.ok_or_else(|| {
+        DomainError::validation("Configured GitHub workflow status not found for team")
+    })?;
+    let coarse_status = match wf_type.as_str() {
+        "backlog" => "BACKLOG",
+        "unstarted" => "TODO",
+        "started" => "IN_PROGRESS",
+        "completed" => "DONE",
+        "canceled" => "CANCELLED",
+        _ => "IN_PROGRESS",
+    };
+
+    let patch = UpdateIssueInput {
+        status: Some(coarse_status.to_string()),
+        workflow_status_id: Some(workflow_status_id.to_string()),
+        revision: Some(expected_revision),
+        ..Default::default()
+    };
+
+    let mut event = apply_update_tx(tx, &old, patch, Some(actor_user_id)).await?;
+    event.payload["automated"] = Value::Bool(true);
+    event.payload["source"] = Value::String("github".to_string());
+    sqlx::query(r#"UPDATE "DomainEvent" SET payload=$1 WHERE id=$2"#)
+        .bind(event.payload.to_string())
+        .bind(&event.id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO "IssueActivity" ("id", "issueId", "actorId", "field", "fromValue", "toValue", "createdAt")
+        VALUES ($1, $2, $3, 'github_automation', $4, $5, $6)
+        "#,
+    )
+    .bind(new_id())
+    .bind(issue_id)
+    .bind(actor_user_id)
+    .bind(&old.status)
+    .bind(format!("{wf_name} ({reason})"))
+    .bind(now_ms())
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+
+    Ok((old.revision + 1, event))
+}
+
 async fn apply_update_tx(
     tx: &mut verk_db::WriteTx,
     old: &IssueRow,

@@ -28,11 +28,64 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
         .collect();
     assert_eq!(
         core_tables.len(),
-        178,
-        "Expected 139 reference tables and 39 desktop additions through migration 0023"
+        189,
+        "Expected 139 reference tables, 39 desktop additions through migration 0023, and 11 GitHub desktop tables"
     );
 
     let required_columns: &[(&str, &[&str])] = &[
+        (
+            "GitHubConnection",
+            &[
+                "workspaceId",
+                "ownerUserId",
+                "githubUserId",
+                "credentialNamespace",
+                "generation",
+                "state",
+            ],
+        ),
+        (
+            "GitHubRepository",
+            &[
+                "workspaceId",
+                "githubRepoId",
+                "teamId",
+                "projectId",
+                "mappingGeneration",
+            ],
+        ),
+        (
+            "GitHubPullRequest",
+            &[
+                "repositoryId",
+                "number",
+                "headSha",
+                "reviewSummaryState",
+                "checkSummaryState",
+            ],
+        ),
+        (
+            "GitHubIssueReference",
+            &[
+                "issueId",
+                "pullRequestId",
+                "providerObjectKey",
+                "provenance",
+                "status",
+            ],
+        ),
+        (
+            "GitHubSyncState",
+            &["connectionId", "resource", "nextRunAt", "leaseGeneration"],
+        ),
+        (
+            "GitHubTeamPolicy",
+            &["teamId", "killSwitch", "ruleVersion", "completionMode"],
+        ),
+        (
+            "GitHubEffect",
+            &["issueId", "transitionKey", "ruleKind", "outcome"],
+        ),
         (
             "EffectReceipt",
             &[

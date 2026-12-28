@@ -11,6 +11,7 @@ use verk_domain::{DomainError, DomainResult, new_id};
 const MIGRATIONS: &[&str] = &[
     include_str!("../postgres/0001_initial.sql"),
     include_str!("../postgres/0002_notifications.sql"),
+    include_str!("../postgres/0003_github_desktop.sql"),
 ];
 
 #[derive(Clone)]

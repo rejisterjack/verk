@@ -143,15 +143,71 @@ async fn link_merge_requests(
     let mut completed = 0;
     for (key, number) in keys {
         let mut tx = db.begin_write().await?;
-        let matches: Vec<(String,String,bool)> = sqlx::query_as(r#"
-            SELECT i."id", i."teamId", CASE WHEN $1 = 'github_pr' THEN t."githubMergeCompletes"<>0 ELSE true END
-            FROM "Issue" i JOIN "Team" t ON t."id"=i."teamId"
-            WHERE upper(t."key") = $2 AND i."number" = $3 AND i."archivedAt" IS NULL
-            AND (nullif(CASE WHEN $4 = 'github_pr' THEN t."githubRepo" ELSE t."gitlabProject" END, '') IS NULL
-              OR lower(CASE WHEN $5 = 'github_pr' THEN t."githubRepo" ELSE t."gitlabProject" END) = lower($6))
-            LIMIT 2"#)
-            .bind(kind).bind(&key).bind(number).bind(kind).bind(kind).bind(repository)
-            .fetch_all(tx.conn()).await.map_err(|e| DomainError::Internal(e.to_string()))?;
+        let matches: Vec<(String, String, bool)> = if kind == "github_pr" {
+            let Some(repo_name) = repository.map(str::trim).filter(|r| !r.is_empty()) else {
+                tx.rollback().await?;
+                continue;
+            };
+            // Reconcile GitHub desktop connections: require a verified mapped GitHubRepository
+            // (and active connected state — never let a legacy webhook bypass pause or revocation!).
+            // When a workspace has no GitHubConnection at all, require an explicit non-empty Team.githubRepo match.
+            sqlx::query_as(
+                r#"
+                SELECT i."id", i."teamId",
+                       CASE WHEN EXISTS(SELECT 1 FROM "GitHubConnection" c WHERE c."workspaceId" = t."workspaceId")
+                            THEN COALESCE((SELECT p."enableMergedCompletion" <> 0 AND p."killSwitch" = 0 FROM "GitHubTeamPolicy" p WHERE p."teamId" = t."id"), false)
+                            ELSE t."githubMergeCompletes" <> 0
+                       END
+                FROM "Issue" i
+                JOIN "Team" t ON t."id" = i."teamId"
+                WHERE upper(t."key") = $1
+                  AND i."number" = $2
+                  AND i."archivedAt" IS NULL
+                  AND (
+                      EXISTS (
+                          SELECT 1
+                          FROM "GitHubRepository" r
+                          JOIN "GitHubConnection" c ON c."id" = r."connectionId"
+                          WHERE r."teamId" = t."id"
+                            AND r."enabled" = 1
+                            AND r."ownerTransferPending" = 0
+                            AND c."state" = 'connected'
+                            AND lower(r."fullName") = lower($3)
+                            AND (r."projectId" IS NULL OR r."projectId" = i."projectId")
+                      )
+                      OR (
+                          NOT EXISTS (SELECT 1 FROM "GitHubConnection" c WHERE c."workspaceId" = t."workspaceId")
+                          AND nullif(trim(t."githubRepo"), '') IS NOT NULL
+                          AND lower(t."githubRepo") = lower($3)
+                      )
+                  )
+                LIMIT 2
+                "#,
+            )
+            .bind(&key)
+            .bind(number)
+            .bind(repo_name)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?
+        } else {
+            // Keep GitLab isolated with its existing matching behavior.
+            sqlx::query_as(
+                r#"
+                SELECT i."id", i."teamId", true
+                FROM "Issue" i JOIN "Team" t ON t."id" = i."teamId"
+                WHERE upper(t."key") = $1 AND i."number" = $2 AND i."archivedAt" IS NULL
+                  AND (nullif(t."gitlabProject", '') IS NULL OR lower(t."gitlabProject") = lower($3))
+                LIMIT 2
+                "#,
+            )
+            .bind(&key)
+            .bind(number)
+            .bind(repository)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?
+        };
         let [(issue, team, auto_complete)] = matches.as_slice() else {
             tx.rollback().await?;
             continue;

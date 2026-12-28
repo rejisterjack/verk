@@ -81,22 +81,45 @@ pub async fn upsert_code_review(
     let id = new_id();
     let mut tx = db.begin_write().await?;
     if provider != "local" {
-        let authorized: bool = sqlx::query_scalar(
-            r#"SELECT EXISTS(SELECT 1 FROM "Team" t
-          JOIN "ExtensionInstallation" e ON e."workspaceId"=t."workspaceId"
-          WHERE t.id=$1 AND e.provider=$2 AND e.status='active'
-          AND (CASE e.provider WHEN 'github' THEN t."githubRepo" ELSE t."gitlabProject" END)=$3
-          AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(e."grantedScopesJson"::jsonb) AS elements(value) WHERE value='reviews:write'))"#,
-        )
-        .bind(&actor.team_id)
-        .bind(&provider)
-        .bind(repo)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(storage)?;
+        let authorized: bool = if provider == "github" {
+            sqlx::query_scalar(
+                r#"SELECT EXISTS(
+                    SELECT 1 FROM "GitHubRepository" r
+                    JOIN "GitHubConnection" c ON c."id" = r."connectionId"
+                    WHERE r."teamId" = $1 AND r."enabled" = 1 AND r."ownerTransferPending" = 0
+                      AND c."state" = 'connected' AND lower(r."fullName") = lower($3)
+                ) OR EXISTS(
+                    SELECT 1 FROM "Team" t
+                    JOIN "ExtensionInstallation" e ON e."workspaceId"=t."workspaceId"
+                    WHERE t.id=$1 AND e.provider=$2 AND e.status='active'
+                    AND t."githubRepo"=$3
+                    AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(e."grantedScopesJson"::jsonb) AS elements(value) WHERE value='reviews:write')
+                )"#,
+            )
+            .bind(&actor.team_id)
+            .bind(&provider)
+            .bind(repo)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(storage)?
+        } else {
+            sqlx::query_scalar(
+                r#"SELECT EXISTS(SELECT 1 FROM "Team" t
+              JOIN "ExtensionInstallation" e ON e."workspaceId"=t."workspaceId"
+              WHERE t.id=$1 AND e.provider=$2 AND e.status='active'
+              AND t."gitlabProject"=$3
+              AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(e."grantedScopesJson"::jsonb) AS elements(value) WHERE value='reviews:write'))"#,
+            )
+            .bind(&actor.team_id)
+            .bind(&provider)
+            .bind(repo)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(storage)?
+        };
         if !authorized {
             return Err(DomainError::forbidden(
-                "Authorize this repository in workspace extensions first",
+                "Authorize this repository in workspace extensions or GitHub settings first",
             ));
         }
     }

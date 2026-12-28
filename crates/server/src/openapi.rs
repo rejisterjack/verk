@@ -391,6 +391,81 @@ fn workflow_contract(op: &mut Value, method: &str, path: &str) {
         }
         ("access-policy", "put") => "Update team hierarchy, domain allowlist, and invite delegates",
         ("customer-demand", "get") => "Aggregate deduplicated customer demand by issue and project",
+        ("integrations/github", "get") => {
+            "Get sanitized GitHub App connection status, installations, repositories, and sync health (Owner session)"
+        }
+        ("integrations/github/attempts", "post") => {
+            "Start GitHub App device authorization flow (Owner session)"
+        }
+        ("integrations/github/attempts/{attemptId}", "get") => {
+            "Poll GitHub App device authorization attempt status"
+        }
+        ("integrations/github/attempts/{attemptId}", "delete") => {
+            "Cancel an active GitHub device authorization attempt"
+        }
+        ("integrations/github/attempts/{attemptId}/confirm", "post") => {
+            "Explicitly confirm the returned GitHub account and store encrypted grant"
+        }
+        ("integrations/github/installations/refresh", "post") => {
+            "Refresh accessible GitHub App installations"
+        }
+        ("integrations/github/installations/{installationId}/repositories", "get") => {
+            "Search accessible repositories for a GitHub installation"
+        }
+        ("integrations/github/repositories/preview", "post") => {
+            "Preview repository mapping scope, sync range, and disclosure"
+        }
+        ("integrations/github/repositories", "put") => {
+            "Create or update a workspace repository mapping (1 repo -> 1 team)"
+        }
+        ("integrations/github/repositories/{repositoryId}", "delete") => {
+            "Remove a repository mapping and purge derived private data"
+        }
+        ("integrations/github/sync", "post") => {
+            "Trigger immediate GitHub repository sync or historical backfill"
+        }
+        ("integrations/github/pause", "post") => "Pause GitHub sync while preserving mappings",
+        ("integrations/github/resume", "post") => "Resume paused GitHub sync",
+        ("integrations/github/disconnect", "post") => {
+            "Disconnect GitHub, revoke stored tokens, and purge derived private data"
+        }
+        ("integrations/github/dashboard", "get") => {
+            "Get GitHub development dashboard, inbox signals, and flow metrics"
+        }
+        ("integrations/github/import/preview", "post") => {
+            "Dry-run preview of one-way GitHub Issues import"
+        }
+        ("integrations/github/import/run", "post") => "Run resumable one-way GitHub Issues import",
+        ("issues/{issueId}/development", "get") => {
+            "Get issue Development panel: branch suggestion, linked/suggested PRs, reviews, and checks"
+        }
+        ("issues/{issueId}/development/link", "post") => {
+            "Manually link a GitHub pull request to an issue"
+        }
+        ("issues/{issueId}/development/references/{referenceId}/confirm", "post") => {
+            "Confirm a suggested pull request link"
+        }
+        ("issues/{issueId}/development/references/{referenceId}/ignore", "post") => {
+            "Ignore a suggested pull request link (survives resync)"
+        }
+        ("issues/{issueId}/development/references/{referenceId}", "patch") => {
+            "Update Primary/Required flags on a confirmed pull request link"
+        }
+        ("issues/{issueId}/development/references/{referenceId}", "delete") => {
+            "Unlink a pull request from an issue (survives resync)"
+        }
+        ("issues/{issueId}/development/opt-out", "put") => {
+            "Toggle per-issue opt-out from GitHub workflow automation"
+        }
+        ("integrations/github/policy", "get") => {
+            "Get team opt-in GitHub workflow automation policy and recent effects"
+        }
+        ("integrations/github/policy", "put") => {
+            "Update team opt-in GitHub workflow automation policy or kill switch"
+        }
+        ("integrations/github/policy/preview", "post") => {
+            "Dry-run preview of GitHub workflow automation transitions"
+        }
         _ => return,
     };
     op["summary"] = json!(summary);

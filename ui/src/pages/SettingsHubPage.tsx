@@ -6,6 +6,7 @@ import { OperationsConsole } from "../components/OperationsConsole";
 import { WorkspaceControls } from "../components/WorkspaceControls";
 import { WorkspaceDirectory } from "../components/WorkspaceDirectory";
 import { DataTransfer } from "../components/DataTransfer";
+import { GitHubIntegrationPanel } from "../components/GitHubIntegrationPanel";
 import { LoadError } from "../components/UI";
 import { useReportError } from "../components/Toast";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
@@ -374,6 +375,8 @@ export function SettingsHubPage() {
 
             {tab === "integrations" && (
               <>
+                <GitHubIntegrationPanel team={team} />
+
                 <section className="rounded-lg border border-separator bg-background p-5">
                   <h2 className="text-[14px] font-semibold text-foreground">
                     MCP OAuth 2.1 (No API key required)

@@ -11,6 +11,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Team } from "../lib/api";
 import { useAppearance } from "../lib/appearance";
+import { GitHubIntegrationPanel, type GitHubStatusResponse } from "../components/GitHubIntegrationPanel";
 import { IconEye, IconEyeOff, IconMoon, IconSun } from "../components/Icons";
 import { Button } from "../components/UI";
 
@@ -431,6 +432,7 @@ export function OnboardingPage() {
   const [key, setKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [createdTeam, setCreatedTeam] = useState<Team | null>(null);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -446,6 +448,18 @@ export function OnboardingPage() {
         }),
       });
       await qc.invalidateQueries({ queryKey: ["me"] });
+      // Offer optional post-setup GitHub connection only when a GitHub App registration is configured.
+      try {
+        const gh = await apiFetch<GitHubStatusResponse>(
+          `/api/workspaces/${encodeURIComponent(res.team.workspaceId)}/integrations/github`,
+        );
+        if (gh.configured && (!gh.connection || gh.connection.state === "disconnected")) {
+          setCreatedTeam(res.team);
+          return;
+        }
+      } catch {
+        // Never block workspace onboarding for a GitHub check failure.
+      }
       navigate(`/t/${res.team.slug}/issues`);
     } catch (err) {
       setError(userMessage(err, "Failed to create team"));
@@ -453,6 +467,26 @@ export function OnboardingPage() {
       setBusy(false);
     }
   };
+
+  if (createdTeam) {
+    return (
+      <AuthShell wide>
+        <h1 className="text-center text-[22px] font-semibold tracking-tight">
+          Connect GitHub (optional)
+        </h1>
+        <p className="mt-2 mb-5 text-center text-[13px] text-muted">
+          Your team <strong>{createdTeam.name}</strong> is ready. Connect GitHub now to see pull
+          requests and checks on issues, or skip and connect anytime in Settings.
+        </p>
+        <GitHubIntegrationPanel
+          team={createdTeam}
+          compactOnboarding
+          onSkipOnboarding={() => navigate(`/t/${createdTeam.slug}/issues`)}
+          onFinishOnboarding={() => navigate(`/t/${createdTeam.slug}/issues`)}
+        />
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell wide>

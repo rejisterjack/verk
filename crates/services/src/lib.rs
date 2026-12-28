@@ -16,6 +16,7 @@ pub mod embeddings;
 pub mod entitlements;
 pub mod events;
 pub mod federated_auth;
+pub mod github;
 pub mod google;
 pub mod governance;
 pub mod identity_extra;
