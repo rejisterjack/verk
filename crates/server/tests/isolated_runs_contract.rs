@@ -39,7 +39,7 @@ async fn req(
 
 #[tokio::test]
 async fn isolated_coding_runs_enforce_allowlist_branches_redaction_and_independent_approval() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
 
     // Owner registers and creates a team + issue
@@ -258,7 +258,7 @@ async fn isolated_coding_runs_enforce_allowlist_branches_redaction_and_independe
 
 #[tokio::test]
 async fn solo_owner_session_can_approve_validated_isolated_runs_without_a_second_user() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
 
     let (st, owner_cookie, _) = req(

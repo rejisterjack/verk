@@ -42,7 +42,7 @@ async fn send_json(
 
 #[tokio::test]
 async fn saml_passkeys_sso_and_discovery_contracts_work_and_reject_tampering() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(&services.db, "Owner", "owner@verk.local", "password123")
         .await
         .unwrap();
@@ -293,7 +293,7 @@ async fn saml_passkeys_sso_and_discovery_contracts_work_and_reject_tampering() {
 
 #[tokio::test]
 async fn phase4_completion_routes_enforce_contracts_and_inbound_signatures() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(&services.db, "Admin", "admin@verk.local", "password123")
         .await
         .unwrap();

@@ -29,7 +29,7 @@ pub fn sha256_hex(input: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Current UTC epoch time in integer milliseconds (the canonical SQLite timestamp representation).
+/// Current UTC epoch time in integer milliseconds (the canonical PostgreSQL timestamp representation).
 pub fn now_ms() -> i64 {
     Utc::now().timestamp_millis()
 }

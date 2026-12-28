@@ -60,6 +60,9 @@ test("reviews require a decision and preserve concurrent issue edits", async ({
   );
   await expect(
     sdk.reviewProposal(team, proposal.id, "APPROVED"),
+  ).resolves.toMatchObject({ id: proposal.id, status: "APPLIED", replayed: true });
+  await expect(
+    sdk.reviewProposal(team, proposal.id, "REJECTED"),
   ).rejects.toMatchObject({ status: 409 });
   expect((await sdk.getIssue(team, issue.id)).revision).toBe(
     issue.revision + 1,

@@ -102,8 +102,6 @@ pub struct AppConfig {
     pub host: String,
     pub port: u16,
     pub data_dir: PathBuf,
-    pub db_path: PathBuf,
-    pub files_dir: PathBuf,
     pub backups_dir: PathBuf,
     pub logs_dir: PathBuf,
     pub base_url: String,
@@ -131,10 +129,6 @@ impl AppConfig {
         let host = "127.0.0.1".to_string();
         let base_url = format!("http://localhost:{port}");
 
-        let db_path = std::env::var("VERK_DB_PATH")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| data_dir.join("verk.db"));
-        let files_dir = data_dir.join("files");
         let backups_dir = data_dir.join("backups");
         let logs_dir = data_dir.join("logs");
 
@@ -200,8 +194,6 @@ impl AppConfig {
             host,
             port,
             data_dir,
-            db_path,
-            files_dir,
             backups_dir,
             logs_dir,
             base_url,
@@ -218,7 +210,6 @@ impl AppConfig {
 
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.data_dir)?;
-        std::fs::create_dir_all(&self.files_dir)?;
         std::fs::create_dir_all(&self.backups_dir)?;
         std::fs::create_dir_all(&self.logs_dir)?;
         Ok(())

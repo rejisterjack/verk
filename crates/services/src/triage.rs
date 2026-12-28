@@ -35,11 +35,12 @@ fn elapsed(start: i64, end: i64, p: &Policy) -> f64 {
     ms.max(0) as f64 / 3_600_000.0
 }
 async fn read(tx: &mut WriteTx, team: &str) -> DomainResult<Policy> {
-    let raw: Option<String> = sqlx::query_scalar("SELECT policy FROM TriagePolicy WHERE teamId=?")
-        .bind(team)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(storage)?;
+    let raw: Option<String> =
+        sqlx::query_scalar(r#"SELECT policy FROM "TriagePolicy" WHERE "teamId"=$1"#)
+            .bind(team)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(storage)?;
     raw.as_deref()
         .map(decode)
         .transpose()
@@ -55,7 +56,7 @@ async fn on_call(
         return Ok(None);
     }
     let index = (at.div_euclid(DAY) as usize) % p.rotation.len();
-    sqlx::query_scalar("SELECT m.userId FROM json_each(?) j JOIN Membership m ON m.userId=j.value JOIN User u ON u.id=m.userId WHERE m.teamId=? AND u.disabled=0 AND m.role!='GUEST' ORDER BY (j.key+?-?)%? LIMIT 1")
+    sqlx::query_scalar(r#"SELECT m."userId" FROM jsonb_array_elements_text($1::jsonb) WITH ORDINALITY AS j(value,key) JOIN "Membership" m ON m."userId"=j.value JOIN "User" u ON u.id=m."userId" WHERE m."teamId"=$2 AND u.disabled=0 AND m.role!='GUEST' ORDER BY (j.key-1+$3-$4)%$5 LIMIT 1"#)
         .bind(json!(p.rotation).to_string()).bind(team).bind(p.rotation.len() as i64).bind(index as i64).bind(p.rotation.len() as i64)
         .fetch_optional(tx.conn()).await.map_err(storage)
 }
@@ -116,13 +117,13 @@ pub async fn configure(db: &Database, actor: &TeamActor, mut p: Policy) -> Domai
             Some(old.revision),
         ));
     }
-    let count:i64=sqlx::query_scalar("SELECT count(*) FROM Membership m JOIN User u ON m.userId=u.id WHERE m.teamId=? AND m.role!='GUEST' AND u.disabled=0 AND m.userId IN (SELECT value FROM json_each(?))")
+    let count:i64=sqlx::query_scalar(r#"SELECT count(*) FROM "Membership" m JOIN "User" u ON m."userId"=u.id WHERE m."teamId"=$1 AND m.role!='GUEST' AND u.disabled=0 AND m."userId" IN (SELECT value FROM jsonb_array_elements_text($2::jsonb) AS elements(value))"#)
         .bind(&actor.team_id).bind(json!(p.rotation).to_string()).fetch_one(tx.conn()).await.map_err(storage)?;
     if count != p.rotation.len() as i64 {
         return Err(DomainError::validation("Choose active members of the team"));
     }
     p.revision += 1;
-    sqlx::query("INSERT INTO TriagePolicy(teamId,policy,revision,updatedAt) VALUES(?,?,?,?) ON CONFLICT(teamId) DO UPDATE SET policy=excluded.policy,revision=excluded.revision,updatedAt=excluded.updatedAt")
+    sqlx::query(r#"INSERT INTO "TriagePolicy"("teamId",policy,revision,"updatedAt") VALUES($1,$2,$3,$4) ON CONFLICT("teamId") DO UPDATE SET policy=excluded.policy,revision=excluded.revision,"updatedAt"=excluded."updatedAt""#)
         .bind(&actor.team_id).bind(json!(p).to_string()).bind(p.revision).bind(now_ms()).execute(tx.conn()).await.map_err(storage)?;
     crate::reporting::actor_audit_tx(
         &mut tx,
@@ -155,7 +156,7 @@ pub async fn decide(
             Some(issue.revision),
         ));
     }
-    let (start,hours):(i64,f64)=sqlx::query_as("SELECT triageAt,triageElapsedHours FROM Issue WHERE teamId=? AND id=? AND archivedAt IS NULL AND triageAt IS NOT NULL AND status NOT IN ('DONE','CANCELLED')")
+    let (start,hours):(i64,f64)=sqlx::query_as(r#"SELECT "triageAt","triageElapsedHours" FROM "Issue" WHERE "teamId"=$1 AND id=$2 AND "archivedAt" IS NULL AND "triageAt" IS NOT NULL AND status NOT IN ('DONE','CANCELLED')"#)
         .bind(&actor.team_id).bind(&issue.id).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(||DomainError::not_found("Issue is no longer queued"))?;
     let p = read(&mut tx, &actor.team_id).await?;
     let event = match decision {
@@ -202,7 +203,7 @@ pub async fn decide(
                 },
             )
             .await?;
-            sqlx::query("UPDATE Issue SET triageAt=NULL,triageSnoozedAt=NULL,triageEscalatedAt=NULL,triageElapsedHours=0 WHERE id=? AND teamId=?").bind(&issue.id).bind(&actor.team_id).execute(tx.conn()).await.map_err(storage)?;
+            sqlx::query(r#"UPDATE "Issue" SET "triageAt"=NULL,"triageSnoozedAt"=NULL,"triageEscalatedAt"=NULL,"triageElapsedHours"=0 WHERE id=$1 AND "teamId"=$2"#).bind(&issue.id).bind(&actor.team_id).execute(tx.conn()).await.map_err(storage)?;
             event
         }
         "snooze" | "wake" => {
@@ -218,7 +219,7 @@ pub async fn decide(
                     "Choose a future time within a year or wake a snoozed issue",
                 ));
             }
-            sqlx::query("UPDATE Issue SET triageAt=?,triageSnoozedAt=?,triageElapsedHours=?,revision=revision+1,updatedAt=? WHERE teamId=? AND id=? AND revision=?")
+            sqlx::query(r#"UPDATE "Issue" SET "triageAt"=$1,"triageSnoozedAt"=$2,"triageElapsedHours"=$3,revision=revision+1,"updatedAt"=$4 WHERE "teamId"=$5 AND id=$6 AND revision=$7"#)
               .bind(until).bind((until>now).then_some(now)).bind(hours+elapsed(start,now,&p)).bind(now).bind(&actor.team_id).bind(&issue.id).bind(issue.revision).execute(tx.conn()).await.map_err(storage)?;
             crate::events::record_domain_event_tx(tx.conn(),&actor.team_id,Some(&actor.workspace_id),"issue.updated",Some(&actor.principal.user_id),"Issue",Some(&issue.id),
                 json!({"id":issue.id,"issueId":issue.id,"triageAt":ms_to_iso(until),"decision":decision,"revision":issue.revision+1})).await?
@@ -241,13 +242,13 @@ pub async fn decide(
 
 pub async fn tick(db: &Database) -> DomainResult<()> {
     let now = now_ms();
-    let teams:Vec<String>=sqlx::query_scalar("SELECT DISTINCT teamId FROM Issue WHERE archivedAt IS NULL AND triageAt<=? AND status NOT IN ('DONE','CANCELLED') AND (triageSnoozedAt IS NOT NULL OR teamId IN (SELECT teamId FROM TriagePolicy))")
+    let teams:Vec<String>=sqlx::query_scalar(r#"SELECT DISTINCT "teamId" FROM "Issue" WHERE "archivedAt" IS NULL AND "triageAt"<=$1 AND status NOT IN ('DONE','CANCELLED') AND ("triageSnoozedAt" IS NOT NULL OR "teamId" IN (SELECT "teamId" FROM "TriagePolicy"))"#)
        .bind(now).fetch_all(db.reader()).await.map_err(storage)?;
     for team in teams {
         let mut tx = db.begin_write().await?;
         let policy = read(&mut tx, &team).await?;
         let current = on_call(&mut tx, &team, &policy, now).await?;
-        let rows:Vec<(String,i64,f64,Option<i64>,Option<i64>)>=sqlx::query_as("SELECT id,triageAt,triageElapsedHours,triageSnoozedAt,triageEscalatedAt FROM Issue i WHERE teamId=? AND triageAt<=? AND archivedAt IS NULL AND status NOT IN ('DONE','CANCELLED') AND (triageSnoozedAt IS NOT NULL OR (triageEscalatedAt IS NULL AND ? IS NOT NULL)) AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=i.id AND d.purgedAt IS NULL)")
+        let rows:Vec<(String,i64,f64,Option<i64>,Option<i64>)>=sqlx::query_as(r#"SELECT id,"triageAt","triageElapsedHours","triageSnoozedAt","triageEscalatedAt" FROM "Issue" i WHERE "teamId"=$1 AND "triageAt"<=$2 AND "archivedAt" IS NULL AND status NOT IN ('DONE','CANCELLED') AND ("triageSnoozedAt" IS NOT NULL OR ("triageEscalatedAt" IS NULL AND $3::bigint IS NOT NULL)) AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL)"#)
             .bind(&team).bind(now).bind(policy.sla_hours).fetch_all(tx.conn()).await.map_err(storage)?;
         for (id, start, prior, snoozed, escalated) in rows {
             let overdue = escalated.is_none()
@@ -261,10 +262,10 @@ pub async fn tick(db: &Database) -> DomainResult<()> {
             if !overdue && snoozed.is_none() {
                 continue;
             }
-            let recipient:Option<String>=sqlx::query_scalar("SELECT m.userId FROM Issue i JOIN Membership m ON m.teamId=i.teamId JOIN User u ON u.id=m.userId
-             WHERE i.id=? AND i.teamId=? AND u.disabled=0 AND m.role!='GUEST' AND (m.role IN ('ADMIN','OWNER') OR m.userId IN (i.assigneeId,?))
-             AND (i.visibility!='RESTRICTED' OR m.role IN ('ADMIN','OWNER') OR m.userId IN (i.assigneeId,i.creatorId))
-             ORDER BY CASE WHEN m.userId=? THEN 0 WHEN m.userId=i.assigneeId THEN 1 ELSE 2 END,m.userId LIMIT 1")
+            let recipient:Option<String>=sqlx::query_scalar(r#"SELECT m."userId" FROM "Issue" i JOIN "Membership" m ON m."teamId"=i."teamId" JOIN "User" u ON u.id=m."userId"
+             WHERE i.id=$1 AND i."teamId"=$2 AND u.disabled=0 AND m.role!='GUEST' AND (m.role IN ('ADMIN','OWNER') OR m."userId" IN (i."assigneeId",$3))
+             AND (i.visibility!='RESTRICTED' OR m.role IN ('ADMIN','OWNER') OR m."userId" IN (i."assigneeId",i."creatorId"))
+             ORDER BY CASE WHEN m."userId"=$4 THEN 0 WHEN m."userId"=i."assigneeId" THEN 1 ELSE 2 END,m."userId" LIMIT 1"#)
              .bind(&id).bind(&team).bind(&current).bind(&current).fetch_optional(tx.conn()).await.map_err(storage)?;
             if let Some(user) = recipient {
                 let title = if overdue {
@@ -285,7 +286,7 @@ pub async fn tick(db: &Database) -> DomainResult<()> {
             } else {
                 continue;
             }
-            sqlx::query("UPDATE Issue SET triageSnoozedAt=NULL,triageEscalatedAt=COALESCE(triageEscalatedAt,?),revision=revision+1,updatedAt=? WHERE id=? AND teamId=?")
+            sqlx::query(r#"UPDATE "Issue" SET "triageSnoozedAt"=NULL,"triageEscalatedAt"=COALESCE("triageEscalatedAt",$1),revision=revision+1,"updatedAt"=$2 WHERE id=$3 AND "teamId"=$4"#)
               .bind(overdue.then_some(now)).bind(now).bind(&id).bind(&team).execute(tx.conn()).await.map_err(storage)?;
         }
         tx.commit().await?;

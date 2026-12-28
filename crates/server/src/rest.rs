@@ -256,7 +256,18 @@ pub async fn account_sessions(
 ) -> ApiResult<Json<Value>> {
     let auth = crate::extractors::require_session(&services, &headers).await?;
     let sessions = list_user_sessions(&services.db, &auth.principal.user_id).await?;
-    Ok(Json(json!({ "sessions": sessions })))
+    let token = crate::extractors::extract_session_cookie(&headers).unwrap_or_default();
+    let current: Option<String> =
+        sqlx::query_scalar(r#"SELECT id FROM "Session" WHERE "sessionToken"=$1"#)
+            .bind(verk_domain::sha256_hex(&token))
+            .fetch_optional(services.db.reader())
+            .await
+            .map_err(|_| {
+                verk_domain::DomainError::Unavailable("Unable to read sessions.".into())
+            })?;
+    Ok(Json(
+        json!({ "sessions": sessions, "currentSessionId":current }),
+    ))
 }
 
 pub async fn account_revoke_all_sessions(

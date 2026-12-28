@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::SqliteConnection;
+use sqlx::PgConnection;
 use verk_db::Database;
 use verk_domain::{AuthVia, DomainError, DomainResult, Role, TeamActor, assert_role, now_ms};
 
@@ -32,12 +32,12 @@ fn domain(value: &str) -> DomainResult<String> {
 }
 // A child can narrow its parent's invitation rules. No membership is inherited.
 pub(crate) async fn admission(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     team: &str,
     email: &str,
 ) -> DomainResult<()> {
-    let policies:Vec<String>=sqlx::query_scalar("WITH RECURSIVE chain(id) AS (SELECT ? UNION SELECT t.parentId FROM Team t JOIN chain c ON c.id=t.id WHERE t.parentId IS NOT NULL)
-        SELECT h.allowedDomainsJson FROM TeamHierarchy h JOIN chain c ON c.id=h.teamId")
+    let policies:Vec<String>=sqlx::query_scalar(r#"WITH RECURSIVE chain(id) AS (SELECT $1 UNION SELECT t."parentId" FROM "Team" t JOIN chain c ON c.id=t.id WHERE t."parentId" IS NOT NULL)
+        SELECT h."allowedDomainsJson" FROM "TeamHierarchy" h JOIN chain c ON c.id=h."teamId""#)
         .bind(team).fetch_all(&mut *conn).await.map_err(sql)?;
     let (local, host) = email.trim().rsplit_once('@').ok_or_else(unavailable)?;
     if local.is_empty() || local.contains('@') || email.chars().any(char::is_whitespace) {
@@ -52,13 +52,13 @@ pub(crate) async fn admission(
     Ok(())
 }
 pub(crate) async fn authorize_inviter(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     team: &str,
     user: &str,
     role: &str,
 ) -> DomainResult<()> {
-    let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Membership m JOIN User u ON u.id=m.userId AND u.disabled=0 LEFT JOIN TeamInviteDelegate d ON d.userId=m.userId AND d.teamId=m.teamId
-       WHERE m.teamId=? AND m.userId=? AND (m.role='OWNER' OR (m.role='ADMIN' AND ?<>'OWNER') OR (m.role='MEMBER' AND d.userId IS NOT NULL AND ? IN ('MEMBER','GUEST'))))")
+    let valid:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Membership" m JOIN "User" u ON u.id=m."userId" AND u.disabled=0 LEFT JOIN "TeamInviteDelegate" d ON d."userId"=m."userId" AND d."teamId"=m."teamId"
+       WHERE m."teamId"=$1 AND m."userId"=$2 AND (m.role='OWNER' OR (m.role='ADMIN' AND $3<>'OWNER') OR (m.role='MEMBER' AND d."userId" IS NOT NULL AND $4 IN ('MEMBER','GUEST'))))"#)
        .bind(team).bind(user).bind(role).bind(role).fetch_one(conn).await.map_err(sql)?;
     if !valid {
         return Err(unavailable());
@@ -66,14 +66,14 @@ pub(crate) async fn authorize_inviter(
     Ok(())
 }
 pub(crate) async fn visibility(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     team: &str,
     private: bool,
 ) -> DomainResult<()> {
     let conflict:bool=sqlx::query_scalar(if private{
-        "SELECT EXISTS(SELECT 1 FROM Team WHERE parentId=? AND isPrivate=0)"
+        r#"SELECT EXISTS(SELECT 1 FROM "Team" WHERE "parentId"=$1 AND "isPrivate"=0)"#
     }else{
-        "SELECT EXISTS(SELECT 1 FROM Team t JOIN Team p ON p.id=t.parentId WHERE t.id=? AND p.isPrivate=1)"
+        r#"SELECT EXISTS(SELECT 1 FROM "Team" t JOIN "Team" p ON p.id=t."parentId" WHERE t.id=$1 AND p."isPrivate"=1)"#
     }).bind(team).fetch_one(conn).await.map_err(sql)?;
     if conflict {
         return Err(DomainError::validation(
@@ -95,7 +95,7 @@ pub async fn get(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
     let user = &actor.principal.user_id;
     let team = &actor.team_id;
     let delegated: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM TeamInviteDelegate WHERE teamId=? AND userId=?)",
+        r#"SELECT EXISTS(SELECT 1 FROM "TeamInviteDelegate" WHERE "teamId"=$1 AND "userId"=$2)"#,
     )
     .bind(team)
     .bind(user)
@@ -105,15 +105,16 @@ pub async fn get(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
     if !actor.role.satisfies(Role::Admin) {
         return Ok(json!({"canInvite":delegated&&actor.role==Role::Member}));
     }
-    let (parent,raw,revision):(Option<String>,String,i64)=sqlx::query_as("SELECT p.id,COALESCE(h.allowedDomainsJson,'[]'),COALESCE(h.updatedAt,0) FROM Team t LEFT JOIN TeamHierarchy h ON h.teamId=t.id LEFT JOIN Team p ON p.id=t.parentId AND p.workspaceId=t.workspaceId AND EXISTS(SELECT 1 FROM Membership m WHERE m.userId=? AND m.teamId=p.id) WHERE t.id=?")
+    let (parent,raw,revision):(Option<String>,String,i64)=sqlx::query_as(r#"SELECT p.id,COALESCE(h."allowedDomainsJson",'[]'),COALESCE(h."updatedAt",0) FROM "Team" t LEFT JOIN "TeamHierarchy" h ON h."teamId"=t.id LEFT JOIN "Team" p ON p.id=t."parentId" AND p."workspaceId"=t."workspaceId" AND EXISTS(SELECT 1 FROM "Membership" m WHERE m."userId"=$1 AND m."teamId"=p.id) WHERE t.id=$2"#)
         .bind(user).bind(team).fetch_one(db.reader()).await.map_err(sql)?;
-    let delegates: Vec<String> =
-        sqlx::query_scalar("SELECT userId FROM TeamInviteDelegate WHERE teamId=? ORDER BY userId")
-            .bind(team)
-            .fetch_all(db.reader())
-            .await
-            .map_err(sql)?;
-    let members:Vec<(String,String)>=sqlx::query_as("SELECT m.userId,COALESCE(u.name,u.email) FROM Membership m JOIN User u ON u.id=m.userId AND u.disabled=0 WHERE m.role='MEMBER' AND m.teamId=? ORDER BY u.name,m.userId")
+    let delegates: Vec<String> = sqlx::query_scalar(
+        r#"SELECT "userId" FROM "TeamInviteDelegate" WHERE "teamId"=$1 ORDER BY "userId""#,
+    )
+    .bind(team)
+    .fetch_all(db.reader())
+    .await
+    .map_err(sql)?;
+    let members:Vec<(String,String)>=sqlx::query_as(r#"SELECT m."userId",COALESCE(u.name,u.email) FROM "Membership" m JOIN "User" u ON u.id=m."userId" AND u.disabled=0 WHERE m.role='MEMBER' AND m."teamId"=$1 ORDER BY u.name,m."userId""#)
         .bind(team).fetch_all(db.reader()).await.map_err(sql)?;
     Ok(
         json!({"revision":revision,"canInvite":true,"parentId":parent,"allowedDomains":serde_json::from_str::<Vec<String>>(&raw).map_err(|_|unavailable())?,
@@ -139,7 +140,7 @@ pub async fn save(db: &Database, actor: &TeamActor, edit: Edit) -> DomainResult<
     let ws = &actor.workspace_id;
     let user = &actor.principal.user_id;
     let mut tx = db.begin_write().await?;
-    let (revision,private,old_parent):(i64,bool,Option<String>)=sqlx::query_as("SELECT COALESCE(h.updatedAt,0),t.isPrivate,t.parentId FROM Team t JOIN Membership m ON m.teamId=t.id AND m.role='OWNER' LEFT JOIN TeamHierarchy h ON h.teamId=t.id WHERE t.id=? AND t.workspaceId=? AND m.userId=?")
+    let (revision,private,old_parent):(i64,bool,Option<String>)=sqlx::query_as(r#"SELECT COALESCE(h."updatedAt",0),t."isPrivate"<>0,t."parentId" FROM "Team" t JOIN "Membership" m ON m."teamId"=t.id AND m.role='OWNER' LEFT JOIN "TeamHierarchy" h ON h."teamId"=t.id WHERE t.id=$1 AND t."workspaceId"=$2 AND m."userId"=$3"#)
         .bind(team).bind(ws).bind(user).fetch_optional(tx.conn()).await.map_err(sql)?.ok_or_else(unavailable)?;
     if revision != edit.revision {
         return Err(DomainError::conflict(
@@ -149,7 +150,7 @@ pub async fn save(db: &Database, actor: &TeamActor, edit: Edit) -> DomainResult<
     }
     if old_parent != edit.parent_id {
         for id in old_parent.iter().chain(edit.parent_id.iter()) {
-            let ok:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Team p JOIN Membership m ON m.teamId=p.id WHERE p.id=? AND p.workspaceId=? AND m.userId=? AND m.role IN ('OWNER','ADMIN'))")
+            let ok:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Team" p JOIN "Membership" m ON m."teamId"=p.id WHERE p.id=$1 AND p."workspaceId"=$2 AND m."userId"=$3 AND m.role IN ('OWNER','ADMIN'))"#)
                 .bind(id).bind(ws).bind(user).fetch_one(tx.conn()).await.map_err(sql)?;
             if !ok {
                 return Err(unavailable());
@@ -157,7 +158,7 @@ pub async fn save(db: &Database, actor: &TeamActor, edit: Edit) -> DomainResult<
         }
     }
     if let Some(parent) = &edit.parent_id {
-        let cycle:bool=sqlx::query_scalar("WITH RECURSIVE chain(id) AS (SELECT ? UNION SELECT t.parentId FROM Team t JOIN chain c ON c.id=t.id WHERE t.parentId IS NOT NULL) SELECT EXISTS(SELECT 1 FROM chain WHERE id=?)")
+        let cycle:bool=sqlx::query_scalar(r#"WITH RECURSIVE chain(id) AS (SELECT $1 UNION SELECT t."parentId" FROM "Team" t JOIN chain c ON c.id=t.id WHERE t."parentId" IS NOT NULL) SELECT EXISTS(SELECT 1 FROM chain WHERE id=$2)"#)
             .bind(parent).bind(team).fetch_one(tx.conn()).await.map_err(sql)?;
         if cycle {
             return Err(DomainError::validation(
@@ -166,27 +167,30 @@ pub async fn save(db: &Database, actor: &TeamActor, edit: Edit) -> DomainResult<
         }
     }
     let now = now_ms().max(revision + 1);
-    sqlx::query("UPDATE Team SET parentId=?,updatedAt=? WHERE id=? AND workspaceId=?")
-        .bind(&edit.parent_id)
-        .bind(now)
-        .bind(team)
-        .bind(ws)
-        .execute(tx.conn())
-        .await
-        .map_err(sql)?;
+    sqlx::query(
+        r#"UPDATE "Team" SET "parentId"=$1,"updatedAt"=$2 WHERE id=$3 AND "workspaceId"=$4"#,
+    )
+    .bind(&edit.parent_id)
+    .bind(now)
+    .bind(team)
+    .bind(ws)
+    .execute(tx.conn())
+    .await
+    .map_err(sql)?;
     visibility(tx.conn(), team, private).await?;
-    sqlx::query("INSERT INTO TeamHierarchy(teamId,workspaceId,parentTeamId,isPrivate,allowedDomainsJson,createdAt,updatedAt) VALUES(?,?,?,?,?,?,?)
-       ON CONFLICT(teamId) DO UPDATE SET parentTeamId=excluded.parentTeamId,isPrivate=excluded.isPrivate,allowedDomainsJson=excluded.allowedDomainsJson,updatedAt=excluded.updatedAt")
-       .bind(team).bind(ws).bind(&edit.parent_id).bind(private).bind(json!(domains).to_string()).bind(now).bind(now).execute(tx.conn()).await.map_err(sql)?;
+    sqlx::query(r#"INSERT INTO "TeamHierarchy"("teamId","workspaceId","parentTeamId","isPrivate","allowedDomainsJson","createdAt","updatedAt") VALUES($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT("teamId") DO UPDATE SET "parentTeamId"=excluded."parentTeamId","isPrivate"=excluded."isPrivate","allowedDomainsJson"=excluded."allowedDomainsJson","updatedAt"=excluded."updatedAt""#)
+       .bind(team).bind(ws).bind(&edit.parent_id).bind(i64::from(private)).bind(json!(domains).to_string()).bind(now).bind(now).execute(tx.conn()).await.map_err(sql)?;
     let delegates = json!(edit.delegates).to_string();
-    sqlx::query("DELETE FROM TeamInviteDelegate WHERE teamId=? AND userId NOT IN (SELECT value FROM json_each(?))").bind(team).bind(&delegates).execute(tx.conn()).await.map_err(sql)?;
-    sqlx::query("INSERT OR IGNORE INTO TeamInviteDelegate(teamId,userId,grantedById,createdAt) SELECT m.teamId,m.userId,?,? FROM Membership m JOIN User u ON u.id=m.userId AND u.disabled=0 WHERE m.teamId=? AND m.role='MEMBER' AND m.userId IN (SELECT value FROM json_each(?))")
+    sqlx::query(r#"DELETE FROM "TeamInviteDelegate" WHERE "teamId"=$1 AND "userId" NOT IN (SELECT value FROM jsonb_array_elements_text($2::jsonb) AS elements(value))"#).bind(team).bind(&delegates).execute(tx.conn()).await.map_err(sql)?;
+    sqlx::query(r#"INSERT INTO "TeamInviteDelegate"("teamId","userId","grantedById","createdAt") SELECT m."teamId",m."userId",$1,$2 FROM "Membership" m JOIN "User" u ON u.id=m."userId" AND u.disabled=0 WHERE m."teamId"=$3 AND m.role='MEMBER' AND m."userId" IN (SELECT value FROM jsonb_array_elements_text($4::jsonb) AS elements(value)) ON CONFLICT DO NOTHING"#)
         .bind(user).bind(now).bind(team).bind(&delegates).execute(tx.conn()).await.map_err(sql)?;
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM TeamInviteDelegate WHERE teamId=?")
-        .bind(team)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(sql)?;
+    let count: i64 =
+        sqlx::query_scalar(r#"SELECT count(*) FROM "TeamInviteDelegate" WHERE "teamId"=$1"#)
+            .bind(team)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(sql)?;
     if count != edit.delegates.len() as i64 {
         return Err(unavailable());
     }

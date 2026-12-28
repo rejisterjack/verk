@@ -8,7 +8,6 @@ export default function globalTeardown() {
       !/^verk-e2e-[a-zA-Z0-9]{6}$/.test(basename(dataDir))) {
     throw new Error("Refusing to remove an unexpected test directory");
   }
-  // Playwright stops webServer after globalTeardown. Windows keeps the SQLite
-  // files locked until then, so defer cleanup until the runner exits.
+  // Wait until Playwright stops the server before removing its temporary directory.
   process.once("exit", () => rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 }));
 }

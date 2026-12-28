@@ -443,7 +443,7 @@ async fn create_csv_run(
     sqlx::query(
         r#"INSERT INTO "ImportRun"
             ("id", "teamId", "workspaceId", "source", "status", "stage", "cursor", "counts", "report", "requestedById", "createdAt", "updatedAt")
-           VALUES (?, ?, ?, 'csv', 'queued', 'validated', ?, ?, ?, ?, ?, ?)"#,
+           VALUES ($1, $2, $3, 'csv', 'queued', 'validated', $4, $5, $6, $7, $8, $9)"#,
     )
     .bind(&id)
     .bind(&actor.team_id)
@@ -484,8 +484,8 @@ async fn apply_issue_batch(
             r#"SELECT sm."targetId", i."teamId"
                    FROM "SourceMapping" sm
                    LEFT JOIN "Issue" i ON i."id" = sm."targetId"
-                   WHERE sm."workspaceId" = ? AND sm."source" = ?
-                     AND sm."resourceType" = 'issue' AND sm."sourceId" = ?"#,
+                   WHERE sm."workspaceId" = $1 AND sm."source" = $2
+                     AND sm."resourceType" = 'issue' AND sm."sourceId" = $3"#,
         )
         .bind(&actor.workspace_id)
         .bind(source)
@@ -502,7 +502,7 @@ async fn apply_issue_batch(
             }
             sqlx::query(
                     r#"INSERT INTO "ImportMapping" ("id", "runId", "sourceId", "targetType", "targetId", "createdAt")
-                       VALUES (?, ?, ?, 'issue', ?, ?) ON CONFLICT(runId,sourceId) DO NOTHING"#,
+                       VALUES ($1, $2, $3, 'issue', $4, $5) ON CONFLICT("runId","sourceId") DO NOTHING"#,
                 )
                 .bind(new_id())
                 .bind(run_id)
@@ -522,7 +522,7 @@ async fn apply_issue_batch(
         0
     } else {
         let (last_number,): (i64,) = sqlx::query_as(
-                r#"UPDATE "Team" SET "issueCounter" = "issueCounter" + ?, "updatedAt" = ? WHERE "id" = ? RETURNING "issueCounter""#,
+                r#"UPDATE "Team" SET "issueCounter" = "issueCounter" + $1, "updatedAt" = $2 WHERE "id" = $3 RETURNING "issueCounter""#,
             )
             .bind(pending.len() as i64)
             .bind(now)
@@ -543,7 +543,7 @@ async fn apply_issue_batch(
             .unwrap_or_else(new_id);
         let workflow_status_id: Option<String> = sqlx::query_scalar(
             r#"SELECT "id" FROM "WorkflowStatus"
-                   WHERE "teamId" = ? AND "type" = ?
+                   WHERE "teamId" = $1 AND "type" = $2
                    ORDER BY "isDefault" DESC, "position" ASC LIMIT 1"#,
         )
         .bind(&actor.team_id)
@@ -562,7 +562,7 @@ async fn apply_issue_batch(
             *order
         } else {
             let maximum: Option<f64> = sqlx::query_scalar(
-                r#"SELECT max("order") FROM "Issue" WHERE "teamId" = ? AND "status" = ?"#,
+                r#"SELECT max("order") FROM "Issue" WHERE "teamId" = $1 AND "status" = $2"#,
             )
             .bind(&actor.team_id)
             .bind(&row.status)
@@ -588,7 +588,7 @@ async fn apply_issue_batch(
                     ("id", "teamId", "number", "title", "description", "status", "workflowStatusId", "priority",
                      "estimate", "visibility", "order", "revision", "creatorId", "externalCreator",
                      "startedAt", "completedAt", "canceledAt", "createdAt", "updatedAt")
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'NONE', 'TEAM', ?, 0, ?, ?, ?, ?, ?, ?, ?)"#,
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'NONE', 'TEAM', $9, 0, $10, $11, $12, $13, $14, $15, $16)"#,
             )
             .bind(&issue_id)
             .bind(&actor.team_id)
@@ -613,7 +613,7 @@ async fn apply_issue_batch(
             .await
             .map_err(|error| DomainError::Internal(format!("Failed to insert {source} row {}: {error}", row.row)))?;
         sqlx::query(
-                r#"INSERT INTO "IssueSubscription" ("id", "issueId", "userId", "createdAt") VALUES (?, ?, ?, ?)"#,
+                r#"INSERT INTO "IssueSubscription" ("id", "issueId", "userId", "createdAt") VALUES ($1, $2, $3, $4)"#,
             )
             .bind(new_id())
             .bind(&issue_id)
@@ -624,7 +624,7 @@ async fn apply_issue_batch(
             .map_err(|error| DomainError::Internal(error.to_string()))?;
         sqlx::query(
                 r#"INSERT INTO "IssueActivity" ("id", "issueId", "actorId", "field", "fromValue", "toValue", "createdAt")
-                   VALUES (?, ?, ?, 'imported', '', ?, ?)"#,
+                   VALUES ($1, $2, $3, 'imported', '', $4, $5)"#,
             )
             .bind(new_id())
             .bind(&issue_id)
@@ -667,7 +667,7 @@ async fn apply_issue_batch(
         .await?;
         sqlx::query(
                 r#"INSERT INTO "ImportMapping" ("id", "runId", "sourceId", "targetType", "targetId", "createdAt")
-                   VALUES (?, ?, ?, 'issue', ?, ?) ON CONFLICT(runId,sourceId) DO NOTHING"#,
+                   VALUES ($1, $2, $3, 'issue', $4, $5) ON CONFLICT("runId","sourceId") DO NOTHING"#,
             )
             .bind(new_id())
             .bind(run_id)
@@ -680,7 +680,7 @@ async fn apply_issue_batch(
         sqlx::query(
                 r#"INSERT INTO "SourceMapping"
                     ("id", "workspaceId", "source", "resourceType", "sourceId", "targetId", "createdAt", "updatedAt")
-                   VALUES (?, ?, ?, 'issue', ?, ?, ?, ?)"#,
+                   VALUES ($1, $2, $3, 'issue', $4, $5, $6, $7)"#,
             )
             .bind(new_id())
             .bind(&actor.workspace_id)
@@ -729,9 +729,9 @@ async fn execute_csv_import(
     let result: DomainResult<CsvExecution> = async {
         let claimed = sqlx::query(
             r#"UPDATE "ImportRun"
-               SET "status" = 'running', "stage" = 'issues', "startedAt" = coalesce("startedAt", ?),
-                   "finishedAt" = NULL, "error" = NULL, "updatedAt" = ?
-               WHERE "id" = ? AND "teamId" = ? AND "status" IN ('queued', 'failed')"#,
+               SET "status" = 'running', "stage" = 'issues', "startedAt" = coalesce("startedAt", $1),
+                   "finishedAt" = NULL, "error" = NULL, "updatedAt" = $2
+               WHERE "id" = $3 AND "teamId" = $4 AND "status" IN ('queued', 'failed')"#,
         )
         .bind(now)
         .bind(now)
@@ -755,7 +755,7 @@ async fn execute_csv_import(
         sqlx::query(
             r#"INSERT INTO "ImportCheckpoint"
                 ("id", "teamId", "workspaceId", "runId", "streams", "checkedAt", "sourceIssues", "imported", "createdAt")
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"#,
         )
         .bind(&checkpoint_id)
         .bind(&actor.team_id)
@@ -785,9 +785,9 @@ async fn execute_csv_import(
         });
         sqlx::query(
             r#"UPDATE "ImportRun"
-               SET "status" = 'completed', "stage" = 'done', "cursor" = ?, "counts" = ?, "error" = NULL,
-                   "finishedAt" = ?, "lockedAt" = NULL, "lockedBy" = NULL, "updatedAt" = ?
-               WHERE "id" = ? AND "status" = 'running'"#,
+               SET "status" = 'completed', "stage" = 'done', "cursor" = $1, "counts" = $2, "error" = NULL,
+                   "finishedAt" = $3, "lockedAt" = NULL, "lockedBy" = NULL, "updatedAt" = $4
+               WHERE "id" = $5 AND "status" = 'running'"#,
         )
         .bind(cursor.to_string())
         .bind(counts.to_string())
@@ -822,8 +822,8 @@ async fn record_csv_failure(db: &Database, run_id: &str, message: &str) -> Domai
     let mut tx = db.begin_write().await?;
     sqlx::query(
         r#"UPDATE "ImportRun"
-           SET "status" = 'failed', "stage" = 'issues', "error" = ?, "finishedAt" = ?, "updatedAt" = ?
-           WHERE "id" = ? AND "status" IN ('queued', 'running')"#,
+           SET "status" = 'failed', "stage" = 'issues', "error" = $1, "finishedAt" = $2, "updatedAt" = $3
+           WHERE "id" = $4 AND "status" IN ('queued', 'running')"#,
     )
     .bind(message)
     .bind(now)
@@ -884,13 +884,9 @@ pub async fn import_csv_issues(
     import_csv_issues_with_mapping(db, actor, csv_text, None, false, webhook_allow_private).await
 }
 
-pub async fn run_import_step(
-    db: &Database,
-    run_id: &str,
-    data_dir: &std::path::Path,
-) -> DomainResult<()> {
+pub async fn run_import_step(db: &Database, run_id: &str, files: &FileStorage) -> DomainResult<()> {
     let run: Option<(String, String)> =
-        sqlx::query_as(r#"SELECT "source", "status" FROM "ImportRun" WHERE "id" = ?"#)
+        sqlx::query_as(r#"SELECT "source", "status" FROM "ImportRun" WHERE "id" = $1"#)
             .bind(run_id)
             .fetch_optional(db.reader())
             .await
@@ -906,13 +902,7 @@ pub async fn run_import_step(
     }
 
     if source == "linear" && linear::has_source(db, run_id).await? {
-        return linear::advance(
-            db,
-            &crate::SecretStore::open(data_dir, false)?,
-            run_id,
-            &FileStorage::new(data_dir.join("files"))?,
-        )
-        .await;
+        return linear::advance(db, &files.secrets, run_id, files).await;
     }
     let message = format!("Missing source configuration for {source} import");
     let now = now_ms();
@@ -926,10 +916,10 @@ pub async fn run_import_step(
     let mut tx = db.begin_write().await?;
     let res = sqlx::query(
         r#"UPDATE "ImportRun"
-           SET "status" = 'failed', "stage" = 'source_required', "report" = ?, "error" = ?,
-               "startedAt" = coalesce("startedAt", ?), "finishedAt" = ?, "lockedAt" = NULL,
-               "lockedBy" = NULL, "updatedAt" = ?
-           WHERE "id" = ? AND "status" IN ('queued', 'failed')"#,
+           SET "status" = 'failed', "stage" = 'source_required', "report" = $1, "error" = $2,
+               "startedAt" = coalesce("startedAt", $3), "finishedAt" = $4, "lockedAt" = NULL,
+               "lockedBy" = NULL, "updatedAt" = $5
+           WHERE "id" = $6 AND "status" IN ('queued', 'failed')"#,
     )
     .bind(report.to_string())
     .bind(&message)
@@ -956,7 +946,7 @@ async fn resolve_linear_export_team(db: &Database, run_id: &str) -> DomainResult
         SELECT "teamId", "payload"
         FROM "BackgroundJob"
         WHERE "kind" = 'export.linear'
-          AND json_extract("payload", '$.runId') = ?
+          AND ("payload"::jsonb->>'runId') = $1
         ORDER BY "createdAt" ASC
         LIMIT 2
         "#,
@@ -1002,7 +992,7 @@ pub async fn process_linear_export_job(
     }
     // Previously scheduled jobs only have the legacy JSON payload.
     let issues: Vec<(String, i64, String, String, String, String, i64)> = sqlx::query_as(
-        r#"SELECT "id", "number", "title", "description", "status", "priority", "createdAt" FROM "Issue" WHERE "teamId" = ? ORDER BY "number" ASC"#,
+        r#"SELECT "id", "number", "title", "description", "status", "priority", "createdAt" FROM "Issue" WHERE "teamId" = $1 ORDER BY "number" ASC"#,
     )
     .bind(&team_id)
     .fetch_all(db.reader())
@@ -1065,7 +1055,7 @@ pub async fn list_import_runs(db: &Database, actor: &TeamActor) -> DomainResult<
         SELECT "id", "source", "status", "stage", "error", "cursor", "counts", "report",
                "startedAt", "finishedAt", "createdAt", "updatedAt"
         FROM "ImportRun"
-        WHERE "teamId" = ?
+        WHERE "teamId" = $1
         ORDER BY "createdAt" DESC
         LIMIT 50
         "#,
@@ -1153,7 +1143,7 @@ pub async fn create_import_run(
         r#"
         INSERT INTO "ImportRun"
             ("id", "teamId", "workspaceId", "source", "status", "stage", "cursor", "counts", "report", "requestedById", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, 'queued', 'source_required', ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, 'queued', 'source_required', $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(&id)

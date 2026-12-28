@@ -80,13 +80,13 @@ pub(crate) fn next_window(
 
 pub async fn details(db: &Database, actor: &TeamActor, id: &str) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
-    let (start,end,raw,fallback,updated,zone,skip,closed):(i64,i64,String,Option<i64>,i64,String,i64,Option<i64>)=sqlx::query_as("SELECT c.startDate,c.endDate,c.exceptionDates,c.capacityPoints,c.updatedAt,t.timezone,c.skipWeeks,c.completedAt FROM Cycle c JOIN Team t ON t.id=c.teamId WHERE c.id=? AND c.teamId=? AND c.archivedAt IS NULL")
+    let (start,end,raw,fallback,updated,zone,skip,closed):(i64,i64,String,Option<i64>,i64,String,i64,Option<i64>)=sqlx::query_as(r#"SELECT c."startDate",c."endDate",c."exceptionDates",c."capacityPoints",c."updatedAt",t.timezone,c."skipWeeks",c."completedAt" FROM "Cycle" c JOIN "Team" t ON t.id=c."teamId" WHERE c.id=$1 AND c."teamId"=$2 AND c."archivedAt" IS NULL"#)
     .bind(id).bind(&actor.team_id).fetch_optional(db.reader()).await.map_err(storage)?.ok_or_else(||DomainError::not_found("Cycle unavailable"))?;
     let tz = zone.parse::<Tz>().map_err(|_| invalid())?;
     let off: Vec<String> = serde_json::from_str(&raw).map_err(|_| invalid())?;
     let calendar = dates(start, end, tz)?;
     let working = calendar.iter().filter(|d| business(**d, &off)).count();
-    let members:Vec<(String,String,Option<i64>,Option<i64>)>=sqlx::query_as("SELECT u.id,COALESCE(u.name,u.email),cc.points,cc.daysOff FROM Membership m JOIN User u ON u.id=m.userId LEFT JOIN CycleCapacity cc ON cc.userId=m.userId AND cc.cycleId=? WHERE m.teamId=? AND m.role!='GUEST' AND u.disabled=0 ORDER BY u.name,u.id")
+    let members:Vec<(String,String,Option<i64>,Option<i64>)>=sqlx::query_as(r#"SELECT u.id,COALESCE(u.name,u.email),cc.points,cc."daysOff" FROM "Membership" m JOIN "User" u ON u.id=m."userId" LEFT JOIN "CycleCapacity" cc ON cc."userId"=m."userId" AND cc."cycleId"=$1 WHERE m."teamId"=$2 AND m.role!='GUEST' AND u.disabled=0 ORDER BY u.name,u.id"#)
     .bind(id).bind(&actor.team_id).fetch_all(db.reader()).await.map_err(storage)?;
     let has_plan = members.iter().any(|m| m.2.is_some());
     let capacity = if has_plan {
@@ -175,7 +175,7 @@ pub async fn update(
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
-    let (start,end,version,zone):(i64,i64,i64,String)=sqlx::query_as("SELECT c.startDate,c.endDate,c.updatedAt,t.timezone FROM Cycle c JOIN Team t ON t.id=c.teamId WHERE c.id=? AND c.teamId=? AND c.archivedAt IS NULL AND c.completedAt IS NULL")
+    let (start,end,version,zone):(i64,i64,i64,String)=sqlx::query_as(r#"SELECT c."startDate",c."endDate",c."updatedAt",t.timezone FROM "Cycle" c JOIN "Team" t ON t.id=c."teamId" WHERE c.id=$1 AND c."teamId"=$2 AND c."archivedAt" IS NULL AND c."completedAt" IS NULL"#)
     .bind(id).bind(&actor.team_id).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(||DomainError::not_found("Editable cycle unavailable"))?;
     if version != input.version {
         return Err(DomainError::conflict(
@@ -205,7 +205,7 @@ pub async fn update(
     {
         return Err(DomainError::validation("Duplicate capacity allocation"));
     }
-    sqlx::query("DELETE FROM CycleCapacity WHERE cycleId=?")
+    sqlx::query(r#"DELETE FROM "CycleCapacity" WHERE "cycleId"=$1"#)
         .bind(id)
         .execute(tx.conn())
         .await
@@ -219,14 +219,14 @@ pub async fn update(
                 "Use net points and keep leave within the working days available",
             ));
         }
-        let result=sqlx::query("INSERT INTO CycleCapacity(id,cycleId,userId,points,daysOff) SELECT ?,?,m.userId,?,? FROM Membership m JOIN User u ON u.id=m.userId WHERE m.teamId=? AND m.userId=? AND m.role!='GUEST' AND u.disabled=0")
+        let result=sqlx::query(r#"INSERT INTO "CycleCapacity"(id,"cycleId","userId",points,"daysOff") SELECT $1,$2,m."userId",$3,$4 FROM "Membership" m JOIN "User" u ON u.id=m."userId" WHERE m."teamId"=$5 AND m."userId"=$6 AND m.role!='GUEST' AND u.disabled=0"#)
         .bind(verk_domain::new_id()).bind(id).bind(member.points).bind(member.days_off).bind(&actor.team_id).bind(&member.user_id).execute(tx.conn()).await.map_err(storage)?;
         if result.rows_affected() != 1 {
             return Err(DomainError::validation("Choose active team members"));
         }
     }
     sqlx::query(
-        "UPDATE Cycle SET exceptionDates=?,skipWeeks=?,updatedAt=? WHERE id=? AND teamId=?",
+        r#"UPDATE "Cycle" SET "exceptionDates"=$1,"skipWeeks"=$2,"updatedAt"=$3 WHERE id=$4 AND "teamId"=$5"#,
     )
     .bind(json!(off).to_string())
     .bind(input.skip_weeks)

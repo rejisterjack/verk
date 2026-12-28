@@ -17,7 +17,7 @@ use verk_services::views_search::search_team;
 /// for issue list loading and FTS5 full-text search on SQLite.
 #[tokio::test]
 async fn sqlite_list_and_fts5_search_stay_within_latency_budget() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(&services.db, "Perf", "perf@verk.local", "password123")
         .await
         .unwrap();
@@ -103,7 +103,7 @@ fn percentile_ms(samples: &mut [u128], p: usize) -> u128 {
 /// - Write HTTP p95 <= 750ms
 #[tokio::test]
 async fn http_p95_list_search_and_write_latency_budgets() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(
         &services.db,
         "HttpPerf",

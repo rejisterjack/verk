@@ -334,7 +334,7 @@ export function EmptyState({
 
 export function SkeletonRows({ count = 5 }: { count?: number }) {
   return (
-    <div className="space-y-1.5" aria-busy="true" aria-label="Loading">
+    <div className="space-y-1.5" role="status" aria-busy="true" aria-label="Loading">
       {Array.from({ length: count }).map((_, i) => (
         <div
           key={i}

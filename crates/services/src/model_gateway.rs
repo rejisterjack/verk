@@ -16,7 +16,7 @@ async fn require_workspace_role(
     admin_only: bool,
 ) -> DomainResult<()> {
     let role: Option<String> = sqlx::query_scalar(
-        r#"SELECT "role" FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "userId" = ?"#,
+        r#"SELECT "role" FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "userId" = $2"#,
     )
     .bind(workspace_id)
     .bind(&principal.user_id)
@@ -43,7 +43,7 @@ pub async fn get_ai_policy(
         SELECT "enabled", "provider", "model", "monthlyBudgetCents",
                "spentCents", "reservedCents", "allowExternalProviders", "updatedAt"
         FROM "WorkspaceAiPolicy"
-        WHERE "workspaceId" = ?
+        WHERE "workspaceId" = $1
         "#,
     )
     .bind(workspace_id)
@@ -141,7 +141,7 @@ pub async fn update_ai_policy(
         INSERT INTO "WorkspaceAiPolicy"
             ("workspaceId", "enabled", "provider", "model", "monthlyBudgetCents",
              "spentCents", "reservedCents", "allowExternalProviders", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, 0, 0, $6, $7)
         ON CONFLICT("workspaceId") DO UPDATE SET
             "enabled" = excluded."enabled",
             "provider" = excluded."provider",
@@ -285,7 +285,7 @@ pub async fn run_model_gateway(
             crate::knowledge::KnowledgeCapability::View,
         )
         .await?;
-        let (title,body,revision):(String,String,i64)=sqlx::query_as("SELECT title,substr(body,1,6000),revision FROM Document WHERE id=? AND workspaceId=? AND teamId=? AND archivedAt IS NULL")
+        let (title,body,revision):(String,String,i64)=sqlx::query_as(r#"SELECT title,substr(body,1,6000),revision FROM "Document" WHERE id=$1 AND "workspaceId"=$2 AND "teamId"=$3 AND "archivedAt" IS NULL"#)
             .bind(id).bind(workspace_id).bind(&actor.team_id).fetch_optional(db.reader()).await.map_err(storage)?
             .ok_or_else(||DomainError::not_found("Source unavailable"))?;
         sources.push(format!("[{}] {title}\n{body}", sources.len() + 1));
@@ -296,8 +296,8 @@ pub async fn run_model_gateway(
     let now = now_ms();
     let id = new_id();
     let mut tx = db.begin_write().await?;
-    let row=sqlx::query("INSERT INTO ModelGatewayRequest(id,workspaceId,actorId,purpose,provider,model,evidenceIdsJson,createdAt,updatedAt)
-        SELECT ?,workspaceId,?,?,provider,model,?,?,? FROM WorkspaceAiPolicy WHERE workspaceId=? AND enabled=1 AND provider=? AND model=? AND allowExternalProviders=0")
+    let row=sqlx::query(r#"INSERT INTO "ModelGatewayRequest"(id,"workspaceId","actorId",purpose,provider,model,"evidenceIdsJson","createdAt","updatedAt")
+        SELECT $1,"workspaceId",$2,$3,provider,model,$4,$5,$6 FROM "WorkspaceAiPolicy" WHERE "workspaceId"=$7 AND enabled=1 AND provider=$8 AND model=$9 AND "allowExternalProviders"=0"#)
         .bind(&id).bind(&principal.user_id).bind(&input.purpose).bind(json!(input.evidence_document_ids).to_string())
         .bind(now).bind(now).bind(workspace_id).bind(provider).bind(model).execute(tx.conn()).await.map_err(storage)?;
     if row.rows_affected() != 1 {
@@ -317,7 +317,7 @@ pub async fn run_model_gateway(
         )),
     };
     let mut tx = db.begin_write().await?;
-    sqlx::query("UPDATE ModelGatewayRequest SET status=?,updatedAt=? WHERE id=?")
+    sqlx::query(r#"UPDATE "ModelGatewayRequest" SET status=$1,"updatedAt"=$2 WHERE id=$3"#)
         .bind(if result.is_ok() {
             "completed"
         } else {

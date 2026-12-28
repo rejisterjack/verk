@@ -127,7 +127,7 @@ pub async fn restore(
     let mut written = Vec::new();
     let apply = confirm.is_some();
     let result = restore_inner(db, files, actor, &archive, &digest, apply, &mut written).await;
-    if result.is_err() {
+    if result.is_err() || result.as_ref().is_ok_and(|v| v["replayed"] == true) {
         for key in written {
             let _ = files.delete(&key).await;
         }
@@ -148,13 +148,30 @@ async fn restore_inner(
     let team = &actor.team_id;
     let ws = &actor.workspace_id;
     let user = &actor.principal.user_id;
+    let mut reserved = HashMap::new();
+    for row in rows(g, "issues")? {
+        reserved.insert(string(row, "id")?, new_id());
+    }
+    let mut staged = Vec::new();
+    for part in &archive.attachments {
+        let issue = reserved
+            .get(string(&part.meta, "issueId")?)
+            .ok_or_else(invalid)?;
+        let id = new_id();
+        let key = format!("teams/{team}/issues/{issue}/{id}.bin");
+        if apply {
+            written.push(key.clone());
+            files.put(&key, &part.data).await?;
+        }
+        staged.push((id, key));
+    }
     let mut tx = db.begin_write().await?;
-    let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Membership m JOIN Team t ON t.id=m.teamId JOIN User u ON u.id=m.userId WHERE m.teamId=? AND m.userId=? AND m.role='OWNER' AND t.workspaceId=? AND u.disabled=0)")
+    let allowed:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Membership" m JOIN "Team" t ON t.id=m."teamId" JOIN "User" u ON u.id=m."userId" WHERE m."teamId"=$1 AND m."userId"=$2 AND m.role='OWNER' AND t."workspaceId"=$3 AND u.disabled=0)"#)
         .bind(team).bind(user).bind(ws).fetch_one(tx.conn()).await.map_err(storage)?;
     if !allowed {
         return Err(DomainError::forbidden("Owner access required"));
     }
-    let prior:Option<String>=sqlx::query_scalar("SELECT payloadJson FROM EffectReceipt WHERE workspaceId=? AND effectKind='archive.restore' AND dedupeKey=?")
+    let prior:Option<String>=sqlx::query_scalar(r#"SELECT "payloadJson" FROM "EffectReceipt" WHERE "workspaceId"=$1 AND "effectKind"='archive.restore' AND "dedupeKey"=$2"#)
        .bind(ws).bind(format!("{team}:{digest}")).fetch_optional(tx.conn()).await.map_err(storage)?;
     if let Some(prior) = prior {
         tx.commit().await?;
@@ -162,7 +179,7 @@ async fn restore_inner(
         report["replayed"] = json!(true);
         return Ok(report);
     }
-    let occupied:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Issue WHERE teamId=?1 UNION ALL SELECT 1 FROM Document WHERE teamId=?1 UNION ALL SELECT 1 FROM Project WHERE teamId=?1 UNION ALL SELECT 1 FROM Cycle WHERE teamId=?1)")
+    let occupied:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Issue" WHERE "teamId"=$1 UNION ALL SELECT 1 FROM "Document" WHERE "teamId"=$1 UNION ALL SELECT 1 FROM "Project" WHERE "teamId"=$1 UNION ALL SELECT 1 FROM "Cycle" WHERE "teamId"=$1)"#)
        .bind(team).fetch_one(tx.conn()).await.map_err(storage)?;
     if occupied {
         return Err(DomainError::conflict(
@@ -179,7 +196,7 @@ async fn restore_inner(
     let mut unresolved = 0usize;
     for p in rows(g, "projects")? {
         let id = new_id();
-        sqlx::query("INSERT INTO Project(id,teamId,workspaceId,name,summary,status,startDate,targetDate,createdAt,updatedAt) VALUES(?,?,?,?,?,?,?,?,?,?)")
+        sqlx::query(r#"INSERT INTO "Project"(id,"teamId","workspaceId",name,summary,status,"startDate","targetDate","createdAt","updatedAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)"#)
             .bind(&id).bind(team).bind(ws).bind(string(p,"name")?).bind(string(p,"summary")?).bind(string(p,"status")?).bind(p["start"].as_i64()).bind(p["target"].as_i64()).bind(now).bind(now)
             .execute(tx.conn()).await.map_err(storage)?;
         crate::views_search::upsert_search_doc_in_tx(
@@ -204,7 +221,7 @@ async fn restore_inner(
     }
     for c in rows(g, "cycles")? {
         let id = new_id();
-        sqlx::query("INSERT INTO Cycle(id,teamId,name,number,startDate,endDate,isActive,exceptionDates,createdAt,updatedAt) VALUES(?,?,?,?,?,?,0,?,?,?)")
+        sqlx::query(r#"INSERT INTO "Cycle"(id,"teamId",name,number,"startDate","endDate","isActive","exceptionDates","createdAt","updatedAt") VALUES($1,$2,$3,$4,$5,$6,0,$7,$8,$9)"#)
            .bind(&id).bind(team).bind(string(c,"name")?).bind(c["number"].as_i64()).bind(c["start"].as_i64()).bind(c["end"].as_i64()).bind(string(c,"exceptions")?).bind(now).bind(now)
            .execute(tx.conn()).await.map_err(storage)?;
         if cycles.insert(string(c, "id")?, id).is_some() {
@@ -212,7 +229,7 @@ async fn restore_inner(
         }
     }
     for l in rows(g, "labels")? {
-        let id:String=sqlx::query_scalar("INSERT INTO Label(id,teamId,workspaceId,name,color,[group],createdAt,updatedAt) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(workspaceId,teamId,name) DO UPDATE SET name=excluded.name RETURNING id")
+        let id:String=sqlx::query_scalar(r#"INSERT INTO "Label"(id,"teamId","workspaceId",name,color,"group","createdAt","updatedAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT("workspaceId","teamId",name) DO UPDATE SET name=excluded.name RETURNING id"#)
           .bind(new_id()).bind(team).bind(ws).bind(string(l,"name")?).bind(string(l,"color")?).bind(l["group"].as_str()).bind(now).bind(now)
           .fetch_one(tx.conn()).await.map_err(storage)?;
         if labels.insert(string(l, "id")?, id).is_some() {
@@ -226,13 +243,14 @@ async fn restore_inner(
             .as_i64()
             .filter(|n| *n > 0 && *n < 1_000_000_000)
             .ok_or_else(invalid)?;
-        let counter = sqlx::query("UPDATE Team SET issueCounter=? WHERE id=? AND issueCounter<?")
-            .bind(number - 1)
-            .bind(team)
-            .bind(number)
-            .execute(tx.conn())
-            .await
-            .map_err(storage)?;
+        let counter =
+            sqlx::query(r#"UPDATE "Team" SET "issueCounter"=$1 WHERE id=$2 AND "issueCounter"<$3"#)
+                .bind(number - 1)
+                .bind(team)
+                .bind(number)
+                .execute(tx.conn())
+                .await
+                .map_err(storage)?;
         if counter.rows_affected() != 1 {
             return Err(invalid());
         }
@@ -252,7 +270,7 @@ async fn restore_inner(
                     .ok_or_else(invalid)
             })
             .collect::<DomainResult<Vec<_>>>()?;
-        let (id, event) = crate::issues::create_issue_tx(
+        let (id, event) = crate::issues::create_issue_with_id_tx(
             &mut tx,
             actor,
             crate::issues::CreateIssueInput {
@@ -270,6 +288,7 @@ async fn restore_inner(
                 to_triage: Some(!row["triage"].is_null()),
                 ..Default::default()
             },
+            reserved[source].clone(),
         )
         .await?;
         if let Some(parent) = row["parent"].as_str() {
@@ -296,7 +315,7 @@ async fn restore_inner(
             unresolved += 1;
             continue;
         };
-        sqlx::query("UPDATE Issue SET parentId=? WHERE id=? AND teamId=?")
+        sqlx::query(r#"UPDATE "Issue" SET "parentId"=$1 WHERE id=$2 AND "teamId"=$3"#)
             .bind(dest)
             .bind(&issues[child])
             .bind(team)
@@ -307,20 +326,22 @@ async fn restore_inner(
     for edge in rows(g, "relations")? {
         let from = issues.get(string(edge, "from")?).ok_or_else(invalid)?;
         let to = issues.get(string(edge, "to")?).ok_or_else(invalid)?;
-        sqlx::query("INSERT INTO IssueRelation(id,fromIssueId,toIssueId,type) VALUES(?,?,?,?)")
-            .bind(new_id())
-            .bind(from)
-            .bind(to)
-            .bind(string(edge, "type")?)
-            .execute(tx.conn())
-            .await
-            .map_err(storage)?;
+        sqlx::query(
+            r#"INSERT INTO "IssueRelation"(id,"fromIssueId","toIssueId",type) VALUES($1,$2,$3,$4)"#,
+        )
+        .bind(new_id())
+        .bind(from)
+        .bind(to)
+        .bind(string(edge, "type")?)
+        .execute(tx.conn())
+        .await
+        .map_err(storage)?;
     }
     let mut comments = HashMap::new();
     for c in rows(g, "comments")? {
         let issue = issues.get(string(c, "issue")?).ok_or_else(invalid)?;
         let id = new_id();
-        sqlx::query("INSERT INTO Comment(id,issueId,authorId,sourceAuthorName,body,createdAt,updatedAt,resolvedAt) VALUES(?,?,?,?,?,?,?,?)")
+        sqlx::query(r#"INSERT INTO "Comment"(id,"issueId","authorId","sourceAuthorName",body,"createdAt","updatedAt","resolvedAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8)"#)
             .bind(&id).bind(issue).bind(user).bind(string(c,"author")?).bind(string(c,"body")?).bind(c["created"].as_i64()).bind(now).bind(c["resolved"].as_i64())
             .execute(tx.conn()).await.map_err(storage)?;
         if comments.insert(string(c, "id")?, (id, issue)).is_some() {
@@ -337,7 +358,7 @@ async fn restore_inner(
             if parent_issue != issue || parent_id == child {
                 return Err(invalid());
             }
-            sqlx::query("UPDATE Comment SET parentId=? WHERE id=?")
+            sqlx::query(r#"UPDATE "Comment" SET "parentId"=$1 WHERE id=$2"#)
                 .bind(parent_id)
                 .bind(child)
                 .execute(tx.conn())
@@ -347,7 +368,7 @@ async fn restore_inner(
     }
     if !archive.docs.is_empty() {
         let space = new_id();
-        sqlx::query("INSERT INTO KnowledgeSpace(id,teamId,workspaceId,name,slug,visibility,createdAt,updatedAt) VALUES(?,?,?,'Restored documents',?,'RESTRICTED',?,?)")
+        sqlx::query(r#"INSERT INTO "KnowledgeSpace"(id,"teamId","workspaceId",name,slug,visibility,"createdAt","updatedAt") VALUES($1,$2,$3,'Restored documents',$4,'RESTRICTED',$5,$6)"#)
            .bind(&space).bind(team).bind(ws).bind(format!("restored-{space}")).bind(now).bind(now).execute(tx.conn()).await.map_err(storage)?;
         for doc in &archive.docs {
             let title = string(&doc.meta, "title")?.trim();
@@ -365,7 +386,7 @@ async fn restore_inner(
             .await?;
         }
     }
-    for part in &archive.attachments {
+    for (part, (id, key)) in archive.attachments.iter().zip(staged) {
         let issue = issues
             .get(string(&part.meta, "issueId")?)
             .ok_or_else(invalid)?;
@@ -374,23 +395,18 @@ async fn restore_inner(
         {
             return Err(invalid());
         }
-        let id = new_id();
-        let key = format!("teams/{team}/issues/{issue}/{id}.bin");
+
         let size = part.data.len() as i64;
         account(tx.conn(), ws, Resource::Attachment(size), &id).await?;
-        sqlx::query("INSERT INTO Attachment(id,issueId,url,name,size,contentType,createdById,createdAt,contentHash) VALUES(?,?,?,?,?,'application/octet-stream',?,?,?)")
+        sqlx::query(r#"INSERT INTO "Attachment"(id,"issueId",url,name,size,"contentType","createdById","createdAt","contentHash") VALUES($1,$2,$3,$4,$5,'application/octet-stream',$6,$7,$8)"#)
             .bind(&id).bind(issue).bind(format!("/api/files/{key}")).bind(name).bind(size).bind(user).bind(now).bind(hash(&part.data)).execute(tx.conn()).await.map_err(storage)?;
-        if apply {
-            written.push(key.clone());
-            files.put(&key, &part.data).await?;
-        }
     }
     let report = json!({"applied":apply,"sha256":digest,"issues":issues.len(),"projects":projects.len(),"cycles":cycles.len(),"labels":labels.len(),"comments":comments.len(),"relations":rows(g,"relations")?.len(),"documents":archive.docs.len(),"attachments":archive.attachments.len(),"externalAttachmentsSkipped":archive.external,"unresolvedReferences":unresolved});
     if !apply {
         tx.rollback().await?;
         return Ok(report);
     }
-    sqlx::query("INSERT INTO EffectReceipt(id,workspaceId,effectKind,dedupeKey,status,payloadJson,createdAt,updatedAt) VALUES(?,?,'archive.restore',?,'completed',?,?,?)")
+    sqlx::query(r#"INSERT INTO "EffectReceipt"(id,"workspaceId","effectKind","dedupeKey",status,"payloadJson","createdAt","updatedAt") VALUES($1,$2,'archive.restore',$3,'completed',$4,$5,$6)"#)
         .bind(new_id()).bind(ws).bind(format!("{team}:{digest}")).bind(report.to_string()).bind(now).bind(now).execute(tx.conn()).await.map_err(storage)?;
     crate::reporting::actor_audit_tx(
         &mut tx,

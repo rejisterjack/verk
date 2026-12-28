@@ -102,7 +102,7 @@ async fn load_policy(db: &Database, workspace_id: &str) -> DomainResult<PolicyRo
         SELECT "emergencyDisabled", "allowlistedReposJson", "protectedBranchesJson",
                "maxDurationSeconds", "maxBudgetCents", "networkEgress", "updatedAt"
         FROM "IsolatedRunPolicy"
-        WHERE "workspaceId" = ?
+        WHERE "workspaceId" = $1
         "#,
     )
     .bind(workspace_id)
@@ -247,7 +247,7 @@ pub async fn update_policy(
         INSERT INTO "IsolatedRunPolicy"
           ("workspaceId", "emergencyDisabled", "allowlistedReposJson", "protectedBranchesJson",
            "maxDurationSeconds", "maxBudgetCents", "networkEgress", "updatedById", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT("workspaceId") DO UPDATE SET
           "emergencyDisabled" = excluded."emergencyDisabled",
           "allowlistedReposJson" = excluded."allowlistedReposJson",
@@ -280,12 +280,12 @@ pub async fn update_policy(
             UPDATE "IsolatedCodingRun"
             SET "status" = 'canceled',
                 "taskTokenHash" = NULL,
-                "taskTokenExpiresAt" = ?,
-                "decisionById" = ?,
+                "taskTokenExpiresAt" = $1,
+                "decisionById" = $2,
                 "decisionReason" = 'Emergency kill switch activated by workspace administrator',
-                "decidedAt" = ?,
-                "updatedAt" = ?
-            WHERE "workspaceId" = ? AND "status" IN ('queued', 'running', 'validating')
+                "decidedAt" = $3,
+                "updatedAt" = $4
+            WHERE "workspaceId" = $5 AND "status" IN ('queued', 'running', 'validating')
             "#,
         )
         .bind(now)
@@ -422,7 +422,7 @@ pub async fn create_run(
            "workingBranch", "taskTokenHash", "taskTokenExpiresAt", "status", "budgetCents",
            "spentCents", "maxDurationSeconds", "sandboxPath", "leaseExpiresAt",
            "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, 0, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'running', $11, 0, $12, $13, $14, $15, $16)
         "#,
     )
     .bind(&id)
@@ -528,7 +528,7 @@ pub async fn list_runs(db: &Database, actor: &TeamActor) -> DomainResult<Value> 
                r."validationLog", r."reviewId", r."decisionById", r."decisionReason",
                r."leaseExpiresAt", r."createdAt"
         FROM "IsolatedCodingRun" r
-        WHERE r."teamId" = ? AND r."workspaceId" = ?
+        WHERE r."teamId" = $1 AND r."workspaceId" = $2
         ORDER BY r."createdAt" DESC, r."id" DESC
         LIMIT 100
         "#,
@@ -631,7 +631,7 @@ pub async fn submit_validation(
         r#"
         SELECT "issueId", "repository", "workingBranch", "status", "budgetCents", "leaseExpiresAt", "actorId"
         FROM "IsolatedCodingRun"
-        WHERE "id" = ? AND "teamId" = ? AND "workspaceId" = ?
+        WHERE "id" = $1 AND "teamId" = $2 AND "workspaceId" = $3
         "#,
     )
     .bind(run_id)
@@ -652,7 +652,7 @@ pub async fn submit_validation(
     }
     if lease_expires <= now {
         sqlx::query(
-            r#"UPDATE "IsolatedCodingRun" SET "status" = 'expired', "taskTokenHash" = NULL, "updatedAt" = ? WHERE "id" = ?"#,
+            r#"UPDATE "IsolatedCodingRun" SET "status" = 'expired', "taskTokenHash" = NULL, "updatedAt" = $1 WHERE "id" = $2"#,
         )
         .bind(now)
         .bind(run_id)
@@ -682,7 +682,7 @@ pub async fn submit_validation(
     } else {
         let rev_id = new_id();
         let next_num: i64 = sqlx::query_scalar(
-            r#"SELECT COALESCE(MAX("externalNumber"), 0) + 1 FROM "CodeReview" WHERE "workspaceId" = ? AND "provider" = 'local' AND "repository" = ?"#,
+            r#"SELECT COALESCE(MAX("externalNumber"), 0) + 1 FROM "CodeReview" WHERE "workspaceId" = $1 AND "provider" = 'local' AND "repository" = $2"#,
         )
         .bind(&actor.workspace_id)
         .bind(&repo)
@@ -697,7 +697,7 @@ pub async fn submit_validation(
               ("id", "workspaceId", "teamId", "issueId", "provider", "repository",
                "externalNumber", "headSha", "baseSha", "title", "status", "checksStatus",
                "diffSummaryJson", "createdAt", "updatedAt")
-            VALUES (?, ?, ?, ?, 'local', ?, ?, ?, ?, ?, 'open', 'passing', ?, ?, ?)
+            VALUES ($1, $2, $3, $4, 'local', $5, $6, $7, $8, $9, 'open', 'passing', $10, $11, $12)
             "#,
         )
         .bind(&rev_id)
@@ -723,18 +723,18 @@ pub async fn submit_validation(
     sqlx::query(
         r#"
         UPDATE "IsolatedCodingRun"
-        SET "status" = ?,
-            "baseSha" = ?,
-            "headSha" = ?,
-            "diffText" = ?,
-            "validationPassed" = ?,
-            "validationLog" = ?,
-            "spentCents" = ?,
-            "reviewId" = ?,
+        SET "status" = $1,
+            "baseSha" = $2,
+            "headSha" = $3,
+            "diffText" = $4,
+            "validationPassed" = $5,
+            "validationLog" = $6,
+            "spentCents" = $7,
+            "reviewId" = $8,
             "taskTokenHash" = NULL,
-            "taskTokenExpiresAt" = ?,
-            "updatedAt" = ?
-        WHERE "id" = ? AND "teamId" = ?
+            "taskTokenExpiresAt" = $9,
+            "updatedAt" = $10
+        WHERE "id" = $11 AND "teamId" = $12
         "#,
     )
     .bind(next_status)
@@ -810,7 +810,7 @@ pub async fn decide_run(
         r#"
         SELECT "status", "actorId", "validationPassed", "reviewId"
         FROM "IsolatedCodingRun"
-        WHERE "id" = ? AND "teamId" = ? AND "workspaceId" = ?
+        WHERE "id" = $1 AND "teamId" = $2 AND "workspaceId" = $3
         "#,
     )
     .bind(run_id)
@@ -853,12 +853,12 @@ pub async fn decide_run(
     sqlx::query(
         r#"
         UPDATE "IsolatedCodingRun"
-        SET "status" = ?,
-            "decisionById" = ?,
-            "decisionReason" = ?,
-            "decidedAt" = ?,
-            "updatedAt" = ?
-        WHERE "id" = ? AND "teamId" = ?
+        SET "status" = $1,
+            "decisionById" = $2,
+            "decisionReason" = $3,
+            "decidedAt" = $4,
+            "updatedAt" = $5
+        WHERE "id" = $6 AND "teamId" = $7
         "#,
     )
     .bind(next_status)
@@ -879,7 +879,7 @@ pub async fn decide_run(
             "changes_requested"
         };
         sqlx::query(
-            r#"UPDATE "CodeReview" SET "status" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+            r#"UPDATE "CodeReview" SET "status" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
         )
         .bind(rev_status)
         .bind(now)
@@ -920,7 +920,7 @@ pub async fn cancel_run(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let row: Option<(String, Option<String>)> = sqlx::query_as(
-        r#"SELECT "status", "actorId" FROM "IsolatedCodingRun" WHERE "id" = ? AND "teamId" = ? AND "workspaceId" = ?"#,
+        r#"SELECT "status", "actorId" FROM "IsolatedCodingRun" WHERE "id" = $1 AND "teamId" = $2 AND "workspaceId" = $3"#,
     )
     .bind(run_id)
     .bind(&actor.team_id)
@@ -960,12 +960,12 @@ pub async fn cancel_run(
         UPDATE "IsolatedCodingRun"
         SET "status" = 'canceled',
             "taskTokenHash" = NULL,
-            "taskTokenExpiresAt" = ?,
-            "decisionById" = ?,
-            "decisionReason" = ?,
-            "decidedAt" = ?,
-            "updatedAt" = ?
-        WHERE "id" = ? AND "teamId" = ?
+            "taskTokenExpiresAt" = $1,
+            "decisionById" = $2,
+            "decisionReason" = $3,
+            "decidedAt" = $4,
+            "updatedAt" = $5
+        WHERE "id" = $6 AND "teamId" = $7
         "#,
     )
     .bind(now)
@@ -1001,9 +1001,9 @@ pub async fn expire_stale_runs(db: &Database) -> DomainResult<u64> {
         UPDATE "IsolatedCodingRun"
         SET "status" = 'expired',
             "taskTokenHash" = NULL,
-            "taskTokenExpiresAt" = ?,
-            "updatedAt" = ?
-        WHERE "status" IN ('queued', 'running', 'validating') AND "leaseExpiresAt" <= ?
+            "taskTokenExpiresAt" = $1,
+            "updatedAt" = $2
+        WHERE "status" IN ('queued', 'running', 'validating') AND "leaseExpiresAt" <= $3
         "#,
     )
     .bind(now)

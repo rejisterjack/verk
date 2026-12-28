@@ -16,11 +16,12 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::oneshot;
 use tracing::{info, warn};
-use verk_services::operations::create_backup;
+use verk_services::backup::create_backup;
 use verk_services::{AppConfig, AppServices};
 
 pub struct DesktopState {
-    pub services: AppServices,
+    pub services: Arc<std::sync::OnceLock<AppServices>>,
+    pub config: AppConfig,
     pub run_in_background: Arc<AtomicBool>,
     pub server_url: String,
 }
@@ -77,8 +78,6 @@ pub fn wait_for_server(port: u16, attempts: usize, delay: std::time::Duration) -
     }
     false
 }
-
-pub use verk_services::operations::{apply_pending_restore, pending_restore_path};
 
 fn is_os_system_symlink(path: &Path) -> bool {
     // On macOS, /var -> private/var, /tmp -> private/tmp, and /etc -> private/etc are OS-managed
@@ -317,14 +316,14 @@ fn open_external_url(url: &str) {
     #[cfg(target_os = "macos")]
     let result = std::process::Command::new("open").arg(url).spawn();
     #[cfg(target_os = "windows")]
-    let result = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
+    let result = std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", url])
         .spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
     let result = std::process::Command::new("xdg-open").arg(url).spawn();
 
     if let Err(error) = result {
-        warn!(%error, %url, "Could not open external URL");
+        warn!(%error, "Could not open external URL");
     }
 }
 
@@ -543,10 +542,13 @@ async fn get_desktop_status(
     Ok(DesktopStatus {
         version: env!("CARGO_PKG_VERSION"),
         server_url: state.server_url.clone(),
-        data_dir: state.services.config.data_dir.display().to_string(),
+        data_dir: state.config.data_dir.display().to_string(),
         run_in_background: state.run_in_background.load(Ordering::Relaxed),
         autostart_enabled,
-        keyring_available: state.services.secrets.keyring_available(),
+        keyring_available: state
+            .services
+            .get()
+            .is_some_and(|s| s.secrets.keyring_available()),
     })
 }
 
@@ -773,13 +775,49 @@ pub fn select_platform_asset<'a>(
 }
 
 #[tauri::command]
+async fn export_recovery_key(
+    handle: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<bool, String> {
+    use std::io::Write;
+    use tauri_plugin_dialog::DialogExt;
+    let app = state.services.get().ok_or("Connect a workspace first")?;
+    let Some(target) = handle
+        .dialog()
+        .file()
+        .set_title("Save private Verk recovery key")
+        .set_file_name("verk-recovery-key.txt")
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = target.into_path().map_err(|_| "Select a local file")?;
+    let key = verk_services::cloud::recovery_key(app)
+        .await
+        .map_err(|_| "Unlock your saved device first")?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path).map_err(|_| "Choose a new private file")?;
+    file.write_all(key.as_bytes())
+        .and_then(|_| file.sync_all())
+        .map_err(|_| "Could not save the key")?;
+    Ok(true)
+}
+
+#[tauri::command]
 async fn trigger_local_backup(
     state: State<'_, DesktopState>,
     pre_upgrade: Option<bool>,
 ) -> Result<serde_json::Value, String> {
+    let app = state.services.get().ok_or("Connect a workspace first")?;
     create_backup(
-        &state.services.db,
-        &state.services.config.backups_dir,
+        app,
+        None,
         if pre_upgrade.unwrap_or(false) {
             "pre-upgrade"
         } else {
@@ -790,33 +828,9 @@ async fn trigger_local_backup(
     .map_err(|e| e.to_string())
 }
 
-/// Phase 7 Rollback Command: finds the most recent `pre-upgrade` SQLite backup, verifies its
-/// integrity, and restores it safely (keeping a safety copy of the current DB).
 #[tauri::command]
-async fn rollback_last_upgrade(state: State<'_, DesktopState>) -> Result<String, String> {
-    let dir = &state.services.config.backups_dir;
-    let mut candidates: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("verk-backup-pre-upgrade-") && n.ends_with(".db"))
-        })
-        .collect();
-    candidates.sort();
-    let latest = candidates
-        .pop()
-        .ok_or_else(|| "No pre-upgrade backup found to roll back to".to_string())?;
-    let pending = pending_restore_path(&state.services.config.db_path);
-    let staged = verk_services::operations::restore_backup(&latest, &pending)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(format!(
-        "Verified rollback staged at {}. Restart Verk to apply it.",
-        staged.display()
-    ))
+async fn rollback_last_upgrade() -> Result<String, String> {
+    Err("Restore a verified .verkbackup into a fresh database with verk restore.".into())
 }
 
 /// One-click MCP configuration installer for Cursor, Claude Desktop, Codex, VS Code, Windsurf.
@@ -932,14 +946,6 @@ pub fn run() {
     let runtime = tokio::runtime::Runtime::new().expect("Failed to start Tokio runtime");
     let mut config = AppConfig::from_env();
     config.host = "127.0.0.1".to_string();
-    match runtime.block_on(apply_pending_restore(&config.db_path)) {
-        Ok(Some(safety)) => info!(path = %safety.display(), "Applied pending offline rollback"),
-        Ok(None) => {}
-        Err(error) => {
-            warn!(%error, "Pending rollback could not be applied; refusing to start");
-            return;
-        }
-    }
     // WebAuthn requires a DNS relying party. The listener remains IPv4 loopback only.
     let server_url = format!("http://localhost:{}", config.port);
     let app_dir = std::env::var_os("APPDIR").map(PathBuf::from);
@@ -949,50 +955,28 @@ pub fn run() {
     if let Some(dir) = bundled_ui {
         config.ui_dist_dir = Some(dir);
     }
-    let server_port = config.port;
-    let version_marker = config.data_dir.join(".verk-version");
-    let current_ver = env!("CARGO_PKG_VERSION");
-    let upgrading = std::fs::read_to_string(&version_marker)
-        .ok()
-        .as_deref()
-        .map(str::trim)
-        != Some(current_ver);
-    if upgrading
-        && config.db_path.try_exists().unwrap_or(true)
-        && let Err(error) = runtime.block_on(verk_services::operations::snapshot_before_upgrade(
-            &config.db_path,
-            &config.backups_dir,
-        ))
-    {
-        warn!(%error, "Pre-upgrade backup failed; refusing to migrate");
-        return;
-    }
-    let services = runtime
-        .block_on(AppServices::initialize(config))
-        .expect("Failed to initialize Verk services");
-    if upgrading && let Err(error) = std::fs::write(&version_marker, current_ver) {
-        warn!(%error, "Could not persist desktop version marker");
-    }
-
+    let listener = match runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:23817")) {
+        Ok(listener) => listener,
+        Err(_) => {
+            warn!("Verk could not acquire the loopback port");
+            return;
+        }
+    };
+    let setup = verk_server::setup::Setup::new(config.clone());
+    let setup_fragment = setup.fragment();
+    let services = setup.app.clone();
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-    let srv_services = services.clone();
     runtime.spawn(async move {
-        if let Err(e) = verk_server::serve(srv_services, async move {
-            let _ = shutdown_rx.await;
-        })
-        .await
+        if setup
+            .serve(listener, async move {
+                let _ = shutdown_rx.await;
+            })
+            .await
+            .is_err()
         {
-            warn!(error = %e, "Embedded Verk server stopped with error");
+            warn!("Embedded Verk server stopped");
         }
     });
-
-    if !wait_for_server(server_port, 100, std::time::Duration::from_millis(50)) {
-        warn!(
-            server_port,
-            "Embedded Verk server did not become ready; refusing to open the desktop shell"
-        );
-        return;
-    }
 
     let run_in_background = Arc::new(AtomicBool::new(true));
     let bg_for_window = run_in_background.clone();
@@ -1000,6 +984,7 @@ pub fn run() {
     let url_for_shortcut = server_url.clone();
 
     let desktop_state = DesktopState {
+        config,
         services,
         run_in_background,
         server_url: server_url.clone(),
@@ -1049,7 +1034,8 @@ pub fn run() {
                         .map(route_from_deep_link)
                 })
                 .unwrap_or_else(|| "/".into());
-            main_window.url = WebviewUrl::External(format!("{url_for_tray}{initial}").parse()?);
+            main_window.url =
+                WebviewUrl::External(format!("{url_for_tray}{initial}{setup_fragment}").parse()?);
             #[cfg(target_os = "windows")]
             {
                 // On Windows, render a unified single-row VS Code-style titlebar + menu inside
@@ -1140,11 +1126,12 @@ pub fn run() {
                 "menu-new-window" => open_main_window(app, &url_menu),
                 "menu-quick-capture" => open_quick_capture_window(app, &url_menu),
                 "menu-backup" => {
-                    if let Some(st) = app.try_state::<DesktopState>() {
-                        let db = st.services.db.clone();
-                        let dir = st.services.config.backups_dir.clone();
+                    if let Some(app) = app
+                        .try_state::<DesktopState>()
+                        .and_then(|s| s.services.get().cloned())
+                    {
                         tauri::async_runtime::spawn(async move {
-                            let _ = create_backup(&db, &dir, "menu").await;
+                            let _ = create_backup(&app, None, "menu").await;
                         });
                     }
                 }
@@ -1188,6 +1175,7 @@ pub fn run() {
             open_new_window,
             open_quick_capture,
             trigger_local_backup,
+            export_recovery_key,
             rollback_last_upgrade,
             setup_mcp_client,
             rollback_mcp_client,

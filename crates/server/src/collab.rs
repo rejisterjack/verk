@@ -16,7 +16,7 @@ use verk_services::knowledge::{
 
 use crate::extractors::{ApiError, authenticate_team};
 
-// Broadcast invalidations only. Content always comes from committed SQLite state
+// Broadcast invalidations only. Content always comes from committed PostgreSQL state
 // after re-authenticating the recipient and checking the document grant.
 type Room = broadcast::Sender<()>;
 fn room_for(id: &str) -> Arc<Room> {
@@ -84,6 +84,7 @@ async fn sync(
 ) -> Result<(), DomainError> {
     let room = room_for(id);
     let mut changes = room.subscribe();
+    let mut remote = crate::setup::subscribe();
     let db = &services.db;
     let actor = authenticate_team(services, headers, team, Role::Member)
         .await
@@ -94,6 +95,7 @@ async fn sync(
     send_snapshot(socket, first, false).await?;
     loop {
         let input = tokio::select! {
+            _ = remote.recv()=> None,
             event = changes.recv() => {
                 if matches!(event, Err(broadcast::error::RecvError::Closed)) { break; }
                 None

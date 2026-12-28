@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Structured search query parsed from user input (`status:in_progress priority:high "login bug"`),
-/// preserving Verk's `lib/search.ts` filter syntax while targeting SQLite FTS5.
+/// preserving Verk's `lib/search.ts` filter syntax while targeting PostgreSQL.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedSearchQuery {
@@ -75,30 +75,25 @@ pub fn parse_search_query(raw: &str) -> ParsedSearchQuery {
     parsed
 }
 
-/// Converts a parsed search query into a safe SQLite FTS5 `MATCH` expression.
-pub fn to_fts5_match(parsed: &ParsedSearchQuery) -> Option<String> {
+/// Build a PostgreSQL tsquery using only alphanumeric lexemes and generated operators.
+pub fn to_tsquery(parsed: &ParsedSearchQuery) -> Option<String> {
+    fn words(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+    }
     let mut clauses = Vec::new();
     for phrase in &parsed.phrases {
-        let escaped = phrase.replace('"', "\"\"");
-        clauses.push(format!("\"{escaped}\""));
-    }
-    for term in &parsed.terms {
-        let cleaned: String = term
-            .chars()
-            .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '#'))
-            .collect();
-        if !cleaned.is_empty() {
-            clauses.push(format!("\"{cleaned}\"*"));
+        let terms = words(phrase).collect::<Vec<_>>();
+        if !terms.is_empty() {
+            clauses.push(format!("({})", terms.join(" <-> ")))
         }
     }
-    if clauses.is_empty() {
-        None
-    } else {
-        Some(clauses.join(" AND "))
+    for term in &parsed.terms {
+        clauses.extend(words(term).map(|part| format!("{part}:*")));
     }
+    (!clauses.is_empty()).then(|| clauses.join(" & "))
 }
 
-/// One Unicode character insertion, removal, replacement or adjacent swap.
 pub fn search_word_near(needle: &[char], word: &str) -> bool {
     let mut candidate = [char::default(); 33];
     let mut n = 0;

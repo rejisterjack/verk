@@ -15,7 +15,7 @@ pub async fn list_project_dependencies(db: &Database, actor: &TeamActor) -> Doma
         FROM "ProjectDependency" d
         JOIN "Project" p1 ON p1."id" = d."projectId"
         JOIN "Project" p2 ON p2."id" = d."dependsOnId"
-        WHERE d."teamId" = ?
+        WHERE d."teamId" = $1
         "#,
     )
     .bind(&actor.team_id)
@@ -81,7 +81,7 @@ pub async fn add_project_dependency(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let project_count: (i64,) = sqlx::query_as(
-        r#"SELECT count(*) FROM "Project" WHERE "teamId" = ? AND "archivedAt" IS NULL AND "id" IN (?, ?)"#,
+        r#"SELECT count(*) FROM "Project" WHERE "teamId" = $1 AND "archivedAt" IS NULL AND "id" IN ($2, $3)"#,
     )
     .bind(&actor.team_id)
     .bind(project_id)
@@ -95,7 +95,7 @@ pub async fn add_project_dependency(
     sqlx::query(
         r#"
         INSERT INTO "ProjectDependency" ("id", "teamId", "projectId", "dependsOnId", "createdAt")
-        VALUES (?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(&id)
@@ -138,7 +138,7 @@ pub async fn list_initiative_updates(
         SELECT iu."id", iu."body", iu."health", iu."createdAt"
         FROM "InitiativeUpdate" iu
         JOIN "Initiative" i ON i."id" = iu."initiativeId"
-        WHERE iu."initiativeId" = ? AND i."teamId" = ? AND iu."archivedAt" IS NULL
+        WHERE iu."initiativeId" = $1 AND i."teamId" = $2 AND iu."archivedAt" IS NULL
         ORDER BY iu."createdAt" DESC
         "#,
     )
@@ -180,7 +180,7 @@ pub async fn create_initiative_update(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let initiative: Option<(String,)> =
-        sqlx::query_as(r#"SELECT "id" FROM "Initiative" WHERE "id" = ? AND "teamId" = ?"#)
+        sqlx::query_as(r#"SELECT "id" FROM "Initiative" WHERE "id" = $1 AND "teamId" = $2"#)
             .bind(initiative_id)
             .bind(&actor.team_id)
             .fetch_optional(tx.conn())
@@ -193,7 +193,7 @@ pub async fn create_initiative_update(
         r#"
         INSERT INTO "InitiativeUpdate"
             ("id", "initiativeId", "authorId", "body", "health", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&id)
@@ -208,7 +208,7 @@ pub async fn create_initiative_update(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     let result = sqlx::query(
-        r#"UPDATE "Initiative" SET "health" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+        r#"UPDATE "Initiative" SET "health" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
     )
     .bind(h)
     .bind(now)
@@ -229,7 +229,7 @@ pub async fn list_pipelines(db: &Database, actor: &TeamActor) -> DomainResult<Ve
     let rows: Vec<(String, String, String, i64, i64)> = sqlx::query_as(
         r#"
         SELECT "id", "name", "type", "production", "createdAt"
-        FROM "Pipeline" WHERE "teamId" = ? ORDER BY "position" ASC, "createdAt" ASC
+        FROM "Pipeline" WHERE "teamId" = $1 ORDER BY "position" ASC, "createdAt" ASC
         "#,
     )
     .bind(&actor.team_id)
@@ -238,7 +238,7 @@ pub async fn list_pipelines(db: &Database, actor: &TeamActor) -> DomainResult<Ve
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     let rows_stages:Vec<(String,String,String,String)>=sqlx::query_as(
-        "SELECT pipelineId,id,name,type FROM PipelineStage WHERE teamId=? AND pipelineId IS NOT NULL ORDER BY position,id")
+        r#"SELECT "pipelineId",id,name,type FROM "PipelineStage" WHERE "teamId"=$1 AND "pipelineId" IS NOT NULL ORDER BY position,id"#)
         .bind(&actor.team_id).fetch_all(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     let mut stages = std::collections::HashMap::<String, Vec<Value>>::new();
     for (pipeline, id, name, kind) in rows_stages {
@@ -277,7 +277,7 @@ pub async fn create_pipeline(
     sqlx::query(
         r#"
         INSERT INTO "Pipeline" ("id", "teamId", "name", "type", "production", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&id)
@@ -299,7 +299,7 @@ pub async fn create_pipeline(
     .into_iter()
     .enumerate()
     {
-        sqlx::query("INSERT INTO PipelineStage(id,teamId,pipelineId,name,type,position) VALUES(?,?,?,?,?,?)")
+        sqlx::query(r#"INSERT INTO "PipelineStage"(id,"teamId","pipelineId",name,type,position) VALUES($1,$2,$3,$4,$5,$6)"#)
             .bind(new_id()).bind(&actor.team_id).bind(&id).bind(stage).bind(kind).bind(position as i64)
             .execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     }
@@ -311,7 +311,7 @@ pub async fn create_pipeline(
 
 pub async fn list_page_templates(db: &Database, workspace_id: &str) -> DomainResult<Vec<Value>> {
     let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(
-        r#"SELECT "id", "name", "description", "markdown", "createdAt" FROM "PageTemplate" WHERE "workspaceId" = ? ORDER BY "name" ASC"#,
+        r#"SELECT "id", "name", "description", "markdown", "createdAt" FROM "PageTemplate" WHERE "workspaceId" = $1 ORDER BY "name" ASC"#,
     )
     .bind(workspace_id)
     .fetch_all(db.reader())
@@ -340,7 +340,7 @@ pub async fn create_page_template(
     sqlx::query(
         r#"
         INSERT INTO "PageTemplate" ("id", "workspaceId", "name", "description", "markdown", "createdById", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&id)

@@ -71,11 +71,11 @@ pub fn validate(
 }
 pub async fn run(db: &Database, actor: &TeamActor, id: &str) -> DomainResult<Value> {
     actor.principal.require_scope("issues:read")?;
-    let (name,measure,dimension,raw):(String,String,String,String)=sqlx::query_as("SELECT name,measure,dimension,filter FROM InsightReport WHERE teamId=? AND id=? AND (shared=1 OR ownerId=?)")
+    let (name,measure,dimension,raw):(String,String,String,String)=sqlx::query_as(r#"SELECT name,measure,dimension,filter FROM "InsightReport" WHERE "teamId"=$1 AND id=$2 AND (shared=1 OR "ownerId"=$3)"#)
         .bind(&actor.team_id).bind(id).bind(&actor.principal.user_id).fetch_optional(db.reader()).await.map_err(storage)?.ok_or_else(missing)?;
     let filter = validate(&name, &measure, &dimension, &raw)?;
     let sql = format!(
-        "SELECT COALESCE({},'Unassigned') AS bucket,estimate,status,COUNT(*) FROM Issue",
+        r#"SELECT COALESCE({},'Unassigned') AS bucket,estimate,status,COUNT(*) FROM "Issue""#,
         column(&dimension)?
     );
     let mut q = issue_query(&sql, actor, &filter);
@@ -103,9 +103,9 @@ pub async fn run(db: &Database, actor: &TeamActor, id: &str) -> DomainResult<Val
 
 pub async fn detail(db: &Database, actor: &TeamActor, id: &str) -> DomainResult<Value> {
     actor.principal.require_scope("issues:read")?;
-    let (name,shared,own,cadence,next):(String,bool,bool,Option<String>,Option<i64>)=sqlx::query_as("SELECT d.name,d.shared,COALESCE(d.ownerId=?1,0),s.cadence,s.nextAt FROM Dashboard d LEFT JOIN DashboardSubscription s ON s.dashboardId=d.id AND s.userId=?1 WHERE d.teamId=?2 AND d.id=?3 AND (d.shared=1 OR d.ownerId=?1)")
+    let (name,shared,own,cadence,next):(String,bool,bool,Option<String>,Option<i64>)=sqlx::query_as(r#"SELECT d.name,d.shared<>0,COALESCE(d."ownerId"=$1,false),s.cadence,s."nextAt" FROM "Dashboard" d LEFT JOIN "DashboardSubscription" s ON s."dashboardId"=d.id AND s."userId"=$1 WHERE d."teamId"=$2 AND d.id=$3 AND (d.shared=1 OR d."ownerId"=$1)"#)
         .bind(&actor.principal.user_id).bind(&actor.team_id).bind(id).fetch_optional(db.reader()).await.map_err(storage)?.ok_or_else(missing)?;
-    let rows:Vec<(String,String,String,String,Option<String>)>=sqlx::query_as("SELECT w.id,w.title,w.kind,w.body,w.insightReportId FROM DashboardWidget w JOIN Dashboard d ON d.id=w.dashboardId LEFT JOIN InsightReport r ON r.id=w.insightReportId AND d.teamId=r.teamId WHERE d.id=? AND d.teamId=? AND (d.shared=1 OR d.ownerId=?) AND (w.insightReportId IS NULL OR r.shared=1 OR r.ownerId=?) ORDER BY position,w.id")
+    let rows:Vec<(String,String,String,String,Option<String>)>=sqlx::query_as(r#"SELECT w.id,w.title,w.kind,w.body,w."insightReportId" FROM "DashboardWidget" w JOIN "Dashboard" d ON d.id=w."dashboardId" LEFT JOIN "InsightReport" r ON r.id=w."insightReportId" AND d."teamId"=r."teamId" WHERE d.id=$1 AND d."teamId"=$2 AND (d.shared=1 OR d."ownerId"=$3) AND (w."insightReportId" IS NULL OR r.shared=1 OR r."ownerId"=$4) ORDER BY position,w.id"#)
         .bind(id).bind(&actor.team_id).bind(&actor.principal.user_id).bind(&actor.principal.user_id).fetch_all(db.reader()).await.map_err(storage)?;
     let mut widgets = vec![];
     for (wid, title, kind, body, report) in rows {
@@ -130,14 +130,14 @@ pub async fn add(
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
     let mut tx = db.begin_write().await?;
-    let shared:bool=sqlx::query_scalar("SELECT shared FROM Dashboard WHERE teamId=? AND ownerId=? AND id=? AND (SELECT count(*) FROM DashboardWidget WHERE dashboardId=?)<30")
+    let shared:bool=sqlx::query_scalar(r#"SELECT shared<>0 FROM "Dashboard" WHERE "teamId"=$1 AND "ownerId"=$2 AND id=$3 AND (SELECT count(*) FROM "DashboardWidget" WHERE "dashboardId"=$4)<30"#)
         .bind(&actor.team_id).bind(&actor.principal.user_id).bind(id).bind(id).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(missing)?;
     if title.trim().is_empty() || title.len() > 160 || body.len() > 4000 {
         return Err(DomainError::validation("Check widget title and body"));
     }
     let report = if kind == "report" {
-        let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM InsightReport WHERE teamId=? AND id=? AND (shared=1 OR (ownerId=? AND ?=0)))")
-         .bind(&actor.team_id).bind(body).bind(&actor.principal.user_id).bind(shared).fetch_one(tx.conn()).await.map_err(storage)?;
+        let allowed:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "InsightReport" WHERE "teamId"=$1 AND id=$2 AND (shared=1 OR ("ownerId"=$3 AND $4=0)))"#)
+         .bind(&actor.team_id).bind(body).bind(&actor.principal.user_id).bind(i64::from(shared)).fetch_one(tx.conn()).await.map_err(storage)?;
         if !allowed {
             return Err(missing());
         }
@@ -148,7 +148,7 @@ pub async fn add(
         return Err(DomainError::validation("Unsupported widget"));
     };
     let wid = new_id();
-    sqlx::query("INSERT INTO DashboardWidget(id,dashboardId,kind,title,body,insightReportId,position) SELECT ?,?,?,?,?,?,COALESCE(MAX(position),-1)+1 FROM DashboardWidget WHERE dashboardId=?")
+    sqlx::query(r#"INSERT INTO "DashboardWidget"(id,"dashboardId",kind,title,body,"insightReportId",position) SELECT $1,$2,$3,$4,$5,$6,COALESCE(MAX(position),-1)+1 FROM "DashboardWidget" WHERE "dashboardId"=$7"#)
         .bind(&wid).bind(id).bind(kind).bind(title.trim()).bind(if report.is_some(){""}else{body}).bind(report).bind(id)
         .execute(tx.conn()).await.map_err(storage)?;
     tx.commit().await?;
@@ -157,15 +157,15 @@ pub async fn add(
 pub async fn edit(db: &Database, actor: &TeamActor, id: &str, body: Value) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
     let mut tx = db.begin_write().await?;
-    let updated=sqlx::query("UPDATE Dashboard SET name=coalesce(?,name),shared=coalesce(?,shared),updatedAt=? WHERE id=? AND teamId=? AND ownerId=?")
-        .bind(body["name"].as_str().map(str::trim).filter(|s|!s.is_empty()&&s.len()<=160)).bind(body["shared"].as_bool()).bind(now_ms())
+    let updated=sqlx::query(r#"UPDATE "Dashboard" SET name=coalesce($1,name),shared=coalesce($2,shared),"updatedAt"=$3 WHERE id=$4 AND "teamId"=$5 AND "ownerId"=$6"#)
+        .bind(body["name"].as_str().map(str::trim).filter(|s|!s.is_empty()&&s.len()<=160)).bind(body["shared"].as_bool().map(i64::from)).bind(now_ms())
         .bind(id).bind(&actor.team_id).bind(&actor.principal.user_id).execute(tx.conn()).await.map_err(storage)?;
     if updated.rows_affected() != 1 {
         return Err(missing());
     }
     if let Some(order) = body["order"].as_array() {
         let count: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM DashboardWidget WHERE dashboardId=?")
+            sqlx::query_scalar(r#"SELECT count(*) FROM "DashboardWidget" WHERE "dashboardId"=$1"#)
                 .bind(id)
                 .fetch_one(tx.conn())
                 .await
@@ -177,14 +177,16 @@ pub async fn edit(db: &Database, actor: &TeamActor, id: &str, body: Value) -> Do
         for (i, item) in order.iter().enumerate() {
             let wid = item.as_str().ok_or_else(missing)?;
             if !seen.insert(wid)
-                || sqlx::query("UPDATE DashboardWidget SET position=? WHERE id=? AND dashboardId=?")
-                    .bind(i as i64)
-                    .bind(wid)
-                    .bind(id)
-                    .execute(tx.conn())
-                    .await
-                    .map_err(storage)?
-                    .rows_affected()
+                || sqlx::query(
+                    r#"UPDATE "DashboardWidget" SET position=$1 WHERE id=$2 AND "dashboardId"=$3"#,
+                )
+                .bind(i as i64)
+                .bind(wid)
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .map_err(storage)?
+                .rows_affected()
                     != 1
             {
                 return Err(missing());
@@ -192,12 +194,14 @@ pub async fn edit(db: &Database, actor: &TeamActor, id: &str, body: Value) -> Do
         }
     }
     if body["shared"] == false {
-        sqlx::query("DELETE FROM DashboardSubscription WHERE dashboardId=? AND userId<>?")
-            .bind(id)
-            .bind(&actor.principal.user_id)
-            .execute(tx.conn())
-            .await
-            .map_err(storage)?;
+        sqlx::query(
+            r#"DELETE FROM "DashboardSubscription" WHERE "dashboardId"=$1 AND "userId"<>$2"#,
+        )
+        .bind(id)
+        .bind(&actor.principal.user_id)
+        .execute(tx.conn())
+        .await
+        .map_err(storage)?;
     }
     crate::reporting::actor_audit_tx(
         &mut tx,
@@ -227,13 +231,13 @@ pub async fn subscribe(
     actor.principal.require_scope("issues:read")?;
     let mut tx = db.begin_write().await?;
     if cadence == "off" {
-        sqlx::query("DELETE FROM DashboardSubscription WHERE dashboardId=? AND userId=? AND EXISTS(SELECT 1 FROM Dashboard WHERE id=? AND teamId=?)")
+        sqlx::query(r#"DELETE FROM "DashboardSubscription" WHERE "dashboardId"=$1 AND "userId"=$2 AND EXISTS(SELECT 1 FROM "Dashboard" WHERE id=$3 AND "teamId"=$4)"#)
             .bind(id).bind(&actor.principal.user_id).bind(id).bind(&actor.team_id).execute(tx.conn()).await.map_err(storage)?;
     } else {
         let interval = period(cadence)?;
-        let result=sqlx::query("INSERT INTO DashboardSubscription(dashboardId,userId,cadence,nextAt)
-          SELECT id,?,?,? FROM Dashboard WHERE id=? AND teamId=? AND (shared=1 OR ownerId=?)
-          ON CONFLICT(dashboardId,userId) DO UPDATE SET nextAt=CASE WHEN cadence=excluded.cadence THEN nextAt ELSE excluded.nextAt END,cadence=excluded.cadence")
+        let result=sqlx::query(r#"INSERT INTO "DashboardSubscription"("dashboardId","userId",cadence,"nextAt")
+          SELECT id,$1,$2,$3 FROM "Dashboard" WHERE id=$4 AND "teamId"=$5 AND (shared=1 OR "ownerId"=$6)
+          ON CONFLICT("dashboardId","userId") DO UPDATE SET "nextAt"=CASE WHEN "DashboardSubscription".cadence=excluded.cadence THEN "DashboardSubscription"."nextAt" ELSE excluded."nextAt" END,cadence=excluded.cadence"#)
             .bind(&actor.principal.user_id).bind(cadence).bind(now_ms()+interval).bind(id).bind(&actor.team_id).bind(&actor.principal.user_id).execute(tx.conn()).await.map_err(storage)?;
         if result.rows_affected() != 1 {
             return Err(missing());
@@ -245,13 +249,13 @@ pub async fn subscribe(
 pub async fn deliver(db: &Database) -> DomainResult<()> {
     let now = now_ms();
     let mut tx = db.begin_write().await?;
-    let rows:Vec<(String,String,String,String,i64)>=sqlx::query_as("SELECT d.teamId,d.id,s.userId,s.cadence,s.nextAt FROM DashboardSubscription s JOIN Dashboard d ON d.id=s.dashboardId JOIN Membership m ON m.userId=s.userId AND m.teamId=d.teamId JOIN User u ON u.id=s.userId AND u.disabled=0 WHERE s.nextAt<=? AND (d.shared=1 OR d.ownerId=s.userId) ORDER BY s.nextAt LIMIT 100")
+    let rows:Vec<(String,String,String,String,i64)>=sqlx::query_as(r#"SELECT d."teamId",d.id,s."userId",s.cadence,s."nextAt" FROM "DashboardSubscription" s JOIN "Dashboard" d ON d.id=s."dashboardId" JOIN "Membership" m ON m."userId"=s."userId" AND m."teamId"=d."teamId" JOIN "User" u ON u.id=s."userId" AND u.disabled=0 WHERE s."nextAt"<=$1 AND (d.shared=1 OR d."ownerId"=s."userId") ORDER BY s."nextAt" LIMIT 100"#)
         .bind(now).fetch_all(tx.conn()).await.map_err(storage)?;
     for (team, id, user, cadence, due) in rows {
         let interval = period(&cadence)?;
         let cutoff = due + (now - due) / interval * interval;
         let claim = sqlx::query(
-            "INSERT OR IGNORE INTO DashboardDigest(dashboardId,userId,dueAt) VALUES(?,?,?)",
+            r#"INSERT INTO "DashboardDigest"("dashboardId","userId","dueAt") VALUES($1,$2,$3) ON CONFLICT DO NOTHING"#,
         )
         .bind(&id)
         .bind(&user)
@@ -270,9 +274,9 @@ pub async fn deliver(db: &Database) -> DomainResult<()> {
                 "Open Analytics to view your current report.",
             )
             .await?;
-            sqlx::query("UPDATE DashboardDigest SET notificationId=? WHERE dashboardId=? AND userId=? AND dueAt=?").bind(notice).bind(&id).bind(&user).bind(cutoff).execute(tx.conn()).await.map_err(storage)?;
+            sqlx::query(r#"UPDATE "DashboardDigest" SET "notificationId"=$1 WHERE "dashboardId"=$2 AND "userId"=$3 AND "dueAt"=$4"#).bind(notice).bind(&id).bind(&user).bind(cutoff).execute(tx.conn()).await.map_err(storage)?;
         }
-        sqlx::query("UPDATE DashboardSubscription SET nextAt=? WHERE dashboardId=? AND userId=?")
+        sqlx::query(r#"UPDATE "DashboardSubscription" SET "nextAt"=$1 WHERE "dashboardId"=$2 AND "userId"=$3"#)
             .bind(cutoff + interval)
             .bind(&id)
             .bind(user)

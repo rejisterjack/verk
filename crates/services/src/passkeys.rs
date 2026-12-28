@@ -46,12 +46,12 @@ async fn issue(
 ) -> DomainResult<Value> {
     let token = random_token(32);
     let mut tx = db.begin_write().await?;
-    sqlx::query("DELETE FROM AuthCeremony WHERE expiresAt <= ?")
+    sqlx::query(r#"DELETE FROM "AuthCeremony" WHERE "expiresAt" <= $1"#)
         .bind(now_ms())
         .execute(tx.conn())
         .await
         .map_err(storage)?;
-    sqlx::query("INSERT INTO AuthCeremony(digest,kind,userId,state,expiresAt) VALUES (?,?,?,?,?)")
+    sqlx::query(r#"INSERT INTO "AuthCeremony"(digest,kind,"userId",state,"expiresAt") VALUES ($1,$2,$3,$4,$5)"#)
         .bind(sha256_hex(&token))
         .bind(kind)
         .bind(user)
@@ -73,7 +73,7 @@ async fn take<T: DeserializeOwned>(
 ) -> DomainResult<(String, T)> {
     let mut tx = db.begin_write().await?;
     let row: Option<(String, String, i64)> = sqlx::query_as(
-        "DELETE FROM AuthCeremony WHERE digest=? AND kind=? RETURNING userId,state,expiresAt",
+        r#"DELETE FROM "AuthCeremony" WHERE digest=$1 AND kind=$2 RETURNING "userId",state,"expiresAt""#,
     )
     .bind(sha256_hex(token))
     .bind(kind)
@@ -89,12 +89,13 @@ async fn take<T: DeserializeOwned>(
 }
 
 async fn enrolled(db: &Database, user: &str) -> DomainResult<Vec<(String, Passkey)>> {
-    let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT id,publicKey FROM Passkey WHERE userId=? AND webauthnVersion=1")
-            .bind(user)
-            .fetch_all(db.reader())
-            .await
-            .map_err(storage)?;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        r#"SELECT id,"publicKey" FROM "Passkey" WHERE "userId"=$1 AND "webauthnVersion"=1"#,
+    )
+    .bind(user)
+    .fetch_all(db.reader())
+    .await
+    .map_err(storage)?;
     rows.into_iter()
         .map(|(id, key)| Ok((id, serde_json::from_str(&key).map_err(storage)?)))
         .collect()
@@ -120,18 +121,19 @@ pub async fn begin_passkey_registration(
     session(p)?;
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        "INSERT INTO WebauthnUser(userId,handle) VALUES(?,?) ON CONFLICT(userId) DO NOTHING",
+        r#"INSERT INTO "WebauthnUser"("userId",handle) VALUES($1,$2) ON CONFLICT("userId") DO NOTHING"#,
     )
     .bind(&p.user_id)
     .bind(Uuid::new_v4().to_string())
     .execute(tx.conn())
     .await
     .map_err(storage)?;
-    let handle: String = sqlx::query_scalar("SELECT handle FROM WebauthnUser WHERE userId=?")
-        .bind(&p.user_id)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(storage)?;
+    let handle: String =
+        sqlx::query_scalar(r#"SELECT handle FROM "WebauthnUser" WHERE "userId"=$1"#)
+            .bind(&p.user_id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(storage)?;
     tx.commit().await?;
     let ids = enrolled(db, &p.user_id)
         .await?
@@ -179,9 +181,9 @@ pub async fn finish_passkey_registration(
     let id = new_id();
     let now = now_ms();
     let mut tx = db.begin_write().await?;
-    let changed=sqlx::query("INSERT INTO Passkey(id,userId,credentialId,publicKey,counter,transports,deviceType,backedUp,name,createdAt,webauthnVersion) VALUES(?,?,?,?,?,?,'webauthn',?,?,?,1) ON CONFLICT(credentialId) DO NOTHING")
+    let changed=sqlx::query(r#"INSERT INTO "Passkey"(id,"userId","credentialId","publicKey",counter,transports,"deviceType","backedUp",name,"createdAt","webauthnVersion") VALUES($1,$2,$3,$4,$5,$6,'webauthn',$7,$8,$9,1) ON CONFLICT("credentialId") DO NOTHING"#)
         .bind(&id).bind(user).bind(c.id).bind(serde_json::to_string(&key).map_err(storage)?)
-        .bind(i64::from(metadata.counter)).bind(&transports).bind(metadata.backup_state).bind(&name).bind(now)
+        .bind(i64::from(metadata.counter)).bind(&transports).bind(i64::from(metadata.backup_state)).bind(&name).bind(now)
         .execute(tx.conn()).await.map_err(storage)?;
     if changed.rows_affected() != 1 {
         return Err(DomainError::conflict("Passkey already enrolled", None));
@@ -206,7 +208,7 @@ pub async fn begin_passkey_login(
 ) -> DomainResult<Value> {
     let email = email.unwrap_or_default().trim().to_lowercase();
     let user: String =
-        sqlx::query_scalar("SELECT id FROM User WHERE lower(email)=? AND disabled=0")
+        sqlx::query_scalar(r#"SELECT id FROM "User" WHERE lower(email)=$1 AND disabled=0"#)
             .bind(email)
             .fetch_optional(db.reader())
             .await
@@ -240,7 +242,7 @@ pub async fn finish_passkey_login(
         return Err(rejected());
     }
     let mut tx = db.begin_write().await?;
-    let (id,encoded,counter,handle):(String,String,i64,String)=sqlx::query_as("SELECT p.id,p.publicKey,p.counter,w.handle FROM Passkey p JOIN WebauthnUser w ON w.userId=p.userId JOIN User u ON u.id=p.userId WHERE p.userId=? AND p.credentialId=? AND p.webauthnVersion=1 AND u.disabled=0")
+    let (id,encoded,counter,handle):(String,String,i64,String)=sqlx::query_as(r#"SELECT p.id,p."publicKey",p.counter,w.handle FROM "Passkey" p JOIN "WebauthnUser" w ON w."userId"=p."userId" JOIN "User" u ON u.id=p."userId" WHERE p."userId"=$1 AND p."credentialId"=$2 AND p."webauthnVersion"=1 AND u.disabled=0"#)
         .bind(&user).bind(&c.id).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(rejected)?;
     let handle = Uuid::parse_str(&handle).map_err(storage)?;
     if !ids.contains(&id)
@@ -252,10 +254,10 @@ pub async fn finish_passkey_login(
     }
     let mut key: Passkey = serde_json::from_str(&encoded).map_err(storage)?;
     key.update_credential(&assertion).ok_or_else(rejected)?;
-    sqlx::query("UPDATE Passkey SET publicKey=?,counter=?,backedUp=?,lastUsedAt=? WHERE id=?")
+    sqlx::query(r#"UPDATE "Passkey" SET "publicKey"=$1,counter=$2,"backedUp"=$3,"lastUsedAt"=$4 WHERE id=$5"#)
         .bind(serde_json::to_string(&key).map_err(storage)?)
         .bind(i64::from(assertion.counter()))
-        .bind(assertion.backup_state())
+        .bind(i64::from(assertion.backup_state()))
         .bind(now_ms())
         .bind(id)
         .execute(tx.conn())
@@ -309,7 +311,7 @@ pub async fn list_passkeys(
         r#"
         SELECT "id", "webauthnVersion", "name", "deviceType", "backedUp", "transports", "createdAt", "lastUsedAt"
         FROM "Passkey"
-        WHERE "userId" = ?
+        WHERE "userId" = $1
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -344,7 +346,7 @@ pub async fn delete_passkey(
 ) -> DomainResult<()> {
     session(principal)?;
     let mut tx = db.begin_write().await?;
-    let res = sqlx::query(r#"DELETE FROM "Passkey" WHERE "id" = ? AND "userId" = ?"#)
+    let res = sqlx::query(r#"DELETE FROM "Passkey" WHERE "id" = $1 AND "userId" = $2"#)
         .bind(passkey_id)
         .bind(&principal.user_id)
         .execute(tx.conn())
@@ -389,13 +391,14 @@ pub async fn create_passkey_handoff(
     let browser = random_token(32);
     let pickup = random_token(32);
     let mut tx = db.begin_write().await?;
-    let (user, expires): (String, i64) =
-        sqlx::query_as("SELECT userId,expiresAt FROM AuthCeremony WHERE digest=? AND kind=?")
-            .bind(sha256_hex(ceremony))
-            .bind(kind)
-            .fetch_one(tx.conn())
-            .await
-            .map_err(storage)?;
+    let (user, expires): (String, i64) = sqlx::query_as(
+        r#"SELECT "userId","expiresAt" FROM "AuthCeremony" WHERE digest=$1 AND kind=$2"#,
+    )
+    .bind(sha256_hex(ceremony))
+    .bind(kind)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(storage)?;
     let pickup_hash = bridge_digest("pickup", &pickup);
     for (digest, state) in [
         (
@@ -405,7 +408,7 @@ pub async fn create_passkey_handoff(
         (pickup_hash, json!({"pending":true})),
     ] {
         sqlx::query(
-            "INSERT INTO AuthCeremony(digest,kind,userId,state,expiresAt) VALUES(?,?,?,?,?)",
+            r#"INSERT INTO "AuthCeremony"(digest,kind,"userId",state,"expiresAt") VALUES($1,$2,$3,$4,$5)"#,
         )
         .bind(digest)
         .bind(kind)
@@ -425,11 +428,11 @@ pub async fn create_passkey_handoff(
 pub async fn consume_passkey_handoff(db: &Database, token: &str) -> DomainResult<Value> {
     let mut tx = db.begin_write().await?;
     let (user,kind,state,expires):(String,String,String,i64)=sqlx::query_as(
-        "DELETE FROM AuthCeremony WHERE digest=? AND expiresAt>? RETURNING userId,kind,state,expiresAt")
+        r#"DELETE FROM "AuthCeremony" WHERE digest=$1 AND "expiresAt">$2 RETURNING "userId",kind,state,"expiresAt""#)
         .bind(bridge_digest("open",token)).bind(now_ms()).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(rejected)?;
     let data: Value = serde_json::from_str(&state).map_err(storage)?;
     let answer = random_token(32);
-    sqlx::query("INSERT INTO AuthCeremony(digest,kind,userId,state,expiresAt) VALUES(?,?,?,?,?)")
+    sqlx::query(r#"INSERT INTO "AuthCeremony"(digest,kind,"userId",state,"expiresAt") VALUES($1,$2,$3,$4,$5)"#)
         .bind(bridge_digest("answer", &answer))
         .bind(&kind)
         .bind(user)
@@ -452,7 +455,7 @@ pub async fn answer_passkey_handoff(
     }
     let mut tx = db.begin_write().await?;
     let pickup: String = sqlx::query_scalar(
-        "DELETE FROM AuthCeremony WHERE digest=? AND expiresAt>? RETURNING state",
+        r#"DELETE FROM "AuthCeremony" WHERE digest=$1 AND "expiresAt">$2 RETURNING state"#,
     )
     .bind(bridge_digest("answer", token))
     .bind(now_ms())
@@ -460,13 +463,14 @@ pub async fn answer_passkey_handoff(
     .await
     .map_err(storage)?
     .ok_or_else(rejected)?;
-    let changed = sqlx::query("UPDATE AuthCeremony SET state=? WHERE digest=? AND expiresAt>?")
-        .bind(json!({"pending":false,"credential":credential}).to_string())
-        .bind(pickup)
-        .bind(now_ms())
-        .execute(tx.conn())
-        .await
-        .map_err(storage)?;
+    let changed =
+        sqlx::query(r#"UPDATE "AuthCeremony" SET state=$1 WHERE digest=$2 AND "expiresAt">$3"#)
+            .bind(json!({"pending":false,"credential":credential}).to_string())
+            .bind(pickup)
+            .bind(now_ms())
+            .execute(tx.conn())
+            .await
+            .map_err(storage)?;
     if changed.rows_affected() != 1 {
         return Err(rejected());
     }
@@ -476,20 +480,21 @@ pub async fn answer_passkey_handoff(
 
 pub async fn pickup_passkey_handoff(db: &Database, token: &str) -> DomainResult<Value> {
     let digest = bridge_digest("pickup", token);
-    let state: String =
-        sqlx::query_scalar("SELECT state FROM AuthCeremony WHERE digest=? AND expiresAt>?")
-            .bind(&digest)
-            .bind(now_ms())
-            .fetch_optional(db.reader())
-            .await
-            .map_err(storage)?
-            .ok_or_else(rejected)?;
+    let state: String = sqlx::query_scalar(
+        r#"SELECT state FROM "AuthCeremony" WHERE digest=$1 AND "expiresAt">$2"#,
+    )
+    .bind(&digest)
+    .bind(now_ms())
+    .fetch_optional(db.reader())
+    .await
+    .map_err(storage)?
+    .ok_or_else(rejected)?;
     let data: Value = serde_json::from_str(&state).map_err(storage)?;
     if data["pending"] == true {
         return Ok(data);
     }
     let mut tx = db.begin_write().await?;
-    let changed = sqlx::query("DELETE FROM AuthCeremony WHERE digest=? AND expiresAt>?")
+    let changed = sqlx::query(r#"DELETE FROM "AuthCeremony" WHERE digest=$1 AND "expiresAt">$2"#)
         .bind(digest)
         .bind(now_ms())
         .execute(tx.conn())

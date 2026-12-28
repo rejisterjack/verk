@@ -27,7 +27,7 @@ fn validate(actor: &TeamActor, p: &Policy) -> DomainResult<()> {
 }
 async fn load(tx: &mut verk_db::WriteTx, team: &str) -> DomainResult<Policy> {
     let row: Option<(i64, Option<i64>, Option<i64>)> = sqlx::query_as(
-        "SELECT revision,closeDays,archiveDays FROM IssueLifecyclePolicy WHERE teamId=?",
+        r#"SELECT revision,"closeDays","archiveDays" FROM "IssueLifecyclePolicy" WHERE "teamId"=$1"#,
     )
     .bind(team)
     .fetch_optional(tx.conn())
@@ -52,16 +52,16 @@ async fn eligible(
         return Ok(vec![]);
     }
     let cutoff = |days: Option<i64>| days.map(|d| now - d * 86_400_000);
-    sqlx::query_as::<_,IssueRow>(&format!("{ISSUE_SELECT}
-        WHERE teamId=?1 AND visibility='TEAM' AND archivedAt IS NULL AND triageAt IS NULL
-        AND ((status IN ('DONE','CANCELLED') AND updatedAt<=?2)
-          OR (status IN ('TODO','BACKLOG') AND updatedAt<=?3))
-        AND NOT EXISTS(SELECT 1 FROM Comment c WHERE c.issueId=Issue.id AND c.updatedAt>CASE WHEN Issue.status IN ('DONE','CANCELLED') THEN ?2 ELSE ?3 END)
-        AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=Issue.id AND d.purgedAt IS NULL)
-        AND NOT EXISTS(SELECT 1 FROM RecurringIssue r WHERE r.issueId=Issue.id AND r.paused=0)
-        AND NOT EXISTS(SELECT 1 FROM Issue child WHERE child.parentId=Issue.id AND child.archivedAt IS NULL AND child.status NOT IN ('DONE','CANCELLED'))
-        AND NOT EXISTS(SELECT 1 FROM Reminder r WHERE r.issueId=Issue.id AND r.remindAt>?4)
-        ORDER BY updatedAt,id LIMIT ?5"))
+    sqlx::query_as::<_,IssueRow>(&format!(r#"{ISSUE_SELECT}
+        WHERE "teamId"=$1 AND visibility='TEAM' AND "archivedAt" IS NULL AND "triageAt" IS NULL
+        AND ((status IN ('DONE','CANCELLED') AND "updatedAt"<=$2)
+          OR (status IN ('TODO','BACKLOG') AND "updatedAt"<=$3))
+        AND NOT EXISTS(SELECT 1 FROM "Comment" c WHERE c."issueId"="Issue".id AND c."updatedAt">CASE WHEN "Issue".status IN ('DONE','CANCELLED') THEN $2 ELSE $3 END)
+        AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"="Issue".id AND d."purgedAt" IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM "RecurringIssue" r WHERE r."issueId"="Issue".id AND r.paused=false)
+        AND NOT EXISTS(SELECT 1 FROM "Issue" child WHERE child."parentId"="Issue".id AND child."archivedAt" IS NULL AND child.status NOT IN ('DONE','CANCELLED'))
+        AND NOT EXISTS(SELECT 1 FROM "Reminder" r WHERE r."issueId"="Issue".id AND r."remindAt">$4)
+        ORDER BY "updatedAt",id LIMIT $5"#))
         .bind(team).bind(cutoff(p.archive_days)).bind(cutoff(p.close_days)).bind(now).bind(limit).fetch_all(tx.conn()).await.map_err(storage)
 }
 fn terminal(row: &IssueRow) -> bool {
@@ -95,7 +95,7 @@ pub async fn save(db: &Database, actor: &TeamActor, p: Policy) -> DomainResult<V
             Some(current.revision),
         ));
     }
-    sqlx::query("INSERT INTO IssueLifecyclePolicy(teamId,revision,closeDays,archiveDays,updatedAt) VALUES(?,?,?,?,?) ON CONFLICT(teamId) DO UPDATE SET revision=excluded.revision,closeDays=excluded.closeDays,archiveDays=excluded.archiveDays,updatedAt=excluded.updatedAt")
+    sqlx::query(r#"INSERT INTO "IssueLifecyclePolicy"("teamId",revision,"closeDays","archiveDays","updatedAt") VALUES($1,$2,$3,$4,$5) ON CONFLICT("teamId") DO UPDATE SET revision=excluded.revision,"closeDays"=excluded."closeDays","archiveDays"=excluded."archiveDays","updatedAt"=excluded."updatedAt""#)
         .bind(&actor.team_id).bind(current.revision+1).bind(p.close_days).bind(p.archive_days).bind(now_ms()).execute(tx.conn()).await.map_err(storage)?;
     crate::reporting::actor_audit_tx(
         &mut tx,
@@ -110,7 +110,7 @@ pub async fn save(db: &Database, actor: &TeamActor, p: Policy) -> DomainResult<V
     preview(db, actor, None).await
 }
 pub async fn run(db: &Database, now: i64) -> DomainResult<usize> {
-    let teams:Vec<(String,String)>=sqlx::query_as("SELECT p.teamId,t.workspaceId FROM IssueLifecyclePolicy p JOIN Team t ON t.id=p.teamId WHERE p.closeDays IS NOT NULL OR p.archiveDays IS NOT NULL").fetch_all(db.reader()).await.map_err(storage)?;
+    let teams:Vec<(String,String)>=sqlx::query_as(r#"SELECT p."teamId",t."workspaceId" FROM "IssueLifecyclePolicy" p JOIN "Team" t ON t.id=p."teamId" WHERE p."closeDays" IS NOT NULL OR p."archiveDays" IS NOT NULL"#).fetch_all(db.reader()).await.map_err(storage)?;
     let mut changed = 0;
     for (team, workspace) in teams {
         loop {

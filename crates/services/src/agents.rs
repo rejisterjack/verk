@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use sqlx::SqliteConnection;
+use sqlx::PgConnection;
 use verk_db::{
     CycleIssueSnapshot, CycleScopeContext, Database, record_cycle_scope_change,
     record_issue_workflow_change,
@@ -65,7 +65,7 @@ impl ClaimIssueRow {
 }
 
 async fn transition_claimed_issue_tx(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     actor: &TeamActor,
     issue_id: &str,
     status: &str,
@@ -76,7 +76,7 @@ async fn transition_claimed_issue_tx(
         SELECT "id", "teamId", "number", "title", "status", "workflowStatusId",
                "priority", "estimate", "revision", "assigneeId", "cycleId",
                "archivedAt", "createdAt", "updatedAt", "startedAt", "completedAt", "canceledAt"
-        FROM "Issue" WHERE "id" = ? AND "teamId" = ?
+        FROM "Issue" WHERE "id" = $1 AND "teamId" = $2
         "#,
     )
     .bind(issue_id)
@@ -95,7 +95,7 @@ async fn transition_claimed_issue_tx(
     let workflow_status_id: Option<String> = sqlx::query_scalar(
         r#"
         SELECT "id" FROM "WorkflowStatus"
-        WHERE "teamId" = ? AND "type" = ?
+        WHERE "teamId" = $1 AND "type" = $2
         ORDER BY "isDefault" DESC, "position" ASC LIMIT 1
         "#,
     )
@@ -124,9 +124,9 @@ async fn transition_claimed_issue_tx(
     sqlx::query(
         r#"
         UPDATE "Issue"
-        SET "status" = ?, "workflowStatusId" = ?, "revision" = ?,
-            "startedAt" = ?, "completedAt" = ?, "canceledAt" = ?, "updatedAt" = ?
-        WHERE "id" = ? AND "teamId" = ? AND "revision" = ?
+        SET "status" = $1, "workflowStatusId" = $2, "revision" = $3,
+            "startedAt" = $4, "completedAt" = $5, "canceledAt" = $6, "updatedAt" = $7
+        WHERE "id" = $8 AND "teamId" = $9 AND "revision" = $10
         "#,
     )
     .bind(status)
@@ -148,7 +148,7 @@ async fn transition_claimed_issue_tx(
             r#"
             INSERT INTO "IssueActivity"
                 ("id", "issueId", "actorId", "field", "fromValue", "toValue", "createdAt")
-            VALUES (?, ?, ?, 'status', ?, ?, ?)
+            VALUES ($1, $2, $3, 'status', $4, $5, $6)
             "#,
         )
         .bind(new_id())
@@ -216,7 +216,7 @@ pub async fn list_claims(db: &Database, actor: &TeamActor) -> DomainResult<Vec<V
         r#"
         SELECT "issueId", "agentUserId", "state", "leaseExpiresAt", "note", "resultUrl", "claimedAt"
         FROM "AgentClaim"
-        WHERE "teamId" = ? AND "state" = 'active' AND "leaseExpiresAt" > ?
+        WHERE "teamId" = $1 AND "state" = 'active' AND "leaseExpiresAt" > $2
         ORDER BY "claimedAt" DESC
         "#,
     )
@@ -261,7 +261,7 @@ pub async fn claim_issue(
 
     let mut tx = db.begin_write().await?;
     let existing: Option<(String, String, i64)> = sqlx::query_as(
-        r#"SELECT "agentUserId", "state", "leaseExpiresAt" FROM "AgentClaim" WHERE "issueId" = ?"#,
+        r#"SELECT "agentUserId", "state", "leaseExpiresAt" FROM "AgentClaim" WHERE "issueId" = $1"#,
     )
     .bind(&issue.id)
     .fetch_optional(tx.conn())
@@ -285,7 +285,7 @@ pub async fn claim_issue(
         r#"
         INSERT INTO "AgentClaim"
             ("issueId", "teamId", "agentUserId", "state", "leaseExpiresAt", "note", "resultUrl", "claimedAt", "updatedAt")
-        VALUES (?, ?, ?, 'active', ?, ?, '', ?, ?)
+        VALUES ($1, $2, $3, 'active', $4, $5, '', $6, $7)
         ON CONFLICT ("issueId") DO UPDATE SET
             "agentUserId" = excluded."agentUserId",
             "state" = 'active',
@@ -347,9 +347,9 @@ pub async fn heartbeat_claim(
     let res = sqlx::query(
         r#"
         UPDATE "AgentClaim"
-        SET "leaseExpiresAt" = ?, "note" = COALESCE(?, "note"), "updatedAt" = ?
-        WHERE "issueId" = ? AND "teamId" = ? AND "agentUserId" = ?
-          AND "state" = 'active' AND "leaseExpiresAt" > ?
+        SET "leaseExpiresAt" = $1, "note" = COALESCE($2, "note"), "updatedAt" = $3
+        WHERE "issueId" = $4 AND "teamId" = $5 AND "agentUserId" = $6
+          AND "state" = 'active' AND "leaseExpiresAt" > $7
         "#,
     )
     .bind(expires)
@@ -401,9 +401,9 @@ pub async fn release_claim(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let sql = if force {
-        r#"UPDATE "AgentClaim" SET "state" = 'released', "updatedAt" = ? WHERE "issueId" = ? AND "teamId" = ? AND "state" = 'active' AND "leaseExpiresAt" > ?"#
+        r#"UPDATE "AgentClaim" SET "state" = 'released', "updatedAt" = $1 WHERE "issueId" = $2 AND "teamId" = $3 AND "state" = 'active' AND "leaseExpiresAt" > $4"#
     } else {
-        r#"UPDATE "AgentClaim" SET "state" = 'released', "updatedAt" = ? WHERE "issueId" = ? AND "teamId" = ? AND "agentUserId" = ? AND "state" = 'active' AND "leaseExpiresAt" > ?"#
+        r#"UPDATE "AgentClaim" SET "state" = 'released', "updatedAt" = $1 WHERE "issueId" = $2 AND "teamId" = $3 AND "agentUserId" = $4 AND "state" = 'active' AND "leaseExpiresAt" > $5"#
     };
     let mut q = sqlx::query(sql)
         .bind(now)
@@ -459,16 +459,16 @@ pub async fn submit_claim_result(
     let sql = if force {
         r#"
         UPDATE "AgentClaim"
-        SET "state" = ?, "resultUrl" = ?, "note" = ?, "result" = ?, "updatedAt" = ?
-        WHERE "issueId" = ? AND "teamId" = ?
-          AND "state" = 'active' AND "leaseExpiresAt" > ?
+        SET "state" = $1, "resultUrl" = $2, "note" = $3, "result" = $4, "updatedAt" = $5
+        WHERE "issueId" = $6 AND "teamId" = $7
+          AND "state" = 'active' AND "leaseExpiresAt" > $8
         "#
     } else {
         r#"
         UPDATE "AgentClaim"
-        SET "state" = ?, "resultUrl" = ?, "note" = ?, "result" = ?, "updatedAt" = ?
-        WHERE "issueId" = ? AND "teamId" = ? AND "agentUserId" = ?
-          AND "state" = 'active' AND "leaseExpiresAt" > ?
+        SET "state" = $1, "resultUrl" = $2, "note" = $3, "result" = $4, "updatedAt" = $5
+        WHERE "issueId" = $6 AND "teamId" = $7 AND "agentUserId" = $8
+          AND "state" = 'active' AND "leaseExpiresAt" > $9
         "#
     };
     let result = json!({ "summary": summary, "resultUrl": result_url, "complete": complete });
@@ -522,7 +522,7 @@ pub async fn check_tool_idempotency(
         r#"
         SELECT "argsHash", "status", "result"
         FROM "ToolIdempotencyKey"
-        WHERE "teamId" = ? AND "tool" = ? AND "key" = ? AND "expiresAt" > ?
+        WHERE "teamId" = $1 AND "tool" = $2 AND "key" = $3 AND "expiresAt" > $4
         "#,
     )
     .bind(team_id)
@@ -562,10 +562,9 @@ pub async fn save_tool_idempotency(
     let mut tx = db.begin_write().await?;
     sqlx::query(
         r#"
-        INSERT OR REPLACE INTO "ToolIdempotencyKey"
+        INSERT INTO "ToolIdempotencyKey"
             ("id", "teamId", "tool", "key", "argsHash", "status", "result", "createdAt", "expiresAt")
-        VALUES (?, ?, ?, ?, ?, 'completed', ?, ?, ?)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, 'completed', $6, $7, $8) ON CONFLICT ("teamId","tool","key") DO UPDATE SET "argsHash"=EXCLUDED."argsHash","status"=EXCLUDED."status","result"=EXCLUDED."result","createdAt"=EXCLUDED."createdAt","expiresAt"=EXCLUDED."expiresAt""#,
     )
     .bind(new_id())
     .bind(team_id)
@@ -617,7 +616,7 @@ pub async fn create_service_account(
         INSERT INTO "ServiceAccount"
             ("id", "workspaceId", "name", "role", "scopes", "allowedTeamIds",
              "tokenHash", "tokenPrefix", "createdById", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(&id)
@@ -693,7 +692,7 @@ pub async fn list_service_accounts(db: &Database, actor: &TeamActor) -> DomainRe
         r#"
         SELECT "id", "name", "role", "scopes", "tokenPrefix", "expiresAt", "lastUsedAt",
                "revokedAt", "createdAt", "updatedAt", "allowedTeamIds"
-        FROM "ServiceAccount" WHERE "workspaceId" = ? ORDER BY "createdAt" DESC
+        FROM "ServiceAccount" WHERE "workspaceId" = $1 ORDER BY "createdAt" DESC
         "#,
     )
     .bind(&actor.workspace_id)
@@ -737,7 +736,7 @@ async fn ensure_service_account_team(
     account_id: &str,
 ) -> DomainResult<()> {
     let row: Option<String> = sqlx::query_scalar(
-        r#"SELECT "allowedTeamIds" FROM "ServiceAccount" WHERE "id" = ? AND "workspaceId" = ?"#,
+        r#"SELECT "allowedTeamIds" FROM "ServiceAccount" WHERE "id" = $1 AND "workspaceId" = $2"#,
     )
     .bind(account_id)
     .bind(&actor.workspace_id)
@@ -783,9 +782,9 @@ pub async fn update_service_account(
     let res = sqlx::query(
         r#"
         UPDATE "ServiceAccount"
-        SET "name" = COALESCE(?, "name"), "role" = COALESCE(?, "role"),
-            "scopes" = COALESCE(?, "scopes"), "updatedAt" = ?
-        WHERE "id" = ? AND "workspaceId" = ?
+        SET "name" = COALESCE($1, "name"), "role" = COALESCE($2, "role"),
+            "scopes" = COALESCE($3, "scopes"), "updatedAt" = $4
+        WHERE "id" = $5 AND "workspaceId" = $6
         "#,
     )
     .bind(name.map(str::trim))
@@ -811,7 +810,7 @@ pub async fn update_service_account(
         r#"
         SELECT "id", "name", "role", "scopes", "tokenPrefix", "expiresAt", "lastUsedAt",
                "revokedAt", "createdAt", "updatedAt"
-        FROM "ServiceAccount" WHERE "id" = ? AND "workspaceId" = ?
+        FROM "ServiceAccount" WHERE "id" = $1 AND "workspaceId" = $2
         "#,
     )
     .bind(account_id)
@@ -834,8 +833,8 @@ pub async fn revoke_service_account(
     let mut tx = db.begin_write().await?;
     let res = sqlx::query(
         r#"
-        UPDATE "ServiceAccount" SET "revokedAt" = COALESCE("revokedAt", ?), "updatedAt" = ?
-        WHERE "id" = ? AND "workspaceId" = ?
+        UPDATE "ServiceAccount" SET "revokedAt" = COALESCE("revokedAt", $1), "updatedAt" = $2
+        WHERE "id" = $3 AND "workspaceId" = $4
         "#,
     )
     .bind(now)
@@ -879,7 +878,7 @@ pub async fn create_context_snapshot(
         "team" if target_id == actor.team_id => crate::issues::ListIssuesFilter::default(),
         "project" => {
             let exists: Option<i64> = sqlx::query_scalar(
-                r#"SELECT 1 FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+                r#"SELECT 1::bigint FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
             )
             .bind(target_id)
             .bind(&actor.team_id)
@@ -896,7 +895,7 @@ pub async fn create_context_snapshot(
         }
         "cycle" => {
             let exists: Option<i64> = sqlx::query_scalar(
-                r#"SELECT 1 FROM "Cycle" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+                r#"SELECT 1::bigint FROM "Cycle" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
             )
             .bind(target_id)
             .bind(&actor.team_id)
@@ -1043,7 +1042,7 @@ async fn persist_context_snapshot(
         INSERT INTO "ContextSnapshot"
             ("id", "teamId", "workspaceId", "kind", "targetId", "createdById",
              "tokenBudget", "tokenEstimate", "contentHash", "manifest", "markdown", "createdAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(&id)
@@ -1067,7 +1066,7 @@ async fn persist_context_snapshot(
             INSERT INTO "ContextSnapshotItem"
                 ("id", "snapshotId", "rank", "sourceType", "sourceId", "revisionId",
                  "contentHash", "reason", "tokenEstimate", "elided", "content")
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             "#,
         )
         .bind(new_id())
@@ -1079,7 +1078,7 @@ async fn persist_context_snapshot(
         .bind(&item.content_hash)
         .bind(&item.reason)
         .bind(item.token_estimate)
-        .bind(item.elided)
+        .bind(i64::from(item.elided))
         .bind(&item.content)
         .execute(tx.conn())
         .await
@@ -1121,13 +1120,13 @@ pub async fn get_context_snapshot(
         r#"
             SELECT "id", "kind", "targetId", "tokenBudget", "tokenEstimate", "contentHash",
                    "manifest", COALESCE("markdown", ''), "createdAt"
-            FROM "ContextSnapshot" s WHERE s."id" = ? AND s."teamId" = ?
+            FROM "ContextSnapshot" s WHERE s."id" = $1 AND s."teamId" = $2
             AND NOT EXISTS (
                 SELECT 1 FROM "ContextSnapshotItem" item
                 LEFT JOIN "Issue" i ON i."id"=item."sourceId" AND i."teamId"=s."teamId"
                 WHERE item."snapshotId"=s."id" AND item."sourceType"='issue'
-                  AND (i."id" IS NULL OR (i."visibility"='RESTRICTED' AND NOT ?
-                    AND i."creatorId" != ? AND coalesce(i."assigneeId", '') != ?))
+                  AND (i."id" IS NULL OR (i."visibility"='RESTRICTED' AND NOT $3
+                    AND i."creatorId" != $4 AND coalesce(i."assigneeId", '') != $5))
             )
             "#,
     )
@@ -1155,7 +1154,7 @@ pub async fn get_context_snapshot(
         r#"
             SELECT "rank", "sourceType", "sourceId", "revisionId", "contentHash", "reason",
                    "tokenEstimate", "elided", "content"
-            FROM "ContextSnapshotItem" WHERE "snapshotId" = ? ORDER BY "rank" ASC
+            FROM "ContextSnapshotItem" WHERE "snapshotId" = $1 ORDER BY "rank" ASC
             "#,
     )
     .bind(&id)

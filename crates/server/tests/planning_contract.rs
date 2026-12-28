@@ -148,7 +148,7 @@ async fn create_http_project(
 
 #[tokio::test]
 async fn phase_template_crud_is_workspace_scoped_and_instantiation_is_atomic_deep_copy() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let owner_auth = register_user(
         &services.db,
         "Owner",
@@ -322,7 +322,7 @@ async fn phase_template_crud_is_workspace_scoped_and_instantiation_is_atomic_dee
 
 #[tokio::test]
 async fn phase_gate_rejects_cross_team_stale_invalid_and_unauthorized_override() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(
         &services.db,
         "Owner",
@@ -466,7 +466,7 @@ async fn phase_gate_rejects_cross_team_stale_invalid_and_unauthorized_override()
 
 #[tokio::test]
 async fn planning_http_routes_reject_stale_and_cross_team_writes_and_require_override_reason() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let cookie = register_http_owner(&app).await;
     let team_a = create_http_team(&app, &cookie, "HTTP Planning A", "HPA").await;
@@ -641,7 +641,7 @@ async fn planning_http_routes_reject_stale_and_cross_team_writes_and_require_ove
 
 #[tokio::test]
 async fn initiative_patch_matches_persisted_schema_and_preserves_omitted_fields() {
-    let app = build_router(AppServices::initialize_in_memory().await.unwrap());
+    let app = build_router(AppServices::initialize_test().await.unwrap());
     let cookie = register_http_owner(&app).await;
     let team = create_http_team(&app, &cookie, "Portfolio", "PORT").await;
     let other = create_http_team(&app, &cookie, "Outside", "OUT").await;
@@ -718,7 +718,7 @@ async fn initiative_patch_matches_persisted_schema_and_preserves_omitted_fields(
 
 #[tokio::test]
 async fn reporting_windows_are_validated_on_both_routes() {
-    let app = build_router(AppServices::initialize_in_memory().await.unwrap());
+    let app = build_router(AppServices::initialize_test().await.unwrap());
     let cookie = register_http_owner(&app).await;
     let team = create_http_team(&app, &cookie, "Reports", "REP").await;
     for path in ["analytics", "flow"] {

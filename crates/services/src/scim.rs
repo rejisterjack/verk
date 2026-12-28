@@ -28,8 +28,8 @@ async fn write_scim_audit(
     metadata: Value,
 ) -> DomainResult<()> {
     sqlx::query(
-        "INSERT INTO AuditLog (id,teamId,workspaceId,actorLabel,action,targetType,targetId,metadata,createdAt)
-         SELECT ?,id,workspaceId,'SCIM',?,'SCIM_GROUP',?,?,? FROM Team WHERE id=?",
+        r#"INSERT INTO "AuditLog" (id,"teamId","workspaceId","actorLabel",action,"targetType","targetId",metadata,"createdAt")
+         SELECT $1,id,"workspaceId",'SCIM',$2,'SCIM_GROUP',$3,$4,$5 FROM "Team" WHERE id=$6"#,
     )
     .bind(new_id())
     .bind(action)
@@ -44,11 +44,11 @@ async fn write_scim_audit(
 }
 
 pub(crate) async fn revoke_team(tx: &mut WriteTx, user: &str, team: &str) -> DomainResult<()> {
-    sqlx::query("UPDATE ApiKey SET revokedAt=?,refreshTokenHash=NULL WHERE teamId=? AND createdById=? AND revokedAt IS NULL")
+    sqlx::query(r#"UPDATE "ApiKey" SET "revokedAt"=$1,"refreshTokenHash"=NULL WHERE "teamId"=$2 AND "createdById"=$3 AND "revokedAt" IS NULL"#)
         .bind(now_ms()).bind(team).bind(user).execute(tx.conn()).await.map_err(storage)?;
-    sqlx::query("UPDATE ServiceAccount SET revokedAt=?,updatedAt=? WHERE createdById=? AND revokedAt IS NULL AND workspaceId=(SELECT workspaceId FROM Team WHERE id=?) AND EXISTS (SELECT 1 FROM json_each(allowedTeamIds) WHERE value=?)")
+    sqlx::query(r#"UPDATE "ServiceAccount" SET "revokedAt"=$1,"updatedAt"=$2 WHERE "createdById"=$3 AND "revokedAt" IS NULL AND "workspaceId"=(SELECT "workspaceId" FROM "Team" WHERE id=$4) AND EXISTS (SELECT 1 FROM jsonb_array_elements_text("allowedTeamIds"::jsonb) AS elements(value) WHERE value=$5)"#)
         .bind(now_ms()).bind(now_ms()).bind(user).bind(team).bind(team).execute(tx.conn()).await.map_err(storage)?;
-    sqlx::query("DELETE FROM OAuthCode WHERE userId=? AND teamId=?")
+    sqlx::query(r#"DELETE FROM "OAuthCode" WHERE "userId"=$1 AND "teamId"=$2"#)
         .bind(user)
         .bind(team)
         .execute(tx.conn())
@@ -62,7 +62,7 @@ pub(crate) async fn revoke_workspace(
     user: &str,
     workspace: &str,
 ) -> DomainResult<()> {
-    let owner: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM WorkspaceMember WHERE userId=? AND workspaceId=? AND role='OWNER' UNION ALL SELECT 1 FROM Membership m JOIN Team t ON t.id=m.teamId WHERE t.workspaceId=? AND m.userId=? AND m.role='OWNER')")
+    let owner: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "WorkspaceMember" WHERE "userId"=$1 AND "workspaceId"=$2 AND role='OWNER' UNION ALL SELECT 1 FROM "Membership" m JOIN "Team" t ON t.id=m."teamId" WHERE t."workspaceId"=$3 AND m."userId"=$4 AND m.role='OWNER')"#)
         .bind(user).bind(workspace).bind(workspace).bind(user).fetch_one(tx.conn()).await.map_err(storage)?;
     if owner {
         return Err(DomainError::conflict(
@@ -79,15 +79,15 @@ pub(crate) async fn revoke_workspace_credentials(
     workspace: &str,
 ) -> DomainResult<()> {
     sqlx::query(
-        "DELETE FROM WorkspaceInvite WHERE workspaceId=? AND invitedById=? AND acceptedAt IS NULL",
+        r#"DELETE FROM "WorkspaceInvite" WHERE "workspaceId"=$1 AND "invitedById"=$2 AND "acceptedAt" IS NULL"#,
     )
     .bind(workspace)
     .bind(user)
     .execute(tx.conn())
     .await
     .map_err(storage)?;
-    sqlx::query("UPDATE ServiceAccount SET revokedAt=?,updatedAt=? WHERE workspaceId=? AND createdById=? AND revokedAt IS NULL").bind(now_ms()).bind(now_ms()).bind(workspace).bind(user).execute(tx.conn()).await.map_err(storage)?;
-    let teams: Vec<String> = sqlx::query_scalar("SELECT id FROM Team WHERE workspaceId=?")
+    sqlx::query(r#"UPDATE "ServiceAccount" SET "revokedAt"=$1,"updatedAt"=$2 WHERE "workspaceId"=$3 AND "createdById"=$4 AND "revokedAt" IS NULL"#).bind(now_ms()).bind(now_ms()).bind(workspace).bind(user).execute(tx.conn()).await.map_err(storage)?;
+    let teams: Vec<String> = sqlx::query_scalar(r#"SELECT id FROM "Team" WHERE "workspaceId"=$1"#)
         .bind(workspace)
         .fetch_all(tx.conn())
         .await
@@ -100,10 +100,10 @@ pub(crate) async fn revoke_workspace_credentials(
 
 pub(crate) async fn revoke_account(tx: &mut WriteTx, user: &str) -> DomainResult<()> {
     for query in [
-        "DELETE FROM Session WHERE userId=?",
-        "DELETE FROM OAuthCode WHERE userId=?",
-        "DELETE FROM AuthCeremony WHERE userId=?",
-        "DELETE FROM SamlSeen WHERE value=? AND key GLOB 'ticket:*'",
+        r#"DELETE FROM "Session" WHERE "userId"=$1"#,
+        r#"DELETE FROM "OAuthCode" WHERE "userId"=$1"#,
+        r#"DELETE FROM "AuthCeremony" WHERE "userId"=$1"#,
+        r#"DELETE FROM "SamlSeen" WHERE value=$1 AND key LIKE 'ticket:%'"#,
     ] {
         sqlx::query(query)
             .bind(user)
@@ -118,7 +118,7 @@ pub(crate) async fn revoke_account(tx: &mut WriteTx, user: &str) -> DomainResult
 /// Only `MEMBER` or `ADMIN` are honored; `OWNER` is never assigned through SCIM.
 async fn mapped_scim_group_role(tx: &mut WriteTx, team: &str) -> DomainResult<Option<String>> {
     let row: Option<(String, Option<String>)> =
-        sqlx::query_as(r#"SELECT "name", "scimGroupRoles" FROM "Team" WHERE "id" = ?"#)
+        sqlx::query_as(r#"SELECT "name", "scimGroupRoles" FROM "Team" WHERE "id" = $1"#)
             .bind(team)
             .fetch_optional(tx.conn())
             .await
@@ -160,9 +160,9 @@ pub async fn scim_create_group(
     // Never fall through to an unrelated display-name match for an explicit team ID.
     let selector = external_id.unwrap_or(name);
     let candidates: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM Team WHERE workspaceId=? AND
-          ((? AND (id=? OR lower(key)=lower(?))) OR lower(slug)=lower(?) OR
-           (NOT ? AND lower(name)=lower(?))) LIMIT 2",
+        r#"SELECT id FROM "Team" WHERE "workspaceId"=$1 AND
+          (($2 AND (id=$3 OR lower(key)=lower($4))) OR lower(slug)=lower($5) OR
+           (NOT $6 AND lower(name)=lower($7))) LIMIT 2"#,
     )
     .bind(workspace)
     .bind(external_id.is_some())
@@ -205,14 +205,15 @@ pub async fn scim_create_group(
 }
 
 pub async fn scim_get_group(db: &Database, workspace: &str, team: &str) -> DomainResult<Value> {
-    let name: String = sqlx::query_scalar("SELECT name FROM Team WHERE id=? AND workspaceId=?")
-        .bind(team)
-        .bind(workspace)
-        .fetch_optional(db.reader())
-        .await
-        .map_err(storage)?
-        .ok_or_else(|| DomainError::not_found("SCIM Group not found"))?;
-    let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT m.userId,u.email,m.role FROM Membership m JOIN User u ON u.id=m.userId WHERE m.teamId=? ORDER BY m.userId")
+    let name: String =
+        sqlx::query_scalar(r#"SELECT name FROM "Team" WHERE id=$1 AND "workspaceId"=$2"#)
+            .bind(team)
+            .bind(workspace)
+            .fetch_optional(db.reader())
+            .await
+            .map_err(storage)?
+            .ok_or_else(|| DomainError::not_found("SCIM Group not found"))?;
+    let rows: Vec<(String, String, String)> = sqlx::query_as(r#"SELECT m."userId",u.email,m.role FROM "Membership" m JOIN "User" u ON u.id=m."userId" WHERE m."teamId"=$1 ORDER BY m."userId""#)
         .bind(team).fetch_all(db.reader()).await.map_err(storage)?;
     Ok(
         json!({"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],"id":team,"displayName":name,
@@ -222,7 +223,7 @@ pub async fn scim_get_group(db: &Database, workspace: &str, team: &str) -> Domai
 
 async fn remove(tx: &mut WriteTx, team: &str, user: &str) -> DomainResult<()> {
     let role: Option<String> =
-        sqlx::query_scalar("SELECT role FROM Membership WHERE teamId=? AND userId=?")
+        sqlx::query_scalar(r#"SELECT role FROM "Membership" WHERE "teamId"=$1 AND "userId"=$2"#)
             .bind(team)
             .bind(user)
             .fetch_optional(tx.conn())
@@ -233,7 +234,7 @@ async fn remove(tx: &mut WriteTx, team: &str, user: &str) -> DomainResult<()> {
         return Ok(());
     }
     revoke_team(tx, user, team).await?;
-    sqlx::query("DELETE FROM Membership WHERE teamId=? AND userId=?")
+    sqlx::query(r#"DELETE FROM "Membership" WHERE "teamId"=$1 AND "userId"=$2"#)
         .bind(team)
         .bind(user)
         .execute(tx.conn())
@@ -252,9 +253,9 @@ async fn resolve_member_user_id(
         SELECT u."id", w."role"
         FROM "WorkspaceMember" w
         JOIN "User" u ON u."id" = w."userId"
-        WHERE w."workspaceId" = ?
+        WHERE w."workspaceId" = $1
           AND u."disabled" = 0
-          AND (u."id" = ? OR lower(u."email") = lower(?))
+          AND (u."id" = $2 OR lower(u."email") = lower($3))
         LIMIT 1
         "#,
     )
@@ -307,13 +308,14 @@ async fn change_members(
         if !seen.insert(user.clone()) {
             continue;
         }
-        let current: Option<String> =
-            sqlx::query_scalar("SELECT role FROM Membership WHERE userId=? AND teamId=?")
-                .bind(&user)
-                .bind(team)
-                .fetch_optional(tx.conn())
-                .await
-                .map_err(storage)?;
+        let current: Option<String> = sqlx::query_scalar(
+            r#"SELECT role FROM "Membership" WHERE "userId"=$1 AND "teamId"=$2"#,
+        )
+        .bind(&user)
+        .bind(team)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(storage)?;
         if current.as_deref() == Some("OWNER") {
             // Owners are never demoted by SCIM.
             continue;
@@ -347,7 +349,7 @@ async fn change_members(
         }
         if current.is_none() {
             let email: String =
-                sqlx::query_scalar("SELECT email FROM User WHERE id=? AND disabled=0")
+                sqlx::query_scalar(r#"SELECT email FROM "User" WHERE id=$1 AND disabled=0"#)
                     .bind(&user)
                     .fetch_optional(tx.conn())
                     .await
@@ -355,12 +357,12 @@ async fn change_members(
                     .ok_or_else(invalid)?;
             crate::team_access::admission(tx.conn(), team, &email).await?;
         }
-        sqlx::query("INSERT INTO Membership(id,userId,teamId,role,guestProjectIds,updatedAt) VALUES(?,?,?,?,'[]',?) ON CONFLICT(userId,teamId) DO UPDATE SET role=excluded.role,guestProjectIds='[]',updatedAt=excluded.updatedAt")
+        sqlx::query(r#"INSERT INTO "Membership"(id,"userId","teamId",role,"guestProjectIds","updatedAt") VALUES($1,$2,$3,$4,'[]',$5) ON CONFLICT("userId","teamId") DO UPDATE SET role=excluded.role,"guestProjectIds"='[]',"updatedAt"=excluded."updatedAt""#)
             .bind(new_id()).bind(&user).bind(team).bind(role).bind(now_ms()).execute(tx.conn()).await.map_err(storage)?;
     }
     if op == "replace" {
         let current: Vec<String> =
-            sqlx::query_scalar("SELECT userId FROM Membership WHERE teamId=?")
+            sqlx::query_scalar(r#"SELECT "userId" FROM "Membership" WHERE "teamId"=$1"#)
                 .bind(team)
                 .fetch_all(tx.conn())
                 .await
@@ -384,14 +386,16 @@ async fn apply(
 ) -> DomainResult<()> {
     match path.to_ascii_lowercase().as_str() {
         "displayname" if op != "remove" => {
-            sqlx::query("UPDATE Team SET name=?, updatedAt=? WHERE id=? AND workspaceId=?")
-                .bind(display_name(value)?)
-                .bind(now_ms())
-                .bind(team)
-                .bind(workspace)
-                .execute(tx.conn())
-                .await
-                .map_err(storage)?;
+            sqlx::query(
+                r#"UPDATE "Team" SET name=$1, "updatedAt"=$2 WHERE id=$3 AND "workspaceId"=$4"#,
+            )
+            .bind(display_name(value)?)
+            .bind(now_ms())
+            .bind(team)
+            .bind(workspace)
+            .execute(tx.conn())
+            .await
+            .map_err(storage)?;
         }
         "members" if op == "remove" && value.is_null() => {
             change_members(tx, workspace, team, "replace", &json!([])).await?
@@ -423,13 +427,14 @@ pub async fn scim_update_group(
     put: bool,
 ) -> DomainResult<Value> {
     let mut tx = db.begin_write().await?;
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Team WHERE id=? AND workspaceId=?)")
-            .bind(team)
-            .bind(workspace)
-            .fetch_one(tx.conn())
-            .await
-            .map_err(storage)?;
+    let exists: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS(SELECT 1 FROM "Team" WHERE id=$1 AND "workspaceId"=$2)"#,
+    )
+    .bind(team)
+    .bind(workspace)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(storage)?;
     if !exists {
         return Err(DomainError::not_found("SCIM Group not found"));
     }
@@ -512,18 +517,19 @@ pub async fn scim_update_group(
 /// and revokes their team-scoped credentials without deleting the Team itself.
 pub async fn scim_delete_group(db: &Database, workspace: &str, group_id: &str) -> DomainResult<()> {
     let mut tx = db.begin_write().await?;
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Team WHERE id=? AND workspaceId=?)")
-            .bind(group_id)
-            .bind(workspace)
-            .fetch_one(tx.conn())
-            .await
-            .map_err(storage)?;
+    let exists: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS(SELECT 1 FROM "Team" WHERE id=$1 AND "workspaceId"=$2)"#,
+    )
+    .bind(group_id)
+    .bind(workspace)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(storage)?;
     if !exists {
         return Err(DomainError::not_found("SCIM Group not found"));
     }
     let non_owners: Vec<String> = sqlx::query_scalar(
-        r#"SELECT "userId" FROM "Membership" WHERE "teamId" = ? AND "role" <> 'OWNER'"#,
+        r#"SELECT "userId" FROM "Membership" WHERE "teamId" = $1 AND "role" <> 'OWNER'"#,
     )
     .bind(group_id)
     .fetch_all(tx.conn())

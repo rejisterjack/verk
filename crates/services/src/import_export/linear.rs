@@ -194,12 +194,12 @@ async fn enqueue_verified(
     let mut tx = db.begin_write().await?;
     sqlx::query(r#"INSERT INTO "IntegrationCredential"
         ("id","workspaceId","teamId","provider","name","ciphertext","iv","authTag","keyVersion","createdById","createdAt","updatedAt")
-        VALUES (?,?,?,'linear-import',?,?,'embedded','embedded',1,?,?,?)"#)
+        VALUES ($1,$2,$3,'linear-import',$4,$5,'embedded','embedded',1,$6,$7,$8)"#)
         .bind(&id).bind(&actor.workspace_id).bind(&actor.team_id).bind(&id).bind(encrypted)
         .bind(&actor.principal.user_id).bind(now).bind(now).execute(tx.conn()).await.map_err(storage_error)?;
     sqlx::query(r#"INSERT INTO "ImportRun"
         ("id","teamId","workspaceId","source","status","stage","cursor","counts","report","requestedById","createdAt","updatedAt")
-        VALUES (?,?,?,'linear','queued','issues',?,?,?,?,?,?)"#)
+        VALUES ($1,$2,$3,'linear','queued','issues',$4,$5,$6,$7,$8,$9)"#)
         .bind(&id).bind(&actor.team_id).bind(&actor.workspace_id).bind(cursor.to_string())
         .bind(json!(Counts::default()).to_string())
         .bind(json!({"version":2,"sourceTeamId":source_team_id,"resources":["issues","archives","creator","assignee","parents","inline images"],"onExisting":"update unchanged targets","pageSize":50,"queryDigest":verk_domain::sha256_hex(QUERY)}).to_string())
@@ -210,7 +210,7 @@ async fn enqueue_verified(
 
 async fn forget(tx: &mut verk_db::WriteTx, id: &str) -> DomainResult<()> {
     sqlx::query(
-        r#"DELETE FROM "IntegrationCredential" WHERE "id"=? AND "provider"='linear-import'"#,
+        r#"DELETE FROM "IntegrationCredential" WHERE "id"=$1 AND "provider"='linear-import'"#,
     )
     .bind(id)
     .execute(tx.conn())
@@ -223,7 +223,7 @@ pub async fn control(db: &Database, actor: &TeamActor, id: &str, action: &str) -
     authorize(db, actor).await?;
     let mut tx = db.begin_write().await?;
     let status:String=sqlx::query_scalar(r#"SELECT "status" FROM "ImportRun"
-        WHERE "id"=? AND "teamId"=? AND "workspaceId"=? AND "source"='linear' AND "stage"='issues'"#)
+        WHERE "id"=$1 AND "teamId"=$2 AND "workspaceId"=$3 AND "source"='linear' AND "stage"='issues'"#)
         .bind(id).bind(&actor.team_id).bind(&actor.workspace_id).fetch_optional(tx.conn()).await.map_err(storage_error)?
         .ok_or_else(||DomainError::not_found("Linear import not found"))?;
     let to = match (action, status.as_str()) {
@@ -239,8 +239,8 @@ pub async fn control(db: &Database, actor: &TeamActor, id: &str, action: &str) -
     };
     let now = now_ms();
     sqlx::query(
-        r#"UPDATE "ImportRun" SET "status"=?, "updatedAt"=?, "error"=NULL, "finishedAt"=?,
-        "lockedBy"=NULL,"lockedAt"=NULL WHERE "id"=?"#,
+        r#"UPDATE "ImportRun" SET "status"=$1, "updatedAt"=$2, "error"=NULL, "finishedAt"=$3,
+        "lockedBy"=NULL,"lockedAt"=NULL WHERE "id"=$4"#,
     )
     .bind(to)
     .bind(now)
@@ -258,7 +258,7 @@ pub async fn control(db: &Database, actor: &TeamActor, id: &str, action: &str) -
 }
 
 pub(super) async fn has_source(db: &Database, id: &str) -> DomainResult<bool> {
-    sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "ImportRun" WHERE "id"=? AND "stage"='issues' AND "source"='linear')"#)
+    sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "ImportRun" WHERE "id"=$1 AND "stage"='issues' AND "source"='linear')"#)
         .bind(id).fetch_one(db.reader()).await.map_err(storage_error)
 }
 
@@ -268,7 +268,7 @@ pub async fn run_next(
     files: &FileStorage,
 ) -> DomainResult<()> {
     let id:Option<String>=sqlx::query_scalar(r#"SELECT "id" FROM "ImportRun" WHERE "source"='linear' AND "stage"='issues'
-        AND ("status"='queued' OR ("status"='running' AND "lockedAt"<?)) ORDER BY "updatedAt","id" LIMIT 1"#)
+        AND ("status"='queued' OR ("status"='running' AND "lockedAt"<$1)) ORDER BY "updatedAt","id" LIMIT 1"#)
         .bind(now_ms()-120_000).fetch_optional(db.reader()).await.map_err(storage_error)?;
     if let Some(id) = id {
         advance(db, secrets, &id, files).await?;
@@ -390,7 +390,7 @@ async fn permitted(tx: &mut verk_db::WriteTx, actor: &TeamActor) -> DomainResult
         SELECT 1 FROM "User" u JOIN "Membership" m ON m."userId"=u."id"
         JOIN "Team" t ON m."teamId"=t."id"
         JOIN "WorkspaceMember" w ON w."userId"=u."id" AND w."workspaceId"=t."workspaceId"
-        WHERE u."id"=? AND u."disabled"=0 AND t."id"=? AND t."workspaceId"=?
+        WHERE u."id"=$1 AND u."disabled"=0 AND t."id"=$2 AND t."workspaceId"=$3
         AND m."role" IN ('ADMIN','OWNER') AND w."role" IN ('ADMIN','OWNER'))"#,
     )
     .bind(&actor.principal.user_id)
@@ -411,9 +411,9 @@ async fn claim(db: &Database, id: &str, worker: &str) -> DomainResult<Lease> {
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let (user,team,workspace,cursor,counts):(String,String,String,String,String)=sqlx::query_as(r#"
-        UPDATE "ImportRun" SET "lockedBy"=?,"lockedAt"=?,"status"='running',"startedAt"=coalesce("startedAt",?),"updatedAt"=?
-        WHERE "id"=? AND "source"='linear' AND "stage"='issues'
-        AND ("status"='queued' OR ("status"='running' AND "lockedAt"<?))
+        UPDATE "ImportRun" SET "lockedBy"=$1,"lockedAt"=$2,"status"='running',"startedAt"=coalesce("startedAt",$3),"updatedAt"=$4
+        WHERE "id"=$5 AND "source"='linear' AND "stage"='issues'
+        AND ("status"='queued' OR ("status"='running' AND "lockedAt"<$6))
         RETURNING "requestedById","teamId","workspaceId","cursor","counts""#)
         .bind(worker).bind(now).bind(now).bind(now).bind(id).bind(now-120_000)
         .fetch_optional(tx.conn()).await.map_err(storage_error)?
@@ -441,7 +441,7 @@ async fn claim(db: &Database, id: &str, worker: &str) -> DomainResult<Lease> {
     let mut tx = db.begin_write().await?;
     permitted(&mut tx, &actor).await?;
     let encrypted:String=sqlx::query_scalar(r#"SELECT "ciphertext" FROM "IntegrationCredential"
-        WHERE "id"=? AND "provider"='linear-import' AND "workspaceId"=? AND "teamId"=? AND "createdById"=?"#)
+        WHERE "id"=$1 AND "provider"='linear-import' AND "workspaceId"=$2 AND "teamId"=$3 AND "createdById"=$4"#)
         .bind(id).bind(workspace).bind(team).bind(&actor.principal.user_id)
         .fetch_one(tx.conn()).await.map_err(storage_error)?;
     tx.commit().await?;
@@ -470,32 +470,35 @@ async fn store_page(
     let nodes = body["data"]["team"]["issues"]["nodes"]
         .as_array()
         .ok_or_else(invalid_page)?;
+    let mut new_sources = HashSet::new();
+    let mut reserved = HashMap::new();
+    let mut attachments = HashMap::new();
+    for row in &mut rows {
+        let known:Option<String>=sqlx::query_scalar(r#"SELECT "targetId" FROM "SourceMapping" WHERE "workspaceId"=$1 AND source='linear' AND "resourceType"='issue' AND "sourceId"=$2"#).bind(&lease.actor.workspace_id).bind(&row.source_id).fetch_optional(db.reader()).await.map_err(storage_error)?;
+        if known.is_none() {
+            new_sources.insert(row.source_id.clone());
+        }
+        let id = known.unwrap_or_else(new_id);
+        let parts = media.prepare(row, &lease.actor.team_id, &id);
+        if let Some(store) = files {
+            media.stage(store, &parts).await?;
+        }
+        attachments.insert(row.source_id.clone(), parts);
+        reserved.insert(row.source_id.clone(), id);
+    }
     let mut tx = db.begin_write().await?;
-    let owns:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "ImportRun" WHERE "id"=? AND "lockedBy"=? AND "status"='running')"#)
+    let owns:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "ImportRun" WHERE "id"=$1 AND "lockedBy"=$2 AND "status"='running')"#)
         .bind(&lease.id).bind(&lease.worker).fetch_one(tx.conn()).await.map_err(storage_error)?;
     if !owns {
         return Err(DomainError::conflict("Import state changed", None));
     }
     permitted(&mut tx, &lease.actor).await?;
     if let Some(ref end) = next {
-        let seen:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "ImportCheckpoint" WHERE "runId"=? AND json_extract("streams",'$.after')=?)"#)
+        let seen:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "ImportCheckpoint" WHERE "runId"=$1 AND ("streams"::jsonb->>'after')=$2)"#)
             .bind(&lease.id).bind(end).fetch_one(tx.conn()).await.map_err(storage_error)?;
         if seen {
             return Err(invalid_page());
         }
-    }
-    let mut new_sources = HashSet::new();
-    let mut reserved = HashMap::new();
-    let mut attachments = HashMap::new();
-    for row in &mut rows {
-        let known:Option<String>=sqlx::query_scalar("SELECT targetId FROM SourceMapping WHERE workspaceId=? AND source='linear' AND resourceType='issue' AND sourceId=?").bind(&lease.actor.workspace_id).bind(&row.source_id).fetch_optional(tx.conn()).await.map_err(storage_error)?;
-        if known.is_none() {
-            new_sources.insert(row.source_id.clone());
-        }
-        let id = known.unwrap_or_else(new_id);
-        let parts = media.prepare(row, &lease.actor.team_id, &id);
-        attachments.insert(row.source_id.clone(), parts);
-        reserved.insert(row.source_id.clone(), id);
     }
     let (created, skipped, mut events) = apply_issue_batch(
         &mut tx,
@@ -520,11 +523,10 @@ async fn store_page(
         )
         .await?
         {
-            if let Some(files) = files {
+            if files.is_some() {
                 lease.counts.images += media
                     .persist(
                         &mut tx,
-                        files,
                         &lease.actor,
                         &reserved[&row.source_id],
                         attachments.remove(&row.source_id).unwrap_or_default(),
@@ -544,7 +546,7 @@ async fn store_page(
     }
     resolve_parents(&mut tx, &lease, &mut events, next.is_none()).await?;
     lease.counts.unresolved = sqlx::query_scalar::<_, i64>(
-        "SELECT count(DISTINCT sourceId) FROM ImportNotice WHERE runId=?",
+        r#"SELECT count(DISTINCT "sourceId") FROM "ImportNotice" WHERE "runId"=$1"#,
     )
     .bind(&lease.id)
     .fetch_one(tx.conn())
@@ -557,13 +559,13 @@ async fn store_page(
     let cursor = json!(lease.cursor).to_string();
     let now = now_ms();
     sqlx::query(r#"INSERT INTO "ImportCheckpoint" ("id","teamId","workspaceId","runId","streams","checkedAt","sourceIssues","imported","createdAt")
-        VALUES (?,?,?,?,?,?,?,?,?)"#)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)"#)
         .bind(new_id()).bind(&lease.actor.team_id).bind(&lease.actor.workspace_id).bind(&lease.id)
         .bind(&cursor).bind(now).bind(lease.counts.total as i64).bind(lease.counts.created as i64).bind(now)
         .execute(tx.conn()).await.map_err(storage_error)?;
     sqlx::query(
-        r#"UPDATE "ImportRun" SET "status"=?,"stage"=?,"cursor"=?,"counts"=?,"updatedAt"=?,
-        "finishedAt"=?,"lockedBy"=NULL,"lockedAt"=NULL,"error"=NULL WHERE "id"=?"#,
+        r#"UPDATE "ImportRun" SET "status"=$1,"stage"=$2,"cursor"=$3,"counts"=$4,"updatedAt"=$5,
+        "finishedAt"=$6,"lockedBy"=NULL,"lockedAt"=NULL,"error"=NULL WHERE "id"=$7"#,
     )
     .bind(if done { "completed" } else { "queued" })
     .bind(if done { "done" } else { "issues" })
@@ -598,7 +600,7 @@ async fn fail(db: &Database, id: &str, worker: &str) -> DomainResult<()> {
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     sqlx::query(r#"UPDATE "ImportRun" SET "status"='failed',"error"='Page failed. Check Linear access and administrator permissions, then retry.',
-        "finishedAt"=?,"updatedAt"=?,"lockedBy"=NULL,"lockedAt"=NULL WHERE "id"=? AND "lockedBy"=? AND "status"='running'"#)
+        "finishedAt"=$1,"updatedAt"=$2,"lockedBy"=NULL,"lockedAt"=NULL WHERE "id"=$3 AND "lockedBy"=$4 AND "status"='running'"#)
         .bind(now).bind(now).bind(id).bind(worker).execute(tx.conn()).await.map_err(storage_error)?;
     tx.commit().await
 }
@@ -637,7 +639,7 @@ async fn notice(
     source: &str,
     reason: &str,
 ) -> DomainResult<()> {
-    sqlx::query("INSERT OR IGNORE INTO ImportNotice(runId,sourceId,reason) VALUES(?,?,?)")
+    sqlx::query(r#"INSERT INTO "ImportNotice"("runId","sourceId",reason) VALUES($1,$2,$3) ON CONFLICT DO NOTHING"#)
         .bind(run)
         .bind(source)
         .bind(reason)
@@ -657,9 +659,9 @@ async fn reconcile(
     let actor = &lease.actor;
     let source = &row.source_id;
     let (id,mut rev,archived,local_deleted,previous,baseline,previous_team):(String,i64,bool,bool,Option<i64>,Option<i64>,Option<String>)=sqlx::query_as(
-      "SELECT i.id,i.revision,i.archivedAt IS NOT NULL,EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=i.id AND d.purgedAt IS NULL),s.sourceUpdatedAt,s.localRevision,s.sourceTeamId
-       FROM ImportMapping m JOIN Issue i ON i.id=m.targetId LEFT JOIN LinearIssueSource s ON s.issueId=i.id
-       WHERE m.runId=? AND m.sourceId=? AND i.teamId=?")
+      r#"SELECT i.id,i.revision,i."archivedAt" IS NOT NULL,EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL),s."sourceUpdatedAt",s."localRevision",s."sourceTeamId"
+       FROM "ImportMapping" m JOIN "Issue" i ON i.id=m."targetId" LEFT JOIN "LinearIssueSource" s ON s."issueId"=i.id
+       WHERE m."runId"=$1 AND m."sourceId"=$2 AND i."teamId"=$3"#)
        .bind(&lease.id).bind(source).bind(&actor.team_id).fetch_one(tx.conn()).await.map_err(storage_error)?;
     let updated = node["updatedAt"]
         .as_str()
@@ -709,7 +711,7 @@ async fn reconcile(
         .as_str()
         .filter(|s| !s.trim().is_empty());
     sqlx::query(
-        "UPDATE Issue SET externalCreator=COALESCE(?,externalCreator) WHERE id=? AND teamId=?",
+        r#"UPDATE "Issue" SET "externalCreator"=COALESCE($1,"externalCreator") WHERE id=$2 AND "teamId"=$3"#,
     )
     .bind(creator)
     .bind(&id)
@@ -721,11 +723,11 @@ async fn reconcile(
     if parent.is_some_and(|p| !valid_id(p)) {
         return Err(invalid_page());
     }
-    sqlx::query("INSERT INTO LinearIssueSource(teamId,sourceId,sourceTeamId,issueId,sourceUpdatedAt,localRevision,identifier,creatorJson,assigneeJson,parentSourceId,parentPending,trashed)
-        VALUES(?,?,?,?,?,?,?,?,?,?,1,?) ON CONFLICT(teamId,sourceId) DO UPDATE SET sourceUpdatedAt=excluded.sourceUpdatedAt,localRevision=excluded.localRevision,identifier=excluded.identifier,creatorJson=excluded.creatorJson,assigneeJson=excluded.assigneeJson,parentSourceId=excluded.parentSourceId,parentPending=1,trashed=excluded.trashed")
+    sqlx::query(r#"INSERT INTO "LinearIssueSource"("teamId","sourceId","sourceTeamId","issueId","sourceUpdatedAt","localRevision",identifier,"creatorJson","assigneeJson","parentSourceId","parentPending",trashed)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11) ON CONFLICT("teamId","sourceId") DO UPDATE SET "sourceUpdatedAt"=excluded."sourceUpdatedAt","localRevision"=excluded."localRevision",identifier=excluded.identifier,"creatorJson"=excluded."creatorJson","assigneeJson"=excluded."assigneeJson","parentSourceId"=excluded."parentSourceId","parentPending"=1,trashed=excluded.trashed"#)
         .bind(&actor.team_id).bind(source).bind(&lease.cursor.source_team_id).bind(&id).bind(updated).bind(rev).bind(node["identifier"].as_str())
-        .bind(node["creator"].to_string()).bind(node["assignee"].to_string()).bind(parent).bind(trashed).execute(tx.conn()).await.map_err(storage_error)?;
-    sqlx::query("UPDATE SourceMapping SET sourceUpdatedAt=?,updatedAt=? WHERE source='linear' AND workspaceId=? AND resourceType='issue' AND sourceId=? AND targetId=?")
+        .bind(node["creator"].to_string()).bind(node["assignee"].to_string()).bind(parent).bind(i64::from(trashed)).execute(tx.conn()).await.map_err(storage_error)?;
+    sqlx::query(r#"UPDATE "SourceMapping" SET "sourceUpdatedAt"=$1,"updatedAt"=$2 WHERE source='linear' AND "workspaceId"=$3 AND "resourceType"='issue' AND "sourceId"=$4 AND "targetId"=$5"#)
         .bind(updated).bind(now_ms()).bind(&actor.workspace_id).bind(source).bind(&id).execute(tx.conn()).await.map_err(storage_error)?;
     Ok(true)
 }
@@ -737,9 +739,9 @@ async fn resolve_parents(
 ) -> DomainResult<()> {
     let actor = &lease.actor;
     let refs:Vec<(String,String,Option<String>,Option<String>,Option<String>,i64,i64)>=sqlx::query_as(
-       "SELECT s.sourceId,s.issueId,s.parentSourceId,p.issueId,i.parentId,s.localRevision,i.revision
-        FROM LinearIssueSource s JOIN Issue i ON i.id=s.issueId AND i.teamId=s.teamId LEFT JOIN LinearIssueSource p ON p.teamId=s.teamId AND p.sourceId=s.parentSourceId
-        WHERE s.teamId=? AND s.sourceTeamId=? AND s.parentPending=1 AND (? OR p.issueId IS NOT NULL OR s.parentSourceId IS NULL) ORDER BY s.sourceId")
+       r#"SELECT s."sourceId",s."issueId",s."parentSourceId",p."issueId",i."parentId",s."localRevision",i.revision
+        FROM "LinearIssueSource" s JOIN "Issue" i ON i.id=s."issueId" AND i."teamId"=s."teamId" LEFT JOIN "LinearIssueSource" p ON p."teamId"=s."teamId" AND p."sourceId"=s."parentSourceId"
+        WHERE s."teamId"=$1 AND s."sourceTeamId"=$2 AND s."parentPending"=1 AND ($3 OR p."issueId" IS NOT NULL OR s."parentSourceId" IS NULL) ORDER BY s."sourceId""#)
        .bind(&actor.team_id).bind(&lease.cursor.source_team_id).bind(final_page).fetch_all(tx.conn()).await.map_err(storage_error)?;
     for (source, id, external, parent, current, baseline, mut revision) in refs {
         if external.is_some() && parent.is_none() {
@@ -790,7 +792,7 @@ async fn resolve_parents(
                 Err(e) => return Err(e),
             }
         }
-        sqlx::query("UPDATE LinearIssueSource SET parentPending=0,localRevision=? WHERE teamId=? AND issueId=?")
+        sqlx::query(r#"UPDATE "LinearIssueSource" SET "parentPending"=0,"localRevision"=$1 WHERE "teamId"=$2 AND "issueId"=$3"#)
             .bind(revision).bind(&actor.team_id).bind(&id).execute(tx.conn()).await.map_err(storage_error)?;
     }
     Ok(())
@@ -798,16 +800,16 @@ async fn resolve_parents(
 
 pub async fn report(db: &Database, actor: &TeamActor, id: &str) -> DomainResult<Value> {
     authorize(db, actor).await?;
-    let manifest:String=sqlx::query_scalar("SELECT report FROM ImportRun WHERE id=? AND teamId=? AND workspaceId=? AND source='linear'")
+    let manifest:String=sqlx::query_scalar(r#"SELECT report FROM "ImportRun" WHERE id=$1 AND "teamId"=$2 AND "workspaceId"=$3 AND source='linear'"#)
         .bind(id).bind(&actor.team_id).bind(&actor.workspace_id).fetch_optional(db.reader()).await.map_err(storage_error)?.ok_or_else(||DomainError::not_found("Import unavailable"))?;
     let issues: Vec<(String, String)> = sqlx::query_as(
-        "SELECT sourceId,reason FROM ImportNotice WHERE runId=? ORDER BY sourceId,reason LIMIT 500",
+        r#"SELECT "sourceId",reason FROM "ImportNotice" WHERE "runId"=$1 ORDER BY "sourceId",reason LIMIT 500"#,
     )
     .bind(id)
     .fetch_all(db.reader())
     .await
     .map_err(storage_error)?;
-    let checkpoints:Vec<(i64,i64,i64)>=sqlx::query_as("SELECT checkedAt,sourceIssues,imported FROM ImportCheckpoint WHERE runId=? AND teamId=? ORDER BY checkedAt DESC LIMIT 100").bind(id).bind(&actor.team_id).fetch_all(db.reader()).await.map_err(storage_error)?;
+    let checkpoints:Vec<(i64,i64,i64)>=sqlx::query_as(r#"SELECT "checkedAt","sourceIssues",imported FROM "ImportCheckpoint" WHERE "runId"=$1 AND "teamId"=$2 ORDER BY "checkedAt" DESC LIMIT 100"#).bind(id).bind(&actor.team_id).fetch_all(db.reader()).await.map_err(storage_error)?;
     Ok(
         json!({"manifest":serde_json::from_str::<Value>(&manifest).unwrap_or_default(),"notices":issues.into_iter().map(|(id,reason)|json!({"id":id,"reason":reason})).collect::<Vec<_>>(),"checkpoints":checkpoints.into_iter().map(|(at,total,created)|json!({"at":ms_to_iso(at),"total":total,"created":created})).collect::<Vec<_>>()}),
     )
@@ -822,7 +824,7 @@ mod tests {
         teams::{CreateTeamInput, create_team},
     };
     async fn setup() -> (AppServices, TeamActor) {
-        let app = AppServices::initialize_in_memory().await.unwrap();
+        let app = AppServices::initialize_test().await.unwrap();
         let registered = register_user(
             &app.db,
             "Importer",

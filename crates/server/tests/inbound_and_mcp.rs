@@ -48,7 +48,7 @@ async fn call_app(
 
 #[tokio::test]
 async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
-    let mut services = AppServices::initialize_in_memory().await.unwrap();
+    let mut services = AppServices::initialize_test().await.unwrap();
     Arc::make_mut(&mut services.config)
         .inbound_security
         .github_webhook_secret = Some("unused".to_string());
@@ -185,7 +185,7 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
 
     let mut tx = services.db.begin_write().await.unwrap();
     sqlx::query(
-        r#"UPDATE "Team" SET "githubMergeCompletes"=1, "githubRepo"='acme/repo' WHERE "id"=?"#,
+        r#"UPDATE "Team" SET "githubMergeCompletes"=1, "githubRepo"='acme/repo' WHERE "id"=$1"#,
     )
     .bind(&t1_id)
     .execute(tx.conn())
@@ -340,15 +340,19 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
     let submission: Value = serde_json::from_str(&sub_txt).unwrap();
     assert_eq!(submission["ok"], true);
     assert!(submission["number"].as_i64().unwrap() > 0);
-    let requester: String = sqlx::query_scalar(
-        r#"SELECT "externalCreator" FROM "Issue" WHERE "id" = ? AND "teamId" = ?"#,
+    let requester: Option<String> = sqlx::query_scalar(
+        r#"SELECT "externalCreator" FROM "Issue" WHERE "id" = $1 AND "teamId" = $2"#,
     )
     .bind(submission["issueId"].as_str().unwrap())
     .bind(&t1_id)
     .fetch_one(services.db.reader())
     .await
     .unwrap();
-    assert_eq!(requester, "ext@customer.io");
+    // Until proof of ownership the email belongs to the private request, never the issue.
+    assert!(requester.is_none());
+    let pending:String=sqlx::query_scalar(r#"SELECT "requesterEmail" FROM "AskRequest" WHERE "issueId"=$1 AND "emailVerifiedAt" IS NULL"#)
+      .bind(submission["issueId"].as_str().unwrap()).fetch_one(services.db.reader()).await.unwrap();
+    assert_eq!(pending, "ext@customer.io");
     let ask_path = format!("/api/ask/{ask_token}");
     let submit = |body: Value| call_app(&app, "POST", &ask_path, None, &[], Some(body.to_string()));
     assert_eq!(

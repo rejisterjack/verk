@@ -278,8 +278,11 @@ function CustomerDetails({ teamId, customerId }: { teamId: string; customerId: s
         body: JSON.stringify({ body: reqBody.trim() }),
       });
       setReqBody("");
-      void refresh();
-      if(req.deduplicated){toast({title:"Existing request kept. Its progress link is unchanged."});return;}
+      if (req.deduplicated) {
+        await refresh();
+        toast({ title: "Existing request kept. Its progress link is unchanged." });
+        return;
+      }
       const share = await apiFetch<{ token: string }>(
         `/api/teams/${teamId}/customers/requests/${req.id}/share`,
         {
@@ -287,9 +290,14 @@ function CustomerDetails({ teamId, customerId }: { teamId: string; customerId: s
           body: JSON.stringify({ expiresInDays: 30 }),
         },
       );
+      // Sharing increments the revision. Load it before the first edit can start.
+      await refresh();
       setShared({ id: req.id, token: share.token });
     },
-    onError: reportError,
+    onError: (error) => {
+      void refresh();
+      reportError(error);
+    },
     onSuccess: () => toast({ title: "Customer request logged", tone: "success" }),
   });
   const saveContact = useMutation({

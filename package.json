@@ -4,7 +4,7 @@
   "packageManager": "bun@1.4.5",
   "type": "module",
   "private": true,
-  "description": "Verk — local-first desktop issue tracker with Rust, SQLite, Vite + React 19, Tauri 2, and built-in MCP server",
+  "description": "Verk — desktop issue tracker with Rust, PostgreSQL, S3, Vite + React 19, Tauri 2, and built-in MCP server",
   "scripts": {
     "dev:ui": "bun --cwd ui dev",
     "build:ui": "bun --cwd ui build",

@@ -41,7 +41,7 @@ pub async fn load_embedding_source(
     document_id: &str,
 ) -> DomainResult<EmbeddingSource> {
     let row: Option<(String, String, String)> = sqlx::query_as(
-        r#"SELECT "teamId", "title", "body" FROM "SearchDocument" WHERE "id" = ? AND "teamId" = ?"#,
+        r#"SELECT "teamId", "title", "body" FROM "SearchDocument" WHERE "id" = $1 AND "teamId" = $2"#,
     )
     .bind(document_id)
     .bind(team_id)
@@ -65,7 +65,7 @@ pub async fn embedding_is_current(
     config: &EmbeddingConfig,
 ) -> DomainResult<bool> {
     let raw: Option<String> = sqlx::query_scalar(
-        r#"SELECT "embedding" FROM "SearchDocument" WHERE "id" = ? AND "teamId" = ?"#,
+        r#"SELECT "embedding" FROM "SearchDocument" WHERE "id" = $1 AND "teamId" = $2"#,
     )
     .bind(&source.document_id)
     .bind(&source.team_id)
@@ -116,7 +116,7 @@ pub async fn embed_document(
 
     let mut tx = db.begin_write().await?;
     let current: Option<(String, String)> = sqlx::query_as(
-        r#"SELECT "title", "body" FROM "SearchDocument" WHERE "id" = ? AND "teamId" = ?"#,
+        r#"SELECT "title", "body" FROM "SearchDocument" WHERE "id" = $1 AND "teamId" = $2"#,
     )
     .bind(document_id)
     .bind(team_id)
@@ -131,13 +131,15 @@ pub async fn embed_document(
         tx.rollback().await?;
         return Ok(EmbedDocumentResult::SourceChanged);
     }
-    sqlx::query(r#"UPDATE "SearchDocument" SET "embedding" = ? WHERE "id" = ? AND "teamId" = ?"#)
-        .bind(encoded)
-        .bind(document_id)
-        .bind(team_id)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(
+        r#"UPDATE "SearchDocument" SET "embedding" = $1 WHERE "id" = $2 AND "teamId" = $3"#,
+    )
+    .bind(encoded)
+    .bind(document_id)
+    .bind(team_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
     Ok(EmbedDocumentResult::Updated)
 }

@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use sqlx::SqliteConnection;
+use sqlx::PgConnection;
 use verk_db::Database;
 use verk_domain::{
     DomainError, DomainResult, Role, TeamActor, assert_role, ms_to_iso, new_id, now_ms,
@@ -91,10 +91,10 @@ pub async fn list_proposals(
                p."lastError",p."createdAt",i."number",i."title",i."revision",p."proposedById"
         FROM "ChangeProposal" p
         JOIN "Issue" i ON i."teamId"=p."teamId"
-            AND json_extract(p."payload",'$.issueId') IN (i."id", ? || '-' || i."number")
-        WHERE NOT EXISTS(SELECT 1 FROM IssueDeletion x WHERE x.issueId=i.id AND x.purgedAt IS NULL) AND p."workspaceId"=? AND p."teamId"=? AND p."kind"='issue.update'
-          AND (? IS NULL OR p."status"=upper(?))
-          AND (i."visibility"='TEAM' OR ? OR i."creatorId"=? OR i."assigneeId"=?)
+            AND (p."payload"::jsonb->>'issueId') IN (i."id", $1 || '-' || i."number")
+        WHERE NOT EXISTS(SELECT 1 FROM "IssueDeletion" x WHERE x."issueId"=i.id AND x."purgedAt" IS NULL) AND p."workspaceId"=$2 AND p."teamId"=$3 AND p."kind"='issue.update'
+          AND ($4::text IS NULL OR p."status"=upper($5))
+          AND (i."visibility"='TEAM' OR $6 OR i."creatorId"=$7 OR i."assigneeId"=$8)
         ORDER BY p."createdAt" DESC, p."id" LIMIT 100
         "#,
     )
@@ -126,16 +126,16 @@ pub async fn list_proposals(
         }).collect::<Vec<_>>();
     if actor.principal.via == verk_domain::AuthVia::Session {
         let additional:Vec<(String,String,String,Option<String>,String,i64,i64,String,i64,String,Option<String>)>=sqlx::query_as(r#"
-            SELECT p.id,p.kind,p.status,p.reason,p.payload,p.baseRevision,p.createdAt,
-              coalesce(d.title,j.name),coalesce(d.revision,j.revision),coalesce(d.id,j.id),p.proposedById
-            FROM ChangeProposal p
-            LEFT JOIN "Document" d ON p.kind='document.update' AND d.teamId=p.teamId AND d.workspaceId=p.workspaceId
-              AND d.id=json_extract(p.payload,'$.documentId') AND d.archivedAt IS NULL
-            LEFT JOIN Project j ON p.kind='project.update' AND j.teamId=p.teamId
-              AND j.id=json_extract(p.payload,'$.projectId') AND j.archivedAt IS NULL
-            WHERE p.workspaceId=? AND p.teamId=? AND (? IS NULL OR p.status=upper(?))
-              AND p.baseRevision IS NOT NULL AND (d.id IS NOT NULL OR j.id IS NOT NULL)
-            ORDER BY p.createdAt DESC,p.id LIMIT 100
+            SELECT p.id,p.kind,p.status,p.reason,p.payload,p."baseRevision",p."createdAt",
+              coalesce(d.title,j.name),coalesce(d.revision,j.revision),coalesce(d.id,j.id),p."proposedById"
+            FROM "ChangeProposal" p
+            LEFT JOIN "Document" d ON p.kind='document.update' AND d."teamId"=p."teamId" AND d."workspaceId"=p."workspaceId"
+              AND d.id=(p.payload::jsonb->>'documentId') AND d."archivedAt" IS NULL
+            LEFT JOIN "Project" j ON p.kind='project.update' AND j."teamId"=p."teamId"
+              AND j.id=(p.payload::jsonb->>'projectId') AND j."archivedAt" IS NULL
+            WHERE p."workspaceId"=$1 AND p."teamId"=$2 AND ($3::text IS NULL OR p.status=upper($4))
+              AND p."baseRevision" IS NOT NULL AND (d.id IS NOT NULL OR j.id IS NOT NULL)
+            ORDER BY p."createdAt" DESC,p.id LIMIT 100
         "#).bind(&actor.workspace_id).bind(&actor.team_id).bind(status_filter).bind(status_filter)
           .fetch_all(db.reader()).await.map_err(proposal_storage)?;
         for (id, kind, status, reason, raw, base, created, title, revision, target, author) in
@@ -175,7 +175,7 @@ fn proposal_storage(_: sqlx::Error) -> DomainError {
 /// non-disabled ADMIN or OWNER who could serve as a second reviewer (solo-developer mode).
 /// API keys, OAuth bearers, and service accounts NEVER satisfy this check.
 pub(crate) async fn is_solo_owner_session_conn(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut sqlx::PgConnection,
     actor: &TeamActor,
 ) -> DomainResult<bool> {
     if actor.role != Role::Owner || actor.principal.via != verk_domain::AuthVia::Session {
@@ -186,7 +186,7 @@ pub(crate) async fn is_solo_owner_session_conn(
         SELECT COUNT(*)
         FROM "Membership" m
         JOIN "User" u ON u."id" = m."userId"
-        WHERE m."teamId" = ? AND m."role" IN ('OWNER', 'ADMIN') AND u."disabled" = 0
+        WHERE m."teamId" = $1 AND m."role" IN ('OWNER', 'ADMIN') AND u."disabled" = 0
         "#,
     )
     .bind(&actor.team_id)
@@ -208,7 +208,7 @@ pub(crate) async fn is_solo_owner_session_db(
         SELECT COUNT(*)
         FROM "Membership" m
         JOIN "User" u ON u."id" = m."userId"
-        WHERE m."teamId" = ? AND m."role" IN ('OWNER', 'ADMIN') AND u."disabled" = 0
+        WHERE m."teamId" = $1 AND m."role" IN ('OWNER', 'ADMIN') AND u."disabled" = 0
         "#,
     )
     .bind(&actor.team_id)
@@ -291,12 +291,12 @@ pub async fn create_proposal(
             .await?;
             (
                 "documentId",
-                "SELECT revision FROM Document WHERE id=? AND teamId=? AND archivedAt IS NULL",
+                r#"SELECT revision FROM "Document" WHERE id=$1 AND "teamId"=$2 AND "archivedAt" IS NULL"#,
             )
         } else {
             (
                 "projectId",
-                "SELECT revision FROM Project WHERE id=? AND teamId=? AND archivedAt IS NULL",
+                r#"SELECT revision FROM "Project" WHERE id=$1 AND "teamId"=$2 AND "archivedAt" IS NULL"#,
             )
         };
         let rev: i64 = sqlx::query_scalar(sql)
@@ -320,7 +320,7 @@ pub async fn create_proposal(
         INSERT INTO "ChangeProposal"
             ("id", "workspaceId", "teamId", "proposedById", "kind", "payload", "status",
              "reason", "baseRevision", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8, $9, $10)
         "#,
     )
     .bind(&id)
@@ -379,7 +379,7 @@ pub async fn review_proposal(
     }
     let mut tx = db.begin_write().await?;
     let (kind,raw,revision,status,author,reviewer):(String,String,Option<i64>,String,Option<String>,Option<String>)=sqlx::query_as(
-        "SELECT kind,payload,baseRevision,status,proposedById,reviewedById FROM ChangeProposal WHERE id=? AND workspaceId=? AND teamId=?")
+        r#"SELECT kind,payload,"baseRevision",status,"proposedById","reviewedById" FROM "ChangeProposal" WHERE id=$1 AND "workspaceId"=$2 AND "teamId"=$3"#)
         .bind(proposal_id).bind(&actor.workspace_id).bind(&actor.team_id)
         .fetch_optional(tx.conn()).await.map_err(proposal_storage)?.ok_or_else(||DomainError::not_found("Proposal not found"))?;
     if approve
@@ -403,7 +403,7 @@ pub async fn review_proposal(
     if approve {
         let author = author.ok_or_else(|| DomainError::forbidden("Proposer unavailable"))?;
         let (role,email,name):(String,String,Option<String>)=sqlx::query_as(
-            "SELECT m.role,u.email,u.name FROM Membership m JOIN User u ON m.userId=u.id AND u.disabled=0 WHERE m.teamId=? AND m.userId=? AND m.role<>'GUEST'")
+            r#"SELECT m.role,u.email,u.name FROM "Membership" m JOIN "User" u ON m."userId"=u.id AND u.disabled=0 WHERE m."teamId"=$1 AND m."userId"=$2 AND m.role<>'GUEST'"#)
             .bind(&actor.team_id).bind(&author).fetch_optional(tx.conn()).await.map_err(proposal_storage)?
             .ok_or_else(||DomainError::forbidden("Proposer is no longer an active member"))?;
         let mut proposer = actor.clone();
@@ -447,9 +447,9 @@ pub async fn review_proposal(
         }
     }
     let now = now_ms();
-    let changed=sqlx::query(r#"UPDATE ChangeProposal SET status=?,reviewedById=?,reviewedAt=?,updatedAt=?,appliedAt=?
-        WHERE id=? AND teamId=? AND workspaceId=? AND status='PENDING' AND EXISTS(
-          SELECT 1 FROM Membership m JOIN User u ON u.id=m.userId AND u.disabled=0 WHERE m.teamId=ChangeProposal.teamId AND m.userId=? AND m.role IN ('ADMIN','OWNER'))"#)
+    let changed=sqlx::query(r#"UPDATE "ChangeProposal" SET status=$1,"reviewedById"=$2,"reviewedAt"=$3,"updatedAt"=$4,"appliedAt"=$5
+        WHERE id=$6 AND "teamId"=$7 AND "workspaceId"=$8 AND status='PENDING' AND EXISTS(
+          SELECT 1 FROM "Membership" m JOIN "User" u ON u.id=m."userId" AND u.disabled=0 WHERE m."teamId"="ChangeProposal"."teamId" AND m."userId"=$9 AND m.role IN ('ADMIN','OWNER'))"#)
         .bind(outcome).bind(&actor.principal.user_id).bind(now).bind(now).bind(approve.then_some(now)).bind(proposal_id)
         .bind(&actor.team_id).bind(&actor.workspace_id).bind(&actor.principal.user_id).execute(tx.conn()).await.map_err(proposal_storage)?;
     if changed.rows_affected() != 1 {
@@ -487,7 +487,7 @@ fn import_run_retention_days(retention: Option<&str>) -> i64 {
 }
 
 async fn prune_finished_import_runs(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     workspace_id: Option<&str>,
     cutoff: i64,
 ) -> DomainResult<u64> {
@@ -499,22 +499,22 @@ async fn prune_finished_import_runs(
             FROM "ImportRun" r
             JOIN "Team" t ON t."id" = r."teamId"
             WHERE (
-                (? IS NOT NULL AND t."workspaceId" = ?)
+                ($1::text IS NOT NULL AND t."workspaceId" = $2)
                 OR
-                (? IS NULL AND NOT EXISTS (
+                ($3::text IS NULL AND NOT EXISTS (
                     SELECT 1 FROM "WorkspaceControl" c
                     WHERE c."workspaceId" = t."workspaceId"
                 ))
             )
               AND r."status" IN ('failed', 'partial', 'completed', 'cancelled')
-              AND COALESCE(r."finishedAt", r."updatedAt") < ?
-              AND r."updatedAt" < ?
+              AND COALESCE(r."finishedAt", r."updatedAt") < $4
+              AND r."updatedAt" < $5
               AND NOT EXISTS (SELECT 1 FROM "ImportCheckpoint" c WHERE c."runId" = r."id")
               AND NOT EXISTS (SELECT 1 FROM "ImportManifest" m WHERE m."runId" = r."id")
               AND NOT EXISTS (SELECT 1 FROM "DeferredEdge" d WHERE d."runId" = r."id")
               AND NOT EXISTS (SELECT 1 FROM "ReconciliationItem" i WHERE i."runId" = r."id")
             ORDER BY r."updatedAt" ASC
-            LIMIT ?
+            LIMIT $6
         )
         "#,
     )
@@ -570,7 +570,7 @@ pub async fn list_insight_reports(db: &Database, actor: &TeamActor) -> DomainRes
         r#"
         SELECT "id", "name", "measure", "dimension", "filter", "createdAt"
         FROM "InsightReport"
-        WHERE "teamId" = ? AND ("shared" = 1 OR "ownerId" = ?)
+        WHERE "teamId" = $1 AND ("shared" = 1 OR "ownerId" = $2)
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -608,7 +608,7 @@ pub async fn create_insight_report(
         r#"
         INSERT INTO "InsightReport"
             ("id", "teamId", "ownerId", "name", "measure", "dimension", "filter", "shared", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9)
         "#,
     )
     .bind(&id)
@@ -632,7 +632,7 @@ pub async fn list_dashboards(db: &Database, actor: &TeamActor) -> DomainResult<V
         r#"
         SELECT "id", "name", "shared", "createdAt"
         FROM "Dashboard"
-        WHERE "teamId" = ? AND ("shared" = 1 OR "ownerId" = ?)
+        WHERE "teamId" = $1 AND ("shared" = 1 OR "ownerId" = $2)
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -661,7 +661,7 @@ pub async fn create_dashboard(db: &Database, actor: &TeamActor, name: &str) -> D
     sqlx::query(
         r#"
         INSERT INTO "Dashboard" ("id", "teamId", "ownerId", "name", "shared", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, 1, ?, ?)
+        VALUES ($1, $2, $3, $4, 1, $5, $6)
         "#,
     )
     .bind(&id)

@@ -1,3 +1,5 @@
+> **Historical SQLite edition.** For the PostgreSQL desktop release use [the current cloud setup and recovery guide](cloud.md). Its storage, sign-in, backup and recovery procedures supersede the ones below.
+
 # Verk desktop rewrite: the final plan
 
 **Development is in progress.** The current [implementation plan](status/IMPLEMENTATION_PLAN.md)

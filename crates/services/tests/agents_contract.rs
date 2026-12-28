@@ -13,7 +13,7 @@ use verk_services::issues::{
 use verk_services::teams::{CreateTeamInput, create_team};
 
 async fn setup() -> (AppServices, verk_domain::TeamActor, verk_domain::TeamActor) {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let owner_auth = register_user(
         &services.db,
         "Claim Owner",
@@ -51,7 +51,7 @@ async fn setup() -> (AppServices, verk_domain::TeamActor, verk_domain::TeamActor
 
     let now = now_ms();
     sqlx::query(
-        r#"INSERT INTO "Membership" ("id", "userId", "teamId", "role", "guestProjectIds", "createdAt", "updatedAt") VALUES (?, ?, ?, 'MEMBER', '[]', ?, ?)"#,
+        r#"INSERT INTO "Membership" ("id", "userId", "teamId", "role", "guestProjectIds", "createdAt", "updatedAt") VALUES ($1, $2, $3, 'MEMBER', '[]', $4, $5)"#,
     )
     .bind(new_id())
     .bind(&other_principal.user_id)
@@ -72,7 +72,7 @@ async fn setup() -> (AppServices, verk_domain::TeamActor, verk_domain::TeamActor
 }
 
 async fn workflow_type(services: &AppServices, workflow_status_id: Option<&str>) -> String {
-    sqlx::query_scalar(r#"SELECT "type" FROM "WorkflowStatus" WHERE "id" = ?"#)
+    sqlx::query_scalar(r#"SELECT "type" FROM "WorkflowStatus" WHERE "id" = $1"#)
         .bind(workflow_status_id.unwrap())
         .fetch_one(services.db.reader())
         .await
@@ -136,7 +136,7 @@ async fn only_the_active_claim_owner_can_submit_or_release() {
         "started"
     );
     let claim: (String, String, String) = sqlx::query_as(
-        r#"SELECT "agentUserId", "state", "resultUrl" FROM "AgentClaim" WHERE "issueId" = ?"#,
+        r#"SELECT "agentUserId", "state", "resultUrl" FROM "AgentClaim" WHERE "issueId" = $1"#,
     )
     .bind(&issue.id)
     .fetch_one(services.db.reader())
@@ -284,7 +284,7 @@ async fn missing_or_non_owned_claims_never_change_issue_status() {
     claim_issue(&services.db, &owner, &expired.id, None, None)
         .await
         .unwrap();
-    sqlx::query(r#"UPDATE "AgentClaim" SET "leaseExpiresAt" = ? WHERE "issueId" = ?"#)
+    sqlx::query(r#"UPDATE "AgentClaim" SET "leaseExpiresAt" = $1 WHERE "issueId" = $2"#)
         .bind(now_ms() - 1)
         .bind(&expired.id)
         .execute(services.db.writer())
@@ -323,7 +323,7 @@ async fn heartbeat_and_incomplete_result_keep_claim_and_workflow_consistent() {
         .unwrap();
 
     sqlx::query(
-        r#"UPDATE "Issue" SET "status" = 'TODO', "workflowStatusId" = NULL WHERE "id" = ?"#,
+        r#"UPDATE "Issue" SET "status" = 'TODO', "workflowStatusId" = NULL WHERE "id" = $1"#,
     )
     .bind(&issue.id)
     .execute(services.db.writer())
@@ -353,7 +353,7 @@ async fn heartbeat_and_incomplete_result_keep_claim_and_workflow_consistent() {
     let released = get_issue(&services.db, &owner, &issue.id).await.unwrap();
     assert_eq!(released.status, "TODO");
     let state: String =
-        sqlx::query_scalar(r#"SELECT "state" FROM "AgentClaim" WHERE "issueId" = ?"#)
+        sqlx::query_scalar(r#"SELECT "state" FROM "AgentClaim" WHERE "issueId" = $1"#)
             .bind(&issue.id)
             .fetch_one(services.db.reader())
             .await

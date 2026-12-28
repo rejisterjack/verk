@@ -8,25 +8,19 @@ use verk_db::{
 };
 use verk_domain::{DomainError, new_id, now_ms};
 
-/// Verifies the SQLite migration creates all 139 core tables, the recovery outbox, the FTS5 virtual table,
+/// Verifies the PostgreSQL migration creates all 139 core tables, the recovery outbox, the full-text table,
 /// >= 300 indexes, required columns across core tables, foreign keys, and table-level CHECK constraints.
 #[tokio::test]
 async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
-    let db = Database::open_in_memory().await.unwrap();
+    let db = Database::isolated_test().await.unwrap();
 
-    let fk: (i64,) = sqlx::query_as("PRAGMA foreign_keys")
-        .fetch_one(db.reader())
-        .await
-        .unwrap();
-    assert_eq!(fk.0, 1, "PRAGMA foreign_keys must be enabled");
-
-    let sqlite_tables: Vec<(String,)> = sqlx::query_as(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    let tables: Vec<(String,)> = sqlx::query_as(
+        "SELECT tablename::text FROM pg_tables WHERE schemaname=current_schema() AND tablename NOT IN ('installation','objects')",
     )
     .fetch_all(db.reader())
     .await
     .unwrap();
-    let table_set: HashSet<String> = sqlite_tables.into_iter().map(|(n,)| n).collect();
+    let table_set: HashSet<String> = tables.into_iter().map(|(n,)| n).collect();
 
     let core_tables: Vec<&String> = table_set
         .iter()
@@ -131,15 +125,9 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
     for (table, expected_cols) in required_columns {
         assert!(
             table_set.contains(*table),
-            "SQLite schema missing table {table}"
+            "PostgreSQL schema missing table {table}"
         );
-        let pragma = format!(r#"PRAGMA table_info("{table}")"#);
-        let actual_rows: Vec<(i64, String, String, i64, Option<String>, i64)> =
-            sqlx::query_as(&pragma)
-                .fetch_all(db.reader())
-                .await
-                .unwrap();
-        let actual_cols: HashSet<String> = actual_rows.into_iter().map(|r| r.1).collect();
+        let actual_cols:HashSet<String>=sqlx::query_scalar("SELECT column_name::text FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1").bind(table).fetch_all(db.reader()).await.unwrap().into_iter().collect();
         for col in *expected_cols {
             assert!(
                 actual_cols.contains(*col),
@@ -148,16 +136,15 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
         }
     }
 
-    // Verify FTS5 virtual table exists
+    // Verify full-text table exists
     assert!(table_set.contains("SearchDocumentFts"));
 
     // Verify >300 indexes exist
-    let idx_count: (i64,) = sqlx::query_as(
-        "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'",
-    )
-    .fetch_one(db.reader())
-    .await
-    .unwrap();
+    let idx_count: (i64,) =
+        sqlx::query_as("SELECT count(*) FROM pg_indexes WHERE schemaname=current_schema()")
+            .fetch_one(db.reader())
+            .await
+            .unwrap();
     assert!(
         idx_count.0 >= 300,
         "Expected >= 300 indexes, got {}",
@@ -170,29 +157,33 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
     let ws = new_id();
     let team = new_id();
     let proj = new_id();
-    sqlx::query(r#"INSERT INTO "Workspace" ("id","name","slug","updatedAt") VALUES (?,'W','w',?)"#)
-        .bind(&ws)
-        .bind(now)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    sqlx::query(r#"INSERT INTO "Team" ("id","name","slug","workspaceId","updatedAt") VALUES (?,'T','t',?,?)"#)
+    sqlx::query(
+        r#"INSERT INTO "Workspace" ("id","name","slug","updatedAt") VALUES ($1,'W','w',$2)"#,
+    )
+    .bind(&ws)
+    .bind(now)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(r#"INSERT INTO "Team" ("id","name","slug","workspaceId","updatedAt") VALUES ($1,'T','t',$2,$3)"#)
         .bind(&team)
         .bind(&ws)
         .bind(now)
         .execute(tx.conn())
         .await
         .unwrap();
-    sqlx::query(r#"INSERT INTO "Project" ("id","teamId","name","updatedAt") VALUES (?,?,'P',?)"#)
-        .bind(&proj)
-        .bind(&team)
-        .bind(now)
-        .execute(tx.conn())
-        .await
-        .unwrap();
+    sqlx::query(
+        r#"INSERT INTO "Project" ("id","teamId","name","updatedAt") VALUES ($1,$2,'P',$3)"#,
+    )
+    .bind(&proj)
+    .bind(&team)
+    .bind(now)
+    .execute(tx.conn())
+    .await
+    .unwrap();
 
     let self_dep = sqlx::query(
-        r#"INSERT INTO "ProjectDependency" ("id","teamId","projectId","dependsOnId") VALUES (?,?,?,?)"#,
+        r#"INSERT INTO "ProjectDependency" ("id","teamId","projectId","dependsOnId") VALUES ($1,$2,$3,$4)"#,
     )
     .bind(new_id())
     .bind(&team)
@@ -210,7 +201,7 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
 /// Phase 3 Item 3: `with_write_tx` rolls back cleanly on error without leaving partial writes.
 #[tokio::test]
 async fn write_transaction_rolls_back_on_error() {
-    let db = Database::open_in_memory().await.unwrap();
+    let db = Database::isolated_test().await.unwrap();
     let res: Result<(), DomainError> = db
         .with_write_tx(|conn| {
             Box::pin(async move {
@@ -236,7 +227,7 @@ async fn write_transaction_rolls_back_on_error() {
 /// Phase 3 Item 4: Exhaustive tests for all 6 explicit Rust trigger groups.
 #[tokio::test]
 async fn all_six_rust_triggers_match_postgres_behaviour() {
-    let db = Database::open_in_memory().await.unwrap();
+    let db = Database::isolated_test().await.unwrap();
     let now = now_ms();
     let ws = new_id();
     let user = new_id();
@@ -261,21 +252,21 @@ async fn all_six_rust_triggers_match_postgres_behaviour() {
         let cust = cust.clone();
         let req = req.clone();
         Box::pin(async move {
-            sqlx::query(r#"INSERT INTO "Workspace" ("id","name","slug","updatedAt") VALUES (?,'W','w',?)"#)
+            sqlx::query(r#"INSERT INTO "Workspace" ("id","name","slug","updatedAt") VALUES ($1,'W','w',$2)"#)
                 .bind(&ws).bind(now).execute(&mut *conn).await.unwrap();
-            sqlx::query(r#"INSERT INTO "User" ("id","email","updatedAt") VALUES (?,'u@v.dev',?)"#)
+            sqlx::query(r#"INSERT INTO "User" ("id","email","updatedAt") VALUES ($1,'u@v.dev',$2)"#)
                 .bind(&user).bind(now).execute(&mut *conn).await.unwrap();
-            sqlx::query(r#"INSERT INTO "Team" ("id","name","slug","workspaceId","updatedAt") VALUES (?,'T','t',?,?)"#)
+            sqlx::query(r#"INSERT INTO "Team" ("id","name","slug","workspaceId","updatedAt") VALUES ($1,'T','t',$2,$3)"#)
                 .bind(&team).bind(&ws).bind(now).execute(&mut *conn).await.unwrap();
-            sqlx::query(r#"INSERT INTO "WorkflowStatus" ("id","teamId","key","name","type","position") VALUES (?,?,'todo','Todo','unstarted',1)"#)
+            sqlx::query(r#"INSERT INTO "WorkflowStatus" ("id","teamId","key","name","type","position") VALUES ($1,$2,'todo','Todo','unstarted',1)"#)
                 .bind(&wf_todo).bind(&team).execute(&mut *conn).await.unwrap();
-            sqlx::query(r#"INSERT INTO "WorkflowStatus" ("id","teamId","key","name","type","position") VALUES (?,?,'prog','In Progress','started',2)"#)
+            sqlx::query(r#"INSERT INTO "WorkflowStatus" ("id","teamId","key","name","type","position") VALUES ($1,$2,'prog','In Progress','started',2)"#)
                 .bind(&wf_prog).bind(&team).execute(&mut *conn).await.unwrap();
-            sqlx::query(r#"INSERT INTO "Cycle" ("id","teamId","name","startDate","endDate","exceptionDates","updatedAt") VALUES (?,?,'C1',1,2,'[]',?)"#)
+            sqlx::query(r#"INSERT INTO "Cycle" ("id","teamId","name","startDate","endDate","exceptionDates","updatedAt") VALUES ($1,$2,'C1',1,2,'[]',$3)"#)
                 .bind(&cycle1).bind(&team).bind(now).execute(&mut *conn).await.unwrap();
-            sqlx::query(r#"INSERT INTO "Cycle" ("id","teamId","name","startDate","endDate","exceptionDates","updatedAt") VALUES (?,?,'C2',3,4,'[]',?)"#)
+            sqlx::query(r#"INSERT INTO "Cycle" ("id","teamId","name","startDate","endDate","exceptionDates","updatedAt") VALUES ($1,$2,'C2',3,4,'[]',$3)"#)
                 .bind(&cycle2).bind(&team).bind(now).execute(&mut *conn).await.unwrap();
-            sqlx::query(r#"INSERT INTO "Issue" ("id","teamId","number","title","status","workflowStatusId","cycleId","creatorId","updatedAt") VALUES (?,?,1,'I','TODO',?,?,?,?)"#)
+            sqlx::query(r#"INSERT INTO "Issue" ("id","teamId","number","title","status","workflowStatusId","cycleId","creatorId","updatedAt") VALUES ($1,$2,1,'I','TODO',$3,$4,$5,$6)"#)
                 .bind(&issue).bind(&team).bind(&wf_todo).bind(&cycle1).bind(&user).bind(now).execute(&mut *conn).await.unwrap();
 
             // Trigger 1: Workflow history open + close + monotonic timestamp
@@ -285,7 +276,7 @@ async fn all_six_rust_triggers_match_postgres_behaviour() {
             record_issue_workflow_change(conn, &issue, &team, "DONE", None, true).await?;
 
             let spans: Vec<(String, i64, Option<i64>)> = sqlx::query_as(
-                r#"SELECT "type","startedAt","endedAt" FROM "IssueStateHistory" WHERE "issueId" = ? ORDER BY "startedAt" ASC"#,
+                r#"SELECT "type","startedAt","endedAt" FROM "IssueStateHistory" WHERE "issueId" = $1 ORDER BY "startedAt" ASC"#,
             )
             .bind(&issue).fetch_all(&mut *conn).await.unwrap();
             assert_eq!(spans.len(), 2);
@@ -330,19 +321,19 @@ async fn all_six_rust_triggers_match_postgres_behaviour() {
             record_cycle_scope_change(conn, Some(&snap3), None, &CycleScopeContext::default()).await?;
 
             let kinds: Vec<(String,)> = sqlx::query_as(
-                r#"SELECT "kind" FROM "CycleScopeEvent" WHERE "issueId" = ? ORDER BY rowid ASC"#,
+                r#"SELECT "kind" FROM "CycleScopeEvent" WHERE "issueId" = $1 ORDER BY sequence_no ASC"#,
             ).bind(&issue).fetch_all(&mut *conn).await.unwrap();
             let kind_list: Vec<&str> = kinds.iter().map(|k| k.0.as_str()).collect();
             assert_eq!(kind_list, vec!["added", "estimate", "state", "removed", "added", "removed"]);
 
             // Trigger 5: Customer progress link revocation
-            sqlx::query(r#"INSERT INTO "Customer" ("id","teamId","name") VALUES (?,?,'Acme')"#)
+            sqlx::query(r#"INSERT INTO "Customer" ("id","teamId","name") VALUES ($1,$2,'Acme')"#)
                 .bind(&cust).bind(&team).execute(&mut *conn).await.unwrap();
-            sqlx::query(r#"INSERT INTO "CustomerRequest" ("id","customerId","issueId","body","shareDigest","shareExpiresAt") VALUES (?,?,?,'Need it','digest123',?)"#)
+            sqlx::query(r#"INSERT INTO "CustomerRequest" ("id","customerId","issueId","body","shareDigest","shareExpiresAt") VALUES ($1,$2,$3,'Need it','digest123',$4)"#)
                 .bind(&req).bind(&cust).bind(&issue).bind(now + 10_000).execute(&mut *conn).await.unwrap();
             revoke_linked_progress(conn, ProgressTarget::Issue, &issue).await?;
             let dig: (Option<String>, i64) = sqlx::query_as(
-                r#"SELECT "shareDigest","revision" FROM "CustomerRequest" WHERE "id" = ?"#,
+                r#"SELECT "shareDigest","revision" FROM "CustomerRequest" WHERE "id" = $1"#,
             ).bind(&req).fetch_one(&mut *conn).await.unwrap();
             assert!(dig.0.is_none());
             assert_eq!(dig.1, 1);
@@ -350,9 +341,9 @@ async fn all_six_rust_triggers_match_postgres_behaviour() {
             // Trigger 6: FTS5 search sync (insert -> update -> remove)
             sync_search_document_fts(conn, "doc1", &team, "issue", "OldAlpha", "body").await?;
             sync_search_document_fts(conn, "doc1", &team, "issue", "NewBeta", "body").await?;
-            let old_hits: (i64,) = sqlx::query_as(r#"SELECT count(*) FROM "SearchDocumentFts" WHERE "SearchDocumentFts" MATCH 'OldAlpha'"#)
+            let old_hits: (i64,) = sqlx::query_as(r#"SELECT count(*) FROM "SearchDocumentFts" WHERE document @@ plainto_tsquery('simple','OldAlpha')"#)
                 .fetch_one(&mut *conn).await.unwrap();
-            let new_hits: (i64,) = sqlx::query_as(r#"SELECT count(*) FROM "SearchDocumentFts" WHERE "SearchDocumentFts" MATCH 'NewBeta'"#)
+            let new_hits: (i64,) = sqlx::query_as(r#"SELECT count(*) FROM "SearchDocumentFts" WHERE document @@ plainto_tsquery('simple','NewBeta')"#)
                 .fetch_one(&mut *conn).await.unwrap();
             assert_eq!(old_hits.0, 0);
             assert_eq!(new_hits.0, 1);
@@ -430,13 +421,13 @@ async fn all_six_rust_triggers_match_postgres_behaviour() {
 
 #[tokio::test]
 async fn cancelled_writer_cannot_leak_changes_or_wake_jobs() {
-    let db = Database::open_in_memory().await.unwrap();
+    let db = Database::isolated_test().await.unwrap();
     let writer = db.clone();
     let (started, wait) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {
         let mut tx = writer.begin_write().await.unwrap();
         sqlx::query(
-            "INSERT INTO SamlSeen(key,value,expiresAt) VALUES('interrupted','synthetic',1)",
+            r#"INSERT INTO "SamlSeen"(key,value,"expiresAt") VALUES('interrupted','synthetic',1)"#,
         )
         .execute(tx.conn())
         .await
@@ -450,7 +441,7 @@ async fn cancelled_writer_cannot_leak_changes_or_wake_jobs() {
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM SamlSeen")
+        sqlx::query_scalar::<_, i64>(r#"SELECT COUNT(*) FROM "SamlSeen""#)
             .fetch_one(db.reader())
             .await
             .unwrap(),

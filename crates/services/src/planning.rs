@@ -15,7 +15,7 @@ pub async fn list_cycles(db: &Database, actor: &TeamActor) -> DomainResult<Vec<V
             r#"
             SELECT "id", "name", "startDate", "endDate", "isActive", "number", "pausedAt", "archivedAt"
             FROM "Cycle"
-            WHERE "teamId" = ? AND "archivedAt" IS NULL
+            WHERE "teamId" = $1 AND "archivedAt" IS NULL
             ORDER BY "startDate" DESC
             "#,
         )
@@ -61,7 +61,7 @@ pub async fn create_cycle(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let (max_num,): (Option<i64>,) =
-        sqlx::query_as(r#"SELECT max("number") FROM "Cycle" WHERE "teamId" = ?"#)
+        sqlx::query_as(r#"SELECT max("number") FROM "Cycle" WHERE "teamId" = $1"#)
             .bind(&actor.team_id)
             .fetch_one(tx.conn())
             .await
@@ -69,7 +69,7 @@ pub async fn create_cycle(
     let number = max_num.unwrap_or(0) + 1;
 
     if is_active {
-        let _ = sqlx::query(r#"UPDATE "Cycle" SET "isActive" = 0 WHERE "teamId" = ?"#)
+        let _ = sqlx::query(r#"UPDATE "Cycle" SET "isActive" = 0 WHERE "teamId" = $1"#)
             .bind(&actor.team_id)
             .execute(tx.conn())
             .await;
@@ -80,7 +80,7 @@ pub async fn create_cycle(
         INSERT INTO "Cycle"
             ("id", "teamId", "name", "number", "startDate", "endDate", "isActive",
              "exceptionDates", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, '[]', $8, $9)
         "#,
     )
     .bind(&id)
@@ -127,11 +127,11 @@ pub async fn get_cycle_history(
         r#"
             SELECT "id", "issueId", "issueNumber", "kind", "at", "estimate", "status", "reason"
             FROM "CycleScopeEvent"
-            WHERE "cycleId" = ? AND "teamId" = ?
-            AND EXISTS(SELECT 1 FROM Issue i WHERE i.id=CycleScopeEvent.issueId AND i.teamId=CycleScopeEvent.teamId
-            AND (? OR i.visibility!='RESTRICTED' OR i.creatorId=? OR i.assigneeId=?)
-            AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=i.id AND d.purgedAt IS NULL))
-            ORDER BY "at" ASC, rowid ASC
+            WHERE "cycleId" = $1 AND "teamId" = $2
+            AND EXISTS(SELECT 1 FROM "Issue" i WHERE i.id="CycleScopeEvent"."issueId" AND i."teamId"="CycleScopeEvent"."teamId"
+            AND ($3 OR i.visibility!='RESTRICTED' OR i."creatorId"=$4 OR i."assigneeId"=$5)
+            AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL))
+            ORDER BY "at" ASC, sequence_no ASC
             "#,
     )
     .bind(cycle_id)
@@ -177,7 +177,7 @@ pub async fn list_projects(db: &Database, actor: &TeamActor) -> DomainResult<Vec
         SELECT "id", "name", "summary", "status", "leadId", "startDate", "targetDate",
                "initiativeId", "createdAt", "revision"
         FROM "Project"
-        WHERE "teamId" = ? AND "archivedAt" IS NULL
+        WHERE "teamId" = $1 AND "archivedAt" IS NULL
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -257,7 +257,7 @@ pub async fn create_project(
         INSERT INTO "Project"
             ("id", "teamId", "workspaceId", "name", "summary", "status",
              "startDate", "targetDate", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(&id)
@@ -327,7 +327,7 @@ pub(crate) async fn update_project_tx(
         r#"
         SELECT "name", "summary", "status", "targetDate", "revision"
         FROM "Project"
-        WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL
+        WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL
         "#,
     )
     .bind(project_id)
@@ -401,7 +401,7 @@ pub(crate) async fn update_project_tx(
     }
     if let Some(id) = state {
         let kind: String = sqlx::query_scalar(
-            "SELECT type FROM ProjectState WHERE workspaceId=? AND id=? AND archivedAt IS NULL",
+            r#"SELECT type FROM "ProjectState" WHERE "workspaceId"=$1 AND id=$2 AND "archivedAt" IS NULL"#,
         )
         .bind(&actor.workspace_id)
         .bind(id)
@@ -422,9 +422,9 @@ pub(crate) async fn update_project_tx(
     let result = sqlx::query(
         r#"
         UPDATE "Project"
-        SET "statusId"=CASE WHEN ? THEN ? ELSE "statusId" END, "name" = ?, "summary" = ?, "status" = ?, "targetDate" = ?,
-            "revision" = "revision" + 1, "updatedAt" = ?
-        WHERE "id" = ? AND "teamId" = ? AND "revision" = ? AND "archivedAt" IS NULL
+        SET "statusId"=CASE WHEN $1 THEN $2 ELSE "statusId" END, "name" = $3, "summary" = $4, "status" = $5, "targetDate" = $6,
+            "revision" = "revision" + 1, "updatedAt" = $7
+        WHERE "id" = $8 AND "teamId" = $9 AND "revision" = $10 AND "archivedAt" IS NULL
         "#,
     )
     .bind(patch.get("statusId").is_some() || patch.get("status").is_some()).bind(state)
@@ -441,7 +441,7 @@ pub(crate) async fn update_project_tx(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     if result.rows_affected() == 0 {
         let latest: Option<(i64,)> = sqlx::query_as(
-            r#"SELECT "revision" FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+            r#"SELECT "revision" FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
         )
         .bind(project_id)
         .bind(&actor.team_id)
@@ -493,7 +493,7 @@ pub async fn archive_project(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
-        r#"UPDATE "Project" SET "archivedAt" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+        r#"UPDATE "Project" SET "archivedAt" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
     )
     .bind(now)
     .bind(now)
@@ -516,7 +516,7 @@ pub async fn list_project_phases(
     project_id: &str,
 ) -> DomainResult<Vec<Value>> {
     let project: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "id" FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+        r#"SELECT "id" FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
     )
     .bind(project_id)
     .bind(&actor.team_id)
@@ -534,7 +534,7 @@ pub async fn list_project_phases(
             r#"
             SELECT "id", "name", "slug", "goal", "status", "position", "revision", "startDate", "endDate"
             FROM "ProjectPhase"
-            WHERE "projectId" = ? AND "teamId" = ?
+            WHERE "projectId" = $1 AND "teamId" = $2
             ORDER BY "position" ASC
             "#,
         )
@@ -584,7 +584,7 @@ pub async fn create_project_phase(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let project: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "id" FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "workspaceId" = ? AND "archivedAt" IS NULL"#,
+        r#"SELECT "id" FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "workspaceId" = $3 AND "archivedAt" IS NULL"#,
     )
     .bind(project_id)
     .bind(&actor.team_id)
@@ -596,7 +596,7 @@ pub async fn create_project_phase(
         return Err(DomainError::not_found("Project not found"));
     }
     let (max_pos,): (Option<i64>,) = sqlx::query_as(
-        r#"SELECT max("position") FROM "ProjectPhase" WHERE "projectId" = ? AND "teamId" = ?"#,
+        r#"SELECT max("position") FROM "ProjectPhase" WHERE "projectId" = $1 AND "teamId" = $2"#,
     )
     .bind(project_id)
     .bind(&actor.team_id)
@@ -609,7 +609,7 @@ pub async fn create_project_phase(
         r#"
         INSERT INTO "ProjectPhase"
             ("id", "projectId", "teamId", "name", "slug", "goal", "status", "position", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, 'PLANNED', ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, 'PLANNED', $7, $8, $9)
         "#,
     )
     .bind(&id)
@@ -643,7 +643,7 @@ pub async fn list_initiatives(db: &Database, actor: &TeamActor) -> DomainResult<
         r#"
         SELECT "id", "name", "health", "targetDate", "parentId", "createdAt"
         FROM "Initiative"
-        WHERE "teamId" = ?
+        WHERE "teamId" = $1
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -653,8 +653,8 @@ pub async fn list_initiatives(db: &Database, actor: &TeamActor) -> DomainResult<
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     let links:Vec<(String,String)>=sqlx::query_as(
-        "SELECT p.initiativeId,p.id FROM Project p WHERE p.teamId=? AND p.archivedAt IS NULL AND p.initiativeId IS NOT NULL
-         UNION SELECT pi.initiativeId,p.id FROM ProjectInitiative pi JOIN Project p ON p.id=pi.projectId WHERE p.teamId=? AND p.archivedAt IS NULL")
+        r#"SELECT p."initiativeId",p.id FROM "Project" p WHERE p."teamId"=$1 AND p."archivedAt" IS NULL AND p."initiativeId" IS NOT NULL
+         UNION SELECT pi."initiativeId",p.id FROM "ProjectInitiative" pi JOIN "Project" p ON p.id=pi."projectId" WHERE p."teamId"=$2 AND p."archivedAt" IS NULL"#)
         .bind(&actor.team_id).bind(&actor.team_id).fetch_all(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     let mut projects = std::collections::HashMap::<String, Vec<String>>::new();
     for (initiative, project) in links {
@@ -701,7 +701,7 @@ pub async fn create_initiative(
         r#"
         INSERT INTO "Initiative"
             ("id", "teamId", "workspaceId", "name", "targetDate", "health", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, 'ON_TRACK', ?, ?)
+        VALUES ($1, $2, $3, $4, $5, 'ON_TRACK', $6, $7)
         "#,
     )
     .bind(&id)
@@ -739,7 +739,7 @@ pub async fn list_releases(db: &Database, actor: &TeamActor) -> DomainResult<Vec
         r#"
             SELECT "id", "name", "version", "targetDate", "pipelineId", "stageId", "createdAt"
             FROM "Release"
-            WHERE "teamId" = ? AND "archivedAt" IS NULL
+            WHERE "teamId" = $1 AND "archivedAt" IS NULL
             ORDER BY "createdAt" DESC
             "#,
     )
@@ -790,7 +790,7 @@ pub async fn create_release(
         r#"
         INSERT INTO "Release"
             ("id", "teamId", "name", "version", "targetDate", "creatorId", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&id)

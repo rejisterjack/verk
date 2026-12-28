@@ -57,6 +57,18 @@ jobs:
   auth-migration-hardening:
     needs: contracts
     runs-on: ubuntu-latest
+    env:
+      VERK_TEST_DATABASE_URL: postgresql://verk_test:verk_test@127.0.0.1:5432/verk_test?sslmode=disable
+      RUST_TEST_THREADS: "2"
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: verk_test
+          POSTGRES_PASSWORD: verk_test
+          POSTGRES_DB: verk_test
+        ports: ["5432:5432"]
+        options: --health-cmd="pg_isready -U verk_test" --health-interval=5s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -68,6 +80,18 @@ jobs:
   browser-journey:
     needs: client-surfaces
     runs-on: ubuntu-latest
+    env:
+      VERK_TEST_DATABASE_URL: postgresql://verk_test:verk_test@127.0.0.1:5432/verk_test?sslmode=disable
+      RUST_TEST_THREADS: "2"
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: verk_test
+          POSTGRES_PASSWORD: verk_test
+          POSTGRES_DB: verk_test
+        ports: ["5432:5432"]
+        options: --health-cmd="pg_isready -U verk_test" --health-interval=5s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -100,8 +124,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        postgres: [16, 17]
+    runs-on: ubuntu-latest
+    env:
+      VERK_TEST_DATABASE_URL: postgresql://verk_test:verk_test@127.0.0.1:5432/verk_test?sslmode=disable
+      RUST_TEST_THREADS: "2"
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}-alpine
+        env:
+          POSTGRES_USER: verk_test
+          POSTGRES_PASSWORD: verk_test
+          POSTGRES_DB: verk_test
+        ports: ["5432:5432"]
+        options: --health-cmd="pg_isready -U verk_test" --health-interval=5s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable

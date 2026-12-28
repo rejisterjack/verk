@@ -1,3 +1,5 @@
+> **Historical SQLite edition.** For the PostgreSQL desktop release use [the current cloud setup and recovery guide](cloud.md). Its storage, sign-in, backup and recovery procedures supersede the ones below.
+
 # Verk Desktop User & Operator Guide
 
 Verk Desktop is a local-first issue tracker, project planner, and knowledge workspace powered by a Rust + SQLite backend (`crates/*`), a Vite + React 19 UI (`ui/`), and a Tauri 2 native shell (`crates/desktop`).

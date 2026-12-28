@@ -41,7 +41,7 @@ it("passes the requester's email to Ask and shows the confirmed issue number", a
   openPage("/ask/test-token");
   expect(await screen.findByText("Ask Engineering")).toBeVisible();
   fireEvent.change(screen.getByLabelText("Summary"), { target: { value: "A request" } });
-  fireEvent.change(screen.getByLabelText("Your email (optional)"), { target: { value: "user@example.test" } });
+  fireEvent.change(screen.getByLabelText(/Your email \(optional/), { target: { value: "user@example.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
   expect(await screen.findByText("#42")).toBeVisible();
   expect(screen.queryByText("private-id")).toBeNull();

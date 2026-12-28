@@ -17,6 +17,7 @@ pub mod rest_phase4_b;
 pub mod rest_wave2;
 pub mod rest_workspace;
 pub mod route_catalog;
+pub mod setup;
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -33,7 +34,9 @@ use verk_services::AppServices;
 pub fn build_router(services: AppServices) -> Router {
     let ui_dist = services.config.ui_dist_dir.clone();
     let catalog = route_catalog::build_catalog_router();
-    let mut api = catalog.router;
+    let mut api = catalog
+        .router
+        .route("/api/events/ws", axum::routing::get(setup::events));
     if let Some(dist_dir) = ui_dist
         && dist_dir.exists()
     {
@@ -58,7 +61,7 @@ pub fn build_router(services: AppServices) -> Router {
         .with_state(services)
 }
 
-/// Starts the loopback-only HTTP server on `127.0.0.1:<port>` with graceful shutdown and WAL checkpoint.
+/// Starts the loopback-only HTTP server on `127.0.0.1:<port>` with graceful shutdown.
 pub async fn serve<F>(services: AppServices, shutdown: F) -> anyhow::Result<()>
 where
     F: Future<Output = ()> + Send + 'static,
@@ -71,10 +74,31 @@ where
     );
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let router = build_router(services.clone());
+    let router = if cfg!(debug_assertions) && port == 23819 {
+        router
+    } else {
+        router.layer(axum_mw::from_fn(setup::personal_auth))
+    };
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     info!(%addr, "Verk local server listening");
 
+    let _workers = start_workers(services.clone());
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown)
+        .await?;
+    services.db.reader().close().await;
+    Ok(())
+}
+struct Workers(Vec<tokio::task::JoinHandle<()>>);
+impl Drop for Workers {
+    fn drop(&mut self) {
+        for task in &self.0 {
+            task.abort();
+        }
+    }
+}
+fn start_workers(services: AppServices) -> Workers {
     // Local submissions wake this worker after COMMIT. Retain the timer for
     // delayed jobs, other processes, expired leases and startup recovery.
     let job_services = services.clone();
@@ -140,16 +164,16 @@ where
             }
         })
     });
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown)
-        .await?;
-
-    job_worker.abort();
-    import_worker.abort();
-    if let Some(worker) = mail_worker {
-        worker.abort();
-    }
-    // Checkpoint WAL cleanly on exit
-    let _ = services.db.checkpoint_wal().await;
-    Ok(())
+    let mut tasks = vec![job_worker, import_worker];
+    tasks.extend(mail_worker);
+    tasks.push(tokio::spawn(setup::listen(services.clone())));
+    tasks.push(tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+            if services.storage.collect().await.is_err() {
+                warn!("Object cleanup deferred");
+            }
+        }
+    }));
+    Workers(tasks)
 }

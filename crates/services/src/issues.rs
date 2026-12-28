@@ -248,7 +248,7 @@ async fn fetch_labels_for_issue(db: &Database, issue_id: &str) -> Vec<Value> {
         SELECT l."id", l."name", l."color", l."group"
         FROM "IssueLabel" il
         JOIN "Label" l ON l."id" = il."labelId"
-        WHERE il."issueId" = ?
+        WHERE il."issueId" = $1
         ORDER BY l."name" ASC
         "#,
     )
@@ -269,28 +269,28 @@ pub(crate) fn issue_query<'a>(
     base: &str,
     actor: &'a TeamActor,
     filter: &'a ListIssuesFilter,
-) -> sqlx::QueryBuilder<'a, sqlx::Sqlite> {
+) -> sqlx::QueryBuilder<'a, sqlx::Postgres> {
     let mut q = sqlx::QueryBuilder::new(base.to_owned());
-    q.push(" WHERE teamId=")
+    q.push(r#" WHERE "teamId"="#)
         .push_bind(&actor.team_id)
-        .push(" AND id NOT IN (SELECT issueId FROM IssueDeletion WHERE purgedAt IS NULL)");
+        .push(r#" AND id NOT IN (SELECT "issueId" FROM "IssueDeletion" WHERE "purgedAt" IS NULL)"#);
     if !actor.role.satisfies(Role::Admin) {
-        q.push(" AND (visibility<>'RESTRICTED' OR creatorId=")
+        q.push(r#" AND (visibility<>'RESTRICTED' OR "creatorId"="#)
             .push_bind(&actor.principal.user_id)
-            .push(" OR assigneeId=")
+            .push(r#" OR "assigneeId"="#)
             .push_bind(&actor.principal.user_id)
             .push(")");
     }
     if actor.role == Role::Guest && !actor.guest_project_ids.is_empty() {
-        q.push(" AND projectId IN (SELECT value FROM json_each(")
+        q.push(r#" AND "projectId" IN (SELECT jsonb_array_elements_text("#)
             .push_bind(serde_json::json!(actor.guest_project_ids).to_string())
-            .push("))");
+            .push("::jsonb))");
     }
     if filter.roots_only.unwrap_or(false) {
-        q.push(" AND parentId IS NULL");
+        q.push(r#" AND "parentId" IS NULL"#);
     }
     if !filter.include_archived.unwrap_or(false) {
-        q.push(" AND archivedAt IS NULL");
+        q.push(r#" AND "archivedAt" IS NULL"#);
     }
     for (column, value) in [
         ("parentId", &filter.parent_id),
@@ -340,7 +340,7 @@ pub async fn count_filtered_issues(
     filter: &ListIssuesFilter,
 ) -> DomainResult<i64> {
     actor.principal.require_scope("issues:read")?;
-    issue_query("SELECT COUNT(*) FROM Issue", actor, filter)
+    issue_query(r#"SELECT COUNT(*) FROM "Issue""#, actor, filter)
         .build_query_scalar::<i64>()
         .fetch_one(db.reader())
         .await
@@ -370,9 +370,9 @@ pub async fn list_issues(
     let ids = rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
     let labels: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
         r#"
-        SELECT il.issueId,l.id,l.name,l.color,l."group" FROM "IssueLabel" il
-        JOIN "Label" l ON l.id=il.labelId
-        WHERE il.issueId IN (SELECT value FROM json_each(?)) ORDER BY l.name,l.id
+        SELECT il."issueId",l.id,l.name,l.color,l."group" FROM "IssueLabel" il
+        JOIN "Label" l ON l.id=il."labelId"
+        WHERE il."issueId" IN (SELECT value FROM jsonb_array_elements_text($1::jsonb) AS elements(value)) ORDER BY l.name,l.id
     "#,
     )
     .bind(serde_json::json!(ids).to_string())
@@ -424,7 +424,7 @@ async fn visible_issue_row(
 ) -> DomainResult<IssueRow> {
     let row = fetch_issue_row(db, &actor.team_id, id_or_ref).await?;
     if sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM IssueDeletion WHERE issueId=? AND purgedAt IS NULL)",
+        r#"SELECT EXISTS(SELECT 1 FROM "IssueDeletion" WHERE "issueId"=$1 AND "purgedAt" IS NULL)"#,
     )
     .bind(&row.id)
     .fetch_one(db.reader())
@@ -452,7 +452,7 @@ pub(crate) async fn guard_issue_tx(
     revision: i64,
 ) -> DomainResult<CycleIssueSnapshot> {
     let row =
-        sqlx::query_as::<_, IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE "id"=? AND "teamId"=?"#))
+        sqlx::query_as::<_, IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE "id"=$1 AND "teamId"=$2"#))
             .bind(id)
             .bind(team)
             .fetch_optional(tx.conn())
@@ -470,7 +470,7 @@ pub(crate) async fn guard_issue_tx(
 
 async fn fetch_issue_row(db: &Database, team_id: &str, id_or_ref: &str) -> DomainResult<IssueRow> {
     let by_id: Option<IssueRow> = sqlx::query_as(&format!(
-        r#"{ISSUE_SELECT} WHERE "teamId" = ? AND "id" = ?"#
+        r#"{ISSUE_SELECT} WHERE "teamId" = $1 AND "id" = $2"#
     ))
     .bind(team_id)
     .bind(id_or_ref)
@@ -485,7 +485,7 @@ async fn fetch_issue_row(db: &Database, team_id: &str, id_or_ref: &str) -> Domai
     if let Some((key, num)) = parse_issue_identifier(id_or_ref) {
         if let Some(key) = key {
             let valid: bool = sqlx::query_scalar(
-                r#"SELECT EXISTS(SELECT 1 FROM "Team" WHERE "id"=? AND upper("key")=upper(?))"#,
+                r#"SELECT EXISTS(SELECT 1 FROM "Team" WHERE "id"=$1 AND upper("key")=upper($2))"#,
             )
             .bind(team_id)
             .bind(key)
@@ -497,7 +497,7 @@ async fn fetch_issue_row(db: &Database, team_id: &str, id_or_ref: &str) -> Domai
             }
         }
         let by_num: Option<IssueRow> = sqlx::query_as(&format!(
-            r#"{ISSUE_SELECT} WHERE "teamId" = ? AND "number" = ?"#
+            r#"{ISSUE_SELECT} WHERE "teamId" = $1 AND "number" = $2"#
         ))
         .bind(team_id)
         .bind(num)
@@ -509,7 +509,7 @@ async fn fetch_issue_row(db: &Database, team_id: &str, id_or_ref: &str) -> Domai
         }
         // Check issue number alias (transferred issues)
         let alias_id: Option<(String,)> = sqlx::query_as(
-            r#"SELECT "issueId" FROM "IssueNumberAlias" WHERE "teamId" = ? AND "number" = ?"#,
+            r#"SELECT "issueId" FROM "IssueNumberAlias" WHERE "teamId" = $1 AND "number" = $2"#,
         )
         .bind(team_id)
         .bind(num)
@@ -519,7 +519,7 @@ async fn fetch_issue_row(db: &Database, team_id: &str, id_or_ref: &str) -> Domai
         .flatten();
         if let Some((iid,)) = alias_id
             && let Some(r) = sqlx::query_as::<_, IssueRow>(&format!(
-                r#"{ISSUE_SELECT} WHERE "id" = ? AND "teamId" = ?"#
+                r#"{ISSUE_SELECT} WHERE "id" = $1 AND "teamId" = $2"#
             ))
             .bind(&iid)
             .bind(team_id)
@@ -545,7 +545,7 @@ async fn workflow_pair(
 ) -> DomainResult<(IssueStatus, Option<String>)> {
     if let Some(id) = explicit {
         let kind: String = sqlx::query_scalar(
-            r#"SELECT "type" FROM "WorkflowStatus" WHERE "id"=? AND "teamId"=?"#,
+            r#"SELECT "type" FROM "WorkflowStatus" WHERE "id"=$1 AND "teamId"=$2"#,
         )
         .bind(&id)
         .bind(team_id)
@@ -562,7 +562,7 @@ async fn workflow_pair(
     let status: IssueStatus = requested.unwrap_or("BACKLOG").parse()?;
     let id = sqlx::query_scalar(
         r#"SELECT "id" FROM "WorkflowStatus"
-        WHERE "teamId" = ? AND "type" = ?
+        WHERE "teamId" = $1 AND "type" = $2
         ORDER BY "isDefault" DESC, "position" ASC, "id" ASC LIMIT 1"#,
     )
     .bind(team_id)
@@ -596,16 +596,16 @@ async fn validate_parent_tx(
     child: &str,
     parent: &str,
 ) -> DomainResult<()> {
-    let row=sqlx::query_as::<_,IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE "teamId"=? AND "id"=? AND "archivedAt" IS NULL AND NOT EXISTS (SELECT 1 FROM "IssueDeletion" d WHERE d.issueId="Issue".id AND d.purgedAt IS NULL)"#))
+    let row=sqlx::query_as::<_,IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE "teamId"=$1 AND "id"=$2 AND "archivedAt" IS NULL AND NOT EXISTS (SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"="Issue".id AND d."purgedAt" IS NULL)"#))
         .bind(&actor.team_id).bind(parent).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?
         .filter(|row|can_see_issue(actor.role,&actor.principal.user_id,&actor.guest_project_ids,&row.visibility,row.project_id.as_deref(),&row.creator_id,row.assignee_id.as_deref()))
         .ok_or_else(||DomainError::not_found("Parent issue is unavailable"))?;
     // UNION terminates even if older imports contain a cycle.
     let invalid:bool=sqlx::query_scalar(r#"
-        WITH RECURSIVE ancestors(id,parentId) AS (
-          SELECT id,parentId FROM "Issue" WHERE id=?1 AND teamId=?2
-          UNION SELECT i.id,i.parentId FROM "Issue" i JOIN ancestors a ON i.id=a.parentId WHERE i.teamId=?2
-        ) SELECT EXISTS(SELECT 1 FROM ancestors WHERE id=?3) OR NOT EXISTS(SELECT 1 FROM ancestors WHERE parentId IS NULL)
+        WITH RECURSIVE ancestors(id,"parentId") AS (
+          SELECT id,"parentId" FROM "Issue" WHERE id=$1 AND "teamId"=$2
+          UNION SELECT i.id,i."parentId" FROM "Issue" i JOIN ancestors a ON i.id=a."parentId" WHERE i."teamId"=$2
+        ) SELECT EXISTS(SELECT 1 FROM ancestors WHERE id=$3) OR NOT EXISTS(SELECT 1 FROM ancestors WHERE "parentId" IS NULL)
     "#).bind(&row.id).bind(&actor.team_id).bind(child).fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     if invalid {
         return Err(DomainError::validation(
@@ -627,13 +627,13 @@ async fn validate_issue_refs(
         return Ok(());
     }
     let valid:bool=sqlx::query_scalar(r#"
-       SELECT (?2 IS NULL OR EXISTS(SELECT 1 FROM Membership m JOIN User u ON u.id=m.userId WHERE m.teamId=?1 AND u.id=?2 AND u.disabled=0))
-       AND (?3 IS NULL OR EXISTS(SELECT 1 FROM Project WHERE teamId=?1 AND id=?3))
-       AND (?4 IS NULL OR EXISTS(SELECT 1 FROM Cycle WHERE teamId=?1 AND id=?4))
-       AND NOT EXISTS(SELECT 1 FROM json_each(?5) j WHERE NOT EXISTS (
-          SELECT 1 FROM Label l JOIN Team t ON t.workspaceId=l.workspaceId
-          WHERE l.id=j.value AND t.id=?1 AND (l.teamId=?1 OR l.teamId IS NULL)
-          AND l.retiredAt IS NULL AND l.isGroup=0))
+       SELECT ($2::text IS NULL OR EXISTS(SELECT 1 FROM "Membership" m JOIN "User" u ON u.id=m."userId" WHERE m."teamId"=$1 AND u.id=$2 AND u.disabled=0))
+       AND ($3::text IS NULL OR EXISTS(SELECT 1 FROM "Project" WHERE "teamId"=$1 AND id=$3))
+       AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM "Cycle" WHERE "teamId"=$1 AND id=$4))
+       AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text($5::jsonb) WITH ORDINALITY AS j(value,key) WHERE NOT EXISTS (
+          SELECT 1 FROM "Label" l JOIN "Team" t ON t."workspaceId"=l."workspaceId"
+          WHERE l.id=j.value AND t.id=$1 AND (l."teamId"=$1 OR l."teamId" IS NULL)
+          AND l."retiredAt" IS NULL AND l."isGroup"=0))
     "#).bind(team).bind(assignee).bind(project).bind(cycle).bind(serde_json::json!(labels.unwrap_or_default()).to_string()).fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     if !valid {
         return Err(DomainError::validation(
@@ -646,7 +646,16 @@ async fn validate_issue_refs(
 pub(crate) async fn create_issue_tx(
     tx: &mut verk_db::WriteTx,
     actor: &TeamActor,
+    input: CreateIssueInput,
+) -> DomainResult<(String, crate::events::DomainEventRecord)> {
+    create_issue_with_id_tx(tx, actor, input, new_id()).await
+}
+
+pub(crate) async fn create_issue_with_id_tx(
+    tx: &mut verk_db::WriteTx,
+    actor: &TeamActor,
     mut input: CreateIssueInput,
+    issue_id: String,
 ) -> DomainResult<(String, crate::events::DomainEventRecord)> {
     actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
@@ -685,7 +694,7 @@ pub(crate) async fn create_issue_tx(
     let start_date = input.start_date.as_deref().and_then(parse_iso_to_ms);
 
     let now = now_ms();
-    let issue_id = new_id();
+
     if let Some(parent) = &input.parent_id {
         validate_parent_tx(tx, actor, &issue_id, parent).await?;
     }
@@ -703,8 +712,8 @@ pub(crate) async fn create_issue_tx(
     let (next_number,): (i64,) = sqlx::query_as(
         r#"
         UPDATE "Team"
-        SET "issueCounter" = "issueCounter" + 1, "updatedAt" = ?
-        WHERE "id" = ?
+        SET "issueCounter" = "issueCounter" + 1, "updatedAt" = $1
+        WHERE "id" = $2
         RETURNING "issueCounter"
         "#,
     )
@@ -715,7 +724,7 @@ pub(crate) async fn create_issue_tx(
     .map_err(|e| DomainError::Internal(format!("Failed to increment issue counter: {e}")))?;
 
     let (max_order,): (Option<f64>,) =
-        sqlx::query_as(r#"SELECT max("order") FROM "Issue" WHERE "teamId" = ? AND "status" = ?"#)
+        sqlx::query_as(r#"SELECT max("order") FROM "Issue" WHERE "teamId" = $1 AND "status" = $2"#)
             .bind(&actor.team_id)
             .bind(status.as_str())
             .fetch_one(tx.conn())
@@ -737,7 +746,7 @@ pub(crate) async fn create_issue_tx(
              "priority", "estimate", "dueDate", "startDate", "visibility", "order", "revision",
              "assigneeId", "creatorId", "cycleId", "projectId", "parentId", "triageAt",
              "startedAt", "completedAt", "canceledAt", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
         "#,
     )
     .bind(&issue_id)
@@ -771,7 +780,7 @@ pub(crate) async fn create_issue_tx(
     if let Some(label_ids) = &input.label_ids {
         for lid in label_ids {
             sqlx::query(
-                r#"INSERT OR IGNORE INTO "IssueLabel" ("issueId", "labelId") VALUES (?, ?)"#,
+                r#"INSERT INTO "IssueLabel" ("issueId", "labelId") VALUES ($1, $2) ON CONFLICT DO NOTHING"#,
             )
             .bind(&issue_id)
             .bind(lid)
@@ -783,7 +792,7 @@ pub(crate) async fn create_issue_tx(
 
     // Subscribe creator automatically
     let _ = sqlx::query(
-        r#"INSERT OR IGNORE INTO "IssueSubscription" ("id", "issueId", "userId", "createdAt") VALUES (?, ?, ?, ?)"#,
+        r#"INSERT INTO "IssueSubscription" ("id", "issueId", "userId", "createdAt") VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING"#,
     )
     .bind(new_id())
     .bind(&issue_id)
@@ -794,7 +803,7 @@ pub(crate) async fn create_issue_tx(
 
     // Activity log
     let _ = sqlx::query(
-        r#"INSERT INTO "IssueActivity" ("id", "issueId", "actorId", "field", "fromValue", "toValue", "createdAt") VALUES (?, ?, ?, 'created', '', ?, ?)"#,
+        r#"INSERT INTO "IssueActivity" ("id", "issueId", "actorId", "field", "fromValue", "toValue", "createdAt") VALUES ($1, $2, $3, 'created', '', $4, $5)"#,
     )
     .bind(new_id())
     .bind(&issue_id)
@@ -916,7 +925,7 @@ pub(crate) async fn apply_proposal_tx(
     input: UpdateIssueInput,
 ) -> DomainResult<crate::events::DomainEventRecord> {
     let old = sqlx::query_as::<_, IssueRow>(&format!(
-        "{ISSUE_SELECT} WHERE teamId=? AND id=? AND archivedAt IS NULL"
+        r#"{ISSUE_SELECT} WHERE "teamId"=$1 AND id=$2 AND "archivedAt" IS NULL"#
     ))
     .bind(&reviewer.team_id)
     .bind(id)
@@ -951,7 +960,7 @@ pub(crate) async fn update_inbound_status_tx(
     actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
     let old = sqlx::query_as::<_, IssueRow>(&format!(
-        "{ISSUE_SELECT} WHERE id=? AND teamId=? AND archivedAt IS NULL AND NOT EXISTS (SELECT 1 FROM IssueDeletion d WHERE d.issueId=Issue.id AND d.purgedAt IS NULL)"
+        r#"{ISSUE_SELECT} WHERE id=$1 AND "teamId"=$2 AND "archivedAt" IS NULL AND NOT EXISTS (SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"="Issue".id AND d."purgedAt" IS NULL)"#
     ))
     .bind(issue_id)
     .bind(&actor.team_id)
@@ -990,7 +999,7 @@ pub(crate) async fn complete_merged_issue_tx(
     issue_id: &str,
     team_id: &str,
 ) -> DomainResult<Option<crate::events::DomainEventRecord>> {
-    let old = sqlx::query_as::<_, IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE "id"=? AND "teamId"=? AND "archivedAt" IS NULL AND "status" != 'DONE'"#))
+    let old = sqlx::query_as::<_, IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE "id"=$1 AND "teamId"=$2 AND "archivedAt" IS NULL AND "status" != 'DONE'"#))
         .bind(issue_id).bind(team_id).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     let Some(old) = old else { return Ok(None) };
     apply_update_tx(
@@ -1013,7 +1022,7 @@ pub(crate) async fn automated_update_tx(
     patch: UpdateIssueInput,
 ) -> DomainResult<crate::events::DomainEventRecord> {
     let old = sqlx::query_as::<_, IssueRow>(&format!(
-        "{ISSUE_SELECT} WHERE id=? AND teamId=? AND archivedAt IS NULL"
+        r#"{ISSUE_SELECT} WHERE id=$1 AND "teamId"=$2 AND "archivedAt" IS NULL"#
     ))
     .bind(id)
     .bind(team)
@@ -1023,7 +1032,7 @@ pub(crate) async fn automated_update_tx(
     .ok_or_else(|| DomainError::not_found("Issue unavailable"))?;
     let mut event = apply_update_tx(tx, &old, patch, None).await?;
     event.payload["automated"] = Value::Bool(true);
-    sqlx::query("UPDATE DomainEvent SET payload=? WHERE id=?")
+    sqlx::query(r#"UPDATE "DomainEvent" SET payload=$1 WHERE id=$2"#)
         .bind(event.payload.to_string())
         .bind(&event.id)
         .execute(tx.conn())
@@ -1040,7 +1049,7 @@ async fn apply_update_tx(
 ) -> DomainResult<crate::events::DomainEventRecord> {
     // Guard the whole read snapshot, including writes without an explicit If-Match.
     let current_rev: i64 =
-        sqlx::query_scalar(r#"SELECT "revision" FROM "Issue" WHERE "id" = ? AND "teamId" = ? AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=Issue.id AND d.purgedAt IS NULL)"#)
+        sqlx::query_scalar(r#"SELECT "revision" FROM "Issue" WHERE "id" = $1 AND "teamId" = $2 AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"="Issue".id AND d."purgedAt" IS NULL) FOR UPDATE"#)
             .bind(&old.id)
             .bind(&old.team_id)
             .fetch_optional(tx.conn())
@@ -1162,16 +1171,16 @@ async fn apply_update_tx(
 
     let next_revision = current_rev + 1;
 
-    sqlx::query(
+    let updated=sqlx::query(
         r#"
         UPDATE "Issue"
-        SET "title" = ?, "description" = ?, "status" = ?, "workflowStatusId" = ?,
-            "priority" = ?, "estimate" = ?, "dueDate" = ?, "startDate" = ?,
-            "visibility" = ?, "order" = ?, "revision" = ?, "assigneeId" = ?,
-            "cycleId" = ?, "projectId" = ?, "parentId" = ?,
-            "triageAt" = ?, "triageElapsedHours" = ?, "triageEscalatedAt" = ?, "triageSnoozedAt" = ?,
-            "startedAt" = ?, "completedAt" = ?, "canceledAt" = ?, "updatedAt" = ?
-        WHERE "id" = ? AND "revision" = ?
+        SET "title" = $1, "description" = $2, "status" = $3, "workflowStatusId" = $4,
+            "priority" = $5, "estimate" = $6, "dueDate" = $7, "startDate" = $8,
+            "visibility" = $9, "order" = $10, "revision" = $11, "assigneeId" = $12,
+            "cycleId" = $13, "projectId" = $14, "parentId" = $15,
+            "triageAt" = $16, "triageElapsedHours" = $17, "triageEscalatedAt" = $18, "triageSnoozedAt" = $19,
+            "startedAt" = $20, "completedAt" = $21, "canceledAt" = $22, "updatedAt" = $23
+        WHERE "id" = $24 AND "revision" = $25
         "#,
     )
     .bind(&new_title)
@@ -1202,16 +1211,19 @@ async fn apply_update_tx(
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(format!("Failed to update issue: {e}")))?;
+    if updated.rows_affected() != 1 {
+        return Err(DomainError::conflict("Issue revision changed", None));
+    }
 
     if let Some(label_ids) = &input.label_ids {
-        sqlx::query(r#"DELETE FROM "IssueLabel" WHERE "issueId" = ?"#)
+        sqlx::query(r#"DELETE FROM "IssueLabel" WHERE "issueId" = $1"#)
             .bind(&old.id)
             .execute(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
         for lid in label_ids {
             sqlx::query(
-                r#"INSERT OR IGNORE INTO "IssueLabel" ("issueId", "labelId") VALUES (?, ?)"#,
+                r#"INSERT INTO "IssueLabel" ("issueId", "labelId") VALUES ($1, $2) ON CONFLICT DO NOTHING"#,
             )
             .bind(&old.id)
             .bind(lid)
@@ -1258,7 +1270,7 @@ async fn apply_update_tx(
                 r#"
             INSERT INTO "IssueActivity"
                 ("id", "issueId", "actorId", "field", "fromValue", "toValue", "createdAt")
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             "#,
             )
             .bind(new_id())
@@ -1344,12 +1356,13 @@ pub(crate) async fn import_patch_tx(
     id: &str,
     patch: UpdateIssueInput,
 ) -> DomainResult<crate::events::DomainEventRecord> {
-    let old = sqlx::query_as::<_, IssueRow>(&format!("{ISSUE_SELECT} WHERE teamId=? AND id=?"))
-        .bind(&actor.team_id)
-        .bind(id)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let old =
+        sqlx::query_as::<_, IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE "teamId"=$1 AND id=$2"#))
+            .bind(&actor.team_id)
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     if let Some(Some(parent)) = &patch.parent_id {
         validate_parent_tx(tx, actor, id, parent).await?
     }
@@ -1361,12 +1374,13 @@ pub(crate) async fn import_archive_tx(
     id: &str,
     archive: bool,
 ) -> DomainResult<crate::events::DomainEventRecord> {
-    let old = sqlx::query_as::<_, IssueRow>(&format!("{ISSUE_SELECT} WHERE teamId=? AND id=?"))
-        .bind(&actor.team_id)
-        .bind(id)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let old =
+        sqlx::query_as::<_, IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE "teamId"=$1 AND id=$2"#))
+            .bind(&actor.team_id)
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     change_archive_tx(tx, &old, archive, Some(&actor.principal.user_id)).await
 }
 
@@ -1420,8 +1434,8 @@ async fn change_archive_tx(
     sqlx::query(
         r#"
         UPDATE "Issue"
-        SET "archivedAt" = ?, "archivedById" = ?, "revision" = "revision" + 1, "updatedAt" = ?
-        WHERE "id" = ?
+        SET "archivedAt" = $1, "archivedById" = $2, "revision" = "revision" + 1, "updatedAt" = $3
+        WHERE "id" = $4
         "#,
     )
     .bind(new_archived)
@@ -1498,20 +1512,19 @@ pub async fn delete_issue(
     .await?;
 
     if permanent {
-        sqlx::query(r#"DELETE FROM "Issue" WHERE "id" = ?"#)
+        sqlx::query(r#"DELETE FROM "Issue" WHERE "id" = $1"#)
             .bind(&old.id)
             .execute(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     } else {
-        sqlx::query("UPDATE Issue SET revision=revision+1,updatedAt=?,archivedAt=coalesce(archivedAt,?) WHERE id=?")
+        sqlx::query(r#"UPDATE "Issue" SET revision=revision+1,"updatedAt"=$1,"archivedAt"=coalesce("archivedAt",$2) WHERE id=$3"#)
             .bind(now).bind(now).bind(&old.id).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
         sqlx::query(
             r#"
-            INSERT OR REPLACE INTO "IssueDeletion"
+            INSERT INTO "IssueDeletion"
                 ("issueId", "teamId", "deletedAt", "deletedById", "wasArchived")
-            VALUES (?, ?, ?, ?, ?)
-            "#,
+            VALUES ($1, $2, $3, $4, $5) ON CONFLICT ("issueId") DO UPDATE SET "teamId"=EXCLUDED."teamId","deletedAt"=EXCLUDED."deletedAt","deletedById"=EXCLUDED."deletedById","wasArchived"=EXCLUDED."wasArchived""#,
         )
         .bind(&old.id)
         .bind(&actor.team_id)
@@ -1567,25 +1580,26 @@ pub async fn recover_tombstone(
     actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
     let mut tx = db.begin_write().await?;
-    let mut row = sqlx::query_as::<_, IssueRow>(&format!("{ISSUE_SELECT} WHERE id=? AND teamId=?"))
-        .bind(id)
-        .bind(&actor.team_id)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?
-        .filter(|r| {
-            can_see_issue(
-                actor.role,
-                &actor.principal.user_id,
-                &actor.guest_project_ids,
-                &r.visibility,
-                r.project_id.as_deref(),
-                &r.creator_id,
-                r.assignee_id.as_deref(),
-            )
-        })
-        .ok_or_else(|| DomainError::not_found("Deleted issue not found"))?;
-    let archived:bool=sqlx::query_scalar("DELETE FROM IssueDeletion WHERE issueId=? AND teamId=? AND purgedAt IS NULL RETURNING wasArchived")
+    let mut row =
+        sqlx::query_as::<_, IssueRow>(&format!(r#"{ISSUE_SELECT} WHERE id=$1 AND "teamId"=$2"#))
+            .bind(id)
+            .bind(&actor.team_id)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?
+            .filter(|r| {
+                can_see_issue(
+                    actor.role,
+                    &actor.principal.user_id,
+                    &actor.guest_project_ids,
+                    &r.visibility,
+                    r.project_id.as_deref(),
+                    &r.creator_id,
+                    r.assignee_id.as_deref(),
+                )
+            })
+            .ok_or_else(|| DomainError::not_found("Deleted issue not found"))?;
+    let archived:bool=sqlx::query_scalar(r#"DELETE FROM "IssueDeletion" WHERE "issueId"=$1 AND "teamId"=$2 AND "purgedAt" IS NULL RETURNING "wasArchived"<>0"#)
         .bind(id).bind(&actor.team_id).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?
         .ok_or_else(||DomainError::not_found("Deleted issue not found"))?;
     if revision.is_some_and(|v| v != row.revision) {
@@ -1597,13 +1611,15 @@ pub async fn recover_tombstone(
     if !archived {
         row.archived_at = None;
     }
-    sqlx::query("UPDATE Issue SET archivedAt=?,revision=revision+1,updatedAt=? WHERE id=?")
-        .bind(row.archived_at)
-        .bind(now_ms())
-        .bind(id)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(
+        r#"UPDATE "Issue" SET "archivedAt"=$1,revision=revision+1,"updatedAt"=$2 WHERE id=$3"#,
+    )
+    .bind(row.archived_at)
+    .bind(now_ms())
+    .bind(id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     let snap = row.to_cycle_snapshot();
     record_cycle_scope_change(tx.conn(), None, Some(&snap), &CycleScopeContext::default()).await?;
     let event = record_domain_event_tx(
@@ -1655,7 +1671,7 @@ pub async fn list_comments(
                c."resolvedAt", c."createdAt", c."updatedAt"
         FROM "Comment" c
         JOIN "User" u ON u."id" = c."authorId"
-        WHERE c."issueId" = ?
+        WHERE c."issueId" = $1
         ORDER BY c."createdAt" ASC
         "#,
     )
@@ -1702,13 +1718,14 @@ pub async fn add_comment(
     let mut tx = db.begin_write().await?;
     guard_issue_tx(&mut tx, &issue.id, &actor.team_id, issue.revision).await?;
     if let Some(parent) = parent_id {
-        let valid: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Comment WHERE id=? AND issueId=?)")
-                .bind(parent)
-                .bind(&issue.id)
-                .fetch_one(tx.conn())
-                .await
-                .map_err(|e| DomainError::Internal(e.to_string()))?;
+        let valid: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS(SELECT 1 FROM "Comment" WHERE id=$1 AND "issueId"=$2)"#,
+        )
+        .bind(parent)
+        .bind(&issue.id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
         if !valid {
             return Err(DomainError::not_found("Parent comment unavailable"));
         }
@@ -1717,7 +1734,7 @@ pub async fn add_comment(
         r#"
         INSERT INTO "Comment"
             ("id", "issueId", "authorId", "body", "parentId", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&id)
@@ -1774,7 +1791,7 @@ pub async fn toggle_comment_reaction(
 ) -> DomainResult<Value> {
     let mut tx = db.begin_write().await?;
     let existing: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "id" FROM "CommentReaction" WHERE "commentId" = ? AND "userId" = ? AND "emoji" = ?"#,
+        r#"SELECT "id" FROM "CommentReaction" WHERE "commentId" = $1 AND "userId" = $2 AND "emoji" = $3"#,
     )
     .bind(comment_id)
     .bind(&actor.principal.user_id)
@@ -1784,7 +1801,7 @@ pub async fn toggle_comment_reaction(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     let added = if let Some((rid,)) = existing {
-        sqlx::query(r#"DELETE FROM "CommentReaction" WHERE "id" = ?"#)
+        sqlx::query(r#"DELETE FROM "CommentReaction" WHERE "id" = $1"#)
             .bind(&rid)
             .execute(tx.conn())
             .await
@@ -1792,7 +1809,7 @@ pub async fn toggle_comment_reaction(
         false
     } else {
         sqlx::query(
-            r#"INSERT INTO "CommentReaction" ("id", "commentId", "userId", "emoji") VALUES (?, ?, ?, ?)"#,
+            r#"INSERT INTO "CommentReaction" ("id", "commentId", "userId", "emoji") VALUES ($1, $2, $3, $4)"#,
         )
         .bind(new_id())
         .bind(comment_id)
@@ -1814,7 +1831,7 @@ pub async fn list_labels(db: &Database, actor: &TeamActor) -> DomainResult<Vec<V
         r#"
         SELECT "id", "name", "color", "group", "isGroup"
         FROM "Label"
-        WHERE ("teamId" = ? OR ("teamId" IS NULL AND "workspaceId" = ?))
+        WHERE ("teamId" = $1 OR ("teamId" IS NULL AND "workspaceId" = $2))
           AND "retiredAt" IS NULL
         ORDER BY "name" ASC
         "#,
@@ -1859,7 +1876,7 @@ pub async fn create_label(
         r#"
         INSERT INTO "Label"
             ("id", "workspaceId", "teamId", "name", "color", "group", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&id)
@@ -1899,7 +1916,7 @@ pub async fn add_relation(
     sqlx::query(
         r#"
         INSERT INTO "IssueRelation" ("id", "fromIssueId", "toIssueId", "type", "createdAt")
-        VALUES (?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(&id)
@@ -1930,7 +1947,7 @@ pub async fn list_relations(
         r#"
         SELECT "id", "fromIssueId", "toIssueId", "type", "createdAt"
         FROM "IssueRelation"
-        WHERE "fromIssueId" = ? OR "toIssueId" = ?
+        WHERE "fromIssueId" = $1 OR "toIssueId" = $2
         ORDER BY "createdAt" ASC
         "#,
     )
@@ -1985,7 +2002,7 @@ pub async fn create_attachment_record(
         r#"
         INSERT INTO "Attachment"
             ("id", "issueId", "url", "name", "size", "contentType", "createdById", "createdAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&id)
@@ -2040,7 +2057,7 @@ pub async fn authorize_team_file(db: &Database, actor: &TeamActor, key: &str) ->
     };
     let url = format!("/api/files/{key}");
     let records: Vec<(String, String)> = sqlx::query_as(
-        r#"SELECT "issueId","url" FROM "Attachment" WHERE "url" = ? COLLATE NOCASE"#,
+        r#"SELECT "issueId","url" FROM "Attachment" WHERE lower("url") = lower($1)"#,
     )
     .bind(&url)
     .fetch_all(db.reader())
@@ -2067,7 +2084,7 @@ pub async fn list_attachments(
     let rows: Vec<(String, String, String, i64, String, i64)> = sqlx::query_as(
         r#"
         SELECT "id", "url", "name", "size", "contentType", "createdAt"
-        FROM "Attachment" WHERE "issueId" = ? ORDER BY "createdAt" DESC
+        FROM "Attachment" WHERE "issueId" = $1 ORDER BY "createdAt" DESC
         "#,
     )
     .bind(&issue.id)
@@ -2103,7 +2120,7 @@ pub async fn list_issue_activity(
         SELECT a."id", a."field", a."fromValue", a."toValue", u."id", u."name", a."createdAt"
         FROM "IssueActivity" a
         JOIN "User" u ON u."id" = a."actorId"
-        WHERE a."issueId" = ?
+        WHERE a."issueId" = $1
         ORDER BY a."createdAt" DESC
         LIMIT 100
         "#,
@@ -2137,7 +2154,7 @@ pub async fn list_drafts(db: &Database, actor: &TeamActor) -> DomainResult<Vec<V
         r#"
         SELECT "id", "title", "fields", "contextKey", "updatedAt"
         FROM "IssueDraft"
-        WHERE "teamId" = ? AND "userId" = ?
+        WHERE "teamId" = $1 AND "userId" = $2
         ORDER BY "updatedAt" DESC
         "#,
     )
@@ -2187,7 +2204,7 @@ pub async fn save_draft_checked(
     let id = draft_id.map(str::to_owned).unwrap_or_else(new_id);
     let mut tx = db.begin_write().await?;
     let current: Option<(String, String, i64)> =
-        sqlx::query_as("SELECT userId,teamId,updatedAt FROM IssueDraft WHERE id=?")
+        sqlx::query_as(r#"SELECT "userId","teamId","updatedAt" FROM "IssueDraft" WHERE id=$1"#)
             .bind(&id)
             .fetch_optional(tx.conn())
             .await
@@ -2205,9 +2222,9 @@ pub async fn save_draft_checked(
         ));
     }
     let now = now_ms().max(revision.unwrap_or_default().saturating_add(1));
-    sqlx::query("INSERT INTO IssueDraft(id,teamId,userId,title,fields,createdAt,updatedAt) VALUES(?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET title=excluded.title,fields=excluded.fields,updatedAt=excluded.updatedAt
-        WHERE IssueDraft.userId=excluded.userId AND IssueDraft.teamId=excluded.teamId")
+    sqlx::query(r#"INSERT INTO "IssueDraft"(id,"teamId","userId",title,fields,"createdAt","updatedAt") VALUES($1,$2,$3,$4,$5,$6,$7)
+        ON CONFLICT(id) DO UPDATE SET title=excluded.title,fields=excluded.fields,"updatedAt"=excluded."updatedAt"
+        WHERE "IssueDraft"."userId"=excluded."userId" AND "IssueDraft"."teamId"=excluded."teamId""#)
         .bind(&id).bind(&actor.team_id).bind(&actor.principal.user_id).bind(title).bind(fields.to_string())
         .bind(now).bind(now).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     tx.commit().await?;

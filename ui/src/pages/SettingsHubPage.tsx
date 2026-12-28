@@ -1,3 +1,4 @@
+import { personal } from "../components/CloudGate";
 import { locale as regionalLocale } from "../lib/localization";
 import { IssueLifecycle } from "../components/IssueLifecycle";
 import { AutomationEditor } from "../components/AutomationEditor";
@@ -221,7 +222,7 @@ export function SettingsHubPage() {
     { id: "members", label: "Members", icon: <IconUsers size={13} />, admin: true },
     { id: "automations", label: "Automations", icon: <IconBolt size={13} />, admin: true },
     { id: "import", label: "Import and export", icon: <IconDatabase size={13} />, admin: true },
-    { id: "security", label: "Security & 2FA", icon: <IconShield size={13} /> },
+    { id: "security", label: personal ? "Security" : "Security & 2FA", icon: <IconShield size={13} /> },
     { id: "controls", label: "Workspace controls", icon: <IconBolt size={13} />, admin: true },
     { id: "integrations", label: "Advanced integrations", icon: <IconKey size={13} />, admin: true },
   ];
@@ -601,7 +602,7 @@ export function SettingsHubPage() {
                           </h3>
                           <p className="mt-0.5 text-[12px] text-muted">
                             Installed version {desktopStatus.version}. Verk checks GitHub Releases
-                            automatically and backs up your local workspace database before installing.
+                            automatically and backs up your PostgreSQL database and files before installing.
                           </p>
                         </div>
                         <Button
@@ -711,13 +712,11 @@ export function SettingsHubPage() {
                             setBackupBusy(true);
                             setBackupMsg(null);
                             try {
-                              const result = await invokeTauri<{ bytes: number }>("trigger_local_backup", {
+                              const result = await invokeTauri<{ path: string }>("trigger_local_backup", {
                                 preUpgrade: false,
                               });
                               if (!result) throw new Error("Desktop backup unavailable.");
-                              setBackupMsg(
-                                `Backup verified on this device · ${Math.ceil(result.bytes / 1024).toLocaleString(regionalLocale)} KB`,
-                              );
+                              setBackupMsg("Encrypted backup verified at " + result.path);
                             } catch (error) {
                               reportError(error);
                             } finally {
@@ -730,36 +729,13 @@ export function SettingsHubPage() {
                           <IconDatabase size={13} />
                           Create backup
                         </Button>
-                        <Button
-                          disabled={backupBusy}
-                          onClick={async () => {
-                            if (
-                              !window.confirm(
-                                "Restore the last pre-upgrade database on restart? Changes made since that backup will only be available in a safety copy.",
-                              )
-                            )
-                              return;
-                            setBackupBusy(true);
-                            setBackupMsg(null);
-                            try {
-                              const message = await invokeTauri<string>("rollback_last_upgrade");
-                              if (!message) throw new Error("Desktop rollback unavailable.");
-                              setBackupMsg("Rollback verified. Restart Verk to restore the database.");
-                            } catch (error) {
-                              reportError(error);
-                            } finally {
-                              setBackupBusy(false);
-                            }
-                          }}
-                          size="md"
-                          variant="secondary"
-                        >
-                          Restore pre-upgrade backup
-                        </Button>
+                        <p className="text-[12px] text-muted">
+                          Use the Verk CLI to restore a backup into a new database and bucket.
+                        </p>
                       </>
                     ) : (
                       <p className="text-[12px] text-muted">
-                        Open the desktop app to back up or restore this device.
+                        Open the desktop app to create a portable backup.
                       </p>
                     )}
                     <a
@@ -1002,7 +978,13 @@ export function SettingsHubPage() {
 
             {tab === "import" && <DataTransfer key={team.id} teamId={team.id} />}
 
-            {tab === "security" && (
+            {tab === "security" && personal && (
+              <section className="rounded-lg border border-separator bg-background p-5">
+                <h2 className="text-[14px] font-semibold text-foreground">Google sign-in</h2>
+                <p className="mt-2 text-[13px] text-muted">Manage two-step verification in your Google account. Review signed-in devices and export your recovery key in Account.</p>
+              </section>
+            )}
+            {tab === "security" && !personal && (
               <section className="rounded-lg border border-separator bg-background p-5">
                 <h2 className="text-[14px] font-semibold text-foreground">
                   Two-Factor Authentication (TOTP)

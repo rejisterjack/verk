@@ -2,7 +2,9 @@
 
 pub mod agents;
 pub mod auth;
+pub mod backup;
 pub mod capacity;
+pub mod cloud;
 pub mod config;
 pub mod connectors;
 pub mod customers_inbox;
@@ -14,6 +16,7 @@ pub mod embeddings;
 pub mod entitlements;
 pub mod events;
 pub mod federated_auth;
+pub mod google;
 pub mod governance;
 pub mod identity_extra;
 pub mod import_export;
@@ -73,52 +76,25 @@ impl AppServices {
         config.ensure_dirs().map_err(|e| {
             verk_domain::DomainError::Internal(format!("Failed to create data directories: {e}"))
         })?;
-        let db = Database::open(&config.db_path).await?;
-        let storage = FileStorage::new(config.files_dir.clone())?;
-        let encrypted: Option<String> = sqlx::query_scalar(
-            r#"SELECT "ciphertext" FROM "IntegrationCredential" WHERE "ciphertext" LIKE 'v1:%' LIMIT 1"#,
-        ).fetch_optional(db.reader()).await.map_err(|e| verk_domain::DomainError::Internal(e.to_string()))?;
-        let secrets = SecretStore::open(&config.data_dir, encrypted.is_none())?;
-        if let Some(value) = encrypted {
-            secrets.decrypt(&value).map_err(|_| {
-                verk_domain::DomainError::Unavailable(
-                    "Cannot decrypt existing credentials. Restore the original credential key."
-                        .into(),
-                )
-            })?;
-        }
-
-        let services = Self {
-            db,
-            config: Arc::new(config),
-            storage,
-            secrets,
-        };
-
-        // Catch up any recurring and overdue background jobs that became due while the desktop app was closed.
-        if let Err(error) = jobs::enqueue_periodic_jobs(&services.db).await {
-            tracing::warn!(%error, "Startup periodic job enqueue failed");
-        }
-        if let Err(error) =
-            jobs::run_due_jobs(&services.db, &services.config, &services.storage, 25).await
-        {
-            tracing::warn!(%error, "Startup background job catch-up failed");
-        }
-
-        Ok(services)
+        cloud::resume(config).await
     }
 
-    pub async fn initialize_in_memory() -> DomainResult<Self> {
+    pub async fn initialize_test() -> DomainResult<Self> {
         let mut config = AppConfig::from_env();
         let tmp = std::env::temp_dir().join(format!("verk-mem-{}", verk_domain::new_id()));
         config.data_dir = tmp.clone();
-        config.files_dir = tmp.join("files");
+
         config.backups_dir = tmp.join("backups");
         config.logs_dir = tmp.join("logs");
         config.ensure_dirs().ok();
-        let db = Database::open_in_memory().await?;
-        let storage = FileStorage::new(config.files_dir.clone())?;
+        let db = Database::isolated_test().await?;
         let secrets = SecretStore::initialize();
+        let storage = FileStorage::new(
+            db.clone(),
+            Arc::new(object_store::memory::InMemory::new()),
+            "test",
+            secrets.clone(),
+        );
         Ok(Self {
             db,
             config: Arc::new(config),

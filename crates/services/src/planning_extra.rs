@@ -18,13 +18,13 @@ pub async fn set_cycle_active(
     assert_role(actor.role, Role::Member)?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;
-    sqlx::query(r#"UPDATE "Cycle" SET "isActive" = 0 WHERE "teamId" = ?"#)
+    sqlx::query(r#"UPDATE "Cycle" SET "isActive" = 0 WHERE "teamId" = $1"#)
         .bind(&actor.team_id)
         .execute(tx.conn())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
     let res = sqlx::query(
-        r#"UPDATE "Cycle" SET "isActive" = 1, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+        r#"UPDATE "Cycle" SET "isActive" = 1, "updatedAt" = $1 WHERE "id" = $2 AND "teamId" = $3"#,
     )
     .bind(now)
     .bind(cycle_id)
@@ -62,7 +62,7 @@ pub async fn pause_or_resume_cycle(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let row: Option<(Option<i64>, i64)> = sqlx::query_as(
-        r#"SELECT "pausedAt", "pausedMs" FROM "Cycle" WHERE "id" = ? AND "teamId" = ?"#,
+        r#"SELECT "pausedAt", "pausedMs" FROM "Cycle" WHERE "id" = $1 AND "teamId" = $2"#,
     )
     .bind(cycle_id)
     .bind(&actor.team_id)
@@ -75,7 +75,7 @@ pub async fn pause_or_resume_cycle(
     };
 
     if pause {
-        sqlx::query(r#"UPDATE "Cycle" SET "pausedAt" = ?, "updatedAt" = ? WHERE "id" = ?"#)
+        sqlx::query(r#"UPDATE "Cycle" SET "pausedAt" = $1, "updatedAt" = $2 WHERE "id" = $3"#)
             .bind(now)
             .bind(now)
             .bind(cycle_id)
@@ -85,7 +85,7 @@ pub async fn pause_or_resume_cycle(
     } else {
         let extra = paused_at.map(|p| (now - p).max(0)).unwrap_or(0);
         sqlx::query(
-            r#"UPDATE "Cycle" SET "pausedAt" = NULL, "pausedMs" = ?, "updatedAt" = ? WHERE "id" = ?"#,
+            r#"UPDATE "Cycle" SET "pausedAt" = NULL, "pausedMs" = $1, "updatedAt" = $2 WHERE "id" = $3"#,
         )
         .bind(paused_ms + extra)
         .bind(now)
@@ -129,7 +129,7 @@ pub async fn advance_cycle(
     let advance_id = new_id();
 
     let mut tx = db.begin_write().await?;
-    let source:Option<(i64,i64,String,i64,i64,Option<i64>)>=sqlx::query_as("SELECT c.startDate,c.endDate,t.timezone,t.cycleCooldownDays,c.skipWeeks,c.pausedAt FROM Cycle c JOIN Team t ON t.id=c.teamId WHERE c.id=? AND c.teamId=? AND c.archivedAt IS NULL AND c.completedAt IS NULL")
+    let source:Option<(i64,i64,String,i64,i64,Option<i64>)>=sqlx::query_as(r#"SELECT c."startDate",c."endDate",t.timezone,t."cycleCooldownDays",c."skipWeeks",c."pausedAt" FROM "Cycle" c JOIN "Team" t ON t.id=c."teamId" WHERE c.id=$1 AND c."teamId"=$2 AND c."archivedAt" IS NULL AND c."completedAt" IS NULL"#)
         .bind(source_cycle_id).bind(&actor.team_id).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     let Some((start_ms, end_ms, zone, cooldown, skip, paused)) = source else {
         return Err(DomainError::conflict(
@@ -143,7 +143,7 @@ pub async fn advance_cycle(
         ));
     }
     let next_num: i64 =
-        sqlx::query_scalar("SELECT COALESCE(MAX(number),0)+1 FROM Cycle WHERE teamId=?")
+        sqlx::query_scalar(r#"SELECT COALESCE(MAX(number),0)+1 FROM "Cycle" WHERE "teamId"=$1"#)
             .bind(&actor.team_id)
             .fetch_one(tx.conn())
             .await
@@ -151,15 +151,17 @@ pub async fn advance_cycle(
     let target_id = new_id();
     let (next_start, next_end) =
         crate::capacity::next_window(start_ms, end_ms, &zone, cooldown, skip)?;
-    sqlx::query("UPDATE Cycle SET isActive=0,updatedAt=? WHERE teamId=? AND isActive=1")
-        .bind(now)
-        .bind(&actor.team_id)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    sqlx::query(
+        r#"UPDATE "Cycle" SET "isActive"=0,"updatedAt"=$1 WHERE "teamId"=$2 AND "isActive"=1"#,
+    )
+    .bind(now)
+    .bind(&actor.team_id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     sqlx::query(
-        r#"UPDATE "Cycle" SET "isActive" = 0, "completedAt" = ?, "updatedAt" = ? WHERE "id" = ?"#,
+        r#"UPDATE "Cycle" SET "isActive" = 0, "completedAt" = $1, "updatedAt" = $2 WHERE "id" = $3"#,
     )
     .bind(now)
     .bind(now)
@@ -173,7 +175,7 @@ pub async fn advance_cycle(
         INSERT INTO "Cycle"
             ("id", "teamId", "name", "number", "startDate", "endDate", "isActive",
              "exceptionDates", "generated", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, 1, '[]', 1, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, 1, '[]', 1, $7, $8)
         "#,
     )
     .bind(&target_id)
@@ -193,7 +195,7 @@ pub async fn advance_cycle(
         r#"
         SELECT "id", "number", "estimate", "status", "assigneeId", "createdAt"
         FROM "Issue"
-        WHERE "cycleId" = ? AND teamId=? AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=Issue.id AND d.purgedAt IS NULL) AND "archivedAt" IS NULL AND "status" NOT IN ('DONE', 'CANCELLED')
+        WHERE "cycleId" = $1 AND "teamId"=$2 AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"="Issue".id AND d."purgedAt" IS NULL) AND "archivedAt" IS NULL AND "status" NOT IN ('DONE', 'CANCELLED')
         "#,
     )
     .bind(source_cycle_id).bind(&actor.team_id)
@@ -210,7 +212,7 @@ pub async fn advance_cycle(
 
     for (iid, num, est, st, assignee, created) in unfinished {
         sqlx::query(
-            r#"UPDATE "Issue" SET "cycleId" = ?, "revision" = "revision" + 1, "updatedAt" = ? WHERE "id" = ?"#,
+            r#"UPDATE "Issue" SET "cycleId" = $1, "revision" = "revision" + 1, "updatedAt" = $2 WHERE "id" = $3"#,
         )
         .bind(&target_id)
         .bind(now)
@@ -245,7 +247,7 @@ pub async fn advance_cycle(
         INSERT INTO "CycleRollover"
             ("id", "sourceCycleId", "targetCycleId", "teamId", "kind", "policy", "at",
              "carriedIssueIds", "droppedIssueIds", "closedIssueIds")
-        VALUES (?, ?, ?, ?, 'advance', 'carry', ?, ?, '[]', '[]')
+        VALUES ($1, $2, $3, $4, 'advance', 'carry', $5, $6, '[]', '[]')
         "#,
     )
     .bind(&advance_id)
@@ -292,7 +294,7 @@ pub async fn list_project_milestones(db: &Database, project_id: &str) -> DomainR
     let rows: Vec<(String, String, Option<i64>, i64, Option<String>)> = sqlx::query_as(
         r#"
         SELECT "id", "name", "targetDate", "sortOrder", "phaseId"
-        FROM "Milestone" WHERE "projectId" = ? ORDER BY "sortOrder" ASC, "createdAt" ASC
+        FROM "Milestone" WHERE "projectId" = $1 ORDER BY "sortOrder" ASC, "createdAt" ASC
         "#,
     )
     .bind(project_id)
@@ -332,7 +334,7 @@ pub async fn create_project_milestone(
         .transpose()?;
     let mut tx = db.begin_write().await?;
     let project: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "id" FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+        r#"SELECT "id" FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
     )
     .bind(project_id)
     .bind(&actor.team_id)
@@ -347,7 +349,7 @@ pub async fn create_project_milestone(
     sqlx::query(
         r#"
         INSERT INTO "Milestone" ("id", "projectId", "name", "targetDate", "sortOrder", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, 0, ?, ?)
+        VALUES ($1, $2, $3, $4, 0, $5, $6)
         "#,
     )
     .bind(&id)
@@ -386,7 +388,7 @@ pub async fn create_project_update(
     };
     let mut tx = db.begin_write().await?;
     let project: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "id" FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+        r#"SELECT "id" FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
     )
     .bind(project_id)
     .bind(&actor.team_id)
@@ -400,7 +402,7 @@ pub async fn create_project_update(
         r#"
         INSERT INTO "ProjectUpdate"
             ("id", "projectId", "authorId", "body", "health", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&id)
@@ -438,7 +440,7 @@ pub async fn list_project_updates(
     project_id: &str,
 ) -> DomainResult<Vec<Value>> {
     let project: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "id" FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+        r#"SELECT "id" FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
     )
     .bind(project_id)
     .bind(&actor.team_id)
@@ -453,7 +455,7 @@ pub async fn list_project_updates(
         SELECT pu."id", pu."body", pu."health", u."id", u."name", pu."createdAt"
         FROM "ProjectUpdate" pu
         JOIN "User" u ON u."id" = pu."authorId"
-        WHERE pu."projectId" = ? AND pu."archivedAt" IS NULL
+        WHERE pu."projectId" = $1 AND pu."archivedAt" IS NULL
         ORDER BY pu."createdAt" DESC
         "#,
     )
@@ -478,20 +480,21 @@ pub async fn evaluate_phase_gate(
     actor: &TeamActor,
     phase_id: &str,
 ) -> DomainResult<Value> {
-    let phase: Option<(String,)> =
-        sqlx::query_as(r#"SELECT "projectId" FROM "ProjectPhase" WHERE "id" = ? AND "teamId" = ?"#)
-            .bind(phase_id)
-            .bind(&actor.team_id)
-            .fetch_optional(db.reader())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let phase: Option<(String,)> = sqlx::query_as(
+        r#"SELECT "projectId" FROM "ProjectPhase" WHERE "id" = $1 AND "teamId" = $2"#,
+    )
+    .bind(phase_id)
+    .bind(&actor.team_id)
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     if phase.as_ref().is_none_or(|(project_id,)| {
         !guest_can_see_project(actor.role, &actor.guest_project_ids, Some(project_id))
     }) {
         return Err(DomainError::not_found("Phase not found"));
     }
     let reqs: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
-        r#"SELECT "id", "type", "label", "satisfiedAt" FROM "PhaseRequirement" WHERE "phaseId" = ?"#,
+        r#"SELECT "id", "type", "label", "satisfiedAt" FROM "PhaseRequirement" WHERE "phaseId" = $1"#,
     )
     .bind(phase_id)
     .fetch_all(db.reader())
@@ -554,13 +557,14 @@ pub async fn add_phase_requirement(
     }
 
     let mut tx = db.begin_write().await?;
-    let phase: Option<(i64,)> =
-        sqlx::query_as(r#"SELECT "revision" FROM "ProjectPhase" WHERE "id" = ? AND "teamId" = ?"#)
-            .bind(phase_id)
-            .bind(&actor.team_id)
-            .fetch_optional(tx.conn())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let phase: Option<(i64,)> = sqlx::query_as(
+        r#"SELECT "revision" FROM "ProjectPhase" WHERE "id" = $1 AND "teamId" = $2"#,
+    )
+    .bind(phase_id)
+    .bind(&actor.team_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     let Some((current_revision,)) = phase else {
         return Err(DomainError::not_found("Phase not found"));
     };
@@ -572,7 +576,7 @@ pub async fn add_phase_requirement(
     }
     if let Some(issue_id) = issue_id {
         let issue: Option<(String,)> = sqlx::query_as(
-            r#"SELECT "id" FROM "Issue" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+            r#"SELECT "id" FROM "Issue" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
         )
         .bind(issue_id)
         .bind(&actor.team_id)
@@ -589,7 +593,7 @@ pub async fn add_phase_requirement(
     let inserted = sqlx::query(
         r#"
         INSERT INTO "PhaseRequirement" ("id", "phaseId", "type", "issueId", "label", "createdAt")
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
     .bind(&id)
@@ -632,7 +636,7 @@ pub async fn satisfy_phase_requirement(
         SELECT r."phaseId", r."satisfiedAt", p."revision"
         FROM "PhaseRequirement" r
         JOIN "ProjectPhase" p ON p."id" = r."phaseId"
-        WHERE r."id" = ? AND p."teamId" = ?
+        WHERE r."id" = $1 AND p."teamId" = $2
         "#,
     )
     .bind(requirement_id)
@@ -661,8 +665,8 @@ pub async fn satisfy_phase_requirement(
     let result = sqlx::query(
         r#"
         UPDATE "PhaseRequirement"
-        SET "satisfiedAt" = ?
-        WHERE "id" = ? AND "phaseId" = ? AND "satisfiedAt" IS NULL
+        SET "satisfiedAt" = $1
+        WHERE "id" = $2 AND "phaseId" = $3 AND "satisfiedAt" IS NULL
         "#,
     )
     .bind(now)
@@ -688,7 +692,7 @@ pub async fn satisfy_phase_requirement(
 }
 
 async fn advance_phase_revision(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut sqlx::PgConnection,
     team_id: &str,
     phase_id: &str,
     current_revision: i64,
@@ -697,8 +701,8 @@ async fn advance_phase_revision(
     let result = sqlx::query(
         r#"
         UPDATE "ProjectPhase"
-        SET "revision" = "revision" + 1, "updatedAt" = ?
-        WHERE "id" = ? AND "teamId" = ? AND "revision" = ?
+        SET "revision" = "revision" + 1, "updatedAt" = $1
+        WHERE "id" = $2 AND "teamId" = $3 AND "revision" = $4
         "#,
     )
     .bind(now)
@@ -710,7 +714,7 @@ async fn advance_phase_revision(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     if result.rows_affected() == 0 {
         let latest: Option<(i64,)> = sqlx::query_as(
-            r#"SELECT "revision" FROM "ProjectPhase" WHERE "id" = ? AND "teamId" = ?"#,
+            r#"SELECT "revision" FROM "ProjectPhase" WHERE "id" = $1 AND "teamId" = $2"#,
         )
         .bind(phase_id)
         .bind(team_id)
@@ -786,7 +790,7 @@ pub async fn transition_phase_checked(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let phase: Option<(String, i64)> = sqlx::query_as(
-        r#"SELECT "status", "revision" FROM "ProjectPhase" WHERE "id" = ? AND "teamId" = ?"#,
+        r#"SELECT "status", "revision" FROM "ProjectPhase" WHERE "id" = $1 AND "teamId" = $2"#,
     )
     .bind(phase_id)
     .bind(&actor.team_id)
@@ -821,7 +825,7 @@ pub async fn transition_phase_checked(
 
     if target == "COMPLETED" && !override_gate {
         let (blocking,): (i64,) = sqlx::query_as(
-            r#"SELECT count(*) FROM "PhaseRequirement" WHERE "phaseId" = ? AND "satisfiedAt" IS NULL"#,
+            r#"SELECT count(*) FROM "PhaseRequirement" WHERE "phaseId" = $1 AND "satisfiedAt" IS NULL"#,
         )
         .bind(phase_id)
         .fetch_one(tx.conn())
@@ -835,7 +839,7 @@ pub async fn transition_phase_checked(
         }
     }
     let result = sqlx::query(
-        r#"UPDATE "ProjectPhase" SET "status" = ?, "revision" = "revision" + 1, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ? AND "revision" = ?"#,
+        r#"UPDATE "ProjectPhase" SET "status" = $1, "revision" = "revision" + 1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4 AND "revision" = $5"#,
     )
     .bind(&target)
     .bind(now)
@@ -847,7 +851,7 @@ pub async fn transition_phase_checked(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     if result.rows_affected() == 0 {
         let latest: Option<(i64,)> = sqlx::query_as(
-            r#"SELECT "revision" FROM "ProjectPhase" WHERE "id" = ? AND "teamId" = ?"#,
+            r#"SELECT "revision" FROM "ProjectPhase" WHERE "id" = $1 AND "teamId" = $2"#,
         )
         .bind(phase_id)
         .bind(&actor.team_id)

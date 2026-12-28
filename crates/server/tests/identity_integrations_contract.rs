@@ -129,7 +129,7 @@ async fn create_workspace(
 
 #[tokio::test]
 async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
-    let mut services = AppServices::initialize_in_memory().await.unwrap();
+    let mut services = AppServices::initialize_test().await.unwrap();
     let unconfigured_app = build_router(services.clone());
 
     for (method, uri) in [
@@ -404,18 +404,20 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
     let mut tx = services.db.begin_write().await.unwrap();
-    sqlx::query("UPDATE Team SET scimGroupRoles=? WHERE id=?")
+    sqlx::query(r#"UPDATE "Team" SET "scimGroupRoles"=$1 WHERE id=$2"#)
         .bind(json!({"Workspace One":"ADMIN"}).to_string())
         .bind(&team_one)
         .execute(tx.conn())
         .await
         .unwrap();
-    sqlx::query("UPDATE WorkspaceMember SET role='ADMIN' WHERE workspaceId=? AND userId=?")
-        .bind(&workspace_one)
-        .bind(provisioned_id)
-        .execute(tx.conn())
-        .await
-        .unwrap();
+    sqlx::query(
+        r#"UPDATE "WorkspaceMember" SET role='ADMIN' WHERE "workspaceId"=$1 AND "userId"=$2"#,
+    )
+    .bind(&workspace_one)
+    .bind(provisioned_id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     let (status,group)=call_scim(&app,"POST","/api/scim/Groups",&scim_headers,
         Some(json!({"displayName":"workspace one","members":[{"value":"provisioned@example.com"},{"value":user_two}]}).to_string())).await;
@@ -448,7 +450,7 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
     let (_, unchanged) = call_scim(&app, "GET", &path, &scim_headers, None).await;
     assert_eq!(group, unchanged);
     let mut tx = services.db.begin_write().await.unwrap();
-    sqlx::query("INSERT INTO ApiKey(id,teamId,createdById,name,keyHash,prefix) VALUES ('directory-fixture',?,?,'fixture','synthetic','fixture')")
+    sqlx::query(r#"INSERT INTO "ApiKey"(id,"teamId","createdById",name,"keyHash",prefix) VALUES ('directory-fixture',$1,$2,'fixture','synthetic','fixture')"#)
         .bind(id).bind(provisioned_id).execute(tx.conn()).await.unwrap();
     tx.commit().await.unwrap();
     for _ in 0..2 {
@@ -467,7 +469,7 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
     }
     assert!(
         sqlx::query_scalar::<_, bool>(
-            "SELECT revokedAt IS NOT NULL FROM ApiKey WHERE id='directory-fixture'"
+            r#"SELECT "revokedAt" IS NOT NULL FROM "ApiKey" WHERE id='directory-fixture'"#
         )
         .fetch_one(services.db.reader())
         .await
@@ -516,7 +518,7 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(remaining["members"].as_array().unwrap().len(), 1);
     assert_eq!(role(&remaining, &user_one), Some(json!("OWNER")));
-    let actions:Vec<String>=sqlx::query_scalar("SELECT action FROM AuditLog WHERE workspaceId=? AND teamId=? AND targetType='SCIM_GROUP' ORDER BY rowid")
+    let actions:Vec<String>=sqlx::query_scalar(r#"SELECT action FROM "AuditLog" WHERE "workspaceId"=$1 AND "teamId"=$2 AND "targetType"='SCIM_GROUP' ORDER BY sequence_no"#)
         .bind(&workspace_one).bind(&team_one).fetch_all(services.db.reader()).await.unwrap();
     assert_eq!(
         actions,
@@ -543,7 +545,7 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
     assert_eq!(status, StatusCode::OK, "{patched}");
     assert!(!patched["active"].as_bool().unwrap());
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM Session WHERE userId=?")
+        sqlx::query_scalar::<_, i64>(r#"SELECT COUNT(*) FROM "Session" WHERE "userId"=$1"#)
             .bind(provisioned_id)
             .fetch_one(services.db.reader())
             .await

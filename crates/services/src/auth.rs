@@ -85,7 +85,7 @@ pub async fn register_user(
 
     let mut tx = db.begin_write().await?;
     let existing: Option<(String,)> =
-        sqlx::query_as(r#"SELECT "id" FROM "User" WHERE lower("email") = ?"#)
+        sqlx::query_as(r#"SELECT "id" FROM "User" WHERE lower("email") = $1"#)
             .bind(&clean_email)
             .fetch_optional(tx.conn())
             .await
@@ -103,7 +103,7 @@ pub async fn register_user(
         INSERT INTO "User"
             ("id", "name", "email", "emailVerified", "passwordHash", "disabled",
              "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, 0, $6, $7)
         "#,
     )
     .bind(&user_id)
@@ -120,7 +120,7 @@ pub async fn register_user(
     sqlx::query(
         r#"
         INSERT INTO "Session" ("id", "sessionToken", "userId", "expires")
-        VALUES (?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4)
         "#,
     )
     .bind(new_id())
@@ -167,7 +167,7 @@ pub async fn login_with_password(
         r#"
         SELECT "id", "email", "name", "image", "passwordHash", "disabled", "createdAt"
         FROM "User"
-        WHERE lower("email") = ?
+        WHERE lower("email") = $1
         "#,
     )
     .bind(&clean_email)
@@ -192,7 +192,7 @@ pub async fn login_with_password(
     }
 
     let two_factor: Option<(String, Option<i64>, i64)> = sqlx::query_as(
-        r#"SELECT "secret", "enabledAt", "lastStep" FROM "TwoFactor" WHERE "userId" = ?"#,
+        r#"SELECT "secret", "enabledAt", "lastStep" FROM "TwoFactor" WHERE "userId" = $1"#,
     )
     .bind(&id)
     .fetch_optional(db.reader())
@@ -225,7 +225,7 @@ pub async fn login_with_password(
     let mut tx = db.begin_write().await?;
     if let Some(step) = verified_totp_step {
         let updated = sqlx::query(
-            r#"UPDATE "TwoFactor" SET "lastStep" = ? WHERE "userId" = ? AND "lastStep" < ?"#,
+            r#"UPDATE "TwoFactor" SET "lastStep" = $1 WHERE "userId" = $2 AND "lastStep" < $3"#,
         )
         .bind(step)
         .bind(&id)
@@ -240,7 +240,7 @@ pub async fn login_with_password(
         }
     }
     sqlx::query(
-        r#"INSERT INTO "Session" ("id", "sessionToken", "userId", "expires") VALUES (?, ?, ?, ?)"#,
+        r#"INSERT INTO "Session" ("id", "sessionToken", "userId", "expires") VALUES ($1, $2, $3, $4)"#,
     )
     .bind(new_id())
     .bind(&session_hash)
@@ -268,7 +268,7 @@ pub async fn login_with_password(
 /// Issues a fresh session for an already-authenticated user (used by SAML, Passkey, and OIDC/Social sign-in).
 pub async fn create_session_for_user(db: &Database, user_id: &str) -> DomainResult<AuthResult> {
     let row: Option<(String, String, Option<String>, Option<String>, i64, i64)> = sqlx::query_as(
-        r#"SELECT "id", "email", "name", "image", "disabled", "createdAt" FROM "User" WHERE "id" = ?"#,
+        r#"SELECT "id", "email", "name", "image", "disabled", "createdAt" FROM "User" WHERE "id" = $1"#,
     )
     .bind(user_id)
     .fetch_optional(db.reader())
@@ -289,7 +289,7 @@ pub async fn create_session_for_user(db: &Database, user_id: &str) -> DomainResu
 
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        r#"INSERT INTO "Session" ("id", "sessionToken", "userId", "expires") VALUES (?, ?, ?, ?)"#,
+        r#"INSERT INTO "Session" ("id", "sessionToken", "userId", "expires") VALUES ($1, $2, $3, $4)"#,
     )
     .bind(new_id())
     .bind(&session_hash)
@@ -316,7 +316,7 @@ pub async fn create_session_for_user(db: &Database, user_id: &str) -> DomainResu
 pub async fn logout_session(db: &Database, raw_token: &str) -> DomainResult<()> {
     let hash = sha256_hex(raw_token);
     let mut tx = db.begin_write().await?;
-    sqlx::query(r#"DELETE FROM "Session" WHERE "sessionToken" = ?"#)
+    sqlx::query(r#"DELETE FROM "Session" WHERE "sessionToken" = $1"#)
         .bind(&hash)
         .execute(tx.conn())
         .await
@@ -334,7 +334,7 @@ pub async fn authenticate_session(db: &Database, raw_token: &str) -> DomainResul
         SELECT u."id", u."email", u."name", u."disabled"
         FROM "Session" s
         JOIN "User" u ON u."id" = s."userId"
-        WHERE s."sessionToken" = ? AND s."expires" > ?
+        WHERE s."sessionToken" = $1 AND s."expires" > $2
         "#,
     )
     .bind(&hash)
@@ -387,8 +387,8 @@ pub async fn authenticate_bearer(
                k."revokedAt", k."expiresAt", k."oauthAppId", k."scopes"
         FROM "ApiKey" k
         JOIN "User" u ON u."id" = k."createdById"
-        JOIN Membership m ON m.userId=u.id AND m.teamId=k.teamId
-        WHERE k."keyHash" = ? AND u."disabled" = 0
+        JOIN "Membership" m ON m."userId"=u.id AND m."teamId"=k."teamId"
+        WHERE k."keyHash" = $1 AND u."disabled" = 0
         "#,
     )
     .bind(&hash)
@@ -417,7 +417,7 @@ pub async fn authenticate_bearer(
         let kid = key_id.clone();
         tokio::spawn(async move {
             if let Ok(mut tx) = db_clone.begin_write().await {
-                let _ = sqlx::query(r#"UPDATE "ApiKey" SET "lastUsedAt" = ? WHERE "id" = ?"#)
+                let _ = sqlx::query(r#"UPDATE "ApiKey" SET "lastUsedAt" = $1 WHERE "id" = $2"#)
                     .bind(now_ms())
                     .bind(kid)
                     .execute(tx.conn())
@@ -462,7 +462,7 @@ pub async fn authenticate_bearer(
                s."revokedAt", s."expiresAt", s."name", s."allowedTeamIds"
         FROM "ServiceAccount" s
         JOIN "User" u ON u."id" = s."createdById"
-        WHERE s."tokenHash" = ? AND u."disabled" = 0
+        WHERE s."tokenHash" = $1 AND u."disabled" = 0
         "#,
     )
     .bind(&hash)
@@ -493,7 +493,7 @@ pub async fn authenticate_bearer(
         let default_team = allowed_teams
             .first()
             .ok_or_else(|| DomainError::forbidden("A service account needs an assigned team"))?;
-        let permitted:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ServiceAccount s JOIN Team t ON t.workspaceId=s.workspaceId JOIN Membership m ON m.teamId=t.id AND m.userId=s.createdById WHERE s.id=? AND t.id=?)")
+        let permitted:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "ServiceAccount" s JOIN "Team" t ON t."workspaceId"=s."workspaceId" JOIN "Membership" m ON m."teamId"=t.id AND m."userId"=s."createdById" WHERE s.id=$1 AND t.id=$2)"#)
             .bind(&sa_id).bind(default_team).fetch_one(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
         if !permitted {
             return Err(DomainError::forbidden("Invalid service account membership"));
@@ -534,7 +534,7 @@ pub async fn resolve_team_actor(
         r#"
         SELECT "id", "slug", "key", "workspaceId"
         FROM "Team"
-        WHERE "id" = ? OR "slug" = ?
+        WHERE "id" = $1 OR "slug" = $2
         LIMIT 1
         "#,
     )
@@ -549,7 +549,7 @@ pub async fn resolve_team_actor(
     };
 
     if let Some(ref sa_id) = principal.service_account_id {
-        let allowed:Option<String>=sqlx::query_scalar("SELECT allowedTeamIds FROM ServiceAccount WHERE id=? AND workspaceId=? AND createdById=? AND revokedAt IS NULL AND (expiresAt IS NULL OR expiresAt>?)")
+        let allowed:Option<String>=sqlx::query_scalar(r#"SELECT "allowedTeamIds" FROM "ServiceAccount" WHERE id=$1 AND "workspaceId"=$2 AND "createdById"=$3 AND "revokedAt" IS NULL AND ("expiresAt" IS NULL OR "expiresAt">$4)"#)
             .bind(sa_id).bind(&workspace_id).bind(&principal.user_id).bind(now_ms()).fetch_optional(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
         if !allowed
             .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
@@ -562,7 +562,7 @@ pub async fn resolve_team_actor(
     }
 
     let member_row: Option<(String, String)> = sqlx::query_as(
-        r#"SELECT "role", "guestProjectIds" FROM "Membership" WHERE "teamId" = ? AND "userId" = ?"#,
+        r#"SELECT "role", "guestProjectIds" FROM "Membership" WHERE "teamId" = $1 AND "userId" = $2"#,
     )
     .bind(&team_id)
     .bind(&principal.user_id)
@@ -612,7 +612,7 @@ pub async fn resolve_workspace_role(
         SELECT w."id", wm."role"
         FROM "WorkspaceMember" wm
         JOIN "Workspace" w ON w."id" = wm."workspaceId"
-        WHERE wm."userId" = ? AND (w."id" = ? OR w."slug" = ?)
+        WHERE wm."userId" = $1 AND (w."id" = $2 OR w."slug" = $3)
         LIMIT 1
         "#,
     )
@@ -654,7 +654,7 @@ pub async fn create_api_key(
         r#"
         INSERT INTO "ApiKey"
             ("id", "name", "prefix", "keyHash", "role", "createdById", "teamId", "createdAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&id)
@@ -697,7 +697,7 @@ pub async fn list_api_keys(
         r#"
             SELECT "id", "name", "prefix", "role", "lastUsedAt", "revokedAt", "createdAt"
             FROM "ApiKey"
-            WHERE "teamId" = ? AND "revokedAt" IS NULL
+            WHERE "teamId" = $1 AND "revokedAt" IS NULL
             ORDER BY "createdAt" DESC
             "#,
     )
@@ -725,13 +725,14 @@ pub async fn list_api_keys(
 pub async fn revoke_api_key(db: &Database, actor: &TeamActor, key_id: &str) -> DomainResult<()> {
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
-    let res = sqlx::query(r#"UPDATE "ApiKey" SET "revokedAt" = ? WHERE "id" = ? AND "teamId" = ?"#)
-        .bind(now_ms())
-        .bind(key_id)
-        .bind(&actor.team_id)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let res =
+        sqlx::query(r#"UPDATE "ApiKey" SET "revokedAt" = $1 WHERE "id" = $2 AND "teamId" = $3"#)
+            .bind(now_ms())
+            .bind(key_id)
+            .bind(&actor.team_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     if res.rows_affected() == 0 {
         return Err(DomainError::not_found("API key not found"));
     }
@@ -801,7 +802,7 @@ pub async fn list_user_sessions(
         r#"
         SELECT "id", "expires"
         FROM "Session"
-        WHERE "userId" = ? AND "expires" > ?
+        WHERE "userId" = $1 AND "expires" > $2
         ORDER BY "expires" DESC
         "#,
     )
@@ -824,7 +825,7 @@ pub async fn list_user_sessions(
 
 pub async fn revoke_all_user_sessions(db: &Database, user_id: &str) -> DomainResult<()> {
     let mut tx = db.begin_write().await?;
-    sqlx::query(r#"DELETE FROM "Session" WHERE "userId" = ?"#)
+    sqlx::query(r#"DELETE FROM "Session" WHERE "userId" = $1"#)
         .bind(user_id)
         .execute(tx.conn())
         .await
@@ -840,7 +841,7 @@ pub async fn change_password(
     new_password: &str,
 ) -> DomainResult<()> {
     let stored: Option<(Option<String>,)> =
-        sqlx::query_as(r#"SELECT "passwordHash" FROM "User" WHERE "id" = ?"#)
+        sqlx::query_as(r#"SELECT "passwordHash" FROM "User" WHERE "id" = $1"#)
             .bind(user_id)
             .fetch_optional(db.reader())
             .await
@@ -856,7 +857,7 @@ pub async fn change_password(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        r#"UPDATE "User" SET "passwordHash" = ?, "passwordChangedAt" = ?, "updatedAt" = ? WHERE "id" = ?"#,
+        r#"UPDATE "User" SET "passwordHash" = $1, "passwordChangedAt" = $2, "updatedAt" = $3 WHERE "id" = $4"#,
     )
     .bind(&next_hash)
     .bind(now)

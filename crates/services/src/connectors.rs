@@ -39,7 +39,7 @@ async fn require_workspace_admin(
     workspace_id: &str,
 ) -> DomainResult<()> {
     let role: Option<String> = sqlx::query_scalar(
-        r#"SELECT "role" FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "userId" = ?"#,
+        r#"SELECT "role" FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "userId" = $2"#,
     )
     .bind(workspace_id)
     .bind(&principal.user_id)
@@ -108,7 +108,7 @@ pub async fn install_extension(
         INSERT INTO "ExtensionInstallation"
             ("id", "workspaceId", "provider", "manifestVersion", "manifestJson", "grantedScopesJson",
              "status", "lastHealthCheckAt", "lastHealthError", "installedById", "revokedAt", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, 'active', ?, NULL, ?, NULL, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, NULL, $8, NULL, $9, $10)
         ON CONFLICT("workspaceId", "provider") DO UPDATE SET
             "manifestVersion" = excluded."manifestVersion",
             "manifestJson" = excluded."manifestJson",
@@ -162,7 +162,7 @@ pub async fn list_extensions(
         SELECT "id", "provider", "manifestVersion", "manifestJson", "grantedScopesJson",
                "status", "lastHealthCheckAt", "lastHealthError", "revokedAt", "createdAt", "updatedAt"
         FROM "ExtensionInstallation"
-        WHERE "workspaceId" = ?
+        WHERE "workspaceId" = $1
         ORDER BY "provider" ASC
         "#,
     )
@@ -202,7 +202,7 @@ async fn get_extension_by_provider(
         r#"
         SELECT "id", "provider", "manifestVersion", "grantedScopesJson", "status", "updatedAt"
         FROM "ExtensionInstallation"
-        WHERE "workspaceId" = ? AND "provider" = ?
+        WHERE "workspaceId" = $1 AND "provider" = $2
         "#,
     )
     .bind(workspace_id)
@@ -234,8 +234,8 @@ pub async fn revoke_extension(
     let res = sqlx::query(
         r#"
         UPDATE "ExtensionInstallation"
-        SET "status" = 'revoked', "revokedAt" = ?, "updatedAt" = ?
-        WHERE "id" = ? AND "workspaceId" = ?
+        SET "status" = 'revoked', "revokedAt" = $1, "updatedAt" = $2
+        WHERE "id" = $3 AND "workspaceId" = $4
         "#,
     )
     .bind(now)
@@ -252,8 +252,8 @@ pub async fn revoke_extension(
     sqlx::query(
         r#"
         UPDATE "ConnectorDelivery"
-        SET "status" = 'failed', "errorSummary" = 'Installation revoked', "updatedAt" = ?
-        WHERE "installationId" = ? AND "status" = 'pending'
+        SET "status" = 'failed', "errorSummary" = 'Installation revoked', "updatedAt" = $1
+        WHERE "installationId" = $2 AND "status" = 'pending'
         "#,
     )
     .bind(now)
@@ -309,12 +309,12 @@ pub async fn import_event(
     let installation = authorized_install(&mut tx, &actor.workspace_id, &input.provider).await?;
     let now = now_ms();
     let id = new_id();
-    let inserted=sqlx::query("INSERT INTO ConnectorDelivery(id,workspaceId,installationId,provider,externalDeliveryId,direction,payloadJson,createdAt,updatedAt)
-        VALUES(?,?,?,?,?,'inbound',?,?,?) ON CONFLICT(workspaceId,provider,externalDeliveryId) DO NOTHING")
+    let inserted=sqlx::query(r#"INSERT INTO "ConnectorDelivery"(id,"workspaceId","installationId",provider,"externalDeliveryId",direction,"payloadJson","createdAt","updatedAt")
+        VALUES($1,$2,$3,$4,$5,'inbound',$6,$7,$8) ON CONFLICT("workspaceId",provider,"externalDeliveryId") DO NOTHING"#)
         .bind(&id).bind(&actor.workspace_id).bind(&installation).bind(&input.provider).bind(key)
         .bind(data.to_string()).bind(now).bind(now).execute(tx.conn()).await.map_err(storage)?;
     if inserted.rows_affected() == 0 {
-        let (prior,status):(String,String)=sqlx::query_as("SELECT id,status FROM ConnectorDelivery WHERE workspaceId=? AND provider=? AND externalDeliveryId=?")
+        let (prior,status):(String,String)=sqlx::query_as(r#"SELECT id,status FROM "ConnectorDelivery" WHERE "workspaceId"=$1 AND provider=$2 AND "externalDeliveryId"=$3"#)
             .bind(&actor.workspace_id).bind(&input.provider).bind(key).fetch_one(tx.conn()).await.map_err(storage)?;
         return Ok(json!({"id":prior,"deduplicated":true,"status":status}));
     }
@@ -332,9 +332,9 @@ async fn authorized_install(
     } else {
         "webhooks:receive"
     };
-    sqlx::query_scalar("SELECT id FROM ExtensionInstallation WHERE workspaceId=? AND provider=? AND status!='revoked'
-        AND EXISTS(SELECT 1 FROM json_each(grantedScopesJson) WHERE value='issues:write')
-        AND EXISTS(SELECT 1 FROM json_each(grantedScopesJson) WHERE value=?)")
+    sqlx::query_scalar(r#"SELECT id FROM "ExtensionInstallation" WHERE "workspaceId"=$1 AND provider=$2 AND status!='revoked'
+        AND EXISTS(SELECT 1 FROM jsonb_array_elements_text("grantedScopesJson"::jsonb) AS elements(value) WHERE value='issues:write')
+        AND EXISTS(SELECT 1 FROM jsonb_array_elements_text("grantedScopesJson"::jsonb) AS elements(value) WHERE value=$3)"#)
         .bind(workspace).bind(provider).bind(scope).fetch_optional(tx.conn()).await.map_err(storage)?
         .ok_or_else(||DomainError::forbidden("Grant event intake and issue creation access first"))
 }
@@ -350,7 +350,7 @@ pub async fn list_connector_deliveries(
         r#"
         SELECT "id", "provider", "externalDeliveryId", "status", "attempts", "errorSummary", "createdAt"
         FROM "ConnectorDelivery"
-        WHERE "workspaceId" = ? AND "installationId" = ?
+        WHERE "workspaceId" = $1 AND "installationId" = $2
         ORDER BY "createdAt" DESC
         LIMIT 100
         "#,
@@ -386,8 +386,8 @@ pub async fn replay_connector_delivery(
     require_workspace_admin(db, &actor.principal, &actor.workspace_id).await?;
     let mut tx = db.begin_write().await?;
     let (provider, raw, status, attempts): (String, String, String, i64) = sqlx::query_as(
-        "SELECT provider,payloadJson,status,attempts FROM ConnectorDelivery
-         WHERE workspaceId=? AND id=? AND json_extract(payloadJson,'$.teamId')=?",
+        r#"SELECT provider,"payloadJson",status,attempts FROM "ConnectorDelivery"
+         WHERE "workspaceId"=$1 AND id=$2 AND ("payloadJson"::jsonb->>'teamId')=$3"#,
     )
     .bind(&actor.workspace_id)
     .bind(id)
@@ -413,9 +413,9 @@ pub async fn replay_connector_delivery(
         Err(error) => {
             tx.rollback().await?;
             let mut failed = db.begin_write().await?;
-            sqlx::query("UPDATE ConnectorDelivery SET attempts=attempts+1,status='failed',errorSummary='Issue creation failed',updatedAt=? WHERE id=? AND status IN ('pending','failed') AND attempts=?")
+            sqlx::query(r#"UPDATE "ConnectorDelivery" SET attempts=attempts+1,status='failed',"errorSummary"='Issue creation failed',"updatedAt"=$1 WHERE id=$2 AND status IN ('pending','failed') AND attempts=$3"#)
                 .bind(now).bind(id).bind(attempts).execute(failed.conn()).await.map_err(storage)?;
-            sqlx::query("UPDATE ExtensionInstallation SET status='degraded',lastHealthCheckAt=?,lastHealthError='Issue creation failed' WHERE id=? AND status!='revoked' AND EXISTS(SELECT 1 FROM ConnectorDelivery WHERE id=? AND status='failed')")
+            sqlx::query(r#"UPDATE "ExtensionInstallation" SET status='degraded',"lastHealthCheckAt"=$1,"lastHealthError"='Issue creation failed' WHERE id=$2 AND status!='revoked' AND EXISTS(SELECT 1 FROM "ConnectorDelivery" WHERE id=$3 AND status='failed')"#)
                 .bind(now).bind(&installation).bind(id).execute(failed.conn()).await.map_err(storage)?;
             failed.commit().await?;
             return Err(error);
@@ -426,10 +426,10 @@ pub async fn replay_connector_delivery(
     } else {
         "replayed"
     };
-    sqlx::query("UPDATE ConnectorDelivery SET status=?,attempts=attempts+1,errorSummary=NULL,updatedAt=?,payloadJson=? WHERE id=?")
+    sqlx::query(r#"UPDATE "ConnectorDelivery" SET status=$1,attempts=attempts+1,"errorSummary"=NULL,"updatedAt"=$2,"payloadJson"=$3 WHERE id=$4"#)
         .bind(result).bind(now).bind(json!({"teamId":actor.team_id,"issueId":issue}).to_string()).bind(id)
         .execute(tx.conn()).await.map_err(storage)?;
-    sqlx::query("UPDATE ExtensionInstallation SET status='active',lastHealthCheckAt=?,lastHealthError=NULL WHERE id=?")
+    sqlx::query(r#"UPDATE "ExtensionInstallation" SET status='active',"lastHealthCheckAt"=$1,"lastHealthError"=NULL WHERE id=$2"#)
         .bind(now).bind(installation).execute(tx.conn()).await.map_err(storage)?;
     tx.commit().await?;
     crate::events::dispatch_domain_event(db, false, &event).await;
@@ -444,7 +444,7 @@ pub(crate) async fn allow_intake_tx(
     provider: &str,
     require_installation: bool,
 ) -> DomainResult<()> {
-    let grant:Option<(String,String)>=sqlx::query_as("SELECT status,grantedScopesJson FROM ExtensionInstallation WHERE workspaceId=? AND provider=?")
+    let grant:Option<(String,String)>=sqlx::query_as(r#"SELECT status,"grantedScopesJson" FROM "ExtensionInstallation" WHERE "workspaceId"=$1 AND provider=$2"#)
         .bind(workspace).bind(provider).fetch_optional(tx.conn()).await.map_err(storage)?;
     let Some((state, scopes)) = grant else {
         if require_installation {
@@ -477,9 +477,9 @@ pub struct SlackMapping {
 pub async fn slack_mappings(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
     assert_role(actor.role, Role::Admin)?;
     let rows:Vec<(String,String,String,Option<String>,String,bool)>=sqlx::query_as(r#"
-        SELECT s.id,s.slackTeamId,s.slackUserId,s.slackChannelId,s.userId,
-           EXISTS(SELECT 1 FROM Membership m JOIN User u ON u.id=m.userId WHERE m.teamId=s.teamId AND u.id=s.userId AND m.role<>'GUEST' AND u.disabled=0)
-        FROM SlackIdentityMapping s WHERE s.workspaceId=? AND s.teamId=? ORDER BY s.slackUserId
+        SELECT s.id,s."slackTeamId",s."slackUserId",s."slackChannelId",s."userId",
+           EXISTS(SELECT 1 FROM "Membership" m JOIN "User" u ON u.id=m."userId" WHERE m."teamId"=s."teamId" AND u.id=s."userId" AND m.role<>'GUEST' AND u.disabled=0)
+        FROM "SlackIdentityMapping" s WHERE s."workspaceId"=$1 AND s."teamId"=$2 ORDER BY s."slackUserId"
     "#).bind(&actor.workspace_id).bind(&actor.team_id).fetch_all(db.reader()).await.map_err(storage)?;
     Ok(rows.into_iter().map(|(id,team,user,channel,uid,active)|json!({"id":id,"slackTeamId":team,"slackChannelId":channel,"slackUserId":user,"userId":uid,"active":active})).collect())
 }
@@ -504,8 +504,8 @@ pub async fn map_slack_member(
     let mut tx = db.begin_write().await?;
     allow_intake_tx(&mut tx, &actor.workspace_id, "slack", true).await?;
     let eligible: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM Membership m JOIN User u ON u.id=m.userId
-        WHERE m.teamId=? AND u.id=? AND m.role<>'GUEST' AND u.disabled=0)"#,
+        r#"SELECT EXISTS(SELECT 1 FROM "Membership" m JOIN "User" u ON u.id=m."userId"
+        WHERE m."teamId"=$1 AND u.id=$2 AND m.role<>'GUEST' AND u.disabled=0)"#,
     )
     .bind(&actor.team_id)
     .bind(&input.user_id)
@@ -523,17 +523,17 @@ pub async fn map_slack_member(
             None,
         )
     };
-    let changed=sqlx::query(r#"UPDATE OR IGNORE Team SET slackTeamId=?,slackChannelId=?,updatedAt=?
-        WHERE id=? AND workspaceId=? AND (slackTeamId IS NULL OR slackTeamId=?) AND (slackChannelId IS NULL OR slackChannelId=?)"#)
+    let changed=sqlx::query(r#"UPDATE "Team" SET "slackTeamId"=$1,"slackChannelId"=$2,"updatedAt"=$3
+        WHERE id=$4 AND "workspaceId"=$5 AND ("slackTeamId" IS NULL OR "slackTeamId"=$6) AND ("slackChannelId" IS NULL OR "slackChannelId"=$7)"#)
         .bind(team).bind(channel).bind(now).bind(&actor.team_id).bind(&actor.workspace_id).bind(team).bind(channel)
         .execute(tx.conn()).await.map_err(storage)?;
     if changed.rows_affected() != 1 {
         return Err(conflict());
     }
     let result = sqlx::query(
-        r#"INSERT INTO SlackIdentityMapping
-        (id,workspaceId,teamId,slackTeamId,slackChannelId,slackUserId,userId,createdAt,updatedAt)
-        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(workspaceId,slackTeamId,slackUserId) DO NOTHING"#,
+        r#"INSERT INTO "SlackIdentityMapping"
+        (id,"workspaceId","teamId","slackTeamId","slackChannelId","slackUserId","userId","createdAt","updatedAt")
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT("workspaceId","slackTeamId","slackUserId") DO NOTHING"#,
     )
     .bind(&id)
     .bind(&actor.workspace_id)
@@ -566,18 +566,19 @@ pub async fn map_slack_member(
 pub async fn unmap_slack_member(db: &Database, actor: &TeamActor, id: &str) -> DomainResult<()> {
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
-    let changed =
-        sqlx::query("DELETE FROM SlackIdentityMapping WHERE id=? AND workspaceId=? AND teamId=?")
-            .bind(id)
-            .bind(&actor.workspace_id)
-            .bind(&actor.team_id)
-            .execute(tx.conn())
-            .await
-            .map_err(storage)?;
+    let changed = sqlx::query(
+        r#"DELETE FROM "SlackIdentityMapping" WHERE id=$1 AND "workspaceId"=$2 AND "teamId"=$3"#,
+    )
+    .bind(id)
+    .bind(&actor.workspace_id)
+    .bind(&actor.team_id)
+    .execute(tx.conn())
+    .await
+    .map_err(storage)?;
     if changed.rows_affected() != 1 {
         return Err(DomainError::not_found("No matching Slack member"));
     }
-    sqlx::query("UPDATE Team SET slackTeamId=NULL,slackChannelId=NULL,updatedAt=? WHERE id=? AND NOT EXISTS(SELECT 1 FROM SlackIdentityMapping WHERE teamId=Team.id)")
+    sqlx::query(r#"UPDATE "Team" SET "slackTeamId"=NULL,"slackChannelId"=NULL,"updatedAt"=$1 WHERE id=$2 AND NOT EXISTS(SELECT 1 FROM "SlackIdentityMapping" WHERE "teamId"="Team".id)"#)
         .bind(now_ms()).bind(&actor.team_id).execute(tx.conn()).await.map_err(storage)?;
     crate::reporting::actor_audit_tx(
         &mut tx,

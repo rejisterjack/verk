@@ -45,7 +45,7 @@ async fn req_json(
 
 #[tokio::test]
 async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services.clone());
 
     // Register user & create team
@@ -315,7 +315,7 @@ async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
 
 #[tokio::test]
 async fn mcp_oauth21_discovery_pkce_refresh_and_connected_app_revoke() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services.clone());
 
     // 1. Register local solo user & team

@@ -9,6 +9,7 @@ fn main() {
         "open_new_window",
         "open_quick_capture",
         "trigger_local_backup",
+        "export_recovery_key",
         "rollback_last_upgrade",
         "setup_mcp_client",
         "install_verk_skill",

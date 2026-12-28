@@ -20,7 +20,7 @@ pub struct Deployment {
 
 pub async fn list(db: &Database, actor: &TeamActor, release: &str) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
-    let rows:Vec<(String,String,i64,String,String,String,Option<String>,bool,i64)>=sqlx::query_as("SELECT d.id,d.deliveryId,d.sequence,d.commitSha,COALESCE(s.name,d.stageId),d.status,d.actorId,d.applied,d.createdAt FROM ReleaseDeployment d JOIN Release r ON r.id=d.releaseId AND r.teamId=d.teamId LEFT JOIN PipelineStage s ON s.id=d.stageId AND s.teamId=d.teamId WHERE d.teamId=? AND d.releaseId=? ORDER BY d.sequence DESC LIMIT 100")
+    let rows:Vec<(String,String,i64,String,String,String,Option<String>,bool,i64)>=sqlx::query_as(r#"SELECT d.id,d."deliveryId",d.sequence,d."commitSha",COALESCE(s.name,d."stageId"),d.status,d."actorId",d.applied<>0,d."createdAt" FROM "ReleaseDeployment" d JOIN "Release" r ON r.id=d."releaseId" AND r."teamId"=d."teamId" LEFT JOIN "PipelineStage" s ON s.id=d."stageId" AND s."teamId"=d."teamId" WHERE d."teamId"=$1 AND d."releaseId"=$2 ORDER BY d.sequence DESC LIMIT 100"#)
         .bind(&actor.team_id).bind(release).fetch_all(db.reader()).await.map_err(sql)?;
     Ok(
         json!({"deployments":rows.into_iter().map(|(id,delivery,sequence,commit,stage,status,author,applied,at)|json!({
@@ -53,7 +53,7 @@ pub async fn record(
         ));
     }
     let mut tx = db.begin_write().await?;
-    let old:Option<(String,String,i64,String,String,String,bool)>=sqlx::query_as("SELECT id,deliveryId,sequence,commitSha,stageId,status,applied FROM ReleaseDeployment WHERE teamId=? AND releaseId=? AND (sequence=? OR deliveryId=?)")
+    let old:Option<(String,String,i64,String,String,String,bool)>=sqlx::query_as(r#"SELECT id,"deliveryId",sequence,"commitSha","stageId",status,applied<>0 FROM "ReleaseDeployment" WHERE "teamId"=$1 AND "releaseId"=$2 AND (sequence=$3 OR "deliveryId"=$4)"#)
         .bind(&actor.team_id).bind(release).bind(input.sequence).bind(delivery).fetch_optional(tx.conn()).await.map_err(sql)?;
     if let Some((id, key, n, commit, stage, status, applied)) = old {
         if key != delivery
@@ -70,7 +70,7 @@ pub async fn record(
         tx.commit().await?;
         return Ok(json!({"id":id,"replayed":true,"applied":applied}));
     }
-    let (revision,kind,last):(i64,String,i64)=sqlx::query_as("SELECT r.revision,s.type,COALESCE((SELECT MAX(sequence) FROM ReleaseDeployment d WHERE d.releaseId=r.id AND d.teamId=r.teamId AND d.status IN ('succeeded','rollback')),0) FROM Release r JOIN PipelineStage s ON s.pipelineId=r.pipelineId AND s.teamId=r.teamId WHERE r.id=? AND r.teamId=? AND s.id=?")
+    let (revision,kind,last):(i64,String,i64)=sqlx::query_as(r#"SELECT r.revision,s.type,COALESCE((SELECT MAX(sequence) FROM "ReleaseDeployment" d WHERE d."releaseId"=r.id AND d."teamId"=r."teamId" AND d.status IN ('succeeded','rollback')),0) FROM "Release" r JOIN "PipelineStage" s ON s."pipelineId"=r."pipelineId" AND s."teamId"=r."teamId" WHERE r.id=$1 AND r."teamId"=$2 AND s.id=$3"#)
         .bind(release).bind(&actor.team_id).bind(&input.stage_id).fetch_optional(tx.conn()).await.map_err(sql)?.ok_or_else(||DomainError::not_found("Stage unavailable in the release pipeline"))?;
     if revision != input.revision {
         return Err(DomainError::conflict("Release changed", Some(revision)));
@@ -80,18 +80,18 @@ pub async fn record(
     let now = now_ms();
     let id = new_id();
     if applied {
-        let changed=sqlx::query("UPDATE Release SET stageId=?,commitSha=?,revision=revision+1,updatedAt=?,startedAt=coalesce(startedAt,?),completedAt=?,canceledAt=? WHERE teamId=? AND id=? AND revision=?")
+        let changed=sqlx::query(r#"UPDATE "Release" SET "stageId"=$1,"commitSha"=$2,revision=revision+1,"updatedAt"=$3,"startedAt"=coalesce("startedAt",$4),"completedAt"=$5,"canceledAt"=$6 WHERE "teamId"=$7 AND id=$8 AND revision=$9"#)
             .bind(&input.stage_id).bind(&sha).bind(now).bind(now).bind((kind=="completed").then_some(now)).bind((kind=="canceled").then_some(now)).bind(&actor.team_id).bind(release).bind(revision)
             .execute(tx.conn()).await.map_err(sql)?;
         if changed.rows_affected() != 1 {
             return Err(DomainError::conflict("Release changed", None));
         }
     }
-    sqlx::query("INSERT INTO ReleaseDeployment(id,teamId,releaseId,deliveryId,sequence,commitSha,stageId,status,actorId,applied,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(&id).bind(&actor.team_id).bind(release).bind(delivery).bind(input.sequence).bind(&sha).bind(&input.stage_id).bind(&input.status).bind(&actor.principal.user_id).bind(applied).bind(now)
+    sqlx::query(r#"INSERT INTO "ReleaseDeployment"(id,"teamId","releaseId","deliveryId",sequence,"commitSha","stageId",status,"actorId",applied,"createdAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)"#)
+        .bind(&id).bind(&actor.team_id).bind(release).bind(delivery).bind(input.sequence).bind(&sha).bind(&input.stage_id).bind(&input.status).bind(&actor.principal.user_id).bind(i64::from(applied)).bind(now)
         .execute(tx.conn()).await.map_err(sql)?;
     let payload = json!({"id":id,"releaseId":release,"commitSha":sha,"stageId":input.stage_id,"status":input.status,"sequence":input.sequence,"applied":applied});
-    sqlx::query("INSERT INTO ReleaseHistory(id,releaseId,actorId,action,entries,createdAt) VALUES(?,?,?,'deployment',?,?)")
+    sqlx::query(r#"INSERT INTO "ReleaseHistory"(id,"releaseId","actorId",action,entries,"createdAt") VALUES($1,$2,$3,'deployment',$4,$5)"#)
         .bind(new_id()).bind(release).bind(&actor.principal.user_id).bind(payload.to_string()).bind(now).execute(tx.conn()).await.map_err(sql)?;
     let event = crate::events::record_domain_event_tx(
         tx.conn(),

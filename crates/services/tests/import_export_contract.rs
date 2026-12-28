@@ -12,7 +12,7 @@ use verk_services::jobs::{EnqueueJobInput, enqueue_job};
 use verk_services::teams::{CreateTeamInput, create_team};
 
 async fn admin_fixture(suffix: &str) -> (AppServices, TeamActor, String) {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(
         &services.db,
         &format!("Import {suffix}"),
@@ -105,13 +105,14 @@ async fn csv_dry_run_and_row_errors_never_write_partial_issues() {
         .unwrap();
     assert_eq!(report["ready"], true);
 
-    let issue_count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "Issue" WHERE "teamId" = ?"#)
-        .bind(&team_id)
-        .fetch_one(services.db.reader())
-        .await
-        .unwrap();
+    let issue_count: i64 =
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "Issue" WHERE "teamId" = $1"#)
+            .bind(&team_id)
+            .fetch_one(services.db.reader())
+            .await
+            .unwrap();
     let run_count: i64 =
-        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "ImportRun" WHERE "teamId" = ?"#)
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "ImportRun" WHERE "teamId" = $1"#)
             .bind(&team_id)
             .fetch_one(services.db.reader())
             .await
@@ -134,7 +135,7 @@ async fn csv_commit_is_atomic_idempotent_and_checkpointed() {
 
     let run_id = first["runId"].as_str().unwrap();
     let run: (String, String, String, String, String) = sqlx::query_as(
-        r#"SELECT "status", "stage", "cursor", "counts", "report" FROM "ImportRun" WHERE "id" = ?"#,
+        r#"SELECT "status", "stage", "cursor", "counts", "report" FROM "ImportRun" WHERE "id" = $1"#,
     )
     .bind(run_id)
     .fetch_one(services.db.reader())
@@ -157,7 +158,7 @@ async fn csv_commit_is_atomic_idempotent_and_checkpointed() {
     );
 
     let mappings: i64 =
-        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "ImportMapping" WHERE "runId" = ?"#)
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "ImportMapping" WHERE "runId" = $1"#)
             .bind(run_id)
             .fetch_one(services.db.reader())
             .await
@@ -169,17 +170,18 @@ async fn csv_commit_is_atomic_idempotent_and_checkpointed() {
         .unwrap();
     assert_eq!(second["created"], 0);
     assert_eq!(second["skipped"], 2);
-    let issue_count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "Issue" WHERE "teamId" = ?"#)
-        .bind(&team_id)
-        .fetch_one(services.db.reader())
-        .await
-        .unwrap();
+    let issue_count: i64 =
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "Issue" WHERE "teamId" = $1"#)
+            .bind(&team_id)
+            .fetch_one(services.db.reader())
+            .await
+            .unwrap();
     assert_eq!(issue_count, 2);
 }
 
 #[tokio::test]
 async fn linear_exports_are_isolated_to_the_persisted_job_team() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(
         &services.db,
         "Export Owner",
@@ -333,7 +335,7 @@ async fn linear_exports_are_isolated_to_the_persisted_job_team() {
 
 #[tokio::test]
 async fn unconfigured_import_fails_without_touching_the_network_and_remains_retryable() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(
         &services.db,
         "Import Owner",
@@ -364,12 +366,12 @@ async fn unconfigured_import_fails_without_touching_the_network_and_remains_retr
         .await
         .unwrap();
 
-    let error = run_import_step(&services.db, &run_id, &services.config.data_dir)
+    let error = run_import_step(&services.db, &run_id, &services.storage)
         .await
         .unwrap_err();
     assert!(matches!(error, DomainError::Unavailable(_)));
     let row: (String, String, Option<String>, Option<i64>) = sqlx::query_as(
-        r#"SELECT "status", "stage", "error", "finishedAt" FROM "ImportRun" WHERE "id" = ? AND "teamId" = ?"#,
+        r#"SELECT "status", "stage", "error", "finishedAt" FROM "ImportRun" WHERE "id" = $1 AND "teamId" = $2"#,
     )
     .bind(&run_id)
     .bind(&team.id)
@@ -381,7 +383,7 @@ async fn unconfigured_import_fails_without_touching_the_network_and_remains_retr
     assert!(row.2.unwrap().contains("Missing source configuration"));
     assert!(row.3.is_some());
 
-    let retry_error = run_import_step(&services.db, &run_id, &services.config.data_dir)
+    let retry_error = run_import_step(&services.db, &run_id, &services.storage)
         .await
         .unwrap_err();
     assert!(matches!(retry_error, DomainError::Unavailable(_)));
@@ -494,13 +496,18 @@ async fn archive_round_trip_has_hashes_owner_guard_and_enforced_expiry() {
             .is_err()
     );
     let key = format!("exports/linear/{team}/{id}.zip");
-    app.storage.put(&key, b"modified").await.unwrap();
+    assert!(app.storage.put(&key, b"modified").await.is_err());
+    sqlx::query(r#"UPDATE "LinearExportPart" SET sha256='modified' WHERE "runId"=$1"#)
+        .bind(id)
+        .execute(app.db.reader())
+        .await
+        .unwrap();
     assert!(matches!(
         archive::download(&app.db, &app.storage, &actor, id).await,
         Err(DomainError::Validation(_))
     ));
     let mut tx = app.db.begin_write().await.unwrap();
-    sqlx::query(r#"UPDATE "LinearExportRun" SET "expiresAt"=0 WHERE "id"=?"#)
+    sqlx::query(r#"UPDATE "LinearExportRun" SET "expiresAt"=0 WHERE "id"=$1"#)
         .bind(id)
         .execute(tx.conn())
         .await

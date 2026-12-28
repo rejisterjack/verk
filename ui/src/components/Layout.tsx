@@ -1,3 +1,4 @@
+import { launchingWindow, disconnect } from "./CloudGate";
 import {
   useKeyMap,
   keyLabel,
@@ -264,6 +265,7 @@ export function Layout() {
   }, [activeTeam, navigate, shortcutsOpen, keys]);
 
   const handleLogout = async () => {
+    if (launchingWindow) return disconnect();
     await apiFetch("/api/auth/logout", { method: "POST" });
     qc.clear();
     navigate("/login");

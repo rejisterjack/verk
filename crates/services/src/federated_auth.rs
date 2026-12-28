@@ -110,7 +110,7 @@ pub async fn begin_saml_login(
     let expires_at = now + 10 * 60 * 1000;
 
     let mut tx = db.begin_write().await?;
-    sqlx::query(r#"INSERT INTO "SamlSeen" ("key", "value", "expiresAt") VALUES (?, ?, ?)"#)
+    sqlx::query(r#"INSERT INTO "SamlSeen" ("key", "value", "expiresAt") VALUES ($1, $2, $3)"#)
         .bind(format!("req:{request_id}"))
         .bind(&relay_state)
         .bind(expires_at)
@@ -118,7 +118,7 @@ pub async fn begin_saml_login(
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
     sqlx::query(
-        r#"INSERT OR REPLACE INTO "AuthCeremony" ("digest", "kind", "userId", "state", "expiresAt") VALUES (?, 'saml', NULL, ?, ?)"#,
+        r#"INSERT INTO "AuthCeremony" ("digest", "kind", "userId", "state", "expiresAt") VALUES ($1, 'saml', NULL, $2, $3) ON CONFLICT ("digest") DO UPDATE SET "kind"=EXCLUDED."kind","userId"=EXCLUDED."userId","state"=EXCLUDED."state","expiresAt"=EXCLUDED."expiresAt""#,
     )
     .bind(sha256_hex(&request_id))
     .bind(json!({ "requestId": request_id, "relayState": relay_state }).to_string())
@@ -372,7 +372,7 @@ pub async fn process_saml_acs(
     if let Some(req_id) = &in_response_to {
         let req_key = format!("req:{req_id}");
         let req_row: Option<(i64,)> =
-            sqlx::query_as(r#"SELECT "expiresAt" FROM "SamlSeen" WHERE "key" = ?"#)
+            sqlx::query_as(r#"SELECT "expiresAt" FROM "SamlSeen" WHERE "key" = $1"#)
                 .bind(&req_key)
                 .fetch_optional(tx.conn())
                 .await
@@ -382,12 +382,12 @@ pub async fn process_saml_acs(
                 "Unknown or already-consumed SAML InResponseTo request",
             ));
         };
-        sqlx::query(r#"DELETE FROM "SamlSeen" WHERE "key" = ?"#)
+        sqlx::query(r#"DELETE FROM "SamlSeen" WHERE "key" = $1"#)
             .bind(&req_key)
             .execute(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
-        sqlx::query(r#"DELETE FROM "AuthCeremony" WHERE "digest" = ? AND "kind" = 'saml'"#)
+        sqlx::query(r#"DELETE FROM "AuthCeremony" WHERE "digest" = $1 AND "kind" = 'saml'"#)
             .bind(sha256_hex(req_id))
             .execute(tx.conn())
             .await
@@ -401,7 +401,7 @@ pub async fn process_saml_acs(
     // Enforce replay protection via `"SamlSeen"` PRIMARY KEY constraint.
     let seen_key = format!("assertion:{assertion_id}");
     let already_seen: Option<(String,)> =
-        sqlx::query_as(r#"SELECT "key" FROM "SamlSeen" WHERE "key" = ?"#)
+        sqlx::query_as(r#"SELECT "key" FROM "SamlSeen" WHERE "key" = $1"#)
             .bind(&seen_key)
             .fetch_optional(tx.conn())
             .await
@@ -412,7 +412,7 @@ pub async fn process_saml_acs(
         ));
     }
 
-    sqlx::query(r#"INSERT INTO "SamlSeen" ("key", "value", "expiresAt") VALUES (?, ?, ?)"#)
+    sqlx::query(r#"INSERT INTO "SamlSeen" ("key", "value", "expiresAt") VALUES ($1, $2, $3)"#)
         .bind(&seen_key)
         .bind(&email)
         .bind(now + 24 * 60 * 60 * 1000)
@@ -422,7 +422,7 @@ pub async fn process_saml_acs(
 
     // Find or provision user by email, rejecting SCIM-deactivated accounts.
     let existing_user: Option<(String, i64)> =
-        sqlx::query_as(r#"SELECT "id", "disabled" FROM "User" WHERE lower("email") = ?"#)
+        sqlx::query_as(r#"SELECT "id", "disabled" FROM "User" WHERE lower("email") = $1"#)
             .bind(&email)
             .fetch_optional(tx.conn())
             .await
@@ -440,7 +440,7 @@ pub async fn process_saml_acs(
             .clone()
             .unwrap_or_else(|| email.split('@').next().unwrap_or("User").to_string());
         sqlx::query(
-            r#"INSERT INTO "User" ("id", "name", "email", "emailVerified", "disabled", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, 0, ?, ?)"#,
+            r#"INSERT INTO "User" ("id", "name", "email", "emailVerified", "disabled", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, 0, $5, $6)"#,
         )
         .bind(&uid)
         .bind(&display)
@@ -457,7 +457,7 @@ pub async fn process_saml_acs(
     // Issue a short-lived one-time completion ticket.
     let ticket = random_token(24);
     let ticket_key = format!("ticket:{}", sha256_hex(&ticket));
-    sqlx::query(r#"INSERT INTO "SamlSeen" ("key", "value", "expiresAt") VALUES (?, ?, ?)"#)
+    sqlx::query(r#"INSERT INTO "SamlSeen" ("key", "value", "expiresAt") VALUES ($1, $2, $3)"#)
         .bind(&ticket_key)
         .bind(&user_id)
         .bind(now + 5 * 60 * 1000)
@@ -482,7 +482,7 @@ pub async fn complete_saml_login(db: &Database, ticket: &str) -> DomainResult<Au
 
     let mut tx = db.begin_write().await?;
     let row: Option<(String, i64)> =
-        sqlx::query_as(r#"SELECT "value", "expiresAt" FROM "SamlSeen" WHERE "key" = ?"#)
+        sqlx::query_as(r#"SELECT "value", "expiresAt" FROM "SamlSeen" WHERE "key" = $1"#)
             .bind(&ticket_key)
             .fetch_optional(tx.conn())
             .await
@@ -492,7 +492,7 @@ pub async fn complete_saml_login(db: &Database, ticket: &str) -> DomainResult<Au
             "Invalid or already-used SAML completion ticket",
         ));
     };
-    sqlx::query(r#"DELETE FROM "SamlSeen" WHERE "key" = ?"#)
+    sqlx::query(r#"DELETE FROM "SamlSeen" WHERE "key" = $1"#)
         .bind(&ticket_key)
         .execute(tx.conn())
         .await
@@ -504,7 +504,7 @@ pub async fn complete_saml_login(db: &Database, ticket: &str) -> DomainResult<Au
     }
 
     let disabled: Option<(i64,)> =
-        sqlx::query_as(r#"SELECT "disabled" FROM "User" WHERE "id" = ?"#)
+        sqlx::query_as(r#"SELECT "disabled" FROM "User" WHERE "id" = $1"#)
             .bind(&user_id)
             .fetch_optional(db.reader())
             .await
@@ -725,7 +725,7 @@ pub async fn start_sso_signin(
 
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        r#"INSERT INTO "AuthCeremony" ("digest", "kind", "userId", "state", "expiresAt") VALUES (?, ?, NULL, ?, ?)"#,
+        r#"INSERT INTO "AuthCeremony" ("digest", "kind", "userId", "state", "expiresAt") VALUES ($1, $2, NULL, $3, $4)"#,
     )
     .bind(&state_hash)
     .bind(provider)
@@ -776,7 +776,7 @@ pub async fn complete_sso_callback(
     // Atomically consume AuthCeremony state BEFORE any network I/O.
     let mut tx = db.begin_write().await?;
     let row: Option<(String, i64)> = sqlx::query_as(
-        r#"DELETE FROM "AuthCeremony" WHERE "digest" = ? AND "kind" = ? RETURNING "state", "expiresAt""#,
+        r#"DELETE FROM "AuthCeremony" WHERE "digest" = $1 AND "kind" = $2 RETURNING "state", "expiresAt""#,
     )
     .bind(&state_hash)
     .bind(provider)
@@ -796,7 +796,7 @@ pub async fn complete_sso_callback(
     let ceremony: SsoCeremonyState = serde_json::from_str(&raw_state)
         .map_err(|_| DomainError::unauthorized("Corrupted SSO ceremony state"))?;
 
-    // Resolve verified identity either via real OAuth2/OIDC code exchange (outside SQLite write tx)
+    // Resolve verified identity either via real OAuth2/OIDC code exchange (outside PostgreSQL write tx)
     // or signed test-IdP callback payload when `code` is omitted.
     let (provider_account_id, clean_email, display_name) = if let Some(code) = input
         .code
@@ -837,7 +837,7 @@ pub async fn complete_sso_callback(
 
     let mut tx = db.begin_write().await?;
     let linked_user: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "userId" FROM "Account" WHERE "provider" = ? AND "providerAccountId" = ?"#,
+        r#"SELECT "userId" FROM "Account" WHERE "provider" = $1 AND "providerAccountId" = $2"#,
     )
     .bind(provider)
     .bind(&provider_account_id)
@@ -849,7 +849,7 @@ pub async fn complete_sso_callback(
         uid
     } else {
         let by_email: Option<(String,)> =
-            sqlx::query_as(r#"SELECT "id" FROM "User" WHERE lower("email") = ?"#)
+            sqlx::query_as(r#"SELECT "id" FROM "User" WHERE lower("email") = $1"#)
                 .bind(&clean_email)
                 .fetch_optional(tx.conn())
                 .await
@@ -862,7 +862,7 @@ pub async fn complete_sso_callback(
                 .clone()
                 .unwrap_or_else(|| clean_email.split('@').next().unwrap_or("User").to_string());
             sqlx::query(
-                r#"INSERT INTO "User" ("id", "name", "email", "emailVerified", "disabled", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, 0, ?, ?)"#,
+                r#"INSERT INTO "User" ("id", "name", "email", "emailVerified", "disabled", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, 0, $5, $6)"#,
             )
             .bind(&new_uid)
             .bind(&display)
@@ -877,7 +877,7 @@ pub async fn complete_sso_callback(
         };
 
         sqlx::query(
-            r#"INSERT INTO "Account" ("id", "userId", "type", "provider", "providerAccountId") VALUES (?, ?, 'oauth', ?, ?)"#,
+            r#"INSERT INTO "Account" ("id", "userId", "type", "provider", "providerAccountId") VALUES ($1, $2, 'oauth', $3, $4)"#,
         )
         .bind(new_id())
         .bind(&uid)
@@ -889,7 +889,7 @@ pub async fn complete_sso_callback(
         uid
     };
 
-    let disabled: (i64,) = sqlx::query_as(r#"SELECT "disabled" FROM "User" WHERE "id" = ?"#)
+    let disabled: (i64,) = sqlx::query_as(r#"SELECT "disabled" FROM "User" WHERE "id" = $1"#)
         .bind(&user_id)
         .fetch_one(tx.conn())
         .await
@@ -1096,7 +1096,7 @@ async fn resolve_sso_provider_config(
     }
 
     let row: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "ciphertext" FROM "IntegrationCredential" WHERE lower("provider") = ? ORDER BY "updatedAt" DESC LIMIT 1"#,
+        r#"SELECT "ciphertext" FROM "IntegrationCredential" WHERE lower("provider") = $1 ORDER BY "updatedAt" DESC LIMIT 1"#,
     )
     .bind(provider)
     .fetch_optional(db.reader())

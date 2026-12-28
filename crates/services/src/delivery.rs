@@ -54,7 +54,7 @@ impl MailAdapter {
         let now = now_ms();
         let mut tx = app.db.begin_write().await?;
         sqlx::query(
-            r#"DELETE FROM "VerificationToken" WHERE "resetUserId" IS NOT NULL AND "expires" <= ?"#,
+            r#"DELETE FROM "VerificationToken" WHERE "resetUserId" IS NOT NULL AND "expires" <= $1"#,
         )
         .bind(now)
         .execute(tx.conn())
@@ -62,13 +62,13 @@ impl MailAdapter {
         .map_err(|_| unavailable())?;
         let next: Option<(String, String)> = sqlx::query_as(
             r#"
-            UPDATE "ResetDelivery" SET "attempts"="attempts"+1,"nextAttempt"=?
+            UPDATE "ResetDelivery" SET "attempts"="attempts"+1,"nextAttempt"=$1
             WHERE "id" = (SELECT d."id" FROM "ResetDelivery" d
               JOIN "VerificationToken" v ON v."token"=d."tokenHash"
               JOIN "User" u ON v."resetUserId"=u."id"
-              WHERE d."nextAttempt"<=? AND d."attempts"<10
+              WHERE d."nextAttempt"<=$2 AND d."attempts"<10
               AND v."identifier"='reset:' || lower(u."email")
-              ORDER BY d."nextAttempt",d."id" LIMIT 1)
+              ORDER BY d."nextAttempt",d."id" LIMIT 1 FOR UPDATE OF d SKIP LOCKED)
             RETURNING "id","payload""#,
         )
         .bind(now + 60_000)
@@ -95,7 +95,7 @@ impl MailAdapter {
             return Err(unavailable());
         }
         let mut tx = app.db.begin_write().await?;
-        sqlx::query(r#"DELETE FROM "ResetDelivery" WHERE "id"=?"#)
+        sqlx::query(r#"DELETE FROM "ResetDelivery" WHERE "id"=$1"#)
             .bind(id)
             .execute(tx.conn())
             .await
@@ -120,7 +120,7 @@ pub(crate) async fn queue_inbox_tx(
     now: i64,
 ) -> DomainResult<()> {
     let mode: Option<String> = sqlx::query_scalar(
-        r#"SELECT emailMode FROM NotificationPreference WHERE userId=? AND emailMode<>'off'"#,
+        r#"SELECT "emailMode" FROM "NotificationPreference" WHERE "userId"=$1 AND "emailMode"<>'off'"#,
     )
     .bind(user)
     .fetch_optional(tx.conn())
@@ -137,10 +137,10 @@ pub(crate) async fn queue_inbox_tx(
     };
     let payload = serde_json::json!({"team":team,"notice":id,"start":start,"mode":mode});
     sqlx::query(r#"
-        INSERT INTO OutboundDelivery (id,workspaceId,channel,recipient,dedupeKey,nextAttemptAt,payloadJson,createdAt,updatedAt)
-        SELECT ?,t.workspaceId,?,?,?,?,?,?,? FROM Team t JOIN Membership m ON m.teamId=t.id AND m.userId=?
-        WHERE t.id=? AND t.workspaceId IS NOT NULL
-        ON CONFLICT(workspaceId,channel,dedupeKey) DO NOTHING
+        INSERT INTO "OutboundDelivery" (id,"workspaceId",channel,recipient,"dedupeKey","nextAttemptAt","payloadJson","createdAt","updatedAt")
+        SELECT $1,t."workspaceId",$2,$3,$4,$5,$6,$7,$8 FROM "Team" t JOIN "Membership" m ON m."teamId"=t.id AND m."userId"=$9
+        WHERE t.id=$10 AND t."workspaceId" IS NOT NULL
+        ON CONFLICT("workspaceId",channel,"dedupeKey") DO NOTHING
     "#).bind(verk_domain::new_id()).bind(channel).bind(user).bind(key)
       .bind(if daily{start+DAY}else{now}).bind(payload.to_string()).bind(now).bind(now).bind(user).bind(team)
       .execute(tx.conn()).await.map_err(delivery_error)?;
@@ -152,10 +152,10 @@ impl MailAdapter {
         let now = now_ms();
         let mut tx = app.db.begin_write().await?;
         let next:Option<(String,String,i64)>=sqlx::query_as(r#"
-            UPDATE OutboundDelivery SET status='sending',attempts=attempts+1,nextAttemptAt=?,updatedAt=?
-            WHERE id=(SELECT id FROM OutboundDelivery WHERE status IN ('sending','pending')
-              AND channel IN ('mail','digest') AND dedupeKey LIKE 'inbox:%' AND nextAttemptAt<=?
-              ORDER BY nextAttemptAt,id LIMIT 1)
+            UPDATE "OutboundDelivery" SET status='sending',attempts=attempts+1,"nextAttemptAt"=$1,"updatedAt"=$2
+            WHERE id=(SELECT id FROM "OutboundDelivery" WHERE status IN ('sending','pending')
+              AND channel IN ('mail','digest') AND "dedupeKey" LIKE 'inbox:%' AND "nextAttemptAt"<=$3
+              ORDER BY "nextAttemptAt",id LIMIT 1 FOR UPDATE SKIP LOCKED)
             RETURNING id,channel,attempts
         "#).bind(now+60000).bind(now).bind(now).fetch_optional(tx.conn()).await.map_err(delivery_error)?;
         let Some((id, channel, attempt)) = next else {
@@ -164,24 +164,24 @@ impl MailAdapter {
         };
         // Re-evaluate authorization, mutes, snoozes and read state on every retry.
         let recipient:Option<(String,i64)>=sqlx::query_as(r#"
-            SELECT u.email,count(*) FROM OutboundDelivery d
-            JOIN "User" u ON u.id=d.recipient AND u.disabled=0 AND u.emailVerified IS NOT NULL
-            JOIN NotificationPreference p ON p.userId=u.id AND p.emailMode=json_extract(d.payloadJson,'$.mode')
-            JOIN Team t ON t.id=json_extract(d.payloadJson,'$.team') AND t.workspaceId=d.workspaceId
-            JOIN Membership m ON m.userId=u.id AND m.teamId=t.id
-            JOIN Notification n ON n.userId=u.id AND n.teamId=t.id
-            LEFT JOIN Issue i ON i.id=n.issueId AND i.teamId=t.id
-            WHERE d.id=? AND n.readAt IS NULL AND n.archivedAt IS NULL
-              AND (n.snoozedUntil IS NULL OR n.snoozedUntil<=?)
-              AND ((d.channel='mail' AND n.id=json_extract(d.payloadJson,'$.notice'))
-               OR (d.channel='digest' AND n.createdAt>=json_extract(d.payloadJson,'$.start')
-                AND n.createdAt<json_extract(d.payloadJson,'$.start')+86400000 AND n.createdAt>=d.createdAt))
-              AND NOT EXISTS(SELECT 1 FROM json_each(p.mutedTypes) WHERE upper(value) IN ('*',n.type))
-              AND NOT EXISTS(SELECT 1 FROM json_each(p.emailMuted) WHERE upper(value) IN ('*',n.type))
-              AND (n.issueId IS NULL OR (i.id IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM IssueDeletion x WHERE x.issueId=i.id AND x.purgedAt IS NULL)
-                AND (i.visibility<>'RESTRICTED' OR m.role IN ('ADMIN','OWNER') OR u.id IN (i.creatorId,i.assigneeId))
-                AND (m.role<>'GUEST' OR json_array_length(m.guestProjectIds)=0 OR i.projectId IN (SELECT value FROM json_each(m.guestProjectIds)))))
+            SELECT u.email,count(*) FROM "OutboundDelivery" d
+            JOIN "User" u ON u.id=d.recipient AND u.disabled=0 AND u."emailVerified" IS NOT NULL
+            JOIN "NotificationPreference" p ON p."userId"=u.id AND p."emailMode"=(d."payloadJson"::jsonb->>'mode')
+            JOIN "Team" t ON t.id=(d."payloadJson"::jsonb->>'team') AND t."workspaceId"=d."workspaceId"
+            JOIN "Membership" m ON m."userId"=u.id AND m."teamId"=t.id
+            JOIN "Notification" n ON n."userId"=u.id AND n."teamId"=t.id
+            LEFT JOIN "Issue" i ON i.id=n."issueId" AND i."teamId"=t.id
+            WHERE d.id=$1 AND n."readAt" IS NULL AND n."archivedAt" IS NULL
+              AND (n."snoozedUntil" IS NULL OR n."snoozedUntil"<=$2)
+              AND ((d.channel='mail' AND n.id=(d."payloadJson"::jsonb->>'notice'))
+               OR (d.channel='digest' AND n."createdAt">=(d."payloadJson"::jsonb->>'start')::bigint
+                AND n."createdAt"<(d."payloadJson"::jsonb->>'start')::bigint+86400000 AND n."createdAt">=d."createdAt"))
+              AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(p."mutedTypes"::jsonb) AS elements(value) WHERE upper(value) IN ('*',n.type))
+              AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(p."emailMuted"::jsonb) AS elements(value) WHERE upper(value) IN ('*',n.type))
+              AND (n."issueId" IS NULL OR (i.id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM "IssueDeletion" x WHERE x."issueId"=i.id AND x."purgedAt" IS NULL)
+                AND (i.visibility<>'RESTRICTED' OR m.role IN ('ADMIN','OWNER') OR u.id IN (i."creatorId",i."assigneeId"))
+                AND (m.role<>'GUEST' OR jsonb_array_length(m."guestProjectIds"::jsonb)=0 OR i."projectId" IN (SELECT value FROM jsonb_array_elements_text(m."guestProjectIds"::jsonb) AS elements(value)))))
             GROUP BY u.id,u.email
         "#).bind(&id).bind(now).fetch_optional(tx.conn()).await.map_err(delivery_error)?;
         tx.commit().await?;
@@ -217,8 +217,8 @@ impl MailAdapter {
         let finished = now_ms();
         let retry =
             (status == "pending").then(|| finished + 30_000 * (1i64 << attempt.clamp(0, 7)));
-        sqlx::query(r#"UPDATE OutboundDelivery SET status=?,nextAttemptAt=?,deliveredAt=?,updatedAt=?,lastError=?
-            WHERE id=? AND status='sending' AND attempts=?"#)
+        sqlx::query(r#"UPDATE "OutboundDelivery" SET status=$1,"nextAttemptAt"=$2,"deliveredAt"=$3,"updatedAt"=$4,"lastError"=$5
+            WHERE id=$6 AND status='sending' AND attempts=$7"#)
             .bind(status).bind(retry).bind((status=="sent").then_some(finished)).bind(finished)
             .bind(matches!(status,"pending"|"failed").then_some("Relay delivery failed"))
             .bind(id).bind(attempt).execute(tx.conn()).await.map_err(delivery_error)?;
@@ -235,7 +235,7 @@ mod tests {
 
     #[tokio::test]
     async fn mail_retries_reuse_the_receipt_and_release_the_database() {
-        let app = AppServices::initialize_in_memory().await.unwrap();
+        let app = AppServices::initialize_test().await.unwrap();
         let email = "alice@example.test";
         crate::auth::register_user(&app.db, "Alice", email, "test-password")
             .await

@@ -1,0 +1,213 @@
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Navigate, useLocation } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { apiFetch, invokeTauri } from "../lib/api";
+import { DesktopTitlebar } from "./DesktopTitlebar";
+
+const fragment = new URLSearchParams(location.hash.slice(1)).get("verk-setup");
+if (fragment && /^[a-f0-9]{64}$/.test(fragment)) {
+  sessionStorage.setItem("verk.setup", fragment);
+  history.replaceState(null, "", location.pathname + location.search);
+}
+const ticket = sessionStorage.getItem("verk.setup");
+export const personal = Boolean(ticket) || location.port === "23817";
+export const launchingWindow = Boolean(ticket);
+
+type Result = {
+  ready?: boolean;
+  email?: string;
+  saved?: boolean;
+  failed?: boolean;
+  url?: string;
+  authorizeStorage?: boolean;
+  needsDesktop?: boolean;
+  error?: string;
+};
+async function setup(path: string, data?: unknown): Promise<Result> {
+  const response = await fetch("/api/setup/" + path, {
+    method: data === undefined ? "GET" : "POST",
+    cache: "no-store",
+    headers: { "X-Verk-Setup": ticket ?? "", "Content-Type": "application/json" },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  });
+  if (response.status === 204) return {};
+  const result: Result = await response.json();
+  if (!response.ok) throw new Error(result.error ?? "Connection failed. Check your settings.");
+  return result;
+}
+
+export async function disconnect() {
+  await setup("disconnect", {});
+  sessionStorage.removeItem("verk.setup");
+  location.replace("/?disconnected");
+}
+
+const inputStyle = "mt-1 block w-full rounded-md border border-separator bg-field-background px-3 py-2 text-[13px] text-foreground focus:border-accent focus:outline-none";
+const primary = "w-full rounded-md bg-accent px-4 py-2.5 text-[13px] font-semibold text-accent-foreground disabled:opacity-60";
+const secondary = "rounded-md border border-separator bg-surface px-3 py-2 text-[13px] text-foreground hover:bg-default";
+type Step = "loading" | "google" | "waiting" | "urls" | "storage" | "resume" | "ready";
+
+export function CloudGate({ children }: { children: ReactNode }) {
+  const [step, setStep] = useState<Step>(ticket ? "loading" : "ready");
+  const [email, setEmail] = useState("");
+  const [db, setDb] = useState("");
+  const [storageUrl, setStorageUrl] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const open = useCallback((result: Result) => {
+    if (result.saved === false) setNotice("This session is temporary. Unlock your system keychain to remember this device.");
+    setDb("");
+    setStorageUrl("");
+    setStep("ready");
+  }, []);
+  useEffect(() => {
+    if (!ticket || location.search === "?disconnected" || (step !== "loading" && step !== "waiting")) return;
+    let cancelled = false;
+    let timer: number;
+    const poll = async () => {
+      try {
+        const r = await setup("status");
+        if (cancelled) return;
+        if (r.ready) return open(r);
+        if (r.needsDesktop) throw new Error("Reopen Verk from the desktop to connect.");
+        if (r.email) { setEmail(r.email); setStep("urls"); return; }
+        if (r.failed && step === "waiting") throw new Error("Google sign-in was cancelled or expired.");
+        if (step === "waiting") {
+          timer = window.setTimeout(poll, 1200);
+          return;
+        }
+        if (r.saved) {
+          const result = await setup("resume", {});
+          if (!cancelled) open(result);
+        } else setStep("google");
+      } catch (e) {
+        if (cancelled) return;
+        setError(e instanceof Error ? e.message : "Could not connect.");
+        setStep(step === "waiting" ? "google" : "resume");
+      }
+    };
+    void poll();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [step, open]);
+
+  async function signIn() {
+    setError(""); setBusy(true);
+    try {
+      const { url } = await setup("google", {});
+      if (!url || new URL(url).origin !== "https://accounts.google.com") throw new Error("Invalid Google sign-in address.");
+      if (await invokeTauri("open_external_link", { url }) === null && !("__TAURI_INTERNALS__" in window)) {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+      setStep("waiting");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not open Google."); }
+    finally { setBusy(false); }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true); setError("");
+    try {
+      const parsed = new URL(storageUrl.trim());
+      const bucket = parsed.protocol === "s3:" ? parsed.hostname : parsed.pathname.split("/").filter(Boolean)[0] ?? parsed.hostname.split(".s3.")[0];
+      const result = await setup("connect", {
+        databaseUrl: db.trim(), storageUrl: storageUrl.trim(),
+        recoveryKey: form.get("recovery"),
+        storage: step === "storage" ? {
+          bucket, endpoint: form.get("endpoint"), region: form.get("region"),
+          accessKey: form.get("access"), secretKey: form.get("secret"),
+          pathStyle: form.has("pathStyle"),
+        } : undefined,
+      });
+      if (result.authorizeStorage) setStep("storage");
+      else if (result.ready) open(result);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not connect."); }
+    finally { setBusy(false); }
+  }
+
+  if (location.search === "?disconnected") return <><DesktopTitlebar /><main className="grid h-full place-items-center">Disconnected. Restart Verk to sign in.</main></>;
+  if (step === "ready") return <>{notice && <div role="status" className="bg-warning-soft p-2 text-warning-soft-foreground">{notice}</div>}{personal && <LiveUpdates />}{children}</>;
+  return <div className="flex h-dvh flex-col bg-background text-foreground">
+    <DesktopTitlebar />
+    <main className="grid flex-1 place-items-center overflow-auto p-6">
+      <section className="w-full max-w-md rounded-xl border border-separator bg-surface p-8 shadow-sm">
+        <div className="mb-6 flex items-center gap-2 text-[16px] font-semibold"><span aria-hidden className="grid size-7 place-items-center rounded-lg bg-accent text-accent-foreground">V</span> Verk</div>
+        {step === "loading" && <p role="status">Connecting your workspace…</p>}
+        {(step === "google" || step === "waiting" || step === "resume") && <>
+          <h1 className="text-xl font-semibold">{step === "resume" ? "Reconnect your workspace" : "Welcome to Verk"}</h1>
+          <p className="mb-6 mt-2 text-[13px] leading-relaxed text-muted">Your issues live in PostgreSQL and your files in private S3 storage. Google Drive stores a recovery key in Verk’s hidden app folder.</p>
+          {step === "resume" && <button className={primary + " mb-3"} onClick={() => { setError(""); setStep("loading"); }}>Retry connection</button>}
+          {step === "waiting" && <p role="status" className="mb-3 text-[13px]">Complete sign-in in your browser, then return here.</p>}
+          <button className={secondary + " w-full font-medium"} disabled={busy} onClick={() => void signIn()}>{step === "waiting" ? "Open Google again" : "Continue with Google"}</button>
+        </>}
+        {(step === "urls" || step === "storage") && <form onSubmit={submit} autoComplete="off" className="space-y-4 text-[13px]">
+          <h1 className="text-xl font-semibold">{step === "urls" ? "Connect your workspace" : "Authorize storage"}</h1>
+          <p className="flex justify-between gap-2 text-muted"><span className="truncate">{email}</span><button type="button" className="shrink-0 text-accent" onClick={() => void signIn()}>Switch account</button></p>
+          {step === "urls" ? <>
+            <label className="block">PostgreSQL URL<input className={inputStyle} type="password" autoComplete="new-password" placeholder="postgresql://…" value={db} onChange={e=>setDb(e.target.value)} required /></label>
+            <p className="text-[12px] text-muted">Use a direct connection. Keep this URL private because it grants database access.</p>
+            <label className="block">S3 storage URL<input className={inputStyle} placeholder="s3://my-verk-storage" value={storageUrl} onChange={e=>setStorageUrl(e.target.value)} required /></label>
+            <details><summary className="cursor-pointer text-muted">Recover with an offline key</summary><input aria-label="Recovery key" type="password" name="recovery" className={inputStyle} /></details>
+          </> : <>
+            <p className="text-muted">One-time setup for {storageUrl}. Verk encrypts these credentials for your other computers.</p>
+            <label className="block">Endpoint<input className={inputStyle} name="endpoint" type="url" placeholder="https://s3.us-east-1.amazonaws.com" required /></label>
+            <label className="block">Region<input className={inputStyle} name="region" placeholder="us-east-1 or auto" required /></label>
+            <label className="block">Access key ID<input className={inputStyle} name="access" type="password" required /></label>
+            <label className="block">Secret access key<input className={inputStyle} name="secret" type="password" autoComplete="new-password" required /></label>
+            <label className="flex gap-2"><input name="pathStyle" type="checkbox" defaultChecked />Use path-style addressing</label>
+            <button type="button" className="text-accent" onClick={()=>setStep("urls")}>Back to connection details</button>
+          </>}
+          <button disabled={busy} className={primary}>{busy ? "Connecting…" : step === "urls" ? "Connect workspace" : "Finish setup"}</button>
+        </form>}
+        {error && <p role="alert" className="mt-4 text-[13px] text-danger">{error}</p>}
+      </section>
+    </main>
+  </div>;
+}
+
+export function WorkspaceHome() {
+  const { state } = useLocation();
+  const {data, isError, refetch} = useQuery({
+    queryKey: ["me"],
+    queryFn: () => apiFetch<{ teams: {slug:string}[]; workspaces:{id:string}[] }>("/api/auth/me"),
+    retry: false,
+  });
+  if (isError) return <main className="m-auto grid gap-3">
+    <p>Unable to open your workspace. Check your connection or sign in again.</p>
+    <button className={primary} onClick={() => void refetch()}>Retry</button>
+    {launchingWindow ? <button className={secondary} onClick={() => void disconnect()}>Disconnect this computer</button>
+      : <p>Sign in from the main Verk window on this computer.</p>}
+  </main>;
+  if (!data) return <p role="status" className="m-auto">Opening workspace…</p>;
+  const target = data.teams[0] ? "/t/" + data.teams[0].slug + "/issues"
+    : data.workspaces[0] ? "/w/" + data.workspaces[0].id + "/directory" : "/onboarding";
+  const identifier = state?.identifier;
+  return <Navigate replace to={typeof identifier === "string" && /^[a-z0-9_]+-[1-9]\d*$/i.test(identifier)
+    ? "/resolve/issue/" + identifier : target} />;
+}
+
+function LiveUpdates() {
+  const queries = useQueryClient();
+  const [down, setDown] = useState(false);
+  useEffect(() => {
+    let stopped = false, failures = 0, retry = 0, refresh = 0;
+    let socket: WebSocket;
+    function connect() {
+      socket = new WebSocket("ws://" + location.host + "/api/events/ws");
+      socket.onopen = () => { failures = 0; setDown(false); };
+      socket.onmessage = () => {
+        if (!refresh) refresh = window.setTimeout(() => { refresh = 0; void queries.invalidateQueries({refetchType:"active"}); }, 300);
+      };
+      socket.onclose = () => {
+        if (stopped) return;
+        setDown(true);
+        retry = window.setTimeout(connect, Math.min(30000, 1000 * 2 ** failures++));
+      };
+    }
+    connect();
+    return () => { stopped = true; clearTimeout(retry); clearTimeout(refresh); socket.close(); };
+  }, [queries]);
+  return down ? <div className="fixed bottom-4 left-4 z-50 rounded-lg bg-warning-soft p-3 text-warning-soft-foreground" role="status">Live updates disconnected. Reconnecting…</div> : null;
+}

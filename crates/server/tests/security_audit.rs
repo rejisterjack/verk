@@ -44,7 +44,7 @@ async fn call_raw(
 /// 2. Diagnostics JSON and redacted diagnostics ZIP bundle contain zero secrets.
 #[tokio::test]
 async fn loopback_auth_and_zero_secret_diagnostics_audit() {
-    let mut services = AppServices::initialize_in_memory().await.unwrap();
+    let mut services = AppServices::initialize_test().await.unwrap();
     std::sync::Arc::make_mut(&mut services.config).webhook_allow_private = true;
     let app = build_router(services.clone());
 
@@ -160,7 +160,7 @@ async fn loopback_auth_and_zero_secret_diagnostics_audit() {
     let diag_str = String::from_utf8(diag_bytes).unwrap();
     let diagnostics: Value = serde_json::from_str(&diag_str).unwrap();
     assert!(diagnostics["storage"].get("root").is_none());
-    assert!(!diag_str.contains(services.storage.root().to_string_lossy().as_ref()));
+    assert!(!diag_str.contains("verk/test/"));
     for secret in forbidden_secrets {
         assert!(
             !diag_str.contains(secret),
@@ -195,7 +195,7 @@ async fn loopback_auth_and_zero_secret_diagnostics_audit() {
     let mut entry = archive.by_name("diagnostics.json").unwrap();
     let mut content = String::new();
     entry.read_to_string(&mut content).unwrap();
-    assert!(!content.contains(services.storage.root().to_string_lossy().as_ref()));
+    assert!(!content.contains("verk/test/"));
     for secret in forbidden_secrets {
         assert!(
             !content.contains(secret),

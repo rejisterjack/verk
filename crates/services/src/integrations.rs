@@ -127,7 +127,7 @@ async fn webhook_json(db: &Database, team_id: &str, webhook_id: &str) -> DomainR
     )> = sqlx::query_as(
         r#"
         SELECT "id", "url", "label", "events", "format", "disabledAt", "createdAt", "updatedAt"
-        FROM "Webhook" WHERE "teamId" = ? AND "id" = ?
+        FROM "Webhook" WHERE "teamId" = $1 AND "id" = $2
         "#,
     )
     .bind(team_id)
@@ -165,7 +165,7 @@ pub async fn list_webhooks(db: &Database, actor: &TeamActor) -> DomainResult<Vec
         r#"
             SELECT "id", "url", "label", "events", "format", "disabledAt", "createdAt"
             FROM "Webhook"
-            WHERE "teamId" = ?
+            WHERE "teamId" = $1
             ORDER BY "createdAt" DESC
             "#,
     )
@@ -224,7 +224,7 @@ pub async fn create_webhook(
         r#"
         INSERT INTO "Webhook"
             ("id", "teamId", "url", "label", "secret", "events", "format", "createdById", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(&id)
@@ -290,7 +290,7 @@ pub async fn update_webhook(
     }
 
     let current: Option<(String, Option<String>, String, String)> = sqlx::query_as(
-        r#"SELECT "url", "label", "events", "format" FROM "Webhook" WHERE "teamId" = ? AND "id" = ?"#,
+        r#"SELECT "url", "label", "events", "format" FROM "Webhook" WHERE "teamId" = $1 AND "id" = $2"#,
     )
     .bind(&actor.team_id)
     .bind(webhook_id)
@@ -312,8 +312,8 @@ pub async fn update_webhook(
     let result = sqlx::query(
         r#"
         UPDATE "Webhook"
-        SET "url" = ?, "label" = ?, "events" = ?, "format" = ?, "updatedAt" = ?
-        WHERE "teamId" = ? AND "id" = ?
+        SET "url" = $1, "label" = $2, "events" = $3, "format" = $4, "updatedAt" = $5
+        WHERE "teamId" = $6 AND "id" = $7
         "#,
     )
     .bind(next_url)
@@ -345,8 +345,8 @@ pub async fn set_webhook_enabled(
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
         r#"
-        UPDATE "Webhook" SET "disabledAt" = ?, "updatedAt" = ?
-        WHERE "teamId" = ? AND "id" = ?
+        UPDATE "Webhook" SET "disabledAt" = $1, "updatedAt" = $2
+        WHERE "teamId" = $3 AND "id" = $4
         "#,
     )
     .bind((!enabled).then_some(now))
@@ -374,7 +374,7 @@ pub async fn rotate_webhook_secret(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
-        r#"UPDATE "Webhook" SET "secret" = ?, "updatedAt" = ? WHERE "teamId" = ? AND "id" = ?"#,
+        r#"UPDATE "Webhook" SET "secret" = $1, "updatedAt" = $2 WHERE "teamId" = $3 AND "id" = $4"#,
     )
     .bind(&secret)
     .bind(now)
@@ -398,7 +398,7 @@ pub async fn delete_webhook(
     actor.principal.require_scope("webhooks:write")?;
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
-    let result = sqlx::query(r#"DELETE FROM "Webhook" WHERE "id" = ? AND "teamId" = ?"#)
+    let result = sqlx::query(r#"DELETE FROM "Webhook" WHERE "id" = $1 AND "teamId" = $2"#)
         .bind(webhook_id)
         .bind(&actor.team_id)
         .execute(tx.conn())
@@ -418,7 +418,7 @@ pub async fn dispatch_webhooks_for_event(
     allow_private: bool,
 ) -> DomainResult<()> {
     let mut tx = db.begin_write().await?;
-    let hooks:Vec<(String,String,String,String)>=sqlx::query_as("SELECT id,events,format,resourceTypes FROM Webhook WHERE teamId=? AND disabledAt IS NULL ORDER BY id")
+    let hooks:Vec<(String,String,String,String)>=sqlx::query_as(r#"SELECT id,events,format,"resourceTypes" FROM "Webhook" WHERE "teamId"=$1 AND "disabledAt" IS NULL ORDER BY id"#)
        .bind(&event.team_id).fetch_all(tx.conn()).await.map_err(delivery_sql)?;
     let mut queued = vec![];
     for (hook, events, format, resources) in hooks {
@@ -447,7 +447,7 @@ pub async fn dispatch_webhooks_for_event(
         );
         let id = new_id();
         let now = now_ms();
-        let result=sqlx::query("INSERT INTO WebhookDelivery(id,teamId,webhookId,event,body,eventId,linearEvent,nextAttemptAt,createdAt) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(webhookId,eventId) DO NOTHING")
+        let result=sqlx::query(r#"INSERT INTO "WebhookDelivery"(id,"teamId","webhookId",event,body,"eventId","linearEvent","nextAttemptAt","createdAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT("webhookId","eventId") DO NOTHING"#)
             .bind(&id).bind(&event.team_id).bind(hook).bind(&event.event_type).bind(body).bind(&event.id).bind(linear).bind(now).bind(now)
             .execute(tx.conn()).await.map_err(delivery_sql)?;
         if result.rows_affected() == 1 {
@@ -476,10 +476,10 @@ pub async fn retry_due_webhook_deliveries(
 ) -> DomainResult<usize> {
     let now = now_ms();
     let mut tx = db.begin_write().await?;
-    sqlx::query("UPDATE WebhookDelivery SET status=CASE WHEN attempts>=6 THEN 'failed' ELSE 'pending' END,lastError='Interrupted attempt' WHERE status='processing' AND nextAttemptAt<=? AND (? IS NULL OR teamId=?)")
+    sqlx::query(r#"UPDATE "WebhookDelivery" SET status=CASE WHEN attempts>=6 THEN 'failed' ELSE 'pending' END,"lastError"='Interrupted attempt' WHERE status='processing' AND "nextAttemptAt"<=$1 AND ($2::text IS NULL OR "teamId"=$3)"#)
         .bind(now).bind(team).bind(team).execute(tx.conn()).await.map_err(delivery_sql)?;
-    let rows:Vec<(String,String)>=sqlx::query_as("SELECT d.id,d.teamId FROM WebhookDelivery d JOIN Webhook w ON w.id=d.webhookId AND w.teamId=d.teamId JOIN Team t ON t.id=w.teamId LEFT JOIN WorkspaceControl c ON c.workspaceId=t.workspaceId
-        WHERE d.status='pending' AND d.nextAttemptAt<=? AND d.attempts<6 AND w.disabledAt IS NULL AND COALESCE(c.outboundEffects,1)=1 AND (? IS NULL OR d.teamId=?) ORDER BY d.nextAttemptAt,d.id LIMIT 50")
+    let rows:Vec<(String,String)>=sqlx::query_as(r#"SELECT d.id,d."teamId" FROM "WebhookDelivery" d JOIN "Webhook" w ON w.id=d."webhookId" AND w."teamId"=d."teamId" JOIN "Team" t ON t.id=w."teamId" LEFT JOIN "WorkspaceControl" c ON c."workspaceId"=t."workspaceId"
+        WHERE d.status='pending' AND d."nextAttemptAt"<=$1 AND d.attempts<6 AND w."disabledAt" IS NULL AND COALESCE(c."outboundEffects",1)=1 AND ($2::text IS NULL OR d."teamId"=$3) ORDER BY d."nextAttemptAt",d.id LIMIT 50"#)
         .bind(now).bind(team).bind(team).fetch_all(tx.conn()).await.map_err(delivery_sql)?;
     tx.commit().await?;
     let mut count = 0;
@@ -511,14 +511,14 @@ async fn deliver(
 ) -> DomainResult<Value> {
     let mut tx = db.begin_write().await?;
     let now = now_ms();
-    let row:Option<(String,String,String,String,String,Option<String>,i64)>=sqlx::query_as("SELECT w.id,w.url,w.secret,d.event,d.body,d.linearEvent,d.attempts FROM WebhookDelivery d JOIN Webhook w ON w.id=d.webhookId AND w.teamId=d.teamId JOIN Team t ON t.id=w.teamId LEFT JOIN WorkspaceControl c ON c.workspaceId=t.workspaceId
-        WHERE d.id=? AND d.teamId=? AND w.disabledAt IS NULL AND COALESCE(c.outboundEffects,1)=1 AND d.status IN ('pending','failed')
-        AND (? OR (d.status='pending' AND d.nextAttemptAt<=? AND d.attempts<6))
-        AND EXISTS(SELECT 1 FROM json_each(w.events) WHERE value='*' OR value=d.event)")
+    let row:Option<(String,String,String,String,String,Option<String>,i64)>=sqlx::query_as(r#"SELECT w.id,w.url,w.secret,d.event,d.body,d."linearEvent",d.attempts FROM "WebhookDelivery" d JOIN "Webhook" w ON w.id=d."webhookId" AND w."teamId"=d."teamId" JOIN "Team" t ON t.id=w."teamId" LEFT JOIN "WorkspaceControl" c ON c."workspaceId"=t."workspaceId"
+        WHERE d.id=$1 AND d."teamId"=$2 AND w."disabledAt" IS NULL AND COALESCE(c."outboundEffects",1)=1 AND d.status IN ('pending','failed')
+        AND ($3 OR (d.status='pending' AND d."nextAttemptAt"<=$4 AND d.attempts<6))
+        AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.events::jsonb) AS elements(value) WHERE value='*' OR value=d.event)"#)
         .bind(id).bind(team).bind(manual).bind(now).fetch_optional(tx.conn()).await.map_err(delivery_sql)?;
     let Some((hook, url, secret, event, body, linear, previous)) = row else {
         let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM WebhookDelivery WHERE id=? AND teamId=?)",
+            r#"SELECT EXISTS(SELECT 1 FROM "WebhookDelivery" WHERE id=$1 AND "teamId"=$2)"#,
         )
         .bind(id)
         .bind(team)
@@ -532,14 +532,14 @@ async fn deliver(
         });
     };
     let attempts = previous + 1;
-    sqlx::query("UPDATE WebhookDelivery SET status='processing',attempts=?,nextAttemptAt=? WHERE id=? AND teamId=?")
+    sqlx::query(r#"UPDATE "WebhookDelivery" SET status='processing',attempts=$1,"nextAttemptAt"=$2 WHERE id=$3 AND "teamId"=$4"#)
         .bind(attempts).bind(now+60000).bind(id).bind(team).execute(tx.conn()).await.map_err(delivery_sql)?;
     tx.commit().await?;
     let target = resolve_webhook_target(&url, allow_private).await;
     let code = if let Ok(target) = target
         && let Ok(client) = webhook_client(&target)
     {
-        let authorized:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM WebhookDelivery d JOIN Webhook w ON w.id=d.webhookId AND w.teamId=d.teamId JOIN Team t ON t.id=w.teamId LEFT JOIN WorkspaceControl c ON c.workspaceId=t.workspaceId WHERE d.id=? AND d.teamId=? AND d.status='processing' AND d.attempts=? AND w.url=? AND w.secret=? AND w.disabledAt IS NULL AND COALESCE(c.outboundEffects,1)=1)")
+        let authorized:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "WebhookDelivery" d JOIN "Webhook" w ON w.id=d."webhookId" AND w."teamId"=d."teamId" JOIN "Team" t ON t.id=w."teamId" LEFT JOIN "WorkspaceControl" c ON c."workspaceId"=t."workspaceId" WHERE d.id=$1 AND d."teamId"=$2 AND d.status='processing' AND d.attempts=$3 AND w.url=$4 AND w.secret=$5 AND w."disabledAt" IS NULL AND COALESCE(c."outboundEffects",1)=1)"#)
           .bind(id).bind(team).bind(attempts).bind(&url).bind(&secret).fetch_one(db.reader()).await.map_err(delivery_sql)?;
         if !authorized {
             return Err(DomainError::conflict(
@@ -584,7 +584,7 @@ async fn deliver(
             .unwrap_or_else(|| "Target unavailable or delivery blocked".into())
     });
     let mut tx = db.begin_write().await?;
-    let updated=sqlx::query("UPDATE WebhookDelivery SET status=?,lastCode=?,lastError=?,deliveredAt=?,nextAttemptAt=? WHERE id=? AND teamId=? AND status='processing' AND attempts=?")
+    let updated=sqlx::query(r#"UPDATE "WebhookDelivery" SET status=$1,"lastCode"=$2,"lastError"=$3,"deliveredAt"=$4,"nextAttemptAt"=$5 WHERE id=$6 AND "teamId"=$7 AND status='processing' AND attempts=$8"#)
         .bind(status).bind(code).bind(&error).bind(success.then_some(finished)).bind(next).bind(id).bind(team).bind(attempts)
         .execute(tx.conn()).await.map_err(delivery_sql)?;
     if updated.rows_affected() != 1 {

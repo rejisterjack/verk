@@ -32,11 +32,11 @@ fn stale() -> DomainError {
     )
 }
 async fn active(tx: &mut WriteTx, actor: &TeamActor, grant: &str, now: i64) -> DomainResult<()> {
-    let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM AgentSkillInstall s
-        JOIN WorkspaceAiPolicy p ON p.workspaceId=s.workspaceId
-        WHERE s.id=? AND s.workspaceId=? AND s.skillName=? AND s.version=? AND s.grantedScopesJson=?
-        AND s.revokedAt IS NULL AND s.expiresAt>? AND p.enabled=1 AND p.provider='local' AND p.model='deterministic'
-        AND p.allowExternalProviders=0)")
+    let allowed:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "AgentSkillInstall" s
+        JOIN "WorkspaceAiPolicy" p ON p."workspaceId"=s."workspaceId"
+        WHERE s.id=$1 AND s."workspaceId"=$2 AND s."skillName"=$3 AND s.version=$4 AND s."grantedScopesJson"=$5
+        AND s."revokedAt" IS NULL AND s."expiresAt">$6 AND p.enabled=1 AND p.provider='local' AND p.model='deterministic'
+        AND p."allowExternalProviders"=0)"#)
         .bind(grant).bind(&actor.workspace_id).bind(NAME).bind(VERSION).bind(SCOPES).bind(now)
         .fetch_one(tx.conn()).await.map_err(storage)?;
     if !allowed {
@@ -51,15 +51,15 @@ pub async fn overview(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
     access(actor)?;
     let policy =
         crate::model_gateway::get_ai_policy(db, &actor.principal, &actor.workspace_id).await?;
-    let admin:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM WorkspaceMember WHERE workspaceId=? AND userId=? AND role IN ('ADMIN','OWNER'))").bind(&actor.workspace_id).bind(&actor.principal.user_id).fetch_one(db.reader()).await.map_err(storage)?;
-    let grant:Option<(String,i64)>=sqlx::query_as("SELECT id,expiresAt FROM AgentSkillInstall WHERE workspaceId=? AND skillName=? AND version=? AND grantedScopesJson=? AND revokedAt IS NULL AND expiresAt>?")
+    let admin:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "WorkspaceMember" WHERE "workspaceId"=$1 AND "userId"=$2 AND role IN ('ADMIN','OWNER'))"#).bind(&actor.workspace_id).bind(&actor.principal.user_id).fetch_one(db.reader()).await.map_err(storage)?;
+    let grant:Option<(String,i64)>=sqlx::query_as(r#"SELECT id,"expiresAt" FROM "AgentSkillInstall" WHERE "workspaceId"=$1 AND "skillName"=$2 AND version=$3 AND "grantedScopesJson"=$4 AND "revokedAt" IS NULL AND "expiresAt">$5"#)
         .bind(&actor.workspace_id).bind(NAME).bind(VERSION).bind(SCOPES).bind(now_ms()).fetch_optional(db.reader()).await.map_err(storage)?;
     let rows:Vec<(String,String,String,Option<String>,String,String,i64,i64,Option<String>,Option<String>,i64)>=sqlx::query_as(
-        "SELECT r.id,i.id,r.status,r.actorId,r.evidenceJson,r.validationLog,r.budgetCents,r.spentCents,r.decisionReason,r.decisionById,r.createdAt
-        FROM DelegatedAgentRun r JOIN Issue i ON i.id=r.issueId AND i.teamId=r.teamId
-        WHERE r.workspaceId=? AND r.teamId=? AND (r.actorId=? OR ?)
-        AND json_extract(r.evidenceJson,'$.skill')=? AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=i.id AND d.purgedAt IS NULL)
-        ORDER BY r.createdAt DESC,r.id DESC LIMIT 100")
+        r#"SELECT r.id,i.id,r.status,r."actorId",r."evidenceJson",r."validationLog",r."budgetCents",r."spentCents",r."decisionReason",r."decisionById",r."createdAt"
+        FROM "DelegatedAgentRun" r JOIN "Issue" i ON i.id=r."issueId" AND i."teamId"=r."teamId"
+        WHERE r."workspaceId"=$1 AND r."teamId"=$2 AND (r."actorId"=$3 OR $4)
+        AND (r."evidenceJson"::jsonb->>'skill')=$5 AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL)
+        ORDER BY r."createdAt" DESC,r.id DESC LIMIT 100"#)
         .bind(&actor.workspace_id).bind(&actor.team_id).bind(&actor.principal.user_id).bind(actor.role.satisfies(Role::Admin)).bind(NAME)
         .fetch_all(db.reader()).await.map_err(storage)?;
     let solo_owner = crate::governance::is_solo_owner_session_db(db, actor).await?;
@@ -95,7 +95,7 @@ pub async fn grant(db: &Database, actor: &TeamActor, input: Grant) -> DomainResu
         return Err(stale());
     }
     let mut tx = db.begin_write().await?;
-    let admin:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM WorkspaceMember WHERE workspaceId=? AND userId=? AND role IN ('ADMIN','OWNER'))").bind(&actor.workspace_id).bind(&actor.principal.user_id).fetch_one(tx.conn()).await.map_err(storage)?;
+    let admin:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "WorkspaceMember" WHERE "workspaceId"=$1 AND "userId"=$2 AND role IN ('ADMIN','OWNER'))"#).bind(&actor.workspace_id).bind(&actor.principal.user_id).fetch_one(tx.conn()).await.map_err(storage)?;
     if !admin {
         return Err(DomainError::forbidden(
             "A workspace administrator must manage skill grants",
@@ -103,7 +103,7 @@ pub async fn grant(db: &Database, actor: &TeamActor, input: Grant) -> DomainResu
     }
     let now = now_ms();
     let (id, action) = if let Some(id) = input.revoke_id {
-        if sqlx::query("UPDATE AgentSkillInstall SET revokedAt=?,updatedAt=? WHERE id=? AND workspaceId=? AND skillName=? AND version=? AND revokedAt IS NULL")
+        if sqlx::query(r#"UPDATE "AgentSkillInstall" SET "revokedAt"=$1,"updatedAt"=$2 WHERE id=$3 AND "workspaceId"=$4 AND "skillName"=$5 AND version=$6 AND "revokedAt" IS NULL"#)
             .bind(now).bind(now).bind(&id).bind(&actor.workspace_id).bind(NAME).bind(VERSION).execute(tx.conn()).await.map_err(storage)?.rows_affected()!=1{return Err(stale())}
         (id, "skill.revoked")
     } else {
@@ -113,20 +113,20 @@ pub async fn grant(db: &Database, actor: &TeamActor, input: Grant) -> DomainResu
             .ok_or_else(|| DomainError::validation("Grant access for 1 to 90 days"))?;
         let id = new_id();
         // Never reuse a grant ID. Expired work must not revive upon reinstallation.
-        let previous:Option<String>=sqlx::query_scalar("SELECT id FROM AgentSkillInstall WHERE workspaceId=? AND skillName=? AND version=? AND (revokedAt IS NOT NULL OR expiresAt<=?)")
+        let previous:Option<String>=sqlx::query_scalar(r#"SELECT id FROM "AgentSkillInstall" WHERE "workspaceId"=$1 AND "skillName"=$2 AND version=$3 AND ("revokedAt" IS NOT NULL OR "expiresAt"<=$4)"#)
           .bind(&actor.workspace_id).bind(NAME).bind(VERSION).bind(now).fetch_optional(tx.conn()).await.map_err(storage)?;
         if let Some(previous) = previous {
-            sqlx::query("UPDATE AgentSkillInstall SET version=version||'+'||id,revokedAt=COALESCE(revokedAt,?),updatedAt=? WHERE id=?")
+            sqlx::query(r#"UPDATE "AgentSkillInstall" SET version=version||'+'||id,"revokedAt"=COALESCE("revokedAt",$1),"updatedAt"=$2 WHERE id=$3"#)
                  .bind(now).bind(now).bind(previous).execute(tx.conn()).await.map_err(storage)?;
         }
         let manifest = json!({"name":NAME,"version":VERSION,"engine":"local","publisher":"Verk","costCents":0});
-        if sqlx::query("INSERT OR IGNORE INTO AgentSkillInstall(id,workspaceId,skillName,version,manifestJson,grantedScopesJson,installedById,expiresAt,createdAt,updatedAt) VALUES(?,?,?,?,?,?,?,?,?,?)")
+        if sqlx::query(r#"INSERT INTO "AgentSkillInstall"(id,"workspaceId","skillName",version,"manifestJson","grantedScopesJson","installedById","expiresAt","createdAt","updatedAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING"#)
             .bind(&id).bind(&actor.workspace_id).bind(NAME).bind(VERSION).bind(manifest.to_string()).bind(SCOPES).bind(&actor.principal.user_id).bind(now+days*86400000).bind(now).bind(now).execute(tx.conn()).await.map_err(storage)?.rows_affected()!=1{return Err(stale())}
         (id, "skill.installed")
     };
-    sqlx::query("UPDATE DelegatedAgentRun SET status='canceled',decisionReason='Grant expired or revoked',decidedAt=?,updatedAt=?
-        WHERE workspaceId=? AND status IN ('queued','awaiting_approval') AND skillInstallId IN
-        (SELECT id FROM AgentSkillInstall WHERE workspaceId=? AND skillName=? AND (revokedAt IS NOT NULL OR expiresAt<=?))")
+    sqlx::query(r#"UPDATE "DelegatedAgentRun" SET status='canceled',"decisionReason"='Grant expired or revoked',"decidedAt"=$1,"updatedAt"=$2
+        WHERE "workspaceId"=$3 AND status IN ('queued','awaiting_approval') AND "skillInstallId" IN
+        (SELECT id FROM "AgentSkillInstall" WHERE "workspaceId"=$4 AND "skillName"=$5 AND ("revokedAt" IS NOT NULL OR "expiresAt"<=$6))"#)
         .bind(now).bind(now).bind(&actor.workspace_id).bind(&actor.workspace_id).bind(NAME).bind(now).execute(tx.conn()).await.map_err(storage)?;
     actor_audit_tx(&mut tx, actor, action, "AgentSkillInstall", &id, NAME).await?;
     tx.commit().await?;
@@ -159,9 +159,9 @@ pub async fn start(db: &Database, actor: &TeamActor, input: Start) -> DomainResu
         sha256_hex(&json!([actor.team_id, actor.principal.user_id, input.request_id]).to_string());
     let id = new_id();
     let evidence = json!({"skill":NAME,"version":VERSION,"revision":issue.revision,"requestKey":key,"provider":"local","model":"deterministic"});
-    let result=sqlx::query("INSERT INTO DelegatedAgentRun(id,workspaceId,teamId,issueId,skillInstallId,actorId,evidenceJson,createdAt,updatedAt)
-        SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM DelegatedAgentRun WHERE teamId=? AND actorId=? AND json_extract(evidenceJson,'$.requestKey')=?)
-        AND EXISTS (SELECT 1 FROM Issue WHERE id=? AND teamId=? AND revision=? AND archivedAt IS NULL)")
+    let result=sqlx::query(r#"INSERT INTO "DelegatedAgentRun"(id,"workspaceId","teamId","issueId","skillInstallId","actorId","evidenceJson","createdAt","updatedAt")
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 WHERE NOT EXISTS (SELECT 1 FROM "DelegatedAgentRun" WHERE "teamId"=$10 AND "actorId"=$11 AND ("evidenceJson"::jsonb->>'requestKey')=$12)
+        AND EXISTS (SELECT 1 FROM "Issue" WHERE id=$13 AND "teamId"=$14 AND revision=$15 AND "archivedAt" IS NULL)"#)
         .bind(&id).bind(&actor.workspace_id).bind(&actor.team_id).bind(&issue.id).bind(&input.grant_id).bind(&actor.principal.user_id).bind(evidence.to_string()).bind(now).bind(now)
         .bind(&actor.team_id).bind(&actor.principal.user_id).bind(&key).bind(&issue.id).bind(&actor.team_id).bind(issue.revision).execute(tx.conn()).await.map_err(storage)?;
     if result.rows_affected() != 1 {
@@ -196,7 +196,7 @@ pub async fn transition(
     access(actor)?;
     actor.principal.require_scope("issues:write")?;
     let mut tx = db.begin_write().await?;
-    let (status,author,grant,issue,raw):(String,String,String,String,String)=sqlx::query_as("SELECT status,actorId,skillInstallId,issueId,evidenceJson FROM DelegatedAgentRun WHERE workspaceId=? AND teamId=? AND id=? AND json_extract(evidenceJson,'$.skill')=? AND status IN ('queued','awaiting_approval') AND issueId IS NOT NULL AND actorId IS NOT NULL AND skillInstallId IS NOT NULL AND (status='queued' OR validationPassed=1)")
+    let (status,author,grant,issue,raw):(String,String,String,String,String)=sqlx::query_as(r#"SELECT status,"actorId","skillInstallId","issueId","evidenceJson" FROM "DelegatedAgentRun" WHERE "workspaceId"=$1 AND "teamId"=$2 AND id=$3 AND ("evidenceJson"::jsonb->>'skill')=$4 AND status IN ('queued','awaiting_approval') AND "issueId" IS NOT NULL AND "actorId" IS NOT NULL AND "skillInstallId" IS NOT NULL AND (status='queued' OR "validationPassed"=1)"#)
         .bind(&actor.workspace_id).bind(&actor.team_id).bind(id).bind(NAME).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(stale)?;
     let own = author == actor.principal.user_id;
     if !own {
@@ -281,18 +281,18 @@ pub async fn transition(
                 .execute(tx.conn())
                 .await
                 .map_err(storage)?;
-            sqlx::query("UPDATE DelegatedAgentRun SET validationPassed=1,validationLog='Issue update preview succeeded and was rolled back' WHERE id=?").bind(id).execute(tx.conn()).await.map_err(storage)?;
+            sqlx::query(r#"UPDATE "DelegatedAgentRun" SET "validationPassed"=1,"validationLog"='Issue update preview succeeded and was rolled back' WHERE id=$1"#).bind(id).execute(tx.conn()).await.map_err(storage)?;
             let request = new_id();
             evidence["append"] = json!(addition);
             evidence["requestId"] = json!(request);
-            sqlx::query("INSERT INTO ModelGatewayRequest(id,workspaceId,actorId,purpose,provider,model,status,evidenceIdsJson,createdAt,updatedAt)
-                VALUES(?,?,?,?,'local','deterministic','completed',?,?,?)")
+            sqlx::query(r#"INSERT INTO "ModelGatewayRequest"(id,"workspaceId","actorId",purpose,provider,model,status,"evidenceIdsJson","createdAt","updatedAt")
+                VALUES($1,$2,$3,$4,'local','deterministic','completed',$5,$6,$7)"#)
                 .bind(request).bind(&actor.workspace_id).bind(&author).bind(NAME).bind(json!([issue]).to_string()).bind(now).bind(now).execute(tx.conn()).await.map_err(storage)?;
             "awaiting_approval"
         }
         ("awaiting_approval", "approve") if !own || solo_owner => {
             active(&mut tx, actor, &grant, now).await?;
-            let role:String=sqlx::query_scalar("SELECT m.role FROM Membership m JOIN User u ON u.id=m.userId WHERE m.teamId=? AND m.userId=? AND m.role!='GUEST' AND u.disabled=0")
+            let role:String=sqlx::query_scalar(r#"SELECT m.role FROM "Membership" m JOIN "User" u ON u.id=m."userId" WHERE m."teamId"=$1 AND m."userId"=$2 AND m.role!='GUEST' AND u.disabled=0"#)
               .bind(&actor.team_id).bind(&author).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(||DomainError::forbidden("The author is no longer a member"))?;
             let mut proposer = actor.clone();
             proposer.principal.user_id = author;
@@ -330,7 +330,7 @@ pub async fn transition(
         }
     };
     let decided = next != "awaiting_approval";
-    sqlx::query("UPDATE DelegatedAgentRun SET status=?,evidenceJson=?,decisionById=?,decisionReason=?,decidedAt=?,updatedAt=? WHERE id=? AND teamId=?")
+    sqlx::query(r#"UPDATE "DelegatedAgentRun" SET status=$1,"evidenceJson"=$2,"decisionById"=$3,"decisionReason"=$4,"decidedAt"=$5,"updatedAt"=$6 WHERE id=$7 AND "teamId"=$8"#)
         .bind(next).bind(evidence.to_string()).bind(decided.then_some(&actor.principal.user_id)).bind(reason.filter(|_|decided)).bind(decided.then_some(now)).bind(now).bind(id).bind(&actor.team_id)
         .execute(tx.conn()).await.map_err(storage)?;
     actor_audit_tx(

@@ -58,7 +58,7 @@ async fn rpc(
 }
 
 async fn authenticated_app() -> (axum::Router, String, String) {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let (status, cookie, body) = request(
         &app,

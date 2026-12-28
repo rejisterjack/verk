@@ -66,7 +66,7 @@ async fn two_team_actors(
 
 #[tokio::test]
 async fn customer_resources_and_progress_links_reject_cross_team_ids() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let (first_actor, second_actor) = two_team_actors(&services).await;
 
     let first_customer = create_customer(
@@ -216,7 +216,7 @@ async fn customer_resources_and_progress_links_reject_cross_team_ids() {
         SELECT cr."shareDigest", c."archivedAt"
         FROM "CustomerRequest" cr
         JOIN "Customer" c ON c."id" = cr."customerId"
-        WHERE cr."id" = ?
+        WHERE cr."id" = $1
         "#,
     )
     .bind(second_request_id)
@@ -241,7 +241,7 @@ async fn customer_resources_and_progress_links_reject_cross_team_ids() {
         Err(DomainError::NotFound(_))
     ));
     let digest: (Option<String>,) =
-        sqlx::query_as(r#"SELECT "shareDigest" FROM "CustomerRequest" WHERE "id" = ?"#)
+        sqlx::query_as(r#"SELECT "shareDigest" FROM "CustomerRequest" WHERE "id" = $1"#)
             .bind(second_request_id)
             .fetch_one(services.db.reader())
             .await
@@ -251,7 +251,7 @@ async fn customer_resources_and_progress_links_reject_cross_team_ids() {
 
 #[tokio::test]
 async fn guest_reports_use_project_scope_and_daily_snapshots_upsert() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let (first_actor, second_actor) = two_team_actors(&services).await;
 
     let visible_project = create_project(
@@ -328,7 +328,7 @@ async fn guest_reports_use_project_scope_and_daily_snapshots_upsert() {
             r#"
             INSERT INTO "IssueStateHistory"
                 ("id","issueId","name","type","startedAt","endedAt","sourceId")
-            VALUES (?, ?, 'Started', 'started', ?, ?, 'test')
+            VALUES ($1, $2, 'Started', 'started', $3, $4, 'test')
             "#,
         )
         .bind(new_id())
@@ -371,7 +371,7 @@ async fn guest_reports_use_project_scope_and_daily_snapshots_upsert() {
     assert_eq!(snapshot_all_teams(&services.db).await.unwrap(), 2);
 
     let snapshots: Vec<(String,)> =
-        sqlx::query_as(r#"SELECT "data" FROM "AnalyticsSnapshot" WHERE "teamId" = ?"#)
+        sqlx::query_as(r#"SELECT "data" FROM "AnalyticsSnapshot" WHERE "teamId" = $1"#)
             .bind(&first_actor.team_id)
             .fetch_all(services.db.reader())
             .await

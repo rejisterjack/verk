@@ -136,7 +136,7 @@ async fn workspace_membership_id(
 
 #[tokio::test]
 async fn workspace_creation_and_invite_identity_are_authorized() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let owner = register(&app, "Owner", "owner@teams.test").await;
     let outsider = register(&app, "Outsider", "outsider@teams.test").await;
@@ -177,7 +177,7 @@ async fn workspace_creation_and_invite_identity_are_authorized() {
 
 #[tokio::test]
 async fn owner_and_guest_project_invariants_are_enforced() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let owner = register(&app, "Owner", "owner2@teams.test").await;
     let admin = register(&app, "Admin", "admin@teams.test").await;
@@ -296,7 +296,7 @@ async fn owner_and_guest_project_invariants_are_enforced() {
 
 #[tokio::test]
 async fn team_invite_update_and_removal_contracts_fail_closed() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let owner = register(&app, "Owner", "owner3@teams.test").await;
     let admin = register(&app, "Admin", "admin3@teams.test").await;
@@ -473,7 +473,7 @@ async fn team_invite_update_and_removal_contracts_fail_closed() {
 
 #[tokio::test]
 async fn workspace_detail_invites_and_members_enforce_visibility_and_owner_safety() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let owner = register(&app, "Owner", "workspace-owner@teams.test").await;
     let member = register(&app, "Member", "workspace-member@teams.test").await;

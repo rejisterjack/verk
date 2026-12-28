@@ -180,10 +180,20 @@ impl Images {
         }
         parts
     }
+    pub async fn stage(
+        &mut self,
+        files: &FileStorage,
+        parts: &[(String, String, Image)],
+    ) -> DomainResult<()> {
+        for (_, key, img) in parts {
+            self.written.push(key.clone());
+            files.put(key, &img.bytes).await?;
+        }
+        Ok(())
+    }
     pub async fn persist(
         &mut self,
         tx: &mut verk_db::WriteTx,
-        files: &FileStorage,
         actor: &TeamActor,
         issue: &str,
         parts: Vec<(String, String, Image)>,
@@ -198,14 +208,8 @@ impl Images {
                 &id,
             )
             .await?;
-            self.written.push(key.clone());
-            let url = files.put(&key, &img.bytes).await?;
-            if format!("{:x}", Sha256::digest(files.get(&key).await?)) != img.digest {
-                return Err(DomainError::Internal(
-                    "Imported file checksum mismatch".into(),
-                ));
-            }
-            sqlx::query("INSERT INTO Attachment(id,issueId,url,name,size,contentType,createdById,createdAt,contentHash) VALUES(?,?,?,?,?,?,?,?,?)")
+            let url = format!("/api/files/{key}");
+            sqlx::query(r#"INSERT INTO "Attachment"(id,"issueId",url,name,size,"contentType","createdById","createdAt","contentHash") VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)"#)
               .bind(&id).bind(issue).bind(url).bind(format!("Linear-{}.{}",&img.digest[..12],img.ext)).bind(size).bind(img.kind).bind(&actor.principal.user_id).bind(now_ms()).bind(img.digest)
               .execute(tx.conn()).await.map_err(|_|DomainError::Internal("Cannot save imported image".into()))?;
         }

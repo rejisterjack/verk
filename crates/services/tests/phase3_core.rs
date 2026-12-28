@@ -16,7 +16,7 @@ use verk_services::teams::{CreateTeamInput, create_team, set_guest_projects};
 /// API key role capping, workspace membership, and service-account team boundaries.
 #[tokio::test]
 async fn permissions_guest_scope_api_key_cap_and_service_account_boundaries() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
 
     // 1. Register Owner, Guest, and Outsider
     let owner_auth = register_user(&services.db, "Owner", "owner@p3.dev", "password123")
@@ -179,7 +179,7 @@ async fn permissions_guest_scope_api_key_cap_and_service_account_boundaries() {
             let tid = team1.id.clone();
             Box::pin(async move {
                 sqlx::query(
-                    r#"INSERT INTO "Membership" ("id","userId","teamId","role","guestProjectIds","createdAt","updatedAt") VALUES (?,?,?,'GUEST','[]',?,?)"#,
+                    r#"INSERT INTO "Membership" ("id","userId","teamId","role","guestProjectIds","createdAt","updatedAt") VALUES ($1,$2,$3,'GUEST','[]',$4,$5)"#,
                 )
                 .bind(&gid).bind(&uid).bind(&tid).bind(now).bind(now)
                 .execute(&mut *conn).await.unwrap();
@@ -266,7 +266,7 @@ async fn permissions_guest_scope_api_key_cap_and_service_account_boundaries() {
 /// background job pause/hold/catch-up/reclaim, file storage path-escape guard & AES-256-GCM secrets.
 #[tokio::test]
 async fn events_jobs_storage_and_secret_store_core_invariants() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(&services.db, "Core", "core@p3.dev", "password123")
         .await
         .unwrap();
@@ -339,7 +339,7 @@ async fn events_jobs_storage_and_secret_store_core_invariants() {
             let now = now_ms();
             Box::pin(async move {
                 sqlx::query(
-                    r#"INSERT INTO "WorkspaceControl" ("workspaceId","pausedWorkers","outboundEffects","updatedAt") VALUES (?,'["maintenance.daily"]',1,?)"#,
+                    r#"INSERT INTO "WorkspaceControl" ("workspaceId","pausedWorkers","outboundEffects","updatedAt") VALUES ($1,'["maintenance.daily"]',1,$2)"#,
                 )
                 .bind(&ws).bind(now).execute(&mut *conn).await.unwrap();
                 Ok(())
@@ -371,7 +371,7 @@ async fn events_jobs_storage_and_secret_store_core_invariants() {
 
     // Verify attempts stayed 0 after release, then unpause & make due -> completes once
     let (attempts, status): (i64, String) =
-        sqlx::query_as(r#"SELECT "attempts","status" FROM "BackgroundJob" WHERE "id" = ?"#)
+        sqlx::query_as(r#"SELECT "attempts","status" FROM "BackgroundJob" WHERE "id" = $1"#)
             .bind(&job_id)
             .fetch_one(services.db.reader())
             .await
@@ -386,9 +386,9 @@ async fn events_jobs_storage_and_secret_store_core_invariants() {
             let jid = job_id.clone();
             let now = now_ms();
             Box::pin(async move {
-                sqlx::query(r#"UPDATE "WorkspaceControl" SET "pausedWorkers" = '[]' WHERE "workspaceId" = ?"#)
+                sqlx::query(r#"UPDATE "WorkspaceControl" SET "pausedWorkers" = '[]' WHERE "workspaceId" = $1"#)
                     .bind(&ws).execute(&mut *conn).await.unwrap();
-                sqlx::query(r#"UPDATE "BackgroundJob" SET "runAt" = ? WHERE "id" = ?"#)
+                sqlx::query(r#"UPDATE "BackgroundJob" SET "runAt" = $1 WHERE "id" = $2"#)
                     .bind(now - 1000).bind(&jid).execute(&mut *conn).await.unwrap();
                 Ok(())
             })

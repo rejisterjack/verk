@@ -4,13 +4,13 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
-use verk_services::operations::{build_diagnostics_bundle, create_backup, restore_offline};
+use verk_services::operations::build_diagnostics_bundle;
 use verk_services::{AppConfig, AppServices};
 
 #[derive(Parser)]
 #[command(
     name = "verk",
-    about = "Verk local-first desktop & headless server CLI"
+    about = "Verk PostgreSQL desktop and headless server CLI"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -19,21 +19,25 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Sign in with Google and configure this computer
+    Login,
+    /// Remove this device profile and revoke the session
+    Logout,
     /// Run the headless local HTTP/GraphQL/MCP server on 127.0.0.1:23817
     Serve {
         #[arg(long)]
         port: Option<u16>,
     },
-    /// Check data directory, SQLite integrity, migrations, and storage health
+    /// Check data directory, PostgreSQL connectivity, migrations, and storage health
     Doctor,
-    /// Create a consistent hot SQLite backup via VACUUM INTO
+    /// Create an encrypted PostgreSQL and object backup
     Backup {
         #[arg(long)]
         output: Option<PathBuf>,
     },
-    /// Verify and restore a SQLite backup (saves a pre-restore safety copy first)
+    /// Restore into a new empty PostgreSQL database and storage bucket
     Restore {
-        /// Path to the backup .db file
+        /// Path to the backup .verkbackup file
         file: PathBuf,
     },
     /// Run database migrations only
@@ -81,6 +85,26 @@ async fn main() -> anyhow::Result<()> {
     let mut config = AppConfig::from_env();
 
     match cli.command {
+        Commands::Login => {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:23817").await?;
+            let setup = verk_server::setup::Setup::new(config);
+            let state = setup.app.clone();
+            println!(
+                "Open this private sign-in link on this computer only: http://localhost:23817/{}",
+                setup.fragment()
+            );
+            setup
+                .serve(listener, async move {
+                    while state.get().is_none() {
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                })
+                .await?;
+            println!("Sign-in finished. Use verk serve to start the local server.");
+        }
+        Commands::Logout => verk_services::cloud::logout().await?,
+
         Commands::Serve { port } => {
             if let Some(p) = port {
                 anyhow::ensure!(
@@ -90,7 +114,19 @@ async fn main() -> anyhow::Result<()> {
                 config.port = p;
                 config.base_url = format!("http://localhost:{p}");
             }
-            let services = AppServices::initialize(config).await?;
+            let services = if cfg!(debug_assertions) && config.port == 23819 {
+                let mut test = AppServices::initialize_test().await?;
+                if std::env::var_os("VERK_E2E_DATA_DIR").is_some() {
+                    use std::io::Write;
+                    let mut schema =
+                        std::fs::File::create_new(config.data_dir.join("test-schema"))?;
+                    schema.write_all(test.db.schema_name().as_bytes())?;
+                }
+                test.config = config.into();
+                test
+            } else {
+                AppServices::initialize(config).await?
+            };
             verk_server::serve(services, async {
                 let _ = tokio::signal::ctrl_c().await;
             })
@@ -106,10 +142,10 @@ async fn main() -> anyhow::Result<()> {
                     "ok": integrity.ok,
                     "version": env!("CARGO_PKG_VERSION"),
                     "dataDir": config.data_dir,
-                    "dbPath": config.db_path,
+                    "backend":"postgresql",
                     "database": integrity,
                     "jobs": jobs,
-                    "storageBytes": services.storage.total_bytes(),
+                    "storageBytes": services.storage.total_bytes().await?,
                     "keyringAvailable": services.secrets.keyring_available(),
                 }))?
             );
@@ -119,24 +155,12 @@ async fn main() -> anyhow::Result<()> {
         }
         Commands::Backup { output } => {
             let services = AppServices::initialize(config.clone()).await?;
-            if let Some(dest) = output {
-                services.db.backup_to(&dest).await?;
-                println!("Backup written to {}", dest.display());
-            } else {
-                let rec = create_backup(&services.db, &config.backups_dir, "cli").await?;
-                println!("{}", serde_json::to_string_pretty(&rec)?);
-            }
+            let rec = verk_services::backup::create_backup(&services, output, "cli").await?;
+            println!("{}", serde_json::to_string_pretty(&rec)?);
         }
         Commands::Restore { file } => {
-            config.ensure_dirs()?;
-            config.ensure_dirs()?;
-            if let Some(previous) = restore_offline(&file, &config.db_path)
-                .await
-                .map_err(anyhow::Error::msg)?
-            {
-                println!("Previous database preserved at {}", previous.display());
-            }
-            println!("Restored database to {}", config.db_path.display());
+            verk_services::backup::restore(&file).await?;
+            println!("Restore verified. Sign in with the restored installation's owner account.");
         }
         Commands::Migrate => {
             let services = AppServices::initialize(config.clone()).await?;

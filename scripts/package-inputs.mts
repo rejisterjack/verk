@@ -6,7 +6,7 @@ export function inspectResources(path: string): void {
   if (stat.isSymbolicLink()) throw new Error("Symlink in desktop resources");
   if (stat.isDirectory()) {
     for (const name of readdirSync(path)) {
-      if (/^(?:\.data|\.git|\.env.*|\.master-key.*|PG_VERSION|pg_wal|pg_control|credentials.*|secrets?.*)$|\.(?:sqlite3?|db)(?:-(?:wal|shm|journal))?$|\.(?:pem|p12|key|pfx|sql|dump|bak)$/i.test(name))
+      if (/^(?:\.data|\.git|\.env.*|\.master-key.*|verk-recovery-key.*|PG_VERSION|pg_wal|pg_control|credentials.*|secrets?.*)$|\.(?:sqlite3?|db)(?:-(?:wal|shm|journal))?$|\.(?:pem|p12|key|pfx|sql|dump|bak|verkbackup)$/i.test(name))
         throw new Error("Local data or secret in desktop resources");
       inspectResources(join(path, name));
     }

@@ -24,19 +24,19 @@ pub async fn update_project(
         let tid = actor.team_id.clone();
         Box::pin(async move {
             if let Some(name) = patch.get("name").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
-                sqlx::query(r#"UPDATE "Project" SET "name" = ?, "revision" = "revision" + 1, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#)
+                sqlx::query(r#"UPDATE "Project" SET "name" = $1, "revision" = "revision" + 1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#)
                     .bind(name).bind(now).bind(&pid).bind(&tid).execute(&mut *conn).await.map_err(|e| DomainError::Internal(e.to_string()))?;
             }
             if let Some(summary) = patch.get("summary").and_then(|v| v.as_str()) {
-                sqlx::query(r#"UPDATE "Project" SET "summary" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#)
+                sqlx::query(r#"UPDATE "Project" SET "summary" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#)
                     .bind(summary).bind(now).bind(&pid).bind(&tid).execute(&mut *conn).await.map_err(|e| DomainError::Internal(e.to_string()))?;
             }
             if let Some(status) = patch.get("status").and_then(|v| v.as_str()) {
-                sqlx::query(r#"UPDATE "Project" SET "status" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#)
+                sqlx::query(r#"UPDATE "Project" SET "status" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#)
                     .bind(status.to_uppercase()).bind(now).bind(&pid).bind(&tid).execute(&mut *conn).await.map_err(|e| DomainError::Internal(e.to_string()))?;
             }
             if let Some(target) = patch.get("targetDate").and_then(|v| v.as_str()).and_then(parse_iso_to_ms) {
-                sqlx::query(r#"UPDATE "Project" SET "targetDate" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#)
+                sqlx::query(r#"UPDATE "Project" SET "targetDate" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#)
                     .bind(target).bind(now).bind(&pid).bind(&tid).execute(&mut *conn).await.map_err(|e| DomainError::Internal(e.to_string()))?;
             }
             Ok(json!({ "id": pid, "updatedAt": ms_to_iso(now) }))
@@ -66,7 +66,7 @@ pub async fn add_phase_requirement(
             sqlx::query(
                 r#"
                 INSERT INTO "PhaseRequirement" ("id","phaseId","type","issueId","label","createdAt")
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES ($1, $2, $3, $4, $5, $6)
                 "#,
             )
             .bind(&id)
@@ -94,7 +94,7 @@ pub async fn satisfy_phase_requirement(
     db.with_write_tx(|conn| {
         let rid = requirement_id.to_string();
         Box::pin(async move {
-            sqlx::query(r#"UPDATE "PhaseRequirement" SET "satisfiedAt" = ? WHERE "id" = ?"#)
+            sqlx::query(r#"UPDATE "PhaseRequirement" SET "satisfiedAt" = $1 WHERE "id" = $2"#)
                 .bind(now)
                 .bind(&rid)
                 .execute(&mut *conn)
@@ -127,7 +127,7 @@ pub async fn create_release_note(
                 r#"
                 INSERT INTO "ReleaseNote"
                     ("id","title","content","pipelineId","authorId","createdAt","updatedAt")
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
                 "#,
             )
             .bind(&id)
@@ -156,7 +156,7 @@ pub async fn list_document_comments(db: &Database, document_id: &str) -> DomainR
         SELECT c."id", c."body", u."id", u."name", c."resolvedAt", c."createdAt"
         FROM "DocumentComment" c
         JOIN "User" u ON u."id" = c."authorId"
-        WHERE c."documentId" = ?
+        WHERE c."documentId" = $1
         ORDER BY c."createdAt" ASC
         "#,
     )
@@ -195,7 +195,7 @@ pub async fn add_document_comment(
         let body = clean.to_string();
         Box::pin(async move {
             sqlx::query(
-                r#"INSERT INTO "DocumentComment" ("id","documentId","authorId","body","createdAt") VALUES (?,?,?,?,?)"#,
+                r#"INSERT INTO "DocumentComment" ("id","documentId","authorId","body","createdAt") VALUES ($1,$2,$3,$4,$5)"#,
             )
             .bind(&id).bind(&did).bind(&uid).bind(&body).bind(now)
             .execute(&mut *conn).await.map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -217,7 +217,7 @@ pub async fn archive_document(
         let tid = actor.team_id.clone();
         Box::pin(async move {
             sqlx::query(
-                r#"UPDATE "Document" SET "archivedAt" = ?, "lifecycle" = 'ARCHIVED', "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+                r#"UPDATE "Document" SET "archivedAt" = $1, "lifecycle" = 'ARCHIVED', "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
             )
             .bind(now).bind(now).bind(&did).bind(&tid)
             .execute(&mut *conn).await.map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -243,7 +243,7 @@ pub async fn list_customer_contacts(
         SELECT cc."id",cc."name",cc."email",cc."title",cc."createdAt"
         FROM "CustomerContact" cc
         JOIN "Customer" c ON c."id" = cc."customerId"
-        WHERE cc."customerId" = ? AND c."teamId" = ? AND c."archivedAt" IS NULL
+        WHERE cc."customerId" = $1 AND c."teamId" = $2 AND c."archivedAt" IS NULL
         ORDER BY cc."name" ASC
         "#,
     )
@@ -296,9 +296,9 @@ pub async fn create_customer_contact(
                 r#"
                 INSERT INTO "CustomerContact"
                     ("id","customerId","name","email","title","createdAt","updatedAt")
-                SELECT ?, c."id", ?, ?, ?, ?, ?
+                SELECT $1, c."id", $2, $3, $4, $5, $6
                 FROM "Customer" c
-                WHERE c."id" = ? AND c."teamId" = ? AND c."archivedAt" IS NULL
+                WHERE c."id" = $7 AND c."teamId" = $8 AND c."archivedAt" IS NULL
                 "#,
             )
             .bind(&id)
@@ -336,7 +336,7 @@ pub async fn update_customer_contact(
         SELECT cc."name", cc."email", cc."title"
         FROM "CustomerContact" cc
         JOIN "Customer" c ON c."id" = cc."customerId"
-        WHERE cc."id" = ? AND cc."customerId" = ? AND c."teamId" = ? AND c."archivedAt" IS NULL
+        WHERE cc."id" = $1 AND cc."customerId" = $2 AND c."teamId" = $3 AND c."archivedAt" IS NULL
         "#,
     )
     .bind(contact_id)
@@ -388,9 +388,9 @@ pub async fn update_customer_contact(
     let result = sqlx::query(
         r#"
         UPDATE "CustomerContact"
-        SET "name" = ?, "email" = ?, "title" = ?, "updatedAt" = ?
-        WHERE "id" = ? AND "customerId" = ?
-          AND EXISTS (SELECT 1 FROM "Customer" c WHERE c."id" = "CustomerContact"."customerId" AND c."teamId" = ? AND c."archivedAt" IS NULL)
+        SET "name" = $1, "email" = $2, "title" = $3, "updatedAt" = $4
+        WHERE "id" = $5 AND "customerId" = $6
+          AND EXISTS (SELECT 1 FROM "Customer" c WHERE c."id" = "CustomerContact"."customerId" AND c."teamId" = $7 AND c."archivedAt" IS NULL)
         "#,
     )
     .bind(&name)
@@ -429,8 +429,8 @@ pub async fn delete_customer_contact(
     let result = sqlx::query(
         r#"
         DELETE FROM "CustomerContact"
-        WHERE "id" = ? AND "customerId" = ?
-          AND EXISTS (SELECT 1 FROM "Customer" c WHERE c."id" = "CustomerContact"."customerId" AND c."teamId" = ? AND c."archivedAt" IS NULL)
+        WHERE "id" = $1 AND "customerId" = $2
+          AND EXISTS (SELECT 1 FROM "Customer" c WHERE c."id" = "CustomerContact"."customerId" AND c."teamId" = $3 AND c."archivedAt" IS NULL)
         "#,
     )
     .bind(contact_id)
@@ -480,7 +480,7 @@ pub async fn list_webhook_deliveries(
         r#"
         SELECT "id","event","status","attempts","lastCode","lastError","createdAt"
         FROM "WebhookDelivery"
-        WHERE "teamId" = ? AND "webhookId" = ?
+        WHERE "teamId" = $1 AND "webhookId" = $2
         ORDER BY "createdAt" DESC
         LIMIT 50
         "#,
@@ -517,7 +517,7 @@ pub async fn get_workspace_controls(
         Option<i64>,
         i64,
     )> = sqlx::query_as(
-        r#"SELECT "pausedWorkers","outboundEffects","flags","reason","retention","recoveryHoldUntil","revision" FROM "WorkspaceControl" WHERE "workspaceId" = ?"#,
+        r#"SELECT "pausedWorkers","outboundEffects","flags","reason","retention","recoveryHoldUntil","revision" FROM "WorkspaceControl" WHERE "workspaceId" = $1"#,
     )
     .bind(&ws_id)
     .fetch_optional(db.reader())
@@ -568,7 +568,7 @@ pub async fn save_workspace_controls(
         let retention_patch = retention_patch.clone();
         Box::pin(async move {
             let current: Option<(String, i64, Option<String>, Option<String>, Option<i64>, i64)> = sqlx::query_as(
-                r#"SELECT "pausedWorkers","outboundEffects","reason","retention","recoveryHoldUntil","revision" FROM "WorkspaceControl" WHERE "workspaceId" = ?"#,
+                r#"SELECT "pausedWorkers","outboundEffects","reason","retention","recoveryHoldUntil","revision" FROM "WorkspaceControl" WHERE "workspaceId" = $1"#,
             )
             .bind(&ws_id)
             .fetch_optional(&mut *conn)
@@ -628,10 +628,10 @@ pub async fn save_workspace_controls(
                 let result = sqlx::query(
                     r#"
                     UPDATE "WorkspaceControl"
-                    SET "pausedWorkers" = ?, "outboundEffects" = ?, "reason" = ?, "retention" = ?,
-                        "recoveryHoldUntil" = ?,
-                        "updatedById" = ?, "revision" = "revision" + 1, "updatedAt" = ?
-                    WHERE "workspaceId" = ? AND "revision" = ?
+                    SET "pausedWorkers" = $1, "outboundEffects" = $2, "reason" = $3, "retention" = $4,
+                        "recoveryHoldUntil" = $5,
+                        "updatedById" = $6, "revision" = "revision" + 1, "updatedAt" = $7
+                    WHERE "workspaceId" = $8 AND "revision" = $9
                     "#,
                 )
                 .bind(&paused)
@@ -658,7 +658,7 @@ pub async fn save_workspace_controls(
                     INSERT INTO "WorkspaceControl"
                         ("workspaceId","pausedWorkers","outboundEffects","reason","retention",
                          "recoveryHoldUntil","updatedById","revision","updatedAt","createdAt")
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9)
                     "#,
                 )
                 .bind(&ws_id)

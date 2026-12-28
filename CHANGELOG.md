@@ -5,6 +5,12 @@ All notable changes to Verk are documented here. The format follows
 to follow [Semantic Versioning](https://semver.org/). Until the first tagged
 release, versions are anchored to `package.json`.
 
+## Unreleased
+
+- Personal workspaces now use Google sign-in, direct PostgreSQL and private S3 storage across trusted computers.
+- Added key recovery, encrypted portable backups, backups before schema upgrades and restore into fresh targets. See [the setup guide](docs/cloud.md).
+- Existing SQLite files are left in place. This release starts with a new PostgreSQL installation.
+
 ## [0.2.0] — Local-First Rust + SQLite + Tauri 2 Desktop Rewrite
 
 ### Added

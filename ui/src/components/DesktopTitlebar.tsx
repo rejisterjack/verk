@@ -1,4 +1,3 @@
-import {locale as regionalLocale} from "../lib/localization";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -119,13 +118,11 @@ export function DesktopTitlebar() {
   }, [navigate]);
 
   const runBackup = useCallback(() => {
-    void invokeTauri<{ bytes?: number }>("trigger_local_backup", { preUpgrade: false })
+    void invokeTauri<{ path: string }>("trigger_local_backup", { preUpgrade: false })
       .then((res) => {
         toast({
-          title: "Database backup saved",
-          description: res?.bytes
-            ? `${Math.ceil(res.bytes / 1024).toLocaleString(regionalLocale)} KB verified on this device.`
-            : undefined,
+          title: "Encrypted backup saved",
+          description: res?.path,
           tone: "success",
         });
       })

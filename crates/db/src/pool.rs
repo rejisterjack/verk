@@ -1,145 +1,79 @@
-use std::path::{Path, PathBuf};
+use sha2::{Digest, Sha256};
+use sqlx::{
+    ConnectOptions, Executor, PgConnection, PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions, PgSslMode},
+};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
-
-use sha2::{Digest, Sha256};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
-use sqlx::{Executor, SqliteConnection, SqlitePool};
-use tokio::sync::{Mutex, Notify, OwnedMutexGuard};
-use tracing::info;
-use verk_domain::{DomainError, DomainResult, now_ms};
-
-const INITIAL_SCHEMA_SQL: &str = include_str!("../migrations/0001_initial.sql");
-const API_KEY_SCOPES_SQL: &str = include_str!("../migrations/0002_api_key_scopes.sql");
-const MIGRATIONS: &[Migration] = &[
-    Migration {
-        id: "0001_initial",
-        sql: INITIAL_SCHEMA_SQL,
-    },
-    Migration {
-        id: "0002_api_key_scopes",
-        sql: API_KEY_SCOPES_SQL,
-    },
-    Migration {
-        id: "0003_document_collaboration",
-        sql: include_str!("../migrations/0003_document_collaboration.sql"),
-    },
-    Migration {
-        id: "0004_reset_delivery",
-        sql: include_str!("../migrations/0004_reset_delivery.sql"),
-    },
-    Migration {
-        id: "0005_grant_and_search_constraints",
-        sql: include_str!("../migrations/0005_grant_and_search_constraints.sql"),
-    },
-    Migration {
-        id: "0006_auth_ceremonies",
-        sql: include_str!("../migrations/0006_auth_ceremonies.sql"),
-    },
-    Migration {
-        id: "0007_workspace_membership",
-        sql: include_str!("../migrations/0007_workspace_membership.sql"),
-    },
-    Migration {
-        id: "0008_effects_and_source_map",
-        sql: include_str!("../migrations/0008_effects_and_source_map.sql"),
-    },
-    Migration {
-        id: "0009_workspace_hierarchy",
-        sql: include_str!("../migrations/0009_workspace_hierarchy.sql"),
-    },
-    Migration {
-        id: "0010_portals_reviews_extensions",
-        sql: include_str!("../migrations/0010_portals_reviews_extensions.sql"),
-    },
-    Migration {
-        id: "0011_agent_runs",
-        sql: include_str!("../migrations/0011_agent_runs.sql"),
-    },
-    Migration {
-        id: "0012_entitlements",
-        sql: include_str!("../migrations/0012_entitlements.sql"),
-    },
-    Migration {
-        id: "0013_inbox_delivery",
-        sql: include_str!("../migrations/0013_inbox_delivery.sql"),
-    },
-    Migration {
-        id: "0014_review_evidence",
-        sql: include_str!("../migrations/0014_review_evidence.sql"),
-    },
-    Migration {
-        id: "0015_triage_policy",
-        sql: include_str!("../migrations/0015_triage_policy.sql"),
-    },
-    Migration {
-        id: "0016_issue_lifecycle",
-        sql: include_str!("../migrations/0016_issue_lifecycle.sql"),
-    },
-    Migration {
-        id: "0017_webhook_outbox",
-        sql: include_str!("../migrations/0017_webhook_outbox.sql"),
-    },
-    Migration {
-        id: "0018_reporting",
-        sql: include_str!("../migrations/0018_reporting.sql"),
-    },
-    Migration {
-        id: "0019_release_deployments",
-        sql: include_str!("../migrations/0019_release_deployments.sql"),
-    },
-    Migration {
-        id: "0020_team_access",
-        sql: include_str!("../migrations/0020_team_access.sql"),
-    },
-    Migration {
-        id: "0021_linear_reconciliation",
-        sql: include_str!("../migrations/0021_linear_reconciliation.sql"),
-    },
-    Migration {
-        id: "0022_document_embeds",
-        sql: include_str!("../migrations/0022_document_embeds.sql"),
-    },
-    Migration {
-        id: "0023_isolated_runs",
-        sql: include_str!("../migrations/0023_isolated_runs.sql"),
-    },
+use tokio::sync::Notify;
+use verk_domain::{DomainError, DomainResult, new_id};
+const MIGRATIONS: &[&str] = &[
+    include_str!("../postgres/0001_initial.sql"),
+    include_str!("../postgres/0002_notifications.sql"),
 ];
 
-struct Migration {
-    id: &'static str,
-    sql: &'static str,
-}
-
-fn migration_checksum(sql: &str) -> String {
-    format!("{:x}", Sha256::digest(sql.as_bytes()))
-}
-
-/// One-writer, many-reader SQLite database handle.
-///
-/// All write transactions acquire `write_lock` and start with `BEGIN IMMEDIATE`
-/// on the single writer connection, matching `docs/desktop-plan.md` Phase 3 rules.
 #[derive(Clone)]
 pub struct Database {
-    reader: SqlitePool,
-    writer: SqlitePool,
-    write_lock: Arc<Mutex<()>>,
+    reader: PgPool,
     jobs_ready: Arc<Notify>,
-    path: Option<PathBuf>,
-    _lifetime_lock: Option<Arc<std::fs::File>>,
+    schema: String,
+    url: Arc<str>,
 }
 
-/// An active serialized SQLite write transaction (`BEGIN IMMEDIATE`).
+fn unavailable(_: sqlx::Error) -> DomainError {
+    DomainError::Unavailable(
+        "PostgreSQL operation failed. Check connectivity and database privileges.".into(),
+    )
+}
+
+pub fn connection_options(raw: &str) -> DomainResult<PgConnectOptions> {
+    let invalid = || DomainError::validation("Enter a direct PostgreSQL URL.");
+    let url = url::Url::parse(raw).map_err(|_| invalid())?;
+    let host = url.host_str().ok_or_else(invalid)?;
+    if !matches!(url.scheme(), "postgresql" | "postgres")
+        || url.path().len() < 2
+        || host.contains("-pooler.")
+        || host.starts_with("pooled.")
+        || host.ends_with(".pooler.supabase.com")
+        || url.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    let local = matches!(host, "127.0.0.1" | "localhost" | "[::1]");
+    for (k, v) in url.query_pairs() {
+        if !matches!(
+            &*k,
+            "sslmode" | "channel_binding" | "connect_timeout" | "application_name"
+        ) || (!local && k == "sslmode" && v == "disable")
+        {
+            return Err(invalid());
+        }
+    }
+    let mut opts = PgConnectOptions::from_str(raw)
+        .map_err(|_| invalid())?
+        .disable_statement_logging();
+    if opts
+        .get_database()
+        .is_none_or(|name| name.contains(['=', '/', '\n', '\r']))
+    {
+        return Err(invalid());
+    }
+    if !local {
+        opts = opts.ssl_mode(PgSslMode::VerifyFull);
+    }
+    Ok(opts)
+}
+
 pub struct WriteTx {
-    conn: sqlx::Transaction<'static, sqlx::Sqlite>,
-    _guard: OwnedMutexGuard<()>,
+    conn: sqlx::Transaction<'static, sqlx::Postgres>,
+
     jobs_ready: Arc<Notify>,
     wake_jobs: bool,
 }
 
 impl WriteTx {
-    pub fn conn(&mut self) -> &mut SqliteConnection {
+    pub fn conn(&mut self) -> &mut PgConnection {
         &mut self.conn
     }
 
@@ -168,145 +102,192 @@ impl WriteTx {
 }
 
 impl Database {
-    // SQLite locking alone cannot protect a path while files are being renamed.
-    // Keep a shared lock for every open database and exclude offline activation.
-    fn lifetime_lock(path: &Path, exclusive: bool) -> DomainResult<std::fs::File> {
-        let mut name = path.as_os_str().to_owned();
-        name.push(".lock");
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(name)
-            .map_err(|e| DomainError::Internal(format!("Cannot open database lock: {e}")))?;
-        let result = if exclusive {
-            file.try_lock()
-        } else {
-            file.try_lock_shared()
-        };
-        result.map_err(|_| {
-            DomainError::conflict("Database is in use. Stop Verk before restoring.", None)
-        })?;
-        Ok(file)
+    pub fn schema_name(&self) -> &str {
+        &self.schema
     }
-
-    pub fn lock_offline(path: &Path) -> DomainResult<std::fs::File> {
-        Self::lifetime_lock(path, true)
+    pub fn connection_url(&self) -> &str {
+        &self.url
     }
-
-    /// Opens a persistent SQLite database at `db_path` (creating parent directories if needed).
-    pub async fn open(db_path: &Path) -> DomainResult<Self> {
-        if let Some(parent) = db_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                DomainError::Internal(format!("Failed to create database directory: {e}"))
-            })?;
-        }
-
-        let lock = Self::lifetime_lock(db_path, false)?;
-        let sync_mode = match std::env::var("VERK_DB_SYNC")
-            .unwrap_or_else(|_| "normal".to_string())
-            .to_lowercase()
-            .as_str()
-        {
-            "full" => SqliteSynchronous::Full,
-            "extra" => SqliteSynchronous::Extra,
-            _ => SqliteSynchronous::Normal,
-        };
-
-        let writer_opts = SqliteConnectOptions::new()
-            .filename(db_path)
-            .create_if_missing(true)
-            .foreign_keys(true)
-            .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(sync_mode)
-            .busy_timeout(Duration::from_secs(10));
-
-        let writer = SqlitePoolOptions::new()
-            .max_connections(1)
-            .min_connections(1)
-            .connect_with(writer_opts)
-            .await
-            .map_err(|e| DomainError::Internal(format!("Failed to open writer pool: {e}")))?;
-
-        let reader_opts = SqliteConnectOptions::new()
-            .filename(db_path)
-            .create_if_missing(false)
-            .foreign_keys(true)
-            .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(sync_mode)
-            .busy_timeout(Duration::from_secs(10))
-            .read_only(true);
-
-        let reader = SqlitePoolOptions::new()
-            .max_connections(8)
-            .min_connections(1)
-            .connect_with(reader_opts)
-            .await
-            .map_err(|e| DomainError::Internal(format!("Failed to open reader pool: {e}")))?;
-
-        let db = Self {
-            reader,
-            writer,
-            write_lock: Arc::new(Mutex::new(())),
-            jobs_ready: Arc::new(Notify::new()),
-            path: Some(db_path.to_path_buf()),
-            _lifetime_lock: Some(Arc::new(lock)),
-        };
-
-        db.migrate().await?;
-        info!(path = %db_path.display(), "SQLite database opened and migrated");
-        Ok(db)
-    }
-
-    /// Opens an in-memory SQLite database (for fast unit & concurrency tests).
-    pub async fn open_in_memory() -> DomainResult<Self> {
-        let opts = SqliteConnectOptions::from_str("sqlite::memory:")
-            .map_err(|e| DomainError::Internal(e.to_string()))?
-            .foreign_keys(true)
-            .busy_timeout(Duration::from_secs(10));
-
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
+    async fn connect(raw: &str, schema: String) -> DomainResult<Self> {
+        let opts = connection_options(raw)?;
+        let setup = format!(
+            "SET search_path TO {schema}, pg_catalog; SET TIME ZONE 'UTC'; SET lock_timeout='10s'"
+        );
+        let reader = PgPoolOptions::new()
+            .max_connections(5)
+            .min_connections(0)
+            .acquire_timeout(Duration::from_secs(15))
+            .idle_timeout(Duration::from_secs(300))
+            .max_lifetime(Duration::from_secs(1800))
+            .after_connect(move |conn, _| {
+                let setup = setup.clone();
+                Box::pin(async move {
+                    conn.execute(setup.as_str()).await?;
+                    Ok(())
+                })
+            })
             .connect_with(opts)
             .await
-            .map_err(|e| DomainError::Internal(format!("Failed to open memory sqlite: {e}")))?;
-
-        let db = Self {
-            reader: pool.clone(),
-            writer: pool,
-            write_lock: Arc::new(Mutex::new(())),
+            .map_err(unavailable)?;
+        let version: String = sqlx::query_scalar("SHOW server_version_num")
+            .fetch_one(&reader)
+            .await
+            .map_err(unavailable)?;
+        if version.parse::<i32>().unwrap_or(0) < 160000 {
+            return Err(DomainError::validation(
+                "PostgreSQL 16 or newer is required.",
+            ));
+        }
+        Ok(Self {
+            url: raw.into(),
+            reader,
             jobs_ready: Arc::new(Notify::new()),
-            path: None,
-            _lifetime_lock: None,
-        };
-        db.migrate().await?;
+            schema,
+        })
+    }
+    pub async fn open(raw: &str) -> DomainResult<Self> {
+        let db = Self::connect(raw, "verk".into()).await?;
+        db.check_schema().await?;
+        // Verify a persistent listener can receive a commit from another connection.
+        let mut listener = sqlx::postgres::PgListener::connect_with(&db.reader)
+            .await
+            .map_err(unavailable)?;
+        let channel = format!("probe_{}", verk_domain::random_token(12));
+        listener.listen(&channel).await.map_err(unavailable)?;
+        sqlx::query("SELECT pg_notify($1,'')")
+            .bind(&channel)
+            .execute(&db.reader)
+            .await
+            .map_err(unavailable)?;
+        if !matches!(tokio::time::timeout(Duration::from_secs(5),listener.try_recv()).await, Ok(Ok(Some(n))) if n.channel()==channel)
+        {
+            return Err(DomainError::validation(
+                "PostgreSQL change notifications unavailable. Use a direct connection.",
+            ));
+        }
         Ok(db)
     }
-
+    pub async fn check_schema(&self) -> DomainResult<bool> {
+        Ok(self.schema_version().await? > 0)
+    }
+    pub async fn upgrade_pending(&self) -> DomainResult<bool> {
+        let version = self.schema_version().await?;
+        Ok(version > 0 && version < MIGRATIONS.len())
+    }
+    async fn schema_version(&self) -> DomainResult<usize> {
+        let exists: bool = sqlx::query_scalar("SELECT to_regclass('_verk_migrations') IS NOT NULL")
+            .fetch_one(&self.reader)
+            .await
+            .map_err(unavailable)?;
+        if !exists {
+            if self.schema == "verk" {
+                let occupied:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') AND schemaname NOT LIKE 'pg_%') OR to_regnamespace('verk') IS NOT NULL").fetch_one(&self.reader).await.map_err(unavailable)?;
+                if occupied {
+                    return Err(DomainError::validation(
+                        "Choose an empty PostgreSQL database or a Verk installation.",
+                    ));
+                }
+            }
+            return Ok(0);
+        }
+        let migrations: Vec<(i32, String)> =
+            sqlx::query_as("SELECT version, checksum FROM _verk_migrations ORDER BY version")
+                .fetch_all(&self.reader)
+                .await
+                .map_err(unavailable)?;
+        if migrations.is_empty()
+            || migrations.len() > MIGRATIONS.len()
+            || migrations
+                .iter()
+                .enumerate()
+                .any(|(idx, (version, checksum))| {
+                    *version != idx as i32 + 1
+                        || *checksum != format!("{:x}", Sha256::digest(MIGRATIONS[idx]))
+                })
+        {
+            return Err(DomainError::validation(
+                "Incompatible Verk version or migration checksum. Upgrade Verk before opening this database.",
+            ));
+        }
+        Ok(migrations.len())
+    }
+    pub async fn initialize_schema(&self) -> DomainResult<()> {
+        self.apply_schema(false).await
+    }
+    pub async fn upgrade_after_backup(&self) -> DomainResult<()> {
+        self.apply_schema(true).await
+    }
+    async fn apply_schema(&self, backed_up: bool) -> DomainResult<()> {
+        let mut tx = self.reader.begin().await.map_err(unavailable)?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(&self.schema)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let version = self.schema_version().await?;
+        if version > 0 && version < MIGRATIONS.len() && !backed_up {
+            return Err(DomainError::validation(
+                "Create a verified backup before upgrading.",
+            ));
+        }
+        if version == 0 {
+            sqlx::query(&format!("CREATE SCHEMA {}", self.schema))
+                .execute(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+            sqlx::query(
+                "CREATE TABLE _verk_migrations(version integer PRIMARY KEY,checksum text NOT NULL)",
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        }
+        for (index, migration) in MIGRATIONS.iter().enumerate().skip(version) {
+            tx.execute(*migration).await.map_err(unavailable)?;
+            sqlx::query("INSERT INTO _verk_migrations VALUES($1,$2)")
+                .bind(index as i32 + 1)
+                .bind(format!("{:x}", Sha256::digest(migration)))
+                .execute(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+        }
+        tx.commit().await.map_err(unavailable)
+    }
+    /// Every test owns a schema in an explicitly disposable local test database.
+    pub async fn isolated_test() -> DomainResult<Self> {
+        let raw = std::env::var("VERK_TEST_DATABASE_URL").map_err(|_| {
+            DomainError::validation(
+                "Set VERK_TEST_DATABASE_URL for a disposable local verk_test database.",
+            )
+        })?;
+        let url =
+            url::Url::parse(&raw).map_err(|_| DomainError::validation("Invalid test database."))?;
+        if url.path() != "/verk_test" || !matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+        {
+            return Err(DomainError::validation("Tests require localhost/verk_test"));
+        }
+        let schema = format!("test_{}", new_id().replace('-', "")).to_ascii_lowercase();
+        let db = Self::connect(&raw, schema).await?;
+        db.initialize_schema().await?;
+        Ok(db)
+    }
     /// The durable queue remains authoritative on restart and across processes.
     pub async fn wait_for_jobs(&self) {
         self.jobs_ready.notified().await;
     }
 
-    pub fn reader(&self) -> &SqlitePool {
+    pub fn reader(&self) -> &PgPool {
         &self.reader
     }
 
-    pub fn writer(&self) -> &SqlitePool {
-        &self.writer
+    pub fn writer(&self) -> &PgPool {
+        &self.reader
     }
 
-    pub fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
-    }
-
-    /// Runs `f` inside a serialized `BEGIN IMMEDIATE` write transaction, committing on `Ok`
-    /// and rolling back automatically on `Err`.
     pub async fn with_write_tx<F, T>(&self, f: F) -> DomainResult<T>
     where
         F: for<'c> FnOnce(
-            &'c mut SqliteConnection,
+            &'c mut PgConnection,
         ) -> std::pin::Pin<
             Box<dyn std::future::Future<Output = DomainResult<T>> + Send + 'c>,
         >,
@@ -324,193 +305,38 @@ impl Database {
         }
     }
 
-    /// Begins a serialized `BEGIN IMMEDIATE` write transaction.
     pub async fn begin_write(&self) -> DomainResult<WriteTx> {
-        let guard = self.write_lock.clone().lock_owned().await;
-        // SQLx queues rollback on drop before releasing the connection, even
-        // on early returns, panic or cancellation. Readers may share this pool.
-        let conn = self
-            .writer
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(|e| DomainError::Internal(format!("Failed to BEGIN IMMEDIATE: {e}")))?;
-
+        let conn = self.reader.begin().await.map_err(unavailable)?;
         Ok(WriteTx {
             conn,
-            _guard: guard,
             jobs_ready: self.jobs_ready.clone(),
             wake_jobs: false,
         })
     }
-
-    /// Applies embedded additive migrations if not yet applied.
-    pub async fn migrate(&self) -> DomainResult<()> {
-        let _guard = self.write_lock.lock().await;
-        let mut conn =
-            self.writer.acquire().await.map_err(|e| {
-                DomainError::Internal(format!("Failed to acquire migration conn: {e}"))
-            })?;
-
-        sqlx::query(
-            r#"
-            CREATE TABLE IF NOT EXISTS "_verk_migrations" (
-                "id" TEXT NOT NULL PRIMARY KEY,
-                "appliedAt" INTEGER NOT NULL,
-                "checksum" TEXT
-            )
-            "#,
-        )
-        .execute(&mut *conn)
-        .await
-        .map_err(|e| DomainError::Internal(format!("Failed to create migrations table: {e}")))?;
-
-        let has_checksum: i64 = sqlx::query_scalar(
-            r#"SELECT count(*) FROM pragma_table_info('_verk_migrations') WHERE name = 'checksum'"#,
-        )
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-        if has_checksum == 0 {
-            sqlx::query(r#"ALTER TABLE "_verk_migrations" ADD COLUMN "checksum" TEXT"#)
-                .execute(&mut *conn)
-                .await
-                .map_err(|e| {
-                    DomainError::Internal(format!("Failed to add migration checksums: {e}"))
-                })?;
-        }
-
-        let applied: Vec<(String, Option<String>)> =
-            sqlx::query_as(r#"SELECT "id", "checksum" FROM "_verk_migrations" ORDER BY "id""#)
-                .fetch_all(&mut *conn)
-                .await
-                .map_err(|e| DomainError::Internal(e.to_string()))?;
-        for (id, _) in &applied {
-            if !MIGRATIONS.iter().any(|migration| migration.id == id) {
-                return Err(DomainError::Internal(format!(
-                    "Database contains unknown migration {id}; this application may be older than the database"
-                )));
-            }
-        }
-
-        for migration in MIGRATIONS {
-            let checksum = migration_checksum(migration.sql);
-            if let Some((_, recorded)) = applied.iter().find(|(id, _)| id == migration.id) {
-                if let Some(recorded) = recorded {
-                    if recorded != &checksum {
-                        return Err(DomainError::Internal(format!(
-                            "Applied migration {} has been modified",
-                            migration.id
-                        )));
-                    }
-                } else {
-                    // Databases created before checksum support adopt the immutable baseline once.
-                    sqlx::query(r#"UPDATE "_verk_migrations" SET "checksum" = ? WHERE "id" = ?"#)
-                        .bind(&checksum)
-                        .bind(migration.id)
-                        .execute(&mut *conn)
-                        .await
-                        .map_err(|e| DomainError::Internal(e.to_string()))?;
-                }
-                continue;
-            }
-
-            sqlx::query("BEGIN IMMEDIATE")
-                .execute(&mut *conn)
-                .await
-                .map_err(|e| DomainError::Internal(format!("Failed to start migration: {e}")))?;
-            let result = async {
-                conn.execute(migration.sql).await.map_err(|e| {
-                    DomainError::Internal(format!("Failed to apply {}.sql: {e}", migration.id))
-                })?;
-                sqlx::query(
-                    r#"INSERT INTO "_verk_migrations" ("id", "appliedAt", "checksum") VALUES (?, ?, ?)"#,
-                )
-                .bind(migration.id)
-                .bind(now_ms())
-                .bind(&checksum)
-                .execute(&mut *conn)
-                .await
-                .map_err(|e| DomainError::Internal(e.to_string()))?;
-                Ok::<(), DomainError>(())
-            }
-            .await;
-            match result {
-                Ok(()) => sqlx::query("COMMIT")
-                    .execute(&mut *conn)
-                    .await
-                    .map_err(|e| {
-                        DomainError::Internal(format!("Failed to commit migration: {e}"))
-                    })?,
-                Err(error) => {
-                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-                    return Err(error);
-                }
-            };
-        }
-
-        Ok(())
-    }
-
-    /// Verifies SQLite structural and foreign-key integrity (Phase 6 hardening).
     pub async fn verify_integrity(&self) -> DomainResult<IntegrityReport> {
-        let integrity: (String,) = sqlx::query_as("PRAGMA integrity_check")
-            .fetch_one(&self.reader)
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-        let fk_violations: Vec<(String, i64, String, i64)> =
-            sqlx::query_as("PRAGMA foreign_key_check")
-                .fetch_all(&self.reader)
+        let ok = self.check_schema().await?;
+        let table_count =
+            sqlx::query_scalar("SELECT count(*) FROM pg_tables WHERE schemaname=current_schema()")
+                .fetch_one(&self.reader)
                 .await
-                .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-        let table_count: (i64,) = sqlx::query_as(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-        )
-        .fetch_one(&self.reader)
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-
+                .map_err(unavailable)?;
+        let unvalidated:i64=sqlx::query_scalar(
+            "SELECT count(*) FROM pg_constraint WHERE connamespace=current_schema()::regnamespace AND contype='f' AND NOT convalidated"
+        ).fetch_one(&self.reader).await.map_err(unavailable)?;
+        let ok = ok && unvalidated == 0;
         Ok(IntegrityReport {
-            ok: integrity.0 == "ok" && fk_violations.is_empty(),
-            integrity_check: integrity.0,
-            foreign_key_violations: fk_violations.len(),
-            table_count: table_count.0,
+            ok,
+            integrity_check: if ok {
+                "ok"
+            } else {
+                "missing schema or unvalidated constraints"
+            }
+            .into(),
+            foreign_key_violations: unvalidated as usize,
+            table_count,
         })
     }
-
-    /// Creates a consistent hot backup using SQLite `VACUUM INTO`.
-    pub async fn backup_to(&self, dest: &Path) -> DomainResult<()> {
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| DomainError::Internal(format!("Failed to create backup dir: {e}")))?;
-        }
-        if dest.symlink_metadata().is_ok() {
-            return Err(DomainError::conflict(
-                "Backup destination already exists",
-                None,
-            ));
-        }
-        let _guard = self.write_lock.lock().await;
-        let dest_str = dest.to_string_lossy().replace('\'', "''");
-        let sql = format!("VACUUM INTO '{dest_str}'");
-        sqlx::query(&sql)
-            .execute(&self.writer)
-            .await
-            .map_err(|e| DomainError::Internal(format!("SQLite VACUUM INTO failed: {e}")))?;
-        Ok(())
-    }
-
-    /// Checkpoints WAL into the main database file (run on graceful shutdown / pre-upgrade).
-    pub async fn checkpoint_wal(&self) -> DomainResult<()> {
-        let _guard = self.write_lock.lock().await;
-        let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-            .execute(&self.writer)
-            .await;
-        Ok(())
-    }
 }
-
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IntegrityReport {

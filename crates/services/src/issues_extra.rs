@@ -93,7 +93,7 @@ pub async fn move_issue_to_team(
         SELECT m."role", COALESCE(t."key", 'VRK')
         FROM "Membership" m
         JOIN "Team" t ON t."id" = m."teamId"
-        WHERE m."teamId" = ? AND m."userId" = ? AND t."workspaceId" = ?
+        WHERE m."teamId" = $1 AND m."userId" = $2 AND t."workspaceId" = $3
         "#,
     )
     .bind(target_team_id)
@@ -111,8 +111,8 @@ pub async fn move_issue_to_team(
 
     let (new_number,): (i64,) = sqlx::query_as(
         r#"
-        UPDATE "Team" SET "issueCounter" = "issueCounter" + 1, "updatedAt" = ?
-        WHERE "id" = ? RETURNING "issueCounter"
+        UPDATE "Team" SET "issueCounter" = "issueCounter" + 1, "updatedAt" = $1
+        WHERE "id" = $2 RETURNING "issueCounter"
         "#,
     )
     .bind(now)
@@ -124,9 +124,8 @@ pub async fn move_issue_to_team(
     // Save alias for old team + number
     sqlx::query(
         r#"
-        INSERT OR REPLACE INTO "IssueNumberAlias" ("teamId", "number", "issueId", "movedAt")
-        VALUES (?, ?, ?, ?)
-        "#,
+        INSERT INTO "IssueNumberAlias" ("teamId", "number", "issueId", "movedAt")
+        VALUES ($1, $2, $3, $4) ON CONFLICT ("teamId","number") DO UPDATE SET "issueId"=EXCLUDED."issueId","movedAt"=EXCLUDED."movedAt""#,
     )
     .bind(&actor.team_id)
     .bind(issue.number)
@@ -138,7 +137,7 @@ pub async fn move_issue_to_team(
 
     // Re-pair workflow status in target team
     let wf_id: Option<String> = sqlx::query_scalar(
-        r#"SELECT "id" FROM "WorkflowStatus" WHERE "teamId" = ? AND "type"=? ORDER BY "isDefault" DESC, "position" ASC LIMIT 1"#,
+        r#"SELECT "id" FROM "WorkflowStatus" WHERE "teamId" = $1 AND "type"=$2 ORDER BY "isDefault" DESC, "position" ASC LIMIT 1"#,
     )
     .bind(target_team_id)
     .bind(issue.status.parse::<verk_domain::IssueStatus>()?.default_workflow_type().as_str())
@@ -148,10 +147,10 @@ pub async fn move_issue_to_team(
     sqlx::query(
         r#"
         UPDATE "Issue"
-        SET "teamId" = ?, "number" = ?, "workflowStatusId" = ?, "cycleId" = NULL,
+        SET "teamId" = $1, "number" = $2, "workflowStatusId" = $3, "cycleId" = NULL,
             "projectId" = NULL, "triageElapsedHours" = 0, "triageEscalatedAt" = NULL,
-            "triageSnoozedAt" = NULL, "revision" = "revision" + 1, "updatedAt" = ?
-        WHERE "id" = ?
+            "triageSnoozedAt" = NULL, "revision" = "revision" + 1, "updatedAt" = $4
+        WHERE "id" = $5
         "#,
     )
     .bind(target_team_id)
@@ -223,11 +222,11 @@ pub async fn list_deleted_issues(db: &Database, actor: &TeamActor) -> DomainResu
     assert_role(actor.role, Role::Member)?;
     let rows: Vec<(String, i64, String, i64, i64, bool)> = sqlx::query_as(
         r#"
-        SELECT i."id", i."number", i."title", d."deletedAt",i.revision,d.wasArchived
+        SELECT i."id", i."number", i."title", d."deletedAt",i.revision,d."wasArchived"<>0
         FROM "IssueDeletion" d
         JOIN "Issue" i ON i."id" = d."issueId"
-        WHERE d."teamId" = ? AND d."purgedAt" IS NULL AND d.teamId=i.teamId
-          AND (i.visibility<>'RESTRICTED' OR ? OR ? IN (i.creatorId,i.assigneeId))
+        WHERE d."teamId" = $1 AND d."purgedAt" IS NULL AND d."teamId"=i."teamId"
+          AND (i.visibility<>'RESTRICTED' OR $2 OR $3 IN (i."creatorId",i."assigneeId"))
         ORDER BY d."deletedAt" DESC
         LIMIT 100
         "#,
@@ -278,8 +277,8 @@ pub async fn update_comment(
     let res = sqlx::query(
         r#"
         UPDATE "Comment"
-        SET "body" = ?, "editedAt" = ?, "updatedAt" = ?
-        WHERE "id" = ? AND ("authorId" = ? OR ? >= 2)
+        SET "body" = $1, "editedAt" = $2, "updatedAt" = $3
+        WHERE "id" = $4 AND ("authorId" = $5 OR $6 >= 2)
         "#,
     )
     .bind(clean)
@@ -304,13 +303,14 @@ pub async fn delete_comment(
     comment_id: &str,
 ) -> DomainResult<()> {
     let mut tx = db.begin_write().await?;
-    let res = sqlx::query(r#"DELETE FROM "Comment" WHERE "id" = ? AND ("authorId" = ? OR ? >= 2)"#)
-        .bind(comment_id)
-        .bind(&actor.principal.user_id)
-        .bind(actor.role.rank() as i64)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let res =
+        sqlx::query(r#"DELETE FROM "Comment" WHERE "id" = $1 AND ("authorId" = $2 OR $3 >= 2)"#)
+            .bind(comment_id)
+            .bind(&actor.principal.user_id)
+            .bind(actor.role.rank() as i64)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     if res.rows_affected() == 0 {
         return Err(DomainError::not_found("Comment not found or forbidden"));
     }
@@ -327,7 +327,7 @@ pub async fn resolve_comment(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        r#"UPDATE "Comment" SET "resolvedAt" = ?, "resolvingUserId" = ?, "updatedAt" = ? WHERE "id" = ?"#,
+        r#"UPDATE "Comment" SET "resolvedAt" = $1, "resolvingUserId" = $2, "updatedAt" = $3 WHERE "id" = $4"#,
     )
     .bind(resolved.then_some(now))
     .bind(resolved.then_some(actor.principal.user_id.as_str()))
@@ -355,7 +355,7 @@ pub async fn update_label(
     let mut tx = db.begin_write().await?;
     if let Some(n) = name.map(str::trim).filter(|s| !s.is_empty()) {
         sqlx::query(
-            r#"UPDATE "Label" SET "name" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+            r#"UPDATE "Label" SET "name" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
         )
         .bind(n)
         .bind(now)
@@ -367,7 +367,7 @@ pub async fn update_label(
     }
     if let Some(c) = color {
         sqlx::query(
-            r#"UPDATE "Label" SET "color" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+            r#"UPDATE "Label" SET "color" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
         )
         .bind(c)
         .bind(now)
@@ -378,7 +378,7 @@ pub async fn update_label(
         .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
     if let Some(ret) = retired {
-        sqlx::query(r#"UPDATE "Label" SET "retiredAt" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#)
+        sqlx::query(r#"UPDATE "Label" SET "retiredAt" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#)
             .bind(ret.then_some(now))
             .bind(now)
             .bind(label_id)
@@ -405,7 +405,7 @@ pub async fn list_templates(db: &Database, actor: &TeamActor) -> DomainResult<Ve
     )> = sqlx::query_as(
         r#"
             SELECT "id", "name", "title", "description", "priority", "estimate", "labelId"
-            FROM "IssueTemplate" WHERE "teamId" = ? ORDER BY "name" ASC
+            FROM "IssueTemplate" WHERE "teamId" = $1 ORDER BY "name" ASC
             "#,
     )
     .bind(&actor.team_id)
@@ -441,7 +441,7 @@ pub async fn create_template(
         r#"
         INSERT INTO "IssueTemplate"
             ("id", "teamId", "name", "title", "description", "priority", "estimate", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, 'NONE', ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, 'NONE', $7, $8)
         "#,
     )
     .bind(&id)
@@ -491,19 +491,19 @@ async fn issue_people_rows(
     )> = sqlx::query_as(
         r#"
         WITH participants(uid) AS (
-            SELECT "userId" FROM "IssuePresence" WHERE "issueId"=?1 AND "seenAt">=?2
-            UNION SELECT "authorId" FROM "Comment" WHERE ?2 IS NULL AND "issueId"=?1
-            UNION SELECT "userId" FROM "IssueSubscription" WHERE ?2 IS NULL AND "issueId"=?1
-            UNION SELECT ?3 WHERE ?2 IS NULL
-            UNION SELECT ?4 WHERE ?2 IS NULL
+            SELECT "userId" FROM "IssuePresence" WHERE "issueId"=$1 AND "seenAt">=$2
+            UNION SELECT "authorId" FROM "Comment" WHERE $2::text IS NULL AND "issueId"=$1
+            UNION SELECT "userId" FROM "IssueSubscription" WHERE $2::text IS NULL AND "issueId"=$1
+            UNION SELECT $3 WHERE $2::text IS NULL
+            UNION SELECT $4 WHERE $2::text IS NULL
         )
-        SELECT u.id,u.name,m.role,m.guestProjectIds,
-            EXISTS(SELECT 1 FROM "IssueSubscription" s WHERE s.issueId=?1 AND s.userId=u.id),
-            EXISTS(SELECT 1 FROM "Comment" c WHERE c.issueId=?1 AND c.authorId=u.id), p.seenAt
+        SELECT u.id,u.name,m.role,m."guestProjectIds",
+            EXISTS(SELECT 1 FROM "IssueSubscription" s WHERE s."issueId"=$1 AND s."userId"=u.id),
+            EXISTS(SELECT 1 FROM "Comment" c WHERE c."issueId"=$1 AND c."authorId"=u.id), p."seenAt"
         FROM participants JOIN "User" u ON u.id=participants.uid
-        JOIN "Membership" m ON m.userId=u.id AND m.teamId=?5
-        LEFT JOIN "IssuePresence" p ON p.issueId=?1 AND p.userId=u.id
-        WHERE u.disabled=0 ORDER BY u.name COLLATE NOCASE,u.id
+        JOIN "Membership" m ON m."userId"=u.id AND m."teamId"=$5
+        LEFT JOIN "IssuePresence" p ON p."issueId"=$1 AND p."userId"=u.id
+        WHERE u.disabled=0 ORDER BY lower(u.name),u.id
     "#,
     )
     .bind(&issue.id)
@@ -559,7 +559,7 @@ pub async fn set_issue_subscription(
     actor.principal.require_scope("issues:write")?;
     if subscribed {
         sqlx::query(
-            r#"INSERT OR IGNORE INTO "IssueSubscription" ("id", "issueId", "userId", "createdAt") VALUES (?, ?, ?, ?)"#,
+            r#"INSERT INTO "IssueSubscription" ("id", "issueId", "userId", "createdAt") VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING"#,
         )
         .bind(new_id())
         .bind(&issue.id)
@@ -568,7 +568,7 @@ pub async fn set_issue_subscription(
         .execute(tx.conn())
         .await.map_err(|e| DomainError::Internal(e.to_string()))?;
     } else {
-        sqlx::query(r#"DELETE FROM "IssueSubscription" WHERE "issueId" = ? AND "userId" = ?"#)
+        sqlx::query(r#"DELETE FROM "IssueSubscription" WHERE "issueId" = $1 AND "userId" = $2"#)
             .bind(&issue.id)
             .bind(&actor.principal.user_id)
             .execute(tx.conn())
@@ -590,7 +590,7 @@ pub async fn touch_issue_presence(
     sqlx::query(
         r#"
         INSERT INTO "IssuePresence" ("issueId", "userId", "seenAt")
-        VALUES (?, ?, ?)
+        VALUES ($1, $2, $3)
         ON CONFLICT ("issueId", "userId") DO UPDATE SET "seenAt" = excluded."seenAt"
         "#,
     )
@@ -615,7 +615,7 @@ pub async fn list_issue_links(
     let rows: Vec<(String, String, String, String, String, String, i64)> = sqlx::query_as(
         r#"
         SELECT "id", "kind", "url", "title", "checkStatus", "deployStatus", "createdAt"
-        FROM "IssueLink" WHERE "issueId" = ? ORDER BY "createdAt" DESC
+        FROM "IssueLink" WHERE "issueId" = $1 ORDER BY "createdAt" DESC
         "#,
     )
     .bind(&issue.id)
@@ -679,7 +679,7 @@ pub async fn add_issue_link(
     });
     let mut tx = db.begin_write().await?;
     if sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(SELECT 1 FROM "IssueLink" WHERE issueId=? AND url=?)"#,
+        r#"SELECT EXISTS(SELECT 1 FROM "IssueLink" WHERE "issueId"=$1 AND url=$2)"#,
     )
     .bind(&issue.id)
     .bind(url)
@@ -690,7 +690,7 @@ pub async fn add_issue_link(
         return Err(DomainError::validation("This link is already attached"));
     }
     sqlx::query(
-        r#"INSERT INTO "IssueLink" ("id", "issueId", "kind", "url", "title", "createdAt") VALUES (?, ?, ?, ?, ?, ?)"#,
+        r#"INSERT INTO "IssueLink" ("id", "issueId", "kind", "url", "title", "createdAt") VALUES ($1, $2, $3, $4, $5, $6)"#,
     )
     .bind(&id)
     .bind(&issue.id)
@@ -715,7 +715,7 @@ pub async fn remove_issue_link(
     actor.principal.require_scope("issues:write")?;
     let issue = get_issue(db, actor, issue_ref).await?;
     let mut tx = db.begin_write().await?;
-    if sqlx::query(r#"DELETE FROM "IssueLink" WHERE id=? AND issueId=?"#)
+    if sqlx::query(r#"DELETE FROM "IssueLink" WHERE id=$1 AND "issueId"=$2"#)
         .bind(link)
         .bind(&issue.id)
         .execute(tx.conn())

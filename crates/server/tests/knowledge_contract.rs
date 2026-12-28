@@ -18,7 +18,7 @@ use verk_services::teams::{CreateTeamInput, create_team, invite_team_member};
 
 #[tokio::test]
 async fn knowledge_acl_review_concurrency_and_share_link_contract() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let owner_auth = register_user(
         &services.db,
         "Knowledge Owner",
@@ -450,7 +450,7 @@ async fn knowledge_acl_review_concurrency_and_share_link_contract() {
 async fn collaborative_retry_keeps_revision_and_index_and_rejects_stale_edits() {
     use verk_services::knowledge::{apply_collaboration_update, collaboration_snapshot};
     use yrs::{Doc, ReadTxn, Text, Transact};
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let db = &services.db;
     let auth = register_user(db, "Editor", "editor@verk.test", "testpassword")
         .await
@@ -506,7 +506,7 @@ async fn collaborative_retry_keeps_revision_and_index_and_rejects_stale_edits() 
     assert_eq!(snapshot().await.unwrap().revision, first.revision);
     let indexed = || {
         sqlx::query_scalar::<_,i64>(
-        r#"SELECT count(*) FROM "SearchDocumentFts" WHERE "SearchDocumentFts" MATCH 'uniquedocword'"#)
+        r#"SELECT count(*) FROM "SearchDocumentFts" WHERE document @@ plainto_tsquery('simple','uniquedocword')"#)
         .fetch_one(db.reader())
     };
     assert_eq!(indexed().await.unwrap(), 1);

@@ -82,11 +82,11 @@ pub async fn upsert_code_review(
     let mut tx = db.begin_write().await?;
     if provider != "local" {
         let authorized: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM Team t
-          JOIN ExtensionInstallation e ON e.workspaceId=t.workspaceId
-          WHERE t.id=? AND e.provider=? AND e.status='active'
-          AND (CASE e.provider WHEN 'github' THEN t.githubRepo ELSE t.gitlabProject END)=?
-          AND EXISTS (SELECT 1 FROM json_each(e.grantedScopesJson) WHERE value='reviews:write'))",
+            r#"SELECT EXISTS(SELECT 1 FROM "Team" t
+          JOIN "ExtensionInstallation" e ON e."workspaceId"=t."workspaceId"
+          WHERE t.id=$1 AND e.provider=$2 AND e.status='active'
+          AND (CASE e.provider WHEN 'github' THEN t."githubRepo" ELSE t."gitlabProject" END)=$3
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(e."grantedScopesJson"::jsonb) AS elements(value) WHERE value='reviews:write'))"#,
         )
         .bind(&actor.team_id)
         .bind(&provider)
@@ -103,7 +103,7 @@ pub async fn upsert_code_review(
     let existing: Option<(String, String, String, String)> = sqlx::query_as(
         r#"
         SELECT "id", "headSha","teamId","status" FROM "CodeReview"
-        WHERE "workspaceId" = ? AND "provider" = ? AND "repository" = ? AND "externalNumber" = ?
+        WHERE "workspaceId" = $1 AND "provider" = $2 AND "repository" = $3 AND "externalNumber" = $4
         "#,
     )
     .bind(workspace_id)
@@ -128,7 +128,7 @@ pub async fn upsert_code_review(
         }
         if prev_sha == head_sha {
             let (prior_base, prior_diff): (String, String) =
-                sqlx::query_as("SELECT baseSha,diffSummaryJson FROM CodeReview WHERE id=?")
+                sqlx::query_as(r#"SELECT "baseSha","diffSummaryJson" FROM "CodeReview" WHERE id=$1"#)
                     .bind(&existing_id)
                     .fetch_one(tx.conn())
                     .await
@@ -145,7 +145,7 @@ pub async fn upsert_code_review(
                 ));
             }
         } else if sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM CodeReviewRevision WHERE reviewId=? AND headSha=?)",
+            r#"SELECT EXISTS(SELECT 1 FROM "CodeReviewRevision" WHERE "reviewId"=$1 AND "headSha"=$2)"#,
         )
         .bind(&existing_id)
         .bind(head_sha)
@@ -161,11 +161,11 @@ pub async fn upsert_code_review(
         sqlx::query(
             r#"
             UPDATE "CodeReview"
-            SET "status"='open',"headSha" = ?, "baseSha" = ?, "title" = ?, "checksStatus" = ?,
-                "issueId" = COALESCE(?, "issueId"),
-                "diffSummaryJson" = COALESCE(?, "diffSummaryJson"),
-                "updatedAt" = ?
-            WHERE "id" = ?
+            SET "status"='open',"headSha" = $1, "baseSha" = $2, "title" = $3, "checksStatus" = $4,
+                "issueId" = COALESCE($5, "issueId"),
+                "diffSummaryJson" = COALESCE($6, "diffSummaryJson"),
+                "updatedAt" = $7
+            WHERE "id" = $8
             "#,
         )
         .bind(head_sha)
@@ -185,8 +185,8 @@ pub async fn upsert_code_review(
             sqlx::query(
                 r#"
                 UPDATE "CodeReviewFinding"
-                SET "status" = 'stale', "updatedAt" = ?
-                WHERE "reviewId" = ? AND "headSha" <> ? AND "status" = 'open'
+                SET "status" = 'stale', "updatedAt" = $1
+                WHERE "reviewId" = $2 AND "headSha" <> $3 AND "status" = 'open'
                 "#,
             )
             .bind(now)
@@ -204,7 +204,7 @@ pub async fn upsert_code_review(
                 ("id", "workspaceId", "teamId", "provider", "repository", "externalNumber",
                  "headSha", "baseSha", "title", "status", "checksStatus", "issueId",
                  "diffSummaryJson", "createdAt", "updatedAt")
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'open', $10, $11, $12, $13, $14)
             "#,
         )
         .bind(&id)
@@ -226,7 +226,7 @@ pub async fn upsert_code_review(
         .map_err(storage)?;
         id
     };
-    sqlx::query("INSERT INTO CodeReviewRevision(reviewId,headSha,baseSha,diffSummaryJson,createdAt) SELECT id,headSha,baseSha,diffSummaryJson,updatedAt FROM CodeReview WHERE id=? ON CONFLICT(reviewId,headSha) DO NOTHING")
+    sqlx::query(r#"INSERT INTO "CodeReviewRevision"("reviewId","headSha","baseSha","diffSummaryJson","createdAt") SELECT id,"headSha","baseSha","diffSummaryJson","updatedAt" FROM "CodeReview" WHERE id=$1 ON CONFLICT("reviewId","headSha") DO NOTHING"#)
         .bind(&review_id).execute(tx.conn()).await.map_err(storage)?;
     crate::reporting::actor_audit_tx(
         &mut tx,
@@ -261,7 +261,7 @@ pub async fn list_code_reviews(db: &Database, actor: &TeamActor) -> DomainResult
         SELECT "id", "provider", "repository", "externalNumber", "headSha", "baseSha",
                "title", "status", "checksStatus", "issueId", "updatedAt"
         FROM "CodeReview"
-        WHERE "teamId" = ?
+        WHERE "teamId" = $1
         ORDER BY "updatedAt" DESC
         LIMIT 100
         "#,
@@ -317,7 +317,7 @@ pub async fn get_code_review(
         SELECT "id", "provider", "repository", "externalNumber", "headSha", "baseSha",
                "title", "status", "checksStatus", "issueId", "diffSummaryJson", "updatedAt"
         FROM "CodeReview"
-        WHERE "id" = ? AND "teamId" = ?
+        WHERE "id" = $1 AND "teamId" = $2
         "#,
     )
     .bind(review_id)
@@ -333,7 +333,7 @@ pub async fn get_code_review(
             r#"
             SELECT "id", "filePath", "lineNumber", "headSha", "authorId", "body", "resolvedAt", "createdAt"
             FROM "CodeReviewThread"
-            WHERE "reviewId" = ?
+            WHERE "reviewId" = $1
             ORDER BY "createdAt" ASC
             "#,
         )
@@ -359,9 +359,9 @@ pub async fn get_code_review(
     )> = sqlx::query_as(
         r#"
         SELECT "id", "criterion", "severity", "filePath", "lineNumber", "headSha",
-               "message", "status", "dismissReason", "createdAt",reportedById,scanId,decidedById
+               "message", "status", "dismissReason", "createdAt","reportedById","scanId","decidedById"
         FROM "CodeReviewFinding"
-        WHERE "reviewId" = ?
+        WHERE "reviewId" = $1
         ORDER BY "createdAt" ASC
         "#,
     )
@@ -370,7 +370,7 @@ pub async fn get_code_review(
     .await
     .map_err(storage)?;
 
-    let scan:Option<(String,String,Option<String>,i64,i64,i64)>=sqlx::query_as("SELECT id,engine,actorId,addedLines,findingCount,createdAt FROM CodeReviewScan WHERE reviewId=? AND headSha=? ORDER BY createdAt DESC LIMIT 1")
+    let scan:Option<(String,String,Option<String>,i64,i64,i64)>=sqlx::query_as(r#"SELECT id,engine,"actorId","addedLines","findingCount","createdAt" FROM "CodeReviewScan" WHERE "reviewId"=$1 AND "headSha"=$2 ORDER BY "createdAt" DESC LIMIT 1"#)
      .bind(&id).bind(&head).fetch_optional(db.reader()).await.map_err(storage)?;
     Ok(json!({
         "id": id,
@@ -437,7 +437,7 @@ pub async fn add_review_thread(
     }
     let mut tx = db.begin_write().await?;
     let head_sha: String = sqlx::query_scalar(
-        r#"SELECT "headSha" FROM "CodeReview" WHERE "id" = ? AND "teamId" = ? AND status='open'"#,
+        r#"SELECT "headSha" FROM "CodeReview" WHERE "id" = $1 AND "teamId" = $2 AND status='open'"#,
     )
     .bind(review_id)
     .bind(&actor.team_id)
@@ -458,7 +458,7 @@ pub async fn add_review_thread(
         r#"
         INSERT INTO "CodeReviewThread"
             ("id", "reviewId", "filePath", "lineNumber", "headSha", "authorId", "body", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(&id)
@@ -502,9 +502,9 @@ pub async fn resolve_review_thread(
     let res = sqlx::query(
         r#"
         UPDATE "CodeReviewThread"
-        SET "resolvedAt" = ?, "resolvedById" = ?, "updatedAt" = ?
-        WHERE "id" = ? AND "reviewId" = ?
-          AND resolvedAt IS NULL AND EXISTS (SELECT 1 FROM CodeReview r WHERE r.id = reviewId AND r.teamId = ? AND r.status='open')
+        SET "resolvedAt" = $1, "resolvedById" = $2, "updatedAt" = $3
+        WHERE "id" = $4 AND "reviewId" = $5
+          AND "resolvedAt" IS NULL AND EXISTS (SELECT 1 FROM "CodeReview" r WHERE r.id = "reviewId" AND r."teamId" = $6 AND r.status='open')
         "#,
     )
     .bind(now)
@@ -562,7 +562,7 @@ pub async fn record_review_finding(
     }
     let mut tx = db.begin_write().await?;
     let head_sha: String = sqlx::query_scalar(
-        r#"SELECT "headSha" FROM "CodeReview" WHERE "id" = ? AND "teamId" = ? AND status='open'"#,
+        r#"SELECT "headSha" FROM "CodeReview" WHERE "id" = $1 AND "teamId" = $2 AND status='open'"#,
     )
     .bind(review_id)
     .bind(&actor.team_id)
@@ -580,7 +580,7 @@ pub async fn record_review_finding(
     let existing: Option<String> = sqlx::query_scalar(
         r#"
         SELECT "id" FROM "CodeReviewFinding"
-        WHERE "reviewId" = ? AND "headSha" = ? AND "criterion" = ? AND "filePath" = ? AND "lineNumber" = ?
+        WHERE "reviewId" = $1 AND "headSha" = $2 AND "criterion" = $3 AND "filePath" = $4 AND "lineNumber" = $5
         LIMIT 1
         "#,
     )
@@ -602,8 +602,8 @@ pub async fn record_review_finding(
         r#"
         INSERT INTO "CodeReviewFinding"
             ("id", "reviewId", "criterion", "severity", "filePath", "lineNumber",
-             "headSha", "message", "status", "createdAt", "updatedAt",reportedById)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)
+             "headSha", "message", "status", "createdAt", "updatedAt","reportedById")
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'open', $9, $10, $11)
         "#,
     )
     .bind(&id)
@@ -662,9 +662,9 @@ pub async fn decide_review_finding(
     let res = sqlx::query(
         r#"
         UPDATE "CodeReviewFinding"
-        SET "status" = ?, "dismissReason" = ?, "decidedById" = ?, "updatedAt" = ?
-        WHERE "id" = ? AND "reviewId" = ?
-          AND status='open' AND EXISTS (SELECT 1 FROM CodeReview r WHERE r.id = reviewId AND r.teamId = ? AND r.status='open' AND r.headSha=CodeReviewFinding.headSha)
+        SET "status" = $1, "dismissReason" = $2, "decidedById" = $3, "updatedAt" = $4
+        WHERE "id" = $5 AND "reviewId" = $6
+          AND status='open' AND EXISTS (SELECT 1 FROM "CodeReview" r WHERE r.id = "reviewId" AND r."teamId" = $7 AND r.status='open' AND r."headSha"="CodeReviewFinding"."headSha")
         "#,
     )
     .bind(status)
@@ -699,7 +699,7 @@ pub async fn approve_code_review(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let row: Option<(String, String, String)> = sqlx::query_as(
-        r#"SELECT "headSha", "status", "checksStatus" FROM "CodeReview" WHERE "id" = ? AND "teamId" = ?"#,
+        r#"SELECT "headSha", "status", "checksStatus" FROM "CodeReview" WHERE "id" = $1 AND "teamId" = $2"#,
     )
     .bind(review_id)
     .bind(&actor.team_id)
@@ -724,7 +724,7 @@ pub async fn approve_code_review(
         ));
     }
     let unresolved_threads: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM "CodeReviewThread" WHERE "reviewId" = ? AND "resolvedAt" IS NULL"#,
+        r#"SELECT COUNT(*) FROM "CodeReviewThread" WHERE "reviewId" = $1 AND "resolvedAt" IS NULL"#,
     )
     .bind(review_id)
     .fetch_one(tx.conn())
@@ -736,7 +736,7 @@ pub async fn approve_code_review(
         ));
     }
     let blocking_findings: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM "CodeReviewFinding" WHERE "reviewId" = ? AND "headSha" = ? AND "severity" = 'error' AND "status" = 'open'"#,
+        r#"SELECT COUNT(*) FROM "CodeReviewFinding" WHERE "reviewId" = $1 AND "headSha" = $2 AND "severity" = 'error' AND "status" = 'open'"#,
     )
     .bind(review_id)
     .bind(&head_sha)
@@ -749,14 +749,16 @@ pub async fn approve_code_review(
         ));
     }
 
-    sqlx::query(r#"UPDATE "CodeReview" SET "status" = 'approved', "updatedAt" = ? WHERE "id" = ?"#)
-        .bind(now)
-        .bind(review_id)
-        .execute(tx.conn())
-        .await
-        .map_err(storage)?;
     sqlx::query(
-        r#"INSERT INTO "AuditLog" ("id", "teamId", "actorId", "action", "targetType", "targetId", "metadata", "createdAt") VALUES (?, ?, ?, 'review.approved', 'CODE_REVIEW', ?, ?, ?)"#,
+        r#"UPDATE "CodeReview" SET "status" = 'approved', "updatedAt" = $1 WHERE "id" = $2"#,
+    )
+    .bind(now)
+    .bind(review_id)
+    .execute(tx.conn())
+    .await
+    .map_err(storage)?;
+    sqlx::query(
+        r#"INSERT INTO "AuditLog" ("id", "teamId", "actorId", "action", "targetType", "targetId", "metadata", "createdAt") VALUES ($1, $2, $3, 'review.approved', 'CODE_REVIEW', $4, $5, $6)"#,
     )
     .bind(new_id())
     .bind(&actor.team_id)
@@ -926,14 +928,14 @@ pub async fn scan(
     head: &str,
 ) -> DomainResult<Value> {
     verk_domain::assert_role(actor.role, Role::Member)?;
-    let raw:String=sqlx::query_scalar("SELECT diffSummaryJson FROM CodeReview WHERE teamId=? AND id=? AND headSha=? AND status='open'")
+    let raw:String=sqlx::query_scalar(r#"SELECT "diffSummaryJson" FROM "CodeReview" WHERE "teamId"=$1 AND id=$2 AND "headSha"=$3 AND status='open'"#)
         .bind(&actor.team_id).bind(review).bind(head).fetch_optional(db.reader()).await.map_err(storage)?.ok_or_else(||DomainError::conflict("Refresh the open review",None))?;
     let diff: String = serde_json::from_str(&raw).map_err(|_| invalid_diff())?;
     let (lines, findings) = inspect(&diff)?;
     let mut tx = db.begin_write().await?;
     let now = now_ms();
     let id = new_id();
-    let current:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM CodeReview WHERE id=? AND teamId=? AND headSha=? AND diffSummaryJson=? AND status='open')")
+    let current:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "CodeReview" WHERE id=$1 AND "teamId"=$2 AND "headSha"=$3 AND "diffSummaryJson"=$4 AND status='open')"#)
         .bind(review).bind(&actor.team_id).bind(head).bind(&raw).fetch_one(tx.conn()).await.map_err(storage)?;
     if !current {
         return Err(DomainError::conflict(
@@ -942,7 +944,7 @@ pub async fn scan(
         ));
     }
     if let Some(previous) = sqlx::query_scalar::<_, String>(
-        "SELECT id FROM CodeReviewScan WHERE reviewId=? AND headSha=? AND engine=?",
+        r#"SELECT id FROM "CodeReviewScan" WHERE "reviewId"=$1 AND "headSha"=$2 AND engine=$3"#,
     )
     .bind(review)
     .bind(head)
@@ -954,10 +956,10 @@ pub async fn scan(
         tx.commit().await?;
         return Ok(json!({"id":previous,"replayed":true}));
     }
-    sqlx::query("INSERT INTO CodeReviewScan(id,reviewId,headSha,engine,actorId,addedLines,findingCount,createdAt) VALUES(?,?,?,?,?,?,?,?)")
+    sqlx::query(r#"INSERT INTO "CodeReviewScan"(id,"reviewId","headSha",engine,"actorId","addedLines","findingCount","createdAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8)"#)
         .bind(&id).bind(review).bind(head).bind(ENGINE).bind(&actor.principal.user_id).bind(lines).bind(findings.len() as i64).bind(now).execute(tx.conn()).await.map_err(storage)?;
     for f in findings {
-        sqlx::query("INSERT INTO CodeReviewFinding(id,reviewId,criterion,severity,filePath,lineNumber,headSha,message,reportedById,scanId,createdAt,updatedAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+        sqlx::query(r#"INSERT INTO "CodeReviewFinding"(id,"reviewId",criterion,severity,"filePath","lineNumber","headSha",message,"reportedById","scanId","createdAt","updatedAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)"#)
             .bind(new_id()).bind(review).bind(f.criterion).bind(f.severity).bind(f.file).bind(f.line).bind(head).bind(f.message)
             .bind(&actor.principal.user_id).bind(&id).bind(now).bind(now).execute(tx.conn()).await.map_err(storage)?;
     }

@@ -34,7 +34,7 @@ async fn create(
         },
     )
     .await?;
-    sqlx::query("UPDATE Issue SET externalCreator=? WHERE id=?")
+    sqlx::query(r#"UPDATE "Issue" SET "externalCreator"=$1 WHERE id=$2"#)
         .bind(email)
         .bind(&id)
         .execute(tx.conn())
@@ -63,12 +63,12 @@ pub(crate) async fn submit(
         Option<String>,
         String,
     ) = sqlx::query_as(
-        "SELECT t.id,t.workspaceId,t.slug,t.key,l.formId,u.id,u.email,u.name,m.role FROM (
-            SELECT teamId,NULL AS formId FROM AskLink WHERE tokenHash=? AND enabled=1
-            UNION ALL SELECT teamId,id FROM AskForm WHERE tokenHash=? AND enabled=1
-         ) l JOIN Team t ON t.id=l.teamId JOIN Membership m ON m.teamId=t.id
-         JOIN User u ON u.id=m.userId AND u.disabled=0 WHERE m.role IN ('OWNER','ADMIN')
-         ORDER BY CASE m.role WHEN 'OWNER' THEN 0 ELSE 1 END,u.id LIMIT 1",
+        r#"SELECT t.id,t."workspaceId",t.slug,t.key,l.formId,u.id,u.email,u.name,m.role FROM (
+            SELECT "teamId",NULL AS formId FROM "AskLink" WHERE "tokenHash"=$1 AND enabled=1
+            UNION ALL SELECT "teamId",id FROM "AskForm" WHERE "tokenHash"=$2 AND enabled=1
+         ) l JOIN "Team" t ON t.id=l."teamId" JOIN "Membership" m ON m."teamId"=t.id
+         JOIN "User" u ON u.id=m."userId" AND u.disabled=0 WHERE m.role IN ('OWNER','ADMIN')
+         ORDER BY CASE m.role WHEN 'OWNER' THEN 0 ELSE 1 END,u.id LIMIT 1"#,
     )
     .bind(&hash)
     .bind(&hash)
@@ -108,8 +108,8 @@ pub(crate) async fn submit(
         "pending"
     };
     let mut result = json!({"ok":true,"requestId":id,"statusToken":secret,"approvalStatus":status});
-    sqlx::query("INSERT INTO AskRequest(id,workspaceId,teamId,askFormId,requesterEmail,statusTokenHash,title,description,approvalStatus,issueId,createdAt,updatedAt)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+    sqlx::query(r#"INSERT INTO "AskRequest"(id,"workspaceId","teamId","askFormId","requesterEmail","statusTokenHash",title,description,"approvalStatus","issueId","createdAt","updatedAt")
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)"#)
         .bind(&id).bind(&actor.workspace_id).bind(&actor.team_id).bind(&form).bind(email).bind(digest).bind(title)
         .bind(description).bind(status).bind(created.as_ref().map(|pair|&pair.0)).bind(now).bind(now)
         .execute(tx.conn()).await.map_err(storage)?;
@@ -125,7 +125,7 @@ pub(crate) async fn submit(
 pub async fn forms(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
     assert_role(actor.role, Role::Admin)?;
     let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
-        "SELECT id,heading,prefix,enabled FROM AskForm WHERE teamId=? ORDER BY createdAt DESC",
+        r#"SELECT id,heading,prefix,enabled<>0 FROM "AskForm" WHERE "teamId"=$1 ORDER BY "createdAt" DESC"#,
     )
     .bind(&actor.team_id)
     .fetch_all(db.reader())
@@ -143,7 +143,7 @@ pub async fn create_form(db: &Database, actor: &TeamActor, heading: &str) -> Dom
     let token = random_token(32);
     let id = new_id();
     let mut tx = db.begin_write().await?;
-    sqlx::query("INSERT INTO AskForm(id,teamId,name,heading,tokenHash,prefix,fields) VALUES(?,?,?,?,?,?,'[\"title\",\"description\",\"email\"]')")
+    sqlx::query(r#"INSERT INTO "AskForm"(id,"teamId",name,heading,"tokenHash",prefix,fields) VALUES($1,$2,$3,$4,$5,$6,'["title","description","email"]')"#)
         .bind(&id).bind(&actor.team_id).bind(heading).bind(heading).bind(sha256_hex(&token)).bind(&token[..8])
         .execute(tx.conn()).await.map_err(storage)?;
     tx.commit().await?;
@@ -153,7 +153,7 @@ pub async fn create_form(db: &Database, actor: &TeamActor, heading: &str) -> Dom
 pub async fn revoke_form(db: &Database, actor: &TeamActor, id: &str) -> DomainResult<Value> {
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
-    let changed = sqlx::query("UPDATE AskForm SET enabled=0 WHERE id=? AND teamId=?")
+    let changed = sqlx::query(r#"UPDATE "AskForm" SET enabled=0 WHERE id=$1 AND "teamId"=$2"#)
         .bind(id)
         .bind(&actor.team_id)
         .execute(tx.conn())
@@ -169,8 +169,8 @@ pub async fn revoke_form(db: &Database, actor: &TeamActor, id: &str) -> DomainRe
 pub async fn inbox(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
     assert_role(actor.role, Role::Admin)?;
     let rows:Vec<(String,String,String,String,i64,Option<String>)>=sqlx::query_as(
-        "SELECT id,title,description,approvalStatus,updatedAt,CASE WHEN emailVerifiedAt IS NOT NULL THEN requesterEmail END FROM AskRequest WHERE teamId=? AND workspaceId=?
-         ORDER BY (approvalStatus='pending') DESC,updatedAt DESC LIMIT 100")
+        r#"SELECT id,title,description,"approvalStatus","updatedAt",CASE WHEN "emailVerifiedAt" IS NOT NULL THEN "requesterEmail" END FROM "AskRequest" WHERE "teamId"=$1 AND "workspaceId"=$2
+         ORDER BY ("approvalStatus"='pending') DESC,"updatedAt" DESC LIMIT 100"#)
         .bind(&actor.team_id).bind(&actor.workspace_id).fetch_all(db.reader()).await.map_err(storage)?;
     Ok(json!(rows.into_iter().map(|(id,title,description,status,updated,email)|json!({"id":id,"verifiedEmail":email,"title":title,"description":description,"approvalStatus":status,"updatedAt":ms_to_iso(updated)})).collect::<Vec<_>>()))
 }
@@ -183,7 +183,7 @@ pub async fn decide(
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
-    let (title,desc,email):(String,String,Option<String>)=sqlx::query_as("SELECT title,description,CASE WHEN emailVerifiedAt IS NOT NULL THEN requesterEmail END FROM AskRequest WHERE id=? AND teamId=? AND workspaceId=? AND approvalStatus='pending'")
+    let (title,desc,email):(String,String,Option<String>)=sqlx::query_as(r#"SELECT title,description,CASE WHEN "emailVerifiedAt" IS NOT NULL THEN "requesterEmail" END FROM "AskRequest" WHERE id=$1 AND "teamId"=$2 AND "workspaceId"=$3 AND "approvalStatus"='pending'"#)
         .bind(id).bind(&actor.team_id).bind(&actor.workspace_id).fetch_optional(tx.conn()).await.map_err(storage)?
         .ok_or_else(||DomainError::conflict("Request is no longer pending",None))?;
     let created = if approve {
@@ -193,7 +193,7 @@ pub async fn decide(
     };
     let status = if approve { "approved" } else { "rejected" };
     sqlx::query(
-        "UPDATE AskRequest SET approvalStatus=?,approvedById=?,issueId=?,updatedAt=? WHERE id=?",
+        r#"UPDATE "AskRequest" SET "approvalStatus"=$1,"approvedById"=$2,"issueId"=$3,"updatedAt"=$4 WHERE id=$5"#,
     )
     .bind(status)
     .bind(&actor.principal.user_id)
@@ -236,12 +236,12 @@ pub async fn conversation(
 ) -> DomainResult<Value> {
     let mut tx = db.begin_write().await?;
     let (team,title,status,digest,link,issue_status,has_email,verified):(String,String,String,String,Option<String>,Option<String>,bool,bool)=sqlx::query_as(
-        "SELECT r.teamId,r.title,r.approvalStatus,r.statusTokenHash,
-            CASE WHEN r.askFormId IS NULL THEN a.tokenHash ELSE f.tokenHash END,i.status,r.requesterEmail IS NOT NULL,r.emailVerifiedAt IS NOT NULL
-         FROM AskRequest r LEFT JOIN AskLink a ON a.teamId=r.teamId AND a.enabled=1
-         LEFT JOIN AskForm f ON f.id=r.askFormId AND f.teamId=r.teamId AND f.enabled=1
-         LEFT JOIN Issue i ON i.id=r.issueId AND i.teamId=r.teamId AND i.visibility='TEAM' AND i.archivedAt IS NULL
-         WHERE r.id=?")
+        r#"SELECT r."teamId",r.title,r."approvalStatus",r."statusTokenHash",
+            CASE WHEN r."askFormId" IS NULL THEN a."tokenHash" ELSE f."tokenHash" END,i.status,r."requesterEmail" IS NOT NULL,r."emailVerifiedAt" IS NOT NULL
+         FROM "AskRequest" r LEFT JOIN "AskLink" a ON a."teamId"=r."teamId" AND a.enabled=1
+         LEFT JOIN "AskForm" f ON f.id=r."askFormId" AND f."teamId"=r."teamId" AND f.enabled=1
+         LEFT JOIN "Issue" i ON i.id=r."issueId" AND i."teamId"=r."teamId" AND i.visibility='TEAM' AND i."archivedAt" IS NULL
+         WHERE r.id=$1"#)
         .bind(id).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(missing)?;
     let (kind, author) = match reader {
         Reader::Team(actor) => {
@@ -266,16 +266,16 @@ pub async fn conversation(
             return Err(DomainError::validation("Enter a message up to 4000 bytes"));
         }
         let now = now_ms();
-        sqlx::query("INSERT INTO AskRequestMessage(id,requestId,authorType,authorId,body,createdAt) VALUES(?,?,?,?,?,?)")
+        sqlx::query(r#"INSERT INTO "AskRequestMessage"(id,"requestId","authorType","authorId",body,"createdAt") VALUES($1,$2,$3,$4,$5,$6)"#)
             .bind(new_id()).bind(id).bind(kind).bind(author).bind(text).bind(now).execute(tx.conn()).await.map_err(storage)?;
-        sqlx::query("UPDATE AskRequest SET updatedAt=? WHERE id=?")
+        sqlx::query(r#"UPDATE "AskRequest" SET "updatedAt"=$1 WHERE id=$2"#)
             .bind(now)
             .bind(id)
             .execute(tx.conn())
             .await
             .map_err(storage)?;
     }
-    let rows:Vec<(String,String,String,i64)>=sqlx::query_as("SELECT id,authorType,body,createdAt FROM AskRequestMessage WHERE requestId=? ORDER BY createdAt DESC,rowid DESC LIMIT 100")
+    let rows:Vec<(String,String,String,i64)>=sqlx::query_as(r#"SELECT id,"authorType",body,"createdAt" FROM "AskRequestMessage" WHERE "requestId"=$1 ORDER BY "createdAt" DESC,sequence_no DESC LIMIT 100"#)
         .bind(id).fetch_all(tx.conn()).await.map_err(storage)?;
     tx.commit().await?;
     Ok(
@@ -292,11 +292,11 @@ pub async fn verify_email(
 ) -> DomainResult<Value> {
     let mut tx = db.begin_write().await?;
     let (email,digest,link,expected,expires,verified,team,issue):(String,String,Option<String>,Option<String>,Option<i64>,Option<i64>,String,Option<String>)=sqlx::query_as(
-        "SELECT r.requesterEmail,r.statusTokenHash,CASE WHEN r.askFormId IS NULL THEN a.tokenHash ELSE f.tokenHash END,
-           r.emailCodeHash,r.emailCodeExpiresAt,r.emailVerifiedAt,r.teamId,r.issueId
-         FROM AskRequest r LEFT JOIN AskLink a ON a.teamId=r.teamId AND a.enabled=1
-         LEFT JOIN AskForm f ON f.id=r.askFormId AND f.teamId=r.teamId AND f.enabled=1
-         WHERE r.id=? AND r.requesterEmail IS NOT NULL")
+        r#"SELECT r."requesterEmail",r."statusTokenHash",CASE WHEN r."askFormId" IS NULL THEN a."tokenHash" ELSE f."tokenHash" END,
+           r."emailCodeHash",r."emailCodeExpiresAt",r."emailVerifiedAt",r."teamId",r."issueId"
+         FROM "AskRequest" r LEFT JOIN "AskLink" a ON a."teamId"=r."teamId" AND a.enabled=1
+         LEFT JOIN "AskForm" f ON f.id=r."askFormId" AND f."teamId"=r."teamId" AND f.enabled=1
+         WHERE r.id=$1 AND r."requesterEmail" IS NOT NULL"#)
         .bind(id).fetch_optional(tx.conn()).await.map_err(storage)?.ok_or_else(missing)?;
     let link = link.ok_or_else(missing)?;
     let valid = sha256_hex(&format!("{link}:{id}:{secret}"));
@@ -319,10 +319,10 @@ pub async fn verify_email(
                 "Invalid or expired verification code",
             ));
         }
-        sqlx::query("UPDATE AskRequest SET emailVerifiedAt=?,emailCodeHash=NULL,emailCodeExpiresAt=NULL,updatedAt=? WHERE id=?")
+        sqlx::query(r#"UPDATE "AskRequest" SET "emailVerifiedAt"=$1,"emailCodeHash"=NULL,"emailCodeExpiresAt"=NULL,"updatedAt"=$2 WHERE id=$3"#)
             .bind(now).bind(now).bind(id).execute(tx.conn()).await.map_err(storage)?;
         if let Some(issue) = issue {
-            sqlx::query("UPDATE Issue SET externalCreator=?,revision=revision+1,updatedAt=? WHERE id=? AND teamId=? AND archivedAt IS NULL AND externalCreator IS NULL")
+            sqlx::query(r#"UPDATE "Issue" SET "externalCreator"=$1,revision=revision+1,"updatedAt"=$2 WHERE id=$3 AND "teamId"=$4 AND "archivedAt" IS NULL AND "externalCreator" IS NULL"#)
                 .bind(&email).bind(now).bind(&issue).bind(&team).execute(tx.conn()).await.map_err(storage)?;
         }
         tx.commit().await?;
@@ -331,13 +331,15 @@ pub async fn verify_email(
     let mail = crate::delivery::MailAdapter::configured()
         .ok_or_else(|| DomainError::Unavailable("Email verification is unavailable".into()))?;
     let code = random_token(6);
-    sqlx::query("UPDATE AskRequest SET emailCodeHash=?,emailCodeExpiresAt=? WHERE id=?")
-        .bind(hash(&code))
-        .bind(now + 600000)
-        .bind(id)
-        .execute(tx.conn())
-        .await
-        .map_err(storage)?;
+    sqlx::query(
+        r#"UPDATE "AskRequest" SET "emailCodeHash"=$1,"emailCodeExpiresAt"=$2 WHERE id=$3"#,
+    )
+    .bind(hash(&code))
+    .bind(now + 600000)
+    .bind(id)
+    .execute(tx.conn())
+    .await
+    .map_err(storage)?;
     tx.commit().await?;
     mail.send_request_code(&email, &code).await?;
     Ok(json!({"sent":true}))

@@ -54,7 +54,7 @@ pub async fn resolve_workspace_knowledge_actor(
         SELECT w."id", wm."role"
         FROM "Workspace" w
         JOIN "WorkspaceMember" wm ON wm."workspaceId" = w."id"
-        WHERE wm."userId" = ? AND (w."id" = ? OR w."slug" = ?)
+        WHERE wm."userId" = $1 AND (w."id" = $2 OR w."slug" = $3)
         LIMIT 1
         "#,
     )
@@ -79,7 +79,7 @@ pub async fn resolve_workspace_knowledge_actor(
         SELECT m."teamId"
         FROM "Membership" m
         JOIN "Team" t ON t."id" = m."teamId"
-        WHERE m."userId" = ? AND t."workspaceId" = ?
+        WHERE m."userId" = $1 AND t."workspaceId" = $2
         "#,
     )
     .bind(&principal.user_id)
@@ -115,7 +115,7 @@ pub async fn resolve_document_actor(
     key_role_cap: Option<Role>,
 ) -> DomainResult<TeamActor> {
     let row: Option<(String, Option<String>)> = sqlx::query_as(
-        r#"SELECT "teamId", "workspaceId" FROM "Document" WHERE "id" = ? AND "archivedAt" IS NULL"#,
+        r#"SELECT "teamId", "workspaceId" FROM "Document" WHERE "id" = $1 AND "archivedAt" IS NULL"#,
     )
     .bind(document_id)
     .fetch_optional(db.reader())
@@ -147,14 +147,14 @@ async fn space_capability(
 }
 
 pub(crate) async fn space_capability_on(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut sqlx::PgConnection,
     actor: &TeamActor,
     space_id: &str,
 ) -> DomainResult<KnowledgeCapability> {
     let row: Option<(String, Option<String>, String, String)> = sqlx::query_as(
         r#"
         SELECT "workspaceId", "teamId", "visibility", "defaultCapability"
-        FROM "KnowledgeSpace" WHERE "id" = ?
+        FROM "KnowledgeSpace" WHERE "id" = $1
         "#,
     )
     .bind(space_id)
@@ -183,10 +183,10 @@ pub(crate) async fn space_capability_on(
     let grants: Vec<String> = sqlx::query_scalar(
         r#"
         SELECT "capability" FROM "KnowledgeSpaceGrant"
-        WHERE "spaceId" = ? AND ("expiresAt" IS NULL OR "expiresAt" > ?)
-          AND (("subjectType" = 'USER' AND "subjectId" = ?)
-            OR ("subjectType" = 'TEAM' AND "subjectId" = ?)
-            OR ("subjectType" = 'SERVICE_ACCOUNT' AND "subjectId" = ?))
+        WHERE "spaceId" = $1 AND ("expiresAt" IS NULL OR "expiresAt" > $2)
+          AND (("subjectType" = 'USER' AND "subjectId" = $3)
+            OR ("subjectType" = 'TEAM' AND "subjectId" = $4)
+            OR ("subjectType" = 'SERVICE_ACCOUNT' AND "subjectId" = $5))
         "#,
     )
     .bind(space_id)
@@ -218,7 +218,7 @@ pub async fn document_capability(
 }
 
 pub(crate) async fn document_capability_on(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut sqlx::PgConnection,
     actor: &TeamActor,
     document_id: &str,
 ) -> DomainResult<KnowledgeCapability> {
@@ -232,7 +232,7 @@ pub(crate) async fn document_capability_on(
     )> = sqlx::query_as(
         r#"
         SELECT "teamId", "workspaceId", "spaceId", "projectId", "ownerId", "inheritAccess"
-        FROM "Document" WHERE "id" = ? AND "archivedAt" IS NULL
+        FROM "Document" WHERE "id" = $1 AND "archivedAt" IS NULL
         "#,
     )
     .bind(document_id)
@@ -270,10 +270,10 @@ pub(crate) async fn document_capability_on(
     let grants: Vec<String> = sqlx::query_scalar(
         r#"
         SELECT "capability" FROM "DocumentGrant"
-        WHERE "documentId" = ? AND ("expiresAt" IS NULL OR "expiresAt" > ?)
-          AND (("subjectType" = 'USER' AND "subjectId" = ?)
-            OR ("subjectType" = 'TEAM' AND "subjectId" = ?)
-            OR ("subjectType" = 'SERVICE_ACCOUNT' AND "subjectId" = ?))
+        WHERE "documentId" = $1 AND ("expiresAt" IS NULL OR "expiresAt" > $2)
+          AND (("subjectType" = 'USER' AND "subjectId" = $3)
+            OR ("subjectType" = 'TEAM' AND "subjectId" = $4)
+            OR ("subjectType" = 'SERVICE_ACCOUNT' AND "subjectId" = $5))
         "#,
     )
     .bind(document_id)
@@ -318,7 +318,7 @@ pub async fn list_documents(db: &Database, actor: &TeamActor) -> DomainResult<Ve
         r#"
         SELECT "id", "title", "body", "lifecycle", "revision", "projectId", "updatedAt","parentId","spaceId"
         FROM "Document"
-        WHERE "teamId" = ? AND "archivedAt" IS NULL
+        WHERE "teamId" = $1 AND "archivedAt" IS NULL
         ORDER BY "updatedAt" DESC,"id"
         "#,
     )
@@ -359,7 +359,7 @@ pub async fn list_documents(db: &Database, actor: &TeamActor) -> DomainResult<Ve
             doc["hiddenParent"] = Value::Bool(true);
         }
     }
-    let links:Vec<(String,String)>=sqlx::query_as("SELECT e.documentId,e.targetId FROM DocumentEmbed e JOIN Document d ON e.documentId=d.id WHERE d.teamId=? AND d.archivedAt IS NULL ORDER BY e.createdAt,e.targetId")
+    let links:Vec<(String,String)>=sqlx::query_as(r#"SELECT e."documentId",e."targetId" FROM "DocumentEmbed" e JOIN "Document" d ON e."documentId"=d.id WHERE d."teamId"=$1 AND d."archivedAt" IS NULL ORDER BY e."createdAt",e."targetId""#)
         .bind(&actor.team_id).fetch_all(db.reader()).await.map_err(graph_error)?;
     for (id, target) in links {
         if index.contains_key(&target)
@@ -386,13 +386,14 @@ pub async fn create_document(
         return Err(DomainError::validation("Document title is required"));
     }
     if let Some(project_id) = project_id {
-        let belongs_to_team: Option<i64> =
-            sqlx::query_scalar(r#"SELECT 1 FROM "Project" WHERE "id" = ? AND "teamId" = ?"#)
-                .bind(project_id)
-                .bind(&actor.team_id)
-                .fetch_optional(db.reader())
-                .await
-                .map_err(|e| DomainError::Internal(e.to_string()))?;
+        let belongs_to_team: Option<i64> = sqlx::query_scalar(
+            r#"SELECT 1::bigint FROM "Project" WHERE "id" = $1 AND "teamId" = $2"#,
+        )
+        .bind(project_id)
+        .bind(&actor.team_id)
+        .fetch_optional(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
         if belongs_to_team.is_none() {
             return Err(DomainError::not_found("Project not found"));
         }
@@ -429,7 +430,7 @@ pub(crate) async fn create_document_tx(
         INSERT INTO "Document"
             ("id", "teamId", "workspaceId", "spaceId", "projectId", "title", "slug", "body",
              "updatedById", "ownerId", "lifecycle", "revision", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 1, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'DRAFT', 1, $11, $12)
         "#,
     )
     .bind(&id)
@@ -452,7 +453,7 @@ pub(crate) async fn create_document_tx(
         r#"
         INSERT INTO "DocumentRevision"
             ("id", "documentId", "title", "body", "authorId", "revisionNumber", "contentHash", "kind", "createdAt")
-        VALUES (?, ?, ?, ?, ?, 1, ?, 'CHECKPOINT', ?)
+        VALUES ($1, $2, $3, $4, $5, 1, $6, 'CHECKPOINT', $7)
         "#,
     )
     .bind(&rev_id)
@@ -466,7 +467,7 @@ pub(crate) async fn create_document_tx(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    sqlx::query(r#"UPDATE "Document" SET "currentRevisionId" = ? WHERE "id" = ?"#)
+    sqlx::query(r#"UPDATE "Document" SET "currentRevisionId" = $1 WHERE "id" = $2"#)
         .bind(&rev_id)
         .bind(&id)
         .execute(tx.conn())
@@ -576,7 +577,7 @@ pub(crate) async fn write_document_tx(
         return Err(DomainError::forbidden("Document edit access required"));
     }
     let current: Option<(String, String, String, i64, Option<String>)> = sqlx::query_as(
-        r#"SELECT "title", "body", "lifecycle", "revision", "projectId" FROM "Document" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+        r#"SELECT "title", "body", "lifecycle", "revision", "projectId" FROM "Document" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
     )
     .bind(doc_id)
     .bind(&actor.team_id)
@@ -617,11 +618,11 @@ pub(crate) async fn write_document_tx(
     sqlx::query(
         r#"
         UPDATE "Document"
-        SET "title" = ?, "body" = ?, "revision" = ?, "updatedById" = ?, "updatedAt" = ?,
+        SET "title" = $1, "body" = $2, "revision" = $3, "updatedById" = $4, "updatedAt" = $5,
             "collabEpoch" = COALESCE("collabEpoch", "revision"),
             "lifecycle" = CASE WHEN "lifecycle" IN ('APPROVED', 'IN_REVIEW') THEN 'DRAFT' ELSE "lifecycle" END,
             "reviewDueAt" = CASE WHEN "lifecycle" IN ('APPROVED', 'IN_REVIEW') THEN NULL ELSE "reviewDueAt" END
-        WHERE "id" = ? AND "teamId" = ? AND "revision" = ?
+        WHERE "id" = $6 AND "teamId" = $7 AND "revision" = $8
         "#,
     )
     .bind(next_title)
@@ -640,7 +641,7 @@ pub(crate) async fn write_document_tx(
         r#"
         INSERT INTO "DocumentRevision"
             ("id", "documentId", "title", "body", "authorId", "revisionNumber", "contentHash", "kind", "createdAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'AUTOSAVE', ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'AUTOSAVE', $8)
         "#,
     )
     .bind(&rev_id)
@@ -655,7 +656,7 @@ pub(crate) async fn write_document_tx(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    sqlx::query(r#"UPDATE "Document" SET "currentRevisionId" = ? WHERE "id" = ?"#)
+    sqlx::query(r#"UPDATE "Document" SET "currentRevisionId" = $1 WHERE "id" = $2"#)
         .bind(&rev_id)
         .bind(doc_id)
         .execute(tx.conn())
@@ -663,24 +664,28 @@ pub(crate) async fn write_document_tx(
         .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     if let Some((state, epoch)) = collaboration {
-        sqlx::query(r#"UPDATE "Document" SET "collabState"=?, "collabEpoch"=? WHERE "id"=?"#)
+        sqlx::query(r#"UPDATE "Document" SET "collabState"=$1, "collabEpoch"=$2 WHERE "id"=$3"#)
             .bind(state)
             .bind(epoch)
             .bind(doc_id)
             .execute(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
-        sqlx::query(r#"UPDATE "DocumentRevision" SET "changeSource"='COLLABORATION' WHERE "id"=?"#)
-            .bind(&rev_id)
-            .execute(tx.conn())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        sqlx::query(
+            r#"UPDATE "DocumentRevision" SET "changeSource"='COLLABORATION' WHERE "id"=$1"#,
+        )
+        .bind(&rev_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
     } else if next_body != cur_body {
-        sqlx::query(r#"UPDATE "Document" SET "collabState"=NULL, "collabEpoch"=NULL WHERE "id"=?"#)
-            .bind(doc_id)
-            .execute(tx.conn())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
+        sqlx::query(
+            r#"UPDATE "Document" SET "collabState"=NULL, "collabEpoch"=NULL WHERE "id"=$1"#,
+        )
+        .bind(doc_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
     crate::views_search::upsert_search_doc_in_tx(
         tx,
@@ -719,7 +724,7 @@ pub async fn list_spaces(
         r#"
         SELECT "id", "teamId", "name", "slug", "description", "visibility", "defaultCapability", "createdAt"
         FROM "KnowledgeSpace"
-        WHERE "workspaceId" = ?
+        WHERE "workspaceId" = $1
         ORDER BY "name" ASC
         "#,
     )
@@ -738,11 +743,11 @@ pub async fn list_spaces(
         }
         let granted: Option<i64> = sqlx::query_scalar(
             r#"
-            SELECT 1 FROM "KnowledgeSpaceGrant"
-            WHERE "spaceId" = ? AND ("expiresAt" IS NULL OR "expiresAt" > ?)
-              AND (("subjectType" = 'USER' AND "subjectId" = ?)
-                OR ("subjectType" = 'TEAM' AND "subjectId" IN (SELECT value FROM json_each(?)))
-                OR ("subjectType" = 'SERVICE_ACCOUNT' AND "subjectId" = ?))
+            SELECT 1::bigint FROM "KnowledgeSpaceGrant"
+            WHERE "spaceId" = $1 AND ("expiresAt" IS NULL OR "expiresAt" > $2)
+              AND (("subjectType" = 'USER' AND "subjectId" = $3)
+                OR ("subjectType" = 'TEAM' AND "subjectId" IN (SELECT value FROM jsonb_array_elements_text($4::jsonb) AS elements(value)))
+                OR ("subjectType" = 'SERVICE_ACCOUNT' AND "subjectId" = $5))
             LIMIT 1
             "#,
         )
@@ -796,7 +801,7 @@ pub async fn create_space(
         r#"
         INSERT INTO "KnowledgeSpace"
             ("id", "workspaceId", "teamId", "name", "slug", "description", "visibility", "defaultCapability", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'VIEW', ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'VIEW', $8, $9)
         "#,
     )
     .bind(&id)
@@ -815,7 +820,7 @@ pub async fn create_space(
         r#"
         INSERT INTO "KnowledgeSpaceGrant"
             ("id", "spaceId", "subjectType", "subjectId", "capability", "grantedById", "workspaceId", "createdAt")
-        VALUES (?, ?, 'USER', ?, 'MANAGE', ?, ?, ?)
+        VALUES ($1, $2, 'USER', $3, 'MANAGE', $4, $5, $6)
         "#,
     )
     .bind(new_id())
@@ -865,8 +870,8 @@ pub async fn create_share_link(
     let mut tx = db.begin_write().await?;
     let approved: Option<i64> = sqlx::query_scalar(
         r#"
-        SELECT 1 FROM "Document"
-        WHERE "id" = ? AND "teamId" = ? AND "lifecycle" = 'APPROVED'
+        SELECT 1::bigint FROM "Document"
+        WHERE "id" = $1 AND "teamId" = $2 AND "lifecycle" = 'APPROVED'
           AND "approvedRevisionId" IS NOT NULL AND "approvedRevisionId" = "currentRevisionId"
         "#,
     )
@@ -888,7 +893,7 @@ pub async fn create_share_link(
         r#"
         INSERT INTO "DocumentShareLink"
             ("id", "documentId", "tokenHash", "tokenPrefix", "scope", "expiresAt", "createdById", "createdAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&id)
@@ -923,7 +928,7 @@ pub async fn list_share_links(
         sqlx::query_as(
             r#"
             SELECT "id", "tokenPrefix", "scope", "expiresAt", "revokedAt", "accessCount", "lastAccessAt", "createdAt"
-            FROM "DocumentShareLink" WHERE "documentId" = ? ORDER BY "createdAt" DESC
+            FROM "DocumentShareLink" WHERE "documentId" = $1 ORDER BY "createdAt" DESC
             "#,
         )
         .bind(document_id)
@@ -958,7 +963,7 @@ pub async fn revoke_share_link(
     require_document_capability(db, actor, document_id, KnowledgeCapability::Manage).await?;
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
-        r#"UPDATE "DocumentShareLink" SET "revokedAt" = ? WHERE "id" = ? AND "documentId" = ? AND "revokedAt" IS NULL"#,
+        r#"UPDATE "DocumentShareLink" SET "revokedAt" = $1 WHERE "id" = $2 AND "documentId" = $3 AND "revokedAt" IS NULL"#,
     )
     .bind(now_ms())
     .bind(link_id)
@@ -1031,7 +1036,7 @@ pub async fn authorize_space_archive(
         SELECT EXISTS (
             SELECT 1 FROM "KnowledgeSpace" s
             JOIN "WorkspaceMember" wm ON wm."workspaceId" = s."workspaceId"
-            WHERE s."id" = ? AND wm."userId" = ? AND wm."role" IN ('OWNER','ADMIN')
+            WHERE s."id" = $1 AND wm."userId" = $2 AND wm."role" IN ('OWNER','ADMIN')
               AND (s."teamId" IS NULL OR EXISTS (
                   SELECT 1 FROM "Membership" m WHERE m."teamId" = s."teamId"
                     AND m."userId" = wm."userId" AND m."role" IN ('OWNER','ADMIN')
@@ -1066,7 +1071,7 @@ pub async fn run_space_export_job(
         r#"
         SELECT "id", "title", "body"
         FROM "Document"
-        WHERE "spaceId" = ? AND "archivedAt" IS NULL
+        WHERE "spaceId" = $1 AND "archivedAt" IS NULL
         ORDER BY "position" ASC, "title" ASC
         "#,
     )
@@ -1116,8 +1121,8 @@ pub async fn detect_stale_documents(
         r#"
         SELECT "id", "workspaceId", "reviewDueAt"
         FROM "Document"
-        WHERE "teamId" = ? AND "archivedAt" IS NULL
-          AND "reviewDueAt" IS NOT NULL AND "reviewDueAt" <= ?
+        WHERE "teamId" = $1 AND "archivedAt" IS NULL
+          AND "reviewDueAt" IS NOT NULL AND "reviewDueAt" <= $2
         ORDER BY "id" ASC
         "#,
     )
@@ -1136,7 +1141,7 @@ pub async fn detect_stale_documents(
         let payload_text = serde_json::to_string(&payload).unwrap_or_default();
         let mut tx = db.begin_write().await?;
         let exists: i64 = sqlx::query_scalar(
-            r#"SELECT count(*) FROM "DomainEvent" WHERE "teamId" = ? AND "type" = 'knowledge.review.overdue' AND "resourceId" = ? AND "payload" = ?"#,
+            r#"SELECT count(*) FROM "DomainEvent" WHERE "teamId" = $1 AND "type" = 'knowledge.review.overdue' AND "resourceId" = $2 AND "payload" = $3"#,
         )
         .bind(team_id)
         .bind(&document_id)
@@ -1194,7 +1199,7 @@ pub async fn collaboration_snapshot(
     let (body, title, revision, epoch, state): (String, String, i64, i64, Option<Vec<u8>>) =
         sqlx::query_as(
             r#"SELECT "body","title","revision",COALESCE("collabEpoch","revision"),"collabState"
-        FROM "Document" WHERE "id"=? AND "teamId"=? AND "archivedAt" IS NULL"#,
+        FROM "Document" WHERE "id"=$1 AND "teamId"=$2 AND "archivedAt" IS NULL"#,
         )
         .bind(id)
         .bind(&actor.team_id)
@@ -1311,14 +1316,14 @@ pub async fn change_link(
                 {
                     return Err(DomainError::forbidden("Parent edit access required"));
                 }
-                let compatible:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Document a JOIN Document b ON a.teamId=b.teamId AND a.spaceId IS b.spaceId AND a.projectId IS b.projectId WHERE a.id=? AND b.id=?)")
+                let compatible:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Document" a JOIN "Document" b ON a."teamId"=b."teamId" AND a."spaceId" IS NOT DISTINCT FROM b."spaceId" AND a."projectId" IS NOT DISTINCT FROM b."projectId" WHERE a.id=$1 AND b.id=$2)"#)
                     .bind(id).bind(target).fetch_one(tx.conn()).await.map_err(graph_error)?;
                 if !compatible {
                     return Err(DomainError::validation(
                         "Choose a parent in the same space and project",
                     ));
                 }
-                let cycle:bool=sqlx::query_scalar("WITH RECURSIVE path(id) AS (SELECT ? UNION SELECT d.parentId FROM Document d JOIN path p ON p.id=d.id WHERE d.parentId IS NOT NULL) SELECT EXISTS(SELECT 1 FROM path WHERE id=?)")
+                let cycle:bool=sqlx::query_scalar(r#"WITH RECURSIVE path(id) AS (SELECT $1 UNION SELECT d."parentId" FROM "Document" d JOIN path p ON p.id=d.id WHERE d."parentId" IS NOT NULL) SELECT EXISTS(SELECT 1 FROM path WHERE id=$2)"#)
                     .bind(target).bind(id).fetch_one(tx.conn()).await.map_err(graph_error)?;
                 if cycle {
                     return Err(DomainError::validation(
@@ -1326,7 +1331,7 @@ pub async fn change_link(
                     ));
                 }
             }
-            sqlx::query("UPDATE Document SET parentId=? WHERE id=?")
+            sqlx::query(r#"UPDATE "Document" SET "parentId"=$1 WHERE id=$2"#)
                 .bind(parent)
                 .bind(id)
                 .execute(tx.conn())
@@ -1336,8 +1341,8 @@ pub async fn change_link(
         }
         LinkChange::Embed { target } => {
             document_capability_on(tx.conn(), actor, &target).await?;
-            let invalid:bool=sqlx::query_scalar("WITH RECURSIVE path(id) AS (SELECT ? UNION SELECT e.targetId FROM DocumentEmbed e JOIN path p ON p.id=e.documentId)
-              SELECT EXISTS(SELECT 1 FROM path WHERE id=?) OR EXISTS(SELECT 1 FROM DocumentEmbed WHERE documentId=? AND targetId=?) OR (SELECT count(*) FROM DocumentEmbed WHERE documentId=?)>=16")
+            let invalid:bool=sqlx::query_scalar(r#"WITH RECURSIVE path(id) AS (SELECT $1 UNION SELECT e."targetId" FROM "DocumentEmbed" e JOIN path p ON p.id=e."documentId")
+              SELECT EXISTS(SELECT 1 FROM path WHERE id=$2) OR EXISTS(SELECT 1 FROM "DocumentEmbed" WHERE "documentId"=$3 AND "targetId"=$4) OR (SELECT count(*) FROM "DocumentEmbed" WHERE "documentId"=$5)>=16"#)
                 .bind(&target).bind(id).bind(id).bind(&target).bind(id).fetch_one(tx.conn()).await.map_err(graph_error)?;
             if invalid {
                 return Err(DomainError::validation(
@@ -1345,7 +1350,7 @@ pub async fn change_link(
                 ));
             }
             sqlx::query(
-                "INSERT INTO DocumentEmbed(documentId,targetId,addedBy,createdAt) VALUES(?,?,?,?)",
+                r#"INSERT INTO "DocumentEmbed"("documentId","targetId","addedBy","createdAt") VALUES($1,$2,$3,$4)"#,
             )
             .bind(id)
             .bind(&target)
@@ -1358,7 +1363,7 @@ pub async fn change_link(
         }
         LinkChange::Remove { target } => {
             document_capability_on(tx.conn(), actor, &target).await?;
-            if sqlx::query("DELETE FROM DocumentEmbed WHERE documentId=? AND targetId=?")
+            if sqlx::query(r#"DELETE FROM "DocumentEmbed" WHERE "documentId"=$1 AND "targetId"=$2"#)
                 .bind(id)
                 .bind(target)
                 .execute(tx.conn())
@@ -1393,7 +1398,7 @@ pub async fn export_document(db: &Database, actor: &TeamActor, id: &str) -> Doma
     let mut read = db.reader().begin().await.map_err(graph_error)?;
     document_capability_on(&mut read, actor, id).await?;
     let refs: Vec<String> = sqlx::query_scalar(
-        "SELECT targetId FROM DocumentEmbed WHERE documentId=? ORDER BY createdAt,targetId",
+        r#"SELECT "targetId" FROM "DocumentEmbed" WHERE "documentId"=$1 ORDER BY "createdAt","targetId""#,
     )
     .bind(id)
     .fetch_all(&mut *read)
@@ -1410,7 +1415,7 @@ pub async fn export_document(db: &Database, actor: &TeamActor, id: &str) -> Doma
             md.push_str("\n---\n\n");
         }
         let (title, body): (String, String) = sqlx::query_as(
-            "SELECT title,body FROM Document WHERE id=? AND teamId=? AND archivedAt IS NULL",
+            r#"SELECT title,body FROM "Document" WHERE id=$1 AND "teamId"=$2 AND "archivedAt" IS NULL"#,
         )
         .bind(doc)
         .bind(&actor.team_id)

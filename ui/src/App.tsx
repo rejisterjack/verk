@@ -97,10 +97,13 @@ function RouteFallback() {
   );
 }
 
+import { CloudGate, personal, WorkspaceHome } from "./components/CloudGate";
+
 export function App() {
   return (
     <BrowserRouter>
       <AppUpdaterProvider>
+        <CloudGate>
         <NativeMenuBridge />
         <div className="flex h-dvh w-full flex-col overflow-hidden overscroll-none bg-background text-foreground">
           <DesktopTitlebar />
@@ -108,11 +111,12 @@ export function App() {
             <Suspense fallback={<RouteFallback />}>
               <Routes>
           <Route element={<DirectoryPage />} path="/w/:workspaceId/directory" />
-          <Route element={<PasskeyBrowser />} path="/passkey-browser" />
-          <Route element={<LoginPage />} path="/login" />
-          <Route element={<RegisterPage />} path="/register" />
-          <Route element={<ForgotPasswordPage />} path="/forgot" />
-          <Route element={<ResetPasswordPage />} path="/reset/:token" />
+          <Route element={personal ? <Navigate replace to="/" /> : <PasskeyBrowser />} path="/passkey-browser" />
+          <Route element={personal ? <WorkspaceHome /> : <Navigate replace to="/login" />} path="/" />
+          <Route element={personal ? <WorkspaceHome /> : <LoginPage />} path="/login" />
+          <Route element={personal ? <Navigate replace to="/" /> : <RegisterPage />} path="/register" />
+          <Route element={personal ? <Navigate replace to="/" /> : <ForgotPasswordPage />} path="/forgot" />
+          <Route element={personal ? <Navigate replace to="/" /> : <ResetPasswordPage />} path="/reset/:token" />
           <Route element={<InviteAcceptPage scope="team" />} path="/invite/:token" />
           <Route element={<InviteAcceptPage scope="workspace" />} path="/invite/workspace/:token" />
           <Route element={<RequestStatus />} path="/request-status" />
@@ -193,6 +197,7 @@ export function App() {
             </Suspense>
           </div>
         </div>
+        </CloudGate>
       </AppUpdaterProvider>
     </BrowserRouter>
   );

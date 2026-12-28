@@ -15,7 +15,7 @@ const DAY: i64 = 24 * HOUR;
 const THROUGH: i64 = 1_800_000_000_000;
 
 async fn owner_fixture() -> (AppServices, TeamActor) {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(
         &services.db,
         "Reporting Owner",
@@ -91,14 +91,14 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
     let cycle_id = new_id();
 
     let mut tx = services.db.begin_write().await.unwrap();
-    sqlx::query(r#"UPDATE "Team" SET "slaHours" = ? WHERE "id" = ?"#)
+    sqlx::query(r#"UPDATE "Team" SET "slaHours" = $1 WHERE "id" = $2"#)
         .bind(r#"{"URGENT":12,"HIGH":24,"MEDIUM":48}"#)
         .bind(&owner.team_id)
         .execute(tx.conn())
         .await
         .unwrap();
     sqlx::query(
-        r#"INSERT INTO "Cycle" ("id","teamId","name","startDate","endDate","isActive","capacityPoints","exceptionDates","createdAt","updatedAt") VALUES (?,?,'Fixed cycle',?,?,1,10,'[]',?,?)"#,
+        r#"INSERT INTO "Cycle" ("id","teamId","name","startDate","endDate","isActive","capacityPoints","exceptionDates","createdAt","updatedAt") VALUES ($1,$2,'Fixed cycle',$3,$4,1,10,'[]',$5,$6)"#,
     )
     .bind(&cycle_id)
     .bind(&owner.team_id)
@@ -110,7 +110,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "CycleCapacity" ("id","cycleId","userId","points","daysOff") VALUES (?,?,?,?,0)"#,
+        r#"INSERT INTO "CycleCapacity" ("id","cycleId","userId","points","daysOff") VALUES ($1,$2,$3,$4,0)"#,
     )
     .bind(new_id())
     .bind(&cycle_id)
@@ -125,7 +125,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
         (&hidden_project, "IN_PROGRESS", Some(THROUGH + DAY)),
         (&hidden_blocker, "COMPLETED", Some(THROUGH - DAY)),
     ] {
-        sqlx::query(r#"UPDATE "Project" SET "status" = ?, "targetDate" = ? WHERE "id" = ?"#)
+        sqlx::query(r#"UPDATE "Project" SET "status" = $1, "targetDate" = $2 WHERE "id" = $3"#)
             .bind(status)
             .bind(target)
             .bind(project_id)
@@ -134,7 +134,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
             .unwrap();
     }
     sqlx::query(
-        r#"INSERT INTO "ProjectUpdate" ("id","projectId","authorId","body","health","createdAt","updatedAt") VALUES (?,?,?,'Risk','AT_RISK',?,?)"#,
+        r#"INSERT INTO "ProjectUpdate" ("id","projectId","authorId","body","health","createdAt","updatedAt") VALUES ($1,$2,$3,'Risk','AT_RISK',$4,$5)"#,
     )
     .bind(new_id())
     .bind(&visible_project)
@@ -149,7 +149,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
         (&hidden_project, &hidden_blocker),
     ] {
         sqlx::query(
-            r#"INSERT INTO "ProjectDependency" ("id","teamId","projectId","dependsOnId","createdAt") VALUES (?,?,?,?,?)"#,
+            r#"INSERT INTO "ProjectDependency" ("id","teamId","projectId","dependsOnId","createdAt") VALUES ($1,$2,$3,$4,$5)"#,
         )
         .bind(new_id())
         .bind(&owner.team_id)
@@ -237,7 +237,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
         ),
     ] {
         sqlx::query(
-            r#"UPDATE "Issue" SET "createdAt"=?,"updatedAt"=?,"startedAt"=?,"completedAt"=? WHERE "id"=?"#,
+            r#"UPDATE "Issue" SET "createdAt"=$1,"updatedAt"=$2,"startedAt"=$3,"completedAt"=$4 WHERE "id"=$5"#,
         )
         .bind(created)
         .bind(created)
@@ -248,7 +248,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
         .await
         .unwrap();
     }
-    sqlx::query(r#"DELETE FROM "CycleScopeEvent" WHERE "teamId" = ?"#)
+    sqlx::query(r#"DELETE FROM "CycleScopeEvent" WHERE "teamId" = $1"#)
         .bind(&owner.team_id)
         .execute(tx.conn())
         .await
@@ -260,7 +260,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
         (&hidden_wip, 4, "removed", THROUGH - HOUR),
     ] {
         sqlx::query(
-            r#"INSERT INTO "CycleScopeEvent" ("id","cycleId","teamId","issueId","issueNumber","kind","at") VALUES (?,?,?,?,?,?,?)"#,
+            r#"INSERT INTO "CycleScopeEvent" ("id","cycleId","teamId","issueId","issueNumber","kind","at") VALUES ($1,$2,$3,$4,$5,$6,$7)"#,
         )
         .bind(new_id())
         .bind(&cycle_id)
@@ -288,7 +288,7 @@ async fn fixed_window_metrics_are_deterministic_and_guest_project_scoped() {
         ),
     ] {
         sqlx::query(
-            r#"INSERT INTO "IssueStateHistory" ("id","issueId","name","type","startedAt","endedAt","sourceId") VALUES (?,?,'Started','started',?,?,?)"#,
+            r#"INSERT INTO "IssueStateHistory" ("id","issueId","name","type","startedAt","endedAt","sourceId") VALUES ($1,$2,'Started','started',$3,$4,$5)"#,
         )
         .bind(new_id())
         .bind(issue_id)
@@ -392,7 +392,7 @@ async fn audit_cursor_filters_are_stable_and_issue_csv_is_safe() {
         ("audit-c", "actor-b", "issue.updated", THROUGH - 2 * HOUR),
     ] {
         sqlx::query(
-            r#"INSERT INTO "AuditLog" ("id","teamId","actorId","actorLabel","action","targetType","summary","createdAt") VALUES (?,?,?,'Auditor',?,'test',?,?)"#,
+            r#"INSERT INTO "AuditLog" ("id","teamId","actorId","actorLabel","action","targetType","summary","createdAt") VALUES ($1,$2,$3,'Auditor',$4,'test',$5,$6)"#,
         )
         .bind(id)
         .bind(&owner.team_id)

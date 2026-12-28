@@ -1,0 +1,73 @@
+# Verk on trusted computers
+
+## Connect a workspace
+
+1. Prepare one dedicated, empty PostgreSQL database and a private S3-compatible bucket. Keep the connection string in a password manager. Each computer must be able to reach both services.
+2. Open Verk and choose **Continue with Google**. Complete sign-in in the system browser, including access to Verk's hidden Google Drive app-data folder. Return to the original window.
+3. Enter the direct PostgreSQL URL and a storage URL such as `s3://my-verk-files`. Use the same pair on each device. Do not put object keys, credentials or signed query parameters in the bucket URL.
+4. For a new installation only, enter the S3 endpoint, region, access key ID and secret. Use path-style addressing for a server that expects `endpoint/bucket/key`. For virtual-hosted addressing, supply the endpoint without the bucket name and clear the checkbox. Verk writes, reads and deletes a small test object.
+5. Create your first team. On a new computer, the same Google account and URLs open the existing workspace. No S3 credentials or separate recovery key are required while Drive app data is available.
+
+The Google account is matched by its verified subject ID. One account owns this installation. The OS credential manager remembers the connection, session and key. A session lasts 30 days. With a locked or unsupported credential manager the session may be temporary. After disconnecting, quit Verk completely, including the tray process, before reconnecting.
+
+### Connection requirements
+
+- Use PostgreSQL 16 or later, a direct `postgresql://user:password@host:5432/database` connection, and a role with database CONNECT and CREATE and ownership of the Verk schema. Percent-encode special characters in credentials. A provider's HTTP API, Prisma proxy URL and transaction poolers cannot stand in for a direct connection. Setup probes LISTEN/NOTIFY and checks schema history. Use the provider's direct endpoint even if a pooler happens to pass the probe.
+- Use a trusted certificate and matching hostname for remote servers. Remote PostgreSQL uses full certificate verification. Storage requires HTTPS except on loopback. `localhost` on another computer refers to that computer. Use a reachable hostname or arrange an equivalent tunnel on both machines.
+- Allow private bucket listing and object read, write and delete under `verk/`. Restore needs conditional creates. Files are limited to 25 MiB each. Keep lifecycle rules from deleting live objects. PostgreSQL stores object metadata, checksums and encrypted credentials. Files are stored in the bucket with the provider's access controls and encryption settings.
+- A direct database password permits reading and changing workspace rows outside Verk. Google sign-in controls the app and key retrieval. It cannot revoke direct database access. Use only trusted machines. If one is lost, revoke its session under Account and rotate database and storage credentials with the providers. Keep access to a trusted machine and a verified backup before changing credentials.
+- Changes commit online. There is no local database replica or offline write queue. Reconnect refreshes active views. For a revision conflict, reopen the latest version and reapply your edit. Scheduled work needs at least one running Verk instance.
+
+## Recovery and backups
+
+Under **Account > Infrastructure**, check connectivity and usage, create a backup, export a recovery key from a saved device or disconnect. The recovery export is a plaintext secret. Use a private offline destination and store the file separately from backups. If the Drive key is missing, sign in with the original Google account, expand **Recover with an offline key**, and paste its contents. This unlocks the device. It does not rewrite the Drive key. Losing every copy of the key makes encrypted credentials and backups unrecoverable.
+
+Install `pg_dump` and `pg_restore` on PATH, preferably the server's major version. Keep enough free space for a temporary plaintext custom dump and the encrypted archive. Use an encrypted local disk. The desktop updater and schema upgrades require successful backups. A first install starts empty. A future or altered schema is rejected.
+
+Run `verk backup --output ./workspace.verkbackup` using a saved device. The archive includes the exported PostgreSQL snapshot and all ready objects, hashes and an authenticated manifest. Session rows are excluded. Verk verifies the archive before publishing it and refuses to overwrite an existing file. The default backup location is the backups folder under the Verk data directory.
+
+To restore a trusted archive, prepare a **new empty database and private bucket**. Set the following variables for the command process using your secret manager.
+
+| Variable | Value |
+| --- | --- |
+| `VERK_RESTORE_DATABASE_URL` | Direct URL for the new empty database |
+| `VERK_RESTORE_STORAGE` | JSON containing `bucket`, `endpoint`, `region`, `accessKey`, `secretKey` and boolean `pathStyle` |
+| `CREDENTIAL_ENCRYPTION_KEY` | Original recovery key when the saved device profile is unavailable |
+
+Run `verk restore ./workspace.verkbackup`. Verify the new installation using the original Google account and the new URLs before retiring the old services. A failed restore can leave objects or a schema on the new targets. Preserve the source and use fresh targets for a retry. The two stores cannot commit atomically. Do not run both copies as active installations because they share identity and queued work.
+
+## Building Verk
+
+Configure a Google OAuth **Desktop app** client, enable the Google Drive API, and enable the account for the project's consent screen. All builds accessing a workspace must use the same Google app. For development set `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` in the launching process. Release builds use `VERK_GOOGLE_DESKTOP_ID` and `VERK_GOOGLE_DESKTOP_SECRET` at compile time, supplied by the release workflow. Desktop OAuth client values ship inside the binary. Never supply a confidential web client or service-account private key.
+
+The browser returns to `http://127.0.0.1:23817/api/setup/callback`. Rust handles the code exchange with PKCE, state and nonce checks. The requested scopes are `openid`, `email`, `profile` and `https://www.googleapis.com/auth/drive.appdata`. The Drive access token stays in the setup process. The app-data file contains an installation ID, key version and random workspace key. Database and bucket credentials are never written there.
+
+Build the SPA and start the native host from the repository root with `bun --cwd ui build` and `cargo run -p verk-desktop`. For headless operation use `verk login` followed by `verk serve`. The CLI also supports a trusted operator supplying `VERK_DATABASE_URL` and `CREDENTIAL_ENCRYPTION_KEY` for an existing installation. Protect those credentials like the underlying database.
+
+## Testing
+
+Use a **disposable** PostgreSQL database. The test helper accepts only `localhost` or `127.0.0.1` and the database name `verk_test`. Each test creates its own schema. Discard the test database after the run.
+
+```sh
+docker run --rm -d --name verk-test-pg -p 127.0.0.1:25437:5432 -e POSTGRES_USER=verk_test -e POSTGRES_PASSWORD=verk_test -e POSTGRES_DB=verk_test postgres:17-alpine
+export VERK_TEST_DATABASE_URL='postgresql://verk_test:verk_test@127.0.0.1:25437/verk_test?sslmode=disable'
+export RUST_TEST_THREADS=2
+cargo test --workspace --exclude verk-desktop
+bun --cwd ui build
+(cd ui && bunx playwright test e2e/cloud-setup.spec.ts)
+```
+
+Playwright uses debug-only port 23819 with an isolated schema and memory object storage. Its setup journeys mock Google and the setup responses. For the separate portable recovery test, create two empty databases on the disposable server and run an isolated S3-compatible service at `127.0.0.1:25439` with private buckets `verk-test` and `verk-restore` and the fixture credentials below. Never use production resources.
+
+```sh
+docker exec verk-test-pg createdb -U verk_test verk_roundtrip
+docker exec verk-test-pg createdb -U verk_test verk_roundtrip_copy
+export VERK_TEST_CLOUD_URL='postgresql://verk_test:verk_test@127.0.0.1:25437/verk_roundtrip?sslmode=disable'
+export VERK_RESTORE_DATABASE_URL='postgresql://verk_test:verk_test@127.0.0.1:25437/verk_roundtrip_copy?sslmode=disable'
+export VERK_RESTORE_STORAGE='{"bucket":"verk-restore","endpoint":"http://127.0.0.1:25439","region":"us-east-1","accessKey":"verk_test","secretKey":"verk_test_only","pathStyle":true}'
+export CREDENTIAL_ENCRYPTION_KEY=$(printf 'a%.0s' {1..64})
+cargo test -p verk-services --lib two_devices_and_portable_restore -- --ignored
+docker stop verk-test-pg
+```
+
+This test substitutes the Google identity and workspace key. Before release, test sign-in, consent denial, Drive key retrieval, keychain restart, a second computer, a lost key and a private hosted database and bucket with an actual desktop OAuth client.

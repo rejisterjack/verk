@@ -22,12 +22,12 @@ pub async fn usage(db: &Database, p: &Principal, workspace: &str) -> DomainResul
     let (id, _) =
         crate::auth::resolve_workspace_role(db, &p.user_id, workspace, Role::Admin).await?;
     let (enabled,members,teams,issues,bytes,member_count,team_count,issue_count,size):(bool,Option<i64>,Option<i64>,Option<i64>,Option<i64>,i64,i64,i64,i64)=sqlx::query_as(
-        "SELECT coalesce(e.enforcementEnabled,0),e.maxMembers,e.maxTeams,e.maxIssues,e.maxStorageBytes,
-        (SELECT count(*) FROM WorkspaceMember WHERE workspaceId=w.id),
-        (SELECT count(*) FROM Team WHERE workspaceId=w.id),
-        (SELECT count(*) FROM Issue i JOIN Team t ON t.id=i.teamId WHERE t.workspaceId=w.id),
-        (SELECT coalesce(sum(a.size),0) FROM Attachment a JOIN Issue i ON i.id=a.issueId JOIN Team t ON t.id=i.teamId WHERE t.workspaceId=w.id)
-        FROM Workspace w LEFT JOIN WorkspaceEntitlement e ON e.workspaceId=w.id WHERE w.id=?")
+        r#"SELECT coalesce(e."enforcementEnabled",0)<>0,e."maxMembers",e."maxTeams",e."maxIssues",e."maxStorageBytes",
+        (SELECT count(*) FROM "WorkspaceMember" WHERE "workspaceId"=w.id),
+        (SELECT count(*) FROM "Team" WHERE "workspaceId"=w.id),
+        (SELECT count(*) FROM "Issue" i JOIN "Team" t ON t.id=i."teamId" WHERE t."workspaceId"=w.id),
+        (SELECT coalesce(sum(a.size),0)::bigint FROM "Attachment" a JOIN "Issue" i ON i.id=a."issueId" JOIN "Team" t ON t.id=i."teamId" WHERE t."workspaceId"=w.id)
+        FROM "Workspace" w LEFT JOIN "WorkspaceEntitlement" e ON e."workspaceId"=w.id WHERE w.id=$1"#)
         .bind(id).fetch_one(db.reader()).await.map_err(storage)?;
     Ok(
         json!({"enforcementEnabled":enabled,"maxMembers":members,"maxTeams":teams,"maxIssues":issues,"maxStorageBytes":bytes,
@@ -52,18 +52,18 @@ pub async fn set_limits(
         ));
     }
     let mut tx = db.begin_write().await?;
-    let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM WorkspaceMember WHERE workspaceId=? AND userId=? AND role IN ('ADMIN','OWNER'))")
+    let allowed:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "WorkspaceMember" WHERE "workspaceId"=$1 AND "userId"=$2 AND role IN ('ADMIN','OWNER'))"#)
         .bind(workspace).bind(&p.user_id).fetch_one(tx.conn()).await.map_err(storage)?;
     if !allowed {
         return Err(DomainError::forbidden(
             "Workspace administrator access required",
         ));
     }
-    sqlx::query("INSERT INTO WorkspaceEntitlement(workspaceId,enforcementEnabled,maxMembers,maxTeams,maxIssues,maxStorageBytes,updatedById,updatedAt)
-        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(workspaceId) DO UPDATE SET
-        enforcementEnabled=excluded.enforcementEnabled,maxMembers=excluded.maxMembers,maxTeams=excluded.maxTeams,
-        maxIssues=excluded.maxIssues,maxStorageBytes=excluded.maxStorageBytes,updatedById=excluded.updatedById,updatedAt=excluded.updatedAt")
-        .bind(workspace).bind(limits.enforcement_enabled).bind(limits.max_members).bind(limits.max_teams)
+    sqlx::query(r#"INSERT INTO "WorkspaceEntitlement"("workspaceId","enforcementEnabled","maxMembers","maxTeams","maxIssues","maxStorageBytes","updatedById","updatedAt")
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT("workspaceId") DO UPDATE SET
+        "enforcementEnabled"=excluded."enforcementEnabled","maxMembers"=excluded."maxMembers","maxTeams"=excluded."maxTeams",
+        "maxIssues"=excluded."maxIssues","maxStorageBytes"=excluded."maxStorageBytes","updatedById"=excluded."updatedById","updatedAt"=excluded."updatedAt""#)
+        .bind(workspace).bind(i64::from(limits.enforcement_enabled)).bind(limits.max_members).bind(limits.max_teams)
         .bind(limits.max_issues).bind(limits.max_storage_bytes).bind(&p.user_id).bind(now_ms())
         .execute(tx.conn()).await.map_err(storage)?;
     tx.commit().await?;
@@ -78,13 +78,13 @@ pub(crate) enum Resource {
 }
 
 pub(crate) async fn account(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut sqlx::PgConnection,
     ws: &str,
     resource: Resource,
     key: &str,
 ) -> DomainResult<()> {
     let limits:Option<(Option<i64>,Option<i64>,Option<i64>,Option<i64>,bool)>=sqlx::query_as(
-        "SELECT maxMembers,maxTeams,maxIssues,maxStorageBytes,enforcementEnabled FROM WorkspaceEntitlement WHERE workspaceId=?")
+        r#"SELECT "maxMembers","maxTeams","maxIssues","maxStorageBytes","enforcementEnabled"<>0 FROM "WorkspaceEntitlement" WHERE "workspaceId"=$1"#)
         .bind(ws).fetch_optional(&mut *conn).await.map_err(storage)?;
     let Some((members, teams, issues, bytes, enforce)) = limits else {
         return Ok(());
@@ -94,25 +94,25 @@ pub(crate) async fn account(
             "members",
             members,
             1,
-            "SELECT count(*) FROM WorkspaceMember WHERE workspaceId=?",
+            r#"SELECT count(*) FROM "WorkspaceMember" WHERE "workspaceId"=$1"#,
         ),
         Resource::Team => (
             "teams",
             teams,
             1,
-            "SELECT count(*) FROM Team WHERE workspaceId=?",
+            r#"SELECT count(*) FROM "Team" WHERE "workspaceId"=$1"#,
         ),
         Resource::Issue => (
             "issues",
             issues,
             1,
-            "SELECT count(*) FROM Issue i JOIN Team t ON t.id=i.teamId WHERE t.workspaceId=?",
+            r#"SELECT count(*) FROM "Issue" i JOIN "Team" t ON t.id=i."teamId" WHERE t."workspaceId"=$1"#,
         ),
         Resource::Attachment(n) => (
             "storageBytes",
             bytes,
             n,
-            "SELECT coalesce(sum(a.size),0) FROM Attachment a JOIN Issue i ON i.id=a.issueId JOIN Team t ON t.id=i.teamId WHERE t.workspaceId=?",
+            r#"SELECT coalesce(sum(a.size),0)::bigint FROM "Attachment" a JOIN "Issue" i ON i.id=a."issueId" JOIN "Team" t ON t.id=i."teamId" WHERE t."workspaceId"=$1"#,
         ),
     };
     if enforce && let Some(cap) = max {
@@ -127,8 +127,8 @@ pub(crate) async fn account(
             )));
         }
     }
-    sqlx::query("INSERT INTO WorkspaceUsageEvent(id,workspaceId,metric,delta,dedupeKey,periodKey,createdAt)
-        VALUES(?,?,?,?,?,strftime('%Y-%m','now'),?) ON CONFLICT(workspaceId,metric,dedupeKey) DO NOTHING")
+    sqlx::query(r#"INSERT INTO "WorkspaceUsageEvent"(id,"workspaceId",metric,delta,"dedupeKey","periodKey","createdAt")
+        VALUES($1,$2,$3,$4,$5,to_char(now(),'YYYY-MM'),$6) ON CONFLICT("workspaceId",metric,"dedupeKey") DO NOTHING"#)
         .bind(new_id()).bind(ws).bind(metric).bind(delta).bind(key).bind(now_ms()).execute(conn).await.map_err(storage)?;
     Ok(())
 }

@@ -2,7 +2,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::SqliteConnection;
+use sqlx::PgConnection;
 use tracing::{error, info};
 use verk_db::Database;
 use verk_domain::{DomainError, DomainResult, new_id, now_ms};
@@ -154,7 +154,7 @@ pub struct DispatchResult {
 /// with the mutation that produced it.
 #[allow(clippy::too_many_arguments)]
 pub async fn record_domain_event_tx(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     team_id: &str,
     workspace_id: Option<&str>,
     event_type: &str,
@@ -167,7 +167,7 @@ pub async fn record_domain_event_tx(
     let created_at = now_ms();
     let resolved_ws: Option<String> = match workspace_id {
         Some(w) => Some(w.to_string()),
-        None => sqlx::query_scalar(r#"SELECT "workspaceId" FROM "Team" WHERE "id" = ?"#)
+        None => sqlx::query_scalar(r#"SELECT "workspaceId" FROM "Team" WHERE "id" = $1"#)
             .bind(team_id)
             .fetch_optional(&mut *conn)
             .await
@@ -181,7 +181,7 @@ pub async fn record_domain_event_tx(
         INSERT INTO "DomainEvent"
             ("id", "teamId", "workspaceId", "type", "schemaVersion", "actorId",
              "resourceType", "resourceId", "payload", "createdAt")
-        VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(&id)
@@ -212,7 +212,7 @@ pub async fn record_domain_event_tx(
 }
 
 /// Dispatches ordered, isolated event handlers after a transaction commits:
-/// 1. `search-index` (updates FTS5 index)
+/// 1. `search-index` (updates full-text index)
 /// 2. `webhooks` (enqueues/dispatches matching outbound webhooks)
 /// 3. `notifications` (creates inbox notifications for subscribers/mentions)
 /// 4. `automations` (runs LAST and synchronously, matching AGENTS.md invariant)
@@ -233,7 +233,7 @@ pub async fn dispatch_domain_event(
     let caller_held = effects_held_by_caller();
     let outbound_enabled = if let Some(ws_id) = event.workspace_id.as_deref() {
         let row: Option<(i64,)> = sqlx::query_as(
-            r#"SELECT "outboundEffects" FROM "WorkspaceControl" WHERE "workspaceId" = ?"#,
+            r#"SELECT "outboundEffects" FROM "WorkspaceControl" WHERE "workspaceId" = $1"#,
         )
         .bind(ws_id)
         .fetch_optional(db.reader())
@@ -336,7 +336,7 @@ async fn record_outcome(
                 r#"
                 INSERT INTO "EventHandlerRun"
                     ("id", "eventId", "teamId", "type", "handler", "ok", "durationMs", "error", "createdAt")
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                 "#,
             )
             .bind(new_id())
@@ -378,9 +378,9 @@ pub async fn list_recent_events(
         r#"
             SELECT "id", "type", "actorId", "resourceType", "resourceId", "payload", "createdAt"
             FROM "DomainEvent"
-            WHERE "teamId" = ?
+            WHERE "teamId" = $1
             ORDER BY "createdAt" DESC
-            LIMIT ?
+            LIMIT $2
             "#,
     )
     .bind(team_id)

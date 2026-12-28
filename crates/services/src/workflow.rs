@@ -13,7 +13,7 @@ pub async fn list_workflow_statuses(db: &Database, actor: &TeamActor) -> DomainR
         r#"
         SELECT "id", "key", "name", "type", "position", "color", "isDefault", "requiredFields"
         FROM "WorkflowStatus"
-        WHERE "teamId" = ?
+        WHERE "teamId" = $1
         ORDER BY "position" ASC
         "#,
     )
@@ -56,7 +56,7 @@ pub async fn create_workflow_status(
     let key = slugify(clean).replace('-', "_");
     let mut tx = db.begin_write().await?;
     let (max_pos,): (Option<i64>,) =
-        sqlx::query_as(r#"SELECT max("position") FROM "WorkflowStatus" WHERE "teamId" = ?"#)
+        sqlx::query_as(r#"SELECT max("position") FROM "WorkflowStatus" WHERE "teamId" = $1"#)
             .bind(&actor.team_id)
             .fetch_one(tx.conn())
             .await
@@ -68,7 +68,7 @@ pub async fn create_workflow_status(
         r#"
         INSERT INTO "WorkflowStatus"
             ("id", "teamId", "key", "name", "type", "position", "color", "isDefault")
-        VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 0)
         "#,
     )
     .bind(&id)
@@ -103,7 +103,7 @@ pub async fn delete_workflow_status(
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
     let status: Option<(String, i64)> = sqlx::query_as(
-        r#"SELECT "type", "isDefault" FROM "WorkflowStatus" WHERE "id" = ? AND "teamId" = ?"#,
+        r#"SELECT "type", "isDefault" FROM "WorkflowStatus" WHERE "id" = $1 AND "teamId" = $2"#,
     )
     .bind(status_id)
     .bind(&actor.team_id)
@@ -114,7 +114,7 @@ pub async fn delete_workflow_status(
         return Err(DomainError::not_found("Workflow status not found"));
     };
     let status_count: i64 =
-        sqlx::query_scalar(r#"SELECT count(*) FROM "WorkflowStatus" WHERE "teamId" = ?"#)
+        sqlx::query_scalar(r#"SELECT count(*) FROM "WorkflowStatus" WHERE "teamId" = $1"#)
             .bind(&actor.team_id)
             .fetch_one(tx.conn())
             .await
@@ -129,7 +129,7 @@ pub async fn delete_workflow_status(
         sqlx::query_as(
             r#"
             SELECT "id" FROM "WorkflowStatus"
-            WHERE "id" = ? AND "teamId" = ? AND "type" = ? AND "id" <> ?
+            WHERE "id" = $1 AND "teamId" = $2 AND "type" = $3 AND "id" <> $4
             "#,
         )
         .bind(move_to_id)
@@ -143,7 +143,7 @@ pub async fn delete_workflow_status(
         sqlx::query_as(
             r#"
             SELECT "id" FROM "WorkflowStatus"
-            WHERE "teamId" = ? AND "type" = ? AND "id" <> ?
+            WHERE "teamId" = $1 AND "type" = $2 AND "id" <> $3
             ORDER BY "isDefault" DESC, "position" ASC LIMIT 1
             "#,
         )
@@ -161,7 +161,7 @@ pub async fn delete_workflow_status(
     }
 
     let issue_ids: Vec<String> = sqlx::query_scalar(
-        r#"SELECT "id" FROM "Issue" WHERE "teamId" = ? AND "workflowStatusId" = ?"#,
+        r#"SELECT "id" FROM "Issue" WHERE "teamId" = $1 AND "workflowStatusId" = $2"#,
     )
     .bind(&actor.team_id)
     .bind(status_id)
@@ -179,8 +179,8 @@ pub async fn delete_workflow_status(
             sqlx::query(
                 r#"
                 UPDATE "Issue"
-                SET "workflowStatusId" = ?, "revision" = "revision" + 1, "updatedAt" = ?
-                WHERE "teamId" = ? AND "workflowStatusId" = ?
+                SET "workflowStatusId" = $1, "revision" = "revision" + 1, "updatedAt" = $2
+                WHERE "teamId" = $3 AND "workflowStatusId" = $4
                 "#,
             )
             .bind(&replacement_id)
@@ -192,7 +192,7 @@ pub async fn delete_workflow_status(
             .map_err(|e| DomainError::Internal(e.to_string()))?;
             for issue_id in issue_ids {
                 let coarse_status: String =
-                    sqlx::query_scalar(r#"SELECT "status" FROM "Issue" WHERE "id" = ?"#)
+                    sqlx::query_scalar(r#"SELECT "status" FROM "Issue" WHERE "id" = $1"#)
                         .bind(&issue_id)
                         .fetch_one(tx.conn())
                         .await
@@ -210,7 +210,7 @@ pub async fn delete_workflow_status(
         }
         if is_default != 0 {
             sqlx::query(
-                r#"UPDATE "WorkflowStatus" SET "isDefault" = 1 WHERE "id" = ? AND "teamId" = ?"#,
+                r#"UPDATE "WorkflowStatus" SET "isDefault" = 1 WHERE "id" = $1 AND "teamId" = $2"#,
             )
             .bind(&replacement_id)
             .bind(&actor.team_id)
@@ -220,7 +220,7 @@ pub async fn delete_workflow_status(
         }
     }
 
-    let res = sqlx::query(r#"DELETE FROM "WorkflowStatus" WHERE "id" = ? AND "teamId" = ?"#)
+    let res = sqlx::query(r#"DELETE FROM "WorkflowStatus" WHERE "id" = $1 AND "teamId" = $2"#)
         .bind(status_id)
         .bind(&actor.team_id)
         .execute(tx.conn())
@@ -233,11 +233,11 @@ pub async fn delete_workflow_status(
         r#"
         WITH ordered AS (
             SELECT "id", row_number() OVER (ORDER BY "position", "id") - 1 AS new_position
-            FROM "WorkflowStatus" WHERE "teamId" = ?
+            FROM "WorkflowStatus" WHERE "teamId" = $1
         )
         UPDATE "WorkflowStatus"
         SET "position" = (SELECT new_position FROM ordered WHERE ordered."id" = "WorkflowStatus"."id")
-        WHERE "teamId" = ?
+        WHERE "teamId" = $2
         "#,
     )
     .bind(&actor.team_id)
@@ -263,11 +263,11 @@ pub async fn triage_page(
     assert_role(actor.role, Role::Member)?;
     actor.principal.require_scope("issues:read")?;
     let rows:Vec<(String,i64,String,String,String,i64,i64,i64,Option<i64>,Option<String>)>=sqlx::query_as(
-        "SELECT id,number,title,status,priority,revision,triageAt,createdAt,triageEscalatedAt,assigneeId FROM Issue i
-         WHERE teamId=? AND archivedAt IS NULL AND triageAt IS NOT NULL AND (triageAt>?)=?
-         AND status NOT IN ('DONE','CANCELLED') AND (? OR visibility!='RESTRICTED' OR creatorId=? OR assigneeId=?)
-         AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=i.id AND d.purgedAt IS NULL)
-         ORDER BY triageEscalatedAt IS NULL,triageAt,number LIMIT 200")
+        r#"SELECT id,number,title,status,priority,revision,"triageAt","createdAt","triageEscalatedAt","assigneeId" FROM "Issue" i
+         WHERE "teamId"=$1 AND "archivedAt" IS NULL AND "triageAt" IS NOT NULL AND ("triageAt">$2)=$3
+         AND status NOT IN ('DONE','CANCELLED') AND ($4 OR visibility!='RESTRICTED' OR "creatorId"=$5 OR "assigneeId"=$6)
+         AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL)
+         ORDER BY "triageEscalatedAt" IS NULL,"triageAt",number LIMIT 200"#)
        .bind(&actor.team_id).bind(now_ms()).bind(snoozed).bind(actor.role.satisfies(Role::Admin)).bind(&actor.principal.user_id).bind(&actor.principal.user_id)
        .fetch_all(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     Ok(rows.into_iter().map(|(id,num,title,status,priority,revision,at,created,escalated,assignee)|serde_json::json!({
@@ -454,7 +454,7 @@ pub async fn list_automations(db: &Database, actor: &TeamActor) -> DomainResult<
             SELECT "id", "name", "enabled", "trigger", "conditions", "actions",
                    "runCount", "lastRunAt", "createdAt"
             FROM "Automation"
-            WHERE "teamId" = ?
+            WHERE "teamId" = $1
             ORDER BY "position" ASC, "createdAt" ASC,"id" ASC
             "#,
     )
@@ -505,7 +505,7 @@ pub async fn create_automation(
         INSERT INTO "Automation"
             ("id", "teamId", "name", "enabled", "trigger", "conditions", "actions",
              "createdById", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, 1, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(&id)
@@ -545,7 +545,7 @@ pub async fn update_automation(
     assert_role(actor.role, Role::Admin)?;
     let current: Option<(String, String, Option<String>, String, i64)> = sqlx::query_as(
         r#"SELECT "name", "trigger", "conditions", "actions", "enabled"
-           FROM "Automation" WHERE "id" = ? AND "teamId" = ?"#,
+           FROM "Automation" WHERE "id" = $1 AND "teamId" = $2"#,
     )
     .bind(automation_id)
     .bind(&actor.team_id)
@@ -580,8 +580,8 @@ pub async fn update_automation(
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
         r#"UPDATE "Automation"
-           SET "name" = ?, "trigger" = ?, "conditions" = ?, "actions" = ?, "enabled" = ?, "updatedAt" = ?
-           WHERE "id" = ? AND "teamId" = ?"#,
+           SET "name" = $1, "trigger" = $2, "conditions" = $3, "actions" = $4, "enabled" = $5, "updatedAt" = $6
+           WHERE "id" = $7 AND "teamId" = $8"#,
     )
     .bind(&next_name)
     .bind(&next_trigger)
@@ -617,7 +617,7 @@ pub async fn toggle_automation(
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
-        r#"UPDATE "Automation" SET "enabled" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+        r#"UPDATE "Automation" SET "enabled" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
     )
     .bind(if enabled { 1 } else { 0 })
     .bind(now_ms())
@@ -640,7 +640,7 @@ pub async fn delete_automation(
 ) -> DomainResult<()> {
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
-    let result = sqlx::query(r#"DELETE FROM "Automation" WHERE "id" = ? AND "teamId" = ?"#)
+    let result = sqlx::query(r#"DELETE FROM "Automation" WHERE "id" = $1 AND "teamId" = $2"#)
         .bind(automation_id)
         .bind(&actor.team_id)
         .execute(tx.conn())
@@ -670,7 +670,7 @@ pub async fn run_automations_for_event(
         r#"
         SELECT "id", "trigger", "conditions", "actions"
         FROM "Automation"
-        WHERE "teamId" = ? AND "enabled" = 1
+        WHERE "teamId" = $1 AND "enabled" = 1
         ORDER BY "position" ASC,"createdAt" ASC,"id" ASC
         "#,
     )
@@ -699,7 +699,7 @@ pub async fn run_automations_for_event(
 
         let now = now_ms();
         let mut tx = db.begin_write().await?;
-        let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM Automation WHERE id=? AND teamId=? AND enabled=1 AND [trigger]=? AND conditions IS ? AND actions=?)")
+        let active:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Automation" WHERE id=$1 AND "teamId"=$2 AND enabled=1 AND "trigger"=$3 AND conditions IS NOT DISTINCT FROM $4 AND actions=$5)"#)
             .bind(&rule_id).bind(&event.team_id).bind(&trigger).bind(&conditions_json).bind(&actions_json)
             .fetch_one(tx.conn()).await.map_err(automation_error)?;
         if !active {
@@ -707,7 +707,7 @@ pub async fn run_automations_for_event(
             continue;
         }
         let already: Option<(String,)> = sqlx::query_as(
-            r#"SELECT "id" FROM "AutomationRun" WHERE "automationId" = ? AND "eventId" = ? LIMIT 1"#,
+            r#"SELECT "id" FROM "AutomationRun" WHERE "automationId" = $1 AND "eventId" = $2 LIMIT 1"#,
         )
         .bind(&rule_id)
         .bind(&event.id)
@@ -742,7 +742,7 @@ pub async fn run_automations_for_event(
             r#"
             INSERT INTO "AutomationRun"
                 ("id", "automationId", "teamId", "issueId", "eventId", "trigger", "status", "createdAt")
-            VALUES (?, ?, ?, ?, ?, ?, 'applied', ?)
+            VALUES ($1, $2, $3, $4, $5, $6, 'applied', $7)
             "#,
         )
         .bind(new_id())
@@ -757,7 +757,7 @@ pub async fn run_automations_for_event(
         .map_err(|e| DomainError::Internal(e.to_string()))?;
 
         sqlx::query(
-            r#"UPDATE "Automation" SET "runCount" = "runCount" + 1, "lastRunAt" = CASE WHEN "trigger" = 'scheduled' THEN "lastRunAt" ELSE ? END WHERE "id" = ?"#,
+            r#"UPDATE "Automation" SET "runCount" = "runCount" + 1, "lastRunAt" = CASE WHEN "trigger" = 'scheduled' THEN "lastRunAt" ELSE $1 END WHERE "id" = $2"#,
         )
         .bind(now)
         .bind(&rule_id)
@@ -780,7 +780,7 @@ pub async fn run_scheduled_automations(db: &Database, scheduled_team: &str) -> D
     let rules: Vec<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
         r#"SELECT "id", "teamId", "conditions", "lastRunAt"
            FROM "Automation" WHERE "enabled" = 1 AND "trigger" = 'scheduled'
-             AND "teamId" = ?
+             AND "teamId" = $1
            ORDER BY "position", "id""#,
     )
     .bind(scheduled_team)
@@ -806,14 +806,14 @@ pub async fn run_scheduled_automations(db: &Database, scheduled_team: &str) -> D
             continue;
         }
         let workspace_id: Option<String> =
-            sqlx::query_scalar(r#"SELECT "workspaceId" FROM "Team" WHERE "id" = ?"#)
+            sqlx::query_scalar(r#"SELECT "workspaceId" FROM "Team" WHERE "id" = $1"#)
                 .bind(&team_id)
                 .fetch_optional(db.reader())
                 .await
                 .map_err(|e| DomainError::Internal(e.to_string()))?;
         let issue_ids: Vec<String> = sqlx::query_scalar(
             r#"SELECT "id" FROM "Issue"
-               WHERE "teamId" = ? AND "archivedAt" IS NULL ORDER BY "id""#,
+               WHERE "teamId" = $1 AND "archivedAt" IS NULL ORDER BY "id""#,
         )
         .bind(&team_id)
         .fetch_all(db.reader())
@@ -840,8 +840,8 @@ pub async fn run_scheduled_automations(db: &Database, scheduled_team: &str) -> D
         }
         let mut tx = db.begin_write().await?;
         sqlx::query(
-            r#"UPDATE "Automation" SET "lastRunAt" = ?, "updatedAt" = ?
-               WHERE "id" = ? AND "teamId" = ?"#,
+            r#"UPDATE "Automation" SET "lastRunAt" = $1, "updatedAt" = $2
+               WHERE "id" = $3 AND "teamId" = $4"#,
         )
         .bind(now)
         .bind(now)
@@ -868,7 +868,7 @@ async fn apply_rule(
     actions: &Value,
 ) -> DomainResult<Option<DomainEventRecord>> {
     validate_automation_definition(trigger, conditions, actions)?;
-    let row:Option<(String,String,String,Option<String>,i64)>=sqlx::query_as("SELECT title,status,priority,assigneeId,revision FROM Issue WHERE teamId=? AND id=? AND archivedAt IS NULL AND NOT EXISTS(SELECT 1 FROM IssueDeletion d WHERE d.issueId=Issue.id AND d.purgedAt IS NULL)")
+    let row:Option<(String,String,String,Option<String>,i64)>=sqlx::query_as(r#"SELECT title,status,priority,"assigneeId",revision FROM "Issue" WHERE "teamId"=$1 AND id=$2 AND "archivedAt" IS NULL AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"="Issue".id AND d."purgedAt" IS NULL)"#)
         .bind(team).bind(id).fetch_optional(tx.conn()).await.map_err(automation_error)?;
     let Some((title, status, priority, assigned, revision)) = row else {
         return Ok(None);
@@ -888,7 +888,7 @@ async fn apply_rule(
             Some("set_status") => patch.status = action["status"].as_str().map(str::to_uppercase),
             Some("set_assignee") => {
                 let user = action["assigneeId"].as_str().unwrap_or_default();
-                if !sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM Membership m JOIN User u ON m.userId=u.id WHERE m.teamId=? AND u.id=? AND u.disabled=0 AND m.role<>'GUEST')").bind(team).bind(user).fetch_one(tx.conn()).await.map_err(automation_error)?{
+                if !sqlx::query_scalar::<_,bool>(r#"SELECT EXISTS(SELECT 1 FROM "Membership" m JOIN "User" u ON m."userId"=u.id WHERE m."teamId"=$1 AND u.id=$2 AND u.disabled=0 AND m.role<>'GUEST')"#).bind(team).bind(user).fetch_one(tx.conn()).await.map_err(automation_error)?{
                     return Err(DomainError::validation("Select an active team member"))
                 }
                 patch.assignee_id = Some(Some(user.to_string()));
@@ -896,7 +896,7 @@ async fn apply_rule(
             Some("add_label") => {
                 let label = action["labelId"].as_str().unwrap_or_default();
                 if !sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS(SELECT 1 FROM Label WHERE teamId=? AND id=?)",
+                    r#"SELECT EXISTS(SELECT 1 FROM "Label" WHERE "teamId"=$1 AND id=$2)"#,
                 )
                 .bind(team)
                 .bind(label)
@@ -906,7 +906,7 @@ async fn apply_rule(
                 {
                     return Err(DomainError::validation("Select a team label"));
                 }
-                sqlx::query("INSERT OR IGNORE INTO IssueLabel(issueId,labelId) VALUES(?,?)")
+                sqlx::query(r#"INSERT INTO "IssueLabel"("issueId","labelId") VALUES($1,$2) ON CONFLICT DO NOTHING"#)
                     .bind(id)
                     .bind(label)
                     .execute(tx.conn())
@@ -948,7 +948,7 @@ pub async fn order_automations(
 ) -> DomainResult<()> {
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM Automation WHERE teamId=?")
+    let count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "Automation" WHERE "teamId"=$1"#)
         .bind(&actor.team_id)
         .fetch_one(tx.conn())
         .await
@@ -959,15 +959,17 @@ pub async fn order_automations(
         return Err(DomainError::conflict("Refresh automation order", None));
     }
     for (position, id) in ids.iter().enumerate() {
-        if sqlx::query("UPDATE Automation SET position=?,updatedAt=? WHERE teamId=? AND id=?")
-            .bind(position as i64)
-            .bind(now_ms())
-            .bind(&actor.team_id)
-            .bind(id)
-            .execute(tx.conn())
-            .await
-            .map_err(automation_error)?
-            .rows_affected()
+        if sqlx::query(
+            r#"UPDATE "Automation" SET position=$1,"updatedAt"=$2 WHERE "teamId"=$3 AND id=$4"#,
+        )
+        .bind(position as i64)
+        .bind(now_ms())
+        .bind(&actor.team_id)
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(automation_error)?
+        .rows_affected()
             != 1
         {
             return Err(DomainError::not_found("Rule unavailable"));

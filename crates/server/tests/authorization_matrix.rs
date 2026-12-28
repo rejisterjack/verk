@@ -69,7 +69,7 @@ async fn service_account(
 
 #[tokio::test]
 async fn service_account_scope_and_team_boundaries_are_enforced() {
-    let app = build_router(AppServices::initialize_in_memory().await.unwrap());
+    let app = build_router(AppServices::initialize_test().await.unwrap());
     let (status, cookie, _) = request(
         &app,
         "POST",
@@ -205,7 +205,7 @@ async fn service_account_scope_and_team_boundaries_are_enforced() {
 
 #[tokio::test]
 async fn full_credential_role_and_surface_authorization_matrix_preserves_state() {
-    let app = build_router(AppServices::initialize_in_memory().await.unwrap());
+    let app = build_router(AppServices::initialize_test().await.unwrap());
 
     // Owner + Team A
     let (st, owner_cookie, _) = request(

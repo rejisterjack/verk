@@ -114,7 +114,7 @@ async fn join_team(
 
 #[tokio::test]
 async fn views_require_valid_filters_and_owner_or_admin_mutation() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let owner = register(&app, "Owner", "view-owner@verk.test").await;
     let peer = register(&app, "Peer", "view-peer@verk.test").await;
@@ -199,7 +199,7 @@ async fn views_require_valid_filters_and_owner_or_admin_mutation() {
 
 #[tokio::test]
 async fn search_scopes_before_limit_and_honors_filters_and_team_boundary() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let owner = register(&app, "Owner", "search-owner@verk.test").await;
     let guest = register(&app, "Guest", "search-guest@verk.test").await;
@@ -322,7 +322,7 @@ async fn search_scopes_before_limit_and_honors_filters_and_team_boundary() {
 
 #[tokio::test]
 async fn my_issues_activity_includes_comment_authors_and_supports_pages() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let owner = register(&app, "Owner", "activity-owner@verk.test").await;
     let peer = register(&app, "Peer", "activity-peer@verk.test").await;

@@ -21,6 +21,14 @@ pub struct SecretStore {
 }
 
 impl SecretStore {
+    pub(crate) fn archive_cipher(&self) -> Aes256Gcm {
+        use hmac::{Hmac, Mac};
+        let mut mac =
+            <Hmac<Sha256> as Mac>::new_from_slice(&self.master_key).expect("fixed size key");
+        mac.update(b"verkbackup/v1");
+        Aes256Gcm::new(&mac.finalize().into_bytes())
+    }
+
     // In-memory databases must never write to the user's OS credential vault.
     pub fn initialize() -> Self {
         Self::from_secret(
@@ -36,7 +44,7 @@ impl SecretStore {
             .find(|value| !value.trim().is_empty())
     }
 
-    fn from_secret(value: String, keyring_available: bool) -> Self {
+    pub(crate) fn from_secret(value: String, keyring_available: bool) -> Self {
         Self {
             master_key: Sha256::digest(value.as_bytes()).into(),
             keyring_available,

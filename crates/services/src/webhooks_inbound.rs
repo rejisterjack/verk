@@ -144,11 +144,11 @@ async fn link_merge_requests(
     for (key, number) in keys {
         let mut tx = db.begin_write().await?;
         let matches: Vec<(String,String,bool)> = sqlx::query_as(r#"
-            SELECT i."id", i."teamId", CASE WHEN ? = 'github_pr' THEN t."githubMergeCompletes" ELSE 1 END
+            SELECT i."id", i."teamId", CASE WHEN $1 = 'github_pr' THEN t."githubMergeCompletes"<>0 ELSE true END
             FROM "Issue" i JOIN "Team" t ON t."id"=i."teamId"
-            WHERE upper(t."key") = ? AND i."number" = ? AND i."archivedAt" IS NULL
-            AND (nullif(CASE WHEN ? = 'github_pr' THEN t."githubRepo" ELSE t."gitlabProject" END, '') IS NULL
-              OR lower(CASE WHEN ? = 'github_pr' THEN t."githubRepo" ELSE t."gitlabProject" END) = lower(?))
+            WHERE upper(t."key") = $2 AND i."number" = $3 AND i."archivedAt" IS NULL
+            AND (nullif(CASE WHEN $4 = 'github_pr' THEN t."githubRepo" ELSE t."gitlabProject" END, '') IS NULL
+              OR lower(CASE WHEN $5 = 'github_pr' THEN t."githubRepo" ELSE t."gitlabProject" END) = lower($6))
             LIMIT 2"#)
             .bind(kind).bind(&key).bind(number).bind(kind).bind(kind).bind(repository)
             .fetch_all(tx.conn()).await.map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -160,8 +160,8 @@ async fn link_merge_requests(
             let result = sqlx::query(
                 r#"
                 INSERT INTO "IssueLink" ("id","issueId","kind","url","title","createdAt")
-                SELECT ?,?,?,?,?,? WHERE NOT EXISTS (
-                    SELECT 1 FROM "IssueLink" WHERE "issueId"=? AND "url"=?
+                SELECT $1,$2,$3,$4,$5,$6 WHERE NOT EXISTS (
+                    SELECT 1 FROM "IssueLink" WHERE "issueId"=$7 AND "url"=$8
                 )"#,
             )
             .bind(new_id())
@@ -265,8 +265,8 @@ pub fn parse_slack_payload(raw: &str) -> DomainResult<Value> {
 pub async fn lookup_ask_link(db: &Database, raw_token: &str) -> DomainResult<Value> {
     let hash = sha256_hex(raw_token);
     let row: Option<(String,i64,String,String,String)> = sqlx::query_as(
-        "SELECT a.teamId,a.enabled,a.heading,t.name,t.slug FROM AskLink a JOIN Team t ON t.id=a.teamId WHERE a.tokenHash=?
-         UNION ALL SELECT f.teamId,f.enabled,f.heading,t.name,t.slug FROM AskForm f JOIN Team t ON t.id=f.teamId WHERE f.tokenHash=?")
+        r#"SELECT a."teamId",a.enabled,a.heading,t.name,t.slug FROM "AskLink" a JOIN "Team" t ON t.id=a."teamId" WHERE a."tokenHash"=$1
+         UNION ALL SELECT f."teamId",f.enabled,f.heading,t.name,t.slug FROM "AskForm" f JOIN "Team" t ON t.id=f."teamId" WHERE f."tokenHash"=$2"#)
     .bind(&hash)
     .bind(&hash)
     .fetch_optional(db.reader())
@@ -318,7 +318,7 @@ pub async fn submit_public_ask(
 
 async fn ensure_scim_workspace(db: &Database, workspace_id: &str) -> DomainResult<()> {
     let exists: bool =
-        sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Workspace" WHERE "id" = ?)"#)
+        sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Workspace" WHERE "id" = $1)"#)
             .bind(workspace_id)
             .fetch_one(db.reader())
             .await
@@ -389,7 +389,7 @@ pub async fn scim_list_users_page(
             r#"
             SELECT COUNT(*) FROM "WorkspaceMember" wm
             JOIN "User" u ON u."id" = wm."userId"
-            WHERE wm."workspaceId" = ? AND lower(u."email") = ?
+            WHERE wm."workspaceId" = $1 AND lower(u."email") = $2
             "#,
         )
         .bind(workspace_id)
@@ -397,7 +397,7 @@ pub async fn scim_list_users_page(
         .fetch_one(db.reader())
         .await
     } else {
-        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "WorkspaceMember" WHERE "workspaceId" = ?"#)
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "WorkspaceMember" WHERE "workspaceId" = $1"#)
             .bind(workspace_id)
             .fetch_one(db.reader())
             .await
@@ -411,9 +411,9 @@ pub async fn scim_list_users_page(
                 SELECT u."id", u."email", u."name", u."disabled"
                 FROM "WorkspaceMember" wm
                 JOIN "User" u ON u."id" = wm."userId"
-                WHERE wm."workspaceId" = ? AND lower(u."email") = ?
+                WHERE wm."workspaceId" = $1 AND lower(u."email") = $2
                 ORDER BY u."createdAt" ASC, u."id" ASC
-                LIMIT ? OFFSET ?
+                LIMIT $3 OFFSET $4
                 "#,
             )
             .bind(workspace_id)
@@ -428,9 +428,9 @@ pub async fn scim_list_users_page(
                 SELECT u."id", u."email", u."name", u."disabled"
                 FROM "WorkspaceMember" wm
                 JOIN "User" u ON u."id" = wm."userId"
-                WHERE wm."workspaceId" = ?
+                WHERE wm."workspaceId" = $1
                 ORDER BY u."createdAt" ASC, u."id" ASC
-                LIMIT ? OFFSET ?
+                LIMIT $2 OFFSET $3
                 "#,
             )
             .bind(workspace_id)
@@ -466,7 +466,7 @@ pub async fn scim_get_user(
         SELECT u."id", u."email", u."name", u."disabled"
         FROM "WorkspaceMember" wm
         JOIN "User" u ON u."id" = wm."userId"
-        WHERE wm."workspaceId" = ? AND u."id" = ?
+        WHERE wm."workspaceId" = $1 AND u."id" = $2
         "#,
     )
     .bind(workspace_id)
@@ -492,8 +492,8 @@ pub async fn scim_delete_user(
     sqlx::query(
         r#"
         DELETE FROM "Membership"
-        WHERE "userId" = ? AND "teamId" IN (
-            SELECT "id" FROM "Team" WHERE "workspaceId" = ?
+        WHERE "userId" = $1 AND "teamId" IN (
+            SELECT "id" FROM "Team" WHERE "workspaceId" = $2
         )
         "#,
     )
@@ -503,7 +503,7 @@ pub async fn scim_delete_user(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     let deleted =
-        sqlx::query(r#"DELETE FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "userId" = ?"#)
+        sqlx::query(r#"DELETE FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "userId" = $2"#)
             .bind(workspace_id)
             .bind(user_id)
             .execute(tx.conn())
@@ -513,7 +513,7 @@ pub async fn scim_delete_user(
         return Err(DomainError::not_found("SCIM user not found"));
     }
     let remaining_workspaces: i64 =
-        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "WorkspaceMember" WHERE "userId" = ?"#)
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "WorkspaceMember" WHERE "userId" = $1"#)
             .bind(user_id)
             .fetch_one(tx.conn())
             .await
@@ -521,7 +521,7 @@ pub async fn scim_delete_user(
     if remaining_workspaces == 0 {
         crate::scim::revoke_account(&mut tx, user_id).await?;
         let disabled =
-            sqlx::query(r#"UPDATE "User" SET "disabled" = 1, "updatedAt" = ? WHERE "id" = ?"#)
+            sqlx::query(r#"UPDATE "User" SET "disabled" = 1, "updatedAt" = $1 WHERE "id" = $2"#)
                 .bind(now)
                 .bind(user_id)
                 .execute(tx.conn())
@@ -558,7 +558,7 @@ pub async fn scim_create_user(
 
     let mut tx = db.begin_write().await?;
     let existing: Option<(String, String, Option<String>, i64)> = sqlx::query_as(
-        r#"SELECT "id", "email", "name", "disabled" FROM "User" WHERE lower("email") = ?"#,
+        r#"SELECT "id", "email", "name", "disabled" FROM "User" WHERE lower("email") = $1"#,
     )
     .bind(&email)
     .fetch_optional(tx.conn())
@@ -570,7 +570,7 @@ pub async fn scim_create_user(
             r#"
             SELECT EXISTS(
                 SELECT 1 FROM "WorkspaceMember"
-                WHERE "workspaceId" = ? AND "userId" = ?
+                WHERE "workspaceId" = $1 AND "userId" = $2
             )
             "#,
         )
@@ -594,7 +594,7 @@ pub async fn scim_create_user(
     sqlx::query(
         r#"
         INSERT INTO "User" ("id", "email", "name", "disabled", "externalId", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&id)
@@ -617,10 +617,9 @@ pub async fn scim_create_user(
     .await?;
     sqlx::query(
         r#"
-        INSERT OR IGNORE INTO "WorkspaceMember"
+        INSERT INTO "WorkspaceMember"
             ("id", "workspaceId", "userId", "role", "createdAt")
-        VALUES (?, ?, ?, 'MEMBER', ?)
-        "#,
+        VALUES ($1, $2, $3, 'MEMBER', $4) ON CONFLICT DO NOTHING"#,
     )
     .bind(new_id())
     .bind(workspace_id)
@@ -693,7 +692,7 @@ pub async fn scim_patch_user(
         SELECT u."id", u."email", u."name", u."disabled"
         FROM "WorkspaceMember" wm
         JOIN "User" u ON u."id" = wm."userId"
-        WHERE wm."workspaceId" = ? AND u."id" = ?
+        WHERE wm."workspaceId" = $1 AND u."id" = $2
         "#,
     )
     .bind(workspace_id)
@@ -712,7 +711,7 @@ pub async fn scim_patch_user(
             let other_workspace_count: i64 = sqlx::query_scalar(
                 r#"
                 SELECT COUNT(*) FROM "WorkspaceMember"
-                WHERE "userId" = ? AND "workspaceId" != ?
+                WHERE "userId" = $1 AND "workspaceId" != $2
                 "#,
             )
             .bind(user_id)
@@ -732,7 +731,7 @@ pub async fn scim_patch_user(
             crate::scim::revoke_account(&mut tx, user_id).await?;
         }
         let updated =
-            sqlx::query(r#"UPDATE "User" SET "disabled" = ?, "updatedAt" = ? WHERE "id" = ?"#)
+            sqlx::query(r#"UPDATE "User" SET "disabled" = $1, "updatedAt" = $2 WHERE "id" = $3"#)
                 .bind(resulting_disabled)
                 .bind(now)
                 .bind(user_id)
@@ -755,7 +754,7 @@ pub async fn scim_patch_user(
 pub async fn scim_list_groups(db: &Database, workspace_id: &str) -> DomainResult<Value> {
     ensure_scim_workspace(db, workspace_id).await?;
     let teams: Vec<(String, String)> = sqlx::query_as(
-        r#"SELECT "id", "name" FROM "Team" WHERE "workspaceId" = ? ORDER BY "name" ASC"#,
+        r#"SELECT "id", "name" FROM "Team" WHERE "workspaceId" = $1 ORDER BY "name" ASC"#,
     )
     .bind(workspace_id)
     .fetch_all(db.reader())

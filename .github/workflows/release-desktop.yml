@@ -143,6 +143,8 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
           REPO: ${{ github.repository }}
+          VERK_GOOGLE_DESKTOP_ID: ${{ secrets.VERK_GOOGLE_DESKTOP_ID }}
+          VERK_GOOGLE_DESKTOP_SECRET: ${{ secrets.VERK_GOOGLE_DESKTOP_SECRET }}
           UPDATER_PUBKEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
           HAS_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
@@ -151,6 +153,9 @@ jobs:
 
             const ver = process.env.RELEASE_VERSION;
             const repo = process.env.REPO;
+            if (!process.env.VERK_GOOGLE_DESKTOP_ID || !process.env.VERK_GOOGLE_DESKTOP_SECRET) {
+              throw new Error("Google desktop OAuth client configuration is required");
+            }
             const pubkey = (process.env.UPDATER_PUBKEY || "").trim();
             if (process.env.HAS_PRIVATE_KEY !== "true" || !pubkey.length) {
               throw new Error("Release signing keys are required");
@@ -192,6 +197,8 @@ jobs:
       - name: Build Tauri 2 installers
         working-directory: crates/desktop
         env:
+          VERK_GOOGLE_DESKTOP_ID: ${{ secrets.VERK_GOOGLE_DESKTOP_ID }}
+          VERK_GOOGLE_DESKTOP_SECRET: ${{ secrets.VERK_GOOGLE_DESKTOP_SECRET }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: bunx @tauri-apps/cli@2 build ${{ matrix.tauri_args }}

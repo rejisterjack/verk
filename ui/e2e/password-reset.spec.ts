@@ -1,5 +1,6 @@
 import { createDecipheriv, createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { bootstrapTeam } from "./helpers";
@@ -7,13 +8,15 @@ import { bootstrapTeam } from "./helpers";
 // Only the isolated test process knows this fixture key. The application has
 // no HTTP endpoint for reading a reset token, even in a debug build.
 function testMailbox() {
-  const dbPath = join(process.env.VERK_E2E_DATA_DIR!, "verk.db");
+  const schema = readFileSync(join(process.env.VERK_E2E_DATA_DIR!, "test-schema"), "utf8");
+  if (!/^test_[a-z0-9]+$/.test(schema)) throw new Error("Unexpected test schema");
   const result = execFileSync("bun", ["-e", [
-    'import { Database } from "bun:sqlite";',
-    'const db = new Database(process.env.MAILBOX_DB, { readonly: true });',
-    'console.log(db.query("SELECT payload FROM ResetDelivery ORDER BY rowid DESC LIMIT 1").get().payload);',
-    'db.close();',
-  ].join("\n")], { encoding: "utf8", env: { ...process.env, MAILBOX_DB: dbPath } });
+    'import { SQL } from "bun";',
+    'const sql = new SQL(process.env.VERK_TEST_DATABASE_URL);',
+    'const [row] = await sql.unsafe(\'SELECT payload FROM "\' + process.env.MAILBOX_SCHEMA + \'"."ResetDelivery" ORDER BY "nextAttempt" DESC LIMIT 1\');',
+    'console.log(row.payload);',
+    'await sql.close();',
+  ].join("\n")], { encoding: "utf8", env: { ...process.env, MAILBOX_SCHEMA: schema } });
   const bytes = Buffer.from(result.trim().slice(3), "base64");
   const key = createHash("sha256").update("isolated-playwright-fixture").digest();
   const cipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
