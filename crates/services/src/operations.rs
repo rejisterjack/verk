@@ -66,6 +66,9 @@ pub async fn team_diagnostics(
     let github = crate::github::sanitized_diagnostics_summary(db, Some(&actor.team_id))
         .await
         .unwrap_or_else(|_| serde_json::json!({ "connected": false, "state": "unknown" }));
+    let scm = crate::scm::sanitized_scm_diagnostics_summary(db, Some(&actor.team_id))
+        .await
+        .unwrap_or_else(|_| serde_json::json!({}));
 
     let webhook_failures: (i64,) = sqlx::query_as(
         r#"SELECT count(*) FROM "WebhookDelivery" WHERE "teamId" = $1 AND "status" = 'failed'"#,
@@ -91,6 +94,7 @@ pub async fn team_diagnostics(
         "webhooks": { "failedDeliveries": webhook_failures.0 },
         "eventHandlers": { "recentFailures": handler_failures.0 },
         "github": github,
+        "scm": scm,
         "storage": {
             "bytes": storage.total_bytes().await?,
         },
@@ -143,6 +147,9 @@ async fn build_diagnostics_bundle_for_team(
     let github = crate::github::sanitized_diagnostics_summary(db, team_id)
         .await
         .unwrap_or_else(|_| serde_json::json!({ "connected": false, "state": "unknown" }));
+    let scm = crate::scm::sanitized_scm_diagnostics_summary(db, team_id)
+        .await
+        .unwrap_or_else(|_| serde_json::json!({}));
     let summary = serde_json::json!({
         "generatedAt": ms_to_iso(now_ms()),
         "version": env!("CARGO_PKG_VERSION"),
@@ -151,6 +158,7 @@ async fn build_diagnostics_bundle_for_team(
         "database": integrity,
         "jobs": jobs,
         "github": github,
+        "scm": scm,
         "storageBytes": storage.total_bytes().await?,
         "keyringAvailable": secrets.keyring_available(),
         "port": config.port,

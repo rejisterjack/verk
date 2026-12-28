@@ -375,6 +375,7 @@ pub async fn restore(path: &Path) -> DomainResult<()> {
         .await
         .map_err(bad)?;
     crate::github::reset_restored_credentials(&mut tx).await?;
+    crate::scm::reset_restored_scm_credentials(&mut tx).await?;
     sqlx::query("UPDATE installation SET storage=$1,bucket=$2 WHERE id=$3 RETURNING id")
         .bind(encrypted)
         .bind(settings.bucket)

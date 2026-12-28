@@ -1053,6 +1053,32 @@ pub(crate) async fn apply_github_status_transition_tx(
     actor_user_id: &str,
     reason: &str,
 ) -> DomainResult<(i64, crate::events::DomainEventRecord)> {
+    apply_scm_status_transition_tx(
+        tx,
+        issue_id,
+        team_id,
+        workflow_status_id,
+        expected_revision,
+        actor_user_id,
+        "github",
+        reason,
+    )
+    .await
+}
+
+/// Applies an opt-in SCM (GitHub, GitLab, Bitbucket, Azure DevOps) workflow status transition
+/// inside an existing write transaction, preserving optimistic concurrency, workflow pairing,
+/// all Rust triggers, domain events, and `"IssueActivity"` auditability.
+pub(crate) async fn apply_scm_status_transition_tx(
+    tx: &mut verk_db::WriteTx,
+    issue_id: &str,
+    team_id: &str,
+    workflow_status_id: &str,
+    expected_revision: i64,
+    actor_user_id: &str,
+    provider: &str,
+    reason: &str,
+) -> DomainResult<(i64, crate::events::DomainEventRecord)> {
     let old = sqlx::query_as::<_, IssueRow>(&format!(
         r#"{ISSUE_SELECT} WHERE id=$1 AND "teamId"=$2 AND "archivedAt" IS NULL"#
     ))
@@ -1079,7 +1105,7 @@ pub(crate) async fn apply_github_status_transition_tx(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     let (wf_name, wf_type) = wf.ok_or_else(|| {
-        DomainError::validation("Configured GitHub workflow status not found for team")
+        DomainError::validation("Configured SCM workflow status not found for team")
     })?;
     let coarse_status = match wf_type.as_str() {
         "backlog" => "BACKLOG",
@@ -1099,7 +1125,7 @@ pub(crate) async fn apply_github_status_transition_tx(
 
     let mut event = apply_update_tx(tx, &old, patch, Some(actor_user_id)).await?;
     event.payload["automated"] = Value::Bool(true);
-    event.payload["source"] = Value::String("github".to_string());
+    event.payload["source"] = Value::String(provider.to_string());
     sqlx::query(r#"UPDATE "DomainEvent" SET payload=$1 WHERE id=$2"#)
         .bind(event.payload.to_string())
         .bind(&event.id)
@@ -1107,15 +1133,17 @@ pub(crate) async fn apply_github_status_transition_tx(
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
 
+    let field_name = format!("{provider}_automation");
     sqlx::query(
         r#"
         INSERT INTO "IssueActivity" ("id", "issueId", "actorId", "field", "fromValue", "toValue", "createdAt")
-        VALUES ($1, $2, $3, 'github_automation', $4, $5, $6)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(new_id())
     .bind(issue_id)
     .bind(actor_user_id)
+    .bind(&field_name)
     .bind(&old.status)
     .bind(format!("{wf_name} ({reason})"))
     .bind(now_ms())

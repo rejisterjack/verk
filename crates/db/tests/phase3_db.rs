@@ -28,11 +28,84 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
         .collect();
     assert_eq!(
         core_tables.len(),
-        189,
-        "Expected 139 reference tables, 39 desktop additions through migration 0023, and 11 GitHub desktop tables"
+        196,
+        "Expected 139 reference tables, 39 desktop additions through migration 0023, 11 GitHub desktop tables, and 7 multi-provider SCM tables"
     );
 
     let required_columns: &[(&str, &[&str])] = &[
+        (
+            "ScmConnection",
+            &[
+                "workspaceId",
+                "provider",
+                "ownerUserId",
+                "externalUserId",
+                "credentialNamespace",
+                "generation",
+                "state",
+            ],
+        ),
+        (
+            "ScmRepository",
+            &[
+                "workspaceId",
+                "provider",
+                "externalRepoId",
+                "teamId",
+                "mappingGeneration",
+            ],
+        ),
+        (
+            "ScmChangeRequest",
+            &[
+                "repositoryId",
+                "provider",
+                "number",
+                "headSha",
+                "reviewSummaryState",
+                "checkSummaryState",
+            ],
+        ),
+        (
+            "ScmIssueReference",
+            &[
+                "issueId",
+                "changeRequestId",
+                "provider",
+                "providerObjectKey",
+                "status",
+            ],
+        ),
+        (
+            "ScmSyncState",
+            &[
+                "connectionId",
+                "provider",
+                "resource",
+                "nextRunAt",
+                "leaseGeneration",
+            ],
+        ),
+        (
+            "ScmTeamPolicy",
+            &[
+                "teamId",
+                "provider",
+                "killSwitch",
+                "ruleVersion",
+                "completionMode",
+            ],
+        ),
+        (
+            "ScmEffect",
+            &[
+                "issueId",
+                "provider",
+                "transitionKey",
+                "ruleKind",
+                "outcome",
+            ],
+        ),
         (
             "GitHubConnection",
             &[

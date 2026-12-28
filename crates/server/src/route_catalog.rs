@@ -6,7 +6,7 @@ use verk_services::AppServices;
 
 use crate::{
     collab, graphql, mcp, rest, rest_completion, rest_extra, rest_github, rest_inbound,
-    rest_phase4, rest_phase4_b, rest_wave2, rest_workspace,
+    rest_phase4, rest_phase4_b, rest_scm, rest_wave2, rest_workspace,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
@@ -459,6 +459,28 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/issues/{issueId}/development/opt-out", PUT => rest_github::issue_development_opt_out_put);
     route!(builder, "/api/teams/{teamId}/integrations/github/policy", GET => rest_github::team_github_policy_get, PUT => rest_github::team_github_policy_put);
     route!(builder, "/api/teams/{teamId}/integrations/github/policy/preview", POST => rest_github::team_github_policy_preview_post);
+
+    // Multi-provider SCM integrations (GitLab, Bitbucket, Azure DevOps)
+    route!(builder, "/api/integrations/scm/{provider}/callback", GET => rest_scm::scm_oauth_callback_get);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}", GET => rest_scm::scm_status_get);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}/attempts", POST => rest_scm::scm_attempt_create);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}/attempts/{attemptId}", GET => rest_scm::scm_attempt_get, DELETE => rest_scm::scm_attempt_cancel);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}/attempts/{attemptId}/confirm", POST => rest_scm::scm_attempt_confirm);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}/repositories/discover", GET => rest_scm::scm_repositories_discover_get);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}/repositories/preview", POST => rest_scm::scm_repository_preview_post);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}/repositories", PUT => rest_scm::scm_repository_upsert_put);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}/repositories/{repositoryId}", DELETE => rest_scm::scm_repository_delete);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}/sync", POST => rest_scm::scm_sync_post);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}/pause", POST => rest_scm::scm_pause_post);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}/resume", POST => rest_scm::scm_resume_post);
+    route!(builder, "/api/workspaces/{workspaceId}/integrations/scm/{provider}/disconnect", POST => rest_scm::scm_disconnect_post);
+
+    route!(builder, "/api/teams/{teamId}/issues/{issueId}/development/scm/{provider}/link", POST => rest_scm::issue_scm_link_post);
+    route!(builder, "/api/teams/{teamId}/issues/{issueId}/development/scm/references/{referenceId}/confirm", POST => rest_scm::issue_scm_ref_confirm);
+    route!(builder, "/api/teams/{teamId}/issues/{issueId}/development/scm/references/{referenceId}/ignore", POST => rest_scm::issue_scm_ref_ignore);
+    route!(builder, "/api/teams/{teamId}/issues/{issueId}/development/scm/references/{referenceId}", PATCH => rest_scm::issue_scm_ref_patch, DELETE => rest_scm::issue_scm_ref_delete);
+    route!(builder, "/api/teams/{teamId}/integrations/scm/{provider}/policy", GET => rest_scm::team_scm_policy_get, PUT => rest_scm::team_scm_policy_put);
+    route!(builder, "/api/teams/{teamId}/integrations/scm/{provider}/policy/preview", POST => rest_scm::team_scm_policy_preview_post);
 
     builder.finish()
 }

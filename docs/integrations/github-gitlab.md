@@ -1,6 +1,6 @@
 # GitHub and GitLab
 
-Verk Desktop integrates with **GitHub** via a read-only **GitHub App** using device authorization and efficient local polling — **no tunnel, public webhook listener, or bundled secret is required**. Google remains the authoritative sign-in and recovery identity for personal Verk Desktop workspaces; GitHub cannot sign in to Verk, unlock backups, or transfer workspace ownership. Verk **never merges** pull requests automatically.
+Verk Desktop integrates with **GitHub**, **GitLab**, **Bitbucket**, and **Azure DevOps** via read-only OAuth / Device Flow and efficient local polling — **no tunnel, public webhook listener, or bundled secret is required**. See [scm-desktop.md](scm-desktop.md) for the complete multi-provider setup matrix (including Bitbucket and Azure DevOps). Google remains the authoritative sign-in and recovery identity for personal Verk Desktop workspaces; GitHub cannot sign in to Verk, unlock backups, or transfer workspace ownership. Verk **never merges** pull requests automatically.
 
 ## GitHub for Verk Desktop (recommended)
 

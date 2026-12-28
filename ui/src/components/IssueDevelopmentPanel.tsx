@@ -6,6 +6,7 @@ import { useReportError, useToast } from "./Toast";
 import { Badge, Button, CopyButton, Switch } from "./UI";
 
 export type PullRequestCard = {
+  provider?: string;
   referenceId: string;
   pullRequestId: string;
   repositoryId: string;
@@ -51,8 +52,10 @@ export type IssueDevelopmentData = {
   automationOptedOut: boolean;
   connected: boolean;
   connectionState: string;
+  connectedProviders?: string[];
   mappedRepositories: Array<{
     id: string;
+    provider?: string;
     fullName: string;
     private: boolean;
     defaultBranch: string;
@@ -73,21 +76,46 @@ export type IssueDevelopmentData = {
   stale: boolean;
 };
 
-function safeGitHubUrl(raw: string): string | null {
+function safeScmUrl(raw: string): string | null {
   try {
     const parsed = new URL(raw);
-    if (
-      parsed.protocol === "https:" &&
-      parsed.hostname.toLowerCase() === "github.com" &&
-      !parsed.username &&
-      !parsed.password
-    ) {
+    if (parsed.protocol === "https:" && !parsed.username && !parsed.password) {
       return parsed.href;
     }
     return null;
   } catch {
     return null;
   }
+}
+
+function providerDisplay(provider?: string): { label: string; prefix: string } {
+  switch (provider) {
+    case "gitlab":
+      return { label: "GitLab", prefix: "!" };
+    case "bitbucket":
+      return { label: "Bitbucket", prefix: "#" };
+    case "azure_devops":
+      return { label: "Azure DevOps", prefix: "#" };
+    default:
+      return { label: "GitHub", prefix: "#" };
+  }
+}
+
+function detectUrlProvider(raw: string): "github" | "gitlab" | "bitbucket" | "azure_devops" {
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase();
+    if (host === "github.com") return "github";
+    if (host === "bitbucket.org" || path.includes("/pull-requests/")) return "bitbucket";
+    if (host === "dev.azure.com" || host.endsWith(".visualstudio.com") || path.includes("/_git/")) {
+      return "azure_devops";
+    }
+    if (host.includes("gitlab") || path.includes("/merge_requests/")) return "gitlab";
+  } catch {
+    // fallback
+  }
+  return "github";
 }
 
 function prStateTone(pr: PullRequestCard): "success" | "accent" | "warning" | "neutral" | "danger" {
@@ -164,31 +192,40 @@ export function IssueDevelopmentPanel({
   const invalidate = () => qc.invalidateQueries({ queryKey: ["issue-development", team.id, issueId] });
 
   const linkMut = useMutation({
-    mutationFn: (url: string) =>
-      apiFetch<IssueDevelopmentData>(`${base}/link`, {
+    mutationFn: (url: string) => {
+      const detected = detectUrlProvider(url);
+      const endpoint =
+        detected === "github" ? `${base}/link` : `${base}/scm/${detected}/link`;
+      return apiFetch<IssueDevelopmentData>(endpoint, {
         method: "POST",
         body: JSON.stringify({ url }),
-      }),
+      });
+    },
     onSuccess: (data) => {
       qc.setQueryData(["issue-development", team.id, issueId], data);
       setManualUrl("");
       setShowManualForm(false);
-      toast({ title: "Pull request linked", tone: "success" });
+      toast({ title: "Change request linked", tone: "success" });
     },
     onError: reportError,
   });
 
   const refActionMut = useMutation({
     mutationFn: ({
+      provider,
       referenceId,
       action,
       body,
     }: {
+      provider?: string;
       referenceId: string;
       action: "confirm" | "ignore" | "unlink" | "flags";
       body?: Record<string, boolean>;
     }) => {
-      const refPath = `${base}/references/${encodeURIComponent(referenceId)}`;
+      const isScm = provider && provider !== "github";
+      const refPath = isScm
+        ? `${base}/scm/references/${encodeURIComponent(referenceId)}`
+        : `${base}/references/${encodeURIComponent(referenceId)}`;
       if (action === "confirm") return apiFetch<IssueDevelopmentData>(`${refPath}/confirm`, { method: "POST" });
       if (action === "ignore") return apiFetch<IssueDevelopmentData>(`${refPath}/ignore`, { method: "POST" });
       if (action === "unlink") return apiFetch<IssueDevelopmentData>(refPath, { method: "DELETE" });
@@ -226,7 +263,7 @@ export function IssueDevelopmentPanel({
 
   const data = devQ.data;
   const openExternal = async (url: string) => {
-    const safe = safeGitHubUrl(url);
+    const safe = safeScmUrl(url);
     if (!safe) return;
     if ((await invokeTauri("open_external_link", { url: safe })) === null) {
       window.open(safe, "_blank", "noopener,noreferrer");
@@ -279,7 +316,8 @@ export function IssueDevelopmentPanel({
           {data.linkedPullRequests.map((pr) => {
             const rev = reviewBadge(pr);
             const chk = checksBadge(pr);
-            const safeUrl = safeGitHubUrl(pr.htmlUrl);
+            const safeUrl = safeScmUrl(pr.htmlUrl);
+            const prov = providerDisplay(pr.provider);
             return (
               <article
                 key={pr.referenceId}
@@ -288,9 +326,12 @@ export function IssueDevelopmentPanel({
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone="neutral">{prov.label}</Badge>
                       <Badge tone={prStateTone(pr)}>{prStateLabel(pr)}</Badge>
                       <span className="font-mono text-[11px] text-muted">
-                        {pr.repositoryFullName}#{pr.number}
+                        {pr.repositoryFullName}
+                        {prov.prefix}
+                        {pr.number}
                       </span>
                       {pr.isPrimary && <Badge tone="accent">Primary</Badge>}
                       {pr.isRequired && <Badge tone="neutral">Required</Badge>}
@@ -364,13 +405,14 @@ export function IssueDevelopmentPanel({
                       className="font-medium text-accent hover:underline"
                       onClick={() =>
                         refActionMut.mutate({
+                          provider: pr.provider,
                           referenceId: pr.referenceId,
                           action: "flags",
                           body: { isPrimary: !pr.isPrimary },
                         })
                       }
                     >
-                      {pr.isPrimary ? "Unset primary" : "Set as primary PR"}
+                      {pr.isPrimary ? "Unset primary" : "Set as primary"}
                     </button>
                     <button
                       type="button"
@@ -378,6 +420,7 @@ export function IssueDevelopmentPanel({
                       className="text-muted hover:text-foreground hover:underline"
                       onClick={() =>
                         refActionMut.mutate({
+                          provider: pr.provider,
                           referenceId: pr.referenceId,
                           action: "flags",
                           body: { isRequired: !pr.isRequired },
@@ -392,6 +435,7 @@ export function IssueDevelopmentPanel({
                       className="ml-auto text-danger hover:underline"
                       onClick={() =>
                         refActionMut.mutate({
+                          provider: pr.provider,
                           referenceId: pr.referenceId,
                           action: "unlink",
                         })
@@ -413,45 +457,58 @@ export function IssueDevelopmentPanel({
           <div className="text-[11px] font-medium text-muted">
             Suggested links (confirm before linking)
           </div>
-          {data.suggestedPullRequests.map((pr) => (
-            <div
-              key={pr.referenceId}
-              className="flex items-center justify-between gap-2 rounded-md border border-separator bg-overlay px-2.5 py-1.5"
-            >
-              <div className="min-w-0">
-                <div className="truncate font-medium text-foreground">
-                  {pr.repositoryFullName}#{pr.number}: {pr.title}
+          {data.suggestedPullRequests.map((pr) => {
+            const prov = providerDisplay(pr.provider);
+            return (
+              <div
+                key={pr.referenceId}
+                className="flex items-center justify-between gap-2 rounded-md border border-separator bg-overlay px-2.5 py-1.5"
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-foreground">
+                    [{prov.label}] {pr.repositoryFullName}
+                    {prov.prefix}
+                    {pr.number}: {pr.title}
+                  </div>
+                  <div className="text-[11px] text-muted">
+                    {pr.isFork ? "Fork suggestion" : "Mentioned in description"} · @{pr.authorLogin}
+                  </div>
                 </div>
-                <div className="text-[11px] text-muted">
-                  {pr.isFork ? "Fork PR suggestion" : "Mentioned in description"} · @{pr.authorLogin}
-                </div>
+                {editable && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      disabled={refActionMut.isPending}
+                      onClick={() =>
+                        refActionMut.mutate({
+                          provider: pr.provider,
+                          referenceId: pr.referenceId,
+                          action: "confirm",
+                        })
+                      }
+                    >
+                      Link
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      disabled={refActionMut.isPending}
+                      onClick={() =>
+                        refActionMut.mutate({
+                          provider: pr.provider,
+                          referenceId: pr.referenceId,
+                          action: "ignore",
+                        })
+                      }
+                    >
+                      Ignore
+                    </Button>
+                  </div>
+                )}
               </div>
-              {editable && (
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    size="xs"
-                    variant="primary"
-                    disabled={refActionMut.isPending}
-                    onClick={() =>
-                      refActionMut.mutate({ referenceId: pr.referenceId, action: "confirm" })
-                    }
-                  >
-                    Link PR
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    disabled={refActionMut.isPending}
-                    onClick={() =>
-                      refActionMut.mutate({ referenceId: pr.referenceId, action: "ignore" })
-                    }
-                  >
-                    Ignore
-                  </Button>
-                </div>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -482,14 +539,14 @@ export function IssueDevelopmentPanel({
               className="text-[12px] font-medium text-accent hover:underline"
               onClick={() => setShowManualForm(true)}
             >
-              + Link GitHub pull request
+              + Link pull or merge request
             </button>
           ) : (
             <form onSubmit={onSubmitManual} className="space-y-1.5">
               <input
                 type="url"
-                aria-label="GitHub pull request URL"
-                placeholder="https://github.com/owner/repo/pull/123"
+                aria-label="Pull or merge request URL"
+                placeholder="GitHub, GitLab, Bitbucket, or Azure DevOps PR/MR URL"
                 className="h-8 w-full rounded-md border border-separator bg-field-background px-2.5 text-[12px] text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
                 value={manualUrl}
                 onChange={(e) => setManualUrl(e.target.value)}
@@ -533,7 +590,8 @@ export function IssueDevelopmentPanel({
 
       {!data.connected && data.linkedPullRequests.length === 0 && (
         <p className="text-[11px] text-muted">
-          Connect GitHub in Settings → Integrations to link pull requests, reviews, and checks.
+          Connect GitHub, GitLab, Bitbucket, or Azure DevOps in Settings → Integrations to link
+          pull/merge requests, reviews, and checks.
         </p>
       )}
     </section>

@@ -191,13 +191,33 @@ async fn link_merge_requests(
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?
         } else {
-            // Keep GitLab isolated with its existing matching behavior.
+            // Reconcile GitLab webhooks with ScmConnection/ScmRepository when GitLab Desktop
+            // is connected (preventing paused/revoked bypass), while keeping standalone legacy
+            // GitLab webhook behavior intact when no ScmConnection exists for the workspace.
             sqlx::query_as(
                 r#"
-                SELECT i."id", i."teamId", true
+                SELECT i."id", i."teamId",
+                       CASE WHEN EXISTS(SELECT 1 FROM "ScmConnection" c WHERE c."workspaceId" = t."workspaceId" AND c."provider" = 'gitlab')
+                            THEN COALESCE((SELECT p."enableMergedCompletion" <> 0 AND p."killSwitch" = 0 FROM "ScmTeamPolicy" p WHERE p."teamId" = t."id" AND p."provider" = 'gitlab'), false)
+                            ELSE true
+                       END
                 FROM "Issue" i JOIN "Team" t ON t."id" = i."teamId"
                 WHERE upper(t."key") = $1 AND i."number" = $2 AND i."archivedAt" IS NULL
-                  AND (nullif(t."gitlabProject", '') IS NULL OR lower(t."gitlabProject") = lower($3))
+                  AND (
+                      EXISTS (
+                          SELECT 1
+                          FROM "ScmRepository" r
+                          JOIN "ScmConnection" c ON c."id" = r."connectionId"
+                          WHERE r."teamId" = t."id" AND r."provider" = 'gitlab'
+                            AND r."enabled" = 1 AND c."state" = 'connected'
+                            AND lower(r."fullName") = lower($3)
+                            AND (r."projectId" IS NULL OR r."projectId" = i."projectId")
+                      )
+                      OR (
+                          NOT EXISTS (SELECT 1 FROM "ScmConnection" c WHERE c."workspaceId" = t."workspaceId" AND c."provider" = 'gitlab')
+                          AND (nullif(t."gitlabProject", '') IS NULL OR lower(t."gitlabProject") = lower($3))
+                      )
+                  )
                 LIMIT 2
                 "#,
             )

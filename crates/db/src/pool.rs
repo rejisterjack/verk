@@ -12,6 +12,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../postgres/0001_initial.sql"),
     include_str!("../postgres/0002_notifications.sql"),
     include_str!("../postgres/0003_github_desktop.sql"),
+    include_str!("../postgres/0004_scm_providers.sql"),
 ];
 
 #[derive(Clone)]

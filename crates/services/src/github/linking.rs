@@ -15,6 +15,7 @@ use super::{require_github_private_access, storage_err};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestDevelopmentCard {
+    pub provider: String,
     pub reference_id: String,
     pub pull_request_id: String,
     pub repository_id: String,
@@ -62,6 +63,7 @@ pub struct IssueDevelopmentView {
     pub automation_opted_out: bool,
     pub connected: bool,
     pub connection_state: String,
+    pub connected_providers: Vec<String>,
     pub mapped_repositories: Vec<Value>,
     pub linked_pull_requests: Vec<PullRequestDevelopmentCard>,
     pub suggested_pull_requests: Vec<PullRequestDevelopmentCard>,
@@ -343,6 +345,7 @@ pub async fn get_issue_development(
         .map(|(id, full_name, priv_repo, branch, proj)| {
             json!({
                 "id": id,
+                "provider": "github",
                 "fullName": full_name,
                 "private": priv_repo != 0,
                 "defaultBranch": branch,
@@ -350,6 +353,7 @@ pub async fn get_issue_development(
             })
         })
         .collect();
+    let mut mapped_repositories = mapped_repositories;
 
     #[derive(sqlx::FromRow)]
     struct IssueDevPrRow {
@@ -462,6 +466,7 @@ pub async fn get_issue_development(
             .as_deref()
             .is_some_and(|sha| !sha.is_empty() && sha != head_sha);
         let card = PullRequestDevelopmentCard {
+            provider: "github".to_string(),
             reference_id: row.reference_id,
             pull_request_id: row.pull_request_id.clone(),
             repository_id: row.repository_id,
@@ -563,7 +568,27 @@ pub async fn get_issue_development(
         }
     }
 
-    let last_sync: Option<i64> = sqlx::query_scalar(
+    // Merge synced change requests from GitLab, Bitbucket, and Azure DevOps into the unified Development panel.
+    let (scm_linked, scm_suggested, scm_repos) =
+        crate::scm::load_issue_scm_cards(db, actor, &issue.id, issue.project_id.as_deref()).await?;
+    linked.extend(scm_linked);
+    suggested.extend(scm_suggested);
+    mapped_repositories.extend(scm_repos);
+
+    let mut connected_providers = Vec::new();
+    if connection_state == "connected" {
+        connected_providers.push("github".to_string());
+    }
+    let scm_connected: Vec<String> = sqlx::query_scalar(
+        r#"SELECT "provider" FROM "ScmConnection" WHERE "workspaceId" = $1 AND "state" = 'connected' ORDER BY "provider" ASC"#,
+    )
+    .bind(&actor.workspace_id)
+    .fetch_all(db.reader())
+    .await
+    .unwrap_or_default();
+    connected_providers.extend(scm_connected);
+
+    let gh_last_sync: Option<i64> = sqlx::query_scalar(
         r#"
         SELECT max(s."lastSuccessAt")
         FROM "GitHubSyncState" s
@@ -576,18 +601,36 @@ pub async fn get_issue_development(
     .await
     .ok()
     .flatten();
+    let scm_last_sync: Option<i64> = sqlx::query_scalar(
+        r#"
+        SELECT max(s."lastSuccessAt")
+        FROM "ScmSyncState" s
+        JOIN "ScmRepository" r ON r."id" = s."repositoryId"
+        WHERE r."teamId" = $1 AND r."enabled" = 1
+        "#,
+    )
+    .bind(&actor.team_id)
+    .fetch_one(db.reader())
+    .await
+    .ok()
+    .flatten();
+    let last_sync = match (gh_last_sync, scm_last_sync) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
 
     let now = now_ms();
-    let stale =
-        connection_state == "connected" && last_sync.is_some_and(|ts| now - ts > 30 * 60 * 1000);
+    let any_connected = !connected_providers.is_empty();
+    let stale = any_connected && last_sync.is_some_and(|ts| now - ts > 30 * 60 * 1000);
 
     Ok(IssueDevelopmentView {
         issue_id: issue.id,
         issue_identifier: issue.identifier,
         suggested_branch,
         automation_opted_out: opted_out,
-        connected: connection_state == "connected",
+        connected: any_connected,
         connection_state,
+        connected_providers,
         mapped_repositories,
         linked_pull_requests: linked,
         suggested_pull_requests: suggested,

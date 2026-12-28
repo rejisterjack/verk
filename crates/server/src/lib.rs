@@ -15,6 +15,7 @@ pub mod rest_github;
 pub mod rest_inbound;
 pub mod rest_phase4;
 pub mod rest_phase4_b;
+pub mod rest_scm;
 pub mod rest_wave2;
 pub mod rest_workspace;
 pub mod route_catalog;
@@ -186,7 +187,28 @@ fn start_workers(services: AppServices) -> Workers {
         }
     });
 
-    let mut tasks = vec![job_worker, import_worker, github_worker];
+    let scm_services = services.clone();
+    let scm_worker = tokio::spawn(async move {
+        let worker_id = format!("scm-bg-{}", verk_domain::new_id());
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            if let Err(error) = verk_services::scm::claim_and_run_due_scm_sync(
+                &scm_services.db,
+                &scm_services.secrets,
+                None,
+                None,
+                &worker_id,
+                4,
+                scm_services.config.webhook_allow_private,
+            )
+            .await
+            {
+                warn!(code = error.code(), "SCM sync worker tick failed");
+            }
+        }
+    });
+
+    let mut tasks = vec![job_worker, import_worker, github_worker, scm_worker];
     tasks.extend(mail_worker);
     tasks.push(tokio::spawn(setup::listen(services.clone())));
     tasks.push(tokio::spawn(async move {

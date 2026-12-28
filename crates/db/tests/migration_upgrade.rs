@@ -19,7 +19,7 @@ async fn migrations_are_checksum_pinned_and_idempotent() {
 #[tokio::test]
 async fn future_schema_is_refused() {
     let db = Database::isolated_test().await.unwrap();
-    sqlx::query("INSERT INTO _verk_migrations VALUES(4,'future')")
+    sqlx::query("INSERT INTO _verk_migrations VALUES(5,'future')")
         .execute(db.reader())
         .await
         .unwrap();

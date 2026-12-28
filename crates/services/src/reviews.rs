@@ -51,9 +51,12 @@ pub async fn upsert_code_review(
         }
     }
     let provider = input.provider.trim().to_ascii_lowercase();
-    if !matches!(provider.as_str(), "github" | "gitlab" | "local") {
+    if !matches!(
+        provider.as_str(),
+        "github" | "gitlab" | "bitbucket" | "azure_devops" | "local"
+    ) {
         return Err(DomainError::validation(
-            "Provider must be github, gitlab, or local",
+            "Provider must be github, gitlab, bitbucket, azure_devops, or local",
         ));
     }
     let repo = input.repository.trim();
@@ -104,11 +107,19 @@ pub async fn upsert_code_review(
             .map_err(storage)?
         } else {
             sqlx::query_scalar(
-                r#"SELECT EXISTS(SELECT 1 FROM "Team" t
-              JOIN "ExtensionInstallation" e ON e."workspaceId"=t."workspaceId"
-              WHERE t.id=$1 AND e.provider=$2 AND e.status='active'
-              AND t."gitlabProject"=$3
-              AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(e."grantedScopesJson"::jsonb) AS elements(value) WHERE value='reviews:write'))"#,
+                r#"SELECT EXISTS(
+                    SELECT 1 FROM "ScmRepository" r
+                    JOIN "ScmConnection" c ON c."id" = r."connectionId"
+                    WHERE r."teamId" = $1 AND r."provider" = $2
+                      AND r."enabled" = 1 AND c."state" = 'connected'
+                      AND lower(r."fullName") = lower($3)
+                ) OR EXISTS(
+                    SELECT 1 FROM "Team" t
+                    JOIN "ExtensionInstallation" e ON e."workspaceId"=t."workspaceId"
+                    WHERE t.id=$1 AND e.provider=$2 AND e.status='active'
+                    AND t."gitlabProject"=$3
+                    AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(e."grantedScopesJson"::jsonb) AS elements(value) WHERE value='reviews:write')
+                )"#,
             )
             .bind(&actor.team_id)
             .bind(&provider)

@@ -45,6 +45,7 @@ pub mod requests;
 pub mod reviews;
 pub mod schedules;
 mod scim;
+pub mod scm;
 pub mod secrets;
 pub mod skill_bundle;
 pub mod storage;

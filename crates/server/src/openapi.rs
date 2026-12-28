@@ -466,6 +466,65 @@ fn workflow_contract(op: &mut Value, method: &str, path: &str) {
         ("integrations/github/policy/preview", "post") => {
             "Dry-run preview of GitHub workflow automation transitions"
         }
+        ("integrations/scm/{provider}", "get") => {
+            "Get sanitized GitLab, Bitbucket, or Azure DevOps connection status, repositories, and sync health"
+        }
+        ("integrations/scm/{provider}/attempts", "post") => {
+            "Start OAuth PKCE or Device Code authorization for GitLab, Bitbucket, or Azure DevOps"
+        }
+        ("integrations/scm/{provider}/attempts/{attemptId}", "get") => {
+            "Poll SCM provider authorization attempt status"
+        }
+        ("integrations/scm/{provider}/attempts/{attemptId}", "delete") => {
+            "Cancel an active SCM provider authorization attempt"
+        }
+        ("integrations/scm/{provider}/attempts/{attemptId}/confirm", "post") => {
+            "Confirm returned SCM provider account and store encrypted grant"
+        }
+        ("integrations/scm/{provider}/repositories/discover", "get") => {
+            "Discover and search accessible repositories for GitLab, Bitbucket, or Azure DevOps"
+        }
+        ("integrations/scm/{provider}/repositories/preview", "post") => {
+            "Preview SCM repository mapping scope, sync range, and disclosure"
+        }
+        ("integrations/scm/{provider}/repositories", "put") => {
+            "Create or update a workspace SCM repository mapping (1 repo -> 1 team)"
+        }
+        ("integrations/scm/{provider}/repositories/{repositoryId}", "delete") => {
+            "Remove an SCM repository mapping and purge derived private cache"
+        }
+        ("integrations/scm/{provider}/sync", "post") => {
+            "Trigger immediate sync or backfill for GitLab, Bitbucket, or Azure DevOps"
+        }
+        ("integrations/scm/{provider}/pause", "post") => "Pause SCM provider sync",
+        ("integrations/scm/{provider}/resume", "post") => "Resume paused SCM provider sync",
+        ("integrations/scm/{provider}/disconnect", "post") => {
+            "Disconnect SCM provider, clear tokens, and purge derived private data"
+        }
+        ("issues/{issueId}/development/scm/{provider}/link", "post") => {
+            "Manually link a GitLab MR, Bitbucket PR, or Azure DevOps PR to an issue"
+        }
+        ("issues/{issueId}/development/scm/references/{referenceId}/confirm", "post") => {
+            "Confirm a suggested SCM merge/pull request link"
+        }
+        ("issues/{issueId}/development/scm/references/{referenceId}/ignore", "post") => {
+            "Ignore a suggested SCM merge/pull request link (survives resync)"
+        }
+        ("issues/{issueId}/development/scm/references/{referenceId}", "patch") => {
+            "Update Primary/Required flags on a confirmed SCM reference"
+        }
+        ("issues/{issueId}/development/scm/references/{referenceId}", "delete") => {
+            "Unlink an SCM merge/pull request from an issue (survives resync)"
+        }
+        ("integrations/scm/{provider}/policy", "get") => {
+            "Get team opt-in SCM workflow automation policy and recent effects"
+        }
+        ("integrations/scm/{provider}/policy", "put") => {
+            "Update team opt-in SCM workflow automation policy or kill switch"
+        }
+        ("integrations/scm/{provider}/policy/preview", "post") => {
+            "Dry-run preview of SCM workflow automation transitions"
+        }
         _ => return,
     };
     op["summary"] = json!(summary);
