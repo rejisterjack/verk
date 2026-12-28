@@ -393,7 +393,7 @@ export class VerkClient {
     if (limit) params.set("limit", String(limit));
 
     return this.request<{
-      results: Array<Record<string, unknown>>;
+      results: VerkSearchHit[];
     }>(`/api/teams/${encodeURIComponent(teamId)}/search?${params}`, {}, options);
   }
 
@@ -471,7 +471,7 @@ export class VerkClient {
   }
 
   getPhaseReport(teamId: string, _projectId: string, phaseId: string, options: VerkRequestOptions = {}) {
-    return this.request<Record<string, unknown>>(
+    return this.request<VerkPhaseReport>(
       `/api/teams/${encodeURIComponent(teamId)}/phases/${encodeURIComponent(phaseId)}/evaluate`,
       {},
       options,
@@ -921,7 +921,7 @@ export class VerkClient {
       | { action: "embed" | "remove"; target: string },
     options: VerkRequestOptions = {},
   ) {
-    return this.request<{ document: Record<string, unknown> }>(
+    return this.request<{ document: VerkDocumentRevision }>(
       `/api/teams/${encodeURIComponent(teamId)}/documents/${encodeURIComponent(docId)}/links`,
       {
         method: "PATCH",
@@ -937,7 +937,7 @@ export class VerkClient {
     releaseId: string,
     options: VerkRequestOptions = {},
   ) {
-    return this.request<{ deployments: Record<string, unknown>[] }>(
+    return this.request<{ deployments: VerkDeployment[] }>(
       `/api/teams/${encodeURIComponent(teamId)}/releases/${encodeURIComponent(releaseId)}/deployments`,
       { method: "GET" },
       options,
@@ -952,12 +952,12 @@ export class VerkClient {
       sequence: number;
       commitSha: string;
       stageId: string;
-      status: "started" | "failed" | "succeeded" | "rollback";
+      status: VerkDeploymentStatus;
       revision: number;
     },
     options: VerkRequestOptions = {},
   ) {
-    return this.request<Record<string, unknown>>(
+    return this.request<VerkDeploymentReceipt>(
       `/api/teams/${encodeURIComponent(teamId)}/releases/${encodeURIComponent(releaseId)}/deployments`,
       { method: "POST", body: JSON.stringify(input) },
       options,
@@ -965,7 +965,7 @@ export class VerkClient {
   }
 
   getTeamAccessPolicy(teamId: string, options: VerkRequestOptions = {}) {
-    return this.request<Record<string, unknown>>(
+    return this.request<VerkTeamAccess>(
       `/api/teams/${encodeURIComponent(teamId)}/access-policy`,
       { method: "GET" },
       options,
@@ -982,7 +982,7 @@ export class VerkClient {
     },
     options: VerkRequestOptions = {},
   ) {
-    return this.request<Record<string, unknown>>(
+    return this.request<VerkTeamAccess>(
       `/api/teams/${encodeURIComponent(teamId)}/access-policy`,
       { method: "PUT", body: JSON.stringify(input) },
       options,
@@ -991,20 +991,92 @@ export class VerkClient {
 
   getCustomerDemand(
     teamId: string,
-    query: { tier?: string; status?: string } = {},
+    query: { tier?: string; status?: string; priority?: string; projectId?: string } = {},
     options: VerkRequestOptions = {},
   ) {
     const qs = new URLSearchParams();
     if (query.tier) qs.set("tier", query.tier);
     if (query.status) qs.set("status", query.status);
+    if (query.priority) qs.set("priority", query.priority);
+    if (query.projectId) qs.set("projectId", query.projectId);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return this.request<Record<string, unknown>>(
+    return this.request<VerkCustomerDemand>(
       `/api/teams/${encodeURIComponent(teamId)}/customer-demand${suffix}`,
       { method: "GET" },
       options,
     );
   }
 }
+
+export type VerkSearchHit = {
+  id: string;
+  kind: string;
+  resourceId: string;
+  issueId: string | null;
+  issueNumber: number | null;
+  identifier: string | null;
+  title: string;
+  snippet: string;
+  approximate: boolean;
+  archivedAt: string | null;
+};
+
+export type VerkPhaseReport = {
+  phaseId: string;
+  ready: boolean;
+  total: number;
+  satisfied: number;
+  blocking: Array<{ id: string; type: string; label: string }>;
+};
+
+export type VerkDocumentRevision = {
+  id: string;
+  title: string;
+  body: string;
+  revision: number;
+  lifecycle: string;
+  updatedAt: string;
+};
+
+export type VerkDeploymentStatus = "started" | "failed" | "succeeded" | "rollback";
+
+export type VerkDeployment = {
+  id: string;
+  deliveryId: string;
+  sequence: number;
+  commitSha: string;
+  stage: string;
+  status: VerkDeploymentStatus;
+  actorId: string | null;
+  applied: boolean;
+  createdAt: string;
+};
+
+export type VerkDeploymentReceipt =
+  | { id: string; replayed: true; applied: boolean }
+  | (Pick<VerkDeployment, "id" | "commitSha" | "status" | "sequence" | "applied"> & {
+      replayed?: false;
+      releaseId: string;
+      stageId: string;
+    });
+
+export type VerkTeamAccess =
+  | { canInvite: boolean }
+  | {
+      canInvite: true;
+      revision: number;
+      parentId: string | null;
+      allowedDomains: string[];
+      delegates: string[];
+      members: Array<{ id: string; name: string }>;
+    };
+
+export type VerkCustomerDemand = {
+  arr: number;
+  requests: number;
+  customers: number;
+  rows: Array<{ id: string; name: string; tier: string; arr: number; requests: number }>;
+};
 
 export type IsolatedRunPolicy = {
   workspaceId: string;

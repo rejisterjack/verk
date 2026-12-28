@@ -1510,8 +1510,15 @@ fn intake_storage(_: sqlx::Error) -> DomainError {
     DomainError::Internal("Could not persist inbound delivery".into())
 }
 
-// Check the receipt only after acquiring the serialized writer. A competing delivery
-// either sees the committed issue or retries the entire rolled-back operation.
+async fn lock_intake(tx: &mut verk_db::WriteTx, kind: &str, key: &str) -> DomainResult<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("verk:intake:{kind}:{key}"))
+        .execute(tx.conn())
+        .await
+        .map_err(intake_storage)?;
+    Ok(())
+}
+
 struct Delivery<'a> {
     actor: &'a TeamActor,
     kind: &'static str,
@@ -1543,6 +1550,9 @@ impl<'a> Delivery<'a> {
         if !active {
             return Err(DomainError::forbidden("Member no longer active"));
         }
+        // Lock even when the receipt does not exist yet. A waiter sees either
+        // a committed receipt or a rolled-back delivery at READ COMMITTED.
+        lock_intake(tx, self.kind, &self.key).await?;
         let id:Option<String>=sqlx::query_scalar(r#"SELECT ("payloadJson"::jsonb->>'issueId') FROM "EffectReceipt" WHERE "workspaceId"=$1 AND "effectKind"=$2 AND "dedupeKey"=$3"#)
         .bind(&self.actor.workspace_id).bind(self.kind).bind(&self.key)
         .fetch_optional(tx.conn()).await.map_err(intake_storage)?;
@@ -1572,12 +1582,14 @@ async fn resolve_provider_secret_for_team(
     secrets: &SecretStore,
     team_id: &str,
     provider: &str,
-    env_key: &str,
+    env_keys: &[&str],
 ) -> DomainResult<String> {
-    if let Ok(val) = std::env::var(env_key)
-        && !val.trim().is_empty()
-    {
-        return Ok(val);
+    for key in env_keys {
+        if let Ok(val) = std::env::var(key)
+            && !val.trim().is_empty()
+        {
+            return Ok(val);
+        }
     }
     let row: Option<(String,)> = sqlx::query_as(
         r#"
@@ -1599,7 +1611,7 @@ async fn resolve_provider_secret_for_team(
     if let Some((ciphertext,)) = row {
         return secrets.decrypt(&ciphertext);
     }
-    Err(DomainError::unauthorized(format!(
+    Err(DomainError::not_found(format!(
         "Inbound {provider} integration secret is not configured"
     )))
 }
@@ -1617,11 +1629,15 @@ fn is_email_auto_loop(payload: &Value, sender: &str) -> bool {
     if let Some(h) = headers {
         for (k, v) in h {
             let kl = k.to_ascii_lowercase();
-            let vl = v.as_str().unwrap_or("").to_ascii_lowercase();
+            let vl = v.as_str().unwrap_or("").trim().to_ascii_lowercase();
+            if kl == "list-id" || kl == "list-unsubscribe" {
+                return true;
+            }
             if kl == "auto-submitted" && !vl.is_empty() && vl != "no" {
                 return true;
             }
-            if kl == "precedence" && matches!(vl.as_str(), "bulk" | "junk" | "auto_reply") {
+            if kl == "precedence" && matches!(vl.as_str(), "bulk" | "junk" | "auto_reply" | "list")
+            {
                 return true;
             }
             if kl == "x-auto-response-suppress" && !vl.is_empty() {
@@ -1630,6 +1646,44 @@ fn is_email_auto_loop(payload: &Value, sender: &str) -> bool {
         }
     }
     false
+}
+
+fn email_subject(mut subject: &str) -> &str {
+    subject = subject.trim();
+    while let Some((prefix, rest)) = subject.split_once(':') {
+        if !matches!(
+            prefix.trim().to_ascii_lowercase().as_str(),
+            "re" | "fw" | "fwd"
+        ) {
+            break;
+        }
+        subject = rest.trim_start();
+    }
+    subject
+}
+
+fn email_text(text: &str) -> String {
+    text.lines()
+        .take_while(|line| {
+            let line = line.trim();
+            !(line.starts_with('>')
+                || line == "--"
+                || line.eq_ignore_ascii_case("-----Original Message-----")
+                || (line.starts_with("On ") && line.ends_with(" wrote:")))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+fn company_domain(domain: &str) -> Option<&str> {
+    match domain {
+        "gmail.com" | "googlemail.com" | "outlook.com" | "live.com" | "msn.com" | "hotmail.com"
+        | "yahoo.com" | "icloud.com" | "me.com" | "protonmail.com" | "proton.me" | "aol.com"
+        | "fastmail.com" | "mail.com" | "hey.com" => None,
+        _ => Some(domain),
+    }
 }
 
 /// Authenticated email-to-issue intake (`POST /api/teams/{teamId}/email`).
@@ -1642,9 +1696,14 @@ pub async fn ingest_email_to_issue(
     raw_body: &str,
     signature_header: Option<&str>,
 ) -> DomainResult<Value> {
-    let secret =
-        resolve_provider_secret_for_team(db, secrets, team_id, "email", "EMAIL_INTAKE_SECRET")
-            .await?;
+    let secret = resolve_provider_secret_for_team(
+        db,
+        secrets,
+        team_id,
+        "email",
+        &["EMAIL_INTAKE_TOKEN", "EMAIL_INTAKE_SECRET"],
+    )
+    .await?;
     let auth_val = signature_header
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -1669,19 +1728,37 @@ pub async fn ingest_email_to_issue(
 
     let payload: Value = serde_json::from_str(raw_body)
         .map_err(|_| DomainError::validation("Invalid JSON email payload"))?;
-    let subject = payload["subject"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| DomainError::validation("Email subject is required"))?;
-    let sender = payload["from"].as_str().unwrap_or("unknown@sender").trim();
-    if is_email_auto_loop(&payload, sender) {
+    let sender = payload["from"].as_str().unwrap_or("").trim();
+    let sender_email = sender
+        .rsplit('<')
+        .next()
+        .unwrap_or(sender)
+        .trim_end_matches('>')
+        .trim()
+        .to_ascii_lowercase();
+    let domain = sender_email.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
+    if sender_email.matches('@').count() != 1
+        || sender_email.chars().any(char::is_whitespace)
+        || domain.is_empty()
+        || sender_email.starts_with('@')
+        || sender.is_empty()
+        || payload["from"].as_str().is_none()
+    {
+        return Err(DomainError::validation("Sender email is required"));
+    }
+    if is_email_auto_loop(&payload, &sender_email) {
         return Ok(json!({ "suppressed": true, "reason": "auto_responder_loop" }));
     }
-    let text = payload["text"]
-        .as_str()
-        .or_else(|| payload["body"].as_str())
-        .unwrap_or("");
+    let subject = email_subject(payload["subject"].as_str().unwrap_or(""));
+    if subject.is_empty() {
+        return Err(DomainError::validation("Email subject is required"));
+    }
+    let text = email_text(
+        payload["text"]
+            .as_str()
+            .or_else(|| payload["body"].as_str())
+            .unwrap_or(""),
+    );
     let message_id = payload["messageId"]
         .as_str()
         .map(str::trim)
@@ -1694,30 +1771,23 @@ pub async fn ingest_email_to_issue(
     if let Some(prior) = delivery.replay(&mut tx).await? {
         return Ok(prior);
     }
-    let sender_email = sender
-        .rsplit('<')
-        .next()
-        .unwrap_or(sender)
-        .trim_end_matches('>')
-        .trim()
-        .to_ascii_lowercase();
-    let domain = sender_email.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
-    if domain.is_empty()
-        || sender_email.starts_with('@')
-        || sender.is_empty()
-        || payload["from"].as_str().is_none()
-    {
-        return Err(DomainError::validation("Sender email is required"));
-    }
     let (id, event) = create_issue_tx(
         &mut tx,
         &actor,
         CreateIssueInput {
             title: subject.to_owned(),
             description: Some(format!("**From:** {sender}\n\n{text}")),
+            to_triage: Some(true),
             status: Some("BACKLOG".into()),
             ..Default::default()
         },
+    )
+    .await?;
+    let company = company_domain(domain);
+    lock_intake(
+        &mut tx,
+        "customer",
+        &format!("{team_id}:{}", company.unwrap_or(&sender_email)),
     )
     .await?;
     let matched_customer:Option<String>=sqlx::query_scalar(
@@ -1725,20 +1795,30 @@ pub async fn ingest_email_to_issue(
          WHERE c."teamId"=$1 AND c."archivedAt" IS NULL AND
           (lower(cc.email)=$2 OR lower(c.domain)=$3 OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(c.domains::jsonb) AS elements(value) WHERE lower(value)=$4))
          ORDER BY CASE WHEN lower(cc.email)=$5 THEN 0 ELSE 1 END,c.id LIMIT 1"#)
-        .bind(team_id).bind(&sender_email).bind(domain).bind(domain).bind(&sender_email)
+        .bind(team_id).bind(&sender_email).bind(company).bind(company).bind(&sender_email)
         .fetch_optional(tx.conn()).await.map_err(intake_storage)?;
     let now = now_ms();
-    if let Some(customer) = &matched_customer {
-        sqlx::query(r#"INSERT INTO "CustomerRequest"(id,"customerId","issueId",body,priority,"createdAt","updatedAt") VALUES($1,$2,$3,$4,'MEDIUM',$5,$6)"#)
-            .bind(new_id()).bind(customer).bind(&id).bind(format!("{subject}\n\n{text}")).bind(now).bind(now)
+    let customer = if let Some(existing) = matched_customer {
+        existing
+    } else {
+        let id = new_id();
+        sqlx::query(r#"INSERT INTO "Customer"(id,"teamId",name,domain,"createdAt","updatedAt") VALUES ($1,$2,$3,$4,$5,$5)"#)
+            .bind(&id).bind(team_id).bind(company.unwrap_or(&sender_email)).bind(company.unwrap_or("")).bind(now)
             .execute(tx.conn()).await.map_err(intake_storage)?;
-    }
+        sqlx::query(r#"INSERT INTO "CustomerContact"(id,"customerId",name,email,"createdAt","updatedAt") VALUES ($1,$2,$3,$3,$4,$4)"#)
+            .bind(new_id()).bind(&id).bind(&sender_email).bind(now)
+            .execute(tx.conn()).await.map_err(intake_storage)?;
+        id
+    };
+    sqlx::query(r#"INSERT INTO "CustomerRequest"(id,"customerId","issueId",body,priority,"createdAt","updatedAt") VALUES($1,$2,$3,$4,'MEDIUM',$5,$6)"#)
+            .bind(new_id()).bind(&customer).bind(&id).bind(format!("{subject}\n\n{text}")).bind(now).bind(now)
+            .execute(tx.conn()).await.map_err(intake_storage)?;
     sqlx::query(r#"INSERT INTO "AuditLog"(id,"workspaceId","teamId","actorId",action,"targetType","targetId",metadata,"createdAt") VALUES($1,$2,$3,$4,'intake.email.ingested','ISSUE',$5,$6,$7)"#)
         .bind(new_id()).bind(&actor.workspace_id).bind(team_id).bind(&actor.principal.user_id).bind(&id)
-        .bind(json!({"customerId":matched_customer}).to_string()).bind(now)
+        .bind(json!({"customerId":customer}).to_string()).bind(now)
         .execute(tx.conn()).await.map_err(intake_storage)?;
     let issue = delivery.commit(db, tx, &id, event).await?;
-    Ok(json!({"deduplicated":false,"issue":issue,"customerId":matched_customer}))
+    Ok(json!({"deduplicated":false,"issue":issue,"customerId":customer}))
 }
 
 /// Authenticated Sentry alert/event intake (`POST /api/teams/{teamId}/sentry`).
@@ -1750,10 +1830,16 @@ pub async fn ingest_sentry_event_to_issue(
     team_id: &str,
     raw_body: &str,
     signature_header: Option<&str>,
+    resource: Option<&str>,
 ) -> DomainResult<Value> {
-    let secret =
-        resolve_provider_secret_for_team(db, secrets, team_id, "sentry", "SENTRY_WEBHOOK_SECRET")
-            .await?;
+    let secret = resolve_provider_secret_for_team(
+        db,
+        secrets,
+        team_id,
+        "sentry",
+        &["SENTRY_WEBHOOK_SECRET"],
+    )
+    .await?;
     let sig = signature_header
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| DomainError::unauthorized("Missing Sentry-Hook-Signature header"))?;
@@ -1764,15 +1850,13 @@ pub async fn ingest_sentry_event_to_issue(
     }
     let payload: Value = serde_json::from_str(raw_body)
         .map_err(|_| DomainError::validation("Invalid JSON Sentry payload"))?;
-    let action = payload["action"]
-        .as_str()
-        .unwrap_or("created")
-        .to_ascii_lowercase();
-    let data = payload.get("data").unwrap_or(&payload);
-    let issue_obj = data
-        .get("issue")
-        .or_else(|| data.get("event"))
-        .unwrap_or(data);
+    let action = payload["action"].as_str().unwrap_or("");
+    let data = &payload["data"];
+    let issue_obj = match (resource, action) {
+        (Some("issue") | None, "created") if data["issue"].is_object() => &data["issue"],
+        (Some("event_alert") | None, "triggered") if data["event"].is_object() => &data["event"],
+        _ => return Ok(json!({"filtered":true,"reason":"unsupported_resource_or_action"})),
+    };
     let status = issue_obj["status"]
         .as_str()
         .unwrap_or("")
@@ -1783,10 +1867,7 @@ pub async fn ingest_sentry_event_to_issue(
         .unwrap_or("error")
         .to_ascii_lowercase();
 
-    if matches!(action.as_str(), "ignored" | "resolved" | "archived")
-        || matches!(status.as_str(), "ignored" | "resolved" | "archived")
-        || level == "debug"
-    {
+    if matches!(status.as_str(), "ignored" | "resolved" | "archived") || level == "debug" {
         return Ok(json!({ "filtered": true, "reason": "ignored_class_or_debug_level" }));
     }
 
@@ -1804,9 +1885,11 @@ pub async fn ingest_sentry_event_to_issue(
         .filter(|s| !s.is_empty())
         .unwrap_or("Sentry alert");
     let sentry_id = [
-        &issue_obj["event_id"],
-        &payload["event_id"],
-        &issue_obj["id"],
+        &data["issue"]["id"],
+        &issue_obj["issue_id"],
+        &issue_obj["groupID"],
+        &issue_obj["group_id"],
+        &issue_obj["issue"]["id"],
     ]
     .into_iter()
     .find_map(|v| match v {
@@ -1814,9 +1897,12 @@ pub async fn ingest_sentry_event_to_issue(
         Value::Number(n) => Some(n.to_string()),
         _ => None,
     })
-    .ok_or_else(|| DomainError::validation("Sentry event or issue ID required"))?;
+    .ok_or_else(|| DomainError::validation("Sentry issue ID required"))?;
     let culprit = issue_obj["culprit"].as_str().unwrap_or("");
-    let permalink = issue_obj["permalink"].as_str().unwrap_or("");
+    let permalink = issue_obj["permalink"]
+        .as_str()
+        .or_else(|| issue_obj["web_url"].as_str())
+        .unwrap_or("");
     let actor = resolve_team_inbound_actor(db, team_id).await?;
     let delivery = Delivery::new(&actor, "sentry_intake", &sentry_id)?;
     let mut tx = db.begin_write().await?;
@@ -1828,6 +1914,7 @@ pub async fn ingest_sentry_event_to_issue(
         &actor,
         CreateIssueInput {
             title: format!("[Sentry] {title}"),
+            to_triage: Some(true),
             description: Some(format!(
                 "**Sentry Alert ({level})**\n\n- Culprit: '{culprit}'\n- Link: {permalink}"
             )),

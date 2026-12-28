@@ -391,7 +391,9 @@ async fn restore_inner(
             .get(string(&part.meta, "issueId")?)
             .ok_or_else(invalid)?;
         let name = string(&part.meta, "name")?;
-        if name.is_empty() || name.contains(['/', '\\', ':']) || name.chars().any(char::is_control)
+        if matches!(name.trim(), "" | "." | "..")
+            || name.contains(['/', '\\', ':'])
+            || name.chars().any(char::is_control)
         {
             return Err(invalid());
         }

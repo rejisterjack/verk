@@ -442,7 +442,24 @@ pub async fn run_issue_import(
     let mut created_issue_ids = Vec::new();
 
     for gh in issues {
-        // Resumable deduplication: if already imported, skip without overwriting local edits!
+        // Revalidate the mapping after the network fetch. Serialize imports of this
+        // repository before testing the receipt, including the first delivery.
+        let mut tx = db.begin_write().await?;
+        sqlx::query_scalar::<_, String>(
+            r#"SELECT r.id FROM "GitHubRepository" r
+               JOIN "GitHubConnection" c ON c.id=r."connectionId"
+               WHERE r.id=$1 AND r."workspaceId"=$2 AND r."teamId"=$3
+                 AND r."githubRepoId"=$4 AND c.state='connected'
+               FOR UPDATE OF r FOR SHARE OF c"#,
+        )
+        .bind(&input.repository_id)
+        .bind(workspace_id)
+        .bind(&team_id)
+        .bind(gh_repo_id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(storage_err)?
+        .ok_or_else(|| DomainError::conflict("Repository mapping changed during import", None))?;
         let exists: bool = sqlx::query_scalar(
             r#"SELECT EXISTS(
                 SELECT 1 FROM "GitHubImportedIssue"
@@ -452,10 +469,11 @@ pub async fn run_issue_import(
         .bind(workspace_id)
         .bind(gh_repo_id)
         .bind(gh.number)
-        .fetch_one(db.reader())
+        .fetch_one(tx.conn())
         .await
         .map_err(storage_err)?;
         if exists {
+            tx.rollback().await?;
             skipped_existing += 1;
             continue;
         }
@@ -486,8 +504,8 @@ pub async fn run_issue_import(
             .clone()
             .unwrap_or_else(|| "NONE".to_string());
 
-        let created_issue = crate::issues::create_issue(
-            db,
+        let (issue_id, event) = crate::issues::create_issue_tx(
+            &mut tx,
             &actor,
             crate::issues::CreateIssueInput {
                 title,
@@ -507,13 +525,11 @@ pub async fn run_issue_import(
                 label_ids: None,
                 to_triage: None,
             },
-            webhook_allow_private,
         )
         .await?;
 
         let now = now_ms();
-        let mut tx = db.begin_write().await?;
-        sqlx::query(
+        let mapped = sqlx::query(
             r#"
             INSERT INTO "GitHubImportedIssue"
                 ("id", "workspaceId", "repositoryId", "teamId", "githubRepoId",
@@ -528,16 +544,22 @@ pub async fn run_issue_import(
         .bind(&team_id)
         .bind(gh_repo_id)
         .bind(gh.number)
-        .bind(&created_issue.id)
+        .bind(&issue_id)
         .bind(now)
         .bind(parse_rfc3339_ms(&gh.updated_at))
         .execute(tx.conn())
         .await
         .map_err(storage_err)?;
+        if mapped.rows_affected() == 0 {
+            tx.rollback().await?;
+            skipped_existing += 1;
+            continue;
+        }
         tx.commit().await?;
+        crate::events::dispatch_domain_event(db, webhook_allow_private, &event).await;
 
         created += 1;
-        created_issue_ids.push(created_issue.id);
+        created_issue_ids.push(issue_id);
     }
 
     Ok(GitHubImportRunResponse {

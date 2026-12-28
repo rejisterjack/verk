@@ -645,5 +645,29 @@ async fn mcp_oauth21_discovery_pkce_refresh_and_connected_app_revoke() {
     let zip_bytes = axum::body::to_bytes(zip_resp.into_body(), 1024 * 1024)
         .await
         .unwrap();
-    assert!(zip_bytes.starts_with(b"PK"));
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).unwrap();
+    let files = verk_services::skill_bundle::skill_bundle_files();
+    assert_eq!(archive.len(), files.len());
+    assert_eq!(
+        md_bytes.as_ref(),
+        verk_services::skill_bundle::VERK_SKILL_MD.as_bytes()
+    );
+    for (path, source) in files {
+        let mut installed = String::new();
+        archive
+            .by_name(&format!("verk/{path}"))
+            .unwrap()
+            .read_to_string(&mut installed)
+            .unwrap();
+        assert_eq!(&installed, source);
+        for obsolete in [
+            "Next.js",
+            "IndexedDB outbox",
+            "mcp:smoke",
+            "<your-verk-host>",
+        ] {
+            assert!(!installed.contains(obsolete), "{path} contains {obsolete}");
+        }
+    }
 }

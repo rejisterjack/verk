@@ -43,7 +43,7 @@ Global search spans issues and their comments plus projects, initiatives, docume
 
 Owners, admins, members, and project-scoped guests use the same service-level authorization across UI, REST, GraphQL, and MCP. Never infer that a second surface grants broader access.
 
-The web/PWA issue workflow uses revision checks and an IndexedDB outbox. MCP writes go directly through the same domain services and validation but are not offline-queued. Documents use `baseBody` for a three-way line merge. Agent claims use leases and compare-and-set ownership.
+Desktop, browser and MCP clients share the local API and revision checks. After a conflict, reload the latest revision before merging edits. Documents use `baseBody` for a three-way line merge. Agent claims use leases and compare-and-set ownership.
 
 ## External surfaces
 

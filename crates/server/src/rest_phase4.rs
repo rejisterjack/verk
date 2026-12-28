@@ -400,6 +400,7 @@ pub async fn triage_rules_create(
 // Area 4
 #[derive(Deserialize)]
 pub struct MyIssuesQuery {
+    pub workspace: Option<bool>,
     pub tab: Option<String>,
     pub open: Option<bool>,
     pub unread: Option<bool>,
@@ -417,6 +418,7 @@ pub async fn my_issues_get(
     Ok(Json(
         list_my_issues(
             &services.db,
+            q.workspace.unwrap_or(false),
             &actor,
             tab,
             q.open.unwrap_or(false),

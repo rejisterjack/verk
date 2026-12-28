@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use verk_domain::{DomainError, Role, TeamActor, sha256_hex};
 use verk_services::AppServices;
 use verk_services::agents::{
-    check_tool_idempotency, claim_issue, create_context_snapshot, heartbeat_claim, list_claims,
-    release_claim, save_tool_idempotency, submit_claim_result,
+    ToolReceipt, claim_issue, complete_tool, create_context_snapshot, create_reserved_issue,
+    heartbeat_claim, list_claims, release_claim, reserve_tool, submit_claim_result,
 };
 use verk_services::customers_inbox::{create_customer, list_customers, list_inbox};
 use verk_services::issues::{
@@ -751,35 +751,55 @@ async fn execute_tool(
         None
     };
     let args_hash = sha256_hex(&args.to_string());
-    if !def.read_only
-        && let Some(ref k) = idem_key
-        && let Some(cached) =
-            check_tool_idempotency(&services.db, &actor.team_id, name, k, &args_hash).await?
-    {
-        if name != "delete_issue"
-            && let Some(issue) = args
-                .get("issue")
-                .or_else(|| cached.get("issueId"))
-                .or_else(|| cached.get("identifier").and_then(|_| cached.get("id")))
-                .and_then(Value::as_str)
-        {
-            get_issue(&services.db, actor, issue).await?;
-        }
-        if matches!(name, "create_document" | "update_document") {
-            let id = cached
-                .get("id")
-                .or_else(|| args.get("documentId"))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if !list_documents(&services.db, actor)
-                .await?
-                .iter()
-                .any(|d| d["id"] == id)
-            {
-                return Err(DomainError::not_found("Document unavailable"));
+    let mut creation_tx = None;
+    let mut reservation = None;
+    if let Some(k) = &idem_key {
+        let mut tx = services.db.begin_write().await?;
+        match reserve_tool(&mut tx, &actor.team_id, name, k, &args_hash).await? {
+            ToolReceipt::Reserved(id) => {
+                reservation = Some(id);
+                if name == "create_issue"
+                    || (name == "save_issue" && args.get("id").and_then(Value::as_str).is_none())
+                {
+                    creation_tx = Some(tx);
+                } else {
+                    tx.commit().await?;
+                }
+            }
+            ToolReceipt::IssueCommitted(id, issue) => {
+                tx.commit().await?;
+                let result = json!(get_issue(&services.db, actor, &issue).await?);
+                complete_tool(&services.db, &id, &result).await?;
+                return Ok(result);
+            }
+            ToolReceipt::Completed(cached) => {
+                tx.commit().await?;
+                if name != "delete_issue"
+                    && let Some(issue) = args
+                        .get("issue")
+                        .or_else(|| cached.get("issueId"))
+                        .or_else(|| cached.get("identifier").and_then(|_| cached.get("id")))
+                        .and_then(Value::as_str)
+                {
+                    get_issue(&services.db, actor, issue).await?;
+                }
+                if matches!(name, "create_document" | "update_document") {
+                    let id = cached
+                        .get("id")
+                        .or_else(|| args.get("documentId"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if !list_documents(&services.db, actor)
+                        .await?
+                        .iter()
+                        .any(|d| d["id"] == id)
+                    {
+                        return Err(DomainError::not_found("Document unavailable"));
+                    }
+                }
+                return Ok(cached);
             }
         }
-        return Ok(cached);
     }
 
     let issue_input = || {
@@ -858,13 +878,25 @@ async fn execute_tool(
                 str_arg("title")?;
                 let input = serde_json::from_value::<CreateIssueInput>(issue_input())
                     .map_err(invalid_field)?;
-                create_issue(
-                    &services.db,
-                    actor,
-                    input,
-                    services.config.webhook_allow_private,
-                )
-                .await?
+                if let (Some(tx), Some(id)) = (creation_tx, reservation.as_deref()) {
+                    create_reserved_issue(
+                        &services.db,
+                        tx,
+                        actor,
+                        input,
+                        services.config.webhook_allow_private,
+                        id,
+                    )
+                    .await?
+                } else {
+                    create_issue(
+                        &services.db,
+                        actor,
+                        input,
+                        services.config.webhook_allow_private,
+                    )
+                    .await?
+                }
             };
             json!(dto)
         }
@@ -1171,10 +1203,8 @@ async fn execute_tool(
         _ => return Err(DomainError::not_found(format!("Unknown MCP tool: {name}"))),
     };
 
-    if !def.read_only
-        && let Some(ref k) = idem_key
-    {
-        save_tool_idempotency(&services.db, &actor.team_id, name, k, &args_hash, &result).await?;
+    if let Some(id) = reservation {
+        complete_tool(&services.db, &id, &result).await?;
     }
 
     Ok(result)

@@ -74,6 +74,35 @@ test("preserves issue edits, filters and keyboard focus, and moves a board card"
   await expect(title).toHaveValue("Test inspector layout");
 });
 
+test("dropping an attachment and using the file picker both persist issue files", async ({ page }) => {
+  await bootstrapTeam(page, "files");
+  await page.getByRole("button", { name: "New issue", exact: true }).click();
+  await page.getByLabel("New issue title").fill("Attachment test");
+  await page.keyboard.press("Enter");
+  const issue = page.getByRole("button", { name: "Attachment test", exact: true });
+  await issue.click();
+  await page.getByText("Attachments", { exact: true }).click();
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["dropped"], "drop.txt", { type: "text/plain" }));
+    return data;
+  });
+  const zone = page.getByText("Upload attachment", { exact: true });
+  await zone.dispatchEvent("drop", { dataTransfer: transfer });
+  await transfer.dispose();
+  await expect(page.getByText("drop.txt", { exact: true })).toBeVisible();
+  await page.locator('input[type="file"][multiple]').setInputFiles({
+    name: "picked.txt", mimeType: "text/plain", buffer: Buffer.from("picked"),
+  });
+  await expect(page.getByText("picked.txt", { exact: true })).toBeVisible();
+  await page.reload();
+  if (!await page.getByText("Attachments", { exact: true }).isVisible()) await issue.click();
+  await page.getByText("Attachments", { exact: true }).click();
+  for (const name of ["drop.txt", "picked.txt"]) {
+    await expect(page.getByText(name, { exact: true })).toBeVisible();
+  }
+});
+
 test("workspace sections fit narrow windows and use product language", async ({ page }) => {
   const slug = await bootstrapTeam(page, "copy");
   test.setTimeout(60000);
@@ -137,4 +166,62 @@ test("a signed-out workspace link returns to the correct team, query and fragmen
   await expect(page.getByRole("heading", { name: "This link is unavailable" })).toBeVisible();
   await page.goto("/t/unknown-team/issues");
   await expect(page.getByRole("heading", { name: "This team is unavailable" })).toBeVisible();
+});
+
+test("My Issues keeps four independent layouts and filters after reload", async ({ page }) => {
+  const slug = await bootstrapTeam(page, "tabs");
+  const tabs = ["assigned", "created", "subscribed", "activity"];
+  const toggles = ["Compact", "Open only", "Unread only", "Hide priority"];
+  for (const [index, tab] of tabs.entries()) {
+    await page.goto("/t/" + slug + "/my-issues/" + tab);
+    const layout = page.getByRole("combobox", { name: "Layout" });
+    await expect(layout).toBeEnabled();
+    if (index % 2 === 0) {
+      await layout.selectOption("cards");
+      await expect(layout).toHaveValue("cards");
+    }
+    const option = page.getByRole("checkbox", { name: toggles[index] });
+    await option.click();
+    await expect(option).toBeChecked();
+    await expect(option).toBeEnabled();
+  }
+  for (const [index, tab] of tabs.entries()) {
+    await page.goto("/t/" + slug + "/my-issues/" + tab);
+    const layout = page.getByRole("combobox", { name: "Layout" });
+    await expect(layout).toBeEnabled();
+    await expect(layout).toHaveValue(index % 2 === 0 ? "cards" : "list");
+    for (const [i, name] of toggles.entries()) {
+      await expect(page.getByRole("checkbox", { name })).toBeChecked({ checked: i === index });
+    }
+  }
+  await page.route("**/my-issues/activity/settings", route => route.request().method() === "PUT"
+    ? route.fulfill({ status: 403, json: { error: "Save blocked", code: "FORBIDDEN" } })
+    : route.continue());
+  const hide = page.getByRole("checkbox", { name: "Hide priority" });
+  await hide.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(hide).toBeChecked();
+});
+
+test("issue detail moves across pages and restores unsaved changes on return", async ({ page }) => {
+  const slug = await bootstrapTeam(page, "paging");
+  const rows = Array.from({ length: 101 }, (_, i) => "SRC-" + i + ",Boundary " + i + ",Todo");
+  const response = await page.request.post(new URL("/api/teams/" + slug + "/import/csv", page.url()).href, {
+    data: { csv: ["ID,Title,Status", ...rows].join("\n") },
+  });
+  expect(response.ok()).toBeTruthy();
+  expect((await response.json()).created).toBe(101);
+  await page.goto("/t/" + slug + "/issues?page=1&status=TODO");
+  await page.getByRole("button", { name: /^Boundary \d+$/ }).click();
+  const title = page.getByLabel("Issue title", { exact: true });
+  await title.fill("Boundary draft");
+  const nav = page.getByRole("navigation", { name: "Filtered issues" });
+  await nav.getByRole("button", { name: /Previous/ }).click();
+  await expect(nav).toContainText("Page 1");
+  await expect(title).not.toHaveValue("Boundary draft");
+  await nav.getByRole("button", { name: /Next/ }).click();
+  await expect(nav).toContainText("Page 2");
+  await expect(title).toHaveValue("Boundary draft");
+  await expect(page.getByText("Reminders and repeats", { exact: true })).toHaveCount(1);
+  await expect(page).toHaveURL(/status=TODO/);
 });

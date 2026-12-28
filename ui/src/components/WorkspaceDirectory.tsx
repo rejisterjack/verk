@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 import { apiFetch, userMessage, VerkApiError } from "../lib/api";
 import { Button, CopyButton, LoadError } from "./UI";
+import { WorkspaceUsage } from "./WorkspaceUsage";
 
 type Member = { id: string; revision: number; role: string; userId: string; email: string | null; name: string | null };
 type Invite = { id: string; email: string; role: string; expiresAt: string; acceptedAt: string | null };
@@ -66,6 +67,7 @@ export function WorkspaceDirectory({ workspaceId, userId }: { workspaceId: strin
         setEmail("");
       }
       await qc.invalidateQueries({ queryKey: ["me"] });
+      await qc.invalidateQueries({ queryKey: ["workspace-usage", workspaceId] });
     } catch (e) {
       setError(e instanceof VerkApiError && e.status === 409
         ? "The change could not be applied. Review the refreshed roles and check for pending invitations or sole ownership."
@@ -121,6 +123,7 @@ export function WorkspaceDirectory({ workspaceId, userId }: { workspaceId: strin
         </div>;
       })}
     </section>
+    {admin && <WorkspaceUsage key={workspaceId} workspaceId={workspaceId} userId={userId} />}
     {admin && <section className={panel}>
       <h2 className="text-[14px] font-semibold">Workspace invitations</h2>
       <form className="flex flex-wrap gap-2" onSubmit={event => {

@@ -580,7 +580,8 @@ pub async fn update_automation(
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
         r#"UPDATE "Automation"
-           SET "name" = $1, "trigger" = $2, "conditions" = $3, "actions" = $4, "enabled" = $5, "updatedAt" = $6
+           SET "name" = $1, "trigger" = $2, "conditions" = $3, "actions" = $4, "enabled" = $5, "updatedAt" = $6,
+               "lastRunAt" = CASE WHEN $2='scheduled' AND ("trigger"<>$2 OR "enabled"<>$5 OR "conditions" IS DISTINCT FROM $3 OR "actions"<>$4) THEN NULL ELSE "lastRunAt" END
            WHERE "id" = $7 AND "teamId" = $8"#,
     )
     .bind(&next_name)
@@ -617,7 +618,7 @@ pub async fn toggle_automation(
     assert_role(actor.role, Role::Admin)?;
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
-        r#"UPDATE "Automation" SET "enabled" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
+        r#"UPDATE "Automation" SET "enabled" = $1, "updatedAt" = $2, "lastRunAt"=CASE WHEN "trigger"='scheduled' AND "enabled"<>$1 THEN NULL ELSE "lastRunAt" END WHERE "id" = $3 AND "teamId" = $4"#,
     )
     .bind(if enabled { 1 } else { 0 })
     .bind(now_ms())
@@ -699,7 +700,7 @@ pub async fn run_automations_for_event(
 
         let now = now_ms();
         let mut tx = db.begin_write().await?;
-        let active:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Automation" WHERE id=$1 AND "teamId"=$2 AND enabled=1 AND "trigger"=$3 AND conditions IS NOT DISTINCT FROM $4 AND actions=$5)"#)
+        let active:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Automation" WHERE id=$1 AND "teamId"=$2 AND enabled=1 AND "trigger"=$3 AND conditions IS NOT DISTINCT FROM $4 AND actions=$5 FOR UPDATE)"#)
             .bind(&rule_id).bind(&event.team_id).bind(&trigger).bind(&conditions_json).bind(&actions_json)
             .fetch_one(tx.conn()).await.map_err(automation_error)?;
         if !active {
@@ -775,84 +776,120 @@ pub async fn run_automations_for_event(
     Ok(ran)
 }
 
+/// Advance a bounded number of intervals per tick. The next tick resumes at
+/// the first outstanding interval. First activation starts at the rule edit.
 pub async fn run_scheduled_automations(db: &Database, scheduled_team: &str) -> DomainResult<()> {
     let now = now_ms();
-    let rules: Vec<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
-        r#"SELECT "id", "teamId", "conditions", "lastRunAt"
-           FROM "Automation" WHERE "enabled" = 1 AND "trigger" = 'scheduled'
-             AND "teamId" = $1
-           ORDER BY "position", "id""#,
+    let rules: Vec<String> = sqlx::query_scalar(
+        r#"SELECT id FROM "Automation" WHERE enabled=1 AND "trigger"='scheduled'
+             AND "teamId"=$1 ORDER BY "position","createdAt",id"#,
     )
     .bind(scheduled_team)
     .fetch_all(db.reader())
     .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    for (rule_id, team_id, conditions_json, last_run_at) in rules {
-        let conditions: Value = conditions_json
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()
-            .map_err(|_| DomainError::validation("Stored automation conditions are invalid"))?
-            .unwrap_or_else(|| serde_json::json!({}));
-        let interval_minutes = conditions["intervalMinutes"]
-            .as_i64()
-            .filter(|minutes| *minutes > 0)
-            .ok_or_else(|| {
-                DomainError::validation("Scheduled automations require intervalMinutes")
-            })?;
-        let interval_ms = interval_minutes.saturating_mul(60_000);
-        if last_run_at.is_some_and(|last| now.saturating_sub(last) < interval_ms) {
-            continue;
+    .map_err(automation_error)?;
+    for rule in rules {
+        for _ in 0..32 {
+            if !run_schedule_slot(db, scheduled_team, &rule, now).await? {
+                break;
+            }
         }
-        let workspace_id: Option<String> =
-            sqlx::query_scalar(r#"SELECT "workspaceId" FROM "Team" WHERE "id" = $1"#)
-                .bind(&team_id)
-                .fetch_optional(db.reader())
-                .await
-                .map_err(|e| DomainError::Internal(e.to_string()))?;
-        let issue_ids: Vec<String> = sqlx::query_scalar(
-            r#"SELECT "id" FROM "Issue"
-               WHERE "teamId" = $1 AND "archivedAt" IS NULL ORDER BY "id""#,
-        )
-        .bind(&team_id)
-        .fetch_all(db.reader())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-        let bucket = now / interval_ms;
-        for issue_id in issue_ids {
-            run_automations_for_event(
-                db,
-                &DomainEventRecord {
-                    id: format!("scheduled:{rule_id}:{bucket}:{issue_id}"),
-                    team_id: team_id.clone(),
-                    workspace_id: workspace_id.clone(),
-                    event_type: "automation.scheduled".to_string(),
-                    schema_version: 1,
-                    actor_id: None,
-                    resource_type: "issue".to_string(),
-                    resource_id: Some(issue_id),
-                    payload: serde_json::json!({ "automationId": rule_id }),
-                    created_at: now,
-                },
-            )
-            .await?;
-        }
-        let mut tx = db.begin_write().await?;
-        sqlx::query(
-            r#"UPDATE "Automation" SET "lastRunAt" = $1, "updatedAt" = $2
-               WHERE "id" = $3 AND "teamId" = $4"#,
-        )
-        .bind(now)
-        .bind(now)
-        .bind(&rule_id)
-        .bind(&team_id)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-        tx.commit().await?;
     }
     Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct Schedule {
+    conditions: Option<String>,
+    actions: String,
+    last: Option<i64>,
+    activated: i64,
+    workspace: String,
+}
+
+async fn run_schedule_slot(db: &Database, team: &str, rule: &str, now: i64) -> DomainResult<bool> {
+    let mut tx = db.begin_write().await?;
+    let Some(schedule) = sqlx::query_as::<_, Schedule>(
+        r#"SELECT a.conditions,a.actions,a."lastRunAt" AS last,a."updatedAt" AS activated,
+            t."workspaceId" AS workspace FROM "Automation" a JOIN "Team" t ON t.id=a."teamId"
+            WHERE a.id=$1 AND a."teamId"=$2 AND a.enabled=1 AND a."trigger"='scheduled'
+            FOR UPDATE OF a"#,
+    )
+    .bind(rule)
+    .bind(team)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(automation_error)?
+    else {
+        return Ok(false);
+    };
+    let conditions: Value = serde_json::from_str(schedule.conditions.as_deref().unwrap_or("{}"))
+        .map_err(|_| DomainError::validation("Stored automation conditions are invalid"))?;
+    let interval = conditions["intervalMinutes"]
+        .as_i64()
+        .filter(|n| *n > 0)
+        .and_then(|n| n.checked_mul(60_000))
+        .ok_or_else(|| DomainError::validation("Scheduled automations require intervalMinutes"))?;
+    let slot = schedule
+        .last
+        .map_or(schedule.activated, |last| last.saturating_add(interval));
+    if slot > now {
+        return Ok(false);
+    }
+    let receipt = sqlx::query(
+        r#"INSERT INTO "EffectReceipt"
+        (id,"workspaceId","effectKind","dedupeKey",status,"createdAt","updatedAt")
+        VALUES ($1,$2,'automation.schedule',$3,'completed',$4,$4)
+        ON CONFLICT ("workspaceId","effectKind","dedupeKey") DO NOTHING"#,
+    )
+    .bind(new_id())
+    .bind(schedule.workspace)
+    .bind(format!("{team}:{rule}:{slot}"))
+    .bind(now)
+    .execute(tx.conn())
+    .await
+    .map_err(automation_error)?;
+    let mut events = Vec::new();
+    if receipt.rows_affected() == 1 {
+        let actions: Value = serde_json::from_str(&schedule.actions)
+            .map_err(|_| DomainError::validation("Invalid stored actions"))?;
+        let issues: Vec<String> = sqlx::query_scalar(
+            r#"SELECT id FROM "Issue"
+            WHERE "teamId"=$1 AND "archivedAt" IS NULL AND "createdAt" <= $2 ORDER BY id"#,
+        )
+        .bind(team)
+        .bind(slot)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(automation_error)?;
+        for id in issues {
+            let event_id = format!("scheduled:{rule}:{}:{id}", slot / interval);
+            // Recognize per-issue receipts left by an interrupted earlier version.
+            let exists:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "AutomationRun" WHERE "automationId"=$1 AND "eventId"=$2)"#)
+                .bind(rule).bind(&event_id).fetch_one(tx.conn()).await.map_err(automation_error)?;
+            if exists {
+                continue;
+            }
+            let Some(event) =
+                apply_rule(&mut tx, team, &id, "scheduled", Some(&conditions), &actions).await?
+            else {
+                continue;
+            };
+            sqlx::query(r#"INSERT INTO "AutomationRun" (id,"automationId","teamId","issueId","eventId","trigger",status,"createdAt")
+                VALUES ($1,$2,$3,$4,$5,'scheduled','applied',$6)"#)
+                .bind(new_id()).bind(rule).bind(team).bind(id).bind(event_id).bind(now)
+                .execute(tx.conn()).await.map_err(automation_error)?;
+            events.push(event);
+        }
+    }
+    sqlx::query(r#"UPDATE "Automation" SET "lastRunAt"=$1,"runCount"="runCount"+$2 WHERE id=$3 AND "teamId"=$4"#)
+        .bind(slot).bind(events.len() as i64).bind(rule).bind(team)
+        .execute(tx.conn()).await.map_err(automation_error)?;
+    tx.commit().await?;
+    for event in events {
+        crate::events::dispatch_domain_event(db, false, &event).await;
+    }
+    Ok(true)
 }
 
 fn automation_error(_: sqlx::Error) -> DomainError {

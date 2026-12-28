@@ -3,6 +3,36 @@ import { bootstrapTeam } from "./helpers";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
+test("administrators can enable a workspace limit, reload and remove it", async ({ page }) => {
+  const slug = await bootstrapTeam(page, "limits");
+  await page.goto("/t/" + slug + "/settings?tab=directory");
+  const cap = page.getByLabel("Issues limit");
+  const enforce = page.getByLabel("Enforce workspace limits");
+  const review = page.getByRole("button", { name: "Review limits" });
+  const save = page.getByRole("button", { name: "Confirm limits" });
+  await expect(enforce).not.toBeChecked();
+  await cap.fill("1");
+  await enforce.check();
+  await review.click();
+  await expect(page.getByText(/Enforced .*Issues 1/)).toBeVisible();
+  await save.click();
+  await expect(page.getByText("Workspace limits saved.")).toBeVisible();
+  await page.reload();
+  await expect(cap).toHaveValue("1");
+  await expect(enforce).toBeChecked();
+  await cap.clear();
+  await enforce.uncheck();
+  await review.click();
+  await save.click();
+  await expect(page.getByText("Workspace limits saved.")).toBeVisible();
+  await page.reload();
+  await expect(cap).toHaveValue("");
+  await expect(enforce).not.toBeChecked();
+  await page.getByText("Monthly additions and recent changes").click();
+  await expect(page.getByText(/Enforced .*Issues 1/)).toBeVisible();
+  await expect(page.getByText(/Disabled .*Issues unlimited/)).toBeVisible();
+});
+
 test("workspace invitation, privacy, stale role, transfer and removal", async ({ page, browser }) => {
   test.setTimeout(60000);
   const slug = await bootstrapTeam(page, "directory");
@@ -30,6 +60,11 @@ test("workspace invitation, privacy, stale role, transfer and removal", async ({
     await guest.getByRole("button", { name: "Accept invitation" }).click();
     await expect(guest).toHaveURL(/\/directory$/);
     await expect(guest.getByText("Your workspace role is member.", { exact: false })).toBeVisible();
+    await expect(guest.getByLabel("Enforce workspace limits")).toHaveCount(0);
+    expect((await guest.request.get(origin + base + "/usage")).status()).toBe(403);
+    expect((await guest.request.put(origin + base + "/usage", {
+      data: { enforcementEnabled: false },
+    })).status()).toBe(403);
     await expect(guest.getByRole("button", { name: "Transfer ownership" })).toHaveCount(0);
     await expect(guest.getByText("directory Engineering", { exact: true })).toHaveCount(0);
     await page.reload();

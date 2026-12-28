@@ -15,10 +15,11 @@ test.describe("GitHub Desktop integration UI", () => {
 
     // Create an issue and verify the Development section renders suggested branch name without mutating status
     await page.goto(`/t/${slug}/issues`);
-    await page.getByRole("button", { name: /New issue/i }).first().click();
-    await page.getByLabel("Title").fill("Verify GitHub branch suggestion");
-    await page.getByRole("button", { name: "Create issue" }).click();
-    await page.getByText("Verify GitHub branch suggestion").first().click();
+    await page.getByRole("button", { name: "New issue", exact: true }).click();
+    const title = page.getByLabel("New issue title");
+    await title.fill("Verify GitHub branch suggestion");
+    await title.press("Enter");
+    await page.getByRole("button", { name: "Verify GitHub branch suggestion", exact: true }).click();
 
     const devSection = page.getByRole("region", { name: "Development" });
     await expect(devSection).toBeVisible();

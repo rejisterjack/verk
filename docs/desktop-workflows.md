@@ -18,17 +18,27 @@ Choose **Preview CSV** and fix any reported rows before selecting **Import issue
 
 ### Linear
 
-Sign in as an administrator of both the workspace and destination team. Enter the source team's Linear ID and a key with read access under **Import from Linear**. Starting a run makes outbound requests to Linear. The service stores the key encrypted locally for the run and removes it when the run completes or is cancelled.
+Sign in as an administrator of both the workspace and destination team. Under **Import from Linear**, enter a personal API key with read access. Choose **List teams** and select the source, or enter its ID. Discovery and import contact Linear. Verk retains the encrypted key until the run completes or is cancelled.
 
-The worker imports active issue titles, descriptions, workflow categories and priorities in pages of up to 50. Each committed page has a checkpoint. Pause or resume a run, retry a failed page or cancel the run. Cancellation retains already imported issues. A new run skips previously mapped IDs.
+Each committed page has a checkpoint. Pause or resume a run, retry a failed page or cancel the run. Cancellation retains already imported issues. Open **Scope and reconciliation** to review source coverage, checkpoints and notices.
 
-This importer does not recreate projects, users, assignments, comments, labels, attachments or archived history. Keep the original workspace available until you have checked the imported data.
+On replay, Verk checks the source team, source timestamp and local issue revision. A newer source issue can update the title, description, workflow category and priority. An archived or trashed source can archive the local issue. Verk skips older snapshots and reports missing baselines, local edits and deletions for review. Check creator attribution, embedded media and relationships in the destination before retiring the original workspace.
+
+### GitHub
+
+Use a connected repository mapped to the destination team. Preview the import to check the issue count and excluded pull requests. Each successful import saves the issue with its source mapping. A retry skips that repository and issue number, preserving changes made in Verk. Importing does not write to the repository.
 
 ## Save a team archive
 
 Choose **Prepare ZIP** under **Export team data**. Keep the app running while the background job completes. Use **Download ZIP** from the same administrator account within 24 hours. The local file limit is 25 MiB.
 
-The archive contains an issue CSV, Markdown documents, local attachments and a manifest with filenames, IDs, file sizes and SHA-256 checksums. External attachments are counted and skipped. For disaster recovery, use a database backup. A team archive omits account settings, credentials and history.
+To restore a version 2 ZIP, sign in as owner of an empty team. Select **Restore a team archive** and **Preview restore**. Check issue, comment, relation, label, project, cycle, document and attachment counts. Review unresolved links, skipped external files and the SHA-256 digest before applying the same archive. Restored documents use a restricted space and cycles start inactive. Assignments, permissions and external files are excluded.
+
+Use [encrypted PostgreSQL and object backups](cloud.md) for disaster recovery. The CLI restores a trusted backup to a new database and private bucket. A team ZIP cannot restore a device or its credentials.
+
+## Review workspace usage
+
+In the workspace directory, owners and administrators can review member, team, issue and attachment byte totals. Leave a field blank to remove its limit. Use **Review limits** to check which resources would have no remaining capacity, then **Confirm limits**. Disabling enforcement preserves data. Monthly additions cover recorded events since limits were configured. Deleting an item frees capacity while its original addition remains in the monthly history.
 
 ## Reuse project phases
 

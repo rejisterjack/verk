@@ -277,6 +277,19 @@ async fn assemble(
             return Err(missing());
         }
         let bytes = storage.get(local).await?;
+        // Old clients could supply an entire path as an attachment name.
+        // Store only a portable display name. The ZIP path is always generated.
+        let name = name
+            .rsplit(['/', '\\'])
+            .next()
+            .map(str::trim)
+            .filter(|v| {
+                !matches!(*v, "" | "." | "..")
+                    && !v.contains(':')
+                    && !v.chars().any(char::is_control)
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("attachment-{index}"));
         add(
             format!("attachments/{index}"),
             &bytes,

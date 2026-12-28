@@ -40,6 +40,109 @@ const statuses = WORKFLOW_STATUSES.map((s) => (
 ));
 const initial = { type: "set_priority", priority: "HIGH" };
 const sample = { all: [{ titleContains: "bug" }, { any: [{ status: "TODO" }, { status: "BACKLOG" }] }] };
+const predicates = {
+  titleContains: "Title contains",
+  status: "Status",
+  priority: "Priority",
+  assigneeId: "Assignee ID",
+  all: "All of",
+  any: "Any of",
+  not: "Exclude",
+};
+type Condition = Record<string, unknown>;
+const leaf = () => ({ titleContains: "" });
+function object(value: unknown): value is Condition {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function editable(value: unknown, depth = 0): value is Condition {
+  return depth <= 6 && object(value) && Object.entries(value).every(([key, item]) => {
+    if (key === "intervalMinutes") return !depth && typeof item === "number";
+    if (key === "all" || key === "any") return Array.isArray(item) && item.length > 0 && item.every(child => editable(child, depth + 1));
+    if (key === "not") return editable(item, depth + 1);
+    return Object.hasOwn(predicates, key) && typeof item === "string";
+  });
+}
+
+function PredicateEditor({ value, change, depth = 0 }: {
+  value: Condition;
+  change: (next: Condition) => void;
+  depth?: number;
+}) {
+  function set(key: string, next: unknown) {
+    const updated = { ...value };
+    if (next === undefined) delete updated[key];
+    else updated[key] = next;
+    change(updated);
+  }
+  return (
+    <div className="min-w-0 space-y-2 rounded-lg border border-separator bg-background p-2">
+      {Object.entries(value).map(([key, item]) => {
+        if (key === "intervalMinutes") return (
+          <label key={key} className="block">
+            Run every (minutes)
+            <input type="number" min={1} max={525600} className={field} value={Number(item) || ""}
+              onChange={(e) => set(key, Number(e.target.value))} />
+          </label>
+        );
+        const label = predicates[key as keyof typeof predicates];
+        const children = Array.isArray(item) ? item as Condition[] : object(item) ? [item] : null;
+        return (
+          <div key={key} className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span>{label}</span>
+              <Button type="button" size="xs" title={"Remove " + label} onClick={() => set(key, undefined)}>Remove</Button>
+            </div>
+            {children ? (
+              <>
+                {children.map((child, index) => (
+                  <PredicateEditor key={index} value={child} depth={depth + 1} change={(next) => {
+                    if (key === "not") return set(key, Object.keys(next).length ? next : undefined);
+                    const updated = children.map((old, i) => i === index ? next : old).filter(entry => Object.keys(entry).length);
+                    set(key, updated.length ? updated : undefined);
+                  }} />
+                ))}
+                {key !== "not" && <Button type="button" size="xs" onClick={() => set(key, [...children, leaf()])}>
+                  Add alternative to {label.toLowerCase()}
+                </Button>}
+              </>
+            ) : key === "status" || key === "priority" ? (
+              <select aria-label={label} className={field} value={String(item)} onChange={(e) => set(key, e.target.value)}>
+                {key === "status" ? statuses : priorities}
+              </select>
+            ) : (
+              <input aria-label={label} className={field} value={String(item)} maxLength={500}
+                onChange={(e) => set(key, e.target.value)} />
+            )}
+          </div>
+        );
+      })}
+      <select className={field} aria-label={"Add condition at level " + (depth + 1)} value=""
+        onChange={(e) => {
+          const key = e.target.value;
+          if (!key) return;
+          const initialValue = key === "status" ? "TODO" : key === "priority" ? "HIGH"
+            : key === "not" ? leaf() : key === "all" || key === "any" ? [leaf()] : "";
+          set(key, initialValue);
+        }}>
+        <option value="">Add condition…</option>
+        {Object.entries(predicates).filter(([key]) => !(key in value)
+          && (depth < 6 || !["any", "all", "not"].includes(key))).map(([key, label]) =>
+          <option key={key} value={key}>{label}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function conditionTree(raw: string) {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return editable(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export function AutomationEditor({ team, rules }: { team: Team; rules: Rule[] }) {
   const base = "/api/teams/" + team.id + "/automations";
   const [current, choose] = useState("");
@@ -87,6 +190,7 @@ export function AutomationEditor({ team, rules }: { team: Team; rules: Rule[] })
     onSuccess: (result) => setPreview(result),
     onError: report,
   });
+  const tree = conditionTree(conditions);
   const busy = simulate.isPending || change.isPending;
   function submit(dryRun: boolean) {
     setError("");
@@ -223,6 +327,10 @@ export function AutomationEditor({ team, rules }: { team: Team; rules: Rule[] })
             <summary className="cursor-pointer font-medium">
               Conditions {conditions === "{}" ? "· All active issues" : ""}
             </summary>
+            {tree && <PredicateEditor value={tree} change={(next) => {
+              setPreview(null);
+              setConditions(JSON.stringify(next, null, 2));
+            }} />}
             <p className="my-2 text-muted">
               Group conditions with all, any or not. Match titleContains, priority, status or assigneeId.
               Scheduled rules need intervalMinutes.

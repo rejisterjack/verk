@@ -37,6 +37,8 @@ const { phases } = await verk.applyPhaseTemplate(teamId, projectId, { templateId
 
 ## Operations
 
+Run `bun --cwd sdk typecheck` and `bun --cwd sdk test` at the repository root. When adding a public method, include its arguments in [the typed cases](operation-cases.ts) and its method, route and operation ID in [the manifest](openapi-operations.json). Run `bun run contracts:check` to compare recorded requests with the manifest, validate server OpenAPI operations and compare freshly generated Rust types with both clients.
+
 The [operation manifest](openapi-operations.json) maps public methods to REST routes. It covers issue edits and schedules, search, phases and templates, agent context and proposals, knowledge sharing, customers and requests, CSV and Linear imports, and team ZIP exports. See [desktop workflows](../docs/desktop-workflows.md) for the transfer limits. Other routes are listed at `GET /api/openapi`.
 
 - `previewCsv` validates the same input as `importCsv`. Check `ready` and show any row errors before submitting.
@@ -67,7 +69,7 @@ Requests default to a 30-second timeout. Supply `{ signal, timeoutMs }` as the l
 
 ## Connection profile and desktop workflows
 
-Use `client.graphql<T>(query, variables, { workspaceId })` for the connection profile. The workspace selector is optional and can only narrow accessible teams. Read the response’s `errors` field before using partial data.
+Use `client.graphql<T>(query, variables, { workspaceId })` for the connection profile. The workspace selector is optional and can only narrow accessible teams. Read the response’s `errors` field before using partial data. Page forward with `first` and `after`, or backward with `last` and `before`. Pass the preceding response’s end cursor for forward paging or start cursor for backward paging. Use a page size from 1 through 100 and keep the filter, user and team scope unchanged.
 
 ```ts
 type Page = { issues: {

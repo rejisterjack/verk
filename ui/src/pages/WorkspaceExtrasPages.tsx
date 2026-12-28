@@ -455,7 +455,7 @@ export function MyIssuesPage() {
   );
 }
 
-type TabSettings = { compact: boolean; openOnly: boolean; unreadOnly: boolean };
+type TabSettings = { layout: "list" | "cards"; hidePriority: boolean; compact: boolean; openOnly: boolean; unreadOnly: boolean };
 function MyIssuesTabPage({
   team,
   activeTab,
@@ -465,9 +465,10 @@ function MyIssuesTabPage({
   activeTab: MyIssuesTab;
   navigate: ReturnType<typeof useNavigate>;
 }) {
+  const { user } = useOutletContext<{ user: { id: string } }>();
   const [page, setPage] = useState(0);
   const client = useQueryClient();
-  const key = ["tab-settings", team.id, activeTab];
+  const key = ["tab-settings", user.id, team.workspaceId, activeTab];
   const url = "/api/teams/" + team.id + "/my-issues/" + activeTab + "/settings";
   const settings = useQuery({ queryKey: key, queryFn: () => apiFetch<TabSettings>(url) });
   const save = useMutation({
@@ -478,26 +479,30 @@ function MyIssuesTabPage({
       setPage(0);
     },
   });
-  const { compact, openOnly, unreadOnly } = settings.data ?? {
+  const displayed = save.isPending ? save.variables : settings.data;
+  const { layout, hidePriority, compact, openOnly, unreadOnly } = displayed ?? {
+    layout: "list",
+    hidePriority: false,
     compact: false,
     openOnly: false,
     unreadOnly: false,
   };
   const query = useQuery({
-    queryKey: ["my-issues", team.id, activeTab, page, openOnly, unreadOnly],
+    queryKey: ["my-issues", team.id, team.workspaceId, user.id, activeTab, page, openOnly, unreadOnly],
     enabled: settings.isSuccess,
     queryFn: () =>
       apiFetch<{
         more: boolean;
         issues: Array<{
           id: string;
+          teamSlug: string;
           identifier: string;
           title: string;
           status: string;
           priority: string;
         }>;
       }>(
-        `/api/teams/${team.id}/my-issues?tab=${activeTab}&open=${openOnly}&unread=${unreadOnly}&page=${page}`,
+        `/api/teams/${team.id}/my-issues?workspace=true&tab=${activeTab}&open=${openOnly}&unread=${unreadOnly}&page=${page}`,
       ),
   });
 
@@ -513,6 +518,7 @@ function MyIssuesTabPage({
                     ? "bg-accent text-accent-foreground"
                     : "text-muted hover:text-foreground"
                 }`}
+                aria-pressed={activeTab === item}
                 key={item}
                 onClick={() => navigate(`/t/${team.slug}/my-issues/${item}`)}
                 type="button"
@@ -528,17 +534,32 @@ function MyIssuesTabPage({
       />
       <div className="verk-scroll-thin flex-1 overflow-auto p-6">
         <div className="mb-4 flex flex-wrap items-center gap-4 text-xs">
+          <label className="flex items-center gap-2">
+            Layout
+            <select
+              value={layout}
+              disabled={!settings.data || save.isPending}
+              className="rounded-md border border-separator bg-surface px-2 py-1"
+              onChange={(e) => {
+                if (settings.data) save.mutate({ ...settings.data, layout: e.target.value === "cards" ? "cards" : "list" });
+              }}
+            >
+              <option value="list">List</option>
+              <option value="cards">Cards</option>
+            </select>
+          </label>
           {(
             [
               ["openOnly", "Open only"],
               ["unreadOnly", "Unread only"],
               ["compact", "Compact"],
+              ["hidePriority", "Hide priority"],
             ] as const
           ).map(([key, label]) => (
             <label key={key} className="flex items-center gap-1.5">
               <input
                 type="checkbox"
-                checked={settings.data?.[key] ?? false}
+                checked={displayed?.[key] ?? false}
                 disabled={save.isPending || !settings.data}
                 onChange={(e) => {
                   if (settings.data) save.mutate({ ...settings.data, [key]: e.target.checked });
@@ -562,15 +583,16 @@ function MyIssuesTabPage({
             title={`No ${activeTab} issues`}
           />
         ) : (
-          <div className="divide-y divide-separator rounded-lg border border-separator bg-surface">
+          <div className={layout === "cards" ? "grid gap-3 sm:grid-cols-2 xl:grid-cols-3" : "divide-y divide-separator rounded-lg border border-separator bg-surface"}>
             {query.data.issues.map((issue) => (
               <Link
                 className={
-                  "flex items-center justify-between gap-3 px-4 text-[13px] transition-colors hover:bg-default " +
+                  "flex min-w-0 gap-3 px-4 text-[13px] transition-colors hover:bg-default " +
+                  (layout === "cards" ? "flex-col rounded-lg border border-separator bg-surface " : "items-center justify-between ") +
                   (compact ? "py-1" : "py-2.5")
                 }
                 key={issue.id}
-                to={`/t/${team.slug}/issues?issue=${encodeURIComponent(issue.id)}`}
+                to={`/t/${issue.teamSlug}/issues?issue=${encodeURIComponent(issue.id)}`}
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="font-mono text-[12px] text-muted">{issue.identifier}</span>
@@ -578,7 +600,7 @@ function MyIssuesTabPage({
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <Badge>{issue.status}</Badge>
-                  <Badge>{issue.priority}</Badge>
+                  {!hidePriority && <Badge>{issue.priority}</Badge>}
                 </div>
               </Link>
             ))}

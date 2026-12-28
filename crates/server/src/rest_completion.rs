@@ -783,14 +783,23 @@ pub async fn email_intake_post(
     headers: HeaderMap,
     raw_body: String,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    crate::rate_limit::check_rate_limit(&format!("email-intake:{team_id}"), 60, 60_000)?;
+    // Only the loopback peer can connect. Forwarded IP headers are untrusted.
+    crate::rate_limit::check_rate_limit("email-intake:127.0.0.1", 60, 60_000)?;
     let sig = headers
         .get("x-verk-signature")
         .or_else(|| headers.get(header::AUTHORIZATION))
         .and_then(|v| v.to_str().ok());
     let result =
         ingest_email_to_issue(&services.db, &services.secrets, &team_id, &raw_body, sig).await?;
-    Ok((StatusCode::CREATED, Json(result)))
+    let status = if result["filtered"] == true
+        || result["suppressed"] == true
+        || result["deduplicated"] == true
+    {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(result)))
 }
 
 pub async fn sentry_intake_post(
@@ -804,10 +813,26 @@ pub async fn sentry_intake_post(
         .get("sentry-hook-signature")
         .or_else(|| headers.get("x-verk-signature"))
         .and_then(|v| v.to_str().ok());
-    let result =
-        ingest_sentry_event_to_issue(&services.db, &services.secrets, &team_id, &raw_body, sig)
-            .await?;
-    Ok((StatusCode::CREATED, Json(result)))
+    let result = ingest_sentry_event_to_issue(
+        &services.db,
+        &services.secrets,
+        &team_id,
+        &raw_body,
+        sig,
+        headers
+            .get("sentry-hook-resource")
+            .map(|h| h.to_str().unwrap_or("")),
+    )
+    .await?;
+    let status = if result["filtered"] == true
+        || result["suppressed"] == true
+        || result["deduplicated"] == true
+    {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(result)))
 }
 
 fn slack_payload(services: &AppServices, headers: &HeaderMap, raw_body: &str) -> ApiResult<Value> {

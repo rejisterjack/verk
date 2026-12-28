@@ -254,6 +254,12 @@ impl FileStorage {
         }
         Ok(())
     }
+    /// Match the complete team path component, even when ids share prefixes.
+    pub async fn team_bytes(&self, team_id: &str) -> DomainResult<i64> {
+        sqlx::query_scalar("SELECT coalesce(sum(size),0)::bigint FROM objects WHERE state='ready' AND starts_with(key,$1)")
+            .bind(format!("teams/{team_id}/")).fetch_one(self.db.reader()).await.map_err(unavailable)
+    }
+
     pub async fn total_bytes(&self) -> DomainResult<i64> {
         sqlx::query_scalar("SELECT coalesce(sum(size),0)::bigint FROM objects WHERE state='ready'")
             .fetch_one(self.db.reader())

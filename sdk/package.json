@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "bun test",
-    "typecheck": "bunx tsc --noEmit --strict --lib ES2022,DOM verk.ts generated-types.ts"
+    "typecheck": "bunx tsc --noEmit --strict --lib ES2022,DOM verk.ts generated-types.ts operation-cases.ts"
   },
   "devDependencies": {
     "graphql": "^16",

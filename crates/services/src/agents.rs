@@ -510,74 +510,121 @@ pub async fn submit_claim_result(
     Ok(serde_json::json!({ "ok": true, "issueId": issue.id, "completed": complete }))
 }
 
-/// Checks or stores an MCP tool idempotency record (`ToolIdempotencyKey`).
-pub async fn check_tool_idempotency(
-    db: &Database,
-    team_id: &str,
-    tool: &str,
-    key: &str,
-    args_hash: &str,
-) -> DomainResult<Option<Value>> {
-    let row: Option<(String, String, Option<String>)> = sqlx::query_as(
-        r#"
-        SELECT "argsHash", "status", "result"
-        FROM "ToolIdempotencyKey"
-        WHERE "teamId" = $1 AND "tool" = $2 AND "key" = $3 AND "expiresAt" > $4
-        "#,
-    )
-    .bind(team_id)
-    .bind(tool)
-    .bind(key)
-    .bind(now_ms())
-    .fetch_optional(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    if let Some((stored_hash, status, result)) = row {
-        if stored_hash != args_hash {
-            return Err(DomainError::conflict(
-                "Idempotency key reused with different arguments",
-                None,
-            ));
-        }
-        if status == "completed"
-            && let Some(res_str) = result
-        {
-            return Ok(serde_json::from_str(&res_str).ok());
-        }
-    }
-    Ok(None)
+/// A transaction owns the reservation until the caller commits. Expired
+/// reservations get a new id so a delayed worker cannot complete a newer call.
+pub enum ToolReceipt {
+    Reserved(String),
+    Completed(Value),
+    IssueCommitted(String, String),
 }
 
-pub async fn save_tool_idempotency(
-    db: &Database,
+pub async fn reserve_tool(
+    tx: &mut verk_db::WriteTx,
     team_id: &str,
     tool: &str,
     key: &str,
     args_hash: &str,
-    result: &Value,
-) -> DomainResult<()> {
+) -> DomainResult<ToolReceipt> {
     let now = now_ms();
-    let expires = now + 24 * 60 * 60 * 1000;
-    let mut tx = db.begin_write().await?;
-    sqlx::query(
+    let id = new_id();
+    let inserted = sqlx::query(
         r#"
-        INSERT INTO "ToolIdempotencyKey"
-            ("id", "teamId", "tool", "key", "argsHash", "status", "result", "createdAt", "expiresAt")
-        VALUES ($1, $2, $3, $4, $5, 'completed', $6, $7, $8) ON CONFLICT ("teamId","tool","key") DO UPDATE SET "argsHash"=EXCLUDED."argsHash","status"=EXCLUDED."status","result"=EXCLUDED."result","createdAt"=EXCLUDED."createdAt","expiresAt"=EXCLUDED."expiresAt""#,
+        INSERT INTO "ToolIdempotencyKey" AS current
+            (id, "teamId", tool, key, "argsHash", "createdAt", "expiresAt")
+        VALUES ($1,$2,$3,$4,$5,$6,$7)
+        ON CONFLICT ("teamId",tool,key) DO UPDATE SET id=EXCLUDED.id,
+            "argsHash"=EXCLUDED."argsHash", "createdAt"=EXCLUDED."createdAt",
+            "expiresAt"=EXCLUDED."expiresAt",status='pending',result=NULL
+        WHERE current."expiresAt" <= EXCLUDED."createdAt"
+    "#,
     )
-    .bind(new_id())
+    .bind(&id)
     .bind(team_id)
     .bind(tool)
     .bind(key)
     .bind(args_hash)
-    .bind(result.to_string())
     .bind(now)
-    .bind(expires)
+    .bind(now + 86_400_000)
     .execute(tx.conn())
-    .await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    .await
+    .map_err(receipt_error)?;
+    if inserted.rows_affected() == 1 {
+        return Ok(ToolReceipt::Reserved(id));
+    }
+    let (id, hash, status, result): (String, String, String, Option<String>) = sqlx::query_as(
+        r#"SELECT id,"argsHash",status,result FROM "ToolIdempotencyKey"
+           WHERE "teamId"=$1 AND tool=$2 AND key=$3"#,
+    )
+    .bind(team_id)
+    .bind(tool)
+    .bind(key)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(receipt_error)?;
+    if hash != args_hash {
+        return Err(DomainError::conflict(
+            "Idempotency key reused with different arguments",
+            None,
+        ));
+    }
+    match (status.as_str(), result) {
+        ("completed", Some(body)) => serde_json::from_str(&body)
+            .map(ToolReceipt::Completed)
+            .map_err(|_| DomainError::Internal("Unreadable tool receipt".into())),
+        ("issue_committed", Some(issue)) => Ok(ToolReceipt::IssueCommitted(id, issue)),
+        _ => Err(DomainError::conflict(
+            "Tool execution in progress or outcome not confirmed",
+            None,
+        )),
+    }
+}
+
+fn receipt_error(_: sqlx::Error) -> DomainError {
+    DomainError::Internal("Tool receipt unavailable".into())
+}
+
+pub async fn complete_tool(db: &Database, id: &str, result: &Value) -> DomainResult<()> {
+    let mut tx = db.begin_write().await?;
+    let saved = sqlx::query(
+        r#"UPDATE "ToolIdempotencyKey" SET result=$2,status='completed'
+        WHERE id=$1 AND status IN ('pending','issue_committed')"#,
+    )
+    .bind(id)
+    .bind(result.to_string())
+    .execute(tx.conn())
+    .await
+    .map_err(receipt_error)?;
+    if saved.rows_affected() != 1 {
+        // Another client may already have recovered the committed issue.
+        let finished:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "ToolIdempotencyKey" WHERE id=$1 AND status='completed')"#)
+            .bind(id).fetch_one(tx.conn()).await.map_err(receipt_error)?;
+        if !finished {
+            return Err(DomainError::conflict("Tool reservation expired", None));
+        }
+    }
+    tx.commit().await
+}
+
+/// Keep the issue and the replay pointer in the same transaction. A crash
+/// before commit rolls back both. After commit a retry can re-read the issue.
+pub async fn create_reserved_issue(
+    db: &Database,
+    mut tx: verk_db::WriteTx,
+    actor: &TeamActor,
+    input: crate::issues::CreateIssueInput,
+    webhook_allow_private: bool,
+    receipt: &str,
+) -> DomainResult<crate::issues::IssueDto> {
+    let (issue, event) = crate::issues::create_issue_tx(&mut tx, actor, input).await?;
+    let updated = sqlx::query(r#"UPDATE "ToolIdempotencyKey" SET result=$2,status='issue_committed'
+        WHERE id=$1 AND status='pending' AND "teamId"=$3 AND tool IN ('create_issue','save_issue')"#)
+        .bind(receipt).bind(&issue).bind(&actor.team_id).execute(tx.conn()).await.map_err(receipt_error)?;
+    if updated.rows_affected() != 1 {
+        return Err(DomainError::conflict("Tool reservation missing", None));
+    }
     tx.commit().await?;
-    Ok(())
+    crate::events::dispatch_domain_event(db, webhook_allow_private, &event).await;
+    crate::issues::get_issue(db, actor, &issue).await
 }
 
 // --- Service Accounts & Change Proposals ---

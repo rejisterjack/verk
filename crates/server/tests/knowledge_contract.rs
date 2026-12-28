@@ -265,17 +265,31 @@ async fn knowledge_acl_review_concurrency_and_share_link_contract() {
     .unwrap();
     let document_id = document["id"].as_str().unwrap().to_string();
 
-    let updated = update_document(
-        &services.db,
-        &owner_actor,
-        &document_id,
-        None,
-        Some("second"),
-        Some(1),
-        None,
+    let save = || {
+        update_document(
+            &services.db,
+            &owner_actor,
+            &document_id,
+            None,
+            Some("second"),
+            Some(1),
+            Some("first"),
+        )
+    };
+    let (first, second) = tokio::join!(save(), save());
+    let updated = match (first, second) {
+        (Ok(saved), Err(DomainError::Conflict { .. }))
+        | (Err(DomainError::Conflict { .. }), Ok(saved)) => saved,
+        results => panic!("expected one save and one revision conflict, got {results:?}"),
+    };
+    let revisions: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM "DocumentRevision" WHERE "documentId"=$1 AND "revisionNumber"=2"#,
     )
+    .bind(&document_id)
+    .fetch_one(services.db.reader())
     .await
     .unwrap();
+    assert_eq!(revisions, 1);
     assert_eq!(updated["revision"], 2);
     assert!(matches!(
         update_document(

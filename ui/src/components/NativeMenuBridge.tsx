@@ -65,19 +65,21 @@ export function NativeMenuBridge() {
           break;
       }
     });
-    const unlistenDrop = listen<{ paths?: string[] }>("tauri://drag-drop", (event) => {
-      const paths = event.payload?.paths;
-      if (Array.isArray(paths) && paths.length > 0) {
-        window.dispatchEvent(new CustomEvent("verk:file-drop", { detail: { paths } }));
-      }
-    });
+    // The WebView delivers File objects to the attachment drop zone. Never
+    // navigate a desktop window to a local file dropped outside that zone.
+    const preventFileNavigation = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("dragover", preventFileNavigation);
+    window.addEventListener("drop", preventFileNavigation);
 
     return () => {
       window.removeEventListener("verk:notify", onNotify);
       void unlistenNavigate.then((unlisten) => unlisten());
       void unlistenSection.then((unlisten) => unlisten());
       void unlistenAction.then((unlisten) => unlisten());
-      void unlistenDrop.then((unlisten) => unlisten());
+      window.removeEventListener("dragover", preventFileNavigation);
+      window.removeEventListener("drop", preventFileNavigation);
     };
   }, [navigate]);
 

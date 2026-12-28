@@ -760,3 +760,48 @@ async fn only_committed_due_work_wakes_the_local_consumer() {
     enqueue_job(&app.db, job(now_ms())).await.unwrap();
     assert!(wait().await.is_ok());
 }
+
+#[tokio::test]
+async fn missed_intervals_commit_effects_and_watermarks_together() {
+    let (app, user, workspace, team) = fixture().await;
+    let db = &app.db;
+    let rule = new_id();
+    let base = now_ms() - 190_000;
+    sqlx::query(r#"INSERT INTO "Issue" (id,"teamId",number,title,description,"creatorId","createdAt","updatedAt")
+        VALUES ($1,$2,1,'Catch up','',$3,$4,$4),($5,$2,2,'Future','',$3,$6,$6)"#)
+        .bind(new_id()).bind(&team).bind(user).bind(base).bind(new_id()).bind(base+181_000)
+        .execute(db.reader()).await.unwrap();
+    sqlx::query(r#"INSERT INTO "Automation" (id,"teamId",name,"trigger",conditions,actions,"lastRunAt","updatedAt")
+        VALUES ($1,$2,'Priority','scheduled','{"intervalMinutes":1}','[{"type":"set_priority","priority":"HIGH"}]',$3,$3)"#)
+        .bind(&rule).bind(&team).bind(base).execute(db.reader()).await.unwrap();
+    let run = || verk_services::workflow::run_scheduled_automations(db, &team);
+    let (a, b) = tokio::join!(run(), run());
+    a.unwrap();
+    b.unwrap();
+    let state = || {
+        sqlx::query_as::<_,(i64,i64,i64,i64)>(r#"SELECT "lastRunAt","runCount",
+        (SELECT count(*) FROM "AutomationRun" WHERE "automationId"=$1),
+        (SELECT count(*) FROM "EffectReceipt" WHERE "workspaceId"=$2 AND "effectKind"='automation.schedule')
+        FROM "Automation" WHERE id=$1"#).bind(&rule).bind(&workspace).fetch_one(db.reader())
+    };
+    assert_eq!(state().await.unwrap(), (base + 180_000, 3, 3, 3));
+    let revisions = || {
+        sqlx::query_scalar::<_, i64>(
+            r#"SELECT revision FROM "Issue" WHERE "teamId"=$1 ORDER BY number"#,
+        )
+        .bind(&team)
+        .fetch_all(db.reader())
+    };
+    let before = revisions().await.unwrap();
+    assert!(before[0] > before[1]);
+    // Re-deliver all three slots with stale progress, as on pre-ack restart.
+    sqlx::query(r#"UPDATE "Automation" SET "lastRunAt"=$2 WHERE id=$1"#)
+        .bind(&rule)
+        .bind(base)
+        .execute(db.reader())
+        .await
+        .unwrap();
+    run().await.unwrap();
+    assert_eq!(state().await.unwrap(), (base + 180_000, 3, 3, 3));
+    assert_eq!(before, revisions().await.unwrap());
+}

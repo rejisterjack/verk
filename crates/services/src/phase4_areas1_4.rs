@@ -96,11 +96,12 @@ pub async fn accept_team_invite(
                 .await
                 .map_err(|e| DomainError::Internal(e.to_string()))?;
                 if ws_exists.is_none() {
-                    crate::entitlements::account(&mut *conn,&ws,crate::entitlements::Resource::Member,&uid).await?;
-sqlx::query(
+                    let membership_id = new_id();
+                    crate::entitlements::account(&mut *conn,&ws,crate::entitlements::Resource::Member,&membership_id).await?;
+                    sqlx::query(
                         r#"INSERT INTO "WorkspaceMember" ("id","workspaceId","userId","role","createdAt") VALUES ($1,$2,$3,'MEMBER',$4)"#,
                     )
-                    .bind(new_id())
+                    .bind(&membership_id)
                     .bind(&ws)
                     .bind(&uid)
                     .bind(now)
@@ -648,14 +649,15 @@ pub async fn accept_workspace_invite(
                     None,
                 ));
             }
-            crate::entitlements::account(&mut *conn,&workspace_id,crate::entitlements::Resource::Member,&user_id).await?;
-sqlx::query(
+            let membership_id = new_id();
+            crate::entitlements::account(&mut *conn,&workspace_id,crate::entitlements::Resource::Member,&membership_id).await?;
+            sqlx::query(
                 r#"
                 INSERT INTO "WorkspaceMember" ("id", "workspaceId", "userId", "role", "createdAt")
                 VALUES ($1, $2, $3, $4, $5)
                 "#,
             )
-            .bind(new_id())
+            .bind(&membership_id)
             .bind(&workspace_id)
             .bind(&user_id)
             .bind(&role)

@@ -28,11 +28,15 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
         .collect();
     assert_eq!(
         core_tables.len(),
-        196,
-        "Expected 139 reference tables, 39 desktop additions through migration 0023, 11 GitHub desktop tables, and 7 multi-provider SCM tables"
+        197,
+        "Expected 139 reference tables, 39 desktop additions through migration 0023, 11 GitHub desktop tables, 7 multi-provider SCM tables and workspace entitlement history"
     );
 
     let required_columns: &[(&str, &[&str])] = &[
+        (
+            "WorkspaceEntitlementChange",
+            &["sequence", "workspaceId", "actorId", "limits", "createdAt"],
+        ),
         (
             "ScmConnection",
             &[

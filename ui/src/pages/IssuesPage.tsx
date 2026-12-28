@@ -136,10 +136,15 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
   );
   const opener = useRef<HTMLElement | null>(null);
   const inspector = useRef<HTMLElement>(null);
-  const openDetail = (issue: Issue) => {
+  const openDetail = (issue: Issue, targetPage = page) => {
     if (issueId === issue.id) return;
     const next = new URLSearchParams(searchParams);
     next.set("issue", issue.id);
+    if (targetPage !== page) {
+      if (targetPage) next.set("page", String(targetPage));
+      else next.delete("page");
+      setFocusedIdx(-1);
+    }
     setSearchParams(next);
   };
   const closeDetail = () => {
@@ -163,23 +168,19 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
 
   if (rootsOnly) qs.set("rootsOnly", "true");
   if (parentFilter) qs.set("parentId", parentFilter);
-  const request = new URLSearchParams(qs);
-  request.set("limit", "101");
-  request.set("offset", String(100 * page));
-  const issuesQuery = useQuery({
-    queryKey: [
-      "issues",
-      team.id,
-      filterStatus,
-      filterPriority,
-      filterSearch,
-      includeArchived,
-      rootsOnly,
-      parentFilter,
-      page,
-    ],
-    queryFn: () => apiFetch<{ issues: Issue[] }>(`/api/teams/${team.id}/issues?${request.toString()}`),
-  });
+  const pageOptions = (index: number) => {
+    const request = new URLSearchParams(qs);
+    request.set("limit", "101");
+    request.set("offset", String(100 * index));
+    return {
+      queryKey: [
+        "issues", team.id, filterStatus, filterPriority, filterSearch,
+        includeArchived, rootsOnly, parentFilter, index,
+      ],
+      queryFn: () => apiFetch<{ issues: Issue[] }>("/api/teams/" + team.id + "/issues?" + request.toString()),
+    };
+  };
+  const issuesQuery = useQuery(pageOptions(page));
 
   const more = (issuesQuery.data?.issues.length ?? 0) > 100;
   const issues = useMemo(() => issuesQuery.data?.issues.slice(0, 100) ?? [], [issuesQuery.data?.issues]);
@@ -241,24 +242,38 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       mode === "board" && lanes ? PRIORITIES.filter((p) => issues.some((i) => i.priority === p)) : [null],
     [mode, lanes, issues],
   );
-  const flatOrderedIssues = useMemo(() => {
+  const orderPage = useMemo(() => (rows: Issue[]) => {
     const statuses = mode === "list" ? GROUP_ORDER : WORKFLOW_STATUSES;
-    return laneOrder.flatMap((lane) =>
+    const priorities = mode === "board" && lanes ? PRIORITIES : [null];
+    return priorities.flatMap((lane) =>
       statuses.flatMap((status) =>
         mode === "list" && collapsedGroups[status]
           ? []
-          : issues.filter((i) => i.status === status && (!lane || i.priority === lane)),
+          : rows.filter((i) => i.status === status && (!lane || i.priority === lane)),
       ),
     );
-  }, [issues, mode, collapsedGroups, laneOrder]);
+  }, [mode, lanes, collapsedGroups]);
+  const flatOrderedIssues = useMemo(() => orderPage(issues), [issues, orderPage]);
   const indexById = useMemo(
     () => new Map(flatOrderedIssues.map((row, index) => [row.id, index] as const)),
     [flatOrderedIssues],
   );
 
   const currentIndex = flatOrderedIssues.findIndex((row) => row.id === selected?.id);
-  const previous = currentIndex > 0 ? flatOrderedIssues[currentIndex - 1] : undefined;
-  const nextIssue = currentIndex >= 0 ? flatOrderedIssues[currentIndex + 1] : undefined;
+  const atStart = currentIndex === 0 && page > 0;
+  const atEnd = currentIndex >= 0 && currentIndex === flatOrderedIssues.length - 1 && more;
+  const priorPage = useQuery({ ...pageOptions(Math.max(0, page - 1)), enabled: atStart });
+  const followingPage = useQuery({ ...pageOptions(page + 1), enabled: atEnd });
+  const previous = atStart
+    ? orderPage(priorPage.data?.issues.slice(0, 100) ?? []).at(-1)
+    : flatOrderedIssues[currentIndex - 1];
+  const nextIssue = atEnd
+    ? orderPage(followingPage.data?.issues.slice(0, 100) ?? [])[0]
+    : currentIndex >= 0 ? flatOrderedIssues[currentIndex + 1] : undefined;
+  const stepDetail = (forward: boolean) => {
+    if (forward && nextIssue) openDetail(nextIssue, atEnd ? page + 1 : page);
+    if (!forward && previous) openDetail(previous, atStart ? page - 1 : page);
+  };
   // Close popovers on outside click
   useEffect(() => {
     if (!statusMenuIssueId) return;
@@ -290,7 +305,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         const row = e.key.toLowerCase() === keys.next ? nextIssue : previous;
         if (row) {
           e.preventDefault();
-          openDetail(row);
+          stepDetail(e.key.toLowerCase() === keys.next);
         }
         return;
       }
@@ -326,6 +341,8 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     filterOpen,
     nextIssue,
     previous,
+    atStart,
+    atEnd,
   ]);
   useEffect(() => {
     document.querySelector("[data-issue-focused=true]")?.scrollIntoView({ block: "nearest" });
@@ -1275,24 +1292,26 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                     variant="ghost"
                     disabled={!previous}
                     title={"Previous issue (" + keyLabel(keys.previous) + ")"}
-                    onClick={() => previous && openDetail(previous)}
+                    onClick={() => stepDetail(false)}
                   >
                     ← Previous
                   </Button>
                   <span>
-                    {currentIndex + 1} of {flatOrderedIssues.length}
+                    {(more || page > 0) && "Page " + (page + 1) + " · "}{currentIndex + 1} of {flatOrderedIssues.length}
                   </span>
                   <Button
                     size="xs"
                     variant="ghost"
                     disabled={!nextIssue}
                     title={"Next issue (" + keyLabel(keys.next) + ")"}
-                    onClick={() => nextIssue && openDetail(nextIssue)}
+                    onClick={() => stepDetail(true)}
                   >
                     Next →
                   </Button>
                 </nav>
               )}
+              {atStart && priorPage.isError && <LoadError query={priorPage} />}
+              {atEnd && followingPage.isError && <LoadError query={followingPage} />}
               {/* Editable Title */}
               <input
                 aria-label="Issue title"
@@ -1355,7 +1374,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
               </div>
 
               {team.role !== "GUEST" && !selected.archivedAt && (
-                <IssueSchedule key={selected.id} teamId={team.id} issueId={selected.id} />
+                <IssueSchedule key={"schedule-" + selected.id} teamId={team.id} issueId={selected.id} />
               )}
 
               <IssueHierarchy
@@ -1366,7 +1385,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                 update={(issue) => setSelected((current) => (current?.id === issue.id ? issue : current))}
               />
               <IssueCollaboration
-                key={selected.id}
+                key={"collaboration-" + selected.id}
                 team={team}
                 issueId={selected.id}
                 editable={team.role !== "GUEST" && !selected.archivedAt}

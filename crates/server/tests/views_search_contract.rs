@@ -378,3 +378,63 @@ async fn my_issues_activity_includes_comment_authors_and_supports_pages() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
 }
+
+#[tokio::test]
+async fn personal_workspace_feed_limits_visibility_and_preserves_each_layout() {
+    let app = build_router(AppServices::initialize_test().await.unwrap());
+    let owner = register(&app, "Owner", "multi@verk.test").await;
+    let peer = register(&app, "Peer", "reader@verk.test").await;
+    let first = create_team(&app, &owner, "Alpha", "AAA").await;
+    let second = create_team(&app, &owner, "Beta", "BBB").await;
+    let separate = create_team(&app, &peer, "Private", "PVT").await;
+    join_team(&app, &first, &owner, &peer, "reader@verk.test", "MEMBER").await;
+    for (id, who) in [
+        (&first, &owner),
+        (&second, &owner),
+        (&first, &peer),
+        (&separate, &peer),
+    ] {
+        let (status, _, _) = call(
+            &app,
+            "POST",
+            &format!("/api/teams/{id}/issues"),
+            Some(who),
+            Some(json!({"title":id})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    let endpoint = format!("/api/teams/{first}/my-issues?tab=created&workspace=true");
+    let (_, _, all) = call(&app, "GET", &endpoint, Some(&owner), None).await;
+    let rows = all["issues"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|v|v["teamId"]==second && v["identifier"].as_str().unwrap().starts_with("BBB-")));
+    let (_, _, limited) = call(&app, "GET", &endpoint, Some(&peer), None).await;
+    assert_eq!(limited["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(limited["issues"][0]["teamId"], first);
+    let (_, _, local) = call(
+        &app,
+        "GET",
+        &endpoint.replace("true", "false"),
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(local["issues"].as_array().unwrap().len(), 1);
+    let tabs = ["assigned", "created", "subscribed", "activity"];
+    let prefs = |i: usize| json!({"openOnly":i%2==1,"compact":true,"unreadOnly":i>1,"layout":if i<2 {"cards"} else {"list"},"hidePriority":i==3});
+    for (i, tab) in tabs.iter().enumerate() {
+        let path = format!("/api/teams/{first}/my-issues/{tab}/settings");
+        let (st, _, result) = call(&app, "PUT", &path, Some(&owner), Some(prefs(i))).await;
+        assert_eq!(st, StatusCode::OK, "{result}");
+    }
+    for (i, tab) in tabs.iter().enumerate() {
+        let path = format!("/api/teams/{second}/my-issues/{tab}/settings");
+        let (_, _, result) = call(&app, "GET", &path, Some(&owner), None).await;
+        assert_eq!(result, prefs(i));
+        let path = format!("/api/teams/{first}/my-issues/{tab}/settings");
+        let (_, _, result) = call(&app, "GET", &path, Some(&peer), None).await;
+        assert_eq!(result["compact"], false);
+        assert_eq!(result["layout"], "list");
+    }
+}

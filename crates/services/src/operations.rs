@@ -96,7 +96,7 @@ pub async fn team_diagnostics(
         "github": github,
         "scm": scm,
         "storage": {
-            "bytes": storage.total_bytes().await?,
+            "bytes": storage.team_bytes(&actor.team_id).await?,
         },
         "security": {
             "bindHost": config.host,
@@ -159,7 +159,7 @@ async fn build_diagnostics_bundle_for_team(
         "jobs": jobs,
         "github": github,
         "scm": scm,
-        "storageBytes": storage.total_bytes().await?,
+        "storageBytes": match team_id { Some(team) => storage.team_bytes(team).await?, None => storage.total_bytes().await? },
         "keyringAvailable": secrets.keyring_available(),
         "port": config.port,
     });

@@ -301,7 +301,7 @@ pub(crate) fn issue_query<'a>(
         ("title", &filter.title_equals),
     ] {
         if let Some(v) = value {
-            q.push(" AND ").push(column).push("=").push_bind(v);
+            q.push(" AND \"").push(column).push("\"=").push_bind(v);
         }
     }
     if let Some(v) = &filter.status {
@@ -311,7 +311,7 @@ pub(crate) fn issue_query<'a>(
         q.push(" AND priority=").push_bind(v.to_uppercase());
     }
     if let Some(v) = &filter.title_contains {
-        q.push(" AND instr(lower(title),lower(")
+        q.push(" AND strpos(lower(title),lower(")
             .push_bind(v)
             .push(")) > 0");
     }

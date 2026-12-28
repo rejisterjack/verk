@@ -276,10 +276,11 @@ fn open_main_window(app: &AppHandle, server_url: &str) {
     if let Ok(parsed) = server_url.parse() {
         let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
             .title("Verk")
+            .disable_drag_drop_handler()
             .inner_size(1200.0, 800.0)
             .center();
         #[cfg(target_os = "windows")]
-        let builder = builder.disable_drag_drop_handler().decorations(false);
+        let builder = builder.decorations(false);
         let _ = builder.build();
     }
 }
@@ -627,10 +628,11 @@ async fn open_new_window(
     let parsed = full.parse().map_err(|e| format!("Invalid URL: {e}"))?;
     let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(parsed))
         .title(title.unwrap_or_else(|| "Verk".to_string()))
+        .disable_drag_drop_handler()
         .inner_size(1200.0, 800.0)
         .center();
     #[cfg(target_os = "windows")]
-    let builder = builder.disable_drag_drop_handler().decorations(false);
+    let builder = builder.decorations(false);
     builder.build().map_err(|e| e.to_string())?;
     Ok(())
 }

@@ -1057,25 +1057,34 @@ async fn github_desktop_full_lifecycle_sync_policy_security_and_import() {
     assert_eq!(imp_preview.to_create, 1);
     assert_eq!(imp_preview.skipped_pull_requests, 1);
 
-    let imp1 = gh_reporting::run_issue_import(
-        &services.db,
-        &services.secrets,
-        &owner_principal,
-        &workspace_id,
-        ImportIssuesInput {
-            repository_id: repo_record_id.clone(),
-            state: "open".to_string(),
-            default_status: None,
-            default_priority: None,
-            project_id: None,
-            max_items: None,
-        },
-        &gh_cfg,
-        false,
-    )
-    .await
-    .unwrap();
-    assert_eq!(imp1.created, 1);
+    let issue_count = || {
+        sqlx::query_scalar::<_, i64>(r#"SELECT count(*) FROM "Issue""#)
+            .fetch_one(services.db.reader())
+    };
+    let before_import = issue_count().await.unwrap();
+    let import = || {
+        gh_reporting::run_issue_import(
+            &services.db,
+            &services.secrets,
+            &owner_principal,
+            &workspace_id,
+            ImportIssuesInput {
+                repository_id: repo_record_id.clone(),
+                state: "open".to_string(),
+                default_status: None,
+                default_priority: None,
+                project_id: None,
+                max_items: None,
+            },
+            &gh_cfg,
+            false,
+        )
+    };
+    let (left, right) = tokio::try_join!(import(), import()).unwrap();
+    assert_eq!(left.created + right.created, 1);
+    assert_eq!(left.skipped_existing + right.skipped_existing, 1);
+    assert_eq!(issue_count().await.unwrap(), before_import + 1);
+    let imp1 = if left.created == 1 { left } else { right };
     // Edit imported issue locally, then retry import -> must NOT overwrite local edits!
     let imported_id = imp1.created_issue_ids[0].clone();
     let _ = verk_services::issues::update_issue(

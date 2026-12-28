@@ -684,6 +684,9 @@ pub async fn reorder_favorites(
 
 #[derive(sqlx::FromRow)]
 struct MyIssueRow {
+    team_id: String,
+    team_key: String,
+    team_slug: String,
     id: String,
     number: i64,
     title: String,
@@ -694,8 +697,20 @@ struct MyIssueRow {
 }
 
 #[derive(serde::Deserialize, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TabLayout {
+    #[default]
+    List,
+    Cards,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TabSettings {
+    #[serde(default)]
+    pub layout: TabLayout,
+    #[serde(default)]
+    pub hide_priority: bool,
     pub open_only: bool,
     pub unread_only: bool,
     pub compact: bool,
@@ -714,11 +729,24 @@ pub async fn tab_settings(
     tab: &str,
 ) -> DomainResult<TabSettings> {
     validate_tab(tab)?;
-    let row:Option<(bool,bool,bool)>=sqlx::query_as(r#"SELECT coalesce(("filtersJson"::jsonb->>'openOnly')::boolean,false),coalesce(("filtersJson"::jsonb->>'unreadOnly')::boolean,false),coalesce(("layoutJson"::jsonb->>'compact')::boolean,false)
-        FROM "PersonalTabPreference" WHERE "userId"=$1 AND "teamId"=$2 AND "tabKey"=$3"#)
-        .bind(&actor.principal.user_id).bind(&actor.team_id).bind(tab).fetch_optional(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
-    let (open_only, unread_only, compact) = row.unwrap_or_default();
+    let row:Option<(bool,bool,bool,String,bool)>=sqlx::query_as(r#"SELECT coalesce(("filtersJson"::jsonb->>'openOnly')::boolean,false),coalesce(("filtersJson"::jsonb->>'unreadOnly')::boolean,false),coalesce(("layoutJson"::jsonb->>'compact')::boolean,false),
+        coalesce("layoutJson"::jsonb->>'layout','list'),coalesce(("layoutJson"::jsonb->>'hidePriority')::boolean,false)
+        FROM "PersonalTabPreference" p JOIN "Team" t ON t.id=p."teamId"
+        JOIN "Membership" m ON m."teamId"=t.id AND m."userId"=p."userId"
+        WHERE p."userId"=$1 AND t."workspaceId"=$2 AND p."tabKey"=$3
+          AND ($4 OR t.id=$5)
+        ORDER BY p."updatedAt" DESC, p."teamId" LIMIT 1"#)
+        .bind(&actor.principal.user_id).bind(&actor.workspace_id).bind(tab)
+        .bind(actor.principal.via == verk_domain::AuthVia::Session).bind(&actor.team_id)
+        .fetch_optional(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    let (open_only, unread_only, compact, layout, hide_priority) = row.unwrap_or_default();
     Ok(TabSettings {
+        layout: if layout == "cards" {
+            TabLayout::Cards
+        } else {
+            TabLayout::List
+        },
+        hide_priority,
         open_only,
         unread_only,
         compact,
@@ -736,7 +764,7 @@ pub async fn set_tab_settings(
     sqlx::query(r#"INSERT INTO "PersonalTabPreference"("userId","teamId","tabKey","layoutJson","filtersJson","updatedAt") VALUES($1,$2,$3,$4,$5,$6)
         ON CONFLICT("userId","teamId","tabKey") DO UPDATE SET "layoutJson"=excluded."layoutJson","filtersJson"=excluded."filtersJson","updatedAt"=excluded."updatedAt""#)
         .bind(&actor.principal.user_id).bind(&actor.team_id).bind(tab)
-        .bind(serde_json::json!({"compact":input.compact}).to_string())
+        .bind(serde_json::json!({"compact":input.compact,"layout":input.layout,"hidePriority":input.hide_priority}).to_string())
         .bind(serde_json::json!({"openOnly":input.open_only,"unreadOnly":input.unread_only}).to_string())
         .bind(now_ms()).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
     tx.commit().await?;
@@ -745,12 +773,14 @@ pub async fn set_tab_settings(
 
 pub async fn list_my_issues(
     db: &Database,
+    workspace: bool,
     actor: &TeamActor,
     tab: &str,
     open_only: bool,
     unread_only: bool,
     page: i64,
 ) -> DomainResult<Value> {
+    actor.principal.require_scope("issues:read")?;
     validate_tab(tab)?;
     if !(0..=10_000).contains(&page) {
         return Err(DomainError::validation(
@@ -759,15 +789,32 @@ pub async fn list_my_issues(
     }
 
     let mut query = QueryBuilder::<Postgres>::new(
-        r#"SELECT i."id" AS id, i."number" AS number, i."title" AS title,
+        r#"SELECT t.id AS team_id,t.key AS team_key,t.slug AS team_slug,i."id" AS id, i."number" AS number, i."title" AS title,
                   i."status" AS status, i."priority" AS priority, i."revision" AS revision,
                   i."updatedAt" AS updated_at
-           FROM "Issue" i
-           WHERE i."teamId" = "#,
+           FROM "Issue" i JOIN "Team" t ON t.id=i."teamId"
+           JOIN "Membership" m ON m."teamId"=t.id AND m."userId"="#,
     );
     query
-        .push_bind(&actor.team_id)
-        .push(r#" AND i."archivedAt" IS NULL AND "#);
+        .push_bind(&actor.principal.user_id)
+        .push(r#" WHERE t."workspaceId"="#)
+        .push_bind(&actor.workspace_id);
+    let aggregate = workspace && actor.principal.via == verk_domain::AuthVia::Session;
+    if aggregate {
+        // Apply each membership's visibility rules before the global order and limit.
+        query.push(
+            r#" AND (m.role <> 'GUEST' OR m."guestProjectIds"::jsonb = '[]'::jsonb
+              OR m."guestProjectIds"::jsonb @> jsonb_build_array(i."projectId"))
+            AND (m.role IN ('OWNER','ADMIN') OR i.visibility <> 'RESTRICTED'
+              OR i."creatorId"=m."userId" OR i."assigneeId"=m."userId")"#,
+        );
+    } else {
+        query.push(r#" AND t.id="#).push_bind(&actor.team_id);
+    }
+    query.push(
+        r#" AND i."archivedAt" IS NULL AND NOT EXISTS (
+        SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL) AND "#,
+    );
     match tab {
         "assigned" => {
             query
@@ -812,7 +859,7 @@ pub async fn list_my_issues(
             .push_bind(&actor.principal.user_id)
             .push(r#" AND n."readAt" IS NULL)"#);
     }
-    if actor.role == Role::Guest && !actor.guest_project_ids.is_empty() {
+    if !aggregate && actor.role == Role::Guest && !actor.guest_project_ids.is_empty() {
         query.push(r#" AND i."projectId" IN ("#);
         let mut separated = query.separated(", ");
         for project_id in &actor.guest_project_ids {
@@ -820,7 +867,7 @@ pub async fn list_my_issues(
         }
         separated.push_unseparated(")");
     }
-    if !actor.role.satisfies(Role::Admin) {
+    if !aggregate && !actor.role.satisfies(Role::Admin) {
         query
             .push(r#" AND (i."visibility" != 'RESTRICTED' OR i."creatorId" = "#)
             .push_bind(&actor.principal.user_id)
@@ -844,7 +891,8 @@ pub async fn list_my_issues(
             serde_json::json!({
                 "id": row.id,
                 "number": row.number,
-                "identifier": format!("{}-{}", actor.team_key, row.number),
+                "identifier": format!("{}-{}", row.team_key, row.number),
+                "teamId": row.team_id, "teamSlug":row.team_slug,
                 "title": row.title,
                 "status": row.status,
                 "priority": row.priority,

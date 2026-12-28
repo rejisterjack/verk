@@ -1,89 +1,98 @@
 # Verk project status report
 
-**27 December 2026 · Windows · `f1846d64f7b343778f41d6182984ab5a913983ea` · 0.2.0**
+**28 December 2026 · Windows · 0.2.0 · `a5f66fcb5345521b72bb4841061e625821354eec`**
 
-**Release recommendation — NO-GO.** The desktop audit now has **126 of 185 checks done (68.1%)**, up from 118. Across all 229 checks, **126 are done (55.0%)**. The release readiness gate fails, two browser tests fail on visible localhost fallback text, and six tracked features remain broken. See [verification](#4-verification-results), [changes since the baseline](#6-completion-summary) and [release requirements](RELEASE_READINESS.md).
+**Release blocked.** **136 of 229 Done (59.4%)**. 93 remain open, including 85 Partial, 1 Pending, 2 Broken and 5 Unknown. Desktop coverage is 134 of 185 (72.4%).
 
-[Overview](#1-project-overview) · [Map](#2-folder-structure-map) · [Phases](#3-product-phases-summary) · [Checks](#4-verification-results) · [Features](#5-master-feature-status-table) · [Summary](#6-completion-summary) · [Critical path](#7-critical-path-to-final-phase) · [Assumptions](#8-assumptions-contradictions-and-unknowns) · [Importable JSON](project-status.json)
+The follow-up added backward GraphQL paging, restart recovery for scheduled rules, workspace-wide personal views and import accounting checks. Release checks still reject missing approvals and outdated evidence. PostgreSQL integration tests cover concurrent document writes, GitHub retries and signed intake. See [verification](#4-verification-results), [the feature table](#5-master-feature-status-table), [completion](#6-completion-summary) and [importable JSON](project-status.json).
 
 ## 1. Project Overview
 
 | App or package | Language and runtime | Framework | Project type | Entry point | Key dependencies |
 | --- | --- | --- | --- | --- | --- |
-| Workspace | Rust 2024, Bun 1.4.5 | Cargo resolver 2 | Six crates and package scripts | `Cargo.toml:1-15`, `package.json:1-23` | Local path dependencies and locked tools |
-| verk-domain | Rust | Serde | Library for types, authorization, errors, search grammar and signing | `crates/domain/src/lib.rs:1` | thiserror, UUID, HMAC |
-| verk-db | Rust | SQLx | Embedded SQLite library | `crates/db/src/lib.rs:1`, `crates/db/src/pool.rs:135-193` | Tokio, SHA-2 |
-| verk-services | Rust | Tokio | Application services, scheduled and asynchronous workers | `crates/services/src/lib.rs:3-94` | SQLx, reqwest, yrs, keyring, webauthn-rs |
-| verk-server | Rust | Axum, Tower | Loopback REST, GraphQL, Streamable HTTP MCP, WebSocket, files and SPA hosting | `crates/server/src/lib.rs:31-139` | async-graphql, tower-http, Tokio |
-| verk-cli | Rust | Clap | Headless server, diagnostics, migration, backup, restore, type and agent setup CLI | `crates/cli/src/main.rs:22-70,81-229` | syn, directories, Tokio |
-| verk-desktop | Rust, system WebView | Tauri 2 | Native host, windows, menus, startup, update and recovery | `crates/desktop/src/main.rs:3`, `crates/desktop/src/lib.rs:869-921,955-1008,1114-1126` | Tauri plugins, reqwest |
-| verk-desktop-ui | TypeScript and CSS, browser or WebView | React 19, Vite 6, Tailwind 4 | Client-rendered SPA | `ui/src/main.tsx:23`, `ui/src/App.tsx:108-185` | React Router, Query, Tauri JS |
-| @verk/sdk | TypeScript, Fetch API | Bun tests | Private HTTP SDK | `sdk/verk.ts:19-52`, `sdk/package.json:1-13` | No runtime package imports required |
-| Verk for VS Code 0.1.0 | JavaScript, extension host | VS Code ≥1.90 | Editor extension | `extensions/vscode/package.json:1-14`, `extensions/vscode/extension.js:149-160` | Host API, SecretStorage, Fetch |
-| Site | HTML, JavaScript, CSS | Static GitHub Pages | Product and installer downloads | `site/index.html:382`, `site/app.js:3-4,79-94,128-164` | Browser storage, GitHub Releases |
-| Engineering scripts | TypeScript, Bun | Bun scripts | Contract, release, reference and packaging utilities | `package.json:7-23`, `scripts/check-contract-drift.mts:1-20` | Git, Cargo and Bun. Reference replay also requires Docker and tar |
+| Workspace | Rust edition 2024, Bun 1.4.5 | Cargo resolver 2 | Six crates and independent client packages | `Cargo.toml:1-15`, `package.json:1-23` | Cargo workspace declarations and Bun scripts |
+| verk-domain | Rust | Serde | Types, permissions, identifiers, search and signing library | `crates/domain/src/lib.rs:1` | chrono, uuid, thiserror, hmac |
+| verk-db | Rust, PostgreSQL 16+ | SQLx | Pool, schema, transactions and derived data library | `crates/db/src/lib.rs:1`, `crates/db/src/pool.rs:11-15,113-168` | Tokio, SHA-2, url |
+| verk-services | Rust | Tokio | Domain services, background work, identity, storage, providers | `crates/services/src/lib.rs:3-84`, `crates/services/src/cloud.rs:72-120` | SQLx, object_store, reqwest, yrs, keyring |
+| verk-server | Rust | Axum and Tower | Loopback REST, GraphQL, Streamable HTTP MCP, WebSocket, static SPA and workers | `crates/server/src/lib.rs:36-103`, `crates/server/src/setup.rs:121-155` | async-graphql, tower-http, Tokio |
+| verk-cli | Rust | Clap | Login, serve, doctor, backup, restore, migrate, diagnostics, type export and MCP setup | `crates/cli/src/main.rs:77-135,156-219` | directories, syn, tracing |
+| verk-desktop | Rust, OS WebView | Tauri 2 | Installed desktop host with native commands, tray and updates | `crates/desktop/src/main.rs:3-4`, `crates/desktop/src/lib.rs:938-1049,1168-1190` | Tauri plugins, embedded server |
+| verk-desktop-ui | TypeScript, browser or WebView | React 19, Vite 6, Tailwind 4 | Client-rendered SPA | `ui/src/main.tsx:16-31`, `ui/src/App.tsx:102-200` | Router, TanStack Query, Yjs, Tauri JS |
+| @verk/sdk | TypeScript, Fetch | Bun tooling | Private HTTP client and generated types | `sdk/verk.ts:44-145,278-295`, `sdk/package.json:1-13` | graphql and TypeScript for development |
+| Verk for VS Code 0.1.0 | JavaScript, VS Code ≥1.90 | Editor API | Sign-in and create/open issue extension | `extensions/vscode/package.json:1-14,28-32`, `extensions/vscode/extension.js:100-160` | SecretStorage and Fetch |
+| Download site | HTML, CSS, JavaScript | GitHub Pages | Static marketing and release downloads | `site/index.html:382`, `site/app.js:79-115` | Browser APIs and GitHub Releases |
+| Engineering tools | TypeScript, Bun | Bun runtime | Comparison, validation, package and evidence scripts | `package.json:7-23`, `scripts/check-contract-drift.mts:1-28` | Git, Cargo, filesystem APIs |
 
-The same loopback server serves browsers, the WebView and agents. REST routes, MCP and GraphQL enter the service layer. The CLI and desktop share it directly. Database writes serialize through an immediate transaction, with readers separate. The service starts overdue jobs and the server runs periodic and import workers. See `crates/server/src/lib.rs:31-139`, `crates/services/src/lib.rs:49-94`, `crates/db/src/pool.rs:135-193,242-276` and `docs/decisions/0028-rust-desktop-rewrite.md:26-50`. No active SSR, gRPC or mobile application entry point appears in the manifests or tracked source tree.
+### Runtime boundaries
 
-### Direct dependency inventory
+- Tauri and the CLI start the server on IPv4 loopback. Setup issues a local ticket, exchanges a Google authorization code and unlocks one owner’s installation. The ready router rejects most legacy authentication paths. Debug port 23819 initializes a test schema and bypasses that restriction. See `crates/desktop/src/lib.rs:958-985`, `crates/cli/src/main.rs:88-130`, `crates/server/src/setup.rs:95-155` and `crates/server/src/lib.rs:67-85`.
+- PostgreSQL holds workspace data and encrypted bucket configuration. Drive app data holds the installation key. A device can remember the profile in its credential vault. S3 stores bytes. PostgreSQL invalidations feed a session-checked WebSocket with a 60-second fallback tick. Active queries refetch on notification. At least one running process is needed for scheduled work. See F023–F026, F035–F036, F043, F051 and F144.
+- The declared dependency direction is desktop and CLI → server → services → db → domain. Manifests also include direct downward imports. The server uses db and domain, the CLI uses all four lower crates, and desktop uses services and domain. See `crates/server/Cargo.toml:24-29`, `crates/cli/Cargo.toml:21-24`, `crates/desktop/Cargo.toml:40-42`, `crates/services/Cargo.toml:38-39` and `crates/db/Cargo.toml:16`.
+- Source inventory found 60 React Route elements, 339 one-line router macro declarations and two explicit builder additions. These counts include layout and multi-method routes. Seven setup endpoints and the events socket are separately registered. There are 58 literal tool names in the MCP definition block and 199 CREATE TABLE statements across the four PostgreSQL scripts (181, 0, 11, 7). These are source counts, independent of dynamic visibility, permissions or an installed schema. See `ui/src/App.tsx:102-200`, `crates/server/src/route_catalog.rs:121-489`, `crates/server/src/setup.rs:131-137`, `crates/server/src/lib.rs:41`, `crates/server/src/mcp.rs:192-608` and `crates/db/src/pool.rs:11-15`.
 
-The following list covers declared third-party dependencies, including build and test dependencies. Manifest paths identify the consuming packages. Rust versions come from the workspace or crate requirements. Transitive resolution is in `Cargo.lock`, `ui/bun.lock` and `sdk/bun.lock`. The root package has scripts and a Bun pin, with the Tauri CLI invoked through bunx. Internal dependencies follow the direction in Section 2.
+### Direct dependencies by package
 
-| Dependency | Requirement | Manifest lines by package | Purpose |
+The table covers 82 distinct direct third-party packages including build, target-specific and development dependencies. Root means `Cargo.toml`, crate labels mean `crates/<label>/Cargo.toml` and ui and sdk refer to their respective `package.json`. Numbers identify manifest lines. Requirements preserve the declared ranges. Transitive resolution lives in `Cargo.lock`, `ui/bun.lock` and `sdk/bun.lock`. The root scripts also invoke `@tauri-apps/cli@2` through bunx. The VS Code API is supplied by its host. PostgreSQL backup and recovery require installed pg_dump and pg_restore binaries (`docs/cloud.md:23-37`).
+
+| External dependency | Declared version | Manifest and line | Purpose |
 | --- | --- | --- | --- |
-| `@axe-core/playwright` | ^4.14.1 | ui:29 (dev) | Automated accessibility and Lighthouse checks |
-| `@eslint/js` | ^10 | ui:30 (dev) | JavaScript and TypeScript linting |
+| `@axe-core/playwright` | ^4.14.1 | ui:29 dev | Accessibility assertions in browser tests |
+| `@eslint/js` | ^10 | ui:30 dev | JavaScript and TypeScript linting |
 | `@fontsource-variable/inter` | ^6.0.0 | ui:18 | Local interface and monospace fonts |
 | `@fontsource-variable/jetbrains-mono` | ^6.0.0 | ui:19 | Local interface and monospace fonts |
-| `@lhci/cli` | ^0.18.0 | ui:31 (dev) | Automated accessibility and Lighthouse checks |
-| `@playwright/test` | ^1.66.1 | ui:32 (dev) | Browser acceptance tests |
-| `@tailwindcss/vite` | ^4.1.0 | ui:33 (dev) | Utility styles and Vite integration |
+| `@lhci/cli` | ^0.18.0 | ui:31 dev | Lighthouse CI audits |
+| `@playwright/test` | ^1.66.1 | ui:32 dev | Browser acceptance tests |
+| `@tailwindcss/vite` | ^4.1.0 | ui:33 dev | Utility styles and Vite integration |
 | `@tanstack/react-query` | ^5.90.0 | ui:20 | Server-state queries, caching and invalidation |
 | `@tauri-apps/api` | ^2.9.0 | ui:21 | Native IPC and events |
 | `@tauri-apps/plugin-updater` | ^2.9.0 | ui:22 | Frontend updater calls |
-| `@testing-library/jest-dom` | ^8.0.0 | ui:34 (dev) | DOM assertions, component rendering and input simulation |
-| `@testing-library/react` | ^16.3.3 | ui:35 (dev) | DOM assertions, component rendering and input simulation |
-| `@testing-library/user-event` | ^14.6.15 | ui:36 (dev) | DOM assertions, component rendering and input simulation |
-| `@types/react` | ^19.1.0 | ui:37 (dev) | React and browser renderer type declarations |
-| `@types/react-dom` | ^19.1.0 | ui:38 (dev) | React and browser renderer type declarations |
-| `@vitejs/plugin-react` | ^4.5.0 | ui:39 (dev) | JSX transforms, development and production bundling |
-| `aes-gcm` | 0.10 | services:8 | Credential encryption and storage backend selection |
-| `anyhow` | 1.0 | cli:12, desktop:22, server:8 | Error context and typed failures |
-| `argon2` | 0.5 | services:9 | Password hashing and legacy password checks |
-| `async-graphql` | 7.0 | server:9 | Schema and Axum transport, query fixture parsing in tests |
-| `async-graphql-axum` | 7.0 | server:10 | Schema and Axum transport, query fixture parsing in tests |
-| `async-graphql-parser` | 7.0 | services:45 (dev) | Schema and Axum transport, query fixture parsing in tests |
-| `axum` | 0.8 | server:11 | HTTP routing, request types, middleware, static files and tracing |
-| `base64` | 0.22 | server:30 (dev), services:10 | Binary and text encoding |
-| `bcrypt` | 0.17 | services:11 | Password hashing and legacy password checks |
-| `chrono` | 0.4 | db:8, domain:8, server:12, services:12 | UTC and local calendar calculations including DST |
-| `chrono-tz` | 0.10 | services:36 | UTC and local calendar calculations including DST |
-| `clap` | 4.5 | cli:13 | Command parsing and environment options |
-| `csv` | 1.3 | services:13 | Issue import and export |
-| `directories` | 6.0 | cli:14, desktop:23, services:14 | Platform data and configuration paths |
-| `eslint` | ^10 | ui:40 (dev) | JavaScript and TypeScript linting |
-| `futures` | 0.3 | server:13 | Asynchronous execution, sockets, streams and timers |
-| `graphql` | ^16 | sdk:11 (dev) | SDK query document validation |
-| `hex` | 0.4 | domain:9, services:15 | Binary and text encoding |
-| `hmac` | 0.12 | domain:10, services:16 | Message authentication, one-time codes, digests and checksums |
-| `http` | 1.2 | server:14 | HTTP routing, request types, middleware, static files and tracing |
-| `jsdom` | ^31.3.0 | ui:41 (dev) | Simulated browser and unit test runner |
-| `keyring` | 3.6 | services:17,42 | Native credential backends for Windows, Apple and Linux |
-| `rand` | 0.9 | domain:11, services:18 | Random material and generated IDs |
-| `react` | ^19.1.0 | ui:23 | Component model, DOM renderer and client routes |
-| `react-dom` | ^19.1.0 | ui:24 | Component model, DOM renderer and client routes |
-| `react-router-dom` | ^7.6.0 | ui:25 | Component model, DOM renderer and client routes |
-| `regex` | 1.11 | services:19 | Pattern and identifier matching |
-| `reqwest` | 0.12 | desktop:24, services:20 | Outbound HTTP, URL parsing and validation |
-| `serde` | 1.0 | db:9, desktop:25, domain:12, server:15, services:21 | Wire formats and JSON values |
-| `serde_json` | 1.0 | cli:15, db:10, desktop:26, domain:13, server:16, services:22 | Wire formats and JSON values |
-| `sha1` | 0.10 | services:23 | Message authentication, one-time codes, digests and checksums |
-| `sha2` | 0.10 | db:11, domain:14, server:31 (dev), services:24 | Message authentication, one-time codes, digests and checksums |
-| `sqlx` | 0.8 | db:12, server:29 (dev), services:25 | SQLite queries, pools and migrations |
+| `@testing-library/jest-dom` | ^8.0.0 | ui:34 dev | DOM assertions, component rendering and input simulation |
+| `@testing-library/react` | ^16.3.3 | ui:35 dev | DOM assertions, component rendering and input simulation |
+| `@testing-library/user-event` | ^14.6.15 | ui:36 dev | DOM assertions, component rendering and input simulation |
+| `@types/react` | ^19.1.0 | ui:37 dev | React and browser renderer type declarations |
+| `@types/react-dom` | ^19.1.0 | ui:38 dev | React and browser renderer type declarations |
+| `@vitejs/plugin-react` | ^4.5.0 | ui:39 dev | JSX transforms, development and production bundling |
+| `aes-gcm` | 0.10 | services:11 · root:21 | Authenticated credential and backup encryption |
+| `anyhow` | 1.0 | cli:12, desktop:22, server:8 · root:19 | Error context and typed failures |
+| `argon2` | 0.5 | services:12 · root:20 | Password hashing and legacy password checks |
+| `async-graphql` | 7.0 | server:9 · root:22 | GraphQL schema and resolvers |
+| `async-graphql-axum` | 7.0 | server:10 · root:23 | GraphQL transport integration |
+| `async-graphql-parser` | 7.0 | services:49 test | GraphQL parsing in service tests |
+| `axum` | 0.8 | server:11 · root:24 | HTTP, multipart and WebSocket handlers |
+| `base64` | 0.22 | server:12, server:31 test, services:13 · root:25 | Binary and text encoding |
+| `bcrypt` | 0.17 | services:14 · root:26 | Password hashing and legacy password checks |
+| `chrono` | 0.4 | db:8, domain:8, server:13, services:15 · root:27 | UTC and local calendar calculations including DST |
+| `chrono-tz` | 0.10 | services:40 | UTC and local calendar calculations including DST |
+| `clap` | 4.5 | cli:13 · root:28 | Command parsing and environment options |
+| `csv` | 1.3 | services:16 · root:29 | Issue import and export |
+| `directories` | 6.0 | cli:14, desktop:23, services:17 · root:30 | Platform data and configuration paths |
+| `eslint` | ^10 | ui:40 dev | JavaScript and TypeScript linting |
+| `futures` | 0.3 | server:14, services:18 · root:31 | Asynchronous execution, sockets, streams and timers |
+| `graphql` | ^16 | sdk:11 dev | Validate Linear query documents against the pinned schema |
+| `hex` | 0.4 | domain:9, services:19 · root:32 | Binary and text encoding |
+| `hmac` | 0.12 | domain:10, services:20 · root:33 | Webhook signatures and TOTP |
+| `http` | 1.2 | server:15 · root:34 | HTTP types and headers |
+| `jsdom` | ^31.3.0 | ui:41 dev | Browser DOM simulation |
+| `keyring` | 3.6 | services:21, services:46 Linux · root:35 | Native credential backends for Windows, Apple and Linux |
+| `object_store` | 0.12 | services:8 | S3-compatible bucket and in-memory object backends |
+| `openidconnect` | 4.1.0 | services:42 | Google identity verification and OIDC state, nonce and PKCE helpers |
+| `percent-encoding` | 2 | services:10 | Encode and decode URL components |
+| `rand` | 0.9 | domain:11, services:22 · root:36 | Random material and generated IDs |
+| `react` | ^19.1.0 | ui:23 | Component state and rendering |
+| `react-dom` | ^19.1.0 | ui:24 | DOM rendering |
+| `react-router-dom` | ^7.6.0 | ui:25 | Client-side routing |
+| `regex` | 1.11 | services:23 · root:37 | Pattern and identifier matching |
+| `reqwest` | 0.12 | desktop:24, services:24 · root:38 | Outbound HTTPS clients |
+| `saml-rs` | 0.12.0 | services:43 | SAML protocol and XML signature support |
+| `serde` | 1.0 | db:9, desktop:25, domain:12, server:16, services:25 · root:39 | Wire formats and JSON values |
+| `serde_json` | 1.0 | cli:15, db:10, desktop:26, domain:13, server:17, services:26 · root:40 | Wire formats and JSON values |
+| `sha1` | 0.10 | services:27 · root:41 | TOTP digest |
+| `sha2` | 0.10 | db:11, domain:14, server:32 test, services:28 · root:42 | Content digests and checksums |
+| `sqlx` | 0.8 | db:12, server:29, services:29 · root:43 | PostgreSQL pools, SQL queries and transactions |
 | `syn` | 2.0 | cli:16 | Rust syntax parsing for TypeScript export |
-| `tailwindcss` | ^4.1.0 | ui:42 (dev) | Utility styles and Vite integration |
-| `tauri` | 2 | desktop:27 | WebView runtime, tray, packaging and build hooks |
-| `tauri-build` | 2 | desktop:19 (build) | WebView runtime, tray, packaging and build hooks |
+| `tailwindcss` | ^4.1.0 | ui:42 dev | Utility styles and Vite integration |
+| `tauri` | 2 | desktop:27 | Native WebView, menus, tray and command runtime |
+| `tauri-build` | 2 | desktop:19 build | Build-time Tauri integration |
 | `tauri-plugin-autostart` | 2 | desktop:28 | Launch at login |
 | `tauri-plugin-deep-link` | 2 | desktop:29 | Native URL handling |
 | `tauri-plugin-dialog` | 2 | desktop:30 | Native open and save dialog support |
@@ -92,2030 +101,1240 @@ The following list covers declared third-party dependencies, including build and
 | `tauri-plugin-single-instance` | 2 | desktop:33 | Forward secondary launches |
 | `tauri-plugin-updater` | =2.14.1 | desktop:34 | Signed updater API |
 | `tauri-plugin-window-state` | 2 | desktop:35 | Window geometry persistence |
-| `thiserror` | 2.0 | db:13, domain:15, services:26 | Error context and typed failures |
-| `tokio` | 1.44 | cli:17, db:14, desktop:36, server:17, services:27 | Asynchronous execution, sockets, streams and timers |
-| `tower` | 0.5 | server:18 | HTTP routing, request types, middleware, static files and tracing |
-| `tower-http` | 0.6 | server:19 | HTTP routing, request types, middleware, static files and tracing |
-| `tracing` | 0.1 | cli:18, db:15, desktop:37, server:20, services:28 | Structured instrumentation, filters and logging |
-| `tracing-subscriber` | 0.3 | cli:19, desktop:38 | Structured instrumentation, filters and logging |
-| `typescript` | ^5.8.0 | ui:43 (dev) | Static type checking |
-| `typescript` | ^5.9.3 | sdk:12 (dev) | Static type checking |
-| `typescript-eslint` | ^8 | ui:44 (dev) | JavaScript and TypeScript linting |
-| `url` | 2.5 | domain:16, services:29 | Outbound HTTP, URL parsing and validation |
-| `uuid` | 1.16 | domain:17, server:21, services:30 | Random material and generated IDs |
-| `vite` | ^6.3.0 | ui:45 (dev) | JSX transforms, development and production bundling |
-| `vitest` | ^5.1.2 | ui:46 (dev) | Simulated browser and unit test runner |
-| `webauthn-rs` | 0.6.3 | services:37 | Verify passkey registration and authentication against server-side state |
-| `openidconnect` | 4.1.0 | services:38 | Declared OIDC client library. F136 still uses a custom callback |
-| `saml-rs` | 0.12.0 | services:39 | Declared SAML library. F018 still uses a custom assertion parser |
+| `tempfile` | 3 | services:9 | Staged dumps and temporary backup archives |
+| `thiserror` | 2.0 | db:13, domain:15, services:30 · root:44 | Error context and typed failures |
+| `tokio` | 1.44 | cli:17, db:14, desktop:36, server:18, services:31 · root:45 | Asynchronous execution, sockets, streams and timers |
+| `tower` | 0.5 | server:19 · root:46 | Service composition and in-process HTTP requests |
+| `tower-http` | 0.6 | server:20 · root:47 | Static assets, trace and limit layers |
+| `tracing` | 0.1 | cli:18, db:15, desktop:37, server:21, services:32 · root:48 | Structured instrumentation, filters and logging |
+| `tracing-subscriber` | 0.3 | cli:19, desktop:38 · root:49 | Structured instrumentation, filters and logging |
+| `typescript` | ^5.9.3, ^5.8.0 | sdk:12 dev, ui:43 dev | Static type checking |
+| `typescript-eslint` | ^8 | ui:44 dev | JavaScript and TypeScript linting |
+| `url` | 2.5 | db:18, domain:16, services:33 · root:50 | Connection and request URL parsing |
+| `uuid` | 1.16 | domain:17, server:22, services:34 · root:51 | Random material and generated IDs |
+| `vite` | ^6.3.0 | ui:45 dev | JSX transforms, development and production bundling |
+| `vitest` | ^5.1.2 | ui:46 dev | Component and unit test runner |
+| `webauthn-rs` | 0.6.3 | services:41 | Verify passkey registration and authentication against server-side state |
 | `yjs` | ^13.6.27 | ui:26 | Browser document synchronization with the Rust yrs service |
-| `yrs` | 0.21 | server:22, services:31 | Yjs-compatible document state |
-| `zip` | 2.2 | server:32 (dev), services:32 | Archives, diagnostics and portable skill bundles |
-
-Rust package names refer to `crates/<package>/Cargo.toml`. UI and SDK references use `<package>/package.json`. Shared versions are in `Cargo.toml:18-57`. The extension depends on its host contract only.
+| `yrs` | 0.21 | server:23, services:35 · root:52 | Shared Yjs-compatible document state |
+| `zip` | 2.2 | server:33 test, services:36 · root:53 | Bundle archives, diagnostics and MCP skills |
 
 ## 2. Folder Structure Map
 
-The map combines `Get-ChildItem -Force`, `git ls-files` and module exports. Directory counts refer to tracked paths. Generated and local directories are identified separately.
+The map combines the top-level directory listing with tracked paths from `git ls-files`. Local tool output and private data are identified by location only.
 
 | Directory | Responsibility |
 | --- | --- |
-| `.agents/skills/verk/` | Agent instructions, development, domain and MCP references bundled by `crates/services/src/skill_bundle.rs:16-35`. |
-| `.audit/` | Local screenshots, historical gap checklist, notes and logs. No tracked paths in this checkout. |
-| `.data/db/` | 1,908 tracked legacy database paths including `.data/db/PG_VERSION`. Inspected names only. The active SQLite location comes from `crates/services/src/config.rs:121-139`. |
-| `.git/` | Repository metadata, legacy tag, history and index. |
-| `.github/ISSUE_TEMPLATE/`, `.github/workflows/` | Issue and PR templates, desktop CI, installer publication and static site deployment. |
-| `.kilo/plans/` | Supplementary phases 4–7 implementation and release criteria. |
-| `.postqode/`, `.vscode/` | Local review and commit artifacts, editor settings. |
-| `crates/` | Six workspace members. Direct arrows point downward. Hosts also import lower-layer crates directly as declared in their manifests. |
-| `crates/domain/src/` | IDs, model DTOs, enums, errors, permissions, search and webhooks. `tests/` checks scopes. |
-| `crates/db/{src,migrations,tests}/` | Pool, migrations, WAL, backups, constraints, triggers, crash and schema tests. Migrations 0002–0007 add scopes, collaboration state, reset delivery, constraint repairs, authentication state and membership revisions. |
-| `crates/services/src/` | Auth and federation, teams, issue/workflow/schedules, views, planning, portfolio, phase templates, knowledge, customers, reporting, agents and governance. Cross-cutting modules own events, jobs, secrets, storage, import/export, integrations and operations. See `crates/services/src/lib.rs:3-40`. |
-| `crates/services/src/import_export/`, `crates/services/tests/` | Linear query, pagination, team ZIPs, service contracts, offline recovery and licensed schema fixture. |
-| `crates/server/src/` | Axum route catalog, REST handlers split across rest, extra, inbound, wave2, phase4 and completion modules, middleware, extractors, rate limiter, GraphQL, MCP, OpenAPI and collaboration sockets. |
-| `crates/server/tests/` | Authorization, behavior, latency, cross-surface tests and snapshots for the current GraphQL and MCP contracts. |
-| `crates/cli/{src,tests}/` | Clap commands and generated contract checks. |
-| `crates/desktop/{src,tests}/` | Tauri boot, native commands and package contract tests. `capabilities/`, `icons/` and `linux/` carry permissions, artwork and metadata. |
-| `docs/` | Architecture, product plans, API, data, tests, historical parity and operator guidance. |
-| `docs/decisions/`, `docs/process/plans/`, `docs/process/` | ADRs 0001–0028, founding vision, previous milestones, audits, launch and QA history. |
-| `docs/integrations/`, `docs/reference/`, `docs/runbooks/` | Provider setup, error/rate contracts, signing, recovery, cutover, rotation and incident response. |
-| `docs/status/` | Audit scope, implementation plan, coverage, parity mapping, ledger and current report pair. `evidence/` stores claims and catalog, `reference/` holds one recorded journey. |
-| `docs/screenshots/` | 14 tracked images, alongside a demo GIF in the parent. |
-| `extensions/vscode/` | Command registration, key storage, issue creation and origin checks with Node tests. |
-| `scripts/` | Bun inventory, schema comparison, packaging, contract, evidence, installer and release scripts with tests. |
-| `sdk/` | API client, generated types, operation manifest, tests and package lock. |
-| `site/`, `site/assets/` | Standalone download page and icons and screenshots referenced by HTML and CSS. |
-| `styles/` | Root design-system stylesheet. The UI imports its own stylesheet. |
-| `target/` | Local Cargo build, test and diagnostic output. Not product source. |
-| `ui/src/` | SPA composition and routes. `pages/` contains product workflows, `components/` dialogs, navigation, transfer, schedule, updater and agent controls, `lib/` the API client, types, appearance and Markdown, `styles/` design tokens and `test/` test setup. |
-| `ui/{public,e2e}/` | Manifest and icons, browser setup, helpers and journeys. `dist/`, dependency caches and test reports are generated. |
-
-### Storage and dispatch anchors
-
-Seven migrations are registered in `crates/db/src/pool.rs:15-45`. The initial schema covers 139 tagged models. The database also has reset delivery, WebAuthn handles and temporary ceremony state. The structural test checks 142 domain and support tables apart from internal tables and FTS structures. See `crates/db/tests/phase3_db.rs:13-97` and F024 for comparison limits.
-
-`crates/db/src/triggers.rs:10,186,457,483,517,569` covers workflow history, cycle scope, triage clocks, notification threads, link revocation and search. The search, webhook, notification and automation handlers run through `crates/services/src/events.rs:154-279`. The document socket uses its own write path (F017).
-
-<details>
-<summary>Schema index by responsibility</summary>
-
-
-| Group | Tables and line numbers in `crates/db/migrations/0001_initial.sql` |
-| --- | --- |
-| Users, teams and identity | Account (22), ApiKey (722), IntegrationCredential (141), Invite (291), KeyResult (1665), Membership (279), OAuthApp (1502), OAuthCode (1519), Passkey (1574), ProjectTeam (1657), SamlSeen (1399), ServiceAccount (161), Session (38), Team (222), TeamKeyAlias (270), ToolIdempotencyKey (685), TrackedSession (1739), User (8), VerificationToken (46), Workspace (52), WorkspaceApiKey (1921), WorkspaceControl (62), WorkspaceInvite (127), WorkspaceMember (117), WorkspaceMemberPreference (86), WorkspacePreference (77) |
-| Work and flow | AskLink (1548), Attachment (564), Automation (1455), AutomationRun (1475), Comment (533), CommentReaction (556), DocumentComment (1153), DocumentLink (1235), DocumentShareLink (875), Issue (462), IssueActivity (797), IssueDeletion (711), IssueDraft (1429), IssueLabel (388), IssueLink (961), IssueNumberAlias (514), IssuePresence (1127), IssueReader (1605), IssueRelation (523), IssueRelease (1091), IssueStateHistory (1935), IssueSubscription (581), IssueTemplate (782), IssueTemplateLabel (773), Label (373), RecurringIssue (1997), TriageRule (1136), WorkflowStatus (326) |
-| Planning | Cycle (305), CycleCapacity (1613), CycleRollover (1641), CycleScopeEvent (1623), CycleSnapshot (664), Initiative (357), InitiativeUpdate (341), Milestone (449), PhaseApproval (1301), PhaseBaseline (1347), PhaseRequirement (1280), PhaseTemplate (1356), Pipeline (978), PipelineStage (1078), Project (412), ProjectDependency (437), ProjectFile (1947), ProjectInitiative (1909), ProjectPhase (1259), ProjectState (396), ProjectUpdate (759), Release (997), ReleaseDelivery (1026), ReleaseHistory (1066), ReleaseNote (1043), ReleaseNoteEntry (1057) |
-| Knowledge | DeploymentRevision (96), Document (809), DocumentAsset (1221), DocumentGrant (1199), DocumentReview (860), DocumentRevision (845), DocumentView (1213), KnowledgeSpace (1169), KnowledgeSpaceGrant (1185), PageTemplate (1368), SearchDocument (1754) |
-| Customers and delivery | AskForm (1698), Customer (891), CustomerContact (911), CustomerRequest (937), CustomerRequestUpdate (922), Notification (608), NotificationPreference (1420), PlanningSubscription (590), Reminder (1985), Webhook (742), WebhookDelivery (1531) |
-| Agents and governance | AgentClaim (1589), AgentRun (698), ApprovalPolicy (181), AuditLog (1405), ChangeProposal (196), ContextSnapshot (1312), ContextSnapshotItem (1330) |
-| Search, reports and navigation | AnalyticsSnapshot (652), Dashboard (1675), DashboardWidget (1687), Favorite (1380), ImportExceptionReview (1974), InsightReport (1559), SavedInsight (1101), SavedView (637) |
-| Operations and remaining support records | BackgroundJob (1776), BackupRecord (107), DeferredEdge (1881), DomainEvent (1712), EventHandlerRun (1726), ExternalIdentity (1840), ImportCheckpoint (1897), ImportCutoverDecision (2066), ImportException (1960), ImportManifest (1865), ImportMapping (1818), ImportRun (1796), LinearExportPart (2033), LinearExportRun (2016), MutationReceipt (676), PendingUpload (1442), RateLimitBucket (1393), ReconciliationItem (2048), SourceMapping (1828), SourceMappingAlias (1855), StatusRule (1110), TwoFactor (1492) |
-
-</details>
+| `.agents/skills/verk/` | Repository guidance, MCP operations and domain references under references/. |
+| `.audit/` | Local screenshots, logs and pinned audit material. No evidence for the current candidate inferred from filenames. |
+| `.data/db/` | Tracked database tree with 1,908 paths. Contents left unread. See T003 and Section 8. |
+| `.git/` | Repository metadata, reference tag and history. |
+| `.github/ISSUE_TEMPLATE/`, `.github/workflows/` | Issue templates, PR template, Pages deployment, desktop CI and release. |
+| `.kilo/plans/` | Earlier phases 4–7 implementation proposal. |
+| `.postqode/` | Local review and commit notes. |
+| `.vscode/` | Editor settings, separate from the shipped extension. |
+| `crates/` | Six Rust packages. Each has src/ and tests/ for implementation and contract or integration checks. |
+| `crates/domain/src/` | Enums, models, IDs, errors, permissions, search grammar, webhook, GitHub and SCM types. |
+| `crates/db/src/`, `postgres/`, `migrations/`, `tests/fixtures/` | Pools and trigger functions, five live SQL scripts, 23 historical SQLite migrations and a synthetic fixture. |
+| `crates/services/src/` | Identity, teams, issues, planning, knowledge, reporting, jobs, events, agents, governance, diagnostics and cloud recovery. |
+| `crates/services/src/import_export/` | Linear discovery and pages, media, archive construction and restore. |
+| `crates/services/src/github/`, `scm/` | Separate GitHub and multi-provider clients, authorization, polling, links and policies. GitHub also has reporting and issue import. |
+| `crates/services/tests/fixtures/linear/` | Licensed pinned GraphQL schema, provenance and license. |
+| `crates/server/src/` | route_catalog registers rest*, inbound, workspace and SCM handlers. setup, middleware, extractors and rate_limit guard requests. graphql, linear_graphql, mcp, collab and openapi serve other protocols. |
+| `crates/server/tests/snapshots/` | GraphQL and MCP snapshots next to transport and security tests. |
+| `crates/cli/src/`, `tests/` | Clap dispatch, Rust to TypeScript generation and drift tests. |
+| `crates/desktop/src/`, `capabilities/`, `icons/`, `linux/` | Native runtime, IPC permissions, bundle assets and AppStream metadata. |
+| `docs/` | Operating guides, reference inventories, migration plans, product scope and historical web guidance. |
+| `docs/decisions/`, `process/`, `process/plans/` | Architecture decisions, vision, earlier release audits, QA and product proposals. |
+| `docs/integrations/`, `reference/`, `runbooks/` | Provider specifications, error and rate-limit documentation, restore, incident and signing procedures. |
+| `docs/screenshots/`, `docs/status/` | Illustrations, plans, release disposition and both reports. evidence/ holds catalog records and reference/ holds one issue fixture. |
+| `extensions/vscode/` | Editor command manifest, implementation, tests and guide. |
+| `node_modules/`, `ui/node_modules/`, `sdk/node_modules/` | Installed package trees, excluded from the source documentation inventory. |
+| `scripts/` | Contracts, reference, plan, artifact, installer and evidence tooling and tests. |
+| `sdk/` | HTTP client, generated declarations, operation manifest, tests and developer documentation. |
+| `site/`, `site/assets/` | Static download page, browser logic, styles, icons and screenshots. |
+| `styles/` | Root design-system reference. |
+| `target/` | Local Cargo build outputs including debug artifacts. Existing binaries were not treated as current builds. |
+| `ui/` | SPA package, Vite, TypeScript, ESLint, Vitest, Lighthouse and Playwright configuration. |
+| `ui/src/pages/`, `components/` | Routed screens and reusable controls, workspace panels, editors and native bridges. |
+| `ui/src/lib/`, `styles/`, `test/` | HTTP and IPC clients, collaboration, shortcuts, localization, generated types, CSS and unit setup. |
+| `ui/e2e/`, `public/`, `dist/` | Browser journeys and setup, manifest and icons, existing production output. |
+| `ui/.lighthouseci/`, `ui/lighthouse-report/`, `ui/playwright-report/`, `ui/test-results/` | Existing local QA outputs of unverified revision. |
 
 ## 3. Product Phases Summary
 
-The goal is a local issue tracker with planning, knowledge, customer workflows and agent access that remains usable after leaving Linear. Phase 7 is the solo release. Phase 8 adds organization use. The broader historical program also calls for autonomous development, additional platforms and enterprise certification. ADR 0028 changes its deployment model. See `PLAN.md:9-20`, `docs/desktop-plan.md:37-53,122-126`, `docs/linear-master-plan.md:50-71,1256-1279`.
-
-**How to read the phases.** D0–D7 are the stable desktop audit phases used in JSON. P1–P8 refer to the root roadmap. P8 is a cross-cutting assignment of 21 existing checks, identified in the source field by `PLAN.md:19`. L0–L11 preserve the earlier, broader roadmap. F001–F229 are one-based JSON positions. The source line and status of every item appear in Section 5. All bullets below refer to scope, regardless of current delivery.
-
-#### D0 — Reference and decisions
-
-Accept the local runtime, keep a runnable web baseline and preserve the contracts against which users can compare the rewrite. `docs/desktop-plan.md:10,20`
-
-- F001 · Accept the desktop architecture and preserve reference history
-- F002 · Freeze a runnable tagged comparison baseline
-
-#### P1 / D1 — Inventory, CI and comparisons
-
-Repair the build and governance tests. Establish an inventory, stable fixtures, reproducible comparisons, sanitized responses and light and dark baselines before claiming parity. `PLAN.md:11,26-35` · `docs/desktop-plan.md:44-55`
-
-- F003 · Record scope, input files, baseline digest and mobile decision
-- F004 · Inventory pages, handlers, actions, tools, jobs, events and both schemas
-- F005 · Build and test a deterministic current Axum catalog
-- F006 · Pin and validate the licensed external GraphQL fixture
-- F007 · Run component tests under Vitest and jsdom
-- F008 · Start an isolated browser database and exercise onboarding
-- F009 · Dual-target HTTP, GraphQL, MCP and browser conformance harness
-- F010 · Record fixed legacy HTTP requests and responses
-- F011 · Capture every reference page in both themes
-- F012 · Validate status coverage and generated contracts in CI
-
-#### P2 / D2 — Risk trials
-
-Prove an actual shell journey, simultaneous writes, authentication and two-window editing, then record installer, visual and large-data results. The search and board trials set the later budgets. `PLAN.md:12` · `docs/desktop-plan.md:57-74`
-
-- F013 · Prove sign-in, list, create, move and MCP through the actual shell
-- F014 · Concurrent application and agent edits
-- F015 · Windows parser and ranked 100k-issue search
-- F019 · Clean Windows install, launch and uninstall trial
-- F020 · First Vite page visual equivalence
-- F021 · Large list, board and activity stress trial
-
-#### P3 / D3 — Core and agent infrastructure
-
-Provide empty-database startup, predictable migrations and serialized writes. Centralize identity, authorization, dispatch, background work, files and shared contracts for every caller. `PLAN.md:13` · `docs/desktop-plan.md:76-96`
-
-- F022 · Six-crate Rust workspace and Windows/Linux check definitions
-- F023 · SQLite bootstrap, checksummed migrations, constraints and FTS5
-- F024 · Full equivalence with the old schema
-- F025 · Empty first launch and registration bootstrap
-- F026 · Foreign keys, WAL, ten-second wait, readers, serialized immediate writes and rollback
-- F027 · Issue and document revision conflict detection
-- F028 · Open and close workflow history on issue transitions
-- F029 · Record cycle membership, scope and estimate changes
-- F030 · Reset issue triage clock at queue boundaries
-- F031 · Group notifications by thread
-- F032 · Revoke progress links on target archival or deletion
-- F033 · Maintain and repair the FTS projection
-- F034 · Domain errors, HTTP translation, structured logging and data folders
-- F035 · Password registration, login, logout, sessions and password changes
-- F036 · TOTP enrollment, verification and disabling
-- F037 · Self-service password reset
-- F038 · Issue, authenticate and revoke scoped API keys
-- F039 · OAuth registration, authorization, PKCE exchange and revocation API
-- F042 · Ordered search, webhook, notification and automation dispatch with effect suppression
-- F043 · Validate jobs, claim due work, hold, release, retry and report outcomes
-- F044 · Restart catch-up, recurring scheduling and exactly-once effects
-- F045 · Repair or remove individual search documents on queued work
-- F046 · Execute configured document embeddings and skip disabled providers
-- F047 · Fan out queued team embeddings and deduplicate by model and content
-- F048 · Process queued review reminders once per recipient and day
-- F049 · Record queued knowledge staleness by due period
-- F050 · Compact autosaves while protecting current and referenced revisions
-- F051 · Store and retrieve local attachments with size limits
-- F052 · Confine new file writes to the storage root
-- F053 · Loopback host, fixed port and strict origin validation
-- F054 · CSP, native permissions and request throttling
-- F055 · Encrypt integration secrets and persist the key in OS credentials
-- F056 · Generate OpenAPI paths, operation IDs, parameters and response entries from the router
-- F057 · Generate identical UI and SDK declarations for selected Rust contracts
-
-#### P4 / D4 — Twelve product areas
-
-Deliver usable workflows backed by shared records and permission checks. The area number in each feature ties the SPA and API to the ordered area list. Views through reporting can follow teams, issues and workflow. Agents, migration, integrations and operations depend on the underlying records. `PLAN.md:14` · `docs/desktop-plan.md:98-110`
-
-- F063 · 2 · List, inspect, create and edit issues with priority, status and filters
-- F064 · 2 · Drag board cards and re-pair workflow state with revision
-- F065 · 2 · Bulk updates and cross-team transfer API
-- F066 · 2 · Archive, restore, soft-delete and recover issues through the API
-- F067 · 2 · Issue comments, edits, reactions, resolution and deletion API
-- F068 · 2 · Issue activity and team label list, create and edit
-- F069 · 2 · Sub-issue listing and relation create, list and remove API
-- F070 · 2 · Upload, list and remove attachment records
-- F071 · 2 · Reusable issue templates and drafts
-- F072 · 2 · Schedule a reminder job and deliver an inbox notification
-- F073 · 2 · Repeat an issue on schedule
-- F074 · 2 · Watchers, link management and live presence
-- F075 · 2 · Large collections, keyboard commands and composer depth
-- F076 · 3 · Create, edit, order and retire workflow states with issue reassignment
-- F077 · 3 · Display triage queue and decide an issue
-- F078 · 3 · Manage and apply triage rules
-- F079 · 3 · Validate, list, add, edit and delete automations
-- F080 · 3 · Event-driven and scheduled rule execution
-- F081 · 4 · Stored filters, layout validation, view CRUD and owner enforcement
-- F082 · 4 · Toggle, file and reorder favorites via API
-- F083 · 4 · Paginate personal issues including comment activity
-- F084 · 4 · Personal navigation and view editing
-- F085 · 4 · Team-scoped search, filter before limit, index health and rebuild
-- F086 · 5 · Create and list cycles, read history, activate, pause, resume and advance
-- F087 · 5 · Project creation, update, listing and archive
-- F088 · 5 · Add and read project milestones and status updates
-- F089 · 5 · Create phases, evaluate requirements, transition and require override reasons
-- F090 · 5 · Workspace phase-template CRUD and transactional deep-copy instantiation
-- F091 · 5 · Roadmap aggregation and dependency cycle checks
-- F092 · 5 · Create and list initiatives and record initiative updates via API
-- F093 · 5 · Release and pipeline creation, listing and release note posting
-- F094 · 5 · Full portfolio detail and release workflows
-- F096 · 6 · Document comments, revisions and restore API
-- F098 · 6 · Issue, list, revoke and resolve public document links
-- F100 · 7 · Create customers and requests, archive customers and add contacts
-- F101 · 7 · Customer detail, contact changes, request revision and update history
-- F102 · 7 · Issue customer progress links and resolve public progress API
-- F103 · 7 · Ask links and requester intake
-- F104 · 7 · Browse and mark individual inbox items
-- F105 · 7 · Snooze, bulk inbox actions, channel preferences and delivery
-- F106 · 8 · Guest-scoped team analytics and flow metrics
-- F107 · 8 · Historical snapshots, selectable windows and risk analysis
-- F108 · 8 · Persist reports, dashboards and widgets
-- F109 · 8 · Issue CSV, audit listing and audit export API
-- F110 · 8 · Filterable audit evidence for every mutation
-- F111 · 9 · Claim, heartbeat, release and submit issue results under ownership checks
-- F112 · 9 · Persist and retrieve token-budgeted context manifests for supported targets
-- F113 · 9 · Propose and review protected issue edits against a base revision
-- F115 · 9 · Serve and snapshot the shared authenticated GraphQL schema
-- F116 · 9 · Preserve Team and Linear GraphQL contracts
-- F117 · 9 · MCP JSON-RPC discovery, validated tool registry, core and read-only profiles
-- F118 · 9 · Agent card, machine-readable text, resources, templates and prompts
-- F119 · 9 · Cross-surface issue reads, writes, conflicts and MCP replay checks
-- F120 · 9 · Preserve full legacy tool schemas, authorization and idempotency
-- F121 · 9 · Preserve every domain fact, subscription and payload contract
-- F122 · 10 · Automatic CSV mapping, validation, preview, atomic deduplicated issue import and checkpoint
-- F123 · 10 · Persist, inspect, resume and reconcile import runs
-- F124 · 10 · Live Linear migration of identities, identifiers, graph, history and files
-- F125 · 10 · Portable Linear export, retrieval and cleanup
-- F126 · 11 · Store encrypted integration credentials and list metadata
-- F127 · 11 · Outbound signed delivery, retry and delivery history
-- F128 · 11 · Edit, pause, rotate webhook secrets and retry individual deliveries
-- F129 · 11 · Authenticate GitHub and GitLab callbacks and associate issue keys
-- F130 · 11 · GitHub merge completion and history consistency
-- F132 · 11 · Authenticated email-to-issue intake
-- F133 · 11 · Sentry event intake
-- F137 · 12 · Profile editing
-- F138 · 12 · Personal data export completeness and privacy
-- F139 · 12 · Erasure and successor ownership contract
-- F142 · 12 · Health, job and event listing and explicit queue drain
-- F143 · 12 · Administration across reporting, imports, automation and governance
-
-#### P5 / D5 — Native experience and clients
-
-Make everyday work accessible from desktop windows, tray, links and shortcuts. Connect editors, local agents and SDK clients using the same authenticated service. `PLAN.md:15` · `docs/desktop-plan.md:112-116`
-
-- F144 · Serve the React SPA with route splitting, query caching and a shared HTTP client
-- F145 · Team shell, persisted appearance, search palette, shortcuts and responsive navigation
-- F146 · Legacy canonical links and replacement routes
-- F147 · Resolve bundled SPA, start embedded server and create main WebView
-- F148 · Tray, hide-on-close and switchable background execution
-- F149 · Start-at-login setting and plugin wiring
-- F150 · Native notifications
-- F151 · Global quick capture shortcut, window and issue creation
-- F152 · Single instance, restored window state, menus, navigation and additional windows
-- F153 · Open a specific issue from a verk URI
-- F154 · Native file dialogs and OS file drops
-- F155 · Configure Cursor, Claude, Codex, VS Code and Windsurf MCP
-- F156 · Clean Windows acceptance of all native behaviors
-- F157 · VS Code SecretStorage migration, sign-in, create and open issue command wiring
-- F158 · SDK request pipeline, cancellation, timeouts, conflicts and 16 declared method/path pairs
-- F159 · Fully typed SDK operation contracts and live integration suite
-
-#### P6 / D6 — Hardening
-
-Require repeatable tests for authorization, durability, performance, migration and recovery. Verify accessibility and redaction and retain evidence tied to the candidate. `PLAN.md:16` · `docs/desktop-plan.md:118-120`
-
-- F160 · Mandatory Rust formatting, lint and workspace test gates
-- F161 · Crash and power-loss durability
-- F162 · Create and hash SQLite backups, verify integrity and stage at an unused destination
-- F163 · CLI restore over an existing offline installation
-- F164 · Manual backup from Settings
-- F165 · Upgrade a synthetic prior SQLite schema and reject corrupt, modified and future migrations
-- F166 · Enforce measured release performance budgets
-- F168 · Repeatable webhook and secret-redaction test gates
-- F169 · Team diagnostics JSON, ZIP, logs and final security review
-- F170 · Both themes, keyboard, zoom, motion, contrast and assistive technology
-- F171 · CI matrices and retained evidence
-- F172 · Reject incomplete tasks, parity and release evidence
-
-#### P7 / D7 — Final solo desktop release
-
-Ship trusted Windows, macOS and Linux packages with verified updates and rollback. A user must be able to migrate, operate and recover independently, with every legacy difference tested or explicitly resolved. `PLAN.md:17-18` · `docs/desktop-plan.md:122-126`
-
-- F173 · Signed updater discovery, platform manifest and authenticity checks
-- F174 · Back up, download and install an available update
-- F175 · Capture the old database before upgrading
-- F176 · Offline rollback, sidecar preservation and binary recovery
-- F177 · macOS signing, notarization and DMG qualification
-- F178 · Windows NSIS and MSI Authenticode signing
-- F179 · DEB and AppImage metadata, checksums and provenance
-- F180 · Signed clean-install, upgrade, rollback, link and uninstall matrix
-- F181 · Desktop orientation, data locations and agent quickstart
-- F182 · Keep CLI, SDK and operator procedures synchronized
-- F183 · Remove active Next.js, Prisma, Docker, Vercel and web service entry points
-- F184 · Freeze, approve, distribute and monitor a releasable candidate
-- F185 · Close every legacy contract by test, reviewed replacement or accepted gap
-
-#### P8 — Organizations and enterprise controls
-
-Support multiple members and administrators with scoped access, shared documents, identity providers, provisioning, retention and governance. These features cross the earlier architecture phases. PLAN gives 18 tasks but does not enumerate them. The linked checks are an analyst crosswalk. `PLAN.md:19`
-
-- F016 · WebView and browser passkey registration and login
-- F017 · Live editing and convergence between two windows
-- F018 · SAML test IdP login and tamper rejection
-- F040 · Role and project-scoped guest checks at the team boundary
-- F041 · Service account creation, listing, modification, revocation and scope checks
-- F058 · 1 · Workspace detail, team directory, invites, acceptance and member administration API
-- F059 · 1 · Create, inspect, change, leave and delete teams
-- F060 · 1 · Team invite, resend, revoke, join, member role and removal APIs
-- F061 · 1 · Read and save member preferences
-- F062 · 1 · Workspace and team admin screens
-- F095 · 6 · Space and document access, creation, editing and archive
-- F097 · 6 · Request and decide document reviews under ACL and revision checks
-- F099 · 6 · Knowledge library, templates, grants and export
-- F114 · 9 · Broader proposal targets, approvals and operator UX
-- F131 · 11 · Slack integration
-- F134 · 11 · SCIM discovery, user lifecycle and groups
-- F135 · 11 · SCIM cross-workspace duplicate error contract
-- F136 · 11 · Workspace-configured GitHub, Google and generic OIDC sign-in
-- F140 · 12 · Workspace controls and stale-write rejection
-- F141 · 12 · Retention, recovery holds and daily maintenance
-- F167 · Authorization matrix across all credential, role, resource and transport combinations
-
-### Historical full-product roadmap
-
-These phases describe the original replacement target. They are retained separately to avoid assigning mobile and retired web work to the solo release.
-
-#### L0 — Reference and engineering foundation
-
-Capture the source workspace, environment, consumers, pinned contracts, screenshots and importer canaries before changing a customer's data. `docs/linear-master-plan.md:161-194`
-
-- F186 · Reference capture, consumer inventory and environment separation
-- F187 · Importer corrections and read-only canaries
-
-#### L1 — Domain integrity
-
-Preserve workspace and team relationships, status identity, data lifecycle and durable migration identifiers. `docs/linear-master-plan.md:195-268`
-
-- F188 · Workspace identity, nested teams, common labels and cross-team portfolio
-- F189 · Exact workflow identity, duplicate and intake semantics
-- F190 · Distinct archive, deletion, automated closing and recovery semantics
-- F191 · Compatibility schema and operational source mapping
-
-#### L2 — Migration and export
-
-Reconstruct the historical graph and media through restartable stages, then prove recovery without continued source access. `docs/linear-master-plan.md:269-355`
-
-- F192 · Source discovery, manifest, graph import and cutover
-- F193 · Source attribution, idempotency, checkpoints and deltas
-- F194 · Migrate embedded media and rewrite references with checksums
-- F195 · Interoperable export and complete workspace recovery
-
-#### L3 — Compatibility
-
-Run the same workspace queries, SDK operations, agent tools and signed webhooks with equivalent success and denial behavior. `docs/linear-master-plan.md:356-459`
-
-- F196 · Workspace GraphQL, Relay filters and compatible mutations
-- F197 · Pinned upstream SDK drop-in acceptance
-- F198 · Tool, resource, identifier and sharing compatibility
-- F199 · Dual-format webhook contracts and replay reliability
-
-#### L4 — Daily issue work
-
-Match fast creation, rich navigation and editing, scalable board and table controls, and both keyboard conventions. `docs/linear-master-plan.md:460-557`
-
-- F200 · Rich multi-property composer, templates and automatic drafts
-- F201 · Full issue detail navigation, rich editing, hierarchy and lifecycle
-- F202 · Virtualized tables, swimlanes, nested filtering and display defaults
-- F203 · Two keyboard maps and complete shortcut registry
-
-#### L5 — Productivity and planning
-
-Connect personal queues, service levels, cycles, portfolio reporting and shared knowledge to daily work. `docs/linear-master-plan.md:558-653`
-
-- F204 · Priority inbox, reminders, grouping and multi-channel notifications
-- F205 · Four personal work tabs and independent display preferences
-- F206 · Assignment, wake-up, required properties and SLA triage
-- F207 · Automatic cycles, exceptions, capacity and burndown
-- F208 · Nested portfolio, timelines, status updates and Pulse
-- F209 · Nested knowledge, real-time editing, embeds and export
-
-#### L6 — Business and integrations
-
-Turn requests into delivery decisions with customer demand, releases, reports, rule design and supported connectors. `docs/linear-master-plan.md:654-726`
-
-- F210 · Customer demand aggregation and communication
-- F211 · Release stages, commit attribution and deployment history
-- F212 · Interactive metrics, shared dashboards and scheduled reports
-- F213 · Nested automation designer, dry runs, priority and recovery
-- F214 · Connector ecosystem, diagnostics and replay
-
-#### L7 — Navigation and web qualification
-
-Preserve links, settings, accessibility, layout and operating procedures. The former hosting target is historical. `docs/linear-master-plan.md:727-807`
-
-- F215 · Canonical workspace URLs, alias preservation and migration redirects
-- F216 · Administrative policies, identity, credentials and operator console
-- F217 · Visual consistency and inclusive states
-- F218 · Production web certification under the former hosting model
-
-#### L8 — Asks, Reviews and extensions
-
-Allow requesters to follow decisions, reviewers to act with provider permission and operators to manage extension lifecycles. `docs/linear-master-plan.md:808-864`
-
-- F219 · Asks portals, request discussions and approvals
-- F220 · Provider-authorized code reviews
-- F221 · Integration manifests, extension catalog, health and revocation
-
-#### L9 — AI and development agents
-
-Provide bounded inference, isolated coding work, review criteria, human approvals and auditable skill and task lifecycles. `docs/linear-master-plan.md:865-948`
-
-- F222 · AI gateway, retrieval, drafting, suggestions, summaries and spending controls
-- F223 · Isolated coding jobs, validation and human-reviewed PR delivery
-- F224 · Review agent, criteria, findings and human resolution
-- F225 · Installable agent skills, delegation, approvals and results
-
-#### L10 — Installed clients
-
-Qualify native desktop and browser use alongside mobile touch, share, camera, push and background workflows. Mobile is outside current desktop scope. `docs/linear-master-plan.md:949-999`
-
-- F226 · Desktop and browser platform qualification
-- F227 · Android and iOS, touch, share, push, camera and background sync
-
-#### L11 — Final enterprise certification
-
-Demonstrate isolation, scale, upgrades, complete recovery, localization, operational support and optional usage controls. Rehearse cutover and rollback, verify access after migration and record acceptance. `docs/linear-master-plan.md:1000-1029`
-
-- F228 · Enterprise performance, isolation, resilience and final certification
-- F229 · Optional entitlements and organizational usage administration
-
-### Earlier sequences and traceability
-
-| Plan | Goal and ordering | Relationship to this audit |
+The original vision combines issues, cycles, role-based teams, boards and agent access (`docs/process/vision.md:13-26`). The desktop rewrite defines phases 0–7. The current implementation plan adds phase 8 and labels its later work L8–L11. The broader Linear roadmap uses a separate numbering scheme, shown as L0–L11 throughout. These are overlapping views of one product. The following lists use stable feature IDs and the current plan’s task IDs. Section 5 supplies the status and source for each feature. Section 7 traces each task to those features.
+
+**Current destination.** A trusted owner can use the same online workspace from multiple computers. The solo release requires safe Google and Drive recovery, direct PostgreSQL, private S3, installed clients, agent connectivity, migration fidelity and signed recovery-tested distribution. The ultimate product adds independently operated organization controls, intake, review, extension management and supervised agents. See `docs/decisions/0029-personal-postgres.md:3-17`, `docs/status/IMPLEMENTATION_PLAN.md:18-32` and `docs/linear-master-plan.md:1000-1028,1256-1278`.
+
+### Phase 0 · Reference decision
+
+Keep the former application identifiable and reproducible while replacing the runtime. Verify both the pinned commit and a runnable baseline before using historical behavior as a release oracle. `docs/desktop-plan.md:10`
+
+- **F001** Accept the desktop architecture and preserve reference history
+- **F002** Freeze a runnable tagged comparison baseline
+
+### Phase 1 · Contracts and foundations
+
+Describe observable behavior before porting it. Compare both systems through the same authenticated clients, keep representative fixtures and enforce drift checks in CI. `docs/desktop-plan.md:46`
+
+- **F003** Record scope, input files, baseline digest and mobile decision
+- **F004** Inventory pages, handlers, actions, tools, jobs, events and both schemas
+- **F005** Build and test a deterministic current Axum catalog
+- **F006** Pin and validate the licensed external GraphQL fixture
+- **F007** Run component tests under Vitest and jsdom
+- **F008** Start an isolated browser database and exercise onboarding
+- **F009** Dual-target HTTP, GraphQL, MCP and browser conformance harness
+- **F010** Record fixed legacy HTTP requests and responses
+- **F011** Capture every reference page in both themes
+- **F012** Validate status coverage and generated contracts in CI
+
+### Phase 2 · Technical trials
+
+Prove high-risk workflows inside the actual desktop shell. Capture repeatable concurrency, performance, identity, collaboration and installation results. `docs/desktop-plan.md:59`
+
+- **F013** Prove sign-in, list, create, move and MCP through the actual shell
+- **F014** Concurrent application and agent edits
+- **F015** Windows parser and ranked 100k-issue search
+- **F016** WebView and browser passkey registration and login
+- **F017** Live editing and convergence between two windows
+- **F018** SAML test IdP login and tamper rejection
+- **F019** Clean Windows install, launch and uninstall trial
+- **F020** First Vite page visual equivalence
+- **F021** Large list, board and activity stress trial
+
+### Phase 3 · Core infrastructure
+
+Provide empty first-run setup, trusted identity, data integrity, authorization, event handling, jobs and client contracts. ADR 0029 supersedes local SQLite, password-first onboarding and local object storage. `docs/desktop-plan.md:78`
+
+- **F022** Six-crate Rust workspace and Windows/Linux check definitions
+- **F023** PostgreSQL 16+ direct connection, TLS, notification probe and checksummed schema bootstrap
+- **F024** Full equivalence with the old schema
+- **F025** Empty install, owner bootstrap, storage authorization and first-team onboarding
+- **F026** PostgreSQL transaction commit, rollback, cancellation and row locking
+- **F027** Reject stale issue and document revisions already visible at read time
+- **F028** Open and close workflow history on issue transitions
+- **F029** Record cycle membership, scope and estimate changes
+- **F030** Reset issue triage clock at queue boundaries
+- **F031** Group notifications by thread
+- **F032** Revoke progress links on target archival or deletion
+- **F033** Maintain and repair the FTS projection
+- **F034** Domain errors, HTTP translation, structured logging and data folders
+- **F035** Google desktop sign-in with PKCE, verified owner, session and disconnect
+- **F036** Drive app-data key retrieval, device vault, temporary session and offline key export or recovery
+- **F037** Self-service password reset
+- **F038** Issue, authenticate and revoke scoped API keys
+- **F039** OAuth registration, authorization, PKCE exchange and revocation API
+- **F040** Role and project-scoped guest checks at the team boundary
+- **F041** Service account creation, listing, modification, revocation and scope checks
+- **F042** Ordered search, webhook, notification and automation dispatch with effect suppression
+- **F043** Validate jobs, claim due work, hold, release, retry and report outcomes
+- **F044** Restart catch-up, recurring scheduling and exactly-once effects
+- **F045** Repair or remove individual search documents on queued work
+- **F046** Execute configured document embeddings and skip disabled providers
+- **F047** Fan out queued team embeddings and deduplicate by model and content
+- **F048** Process queued review reminders once per recipient and day
+- **F049** Record queued knowledge staleness by due period
+- **F050** Compact autosaves while protecting current and referenced revisions
+- **F051** Private S3 object staging, 25 MiB limit, digest verification, retrieval and deferred deletion
+- **F052** Confine new file writes to the storage root
+- **F053** Loopback host, fixed port and strict origin validation
+- **F054** CSP, native permissions and request throttling
+- **F055** Encrypt integration secrets and persist the key in OS credentials
+- **F056** Generate OpenAPI operations, parameters and responses for catalog routes
+- **F057** Generate identical UI and SDK declarations for selected Rust contracts
+
+### Phase 4 · Twelve functional areas
+
+Deliver each business workflow through its applicable model, service, client, API and authorization paths. The numbered prefixes identify the original delivery areas in docs/desktop-plan.md:100–112. `docs/desktop-plan.md:100`
+
+- **F058** 1 · Workspace detail, team directory, invites, acceptance and member administration API
+- **F059** 1 · Create, inspect, change, leave and delete teams
+- **F060** 1 · Team invite, resend, revoke, join, member role and removal APIs
+- **F061** 1 · Read and save member preferences
+- **F062** 1 · Workspace and team admin screens
+- **F063** 2 · List, inspect, create and edit issues with priority, status and filters
+- **F064** 2 · Drag board cards and re-pair workflow state with revision
+- **F065** 2 · Bulk updates and cross-team transfer API
+- **F066** 2 · Archive, restore, soft-delete and recover issues through the API
+- **F067** 2 · Issue comments, edits, reactions, resolution and deletion API
+- **F068** 2 · Issue activity and team label list, create and edit
+- **F069** 2 · Sub-issue listing and relation create, list and remove API
+- **F070** 2 · Upload, list and remove attachment records
+- **F071** 2 · Reusable issue templates and drafts
+- **F072** 2 · Schedule a reminder job and deliver an inbox notification
+- **F073** 2 · Repeat an issue on schedule
+- **F074** 2 · Watchers, link management and live presence
+- **F075** 2 · Large collections, keyboard commands and composer depth
+- **F076** 3 · Create, edit, order and retire workflow states with issue reassignment
+- **F077** 3 · Display triage queue and decide an issue
+- **F078** 3 · Manage and apply triage rules
+- **F079** 3 · Validate, list, add, edit and delete automations
+- **F080** 3 · Event-driven and scheduled rule execution
+- **F081** 4 · Stored filters, layout validation, view CRUD and owner enforcement
+- **F082** 4 · Toggle, file and reorder favorites via API
+- **F083** 4 · Paginate personal issues including comment activity
+- **F084** 4 · Personal navigation and view editing
+- **F085** 4 · Team-scoped search, filter before limit, index health and rebuild
+- **F086** 5 · Create and list cycles, read history, activate, pause, resume and advance
+- **F087** 5 · Project creation, update, listing and archive
+- **F088** 5 · Add and read project milestones and status updates
+- **F089** 5 · Create phases, evaluate requirements, transition and require override reasons
+- **F090** 5 · Workspace phase-template CRUD and transactional deep-copy instantiation
+- **F091** 5 · Roadmap aggregation and dependency cycle checks
+- **F092** 5 · Create and list initiatives and record initiative updates via API
+- **F093** 5 · Release and pipeline creation, listing and release note posting
+- **F094** 5 · Full portfolio detail and release workflows
+- **F095** 6 · Space and document access, creation, editing and archive
+- **F096** 6 · Document comments, revisions and restore API
+- **F097** 6 · Request and decide document reviews under ACL and revision checks
+- **F098** 6 · Issue, list, revoke and resolve public document links
+- **F099** 6 · Knowledge library, templates, grants and export
+- **F100** 7 · Create customers and requests, archive customers and add contacts
+- **F101** 7 · Customer detail, contact changes, request revision and update history
+- **F102** 7 · Issue customer progress links and resolve public progress API
+- **F103** 7 · Ask links and requester intake
+- **F104** 7 · Browse and mark individual inbox items
+- **F105** 7 · Snooze, bulk inbox actions, channel preferences and delivery
+- **F106** 8 · Guest-scoped team analytics and flow metrics
+- **F107** 8 · Historical snapshots, selectable windows and risk analysis
+- **F108** 8 · Persist reports, dashboards and widgets
+- **F109** 8 · Issue CSV, audit listing and audit export API
+- **F110** 8 · Filterable audit evidence for every mutation
+- **F111** 9 · Claim, heartbeat, release and submit issue results under ownership checks
+- **F112** 9 · Persist and retrieve token-budgeted context manifests for supported targets
+- **F113** 9 · Propose and review protected issue edits against a base revision
+- **F114** 9 · Broader proposal targets, approvals and operator UX
+- **F115** 9 · Serve and snapshot the shared authenticated GraphQL schema
+- **F116** 9 · Preserve Team and Linear GraphQL contracts
+- **F117** 9 · MCP JSON-RPC discovery, validated tool registry, core and read-only profiles
+- **F118** 9 · Agent card, machine-readable text, resources, templates and prompts
+- **F119** 9 · Cross-surface issue reads, writes, conflicts and MCP replay checks
+- **F120** 9 · Preserve full legacy tool schemas, authorization and idempotency
+- **F121** 9 · Preserve every domain fact, subscription and payload contract
+- **F122** 10 · Automatic CSV mapping, validation, preview, atomic deduplicated issue import and checkpoint
+- **F123** 10 · Persist, inspect, resume and reconcile import runs
+- **F124** 10 · Live Linear migration of identities, identifiers, graph, history and files
+- **F125** 10 · Portable Linear export, retrieval and cleanup
+- **F126** 11 · Store encrypted integration credentials and list metadata
+- **F127** 11 · Outbound signed delivery, retry and delivery history
+- **F128** 11 · Edit, pause, rotate webhook secrets and retry individual deliveries
+- **F129** 11 · Authenticate GitHub and GitLab callbacks and associate issue keys
+- **F130** 11 · GitHub merge completion and history consistency
+- **F131** 11 · Slack integration
+- **F132** 11 · Authenticated email-to-issue intake
+- **F133** 11 · Sentry event intake
+- **F134** 11 · SCIM discovery, user lifecycle and groups
+- **F135** 11 · SCIM cross-workspace duplicate error contract
+- **F136** 11 · Workspace-configured GitHub, Google and generic OIDC sign-in
+- **F137** 12 · Profile editing
+- **F138** 12 · Personal data export completeness and privacy
+- **F139** 12 · Erasure and successor ownership contract
+- **F140** 12 · Workspace controls and stale-write rejection
+- **F141** 12 · Retention, recovery holds and daily maintenance
+- **F142** 12 · Health, job and event listing and explicit queue drain
+- **F143** 12 · Administration across reporting, imports, automation and governance
+
+### Phase 5 · Desktop and clients
+
+Make the web interface usable from the installed shell, browsers, coding-agent hosts and editor. Preserve navigation and interaction semantics across clients. `docs/desktop-plan.md:114`
+
+- **F144** Serve React SPA with route splitting, Query cache, shared client and authenticated cross-device refresh
+- **F145** Team shell, persisted appearance, search palette, shortcuts and responsive navigation
+- **F146** Legacy canonical links and replacement routes
+- **F147** Resolve bundled SPA, start embedded server and create main WebView
+- **F148** Tray, hide-on-close and switchable background execution
+- **F149** Start-at-login setting and plugin wiring
+- **F150** Native notifications
+- **F151** Global quick capture shortcut, window and issue creation
+- **F152** Single instance, restored window state, menus, navigation and additional windows
+- **F153** Open a specific issue from a verk URI
+- **F154** Native file dialogs and OS file drops
+- **F155** Configure Cursor, Claude, Codex, VS Code and Windsurf MCP
+- **F156** Clean Windows acceptance of all native behaviors
+- **F157** VS Code SecretStorage migration, sign-in, create and open issue command wiring
+- **F158** SDK transport, timeout, cancellation, conflict handling and 69 manifest operations
+- **F159** Fully typed SDK operation contracts and live integration suite
+
+### Phase 6 · Reliability and quality
+
+Protect data through failures and upgrades. Measure latency, security, recovery and accessibility and retain reproducible evidence. `docs/desktop-plan.md:120`
+
+- **F160** Mandatory Rust formatting, lint and workspace test gates
+- **F161** Crash and power-loss durability
+- **F162** Encrypted PostgreSQL snapshot and object archive with manifest verification and fresh-target restore
+- **F163** CLI restore over an existing offline installation
+- **F164** Manual backup from Settings
+- **F165** PostgreSQL migration checksums, idempotence, backup prerequisite and future-version refusal
+- **F166** Enforce measured release performance budgets
+- **F167** Authorization matrix across all credential, role, resource and transport combinations
+- **F168** Repeatable webhook and secret-redaction test gates
+- **F169** Team diagnostics JSON, ZIP, logs and final security review
+- **F170** Both themes, keyboard, zoom, motion, contrast and assistive technology
+- **F171** CI matrices and retained evidence
+- **F172** Reject incomplete tasks, parity and release evidence
+
+### Phase 7 · Final solo desktop release
+
+Distribute approved signed builds, validate upgrades and recovery, preserve agent and client compatibility and retire the former web runtime. The release exit requires every inventory row to have an accepted disposition. `docs/desktop-plan.md:124`
+
+- **F173** Signed updater discovery, platform manifest and authenticity checks
+- **F174** Back up, download and install an available update
+- **F175** Capture the old database before upgrading
+- **F176** Offline rollback, sidecar preservation and binary recovery
+- **F177** macOS signing, notarization and DMG qualification
+- **F178** Windows NSIS and MSI Authenticode signing
+- **F179** DEB and AppImage metadata, checksums and provenance
+- **F180** Signed clean-install, upgrade, rollback, link and uninstall matrix
+- **F181** Desktop orientation, data locations and agent quickstart
+- **F182** Keep CLI, SDK and operator procedures synchronized
+- **F183** Remove active Next.js, Prisma, Docker, Vercel and web service entry points
+- **F184** Freeze, approve, distribute and monitor a releasable candidate
+- **F185** Close every legacy contract by test, reviewed replacement or accepted gap
+
+### Phase 8 · Organizations and enterprise controls
+
+Apply identity, delegated administration and policy across two isolated workspaces after solo release. This is a delivery track over existing checks. The personal installation still has one Google owner. T116 depends on both organization delivery and earlier identity and quality work (`docs/status/IMPLEMENTATION_PLAN.md:2411-2494`).
+
+- **T113** Enforce private-team policy, delegated roles and credential revocation across organizations (F216, F134)
+- **T114** Add multi-workspace private-team policy, domain restrictions and delegated roles to workspace directory (F216)
+- **T115** Expose organization sign-in, private-team policy and credential administration (F216)
+- **T116** Qualify all eight open organization checks across two isolated workspaces (F016, F018, F099, F114, F131, F134, F136, F167)
+
+### L0 · Baseline and consumer inventory
+
+Capture representative source behavior, integrations, permissions and rehearsal environments. Remove importer and contract-validation failures before canaries. `docs/linear-master-plan.md:161`
+
+- **F186** Reference capture, consumer inventory and environment separation — Restore authorized live Verk MCP connectivity and verify the intended target workspace · Capture Linear workspace configuration, settings, workflows, shortcuts and permission boundaries · Capture representative light and dark screenshots for desktop and mobile · Pin the Linear SDK, GraphQL schema and MCP tool definitions · Inventory existing integrations and client operations · Build a versioned feature and contract comparison framework · Establish separate development, integration-test and migration-rehearsal environments · Record current database schema, deployment configuration and performance measurements
+- **F187** Importer corrections and read-only canaries — Correct the four invalid Linear import queries · Resolve ZIP export response typing · Handle nullable project references in document export · Register the Linear export endpoint in OpenAPI · Eliminate failing regression tests · Add automated GraphQL document validation against the pinned external schema
+
+### L1 · Domain fidelity
+
+Preserve workspace boundaries, team hierarchy, workflow identity, archival semantics and cross-platform mappings. `docs/linear-master-plan.md:195`
+
+- **F188** Workspace identity, nested teams, common labels and cross-team portfolio — Workspace-wide identity and membership · Public, private and nested teams · Historical team identifiers and aliases · Guest and project-specific permissions · Workspace and team labels · Cross-team projects · Multiple initiatives per project · Team-specific workflow and estimation settings · Workspace-level views and preferences
+- **F189** Exact workflow identity, duplicate and intake semantics
+- **F190** Distinct archive, deletion, automated closing and recovery semantics — Separate archived status from soft-deleted status · Preserve archived issues until explicitly removed through authorized retention behavior · Implement Recently deleted recovery · Apply the 30-day deletion window to eligible deleted records · Implement configurable automatic closing and archiving · Preserve historical state transitions · Prevent maintenance jobs from purging archived work · Retain offline deletion tombstones
+- **F191** Compatibility schema and operational source mapping
+
+### L2 · Migration and recovery
+
+Reconstruct the source graph and history, account for files and attribution, repeat the import without duplicate effects and restore independently. `docs/linear-master-plan.md:269`
+
+- **F192** Source discovery, manifest, graph import and cutover
+- **F193** Source attribution, idempotency, checkpoints and deltas — Preserve original identifiers, source UUID mappings and historical timestamps · Preserve source attribution without inventing authors or granting access · Reject number collisions during strict migration · Import archived work safely · Preserve nested comments and reactions · Preserve cross-team issue relationships · Import project documents, attachments and embedded assets · Preserve custom views, templates, settings and automation configuration wherever exposed · Page every collection independently · Handle source API rate limits and complexity limits · Support cancellation, pause, retry and restart · Resume child imports without skipping partially imported records · Prevent notifications, webhooks and automations during historical replay · Reconcile changed, moved and deleted source records before cutover
+- **F194** Migrate embedded media and rewrite references with checksums — Process inline media independently of attachment collections · Download authorized source assets through server-side storage services · Record file size, MIME type and content digest · Rewrite embedded references to authorized Verk routes · Retain external links to third-party resources · Report inaccessible, missing or oversized files individually
+- **F195** Interoperable export and complete workspace recovery
+
+### L3 · Developer compatibility
+
+Run captured GraphQL, SDK, MCP and webhook workflows against Verk including denials, pagination and retries. `docs/linear-master-plan.md:356`
+
+- **F196** Workspace GraphQL, Relay filters and compatible mutations — Viewer, organization, teams and users · Issues, states, labels and searchable connections · Comments, attachments and reactions · Projects, milestones, updates and dependencies · Initiatives, cycles and documents · Customers, releases and custom views · Notifications, subscriptions and webhooks · Corresponding creation, update, deletion and batch operations
+- **F197** Pinned upstream SDK drop-in acceptance — Query validation · Response structures · Pagination · Mutation effects · Error behavior · Access restrictions · Rate-limit handling · Nested relationships
+- **F198** Tool, resource, identifier and sharing compatibility — Issue discovery, creation and modification · Human-readable identifiers · Additive and replacement label operations · Comment editing and threaded discussions · Team and workspace discovery · Statuses, cycles and milestones · Documents and content patches · Attachments and uploads · Templates and saved views · Notifications · Status updates · Releases · Reviews and review criteria · Agent skills and documentation · Permission-sensitive sharing
+- **F199** Dual-format webhook contracts and replay reliability — `Linear-Delivery` · `Linear-Event` · `Linear-Signature` · `Linear-Timestamp` · Actor identity · Resource-specific payloads · Previous field values · Organization and webhook identifiers · Resource subscriptions · Signed delivery and replay protection · Retry scheduling and delivery diagnostics
+
+### L4 · Daily issue management
+
+Match routine creation, editing, navigation, filtering and keyboard operations at realistic collection sizes. `docs/linear-master-plan.md:460`
+
+- **F200** Rich multi-property composer, templates and automatic drafts — Team and template selection · Rich descriptions · Property popovers · Labels and label groups · Parent issues and sub-issues · Cycles, projects and milestones · Attachments and image paste · Automatic drafts · Create more · Keyboard submission · Recurring issues · Offline creation and recovery
+- **F201** Full issue detail navigation, rich editing, hierarchy and lifecycle — Breadcrumb navigation · Previous and next issue navigation · Editable issue properties · Rich description editing · Unified activity and discussion feed · Threaded comments and reactions · File previews · Subscriber management · Related and blocking issues · Parent and sub-issue hierarchy · Linked pull requests and commits · Move between teams · Duplicate, convert, archive, delete and restore actions · Copy identifier, URL, branch and Markdown reference
+- **F202** Virtualized tables, swimlanes, nested filtering and display defaults — Virtualized rendering · Multi-selection and range selection · Bulk actions and contextual menus · Nested filter groups · Multiple filter values and operators · Saved filters and shared views · Grouping and subgrouping · Board swimlanes · Column and property visibility · Completed-issue windows · Empty-group preferences · Personal and team defaults · Table and timeline layouts · Keyboard-based navigation and movement
+- **F203** Two keyboard maps and complete shortcut registry — Linear-compatible keymap, default for new accounts · Classic Verk keymap, available through account preferences
+
+### L5 · Personal work and planning
+
+Coordinate notifications, private work queues, triage, cycles, project portfolios and shared knowledge on the same underlying records. `docs/linear-master-plan.md:558`
+
+- **F204** Priority inbox, reminders, grouping and multi-channel notifications — Priority and standard inbox · Read and unread management · Snooze and automatic resurfacing · Reminders · Notification grouping · Assignment and subscription triggers · Mention notifications · Keyboard actions · Contextual issue editing · Email, browser and device preferences
+- **F205** Four personal work tabs and independent display preferences — Assigned · Created · Subscribed · Activity
+- **F206** Assignment, wake-up, required properties and SLA triage — Team-level enablement · Triage ownership and responsibility schedules · Assignment and routing rules · Accept, decline, duplicate and snooze · Automatic wake-up after relevant new activity · Required-property rules · SLA-based prioritization · Optional AI suggestions
+- **F207** Automatic cycles, exceptions, capacity and burndown — Configurable schedules · Start weekday and timezone · Upcoming cycle generation · Cooldown periods · Automatic assignment rules · Carryover and rollover · Capacity planning · Historical scope changes · Burndown and completion analysis · Paused cycles and exceptional dates
+- **F208** Nested portfolio, timelines, status updates and Pulse — Multi-team projects · Multiple initiative associations · Project lifecycle and custom statuses · Milestones and target dates · Project dependencies · Project health · Progress calculations · Project and initiative updates · Nested initiatives · Portfolio views · Roadmap and timeline editing · Update reminders · Subscription and Pulse distribution
+- **F209** Nested knowledge, real-time editing, embeds and export — Personal documents · Team and workspace documents · Project and initiative documents · Nested pages · Collaborative editing · Comments and inline discussions · Revisions and restoration · Sharing and access control · Document templates · Embeds, attachments and cross-references · Export and printing
+
+### L6 · Business workflows
+
+Connect customer needs to delivery, reporting, automation and external systems without relying on Linear. `docs/linear-master-plan.md:654`
+
+- **F210** Customer demand aggregation and communication — Customer organizations and contacts · Tier and revenue attributes · Customer-to-issue and project relationships · Request history and priority · Demand aggregation · Customer-impact filtering · Customer-facing progress updates
+- **F211** Release stages, commit attribution and deployment history — Continuous and scheduled pipelines · Pipeline stages · Release ownership · Commit and issue attribution · Issue-based release tracking · Release notes · Release history · Deployment integration
+- **F212** Interactive metrics, shared dashboards and scheduled reports — Interactive charts · Custom metrics · Saved reports · Shared dashboards · Historical snapshots · Cycle and lead time · Throughput · Workload and estimate distribution · SLA compliance · Project and initiative progress · Customer demand · Scheduled report delivery
+- **F213** Nested automation designer, dry runs, priority and recovery — Trigger, condition and action configuration · Nested conditions · Scheduled execution · Issue, project and cycle transitions · Notifications and integrations · Rule priorities · Execution history · Dry runs · Loop prevention · Idempotency and failure recovery
+- **F214** Connector ecosystem, diagnostics and replay
+
+### L7 · Navigation and administration
+
+Keep migrated URLs useful and provide consistent administration, visual behavior and operator readiness. Hosted web certification is retained for historical comparison. `docs/linear-master-plan.md:727`
+
+- **F215** Canonical workspace URLs, alias preservation and migration redirects — `/{workspace}/issue/{identifier}/{slug}` · `/{workspace}/team/{key}/all` · `/{workspace}/team/{key}/active` · `/{workspace}/team/{key}/backlog` · `/{workspace}/team/{key}/triage` · `/{workspace}/inbox` · `/{workspace}/my-issues/{tab}` · `/{workspace}/project/{slug-id}` · `/{workspace}/cycle/{id}` · `/{workspace}/view/{slug-id}` · `/{workspace}/document/{slug-id}` · `/{workspace}/settings`
+- **F216** Administrative policies, identity, credentials and operator console — Workspace and team administration · Invitations and membership approval · Private-team management · Guest permissions · Domain restrictions · Sessions and device management · OAuth applications · Personal, workspace and service-account credentials · SAML and SCIM · Audit logs · Security settings · Data retention · Backup and restore · Migration history · Integration diagnostics · System health and background jobs
+- **F217** Visual consistency and inclusive states — Consistent navigation and sidebar behavior · Compact issue rows · Predictable popovers · Consistent typography · Accessible focus indicators · Responsive properties and dialogs · Light and dark themes · Loading, empty, offline, permission and error states
+- **F218** Production web certification under the former hosting model — All P0 migration and integrity blockers pass · All customer-required web workflows pass · All active integrations are verified · No unresolved permissions discrepancy exists · Performance and accessibility budgets pass · Backup and rollback are demonstrated · Out-of-scope advanced workflows remain explicitly documented
+
+### L8 · Asks, reviews and integrations
+
+Turn external requests and code review into attributable, authorized workflows. Manage provider installation, consent, revocation and troubleshooting. `docs/linear-master-plan.md:808`
+
+- **F219** Asks portals, request discussions and approvals — Request forms and templates · Public and authenticated submission portals · Slack and email submission · Customer and internal requester identities · Configurable routing · Triage and SLA rules · Request discussions · Progress notifications · Approval flows · Requester-accessible status pages · Administrative controls and audit history
+- **F220** Provider-authorized code reviews — Pull request discovery · Repository authorization · Review inbox · Diff visualization · File navigation · Threaded review comments · CI status · Reviewer assignment · Review criteria · Approval and change-request workflows · Issue linking · Merge eligibility · Review history
+- **F221** Integration manifests, extension catalog, health and revocation — OAuth application registration · Scoped permissions · Integration manifests · Outbound events · Supported extension points · Developer documentation · Locally managed integration catalog · Health monitoring and revocation
+
+### L9 · AI and development agents
+
+Use permission-aware context, explicit model policy, isolated execution, review and human control. Keep ordinary workflows available without a model. `docs/linear-master-plan.md:865`
+
+- **F222** AI gateway, retrieval, drafting, suggestions, summaries and spending controls — Natural-language issue search · Natural-language filters · Summaries · Duplicate suggestions · Triage recommendations · Issue drafting · Project updates · Document assistance · Workspace question answering · Permission-aware retrieval · Suggested automations · Configurable spending and usage limits
+- **F223** Isolated coding jobs, validation and human-reviewed PR delivery — Disposable execution environments · Explicit repository allowlists · Per-task credentials with minimum permissions · Restricted network access · Time, resource and spending limits · Execution cancellation · Redacted logs · Human review requirements · Complete audit history · Administrator emergency disablement
+- **F224** Review agent, criteria, findings and human resolution — Analyze eligible pull requests · Apply administrator-defined criteria · Identify actionable findings · Reference relevant issue requirements · Suggest tests and improvements · Support human dismissal and resolution · Preserve review history and attribution
+- **F225** Installable agent skills, delegation, approvals and results
+
+### L10 · Installed clients
+
+Qualify desktop and browser behavior across platforms. The master plan also describes mobile capabilities, explicitly excluded by the current desktop decision. `docs/linear-master-plan.md:949`
+
+- **F226** Desktop and browser platform qualification — Workspace server selection · Secure authentication · Native notifications · Deep links · Keyboard integration · Application menus · Multiple windows · File handling · Offline caching and synchronization · Signed updates · Crash diagnostics
+- **F227** Android and iOS, touch, share, push, camera and background sync — Responsive navigation · Touch-optimized issue editing · Quick issue creation · Camera and file attachments · Share-to-Verk · Push notifications · Deep links · Offline drafts and queued edits · Secure session storage · Background synchronization within platform limits
+
+### L11 · Final enterprise certification
+
+Verify independence from Linear for every supported dimension, including recovery, security, scale and operation. Optional organizational usage controls are in scope. Commercial SaaS billing is separate. `docs/linear-master-plan.md:1000`
+
+- **F228** Enterprise performance, isolation, resilience and final certification — Multi-workspace isolation · Large workspace performance · High-volume job processing · Database indexing and query optimization · Horizontal application scaling · Storage lifecycle management · Backup automation · Disaster recovery · Monitoring and alerting · Security review · Accessibility validation · Internationalization readiness · Version upgrades · Compatibility migration documentation · Operator and developer manuals
+- **F229** Optional entitlements and organizational usage administration
+
+### Personal workspace and source-control milestones
+
+These smaller checks explain which parts of the broader rows work. The numbers in parentheses are the parent rows used for counting. A working code path and a live release trial have different exit criteria.
+
+#### Trusted devices and recovery
+
+The operating contract comes from `docs/cloud.md:3-45,47-73` and ADR 0029. The expected sequence is Google sign-in, URL validation, one-time storage authorization, owner setup and a second machine resuming the same installation.
+
+| Capability | Status | Implementation evidence and remaining work |
 | --- | --- | --- |
-| Founding vision and original ship plan | Minimal self-hosted tracker, teams, roles, issues, board, cycles, MCP and one-click hosted deployment. Then feature specs, test matrix and release gates. | `docs/process/vision.md:5-20`, `docs/process/ship-plan.md:23-142,734-837`. Deployment changes in ADR 0028. |
-| November feature plan | 1 planning depth → 2 presence and GitHub → 3 Slack and Asks → 4 small agent → 5 directory. | `docs/process/plans/2026-11-13-verk-remaining-linear-features.md:43-166`. Compare L5–L6 and L8–L9. |
-| Drop-in milestones | M0 capture, M1 model, M2 workspace/cycles, M3 navigation, M4 daily UX, M5 APIs, M6 migration, M7 planning and M8 visual quality. | `docs/linear-dropin-plan.md:192-204`. Compare L0–L7. |
-| Replacement plan | 0 decisions, 1 lossless migration, 2 API compatibility, 3 daily UX, 4 planning and settings, 5 links and visuals, 6 hardening and cutover. | `docs/linear-replacement-plan.md:140-220`. Compare L0–L7 and L11. |
-| Remaining work | 01 foundation, 02 migration, 03 APIs and daily use, 04 business, 05 integrations, 06 Asks, Reviews and AI, 07 clients, 08 rehearsal and 09 transition. | `docs/linear-remaining-development.md:88-957`, `docs/linear-remaining-tasks.md:13-23,81-1051`. The CSV carries 495 open-at-baseline items, 407 development, 85 verification and 3 transition. |
-| Supplemental implementation sequence | Scope and evidence, shared contracts, backend breadth, SDK, client journeys, hardening and distribution. | `.kilo/plans/1798207940609-complete-phases-4-7.md:24-182`. Compare D1, D3–D7. |
-| Root roadmap | 001 validator, 002 SQLx, 003 Rust checks, 004 SCIM, 005 erasure, 006 local webhook tests, 007 baseline, 008 classify contracts, 009 cross-surface harness, 010 reference fixtures. | `PLAN.md:26-35`. See F012, F160, F135, F139, F168, F002–F004 and F009–F010. |
+| Private desktop and CLI launch, state, PKCE, nonce and verified subject (F035) | ✅ Done | `crates/cli/src/main.rs:88-106`, `crates/server/src/setup.rs:95-118,190-217`, `crates/services/src/google.rs:47-125`, `ui/src/components/CloudGate.tsx:8-36,65-104` |
+| Database ownership, TLS, notification probe, empty schema and checksums (F023, F025) | ✅ Done | `crates/db/src/pool.rs:32-65,134-168,179-254`, `crates/services/src/cloud.rs:141-189,213-231` |
+| Bucket URL, path-style or virtual-hosted endpoint, probe and encrypted configuration (F025, F051) | ✅ Done | `crates/services/src/storage.rs:25-135`, `crates/services/src/cloud.rs:160-176,213-230` |
+| Matching owner and bucket, app-data key, manual fallback and remembered session (F035–F036) | ✅ Done | `crates/services/src/cloud.rs:82-119,129-139,191-211,242-266`, `crates/services/src/google.rs:155-233` |
+| Authenticated change feed, periodic refresh and reconnect (F144) | ✅ Done | `crates/db/postgres/0002_notifications.sql:1-12`, `crates/server/src/setup.rs:26-60`, `ui/src/components/CloudGate.tsx:192-211` |
+| Infrastructure, backup, recovery export and disconnect (F036, F164) | ✅ Done | `ui/src/pages/AccountPage.tsx:96`, `ui/src/components/Infrastructure.tsx:12-45`, `crates/desktop/src/lib.rs:778-830`, `crates/server/src/setup.rs:251-270`. Full quit is required to reconnect per `docs/cloud.md:11`. |
+| Snapshot, session exclusion, digest checks, fresh restore and provider credential reset (F162, F175) | ✅ Done | `crates/services/src/backup.rs:155-184,251-287,306-384`, `crates/services/src/cloud.rs:116-119`. A failed restore can leave partial destinations. |
+| Hosted services and two real machines, lost key, denial and restart trials (F161, F180) | ❓ Unknown | `ui/e2e/cloud-setup.spec.ts:22-46` mocks setup and `crates/services/src/cloud.rs:281-288` marks the recovery test ignored. No live results for this commit were located. |
 
-<details>
-<summary>Historical 55-task crosswalk at 16773e3</summary>
+#### GitHub delivery phases 0–7
 
-Use `git show 16773e3:docs/status/IMPLEMENTATION_PLAN.md` to reproduce these historical lines. The [current plan](IMPLEMENTATION_PLAN.md) has 136 tasks. The feature rows below show their current task IDs.
+The plan recommends a read-only public release through G3. Further work is conditional. Each line below points to the corresponding exit test in `docs/integrations/github-desktop-plan.md:143-169`. The actual integration reaches several later features while earlier qualification is outstanding. Parent checks are F123, F129–F130, F169, F214 and F220.
 
-| Phase | ID | Task | IMPLEMENTATION_PLAN.md line | Checks |
-| --- | --- | --- | --- | --- |
-| 1 | FND-001 | Record authoritative audit inputs and accepted scope | 29 | F003 |
-| 1 | FND-002 | Generate the current Axum route inventory | 51 | F005 |
-| 1 | FND-003 | Generate the row-level parity ledger | 73 | F004 |
-| 1 | FND-004 | Make OpenAPI exhaustive and route-backed | 96 | F056 |
-| 1 | FND-005 | Generate shared TypeScript contracts from canonical schemas | 117 | F057 |
-| 1 | FND-006 | Add contract drift and generated-file checks | 140 | F012 |
-| 1 | FND-007 | Restore pinned Linear contract fixtures | 162 | F006 |
-| 1 | FND-008 | Establish UI unit and component test infrastructure | 185 | F007 |
-| 1 | FND-009 | Establish deterministic browser journey infrastructure | 208 | F008 |
-| 1 | FND-010 | Pin status-to-plan coverage validation | 232 | F012 |
-| 2 | SUR-001 | Snapshot and test the full GraphQL schema | 254 | F115, F116 |
-| 2 | SUR-002 | Snapshot MCP tools, schemas, annotations, and toolsets | 275 | F117, F120 |
-| 2 | SUR-003 | Complete MCP resources, prompts, and discovery | 296 | F118 |
-| 2 | SUR-004 | Add cross-surface service parity tests | 317 | F119 |
-| 2 | SUR-005 | Verify webhook and domain-event inventories | 336 | F121 |
-| 3 | JOB-001 | Define job payloads, outcomes, and disabled-provider semantics | 359 | F043, F044 |
-| 3 | JOB-002 | Implement search document repair | 380 | F045 |
-| 3 | JOB-003 | Implement document embedding with explicit provider configuration | 400 | F046 |
-| 3 | JOB-004 | Implement team embedding fan-out and deduplication | 421 | F047 |
-| 3 | JOB-005 | Implement knowledge review reminders | 440 | F048 |
-| 3 | JOB-006 | Implement stale knowledge detection | 460 | F049 |
-| 3 | JOB-007 | Implement safe revision compaction | 480 | F050 |
-| 4 | BE-001 | Close team, workspace, invite, membership, and control contracts | 502 | F058–F062, F140 |
-| 4 | BE-002 | Complete workflow, triage-rule, and automation behavior | 525 | F076–F080 |
-| 4 | BE-003 | Complete saved-view filters, favorites, and personal issue views | 547 | F081–F084 |
-| 4 | BE-004 | Complete planning detail and portfolio operations | 569 | F086–F094 |
-| 4 | BE-005 | Implement phase-template CRUD and instantiation | 592 | F090 |
-| 4 | BE-006 | Complete knowledge ACLs, search, page, review, and export contracts | 614 | F095–F099 |
-| 4 | BE-007 | Fix knowledge share-link creation and revocation | 636 | F098 |
-| 4 | BE-008 | Complete customer, contact, request, intake, progress, and inbox contracts | 658 | F100–F105 |
-| 4 | BE-009 | Complete analytics, flow, dashboard, report, export, and audit contracts | 681 | F106–F110 |
-| 4 | BE-010 | Complete agent context snapshots, proposals, and public API contracts | 704 | F111–F114 |
-| 4 | BE-011 | Complete CSV and Linear import/export workflows | 727 | F122–F125 |
-| 4 | BE-012 | Complete SCIM and integration administration contracts | 749 | F126–F135 |
-| 4 | BE-013 | Implement SAML login, passkeys, and social/OIDC sign-in | 771 | F016, F018, F136 |
-| 4 | BE-014 | Complete privacy, governance, controls, and diagnostics contracts | 794 | F137–F143 |
-| 5 | CLI-001 | Synchronize the TypeScript SDK with canonical OpenAPI | 819 | F158, F159 |
-| 5 | CLI-002 | Secure and test the VS Code extension | 841 | F157 |
-| 5 | CLI-003 | Build team, workflow, view, and settings SPA journeys | 863 | F062, F077, F084 |
-| 5 | CLI-004 | Build planning, phase-template, and release SPA journeys | 885 | F086–F094 |
-| 5 | CLI-005 | Build knowledge and public-sharing SPA journeys | 907 | F095–F099 |
-| 5 | CLI-006 | Build customer, reporting, agent, import, and governance SPA journeys | 929 | F100–F114, F143 |
-| 5 | CLI-007 | Add SPA accessibility and Lighthouse evidence | 952 | F170 |
-| 5 | CLI-008 | Add desktop native unit seams and packaged smoke tests | 973 | F147–F156 |
-| 6 | QA-001 | Enforce the complete CI verification matrix | 997 | F171 |
-| 6 | QA-002 | Add cross-surface authorization matrices | 1017 | F167 |
-| 6 | QA-003 | Add representative migration-upgrade fixtures | 1036 | F165 |
-| 6 | QA-004 | Retain security, redaction, backup, recovery, and performance evidence | 1056 | F161–F169 |
-| 6 | QA-005 | Gate release readiness on a zero-unexplained-gap ledger | 1078 | F172, F185 |
-| 7 | REL-001 | Configure the Tauri updater and signed manifests | 1100 | F173, F174 |
-| 7 | REL-002 | Configure macOS signing and notarization | 1122 | F177 |
-| 7 | REL-003 | Configure Windows Authenticode signing | 1142 | F178 |
-| 7 | REL-004 | Verify Linux packages, metadata, and checksums | 1162 | F179 |
-| 7 | REL-005 | Run fresh-install, upgrade, rollback, deep-link, and uninstall smoke tests | 1182 | F180 |
-| 7 | REL-006 | Document release cutover and rollback decision | 1202 | F184 |
+| Phase and goal | Status | What is connected and what remains |
+| --- | --- | --- |
+| G0 · Prove app permissions and multi-device rotation, line 149 | ❓ Unknown | `crates/server/tests/github_desktop_contract.rs:42,311` uses a mock. No live organization, private repository or two-device permissions record was found. |
+| G1 · Owner-only connect, installation selection, refresh, mapping and disconnect, line 150 | ✅ Done | `crates/db/postgres/0003_github_desktop.sql:1-40`, `crates/server/src/route_catalog.rs:437-449`, `crates/services/src/github/mod.rs:198-262`, `crates/services/src/github/auth.rs:130,201,539,807,1143`, `ui/src/components/GitHubIntegrationPanel.tsx:239,416`. Live rotation belongs to G0. |
+| G2 · Poll, catch up, suggest, link and monitor, line 151 | ✅ Done | `crates/server/src/lib.rs:170-189`, `crates/services/src/github/sync.rs:501,911,959,1027`, `crates/services/src/github/linking.rs:117,298,645,768,800,833`, `ui/src/pages/IssuesPage.tsx:1374`, `ui/src/components/IssueDevelopmentPanel.tsx:170-227`. Three-page real-device replay remains a rollout check. |
+| G3 · Read-only review and CI summaries, protected data, release rehearsal, line 152 | 🔄 Partial | `crates/services/src/github/sync.rs:1848,1932`, `crates/services/src/github/mod.rs:172,262,278`, `crates/services/src/backup.rs:377`, `ui/e2e/github-desktop.spec.ts:1-28`. Missing private-repo force-push, revocation, Google-only regression and platform acceptance results. |
+| G4 · Opt-in status mapping, required PRs, simulation, opt-out and override, line 153 | ✅ Done | `crates/server/src/route_catalog.rs:456-461`, `crates/services/src/github/linking.rs:864,915`, `crates/services/src/github/policy.rs:109,264,427,762,968`, `crates/services/src/issues.rs:1047`, `ui/src/components/GitHubIntegrationPanel.tsx:593-614`. Provider-side rehearsal still applies. |
+| G5 · Dashboard, delivery chain and notifications, line 154 | 🔄 Partial | `crates/services/src/github/client.rs:671-762`, `crates/services/src/github/sync.rs:1315,1628`, `crates/services/src/github/reporting.rs:79,160-204`, `ui/src/components/GitHubIntegrationPanel.tsx:1559-1580`. Deployment signals and counts exist. Complete standalone commit, branch, release, Actions and deduplicated follow-up feeds were not found. |
+| G6 · One-way issue import, provenance, retries and flow metrics, line 155 | 🔄 Partial | `crates/services/src/github/reporting.rs:210-264,444-568` and `crates/server/tests/github_desktop_contract.rs:1060-1125` cover atomic issue imports and retries. Cycle and first-review metrics remain incomplete. |
+| G7 · Explicit outbound consent, create branch, publish issue and comment, line 156 | ⏳ Pending | `crates/server/src/route_catalog.rs:437-461` and `crates/services/src/github/client.rs:606-762` expose reads and local actions. No matching provider-write workflows were found. Bidirectional ownership and loop prevention are deferred by design. |
 
-</details>
+#### Other SCM providers
 
-<details>
-<summary>Full historical requirement index — 436 product items, 65 QA tasks, 31 rollout tasks and 9 governance tasks</summary>
+The scope comes from `docs/integrations/scm-desktop.md:5-32`. The three providers share F214. They use the same owner gate, normalized change requests, mapped-team references and policies. Implementation is present for the following paths. The live-provider acceptance status remains **❓ Unknown** for all three. The server contract starts a mock (`crates/server/tests/scm_providers_contract.rs:33,347`) and the UI test uses fixture cards (`ui/src/components/ScmProvidersPanel.test.tsx:158-230`).
 
-Each bullet below preserves an individual requirement from `docs/linear-task-list.md`. The ID identifies its phase and the adjacent number is the source line. The F number links each requirement to its broader acceptance group. The 541 lines are criteria for those groups. An incomplete group can include working parts. Previous web-era status labels do not transfer to the Rust build.
+- **GitLab, including configured self-hosted origins** — ✅ Done for client configuration, repository discovery, MR, approval and pipeline normalization. See `crates/services/src/scm/mod.rs:68-79` and `crates/services/src/scm/client.rs:636,794,1271`.
+- **Bitbucket Cloud** — ✅ Done for client configuration, repository, PR, participant and build-state normalization. See `crates/services/src/scm/mod.rs:84-94` and `crates/services/src/scm/client.rs:675,943,997,1362`.
+- **Azure DevOps Services** — ✅ Done for tenant configuration, device or browser authorization, project repositories, PRs and reviewer state. See `crates/services/src/scm/mod.rs:98-110`, `crates/services/src/scm/client.rs:724,1107,1431` and `ui/src/components/ScmProvidersPanel.tsx:262-263,716-719`.
+- **Shared lifecycle** — ✅ Done for schema, callback and session routes, credential coordination, mapping, polling, manual references, policy preview and restore reset. See `crates/db/postgres/0004_scm_providers.sql:6-173`, `crates/server/src/route_catalog.rs:464-483`, `crates/services/src/scm/auth.rs:141,304,778,1017,1338,1429`, `crates/services/src/scm/sync.rs:283,636,693`, `crates/services/src/scm/linking.rs:47,211,431`, `crates/services/src/scm/policy.rs:759,843`, `crates/services/src/github/linking.rs:572-576`, `ui/src/pages/SettingsHubPage.tsx:378` and `ui/src/components/ScmProvidersPanel.tsx:255,329,529,554`.
 
+### Earlier plans and overlapping scope
 
-**0 — Reference capture and engineering foundation**
-
-- 0.01 · L63 · F186 · D02 — Restore live MCP connectivity and verify the target workspace (D00)
-- 0.02 · L64 · F186 · D02 — Capture workspace configuration, settings, workflows, shortcuts, permission boundaries
-- 0.03 · L65 · F186 · D02 — Capture light and dark screenshots, desktop and mobile
-- 0.04 · L66 · F186 · D02 — Pin the Linear SDK at a recorded version
-- 0.05 · L67 · F186 — Pin the Linear GraphQL schema by digest
-- 0.06 · L68 · F186 · D02 — Pin the Linear MCP tool definitions
-- 0.07 · L69 · F186 · D02 — Inventory integrations and client operations (D00)
-- 0.08 · L70 · F186 · D02 — Versioned feature and contract comparison framework
-- 0.09 · L71 · F186 · D03 — Separate development, integration-test and rehearsal environments
-- 0.10 · L72 · F186 · D03 — Record schema, deployment configuration and performance baseline
-- 0.11 · L73 · F186 · D02 — RUP as the first acceptance case, with sanitized fixtures
-- 0.12 · L74 · F187 — Correct the four invalid Linear import queries (Q00)
-- 0.13 · L75 · F187 — Resolve ZIP export response typing (G08)
-- 0.14 · L76 · F187 — Handle nullable project references in document export (G08)
-- 0.15 · L77 · F187 — Register the Linear export endpoint in OpenAPI (G08)
-- 0.16 · L78 · F187 — Eliminate failing regression tests (G08)
-- 0.17 · L79 · F187 — Validate importer documents against the pinned schema (Q00)
-- 0.18 · L80 · F187 · V01 — Run a read-only canary for every importer document
-- 0.19 · L81 · F187 · V01 — Exit gate: gates clean, seven selections, canaries, inventory
-
-**1 — Domain model and data integrity**
-
-- 1.01 · L93 · F188 · D04 — Workspace-wide identity and membership
-- 1.02 · L94 · F188 · D04 — Public, private and nested teams
-- 1.03 · L95 · F188 — Historical team identifiers and aliases
-- 1.04 · L96 · F188 · D04 — Guest and project-specific permissions
-- 1.05 · L97 · F188 · D04 — Workspace and team labels
-- 1.06 · L98 · F188 · D04 — Cross-team projects
-- 1.07 · L99 · F188 · D21 — `ProjectInitiative`: several initiatives per project
-- 1.08 · L100 · F188 · D05 — Team-specific workflow and estimation settings
-- 1.09 · L101 · F188 · D12 — Workspace-level views and preferences
-- 1.10 · L107 · F189 · D05 — Triage as an enabled, team-specific intake state
-- 1.11 · L108 · F189 · D05 — Backlog stays out of Triage when Triage is off
-- 1.12 · L109 · F189 · D05 — Todo: unstarted, with the team's default state read separately
-- 1.13 · L110 · F189 · D05 — In Progress: custom started columns keep order, color and start time
-- 1.14 · L111 · F189 · D05 — Done: completion history, reporting and reopen transitions
-- 1.15 · L112 · F189 · D05 — Canceled: UI spelling and the Linear type at the boundary (ADR 0018)
-- 1.16 · L113 · F189 · D05 — Duplicate: reserved system state linked to its canonical issue
-- 1.17 · L114 · F189 · D05 — The importer preserves state IDs, names, colors, order, defaults, transitions
-- 1.18 · L115 · F189 — Two-key reorder wire format and workflow-keyed columns preserved
-- 1.19 · L121 · F190 — Archived and deleted are separate statuses
-- 1.20 · L122 · F190 — Archived issues are kept until an authorized removal
-- 1.21 · L123 · F190 · D05 — Recently deleted: restore inside the recovery window (AT-05)
-- 1.22 · L124 · F190 — The 30-day window applies to deleted records only
-- 1.23 · L125 · F190 — Configurable automatic closing and archiving
-- 1.24 · L126 · F190 — State transitions survive archive, delete and restore
-- 1.25 · L127 · F190 — Maintenance never purges archived work (AT-04)
-- 1.26 · L128 · F190 — Offline deletion tombstones retained
-- 1.27 · L136 · F191 — `WorkspaceApiKey`
-- 1.28 · L137 · F191 · D07 — `ExternalIdentity`
-- 1.29 · L138 · F191 · D07 — `SourceMapping`
-- 1.30 · L139 · F191 · D07 — `ImportCheckpoint`
-- 1.31 · L140 · F191 · D07 — `ImportException`
-- 1.32 · L141 · F191 — `IssueStateHistory`
-- 1.33 · L142 · F191 — `IssueDeletion` extensions
-- 1.34 · L143 · F191 — `Reminder`
-- 1.35 · L144 · F191 — `RecurringIssue`
-- 1.36 · L145 · F191 · D16 — `SavedView` extensions
-- 1.37 · L146 · F191 — `Webhook` extensions
-- 1.38 · L147 · F191 · V01 — Exit gate: the invariants on every surface
-
-**2 — Complete migration and export engine**
-
-- 2.01 · L159 · F192 — Connect and authenticate
-- 2.02 · L160 · F192 · D07 — Discover the workspace and its capabilities
-- 2.03 · L161 · F192 · D07 — Validate source queries and permissions; the plan fails on any miss
-- 2.04 · L162 · F192 · D07 — Generate the migration manifest
-- 2.05 · L163 · F192 · D07 — Map identities and access before any content
-- 2.06 · L164 · F192 · D07 — Import teams, settings and workflow states
-- 2.07 · L165 · F192 · D08 — Import labels, cycles and planning objects
-- 2.08 · L166 · F192 · D08 — Import issues and their historical properties
-- 2.09 · L167 · F192 · D08 — Import comments, reactions and subscribers
-- 2.10 · L168 · F192 · D08 — Resolve relationships and dependencies
-- 2.11 · L169 · F192 · D09 — Transfer attachments and embedded media
-- 2.12 · L170 · F192 · D09 — Rewrite verified internal references
-- 2.13 · L171 · F192 · D10 — Reconcile all records and permissions
-- 2.14 · L172 · F192 · D10 — Apply the final delta
-- 2.15 · L173 · F192 · V02 — Verify and approve the cutover
-- 2.16 · L179 · F193 · D07 — Identifiers, source UUID mappings and timestamps preserved
-- 2.17 · L180 · F193 · D07 — Source attribution kept; no invented author, invite or grant (G04)
-- 2.18 · L181 · F193 — Number collisions rejected in a strict migration (G06)
-- 2.19 · L182 · F193 · D08 — Archived work imported safely
-- 2.20 · L183 · F193 · D08 — Nested comments and reactions preserved
-- 2.21 · L184 · F193 · D08 — Cross-team issue relationships preserved
-- 2.22 · L185 · F193 · D08 — Project documents, attachments and embedded assets imported
-- 2.23 · L186 · F193 · D08 — Custom views, templates, settings and automations imported where exposed
-- 2.24 · L187 · F193 · D08 — Every collection paged independently, children included (G02)
-- 2.25 · L188 · F193 · D08 — Rate and complexity limits: `Retry-After`, scheduled retries
-- 2.26 · L189 · F193 · D08 — Cancel, pause, retry and restart
-- 2.27 · L190 · F193 · D08 — Child imports resume without skipping partial records (AT-03)
-- 2.28 · L191 · F193 · D08 — No notification, webhook or automation fires during replay
-- 2.29 · L192 · F193 · D10 — Changed, moved and deleted source records reconciled before cutover
-- 2.30 · L193 · F193 · D07 — Crosswalk key: source system, workspace, resource type, source ID
-- 2.31 · L194 · F193 · D07 — Outcomes planned, running, paused, partial, failed, cancelled, imported, verified
-- 2.32 · L200 · F194 · D09 — Inline media processed apart from attachment rows (AT-01)
-- 2.33 · L201 · F194 · D09 — Authorized assets downloaded through `lib/object-storage`
-- 2.34 · L202 · F194 · D09 — Size, MIME type and content digest recorded
-- 2.35 · L203 · F194 · D09 — Embedded references rewritten to authorized Verk routes
-- 2.36 · L204 · F194 · D09 — External links to third parties retained
-- 2.37 · L205 · F194 · D09 — Inaccessible, missing and oversized files reported one by one
-- 2.38 · L211 · F195 · D11 — Interoperable export: Linear-shaped CSV, Markdown, attachments, manifest
-- 2.39 · L212 · F195 · D11 — Complete Verk backup: database, object storage, configuration, mappings
-- 2.40 · L213 · F195 · D11 — Large exports run as jobs, with manifests and integrity checks
-- 2.41 · L214 · F195 · V02 — A repeat import is a no-op (AT-02)
-- 2.42 · L215 · F195 · V02 — Exit gate: restoration demonstrated (AT-19)
-
-**3 — GraphQL, SDK, MCP and webhook compatibility**
-
-- 3.01 · L227 · F196 · D13 — `/api/graphql`: the Linear-compatible schema (ADR 0020)
-- 3.02 · L228 · F196 — `/api/teams/{teamId}/graphql`: the Verk schema, unchanged
-- 3.03 · L229 · F196 — `x-verk-schema: verk`: the native fallback
-- 3.04 · L230 · F196 · D13 — Workspace credentials, raw keys, OAuth bearers, revocation, rotation, team scope
-- 3.05 · L231 · F196 · D13 — `viewer`, `organization`, `teams`, `users`
-- 3.06 · L232 · F196 · D28 — `issues`, `workflowStates`, `issueLabels`, searchable connections
-- 3.07 · L233 · F196 · D28 — Comments, attachments, reactions
-- 3.08 · L234 · F196 · D28 — Projects, `projectMilestones`, updates, dependencies
-- 3.09 · L235 · F196 · D28 — Initiatives, cycles, documents
-- 3.10 · L236 · F196 · D28 — Customers, releases, custom views
-- 3.11 · L237 · F196 · D28 — Notifications, subscriptions, webhooks
-- 3.12 · L238 · F196 · D28 — Mutations: create, update, delete, batch, with Linear's payloads
-- 3.13 · L239 · F196 · D13 — Connections, filters, ordering, nullability, dates, scalars, errors all match
-- 3.14 · L240 · F196 · D13 — Unsupported operations identifiable; empty means genuinely empty
-- 3.15 · L246 · F197 · V01 — Contract tests on a pinned `@linear/sdk`
-- 3.16 · L247 · F197 · V01 — Supported consumers move by changing endpoint and credential only
-- 3.17 · L248 · F197 · V01 — Compared: validation, response shape, pagination, mutation effects, errors, access, rate limits, nesting
-- 3.18 · L254 · F198 — `/api/mcp`: the native Verk tools, kept
-- 3.19 · L255 · F198 · D29 — `/api/mcp?tools=linear`: the Linear-compatible profile
-- 3.20 · L256 · F198 — `/api/mcp?tools=readonly`: read-only discovery
-- 3.21 · L257 · F198 · D29 — The suite tracks the pinned 81-tool catalog
-- 3.22 · L258 · F198 · D29 — Issue discovery, creation and modification
-- 3.23 · L259 · F198 · D29 — Human-readable identifiers everywhere
-- 3.24 · L260 · F198 · D29 — Additive and replacement label operations
-- 3.25 · L261 · F198 · D29 — Comment editing and threaded discussions
-- 3.26 · L262 · F198 · D29 — Team and workspace discovery
-- 3.27 · L263 · F198 · D29 — Statuses, cycles and milestones
-- 3.28 · L264 · F198 · D29 — Documents and content patches
-- 3.29 · L265 · F198 · D29 — Attachments and uploads
-- 3.30 · L266 · F198 · D29 — Templates and saved views
-- 3.31 · L267 · F198 · D29 — Notifications
-- 3.32 · L268 · F198 · D29 — Status updates
-- 3.33 · L269 · F198 · D29 — Releases
-- 3.34 · L270 · F198 · D29 — Reviews and review criteria
-- 3.35 · L271 · F198 · D29 — Agent skills and documentation
-- 3.36 · L272 · F198 · D29 — Permission-sensitive sharing
-- 3.37 · L273 · F198 · D29 — Every tool goes through the shared services
-- 3.38 · L279 · F199 · D30 — Two payload formats, `verk` and `linear`
-- 3.39 · L280 · F199 — `Linear-Delivery`, `Linear-Event`, `Linear-Signature`, `Linear-Timestamp`
-- 3.40 · L281 · F199 · D30 — Actor identity
-- 3.41 · L282 · F199 · D30 — Resource-specific payloads with previous values
-- 3.42 · L283 · F199 · D30 — Organization and webhook identifiers
-- 3.43 · L284 · F199 — Resource subscriptions
-- 3.44 · L285 · F199 · D30 — Signed delivery and replay protection
-- 3.45 · L286 · F199 · D30 — Retry schedule and delivery diagnostics (AT-12)
-- 3.46 · L287 · F199 · V01 — Exit gate: captured workflows, denials and replays pass
-
-**4 — Complete issue management and daily experience**
-
-- 4.01 · L299 · F200 · D14 — Team and template selection
-- 4.02 · L300 · F200 · D14 — Rich descriptions
-- 4.03 · L301 · F200 · D14 — Property popovers
-- 4.04 · L302 · F200 · D14 — Labels and label groups
-- 4.05 · L303 · F200 · D14 — Parent issues and sub-issues
-- 4.06 · L304 · F200 · D14 — Cycles, projects and milestones
-- 4.07 · L305 · F200 · D14 — Attachments and image paste
-- 4.08 · L306 · F200 · D14 — Automatic drafts
-- 4.09 · L307 · F200 · D14 — Create more
-- 4.10 · L308 · F200 · D14 — Keyboard submission
-- 4.11 · L309 · F200 — Recurring issues
-- 4.12 · L310 · F200 · D14 — Offline creation and recovery
-- 4.13 · L316 · F201 · D15 — Breadcrumb navigation
-- 4.14 · L317 · F201 · D15 — Previous and next issue
-- 4.15 · L318 · F201 · D15 — Editable issue properties
-- 4.16 · L319 · F201 · D15 — Rich description editing
-- 4.17 · L320 · F201 · D15 — One activity and discussion feed
-- 4.18 · L321 · F201 · D15 — Threaded comments and reactions
-- 4.19 · L322 · F201 · D15 — File previews
-- 4.20 · L323 · F201 · D15 — Subscriber management
-- 4.21 · L324 · F201 · D15 — Related and blocking issues
-- 4.22 · L325 · F201 · D15 — Parent and sub-issue hierarchy
-- 4.23 · L326 · F201 · D15 — Linked pull requests and commits
-- 4.24 · L327 · F201 · D15 — Move between teams
-- 4.25 · L328 · F201 · D15 — Duplicate, convert, archive, delete, restore
-- 4.26 · L329 · F201 · D15 — Copy identifier, URL, branch, Markdown reference
-- 4.27 · L330 · F201 · D14 — TipTap capabilities extracted from the knowledge editor; Markdown and offline kept
-- 4.28 · L336 · F202 · D17 — Virtualized rendering (ADR 0025)
-- 4.29 · L337 · F202 · D17 — Multi-selection and range selection
-- 4.30 · L338 · F202 · D17 — Bulk actions and contextual menus
-- 4.31 · L339 · F202 · D16 — Nested filter groups
-- 4.32 · L340 · F202 · D16 — Several filter values and operators
-- 4.33 · L341 · F202 · D16 — Saved filters and shared views (AT-15)
-- 4.34 · L342 · F202 · D16 — Grouping and subgrouping
-- 4.35 · L343 · F202 · D16 — Board swimlanes
-- 4.36 · L344 · F202 · D16 — Column and property visibility
-- 4.37 · L345 · F202 · D16 — Completed-issue windows
-- 4.38 · L346 · F202 · D16 — Empty-group preferences
-- 4.39 · L347 · F202 · D16 — Personal and team defaults
-- 4.40 · L348 · F202 · D16 — Table and timeline layouts
-- 4.41 · L349 · F202 · D17 — Keyboard navigation and movement (AT-16)
-- 4.42 · L350 · F202 · D17 — Board cancellation, off-board drops, conflict recovery, queued updates kept
-- 4.43 · L356 · F203 · D17 — One shortcut registry, two keymaps (ADR 0023)
-- 4.44 · L357 · F203 · D17 — `Ctrl/Cmd+K`, `C`, `F`, `J`/`K`, `X`, `Space`, `S`/`P`/`A`
-- 4.45 · L358 · F203 · D17 — `G I`, `G M`, `G B`, `G R` (Reviews), `G X` (Archives)
-- 4.46 · L359 · F203 · D17 — `Shift+S`, `Alt+C`, `Alt+V`
-- 4.47 · L360 · F203 · D17 — Classic `M` board pickup kept; an accessible equivalent in the Linear map
-- 4.48 · L361 · F203 · V03 — Every shortcut checked against the capture, Windows and macOS
-- 4.49 · L362 · F203 · V03 — Exit gate: the daily journeys, unaided
-
-**5 — Personal productivity, collaboration and planning**
-
-- 5.01 · L374 · F204 · D18 — Priority and standard inbox
-- 5.02 · L375 · F204 · D18 — Read and unread management
-- 5.03 · L376 · F204 · D18 — Snooze and automatic resurfacing
-- 5.04 · L377 · F204 — Reminders
-- 5.05 · L378 · F204 · D18 — Notification grouping
-- 5.06 · L379 · F204 · D18 — Assignment and subscription triggers
-- 5.07 · L380 · F204 · D18 — Mention notifications
-- 5.08 · L381 · F204 · D18 — Inbox keyboard actions
-- 5.09 · L382 · F204 · D18 — Contextual issue editing from the inbox
-- 5.10 · L383 · F204 · D18 — Email, browser and device preferences
-- 5.11 · L389 · F205 — Assigned, Created, Subscribed and Activity, workspace-wide and permission-aware
-- 5.12 · L390 · F205 · D16 — Each tab keeps its own filters, layout and display settings
-- 5.13 · L396 · F206 · D19 — Team-level enablement
-- 5.14 · L397 · F206 · D19 — Triage ownership and responsibility schedules
-- 5.15 · L398 · F206 · D19 — Assignment and routing rules
-- 5.16 · L399 · F206 · D19 — Accept, decline, duplicate, snooze
-- 5.17 · L400 · F206 · D19 — Wake-up after relevant new activity
-- 5.18 · L401 · F206 · D19 — Required-property rules
-- 5.19 · L402 · F206 · D19 — SLA-based prioritization
-- 5.20 · L403 · F206 · D37 — Optional AI suggestions
-- 5.21 · L409 · F207 · D20 — Configurable schedules: start weekday, timezone
-- 5.22 · L410 · F207 · D20 — Upcoming cycle generation
-- 5.23 · L411 · F207 · D20 — Cooldown periods
-- 5.24 · L412 · F207 · D20 — Automatic assignment rules
-- 5.25 · L413 · F207 · D20 — Carryover and rollover (AT-14)
-- 5.26 · L414 · F207 · D20 — Capacity planning
-- 5.27 · L415 · F207 · D20 — Historical scope changes
-- 5.28 · L416 · F207 · D20 — Burndown and completion analysis
-- 5.29 · L417 · F207 · D20 — Paused cycles and exceptional dates
-- 5.30 · L423 · F208 · D21 — Multi-team projects under several initiatives
-- 5.31 · L424 · F208 · D06 — Project lifecycle and custom statuses
-- 5.32 · L425 · F208 · D21 — Milestones and target dates
-- 5.33 · L426 · F208 · D21 — Project dependencies
-- 5.34 · L427 · F208 · D21 — Project health
-- 5.35 · L428 · F208 · D21 — Progress calculations
-- 5.36 · L429 · F208 · D21 — Project and initiative updates
-- 5.37 · L430 · F208 · D21 — Nested initiatives
-- 5.38 · L431 · F208 · D21 — Portfolio views
-- 5.39 · L432 · F208 · D21 — Roadmap and timeline editing
-- 5.40 · L433 · F208 · D22 — Update reminders
-- 5.41 · L434 · F208 · D22 — Subscription and Pulse distribution
-- 5.42 · L440 · F209 · D23 — Personal, team, workspace, project and initiative documents
-- 5.43 · L441 · F209 · D23 — Nested pages
-- 5.44 · L442 · F209 · D23 — Collaborative editing
-- 5.45 · L443 · F209 · D23 — Comments and inline discussions
-- 5.46 · L444 · F209 · D23 — Revisions and restoration
-- 5.47 · L445 · F209 · D23 — Sharing and access control
-- 5.48 · L446 · F209 · D23 — Document templates
-- 5.49 · L447 · F209 · D23 — Embeds, attachments and cross-references
-- 5.50 · L448 · F209 · D23 — Export and printing
-- 5.51 · L449 · F209 · D23 — Verk-specific knowledge complexity kept out of standard documents
-- 5.52 · L450 · F209 · V03 — Exit gate: results match the reference
-
-**6 — Business features, analytics and the integration ecosystem**
-
-- 6.01 · L462 · F210 · D24 — Customer organizations and contacts
-- 6.02 · L463 · F210 · D24 — Tier and revenue attributes
-- 6.03 · L464 · F210 · D24 — Customer links to issues and projects
-- 6.04 · L465 · F210 · D24 — Request history and priority
-- 6.05 · L466 · F210 · D24 — Demand aggregation
-- 6.06 · L467 · F210 · D24 — Customer-impact filtering
-- 6.07 · L468 · F210 · D24 — Customer-facing progress updates
-- 6.08 · L474 · F211 · D25 — Continuous and scheduled pipelines
-- 6.09 · L475 · F211 · D25 — Pipeline stages
-- 6.10 · L476 · F211 · D25 — Release ownership
-- 6.11 · L477 · F211 · D25 — Commit and issue attribution
-- 6.12 · L478 · F211 · D25 — Issue-based release tracking
-- 6.13 · L479 · F211 · D25 — Release notes
-- 6.14 · L480 · F211 · D25 — Release history
-- 6.15 · L481 · F211 · D25 — Deployment integration
-- 6.16 · L487 · F212 · D26 — Interactive charts
-- 6.17 · L488 · F212 · D26 — Custom metrics
-- 6.18 · L489 · F212 · D26 — Saved reports
-- 6.19 · L490 · F212 · D26 — Shared dashboards
-- 6.20 · L491 · F212 · D26 — Historical snapshots
-- 6.21 · L492 · F212 · D26 — Cycle time and lead time
-- 6.22 · L493 · F212 · D26 — Throughput
-- 6.23 · L494 · F212 · D26 — Workload and estimate distribution
-- 6.24 · L495 · F212 · D26 — SLA compliance
-- 6.25 · L496 · F212 · D26 — Project and initiative progress
-- 6.26 · L497 · F212 · D26 — Customer demand
-- 6.27 · L498 · F212 · D26 — Scheduled report delivery
-- 6.28 · L499 · F212 · D26 — Every metric defined by time boundaries, exclusions, transitions and aggregation, and verified independently
-- 6.29 · L505 · F213 · D27 — Trigger, condition and action configuration
-- 6.30 · L506 · F213 · D27 — Nested conditions
-- 6.31 · L507 · F213 · D27 — Scheduled execution
-- 6.32 · L508 · F213 · D27 — Issue, project and cycle transitions
-- 6.33 · L509 · F213 · D27 — Notification and integration actions
-- 6.34 · L510 · F213 · D27 — Rule priorities
-- 6.35 · L511 · F213 · D27 — Execution history
-- 6.36 · L512 · F213 · D27 — Dry runs
-- 6.37 · L513 · F213 · D27 — Loop prevention
-- 6.38 · L514 · F213 · D27 — Idempotency and failure recovery
-- 6.39 · L515 · F213 — Synchronous automations and handler ordering preserved
-- 6.40 · L521 · F214 · D33 — P0 where used: GitHub, GitLab, Slack, email, webhooks (AT-17)
-- 6.41 · L522 · F214 · D33 — P1: Sentry, Jira, Microsoft Teams, support systems
-- 6.42 · L523 · F214 · D33 — P2: calendar, design tools, document services, marketplace
-- 6.43 · L524 · F214 · D33 — Every connector: configuration, auth lifecycle, permission changes, diagnostics, retries, disconnect, recovery
-- 6.44 · L525 · F214 · V03 — Exit gate: active integrations run without Linear
-
-**7 — Navigation, administration and the production web release**
-
-- 7.01 · L537 · F215 · D12 — `/{workspace}/issue/{identifier}/{slug}`
-- 7.02 · L538 · F215 · D12 — `/{workspace}/team/{key}/all`, `/active`, `/backlog`, `/triage`
-- 7.03 · L539 · F215 · D12 — `/{workspace}/inbox`, `/{workspace}/my-issues/{tab}`
-- 7.04 · L540 · F215 · D12 — `/{workspace}/project/{slug-id}`, `/cycle/{id}`, `/view/{slug-id}`, `/document/{slug-id}`
-- 7.05 · L541 · F215 · D12 — `/{workspace}/settings`
-- 7.06 · L542 · F215 · D12 — Identifiers, aliases, fragments and query parameters preserved (AT-06)
-- 7.07 · L543 · F215 · D12 — Verk routes keep working through the transition, then redirect
-- 7.08 · L544 · F215 · D12 — Links on Linear's own domain: rewriting, managed handling or temporary access
-- 7.09 · L550 · F216 · D31 — Workspace and team administration
-- 7.10 · L551 · F216 · D31 — Invitations and membership approval
-- 7.11 · L552 · F216 · D04 — Private-team management
-- 7.12 · L553 · F216 · D04 — Guest permissions (AT-13)
-- 7.13 · L554 · F216 · D31 — Domain restrictions
-- 7.14 · L555 · F216 · D31 — Sessions and device management
-- 7.15 · L556 · F216 · D13 — OAuth applications
-- 7.16 · L557 · F216 · D13 — Personal, workspace and service-account credentials
-- 7.17 · L558 · F216 · D31 — SAML and SCIM
-- 7.18 · L559 · F216 · D31 — Audit logs
-- 7.19 · L560 · F216 · D31 — Security settings
-- 7.20 · L561 · F216 · D11 — Data retention
-- 7.21 · L562 · F216 · D11 — Backup and restore
-- 7.22 · L563 · F216 · D11 — Migration history
-- 7.23 · L564 · F216 · D31 — Integration diagnostics
-- 7.24 · L565 · F216 · D31 — System health and background jobs
-- 7.25 · L571 · F217 · D12 — Navigation and sidebar behavior
-- 7.26 · L572 · F217 · D17 — Compact issue rows
-- 7.27 · L573 · F217 · D17 — Predictable popovers
-- 7.28 · L574 · F217 · D17 — Consistent typography
-- 7.29 · L575 · F217 · D17 — Accessible focus indicators
-- 7.30 · L576 · F217 · D17 — Responsive properties and dialogs
-- 7.31 · L577 · F217 · D17 — Light and dark themes
-- 7.32 · L578 · F217 · D17 — Loading, empty, offline, permission and error states
-- 7.33 · L579 · F217 — Semantic colors, radius and elevation only
-- 7.34 · L585 · F218 · V03 — Qualified: P0 blockers closed, required workflows pass, integrations verified, no permission discrepancy, budgets met, backup and rollback shown, out-of-scope work documented
-- 7.35 · L586 · F218 · V03 — Exit gate: a web-first production replacement
-
-**8 — Asks, Reviews and the integration platform**
-
-- 8.01 · L598 · F219 · D34 — Request forms and templates
-- 8.02 · L599 · F219 · D34 — Public and authenticated submission portals
-- 8.03 · L600 · F219 · D34 — Slack and email submission
-- 8.04 · L601 · F219 · D34 — Customer and internal requester identities
-- 8.05 · L602 · F219 · D34 — Configurable routing
-- 8.06 · L603 · F219 · D34 — Triage and SLA rules
-- 8.07 · L604 · F219 · D34 — Request discussions
-- 8.08 · L605 · F219 · D34 — Progress notifications
-- 8.09 · L606 · F219 · D34 — Approval flows
-- 8.10 · L607 · F219 · D34 — Requester-accessible status pages
-- 8.11 · L608 · F219 · D34 — Administrative controls and audit history
-- 8.12 · L614 · F220 · D35 — Pull request discovery
-- 8.13 · L615 · F220 · D35 — Repository authorization
-- 8.14 · L616 · F220 · D35 — Review inbox
-- 8.15 · L617 · F220 · D35 — Diff visualization
-- 8.16 · L618 · F220 · D35 — File navigation
-- 8.17 · L619 · F220 · D35 — Threaded review comments
-- 8.18 · L620 · F220 · D35 — CI status
-- 8.19 · L621 · F220 · D35 — Reviewer assignment
-- 8.20 · L622 · F220 · D35 — Review criteria
-- 8.21 · L623 · F220 · D35 — Approval and change-request workflows
-- 8.22 · L624 · F220 · D35 — Issue linking
-- 8.23 · L625 · F220 · D35 — Merge eligibility
-- 8.24 · L626 · F220 · D35 — Review history
-- 8.25 · L627 · F220 · D35 — The Git provider stays authoritative for access and merges
-- 8.26 · L633 · F221 · D32 — OAuth application registration (ADR 0019)
-- 8.27 · L634 · F221 · D32 — Scoped permissions
-- 8.28 · L635 · F221 · D32 — Integration manifests
-- 8.29 · L636 · F221 · D32 — Outbound events
-- 8.30 · L637 · F221 · D32 — Supported extension points
-- 8.31 · L638 · F221 · D32 — Developer documentation
-- 8.32 · L639 · F221 · D32 — Locally managed integration catalog
-- 8.33 · L640 · F221 · D32 — Health monitoring and revocation
-- 8.34 · L641 · F221 · V03 — Exit gate
-
-**9 — AI and the autonomous development platform**
-
-- 9.01 · L653 · F222 · D36 — Provider-independent gateway for cloud and local models
-- 9.02 · L654 · F222 · D36 — Natural-language issue search
-- 9.03 · L655 · F222 · D36 — Natural-language filters
-- 9.04 · L656 · F222 · D36 — Summaries
-- 9.05 · L657 · F222 · D37 — Duplicate suggestions
-- 9.06 · L658 · F222 · D37 — Triage recommendations
-- 9.07 · L659 · F222 · D36 — Issue drafting
-- 9.08 · L660 · F222 · D36 — Project updates
-- 9.09 · L661 · F222 · D36 — Document assistance
-- 9.10 · L662 · F222 · D36 — Workspace question answering
-- 9.11 · L663 · F222 · D36 — Permission-aware retrieval
-- 9.12 · L664 · F222 · D36 — Suggested automations
-- 9.13 · L665 · F222 · D36 — Spending and usage limits
-- 9.14 · L666 · F222 · D36 — Each capability configurable; tracking and planning work with no AI credentials
-- 9.15 · L672 · F223 · D38 — Delegation to result on the claim, heartbeat and result lifecycle
-- 9.16 · L673 · F223 · D38 — Disposable execution environments
-- 9.17 · L674 · F223 · D38 — Repository allowlists
-- 9.18 · L675 · F223 · D38 — Per-task credentials with least privilege
-- 9.19 · L676 · F223 · D38 — Restricted network access
-- 9.20 · L677 · F223 · D38 — Time, resource and spending limits
-- 9.21 · L678 · F223 · D38 — Execution cancellation
-- 9.22 · L679 · F223 · D38 — Redacted logs
-- 9.23 · L680 · F223 · D38 — Human review required; an agent never merges or deploys (AT-18)
-- 9.24 · L681 · F223 · D38 — Complete audit history
-- 9.25 · L682 · F223 · D38 — Administrator emergency disablement
-- 9.26 · L688 · F224 · D39 — Eligible pull requests analyzed against administrator-defined criteria
-- 9.27 · L689 · F224 · D39 — Actionable findings that reference the issue's requirements
-- 9.28 · L690 · F224 · D39 — Suggested tests and improvements
-- 9.29 · L691 · F224 · D39 — Human dismissal and resolution
-- 9.30 · L692 · F224 · D39 — Review history and attribution kept
-- 9.31 · L693 · F225 · D39 — Installation, skills, delegation, progress, results, approvals and lifecycle over API and MCP
-- 9.32 · L694 · F225 · V03 — Exit gate
-
-**10 — Desktop and mobile applications**
-
-- 10.01 · L706 · F226 · D41 — Tauri desktop for Windows, macOS and Linux; supersedes ADR 0002
-- 10.02 · L707 · F227 · D42 — Capacitor for Android and iOS
-- 10.03 · L708 · F226 — The browser app and the installable PWA, kept
-- 10.04 · L714 · F226 · D41 — Workspace server selection
-- 10.05 · L715 · F226 · D41 — Secure authentication
-- 10.06 · L716 · F226 · D41 — Native notifications
-- 10.07 · L717 · F226 · D41 — Deep links
-- 10.08 · L718 · F226 · D41 — Keyboard integration
-- 10.09 · L719 · F226 · D41 — Application menus
-- 10.10 · L720 · F226 · D41 — Multiple windows
-- 10.11 · L721 · F226 · D41 — File handling
-- 10.12 · L722 · F226 · D41 — Offline caching and synchronization
-- 10.13 · L723 · F226 · D41 — Signed updates
-- 10.14 · L724 · F226 · D41 — Crash diagnostics
-- 10.15 · L730 · F227 · D42 — Responsive navigation
-- 10.16 · L731 · F227 · D42 — Touch-optimized issue editing
-- 10.17 · L732 · F227 · D42 — Quick issue creation
-- 10.18 · L733 · F227 · D42 — Camera and file attachments
-- 10.19 · L734 · F227 · D42 — Share to Verk
-- 10.20 · L735 · F227 · D42 — Push notifications
-- 10.21 · L736 · F227 · D42 — Deep links
-- 10.22 · L737 · F227 · D42 — Offline drafts and queued edits
-- 10.23 · L738 · F227 · D42 — Secure session storage
-- 10.24 · L739 · F227 · D42 — Background synchronization within platform limits
-- 10.25 · L745 · F226 · D40 — Native adapters kept apart from the shared web app; one domain implementation
-- 10.26 · L746 · F226 · V04 — Signing and distribution: accounts, certificates, approvals
-- 10.27 · L747 · F226 · V04 — Exit gate
-
-**11 — Enterprise hardening and final certification**
-
-- 11.01 · L757 · F228 · D43 — Multi-workspace isolation
-- 11.02 · L758 · F228 · D43 — Large-workspace performance
-- 11.03 · L759 · F228 · D43 — High-volume job processing
-- 11.04 · L760 · F228 · D43 — Indexing and query optimization
-- 11.05 · L761 · F228 · D43 — Horizontal application scaling
-- 11.06 · L762 · F228 · D11 — Storage lifecycle management
-- 11.07 · L763 · F228 · D11 — Backup automation
-- 11.08 · L764 · F228 · D11 — Disaster recovery
-- 11.09 · L765 · F228 · D43 — Monitoring and alerting
-- 11.10 · L766 · F228 · V04 — Security review
-- 11.11 · L767 · F228 · V04 — Accessibility validation
-- 11.12 · L768 · F228 · D43 — Internationalization readiness
-- 11.13 · L769 · F228 · D43 — Version upgrades
-- 11.14 · L770 · F228 · D45 — Compatibility migration documentation
-- 11.15 · L771 · F228 · D45 — Operator and developer manuals
-- 11.16 · L772 · F229 · D43 — Optional entitlement, usage accounting and administration interfaces
-- 11.17 · L773 · F229 — Self-hosted Verk needs no vendor billing infrastructure
-- 11.18 · L774 · F228 · V05 — Exit gate
-
-**Q — Engineering execution and quality assurance**
-
-- Q.01 · L786 · F171 · D01 — Contracts approved before backend and frontend run in parallel
-- Q.02 · L787 · F171 · D01 — Two-week iterations, each a testable increment and an updated parity inventory
-- Q.03 · L788 · F171 — The twelve engineering rules hold on every change
-- Q.04 · L794 · F171 — Unit: domain rules, conversions, transitions, calculations
-- Q.05 · L795 · F171 · V01 — Integration: services, persistence, permissions, events, storage
-- Q.06 · L796 · F171 · V01 — Contract: GraphQL SDK, MCP, REST, OAuth, webhooks
-- Q.07 · L797 · F171 · V02 — Migration: object graph, historical fidelity, reconciliation
-- Q.08 · L798 · F171 · V03 — Browser: journeys, keyboard, responsive
-- Q.09 · L799 · F171 · V03 — Visual: reference screenshots, themes, dialogs, layout
-- Q.10 · L800 · F171 · V03 — Offline: queued operations, retries, conflicts, recovery
-- Q.11 · L801 · F171 · V04 — Performance: large datasets, latency, background processing
-- Q.12 · L802 · F171 · V04 — Security: permission boundaries, revocation, tenant isolation, files
-- Q.13 · L803 · F171 · V04 — Native: device integration, authentication, signed updates
-- Q.14 · L804 · F171 · V05 — Disaster recovery: restoration, rollback, upgrade recovery
-- Q.15 · L812 · F009 · V02 — Import RUP-1: identifier, body, timestamps, state and inline image retained
-- Q.16 · L813 · F009 · V02 — Import the same workspace twice: zero duplicate records
-- Q.17 · L814 · F009 · V02 — Interrupt a migration during child processing: complete recovery
-- Q.18 · L815 · F009 · V02 — Import an archived issue older than 30 days: it stays archived
-- Q.19 · L816 · F009 · V02 — Delete and restore an issue: content and relationships recovered
-- Q.20 · L817 · F009 · V03 — Rename a team identifier: historical links still open
-- Q.21 · L818 · F009 · V03 — Move an issue between custom columns: the state survives sync
-- Q.22 · L819 · F009 · V03 — Edit an issue offline: it syncs after reconnecting
-- Q.23 · L820 · F009 · V03 — Concurrent conflicting edits: controlled resolution
-- Q.24 · L821 · F009 · V01 — The Linear SDK against Verk: captured operations succeed
-- Q.25 · L822 · F009 · V01 — A Linear MCP-compatible client: equivalent behavior
-- Q.26 · L823 · F009 · V01 — Retry a webhook delivery: one business effect downstream
-- Q.27 · L824 · F009 · V04 — A guest reaches for private content: denied everywhere
-- Q.28 · L825 · F009 · V03 — A complete cycle rollover: eligible issues move once
-- Q.29 · L826 · F009 · V03 — Save and reopen an advanced view: identical
-- Q.30 · L827 · F009 · V03 — A complete keyboard journey: right actions, focus restored
-- Q.31 · L828 · F009 · V03 — An issue through Slack or email: one, correctly attributed
-- Q.32 · L829 · F009 · V03 — Delegate coding work: a reviewed pull request, a recorded result
-- Q.33 · L830 · F009 · V02 — Restore an infrastructure backup: reconciled database and storage
-- Q.34 · L831 · F009 · V05 — Roll back after production edits: every accepted change accounted for
-- Q.35 · L837 · F166 · V04 — Budgets ratified against measured hardware
-- Q.36 · L838 · F166 · D43 — Cached interaction response ≤ 100 ms
-- Q.37 · L839 · F166 · D43 — Issue-list API p95 ≤ 500 ms
-- Q.38 · L840 · F166 · D43 — Search API p95 ≤ 750 ms
-- Q.39 · L841 · F166 · D43 — Standard write API p95 ≤ 750 ms
-- Q.40 · L842 · F166 · D43 — Real-time update propagation p95 ≤ 2 s
-- Q.41 · L843 · F166 · D43 — A 10,000-issue virtualized list
-- Q.42 · L844 · F166 · D43 — A 100,000-issue rehearsal workspace
-- Q.43 · L845 · F166 · V04 — Lighthouse accessibility ≥ 95
-- Q.44 · L846 · F166 · V04 — Text contrast ≥ 4.5:1 in both themes
-- Q.45 · L847 · F166 · V04 — Zero unresolved migration discrepancies
-- Q.46 · L848 · F166 · V04 — Zero unauthorized data exposure
-- Q.47 · L849 · F166 · V04 — Zero duplicate migration records
-- Q.48 · L850 · F166 · V04 — Zero critical workflow regressions
-- Q.49 · L856 · F171 · V01 — CI runs every gate and the contract, migration and Playwright suites
-- Q.50 · L857 · F171 · V03 — Chrome DevTools verifies everything visible; no milestone on mocked tests alone
-- Q.51 · L858 · F171 — Generated fixtures only; the application database is never seeded (ADR 0016)
-- Q.52 · L859 · F171 — Master implementation roadmap
-- Q.53 · L860 · F171 · V05 — Feature parity matrix
-- Q.54 · L861 · F171 · D45 — Architecture decision records
-- Q.55 · L862 · F171 · D45 — Migration and reconciliation specification
-- Q.56 · L863 · F171 · D45 — API compatibility inventory
-- Q.57 · L864 · F171 · D45 — MCP tool compatibility matrix
-- Q.58 · L865 · F171 · V05 — Acceptance-test catalog
-- Q.59 · L866 · F171 · D45 — Integration configuration guides
-- Q.60 · L867 · F171 · D45 — Security and permission matrix
-- Q.61 · L868 · F171 · V04 — Performance benchmark report
-- Q.62 · L869 · F171 · D45 — Backup and disaster recovery runbook
-- Q.63 · L870 · F171 · D45 — Operator deployment guide
-- Q.64 · L871 · F171 · D45 — End-user migration guide
-- Q.65 · L872 · F171 · D45 — Release notes and known limitations
-
-**R — Migration, rollout and final acceptance**
-
-- R.01 · L884 · F184 · D03 — Four environments: development, integration, staging, production
-- R.02 · L885 · F184 · D03 — Reversible controls, additive changes, rollback to the previous release
-- R.03 · L886 · F184 · V02 — Rehearsal one, data integrity: capture, manifest, import, reconcile, repeat, recover from interruption
-- R.04 · L887 · F184 · V05 — Rehearsal two, operational transition: ongoing changes, freeze, delta, switch destinations, workflows, rollback, recovery time
-- R.05 · L893 · F184 · D44 — Before the freeze: a cutover lead, snapshot time and high-water mark, counts by type, mappings, hashes; target backup with a proven restore; a shadow copy with outbound effects off
-- R.06 · L894 · F184 · D44 — Final synchronization: Linear the only writer, offline work drained, an overlapping delta, an independent second read
-- R.07 · L895 · F184 · D44 — The switch: read-only validation, each client and integration repointed once, every accepted write journaled
-- R.08 · L896 · F184 · D44 — A write freeze of 30 minutes or less, or the switch is aborted
-- R.09 · L897 · F184 · D44 — Rollback before Verk accepts writes: destinations restored, work continues in Linear
-- R.10 · L898 · F184 · D44 — Rollback after Verk accepts writes: freeze, outbound effects off, snapshots, the cutover journal replayed, both sides verified (AT-20)
-- R.11 · L899 · F184 · D44 — Documented recovery for a change that cannot be replayed
-- R.12 · L900 · F184 · R01 — The source workspace kept through stabilization, 30 days
-- R.13 · L906 · F184 · V05 — All approved parity requirements implemented
-- R.14 · L907 · F184 · V05 — All 22 audit gaps resolved or explicitly accounted for
-- R.15 · L908 · F184 · V05 — All supported Linear GraphQL operations verified
-- R.16 · L909 · F184 · V05 — All supported MCP tool contracts verified
-- R.17 · L910 · F184 · V05 — All required webhooks and integrations verified
-- R.18 · L911 · F184 · V05 — The complete historical migration reconciled
-- R.19 · L912 · F184 · V05 — Files accessible without Linear
-- R.20 · L913 · F184 · V05 — No unresolved identity or permission discrepancy
-- R.21 · L914 · F184 · V05 — Keyboard shortcuts and daily workflows verified
-- R.22 · L915 · F184 · V05 — Desktop and mobile applications certified
-- R.23 · L916 · F184 · V05 — AI and coding-agent controls verified
-- R.24 · L917 · F184 · V05 — Accessibility and performance gates passed
-- R.25 · L918 · F184 · V05 — Security review completed
-- R.26 · L919 · F184 · V05 — Database and object-storage restoration demonstrated
-- R.27 · L920 · F184 · V05 — Two successful migration rehearsals
-- R.28 · L921 · F184 · V05 — Rollback after new writes demonstrated
-- R.29 · L922 · F184 · V05 — Administrator and user documentation complete
-- R.30 · L923 · F184 · R01 — No required production dependency on Linear remains
-- R.31 · L924 · F184 · R01 — Final operational acceptance recorded
-
-**G — Repository governance**
-
-- G.01 · L934 · F003 — The plans consolidated into one authoritative roadmap
-- G.02 · L935 · F003 — The audit findings and the 27-item checklist retained, outside version control
-- G.03 · L936 · F003 · V01 — The parity matrix updated with independently verified evidence
-- G.04 · L937 · F003 · D01 — An ADR superseding PWA-only ([0002](../decisions/0002-pwa-only-no-native-shells.md))
-- G.05 · L938 · F003 · D01 — An ADR superseding the exclusions of Asks, Reviews, native apps and coding agents
-- G.06 · L939 · F003 — Accepted decisions kept: additive migrations, shared services, offline sync, workflow identity, storage
-- G.07 · L940 · F003 · D01 — Uncommitted work preserved and brought in through reviewed changes
-- G.08 · L941 · F003 — Captures and migration evidence stay outside version control
-- G.09 · L942 · F003 — The local origin stays `http://localhost:23817`
-
-</details>
+| Source and sections | Goal and corresponding feature groups |
+| --- | --- |
+| `docs/process/vision.md:13-26,62-86`, `docs/process/ship-plan.md:142-650,734-838` | Early web product, authentication, issue management, planning, triage, inbox, offline outbox, administration, integrations, CI and launch. F035–F144 cover retained workflows. Web-only demo reset, service worker, Clarity, SEO, terms and hosted launch belong to retired F218. |
+| `docs/process/plans/2026-11-13-verk-remaining-linear-features.md:43-166` | Phases 1 planning depth, 2 presence and GitHub, 3 Slack and Asks, 4 small agent, 5 directory correspond to F086–F094, F074/F130, F131/F219, F222–F225 and F058–F062. |
+| `docs/linear-dropin-plan.md:190-204` | M0 reference → M1 model → M2 workspace and cycles → M3 navigation → M4 everyday UX → M5 API → M6 import and integrations → M7 planning → M8 quality. Covered across L0–L7 and phases 6–7. |
+| `docs/linear-replacement-plan.md:140-220` | Earlier phases 0 reference, 1 migration, 2 APIs, 3 UX, 4 planning and settings, 5 URLs and styling, 6 hardening and cutover map to L0, L2, L3, L4, L5–L6, L7 and L11. |
+| `docs/linear-task-list.md:57-777,778-928` | L0–L11 plus Q engineering, R migration and G governance. Verification and cutover obligations appear in phases 1, 6–7 and L11. |
+| `docs/linear-remaining-development.md:88-921`, `docs/linear-remaining-tasks.md:81-1039`, `docs/linear-remaining-work.csv:1` | D01–06 foundation, D07–12 migration, D13–20 API and daily work, D21–27 business, D28–33 clients and integrations, D34–39 Asks and agents, D40–45 installed clients and operations, V01–05 acceptance and R01 transition. These are historical work packages for the same roadmap. |
+| `docs/knowledge-phases-agents.md:6-153` | Flags, ACLs, tools, sharing, media, document formats, templates and recovery map to F089–F090, F095–F099, F111–F120 and F209. Legacy Word and PDF workflows exceed the current Markdown export scope. |
+| `.kilo/plans/1798207940609-complete-phases-4-7.md:24-207` | Prior implementation and rollout proposal. The current 136-task plan and ADR 0029 control the assessment. |
 
 ## 4. Verification Results
 
-Windows 11, 27 December 2026, audited at HEAD `f1846d64f7b343778f41d6182984ab5a913983ea`. All Rust, native Tauri host, Vite/React UI, SDK, VS Code extension, script, contract, and Playwright checks were executed directly against this checkout.
+Local Windows checks on 28 December 2026 used the working tree based on `a5f66fc`. The development follow-up allowed build outputs and test fixtures. Results from the earlier audit are retained for checks outside the changed paths. Database checks used the isolated test configuration in `crates/db/src/pool.rs:259-275` with a disposable PostgreSQL 16 container on loopback. Each test allocated its own schema. Browser tests used the debug CLI on port 23819 and internal test credentials. These results describe local development builds.
 
-| Command | Observed result |
+| Invocation | Exit | Observation |
+| --- | ---: | --- |
+| `cargo metadata --offline --locked --no-deps --format-version 1` and `cargo tree --locked --offline --workspace --depth 1 --prefix none` | 0 | Six workspace packages and dependency graph inspected. |
+| `cargo fmt --all -- --check` | 0 | Formatting clean. |
+| `cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings` | 0 | Strict lint passed. |
+| `cargo build -p verk-cli` | 0 | Rebuilt the local CLI used for browser tests. |
+| `cargo test -p verk-db --test migration_upgrade -p verk-server --test phase4_completion_contract --test perf_budget -- --test-threads=1` | 0 | Nine passed. Existing policy survived the guarded v4 upgrade. Cross-workspace read and write denials passed. The scale test runs separately. |
+| In `ui`, `node node_modules/@lhci/cli/src/cli.js autorun --config=lighthouse.config.cjs` | 0 | Accessibility and best practices each scored 1.00 for both login and registration on Vite preview. |
+| `cargo check -p verk-desktop` and `cargo test -p verk-desktop` | 0 | The Windows desktop compile check passed again. Nine desktop tests passed in the earlier audit. The first local readiness probe failed in the sandbox. It passed with loopback access. |
+| `cargo test -p verk-services --lib secrets::tests::native_key_survives_a_cold_process -- --ignored --exact` | 0 | Parent and child tests passed using a temporary Windows credential. Removing the credential left the key store locked. |
+| `cargo test --workspace --exclude verk-desktop --no-fail-fast` | 0 | Final follow-up passed 128 tests, failed none and ignored four. The scale and vault checks passed separately in the earlier audit. The real two-device cloud restore was not run. |
+| In `ui`, `node node_modules/@playwright/test/cli.js test --reporter=line` with `VERK_E2E_USE_BUILT_CLI=1` and `VERK_E2E_BROWSER_CHANNEL=chrome` | 0 | The earlier audit passed 32 tests in 3.0 minutes. See the follow-up results below for the changed browser flows. Included signed-in SDK policy updates, stale revision rejection, search and demand, workspace limits, passkeys, access controls, uploads and reconnect. |
+| `bun --cwd ui lint`, `bun --cwd ui typecheck`, `bun --cwd ui build` | 0 | ESLint, TypeScript and production Vite build passed. Vite reported the mixed static and dynamic AuthPages import and a main chunk over 500 kB. |
+| `bun --cwd ui test` | 0 | 17 passed in seven files. |
+| `bun --cwd sdk typecheck` and `bun --cwd sdk test` | 0 | 82 passed, 552 expectations. All 69 public methods are required by the case map. A test transport inspects encoded requests. |
+| `node --test extensions/vscode/extension.test.js` and `node --check site/app.js` | 0 | Four extension tests and site syntax passed. |
+| `bun test scripts/` | 0 | 11 tests passed across five files, including plan links and release evidence rejection. |
+| `bun scripts/check-reference-inventory.mts` and `bun scripts/generate-parity-ledger.mts --check --snapshot` | 0 | 952 declarations and ledger rows match their pinned inputs. The evidence snapshot references 774e04d. |
+| `bun scripts/compare-schema.mts` | 0 | Historical SQLite comparison covered 139 models, 1,374 columns, 341 indexes, 263 relations and 46 enum checks. |
+| `bun scripts/compare-postgres.mts` | 0 | Applied five registered migrations in a rolled-back test schema. All 139 reference models and 1,374 columns matched by name, mapped type and nullability. RecurringIssue.paused uses PostgreSQL boolean. Matched 1,374 defaults, 139 primary key definitions, 341 ordered indexes and unique keys, 263 foreign keys with both actions, 46 enum checks and four raw target or self-dependency constraints. The pinned reference declares no partial indexes. Ten probes ran against both SQLite and PostgreSQL. |
+| `bun scripts/package-inputs.mts` and `bun scripts/desktop-smoke.mts --matrix` | 0 | Packaging inputs inspected and five installer journeys enumerated. No signed package was installed. |
+| `bun run contracts:check` | 0 | SDK transport cases, historical ledger, status, OpenAPI, route and CLI export tests passed. UI and SDK declarations match a fresh export. |
+| `bun run check:status-plan` | 0 | 229 audit rows, 93 non-Done, 136 tasks, 18 gaps and 952 parity entries. |
+| `bun run release:check` | **1** | **965 findings**. The worktree has changes. The checker reports missing signed evidence, run ID or trusted key, stale catalog and ledger references and blocked readiness. The script truncates the displayed list. |
+
+### Changes from the 89-item follow-up
+
+| Area | Checks and outcome |
 | --- | --- |
-| `cargo fmt --all -- --check` | **Passed** (exit 0) |
-| `cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings` | **Passed** (exit 0, zero warnings) |
-| `cargo test --workspace --exclude verk-desktop --quiet` | **Passed** (exit 0): **114 passed, 0 failed, 2 ignored** (opt-in OS vault tests) |
-| `cargo test -p verk-services --lib native_key_survives_a_cold_process -- --ignored --quiet` | **Passed** (exit 0): parent and child cold-process Windows keyring tests passed |
-| `cargo check -p verk-desktop --quiet` and `cargo test -p verk-desktop` | **Passed** (exit 0): **10 passed, 0 failed** (2 library unit tests + 8 `native_contract` integration tests). Packaged WebView installation, platform code signing, and macOS/Linux trials remain unverified |
-| `bun run --cwd ui lint`, `typecheck`, `test`, `build` | **Passed** (exit 0): ESLint, `tsc --noEmit`, **12 passed across 5 Vitest files**, Vite production build (171 modules) |
-| `$env:VERK_E2E_BROWSER_CHANNEL="chrome"; bun run --cwd ui test:e2e` | **Failed** (exit 1): **23 passed, 2 failed** (`ui/e2e/workspace.spec.ts:28` and `ui/e2e/workspace.spec.ts:99` failed on raw `http://localhost:23819/...` fallback copy). See F217 |
-| `bun run --cwd sdk typecheck` and `bun run --cwd sdk test` | **Passed** (exit 0): strict typecheck + **51 passed** across 3 test files |
-| `bun run --cwd extensions/vscode test` | **Passed** (exit 0): **4 passed** (`node --test extension.test.js`) |
-| `bun test scripts/read-plan.test.ts scripts/evidence.test.ts scripts/package-inputs.test.ts scripts/installer-matrix.test.ts scripts/compare-schema.test.ts` | **Passed** (exit 0): **10 passed** across 5 files |
-| `bun scripts/check-reference-inventory.mts` and `bun scripts/compare-schema.mts` | **Passed** (exit 0): 952 source matches at `aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e`; 139 models, 1,374 columns, 341 indexes/keys, 263 relations, 46 enum checks |
-| `bun run check:status-plan` and `bun run contracts:check` | **Passed** (exit 0): 229 audit rows validated, 39 SDK methods mapped, `route_catalog` (5) + `openapi_contract` (2) + `export_types` (2) passed, UI & SDK generated types matched. Ledger check uses historical `774e04d` snapshot |
-| `bun scripts/package-inputs.mts`, `bun scripts/generate-parity-ledger.mts --self-test`, `bun scripts/desktop-smoke.mts --matrix`, `node --check site/app.js` | **Passed** (exit 0): desktop resource inspection, 8 rejection cases + valid fixtures, 25-cell installer matrix schema, and site syntax |
-| `bun run release:check` | **Failed** (exit 1, 965 findings with dirty status files / 964 on clean HEAD): missing signed candidate evidence / run ID / public key, evidence catalog references older commit `774e04d`, and `docs/status/RELEASE_READINESS.md` records `Status: BLOCKED` |
+| PostgreSQL migration coverage | `bun scripts/compare-postgres.mts` passed against PostgreSQL 16. `bun test scripts/` included deliberate default, check, relation and index omissions. The same ten SQL probes ran on both engines. UTC epoch defaults and the native recurrence boolean are explicit translations. Rust migration and trigger tests passed. |
+| MCP and GraphQL | `cargo test -p verk-server --test inbound_and_mcp --test security_audit` passed all three tests. A simulated interruption after issue commit recovered a single issue. Two database reservations had one winner. Reverse paging preserved filtered order across teams and rejected a mismatched cursor. JSON and the single ZIP entry excluded foreign storage totals. |
+| Jobs, archives and usage | `cargo test -p verk-services --test jobs_contract --test import_export_contract` passed 20 tests. Two workers recovered three intervals and replayed a stale checkpoint without double updates. The archive test initially failed on a path-like legacy display name. After sanitizing export names, restore reached the quota check, then proved rollback, receipt replay and capacity recovery. |
+| Personal views | The `views_search_contract` and `phase4_completion_contract` targets passed seven tests. They exercised permission filtering, per-user settings, concurrent quotas across teams and denial from another workspace. Browser checks cover four independent layouts and rollback after an unsuccessful preference save. |
+| Developer tools | `target/debug/verk.exe setup-mcp --client <profile>` generated valid JSON for cursor, claude, claude-code, codex, vscode, windsurf and postqode. `target/debug/verk.exe export-types --check` returned 0. The Rust HTTP test compared each bundled file byte for byte and checked for obsolete web instructions. Host configuration files were left untouched. |
+| Browser verification | In `ui`, `node node_modules/@playwright/test/cli.js test --reporter=line --timeout=90000` passed 36 of 36 tests in 3.3 minutes on the rebuilt CLI. An earlier run exposed two issue panels sharing a React key. Distinct keys fixed the duplicated reminders control. Verified SDK key and session examples, nested predicate preview and reload, per-tab preference failure recovery and navigation through a 101-issue collection. |
+| Build and test scope | Windows, an isolated PostgreSQL 16 instance and debug-only browser accounts. The UI production build passed with chunk-size and mixed import warnings. Clippy, formatting, the desktop compile check, UI lint and typecheck, 17 UI tests, SDK typecheck and 82 SDK tests passed. Native packaging, delivery and live Google key recovery remain unverified. |
 
-### Browser regression
+### Regression evidence
 
-The assertions at `ui/e2e/workspace.spec.ts:28,99` reject visible implementation terms. The fallback links at `ui/src/pages/AuthPages.tsx:252` and `ui/src/components/AccountPasskeys.tsx:53` display raw localhost URLs. The error alert itself displayed generic text. The two WebAuthn tests passed on the localhost origin, as did reset, collaboration, initiative editing and directory administration. Both failed assertions count once under F217.
+- The original SDK source parser stopped before the OpenAPI and export checks. The typed transport inventory replaces it. Seven missing plan links were repaired without changing the validator.
+- Concurrent PostgreSQL document saves produced one accepted revision and one conflict. Concurrent GitHub imports created one issue. The email and Sentry route tests covered retry identity, unsupported actions, sender isolation and signature rejection. See F014, F123, F132 and F133.
+- `cargo test -p verk-server --test perf_budget -- --include-ignored --nocapture --test-threads=1` passed all three tests. The explicit scale run created 100,000 issues and 1,000,000 activities via SQL and measured 40 service reads per case. It checked that a title hit outranked a newer body hit. Timings exclude UI rendering, real network latency and fixture creation.
+
+| Read | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Ranked search | 14 ms | 18 ms | 46 ms |
+| First 200 issues | 12 ms | 21 ms | 33 ms |
+| First 200 issues in one status | 11 ms | 16 ms | 29 ms |
+
+### Limits and reproducibility
+
+The first run after migration 0005 exposed a stale 196-table assertion. The revised test checks all 197 tables in its count and explicitly requires the five policy-history columns (`crates/db/tests/phase3_db.rs:29-39`). Repeated test schemas and the scale dataset filled the original 3 GB test volume. A fresh disposable PostgreSQL instance was used for both final runs. In earlier browser runs, two tests shared an account and onboarding once exceeded five seconds. The SDK journey now has its own account. The complete browser rerun passed with unchanged timeouts.
+
+Initial sandbox runs could not connect to loopback or load the Vite config through esbuild. Local reruns with access are distinguished above. The original GitHub browser test clicked quick capture and waited for a list row inside that separate page. The updated test uses the issue composer and checks the development panel. The browser tests exercise simulated transport loss, two-window convergence, file selection and drag events. A real two-device provider recovery, hardware passkeys, live external migrations and signed installer trials are still outstanding. See `docs/cloud.md:47-73` and `crates/services/src/cloud.rs:281-288`.
+
+An independent Node comparison checked all 229 names, statuses, phase labels, evidence entries, missing fields and requirement references against the JSON array. Path and line-range checks catch missing locations. They cannot establish runtime correctness.
 
 ## 5. Master Feature Status Table
 
-F numbers follow the [JSON array](project-status.json). The phase column uses the JSON phase. Organization checks also cite P8. Evidence lists implementation and test anchors first, followed by the originating requirement. Paths are repository-relative. A `16773e3:` prefix pins a requirement to the original plan in Git. Current T numbers come from `implementation-plan.json` and preserve task scope even after a row closes. A range applies to that file only. An em dash means no missing part identified within that row's stated contract.
+The first column includes an F number for lookup. In [the JSON array](project-status.json) the one-based position is the F number. The Evidence cell ends with the source document and line for the requirement. The JSON separates that reference as `source_doc`. Paths are relative to the repository root. Commas after a line number identify additional locations in the same file.
 
-- ✅ **Done** — The layers required by this particular feature are connected. For a service/API feature this means the live route, handler and implementation, including persistence where required. Tests and trial features have their own acceptance standard.
-- 🔄 **Partial** — Implementation exists but a layer, behavior or required portion of the test is missing.
-- ⏳ **Pending** — No implementation located for the specified requirement. Adjacent code shows where the search was made.
-- 🛑 **Broken** — A command failed or implementation contradicts the contract. The last column names the observed failure.
-- ❓ **Unknown** — A decision requires an observation outside available evidence. The last column identifies the missing observation.
+- ✅ **Done** means the named scope has a connected implementation. A test or CI feature can be Done when the runnable check is wired. It does not confer product certification.
+- 🔄 **Partial** means concrete layers are present with missing behavior or acceptance evidence required by that feature.
+- ⏳ **Pending** means the documented implementation was not found.
+- 🛑 **Broken** means a command failed or the traced logic contradicts the contract. The missing column distinguishes these cases.
+- ❓ **Unknown** means the required external or runtime result cannot be established from the repository.
 
-### Desktop phase 0
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F001** Accept the desktop architecture and preserve reference history | 0 | ✅ Done | `Cargo.toml:1-14`<br>`docs/decisions/0028-rust-desktop-rewrite.md:26-50`<br>`README.md:12`<br>**Source** `docs/desktop-plan.md:10` | — |
-| **F002** Freeze a runnable tagged comparison baseline | 0 | 🔄 Partial | `scripts/capture-reference-issue.mts:1-40`<br>`docs/status/reference/issue.json:1-39`<br>`docs/status/DEVELOPMENT.md:19-23`<br>`git rev-parse v0.1.0-reference^{} = aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e`<br>`docs/status/audit-scope.json:9-14`<br>**Source** `docs/desktop-plan.md:10`<br>**Plan** T004 | Tag resolves and an issue fixture exists. A fresh run of the tagged app and its comparison suite was not established here. |
-
-### Desktop phase 1
-
+### Phase 0 · Reference decision
 
 | Feature | Phase | Status | Evidence | What's Missing |
 | --- | --- | --- | --- | --- |
-| **F003** Record scope, input files, baseline digest and mobile decision | 1 | ✅ Done | `docs/status/audit-scope.json:1-23`<br>`docs/desktop-plan.md:167`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:29 (FND-001)` | — |
-| **F004** Inventory pages, handlers, actions, tools, jobs, events and both schemas | 1 | 🔄 Partial | `scripts/check-reference-inventory.mts:1-18,69-88`<br>`scripts/compare-schema.mts:30-104`<br>`docs/status/parity-ledger.json:1-36`<br>`bun scripts/check-reference-inventory.mts = 952 matches`<br>**Source** `docs/desktop-plan.md:46` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:73 (FND-003)` · `PLAN.md:32-33`<br>**Plan** T005, T067 | The tag check found source locations for 952 inventory IDs. It uses literal witnesses for events. Complete dynamic discovery and a verified test mapping for every item remain open. |
-| **F005** Build and test a deterministic current Axum catalog | 1 | ✅ Done | `crates/server/src/lib.rs:31-34`<br>`crates/server/src/route_catalog.rs:124-317`<br>`crates/server/tests/route_catalog.rs:6-32`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:51 (FND-002)` | — |
-| **F006** Pin and validate the licensed external GraphQL fixture | 1 | ✅ Done | `crates/services/tests/linear_contract.rs:11-20`<br>`crates/services/tests/fixtures/linear/README.md:1-20`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:162 (FND-007)` | — |
-| **F007** Run component tests under Vitest and jsdom | 1 | ✅ Done | `ui/package.json:6-18`<br>`ui/src/pages/WorkspaceExtrasPages.test.tsx:22-50`<br>`ui/src/components/AppUpdater.test.tsx:29-45`<br>`bun run --cwd ui test = 12 passed across 5 files`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:185 (FND-008)` | — |
-| **F008** Start an isolated browser database and exercise onboarding | 1 | ✅ Done | `ui/playwright.config.ts:8-44`<br>`ui/e2e/global.setup.ts:4-17`<br>`ui/e2e/smoke.spec.ts:3`<br>`ui/e2e/helpers.ts:1-30`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:208 (FND-009)` | — |
-| **F009** Dual-target HTTP, GraphQL, MCP and browser conformance harness | 1 | 🔄 Partial | `crates/server/tests/surface_parity.rs:181`<br>`crates/server/tests/graphql_contract.rs:56`<br>`crates/server/tests/mcp_contract.rs:119`<br>`ui/e2e/conformance.spec.ts:5-64`<br>`docs/status/DEVELOPMENT.md:17-23`<br>`ui/playwright.config.ts:9-16`<br>**Source** `docs/desktop-plan.md:47-51` · `PLAN.md:34`<br>**Plan** T007, T067 | One issue journey compares desktop surfaces. A shared sign-in harness running the same corpus against both applications is missing. |
-| **F010** Record fixed legacy HTTP requests and responses | 1 | 🔄 Partial | `docs/status/reference/issue.json:1-39`<br>`scripts/capture-reference-issue.mts:125-194`<br>`ui/e2e/conformance.spec.ts:37-64`<br>**Source** `docs/desktop-plan.md:52` · `PLAN.md:35`<br>**Plan** T008 | Only one retained HTTP journey covers creation, read, edit, invalid credentials and stale revision. Other handlers lack recordings. |
-| **F011** Capture every reference page in both themes | 1 | ⏳ Pending | `ui/playwright.config.ts:18-23`<br>`docs/desktop-plan.md:53`<br>`ui/e2e/accessibility.spec.ts:58-70`<br>`git ls-files docs/screenshots = 14 images, 0 under reference/`<br>**Source** `docs/desktop-plan.md:53`<br>**Plan** T009 | No paired reference corpus for all 99 pages. The 14 loose images lack equivalent coverage. |
-| **F012** Validate status coverage and generated contracts in CI | 1 | ✅ Done | `.github/workflows/desktop.yml:9-28`<br>`scripts/read-plan.mts:52-84`<br>`scripts/check-contract-drift.mts:81-100`<br>`scripts/generate-parity-ledger.mts:335-341`<br>`bun run check:status-plan and bun run contracts:check = exit 0. Release certification is separate under F184–F185.`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:232 (FND-010)` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:140 (FND-006)`<br>**Plan** T001, T002, T011 | — |
+| F001 · Accept the desktop architecture and preserve reference history | 0 | ✅ Done | `Cargo.toml:1-14`<br>`docs/decisions/0028-rust-desktop-rewrite.md:26-50`<br>`README.md:12`<br>`git rev-parse v0.1.0-reference^{} → aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e`<br>**Source** `docs/desktop-plan.md:12` | — |
+| F002 · Freeze a runnable tagged comparison baseline | 0 | 🔄 Partial | `scripts/capture-reference-issue.mts:1-40`<br>`docs/status/reference/issue.json:1-39`<br>`git rev-parse v0.1.0-reference^{} → aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e`<br>**Source** `docs/desktop-plan.md:12` · `docs/status/IMPLEMENTATION_PLAN.md:219` | The tag resolves and one fixture exists. A running reference environment and a reproducible full replay remain unverified. |
 
-### Desktop phase 2
-
+### Phase 1 · Contracts and foundations
 
 | Feature | Phase | Status | Evidence | What's Missing |
 | --- | --- | --- | --- | --- |
-| **F013** Prove sign-in, list, create, move and MCP through the actual shell | 2 | ❓ Unknown | `crates/desktop/src/lib.rs:981-1004`<br>`ui/e2e/smoke.spec.ts:3`<br>`ui/e2e/workspace.spec.ts:31`<br>`crates/server/tests/surface_parity.rs:181`<br>`scripts/desktop-smoke.mts:24-72`<br>`scripts/installer-matrix.mts:1-21`<br>**Source** `docs/desktop-plan.md:59` | The shell, browser test and MCP test are separate. No retained combined session through the packaged WebView. |
-| **F014** Concurrent application and agent edits | 2 | ✅ Done | `crates/server/tests/hardening.rs:29`<br>`crates/server/tests/hardening.rs:75,100,122-143`<br>`crates/server/tests/surface_parity.rs:181`<br>`crates/server/tests/hardening.rs:29-49`<br>**Source** `docs/desktop-plan.md:63` | — |
-| **F015** Windows parser and ranked 100k-issue search | 2 | 🔄 Partial | `crates/domain/src/search.rs:19,75`<br>`crates/server/tests/views_search_contract.rs:201`<br>`crates/server/tests/perf_budget.rs:43`<br>`crates/server/tests/perf_budget.rs:134-156`<br>**Source** `docs/desktop-plan.md:64`<br>**Plan** T020 | The parser and FTS tests exercise smaller inputs. No 100,000-issue Windows ranking trace or full parser comparison. |
-| **F016** WebView and browser passkey registration and login | 2 · P8 | 🔄 Partial | `crates/db/migrations/0006_auth_ceremonies.sql:1-15`<br>`crates/services/src/passkeys.rs:29-86,115-268`<br>`crates/server/src/rest_completion.rs:185-248`<br>`ui/src/lib/passkeys.ts:3-38`<br>`ui/src/components/AccountPasskeys.tsx:13-56`<br>`ui/src/pages/AuthPages.tsx:218-252`<br>`crates/desktop/src/lib.rs:888-890`<br>`ui/e2e/passkeys.spec.ts:6-65`<br>**Source** `docs/desktop-plan.md:65` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:771 (BE-013)` · `PLAN.md:19 (Phase 8)`<br>**Plan** T013, T014, T016, T116 | Chrome passed enrollment, repeated login, cancellation, replay and altered challenge/origin tests with a virtual authenticator. Physical device and installed WebView trials remain open. Unsupported clients show a local browser link. Retired records require re-enrollment. See F217 for the fallback copy failures. |
-| **F017** Live editing and convergence between two windows | 2 · P8 | ✅ Done | `crates/db/migrations/0003_document_collaboration.sql:1-3`<br>`crates/server/src/collab.rs:37-110`<br>`crates/services/src/knowledge.rs:462-526,1091-1177`<br>`ui/src/lib/collaboration.ts:1-66`<br>`ui/src/pages/DocsAndCyclesPages.tsx:98-150`<br>`crates/server/tests/knowledge_contract.rs:450`<br>`ui/e2e/knowledge.spec.ts:20`<br>`Chrome Playwright = two editor windows converged and a cleared document survived reload`<br>**Source** `docs/desktop-plan.md:66` · `PLAN.md:19 (Phase 8)`<br>**Plan** T013, T015, T017, T116 | — |
-| **F018** SAML test IdP login and tamper rejection | 2 · P8 | 🔄 Partial | `crates/services/Cargo.toml:39`<br>`crates/services/src/federated_auth.rs:32-47,92-205,352-370`<br>`crates/server/src/rest_completion.rs:154-181`<br>`crates/server/tests/phase4_completion_contract.rs:134-221`<br>**Source** `docs/desktop-plan.md:67` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:771 (BE-013)` · `.kilo/plans/1798207940609-complete-phases-4-7.md:87-95` · `PLAN.md:19 (Phase 8)`<br>**Plan** T013, T018, T072, T116 | The custom fixture signs a constructed string and the service parses XML manually. A declared SAML dependency does not establish signed XML validation, tenant binding, audience checks or successful external IdP login. |
-| **F019** Clean Windows install, launch and uninstall trial | 2 | ❓ Unknown | `docs/status/evidence/installer-smoke.md:5-13`<br>`scripts/desktop-smoke.mts:24-72`<br>`scripts/installer-matrix.mts:1-21`<br>**Source** `docs/desktop-plan.md:68` | The smoke document lists host tests and script options. No clean Windows install, launch and uninstall transcript or artifact identity. |
-| **F020** First Vite page visual equivalence | 2 | ⏳ Pending | `ui/playwright.config.ts:18-23`<br>`ui/e2e/accessibility.spec.ts:58-70`<br>`docs/desktop-plan.md:69`<br>`git ls-files docs/screenshots = 14 images, 0 under reference/`<br>**Source** `docs/desktop-plan.md:69`<br>**Plan** T021 | No paired Vite reference assertion or recorded image diff for even one page in both themes. |
-| **F021** Large list, board and activity stress trial | 2 | 🔄 Partial | `crates/server/tests/perf_budget.rs:16,43,79,90`<br>`crates/server/tests/perf_budget.rs:134-156,196-209`<br>**Source** `docs/desktop-plan.md:70`<br>**Plan** T019 | Small SQLite and HTTP timings exist. No 100k issue / 1M activity fixture, rendered board timing or corresponding memory baseline. |
+| F003 · Record scope, input files, baseline digest and mobile decision | 1 | ✅ Done | `docs/status/audit-scope.json:1-23`<br>`scripts/check-reference-inventory.mts:1-18`<br>**Source** `docs/desktop-plan.md:46` | — |
+| F004 · Inventory pages, handlers, actions, tools, jobs, events and both schemas | 1 | ✅ Done | `scripts/check-reference-inventory.mts:9-18,66-88`<br>`scripts/compare-schema.mts:8-47`<br>`scripts/compare-postgres.mts:13-54`<br>`crates/db/src/pool.rs:11-17`<br>`.github/workflows/desktop.yml:129-158`<br>`bun scripts/check-reference-inventory.mts → 952 matches`<br>`bun scripts/compare-postgres.mts → 139 models and 1,374 columns across five migrations`<br>**Source** `docs/desktop-plan.md:46` · `docs/status/IMPLEMENTATION_PLAN.md:240,1476` | — |
+| F005 · Build and test a deterministic current Axum catalog | 1 | ✅ Done | `crates/server/src/lib.rs:36-41`<br>`crates/server/src/route_catalog.rs:71-125,489`<br>`crates/server/tests/route_catalog.rs:6-39`<br>**Source** `docs/desktop-plan.md:46` · `README.md:33-39` | — |
+| F006 · Pin and validate the licensed external GraphQL fixture | 1 | ✅ Done | `crates/services/tests/linear_contract.rs:11-20`<br>`crates/services/tests/fixtures/linear/README.md:1-20`<br>`sdk/linear-documents.test.ts:1-9`<br>**Source** `docs/desktop-plan.md:46` · `crates/services/tests/fixtures/linear/README.md:1-20` | — |
+| F007 · Run component tests under Vitest and jsdom | 1 | ✅ Done | `ui/vitest.config.ts:1-15`<br>`ui/package.json:10-14`<br>`ui/src/components/GitHubIntegrationPanel.test.tsx:1-32`<br>`Vitest → 17 passed in 7 files`<br>**Source** `docs/desktop-plan.md:46` · `docs/cloud.md:47` | — |
+| F008 · Start an isolated browser database and exercise onboarding | 1 | ✅ Done | `ui/playwright.config.ts:9-42`<br>`crates/cli/src/main.rs:117-126`<br>`crates/db/src/pool.rs:260-275`<br>`ui/e2e/global.setup.ts:4-17`<br>`ui/e2e/smoke.spec.ts:3`<br>**Source** `docs/desktop-plan.md:46` · `docs/status/IMPLEMENTATION_PLAN.md:381` | — |
+| F009 · Dual-target HTTP, GraphQL, MCP and browser conformance harness | 1 | 🔄 Partial | `crates/server/tests/surface_parity.rs:160-181`<br>`ui/e2e/conformance.spec.ts:5-64`<br>`ui/playwright.config.ts:9-16`<br>**Source** `docs/desktop-plan.md:46` · `docs/status/IMPLEMENTATION_PLAN.md:279,1476` | The harness targets the current isolated server. Matched authenticated runs against the tag across four transports are absent. |
+| F010 · Record fixed legacy HTTP requests and responses | 1 | 🔄 Partial | `docs/status/reference/issue.json:1-39`<br>`scripts/capture-reference-issue.mts:125-194`<br>**Source** `docs/desktop-plan.md:46` · `docs/status/IMPLEMENTATION_PLAN.md:300` | Only one stored reference fixture under docs/status/reference. The plan requires 307 routes including denial and conflict responses. |
+| F011 · Capture every reference page in both themes | 1 | 🔄 Partial | `ui/e2e/accessibility.spec.ts:58-70`<br>`ui/playwright.config.ts:18-23`<br>`docs/desktop-plan.md:55`<br>`git ls-files docs/screenshots → 14 files, 0 under reference/`<br>**Source** `docs/desktop-plan.md:46` · `docs/status/IMPLEMENTATION_PLAN.md:321` | 14 tracked screenshots, zero in screenshots/reference. The 99-page two-theme baseline is missing. |
+| F012 · Validate status coverage and generated contracts in CI | 1 | ✅ Done | `.github/workflows/desktop.yml:20-31`<br>`scripts/check-contract-drift.mts:12-39`<br>`sdk/operation-cases.ts:1-128`<br>`sdk/operations.test.ts:5-71`<br>`crates/server/tests/openapi_contract.rs:72-102`<br>`bun run contracts:check → exit 0, UI and SDK match fresh export`<br>**Source** `docs/desktop-plan.md:46` · `docs/status/IMPLEMENTATION_PLAN.md:360` | — |
 
-### Desktop phase 3
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F022** Six-crate Rust workspace and Windows/Linux check definitions | 3 | ✅ Done | `Cargo.toml:1-14`<br>`.github/workflows/desktop.yml:98-114`<br>`crates/server/src/lib.rs:31`<br>`crates/desktop/src/lib.rs:869`<br>`crates/cli/src/main.rs:81`<br>`.github/workflows/desktop.yml:129-158`<br>**Source** `docs/desktop-plan.md:78` | — |
-| **F023** SQLite bootstrap, checksummed migrations, constraints and FTS5 | 3 | ✅ Done | `crates/db/src/pool.rs:15-45,283-389`<br>`crates/db/tests/migration_upgrade.rs:54-98`<br>`crates/db/tests/phase3_db.rs:13-94`<br>`crates/db/migrations/0005_grant_and_search_constraints.sql:1`<br>**Source** `docs/desktop-plan.md:79` | — |
-| **F024** Full equivalence with the old schema | 3 | 🔄 Partial | `scripts/compare-schema.mts:30-105`<br>`scripts/compare-schema.test.ts:1-18`<br>`crates/db/migrations/0005_grant_and_search_constraints.sql:1`<br>`crates/db/tests/migration_upgrade.rs:54-98`<br>`bun scripts/compare-schema.mts = 139 models, 1,374 columns, 341 indexes and keys, 263 relations, 46 enum checks`<br>**Source** `docs/desktop-plan.md:79`<br>**Plan** T022 | The structural comparison covers the declared Prisma models, fields, keys, relationships and enums. It excludes partial indexes. Raw SQL constraints and runtime behavior across both engines have not been exhaustively compared. |
-| **F025** Empty first launch and registration bootstrap | 3 | ✅ Done | `crates/db/src/pool.rs:283`<br>`crates/services/src/lib.rs:59-84`<br>`crates/services/src/auth.rs:64`<br>`ui/e2e/global.setup.ts:9-14`<br>**Source** `docs/desktop-user-guide.md:10` | — |
-| **F026** Foreign keys, WAL, ten-second wait, readers, serialized immediate writes and rollback | 3 | ✅ Done | `crates/db/src/pool.rs:69-103,135-188,242-278`<br>`crates/db/tests/phase3_db.rs:408`<br>`crates/server/tests/identity_integrations_contract.rs:390-418`<br>`Cancellation and rejected SCIM batch tests passed. SQLx now rolls back on drop before the pooled connection is reused.`<br>**Source** `docs/desktop-plan.md:80` | — |
-| **F027** Issue and document revision conflict detection | 3 | ✅ Done | `crates/server/src/rest.rs:498-542`<br>`crates/services/src/issues.rs:724`<br>`crates/services/src/knowledge.rs:439`<br>`crates/server/tests/surface_parity.rs:181`<br>`crates/server/tests/knowledge_contract.rs:20`<br>`crates/services/src/issues.rs:799-814`<br>`crates/server/src/rest.rs:1229`<br>`crates/services/src/knowledge.rs:473-513`<br>`crates/server/src/route_catalog.rs:176,203`<br>`crates/services/src/issues.rs:774-785`<br>**Source** `docs/desktop-plan.md:80` | REST conflicts are handled. The socket path is assessed in F017. |
-| **F028** Open and close workflow history on issue transitions | 3 | ✅ Done | `crates/db/src/triggers.rs:10`<br>`crates/services/src/issues.rs:991`<br>`crates/db/tests/phase3_db.rs:214`<br>**Source** `docs/desktop-plan.md:82` | — |
-| **F029** Record cycle membership, scope and estimate changes | 3 | ✅ Done | `crates/db/src/triggers.rs:186`<br>`crates/services/src/issues.rs:670,1019`<br>`crates/services/src/planning_extra.rs:229`<br>`crates/db/tests/phase3_db.rs:214`<br>**Source** `docs/desktop-plan.md:83` | — |
-| **F030** Reset issue triage clock at queue boundaries | 3 | ✅ Done | `crates/db/src/triggers.rs:457`<br>`crates/services/src/issues.rs:867`<br>`crates/db/tests/phase3_db.rs:214`<br>**Source** `docs/desktop-plan.md:84` | — |
-| **F031** Group notifications by thread | 3 | ✅ Done | `crates/db/src/triggers.rs:483`<br>`crates/services/src/customers_inbox.rs:1099,1284`<br>`crates/db/tests/phase3_db.rs:214`<br>**Source** `docs/desktop-plan.md:85` | — |
-| **F032** Revoke progress links on target archival or deletion | 3 | ✅ Done | `crates/db/src/triggers.rs:517`<br>`crates/services/src/issues.rs:1084,1136`<br>`crates/services/src/planning.rs:444`<br>`crates/services/src/customers_inbox.rs:321`<br>**Source** `docs/desktop-plan.md:86` | — |
-| **F033** Maintain and repair the FTS projection | 3 | ✅ Done | `crates/db/src/triggers.rs:569`<br>`crates/services/src/views_search.rs:1170,1254`<br>`crates/services/src/events.rs:217`<br>`crates/services/tests/jobs_contract.rs:139`<br>**Source** `docs/desktop-plan.md:87` | — |
-| **F034** Domain errors, HTTP translation, structured logging and data folders | 3 | ✅ Done | `crates/domain/src/error.rs:72-98`<br>`crates/server/src/extractors.rs:19-33`<br>`crates/services/src/config.rs:121-139`<br>`crates/desktop/src/lib.rs:870-875`<br>`crates/services/src/lib.rs:59`<br>**Source** `docs/desktop-plan.md:88` | — |
-| **F035** Password registration, login, logout, sessions and password changes | 3 | ✅ Done | `crates/server/src/route_catalog.rs:129-135`<br>`crates/services/src/auth.rs:64,150,316,796`<br>`ui/src/pages/AuthPages.tsx:120,284`<br>`ui/src/pages/AccountPage.tsx:27`<br>`crates/server/src/extractors.rs:94-105`<br>**Source** `docs/desktop-plan.md:89` | — |
-| **F036** TOTP enrollment, verification and disabling | 3 | ✅ Done | `crates/server/src/route_catalog.rs:292-294`<br>`crates/services/src/identity_extra.rs:25,52,95`<br>`crates/services/src/auth.rs:743`<br>`ui/src/pages/SettingsHubPage.tsx:1086,1143`<br>**Source** `docs/desktop-plan.md:89` | — |
-| **F037** Self-service password reset | 3 | ✅ Done | `crates/db/migrations/0004_reset_delivery.sql:1`<br>`crates/services/src/oauth_and_privacy.rs:530-633`<br>`crates/services/src/delivery.rs:18-98,102`<br>`crates/server/src/lib.rs:123-134`<br>`crates/server/src/rest_wave2.rs:201-220`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:16-52,85-106`<br>`ui/e2e/password-reset.spec.ts:27-47`<br>`Local relay retry test and browser reset, session invalidation and replay checks passed. A real HTTPS relay is required for production mail.`<br>**Source** `docs/desktop-plan.md:89`<br>**Plan** T026, T028, T029 | — |
-| **F038** Issue, authenticate and revoke scoped API keys | 3 | ✅ Done | `crates/server/src/route_catalog.rs:228-229`<br>`crates/services/src/auth.rs:365,635,725`<br>`ui/src/pages/SettingsHubPage.tsx:494`<br>`crates/domain/tests/auth_scopes.rs:16`<br>**Source** `docs/desktop-plan.md:89` | — |
-| **F039** OAuth registration, authorization, PKCE exchange and revocation API | 3 | ✅ Done | `crates/server/src/route_catalog.rs:295,301-304`<br>`crates/services/src/oauth_and_privacy.rs:112,196,512`<br>`crates/server/tests/oauth_and_roadmap.rs:47`<br>`crates/server/src/route_catalog.rs:325-330`<br>`crates/services/src/oauth_and_privacy.rs:314,437`<br>`ui/src/pages/OAuthAuthorizePage.tsx:75-99`<br>**Source** `docs/desktop-plan.md:89` · `docs/mcp.md:249-254` | — |
-| **F040** Role and project-scoped guest checks at the team boundary | 3 · P8 | ✅ Done | `crates/services/src/auth.rs:526,604`<br>`crates/services/src/teams.rs:979`<br>`crates/services/tests/phase3_core.rs:18`<br>`crates/server/tests/teams_contract.rs:179`<br>**Source** `docs/desktop-plan.md:89` · `PLAN.md:19 (Phase 8)` | — |
-| **F041** Service account creation, listing, modification, revocation and scope checks | 3 · P8 | ✅ Done | `crates/server/src/route_catalog.rs:236-237`<br>`crates/services/src/agents.rs:586,677,753,825`<br>`crates/services/tests/agents_contract.rs:464`<br>`crates/server/tests/authorization_matrix.rs:71`<br>`crates/services/src/auth.rs:487-571`<br>`crates/server/tests/authorization_matrix.rs:110-152`<br>**Source** `docs/desktop-plan.md:89` · `PLAN.md:19 (Phase 8)` | — |
-| **F042** Ordered search, webhook, notification and automation dispatch with effect suppression | 3 | ✅ Done | `crates/services/src/events.rs:106,154,217-279`<br>`crates/services/tests/event_inventory.rs:255`<br>**Source** `docs/desktop-plan.md:90` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:336 (SUR-005)` | — |
-| **F043** Validate jobs, claim due work, hold, release, retry and report outcomes | 3 | ✅ Done | `crates/services/src/jobs.rs:90,292,347,369,396`<br>`crates/services/tests/jobs_contract.rs:86,639`<br>**Source** `docs/desktop-plan.md:91` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:359 (JOB-001)` | — |
-| **F044** Restart catch-up, recurring scheduling and exactly-once effects | 3 | 🔄 Partial | `crates/db/src/pool.rs:83-96`<br>`crates/server/src/lib.rs:91-135`<br>`crates/services/src/jobs.rs:597-605,1025-1079`<br>`crates/services/tests/jobs_contract.rs:711-756`<br>**Source** `docs/desktop-plan.md:91`<br>**Plan** T026, T027 | Commit notifications, periodic catch-up and team-scoped schedules are implemented. A crash between a business effect and acknowledgement still needs replay proof for each handler. |
-| **F045** Repair or remove individual search documents on queued work | 3 | ✅ Done | `crates/services/src/jobs.rs:603`<br>`crates/services/src/views_search.rs:1779`<br>`crates/services/tests/jobs_contract.rs:139`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:380 (JOB-002)` | — |
-| **F046** Execute configured document embeddings and skip disabled providers | 3 | ✅ Done | `crates/services/src/jobs.rs:617`<br>`crates/services/src/embeddings.rs:87,145,165`<br>`crates/services/tests/jobs_contract.rs:211`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:400 (JOB-003)` | — |
-| **F047** Fan out queued team embeddings and deduplicate by model and content | 3 | ✅ Done | `crates/services/src/jobs.rs:644,746,801`<br>`crates/services/tests/jobs_contract.rs:301`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:421 (JOB-004)` | — |
-| **F048** Process queued review reminders once per recipient and day | 3 | ✅ Done | `crates/services/src/jobs.rs:658`<br>`crates/services/src/knowledge_extra.rs:326`<br>`crates/services/tests/jobs_contract.rs:416`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:440 (JOB-005)` | — |
-| **F049** Record queued knowledge staleness by due period | 3 | ✅ Done | `crates/services/src/jobs.rs:668`<br>`crates/services/src/knowledge.rs:1012`<br>`crates/services/tests/jobs_contract.rs:482`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:460 (JOB-006)` | — |
-| **F050** Compact autosaves while protecting current and referenced revisions | 3 | ✅ Done | `crates/services/src/jobs.rs:682`<br>`crates/services/src/knowledge_extra.rs:439`<br>`crates/services/tests/jobs_contract.rs:514,602`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:480 (JOB-007)` | — |
-| **F051** Store and retrieve local attachments with size limits | 3 | ✅ Done | `crates/server/src/route_catalog.rs:263-264`<br>`crates/server/src/rest.rs:2089,2177`<br>`crates/services/src/storage.rs:53,78`<br>`ui/src/pages/IssuesPage.tsx:457`<br>**Source** `docs/desktop-plan.md:92` | — |
-| **F052** Confine new file writes to the storage root | 3 | ✅ Done | `crates/services/src/storage.rs:26-50,60-72`<br>`crates/services/tests/phase3_core.rs:268`<br>**Source** `docs/desktop-plan.md:92` | — |
-| **F053** Loopback host, fixed port and strict origin validation | 3 | ✅ Done | `crates/services/src/config.rs:129-134`<br>`crates/cli/src/main.rs:81-91`<br>`crates/server/src/lib.rs:59-71`<br>`crates/server/src/middleware.rs:8-83,148-180`<br>`crates/server/tests/hardening.rs:390`<br>`ui/playwright.config.ts:8-14`<br>`Production requires 127.0.0.1 on port 23817. Debug builds permit test port 23819 and the Vite origin on 23818.`<br>**Source** `docs/desktop-plan.md:93`<br>**Plan** T024 | — |
-| **F054** CSP, native permissions and request throttling | 3 | 🔄 Partial | `crates/server/src/rest_inbound.rs:237-266`<br>`crates/server/src/rest_completion.rs:185-225`<br>`crates/server/src/rate_limit.rs:14-47`<br>`crates/desktop/capabilities/default.json:1-19`<br>`crates/desktop/capabilities/workspace.json:1-22`<br>`crates/desktop/tauri.conf.json:23-25`<br>**Source** `docs/desktop-plan.md:93`<br>**Plan** T025 | Ask now has global and link limits. Passkey routes are throttled and workspace-only privileges are separated. A packaged permissions review and systematic abuse testing across public endpoints remain open. |
-| **F055** Encrypt integration secrets and persist the key in OS credentials | 3 | ✅ Done | `Cargo.toml:35`<br>`crates/services/Cargo.toml:17,41-42`<br>`crates/services/src/secrets.rs:46-124,197-253`<br>`crates/services/src/lib.rs:58-84`<br>`crates/services/src/import_export.rs:896`<br>`Windows native vault cold-process decryption and fallback tests passed. macOS and Linux native trials remain outside this local result.`<br>**Source** `docs/desktop-plan.md:93`<br>**Plan** T013, T023 | — |
-| **F056** Generate OpenAPI paths, operation IDs, parameters and response entries from the router | 3 | ✅ Done | `crates/server/src/route_catalog.rs:125`<br>`crates/server/src/openapi.rs:4,199,240`<br>`crates/server/tests/openapi_contract.rs:30,47,110`<br>**Source** `docs/desktop-plan.md:94` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:96 (FND-004)` | — |
-| **F057** Generate identical UI and SDK declarations for selected Rust contracts | 3 | ✅ Done | `crates/cli/src/main.rs:161-183,276-316`<br>`crates/cli/tests/export_types.rs:34,61`<br>`scripts/check-contract-drift.mts:87-100`<br>**Source** `docs/desktop-plan.md:94` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:117 (FND-005)` | — |
-
-### Desktop phase 4
-
+### Phase 2 · Technical trials
 
 | Feature | Phase | Status | Evidence | What's Missing |
 | --- | --- | --- | --- | --- |
-| **F058** 1 · Workspace detail, team directory, invites, acceptance and member administration API | 4 · P8 | ✅ Done | `crates/server/src/rest_phase4.rs:65-232`<br>`crates/services/src/phase4_areas1_4.rs:249-355,679-832`<br>`crates/db/migrations/0007_workspace_membership.sql:1-6`<br>`crates/server/tests/teams_contract.rs:475-681`<br>`ui/e2e/directory.spec.ts:6-56`<br>**Source** `docs/desktop-plan.md:104` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:502 (BE-001)` · `PLAN.md:19 (Phase 8)` | — |
-| **F059** 1 · Create, inspect, change, leave and delete teams | 4 · P8 | ✅ Done | `crates/server/src/route_catalog.rs:144-146`<br>`crates/services/src/teams.rs:146,371`<br>`crates/services/src/phase4_areas1_4.rs:188,224`<br>`ui/src/pages/AuthPages.tsx:385`<br>`crates/server/tests/teams_contract.rs:138`<br>**Source** `docs/desktop-plan.md:104` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:502 (BE-001)` · `PLAN.md:19 (Phase 8)` | — |
-| **F060** 1 · Team invite, resend, revoke, join, member role and removal APIs | 4 · P8 | ✅ Done | `crates/server/src/route_catalog.rs:147-149,171-173`<br>`crates/services/src/teams.rs:624,771,840,915`<br>`crates/services/src/phase4_areas1_4.rs:18`<br>`crates/server/tests/teams_contract.rs:298`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:147-167`<br>**Source** `docs/desktop-plan.md:104` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:502 (BE-001)` · `PLAN.md:19 (Phase 8)` | — |
-| **F061** 1 · Read and save member preferences | 4 · P8 | ✅ Done | `crates/server/src/route_catalog.rs:174`<br>`crates/services/src/teams.rs:1052,1081`<br>**Source** `docs/desktop-plan.md:104` · `PLAN.md:19 (Phase 8)` | — |
-| **F062** 1 · Workspace and team admin screens | 4 · P8 | ✅ Done | `ui/src/App.tsx:104-116`<br>`ui/src/pages/SettingsHubPage.tsx:211-269,854-927`<br>`ui/src/components/WorkspaceDirectory.tsx:14-166`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:146-202`<br>`crates/server/src/rest_phase4.rs:177-231`<br>`crates/services/src/phase4_areas1_4.rs:679-823`<br>`ui/e2e/team-settings.spec.ts:4`<br>`ui/e2e/directory.spec.ts:6-56`<br>`Three-user browser journey verified private visibility, invite acceptance, stale revision rejection, ownership transfer and removal.`<br>**Source** `docs/desktop-plan.md:104` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:863 (CLI-003)` · `PLAN.md:19 (Phase 8)`<br>**Plan** T114, T116 | — |
-| **F063** 2 · List, inspect, create and edit issues with priority, status and filters | 4 | ✅ Done | `crates/server/src/route_catalog.rs:175-176`<br>`crates/services/src/issues.rs:247,330,489,724`<br>`ui/src/pages/IssuesPage.tsx:159,324,380`<br>`ui/e2e/workspace.spec.ts:31`<br>`crates/db/migrations/0001_initial.sql:462`<br>**Source** `docs/desktop-plan.md:105` | — |
-| **F064** 2 · Drag board cards and re-pair workflow state with revision | 4 | ✅ Done | `ui/src/pages/IssuesPage.tsx:353-360,1018`<br>`crates/server/src/rest.rs:498-542`<br>`crates/services/src/issues.rs:697`<br>`ui/e2e/workspace.spec.ts:31`<br>`crates/services/src/issues.rs:799-814`<br>**Source** `docs/desktop-plan.md:105` | — |
-| **F065** 2 · Bulk updates and cross-team transfer API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:267-268`<br>`crates/services/src/issues_extra.rs:11,67`<br>`ui/src/pages/IssuesPage.tsx:422`<br>`crates/server/tests/inbound_and_mcp.rs:50`<br>**Source** `docs/desktop-plan.md:105` | — |
-| **F066** 2 · Archive, restore, soft-delete and recover issues through the API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:176-177,272-273`<br>`crates/services/src/issues.rs:1051,1120`<br>`crates/services/src/issues_extra.rs:221,252`<br>`ui/src/pages/ViewsAndDeletedPage.tsx:251-256`<br>**Source** `docs/desktop-plan.md:105` | — |
-| **F067** 2 · Issue comments, edits, reactions, resolution and deletion API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:178-179,274-275`<br>`crates/services/src/issues.rs:1241,1310`<br>`crates/services/src/issues_extra.rs:274,309,329`<br>`ui/src/pages/IssuesPage.tsx:441,1367`<br>**Source** `docs/desktop-plan.md:105` | — |
-| **F068** 2 · Issue activity and team label list, create and edit | 4 | ✅ Done | `crates/server/src/route_catalog.rs:182-183,276`<br>`crates/services/src/issues.rs:1626,1383`<br>`crates/services/src/issues_extra.rs:353`<br>`ui/src/pages/SettingsHubPage.tsx:201`<br>`crates/db/migrations/0001_initial.sql:373`<br>**Source** `docs/desktop-plan.md:105` | — |
-| **F069** 2 · Sub-issue listing and relation create, list and remove API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:153,155,180`<br>`crates/services/src/issues.rs:1423,1464`<br>`crates/services/src/phase4_areas1_4.rs:889,925`<br>**Source** `docs/desktop-plan.md:105` | — |
-| **F070** 2 · Upload, list and remove attachment records | 4 | ✅ Done | `crates/server/src/route_catalog.rs:156,181`<br>`crates/server/src/rest.rs:2089`<br>`crates/services/src/issues.rs:1500,1592`<br>`crates/services/src/phase4_areas1_4.rs:955`<br>`ui/src/pages/IssuesPage.tsx:457`<br>**Source** `docs/desktop-plan.md:105` | — |
-| **F071** 2 · Reusable issue templates and drafts | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:157-158,184,277`<br>`crates/services/src/issues.rs:1693`<br>`crates/services/src/phase4_areas1_4.rs:1007`<br>`crates/services/src/issues_extra.rs:435`<br>`ui/src/pages/IssuesPage.tsx:324`<br>`ui/src/pages/IssuesPage.tsx:125,173-184`<br>**Source** `docs/desktop-plan.md:105`<br>**Plan** T075 | APIs save and publish drafts and create templates. The composer keeps local edits in memory and lacks a saved draft and template picker. |
-| **F072** 2 · Schedule a reminder job and deliver an inbox notification | 4 | ✅ Done | `crates/services/src/jobs.rs:567`<br>`crates/server/src/route_catalog.rs:154`<br>`crates/services/src/schedules.rs:144,198,367-408,503`<br>`ui/src/pages/IssuesPage.tsx:1250`<br>**Source** `docs/desktop-plan.md:105` · `docs/parity.md:692` | — |
-| **F073** 2 · Repeat an issue on schedule | 4 | ✅ Done | `crates/services/src/jobs.rs:567-580`<br>`crates/server/src/route_catalog.rs:154`<br>`crates/services/src/schedules.rs:255,451-469,503-595`<br>`ui/src/pages/IssuesPage.tsx:1250`<br>**Source** `docs/parity.md:693` | — |
-| **F074** 2 · Watchers, link management and live presence | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:269-271`<br>`crates/services/src/issues_extra.rs:472,502,547,575`<br>`ui/src/pages/IssuesPage.tsx:288-324`<br>**Source** `docs/desktop-plan.md:105`<br>**Plan** T077 | Subscription, link and presence endpoints exist. The issue drawer lacks connected participant and watcher management. |
-| **F075** 2 · Large collections, keyboard commands and composer depth | 4 | 🔄 Partial | `ui/src/pages/IssuesPage.tsx:159,970,1018`<br>`ui/src/components/CommandPalette.tsx:71`<br>`ui/e2e/workspace.spec.ts:31`<br>`ui/src/pages/IssuesPage.tsx:232-271,1017-1060`<br>**Source** `docs/desktop-plan.md:105` · `docs/linear-master-plan.md:460-557`<br>**Plan** T081, T082 | Basic keyboard navigation and drag work in code. No windowed rendering, complete composer controls or full-size board trial. |
-| **F076** 3 · Create, edit, order and retire workflow states with issue reassignment | 4 | ✅ Done | `crates/server/src/route_catalog.rs:159,185-186`<br>`crates/services/src/workflow.rs:42,97`<br>`crates/services/src/phase4_areas1_4.rs:1059,1131`<br>`crates/server/tests/workflow_contract.rs:55,211`<br>**Source** `docs/desktop-plan.md:106` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:525 (BE-002)` | — |
-| **F077** 3 · Display triage queue and decide an issue | 4 | ✅ Done | `crates/server/src/route_catalog.rs:187-188`<br>`crates/services/src/workflow.rs:254,294`<br>`ui/src/pages/TriageAndInboxPages.tsx:44-49`<br>**Source** `docs/desktop-plan.md:106` | — |
-| **F078** 3 · Manage and apply triage rules | 4 | ✅ Done | `crates/server/src/route_catalog.rs:160`<br>`crates/services/src/phase4_areas1_4.rs:1176,1206`<br>`crates/services/src/workflow.rs:294`<br>`crates/server/src/route_catalog.rs:349-351`<br>`crates/services/src/phase4_completion.rs:16,137,157,199,283`<br>**Source** `docs/desktop-plan.md:106` · `.kilo/plans/1798207940609-complete-phases-4-7.md:38-49` | — |
-| **F079** 3 · Validate, list, add, edit and delete automations | 4 | ✅ Done | `crates/server/src/route_catalog.rs:189-190`<br>`crates/services/src/workflow.rs:381,540,591,692`<br>`crates/server/tests/workflow_contract.rs:264`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:525 (BE-002)` | — |
-| **F080** 3 · Event-driven and scheduled rule execution | 4 | ✅ Done | `crates/services/src/events.rs:279`<br>`crates/services/src/jobs.rs:594-602,1025-1076`<br>`crates/services/src/workflow.rs:713-752,955-1029`<br>`crates/services/tests/jobs_contract.rs:711-738`<br>`Scheduled execution checks passed for team isolation and interval suppression. Crash replay is tracked in F044.`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:525 (BE-002)`<br>**Plan** T041 | — |
-| **F081** 4 · Stored filters, layout validation, view CRUD and owner enforcement | 4 | ✅ Done | `crates/server/src/route_catalog.rs:191-192`<br>`crates/services/src/views_search.rs:30,231,285,386`<br>`crates/server/tests/views_search_contract.rs:116`<br>**Source** `docs/desktop-plan.md:107` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:547 (BE-003)` | — |
-| **F082** 4 · Toggle, file and reorder favorites via API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:193`<br>`crates/server/src/rest.rs:953-991`<br>`crates/services/src/views_search.rs:541,617,646`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:547 (BE-003)` | — |
-| **F083** 4 · Paginate personal issues including comment activity | 4 | ✅ Done | `crates/server/src/route_catalog.rs:161`<br>`crates/services/src/views_search.rs:696`<br>`crates/server/tests/views_search_contract.rs:324`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:547 (BE-003)` | — |
-| **F084** 4 · Personal navigation and view editing | 4 | 🔄 Partial | `ui/src/pages/ViewsAndDeletedPage.tsx:57-80`<br>`ui/src/App.tsx:140-185`<br>`crates/server/src/rest.rs:953`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:385-418`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:863 (CLI-003)`<br>**Plan** T079, T080 | Four personal tabs, create and delete exist. The saved-view page lacks PATCH editing and favorite folder management. |
-| **F085** 4 · Team-scoped search, filter before limit, index health and rebuild | 4 | ✅ Done | `crates/server/src/route_catalog.rs:162,194`<br>`crates/services/src/views_search.rs:841,1203,1428`<br>`ui/src/pages/PlanningAndOpsPages.tsx:44`<br>`crates/server/tests/views_search_contract.rs:201`<br>**Source** `docs/desktop-plan.md:107` | — |
-| **F086** 5 · Create and list cycles, read history, activate, pause, resume and advance | 4 | ✅ Done | `crates/server/src/route_catalog.rs:195-196,278-281`<br>`crates/services/src/planning.rs:44,110`<br>`crates/services/src/planning_extra.rs:12,54,121`<br>`ui/src/pages/DocsAndCyclesPages.tsx:485,526`<br>**Source** `docs/desktop-plan.md:107` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:569 (BE-004)` | — |
-| **F087** 5 · Project creation, update, listing and archive | 4 | ✅ Done | `crates/server/src/route_catalog.rs:197`<br>`crates/services/src/planning.rs:205,298,423`<br>`ui/src/pages/ProjectsAndAgentsPages.tsx:81`<br>`ui/e2e/planning.spec.ts:4`<br>`crates/server/src/route_catalog.rs:163,198`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:569 (BE-004)` | — |
-| **F088** 5 · Add and read project milestones and status updates | 4 | ✅ Done | `crates/server/src/route_catalog.rs:282-283`<br>`crates/services/src/planning_extra.rs:304,356`<br>`ui/src/pages/ProjectsAndAgentsPages.tsx:94,107`<br>**Source** `docs/desktop-plan.md:107` | — |
-| **F089** 5 · Create phases, evaluate requirements, transition and require override reasons | 4 | ✅ Done | `crates/server/src/route_catalog.rs:164-165,199,284-285`<br>`crates/services/src/planning_extra.rs:466,509,612,742`<br>`crates/server/tests/planning_contract.rs:324,468`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:569 (BE-004)` | — |
-| **F090** 5 · Workspace phase-template CRUD and transactional deep-copy instantiation | 4 | ✅ Done | `crates/server/src/route_catalog.rs:206-208`<br>`crates/services/src/phase_templates.rs:109,148,202,284,312`<br>`crates/server/tests/planning_contract.rs:150`<br>`ui/src/components/ProjectPhases.tsx:1-55`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:592 (BE-005)` | — |
-| **F091** 5 · Roadmap aggregation and dependency cycle checks | 4 | ✅ Done | `crates/server/src/route_catalog.rs:309-310`<br>`crates/services/src/portfolio_and_templates.rs:70,115`<br>`ui/src/pages/RoadmapPage.tsx:46`<br>`crates/server/tests/oauth_and_roadmap.rs:47`<br>**Source** `docs/desktop-plan.md:107` | — |
-| **F092** 5 · Create and list initiatives and record initiative updates via API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:200,311`<br>`crates/services/src/planning.rs:577,606`<br>`crates/services/src/portfolio_and_templates.rs:159`<br>`ui/src/App.tsx:148-169`<br>**Source** `docs/desktop-plan.md:107` | — |
-| **F093** 5 · Release and pipeline creation, listing and release note posting | 4 | ✅ Done | `crates/server/src/route_catalog.rs:166,201,312`<br>`crates/services/src/planning.rs:654,694`<br>`crates/services/src/portfolio_and_templates.rs:251`<br>`crates/services/src/phase4_areas5_12.rs:109`<br>**Source** `docs/desktop-plan.md:107` | — |
-| **F094** 5 · Full portfolio detail and release workflows | 4 | 🔄 Partial | `crates/server/src/rest_completion.rs:453-465`<br>`crates/services/src/phase4_completion.rs:605-666`<br>`crates/server/tests/planning_contract.rs:643`<br>`ui/src/pages/PlanningAndOpsPages.tsx:164-202,310-333`<br>`ui/e2e/planning.spec.ts:54`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:569 (BE-004)` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:885 (CLI-004)`<br>**Plan** T036, T066, T083 | Initiative PATCH now updates name, health and nullable target date. Broader portfolio detail and release-stage management still lack full client journeys. |
-| **F095** 6 · Space and document access, creation, editing and archive | 4 · P8 | ✅ Done | `crates/server/src/route_catalog.rs:202-204`<br>`crates/services/src/knowledge.rs:136,194,268,320,439`<br>`ui/src/pages/DocsAndCyclesPages.tsx:130,145`<br>`ui/e2e/knowledge.spec.ts:4`<br>`crates/services/src/phase4_areas5_12.rs:208`<br>`crates/server/src/rest_phase4_b.rs:161-168`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:614 (BE-006)` · `PLAN.md:19 (Phase 8)` | Team document operations are wired. See F099 for the workspace routes and F017 for sockets. |
-| **F096** 6 · Document comments, revisions and restore API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:167,286-287`<br>`crates/services/src/phase4_areas5_12.rs:153,179`<br>`crates/services/src/knowledge_extra.rs:9,44`<br>`ui/src/pages/DocsAndCyclesPages.tsx:81`<br>`crates/server/src/rest_phase4_b.rs:130-155`<br>**Source** `docs/desktop-plan.md:107` | — |
-| **F097** 6 · Request and decide document reviews under ACL and revision checks | 4 · P8 | ✅ Done | `crates/server/src/route_catalog.rs:288-289`<br>`crates/services/src/knowledge_extra.rs:78,168`<br>`crates/server/tests/knowledge_contract.rs:20`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:614 (BE-006)` · `PLAN.md:19 (Phase 8)` | — |
-| **F098** 6 · Issue, list, revoke and resolve public document links | 4 | ✅ Done | `crates/server/src/route_catalog.rs:205,290`<br>`crates/services/src/knowledge.rs:744,819,855`<br>`crates/services/src/knowledge_extra.rs:270`<br>`ui/src/pages/PublicSharePage.tsx:15`<br>`crates/server/tests/knowledge_contract.rs:20`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:636 (BE-007)` | — |
-| **F099** 6 · Knowledge library, templates, grants and export | 4 · P8 | 🔄 Partial | `crates/services/src/phase4_completion.rs:998-1127`<br>`crates/services/src/knowledge.rs:194-286`<br>`crates/server/src/rest_completion.rs:512-620`<br>`crates/server/tests/knowledge_contract.rs:197-251`<br>`ui/src/pages/DocsAndCyclesPages.tsx:172-200,340-405`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:614 (BE-006)` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:907 (CLI-005)` · `PLAN.md:19 (Phase 8)`<br>**Plan** T035, T085, T116 | Workspace page lists, search and Markdown export now filter restricted documents. The SPA still lacks complete template, grant management and export workflows. |
-| **F100** 7 · Create customers and requests, archive customers and add contacts | 4 | ✅ Done | `crates/server/src/route_catalog.rs:168,209-210`<br>`crates/services/src/customers_inbox.rs:244,298,326`<br>`crates/services/src/phase4_areas5_12.rs:234,264`<br>`ui/src/pages/CustomersPage.tsx:47`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:658 (BE-008)` | — |
-| **F101** 7 · Customer detail, contact changes, request revision and update history | 4 | ✅ Done | `crates/server/src/rest_phase4_b.rs:202-317`<br>`crates/services/src/customers_inbox.rs:120,626,823`<br>`crates/server/src/route_catalog.rs:168,209-217`<br>`crates/services/src/customers_inbox.rs:520-554`<br>`crates/services/src/phase4_areas5_12.rs:324,420`<br>`ui/src/pages/CustomersPage.tsx:50-145`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:658 (BE-008)` | — |
-| **F102** 7 · Issue customer progress links and resolve public progress API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:216,291`<br>`crates/services/src/customers_inbox.rs:957`<br>`crates/services/src/identity_extra.rs:228`<br>`crates/services/tests/customer_reporting_security.rs:68`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:316-344`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:658 (BE-008)` | — |
-| **F103** 7 · Ask links and requester intake | 4 | ✅ Done | `crates/server/src/route_catalog.rs:217,255`<br>`crates/server/src/rest_inbound.rs:237-266`<br>`crates/services/src/webhooks_inbound.rs:234-346`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:209-244`<br>`ui/src/pages/WorkspaceExtrasPages.test.tsx:35-50`<br>`crates/server/tests/inbound_and_mcp.rs:314-356`<br>`The component posts email and reads issueId and number. The HTTP test verifies stored attribution and rejects a malformed address.`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:658 (BE-008)`<br>**Plan** T037, T071 | — |
-| **F104** 7 · Browse and mark individual inbox items | 4 | ✅ Done | `crates/server/src/route_catalog.rs:222-223`<br>`crates/services/src/customers_inbox.rs:1127,1206`<br>`ui/src/pages/TriageAndInboxPages.tsx:273-296`<br>`crates/server/src/route_catalog.rs:219`<br>`crates/server/src/rest_phase4_b.rs:349-365`<br>**Source** `docs/desktop-plan.md:107` | — |
-| **F105** 7 · Snooze, bulk inbox actions, channel preferences and delivery | 4 | 🔄 Partial | `crates/services/src/customers_inbox.rs:1217,1327`<br>`crates/server/src/rest_phase4_b.rs:334-406`<br>`crates/server/src/route_catalog.rs:222-223`<br>`crates/server/src/rest.rs:1474`<br>`crates/server/src/route_catalog.rs:218-221`<br>`crates/services/src/customers_inbox.rs:1389-1475`<br>`ui/src/pages/TriageAndInboxPages.tsx:277-300`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:658 (BE-008)`<br>**Plan** T047, T086 | Snooze, bulk changes and channel preferences persist. No corresponding outbound email, digest and browser delivery loop was found. |
-| **F106** 8 · Guest-scoped team analytics and flow metrics | 4 | ✅ Done | `crates/server/src/route_catalog.rs:224-225`<br>`crates/services/src/reporting.rs:223,591`<br>`ui/src/pages/PlanningAndOpsPages.tsx:356,367`<br>`crates/services/tests/reporting_contract.rs:85`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:681 (BE-009)` | — |
-| **F107** 8 · Historical snapshots, selectable windows and risk analysis | 4 | 🔄 Partial | `ui/src/pages/PlanningAndOpsPages.tsx:343-370,395-420`<br>`crates/services/src/reporting.rs:223,591`<br>`crates/server/src/rest.rs:1512-1537`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:681 (BE-009)`<br>**Plan** T048 | The client selects a 7, 30, 90 or 365 day window and an end date. Capacity analysis and dependency risk drill-down remain incomplete. |
-| **F108** 8 · Persist reports, dashboards and widgets | 4 | ✅ Done | `crates/server/src/route_catalog.rs:169,299-300`<br>`crates/services/src/governance.rs:387,413,448,471`<br>`crates/services/src/phase4_areas5_12.rs:453`<br>`crates/server/src/route_catalog.rs:362-365`<br>`crates/services/src/phase4_completion.rs:1129-1154`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:681 (BE-009)` | Persistence is wired. See L6 for incomplete report execution. |
-| **F109** 8 · Issue CSV, audit listing and audit export API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:226-227,314`<br>`crates/services/src/reporting.rs:827,938`<br>`crates/services/src/portfolio_and_templates.rs:340`<br>`crates/services/tests/reporting_contract.rs:366`<br>`crates/server/src/rest.rs:1554-1578`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:681 (BE-009)` | — |
-| **F110** 8 · Filterable audit evidence for every mutation | 4 | 🔄 Partial | `crates/services/src/reporting.rs:715,827`<br>`crates/services/src/teams.rs:12`<br>`crates/services/src/scim.rs:161-225,260`<br>`crates/services/src/phase4_areas1_4.rs:708-805`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:681 (BE-009)`<br>**Plan** T034 | HTTP filters and the audit recorder exist. Complete mutation coverage is missing, including the SCIM group changes. |
-| **F111** 9 · Claim, heartbeat, release and submit issue results under ownership checks | 4 | ✅ Done | `crates/server/src/route_catalog.rs:230-233`<br>`crates/services/src/agents.rs:248,334,389,441`<br>`crates/services/tests/agents_contract.rs:83,307`<br>`ui/src/pages/ProjectsAndAgentsPages.tsx:386`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:704 (BE-010)` | — |
-| **F112** 9 · Persist and retrieve token-budgeted context manifests for supported targets | 4 | ✅ Done | `crates/server/src/route_catalog.rs:234-235`<br>`crates/services/src/agents.rs:863,1010,1103`<br>`crates/services/tests/agents_contract.rs:365`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:704 (BE-010)` | — |
-| **F113** 9 · Propose and review protected issue edits against a base revision | 4 | ✅ Done | `crates/server/src/route_catalog.rs:297-298`<br>`crates/services/src/governance.rs:124,190`<br>`crates/services/tests/agents_contract.rs:503`<br>`ui/src/components/ProposalReview.tsx:1-90`<br>`ui/e2e/proposals.spec.ts:1-67`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:704 (BE-010)` | — |
-| **F114** 9 · Broader proposal targets, approvals and operator UX | 4 · P8 | 🔄 Partial | `crates/services/src/governance.rs:12,190`<br>`ui/src/pages/ProjectsAndAgentsPages.tsx:381-429`<br>`sdk/verk.ts:368`<br>`crates/services/src/governance.rs:124-142`<br>`crates/services/src/phase4_completion.rs:1243-1339`<br>`ui/src/components/ProposalReview.tsx:1-90`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:704 (BE-010)` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:929 (CLI-006)` · `PLAN.md:19 (Phase 8)`<br>**Plan** T046, T089, T116 | Issue review UI and policy records exist. The executor explicitly limits proposals to issue.update and lacks cross-target enforcement. |
-| **F115** 9 · Serve and snapshot the shared authenticated GraphQL schema | 4 | ✅ Done | `crates/server/src/route_catalog.rs:265-266`<br>`crates/server/src/graphql.rs:524,531,544`<br>`crates/server/tests/graphql_contract.rs:51-56`<br>`crates/server/tests/snapshots/current_graphql_schema.graphql:55-84`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:254 (SUR-001)` | — |
-| **F116** 9 · Preserve Team and Linear GraphQL contracts | 4 | 🔄 Partial | `crates/server/src/graphql.rs:544-562`<br>`crates/server/tests/snapshots/current_graphql_schema.graphql:55-84`<br>`docs/parity.md:19-21`<br>**Source** `docs/desktop-plan.md:49` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:254 (SUR-001)`<br>**Plan** T063 | Shared SDL has 26 root fields. Only 22/51 Team and 14/116 Linear names match. Missing connection shapes, operations and independent contract results. |
-| **F117** 9 · MCP JSON-RPC discovery, validated tool registry, core and read-only profiles | 4 | ✅ Done | `crates/server/src/mcp.rs:185,553,600,1231`<br>`crates/server/tests/mcp_contract.rs:95,119`<br>`crates/server/src/route_catalog.rs:318-320`<br>`crates/server/src/mcp.rs:1243-1289`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:275 (SUR-002)` | — |
-| **F118** 9 · Agent card, machine-readable text, resources, templates and prompts | 4 | ✅ Done | `crates/server/src/route_catalog.rs:126-128`<br>`crates/server/src/rest.rs:91`<br>`crates/server/src/mcp.rs:1309-1394`<br>`crates/server/tests/mcp_contract.rs:119`<br>`crates/server/src/route_catalog.rs:321-329`<br>`crates/services/src/skill_bundle.rs:16-36`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:296 (SUR-003)` | — |
-| **F119** 9 · Cross-surface issue reads, writes, conflicts and MCP replay checks | 4 | ✅ Done | `crates/server/tests/surface_parity.rs:181`<br>`crates/server/src/rest.rs:498`<br>`crates/server/src/graphql.rs:308`<br>`crates/server/src/mcp.rs:646`<br>`crates/server/tests/inbound_and_mcp.rs:50`<br>`ui/e2e/conformance.spec.ts:5-64`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:317 (SUR-004)` | — |
-| **F120** 9 · Preserve full legacy tool schemas, authorization and idempotency | 4 | 🔄 Partial | `crates/server/src/mcp.rs:91-121,560,664`<br>`crates/server/tests/snapshots/mcp_contract.json:1-12`<br>`docs/parity.md:9-21`<br>`crates/server/src/mcp.rs:528-565`<br>**Source** `docs/desktop-plan.md:50` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:275 (SUR-002)`<br>**Plan** T064 | Name matches cover 31/81 Verk and 7/45 Linear tools. Remaining tools, per-role denials and replay semantics need comparisons. |
-| **F121** 9 · Preserve every domain fact, subscription and payload contract | 4 | 🔄 Partial | `crates/services/src/events.rs:16-68`<br>`crates/services/tests/event_inventory.rs:22,114`<br>`docs/parity.md:9-21`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:336 (SUR-005)`<br>**Plan** T042 | Only 22/83 legacy facts and 11/45 outbound event names match the service inventories. Missing payload, ordering and subscription comparisons. |
-| **F122** 10 · Automatic CSV mapping, validation, preview, atomic deduplicated issue import and checkpoint | 4 | ✅ Done | `crates/server/src/route_catalog.rs:238-239`<br>`crates/services/src/import_export.rs:210,399`<br>`crates/services/tests/import_export_contract.rs:46,93,124`<br>`crates/services/src/import_export.rs:826-865`<br>`crates/server/src/rest.rs:1836-1866`<br>`ui/src/components/DataTransfer.tsx:52-135`<br>`docs/desktop-workflows.md:7-16`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:727 (BE-011)` | — |
-| **F123** 10 · Persist, inspect, resume and reconcile import runs | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:241`<br>`crates/server/src/rest.rs:1880`<br>`crates/services/src/import_export.rs:874-931,1100`<br>`crates/server/src/rest.rs:1836-1866`<br>`crates/server/src/route_catalog.rs:240-241`<br>`crates/services/src/import_export/linear.rs:194-229,353-409,478`<br>`ui/src/components/DataTransfer.tsx:45-52`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:727 (BE-011)`<br>**Plan** T055, T090 | Issue pages support pause, retry and checkpoints. Generic source-less runs stop at source_required. No complete entity-level reconciliation report. |
-| **F124** 10 · Live Linear migration of identities, identifiers, graph, history and files | 4 | 🔄 Partial | `crates/services/src/import_export.rs:899-910`<br>`crates/services/tests/linear_contract.rs:11`<br>`crates/services/src/identity_extra.rs:151`<br>`crates/services/src/import_export/issues.graphql:1-9`<br>`crates/services/src/import_export/linear.rs:140,235-282,353`<br>`crates/server/src/lib.rs:110-120`<br>`docs/desktop-workflows.md:19-25`<br>`crates/services/src/import_export.rs:896`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:727 (BE-011)`<br>**Plan** T057, T090 | The worker reopens persistent credentials. The source query still omits full identities, assignments, historical graph, file transfer and delta reconciliation. |
-| **F125** 10 · Portable Linear export, retrieval and cleanup | 4 | 🔄 Partial | `crates/server/src/rest_wave2.rs:563-570`<br>`crates/services/src/jobs.rs:590-597`<br>`crates/services/src/import_export.rs:975-1015`<br>`crates/services/tests/import_export_contract.rs:181`<br>`crates/server/src/route_catalog.rs:315-316`<br>`crates/services/src/import_export/archive.rs:88-134,150-245`<br>`ui/e2e/data-transfer.spec.ts:1-47`<br>`docs/desktop-workflows.md:27-31`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:727 (BE-011)`<br>**Plan** T060, T090 | Private ZIP download and expiration exist. External files and history are omitted. No demonstrated import of the archive back into an independent workspace. |
-| **F126** 11 · Store encrypted integration credentials and list metadata | 4 | ✅ Done | `crates/server/src/route_catalog.rs:296`<br>`crates/services/src/identity_extra.rs:151,194`<br>`crates/services/src/secrets.rs:147`<br>`crates/services/src/secrets.rs:147-179`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)` | Write and metadata list are connected. See F055 for key persistence. |
-| **F127** 11 · Outbound signed delivery, retry and delivery history | 4 | ✅ Done | `crates/server/src/route_catalog.rs:242,170`<br>`crates/services/src/integrations.rs:193,415,525`<br>`ui/src/pages/SettingsHubPage.tsx:1020`<br>`crates/services/tests/event_inventory.rs:227`<br>`crates/services/src/jobs.rs:546-552,1003`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)` | — |
-| **F128** 11 · Edit, pause, rotate webhook secrets and retry individual deliveries | 4 | ✅ Done | `crates/server/src/rest_inbound.rs:160,211,222`<br>`crates/services/src/integrations.rs:257,366,621`<br>`crates/server/src/route_catalog.rs:170,242`<br>`crates/server/src/route_catalog.rs:243-245`<br>`crates/services/src/integrations.rs:336`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)` | — |
-| **F129** 11 · Authenticate GitHub and GitLab callbacks and associate issue keys | 4 | ✅ Done | `crates/server/src/route_catalog.rs:252-253`<br>`crates/server/src/rest_inbound.rs:91,116`<br>`crates/services/src/webhooks_inbound.rs:32,88`<br>`crates/server/tests/inbound_and_mcp.rs:50`<br>`crates/services/src/webhooks_inbound.rs:133-190`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)` | — |
-| **F130** 11 · GitHub merge completion and history consistency | 4 | ✅ Done | `crates/services/src/issues.rs:991,1019`<br>`crates/services/src/webhooks_inbound.rs:133-190`<br>`crates/services/src/issues.rs:745-761`<br>`crates/server/tests/inbound_and_mcp.rs:50`<br>`crates/services/src/issues.rs:799-814`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)` · `docs/desktop-plan.md:81-84` | — |
-| **F131** 11 · Slack integration | 4 · P8 | 🛑 Broken | `crates/server/src/route_catalog.rs:254`<br>`crates/services/src/webhooks_inbound.rs:195-230`<br>`crates/server/src/route_catalog.rs:370-371`<br>`crates/server/src/rest_completion.rs:759-833`<br>`crates/services/src/phase4_completion.rs:1593-1644`<br>`docs/integrations/slack.md:13-30`<br>`crates/services/src/phase4_completion.rs:1364-1406`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)` · `PLAN.md:19 (Phase 8)`<br>**Plan** T038, T116 | The documented Slack member and channel mapping is absent. Commands take JSON and use a team actor, ordinary events only acknowledge receipt and the documented shortcut is missing. |
-| **F132** 11 · Authenticated email-to-issue intake | 4 | 🛑 Broken | `crates/server/src/route_catalog.rs:368`<br>`crates/server/src/rest_completion.rs:727-739`<br>`crates/services/src/phase4_completion.rs:1449-1513`<br>`crates/server/tests/phase4_completion_contract.rs:483-496`<br>`docs/integrations/email-intake.md:7-13`<br>**Source** `docs/integrations/email-intake.md:1-14` · `.kilo/plans/1798207940609-complete-phases-4-7.md:55-60`<br>**Plan** T039 | The documented bearer setup does not satisfy the implemented signature check. The signed JSON path creates issues but lacks documented loop filtering and customer attribution. |
-| **F133** 11 · Sentry event intake | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:369`<br>`crates/server/src/rest_completion.rs:742-755`<br>`crates/services/src/phase4_completion.rs:1520-1589`<br>`crates/server/tests/phase4_completion_contract.rs:504-531`<br>`docs/integrations/sentry.md:16-20`<br>**Source** `docs/integrations/sentry.md:1-14`<br>**Plan** T045 | Signed intake creates issues with HIGH priority. Documented event filtering and severity mapping are missing. Deduplication relies on a description marker. |
-| **F134** 11 · SCIM discovery, user lifecycle and groups | 4 · P8 | 🔄 Partial | `crates/server/src/route_catalog.rs:246-251`<br>`crates/server/src/rest_completion.rs:834-897`<br>`crates/services/src/webhooks_inbound.rs:510-578,665-788`<br>`crates/services/src/scim.rs:22-119,161-340`<br>`crates/services/src/phase4_completion.rs:1679-1696`<br>`crates/db/migrations/0001_initial.sql:237`<br>`docs/integrations/saml-scim.md:9-13`<br>`crates/server/tests/identity_integrations_contract.rs:375-491`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)` · `PLAN.md:19 (Phase 8)`<br>**Plan** T044, T113, T116 | HTTP tests cover member add, replace, filtered removal, guest mapping, owner protection, atomic rollback and revocation. Divergences remain vs `docs/integrations/saml-scim.md`: `Team.scimGroupRoles` mapping is unimplemented in Rust, `POST /api/scim/Groups` creates an ownerless Team instead of linking an existing team, `DELETE /api/scim/Groups/{id}` deletes the Team row instead of emptying group membership, and group mutations are not audited. |
-| **F135** 11 · SCIM cross-workspace duplicate error contract | 4 · P8 | ✅ Done | `crates/server/tests/identity_integrations_contract.rs:326-339`<br>`crates/services/src/webhooks_inbound.rs:600-617`<br>`crates/server/src/rest_inbound.rs:326`<br>`crates/server/src/rest_inbound.rs:32-53`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)` · `PLAN.md:19 (Phase 8)` | — |
-| **F136** 11 · Workspace-configured GitHub, Google and generic OIDC sign-in | 4 · P8 | 🛑 Broken | `crates/services/Cargo.toml:38`<br>`crates/server/src/route_catalog.rs:344-346`<br>`crates/services/src/federated_auth.rs:434-511,613-643`<br>`crates/server/src/rest_completion.rs:248-273`<br>`crates/server/tests/phase4_completion_contract.rs:256-294`<br>`ui/src/pages/AuthPages.tsx:113-255`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:771 (BE-013)` · `PLAN.md:19 (Phase 8)`<br>**Plan** T040, T072, T116 | The start URL asks for an authorization code, but the callback accepts a custom signed identity POST. The service selects a credential by provider without a workspace filter. No provider code exchange, ID token verification or browser completion is wired. |
-| **F137** 12 · Profile editing | 4 | ✅ Done | `crates/server/src/route_catalog.rs:307`<br>`crates/services/src/oauth_and_privacy.rs:1618`<br>`ui/src/pages/AccountPage.tsx:34`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:794 (BE-014)` | — |
-| **F138** 12 · Personal data export completeness and privacy | 4 | ✅ Done | `crates/server/src/route_catalog.rs:136`<br>`crates/services/src/oauth_and_privacy.rs:643,1612`<br>`ui/src/pages/AccountPage.tsx:158`<br>`crates/server/tests/governance_contract.rs:236`<br>`crates/server/tests/governance_contract.rs:407-473`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:794 (BE-014)` | — |
-| **F139** 12 · Erasure and successor ownership contract | 4 | ✅ Done | `crates/server/src/route_catalog.rs:308`<br>`crates/services/src/oauth_and_privacy.rs:1681-1724`<br>`ui/src/pages/AccountPage.tsx:196`<br>`crates/server/tests/oauth_and_roadmap.rs:313`<br>`crates/server/tests/governance_contract.rs:478`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:794 (BE-014)` | — |
-| **F140** 12 · Workspace controls and stale-write rejection | 4 · P8 | ✅ Done | `crates/server/src/route_catalog.rs:152`<br>`crates/services/src/phase4_areas5_12.rs:522,568`<br>`crates/server/src/rest_phase4_b.rs:447,458`<br>`crates/server/tests/governance_contract.rs:172`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:794 (BE-014)` · `PLAN.md:19 (Phase 8)` | — |
-| **F141** 12 · Retention, recovery holds and daily maintenance | 4 · P8 | ✅ Done | `crates/services/src/operations.rs:20-56`<br>`crates/services/src/governance.rs:300,354`<br>`crates/services/src/jobs.rs:543`<br>`crates/server/tests/governance_contract.rs:748`<br>`crates/services/src/jobs.rs:990-995`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:794 (BE-014)` · `PLAN.md:19 (Phase 8)` | — |
-| **F142** 12 · Health, job and event listing and explicit queue drain | 4 | ✅ Done | `crates/server/src/route_catalog.rs:124,260-262`<br>`crates/server/src/rest.rs:73,2047,2058,2069`<br>`crates/services/src/jobs.rs:853`<br>`crates/services/src/events.rs:360`<br>`crates/services/src/jobs.rs:921-979`<br>**Source** `docs/desktop-plan.md:108` | — |
-| **F143** 12 · Administration across reporting, imports, automation and governance | 4 | 🔄 Partial | `ui/src/App.tsx:169-181`<br>`ui/src/pages/SettingsHubPage.tsx:153,161`<br>`ui/src/pages/ProjectsAndAgentsPages.tsx:381`<br>`ui/src/pages/PlanningAndOpsPages.tsx:341`<br>`ui/src/components/DataTransfer.tsx:45-93`<br>`crates/server/src/route_catalog.rs:362-367`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:929 (CLI-006)`<br>**Plan** T091 | Basic integration, automation and import controls are wired. Missing unified audit filters, dashboard editing, policy and queue recovery controls. |
+| F013 · Prove sign-in, list, create, move and MCP through the actual shell | 2 | ❓ Unknown | `crates/desktop/src/lib.rs:960-987`<br>`ui/e2e/smoke.spec.ts:3`<br>`crates/server/tests/surface_parity.rs:181`<br>`scripts/desktop-smoke.mts:24-36`<br>**Source** `docs/desktop-plan.md:59` | Browser, service and health checks are separate. No packaged shell sign-in through MCP transcript was found. |
+| F014 · Concurrent application and agent edits | 2 | ✅ Done | `crates/server/tests/hardening.rs:25-29,75,100`<br>`crates/services/src/issues.rs:1164-1178`<br>`crates/services/src/knowledge.rs:579-608,618-664`<br>`crates/server/tests/knowledge_contract.rs:268-306`<br>`crates/domain/src/error.rs:72-98`<br>`cargo test -p verk-server --test knowledge_contract → 2 passed`<br>**Source** `docs/desktop-plan.md:59` · `docs/decisions/0029-personal-postgres.md:13` | — |
+| F015 · Windows parser and ranked 100k-issue search | 2 | ✅ Done | `crates/domain/src/search.rs:19-75`<br>`crates/services/src/views_search.rs:967-981,1053,1168`<br>`crates/server/tests/perf_budget.rs:126-238`<br>`Windows PostgreSQL 16 scale run → 100,000 issues, correct title ranking, search p95 18 ms`<br>**Source** `docs/desktop-plan.md:59` · `docs/status/IMPLEMENTATION_PLAN.md:547` | — |
+| F016 · WebView and browser passkey registration and login | 2 | 🔄 Partial | `crates/server/src/route_catalog.rs:394-403`<br>`crates/services/src/passkeys.rs:116,204,376,481`<br>`crates/desktop/src/lib.rs:647`<br>`crates/server/src/setup.rs:150-155`<br>`ui/src/App.tsx:114-119`<br>**Source** `docs/desktop-plan.md:59` · `docs/status/IMPLEMENTATION_PLAN.md:410,428,469,2475` | Handoff and browser ceremonies exist in test mode. Personal mode blocks the routes. No physical authenticator trial. |
+| F017 · Live editing and convergence between two windows | 2 | ✅ Done | `crates/server/src/route_catalog.rs:353`<br>`crates/server/src/collab.rs:37-110`<br>`crates/services/src/knowledge.rs:1196,1242-1277`<br>`ui/src/lib/collaboration.ts:41-110`<br>`ui/e2e/knowledge.spec.ts:4-82`<br>`Playwright knowledge.spec.ts → 3 passed, including a lost update before server receipt`<br>**Source** `docs/desktop-plan.md:59` | — |
+| F018 · SAML test IdP login and tamper rejection | 2 | 🔄 Partial | `crates/server/src/route_catalog.rs:370-372`<br>`crates/services/src/federated_auth.rs:97,191,476`<br>`crates/server/src/setup.rs:150-155`<br>**Source** `docs/desktop-plan.md:59` · `docs/status/IMPLEMENTATION_PLAN.md:505,1579,2475` | SAML handlers exist behind the personal auth deny rule. No current IdP success and tamper trial. |
+| F019 · Clean Windows install, launch and uninstall trial | 2 | ❓ Unknown | `scripts/desktop-smoke.mts:24-32`<br>`scripts/installer-matrix.mts:1-21`<br>`docs/status/evidence/installer-smoke.md:5-13`<br>**Source** `docs/desktop-plan.md:59` | The recorded checks cover helpers. A clean Windows installation, launch and uninstall log for HEAD could not be located. |
+| F020 · First Vite page visual equivalence | 2 | 🔄 Partial | `ui/src/pages/AuthPages.tsx:153,314-319`<br>`ui/e2e/accessibility.spec.ts:58-70`<br>`ui/src/components/CloudGate.tsx:51`<br>`git ls-files docs/screenshots → 14 files, 0 under reference/`<br>**Source** `docs/desktop-plan.md:59` · `docs/status/IMPLEMENTATION_PLAN.md:567` | Accessibility coverage exists. No reference images or approved visual differences for both themes and the new setup page. |
+| F021 · Large list, board and activity stress trial | 2 | 🔄 Partial | `crates/server/tests/perf_budget.rs:126-238`<br>`ui/src/pages/IssuesPage.tsx:183,907,1105`<br>`PostgreSQL 16 scale run → list p95 21 ms, board query p95 16 ms`<br>**Source** `docs/desktop-plan.md:59` · `docs/status/IMPLEMENTATION_PLAN.md:527` | The 100k-issue and million-activity database run passed. Native WebView rendering and activity navigation at this scale remain unmeasured. |
 
-### Desktop phase 5
-
+### Phase 3 · Core infrastructure
 
 | Feature | Phase | Status | Evidence | What's Missing |
 | --- | --- | --- | --- | --- |
-| **F144** Serve the React SPA with route splitting, query caching and a shared HTTP client | 5 | ✅ Done | `ui/src/main.tsx:1-20`<br>`ui/src/App.tsx:97-185`<br>`crates/server/src/lib.rs:35-41`<br>`ui/src/lib/api.ts:114-129`<br>`ui/src/App.tsx:1-35`<br>**Source** `docs/desktop-plan.md:110` | — |
-| **F145** Team shell, persisted appearance, search palette, shortcuts and responsive navigation | 5 | ✅ Done | `ui/src/main.tsx:7-12`<br>`ui/src/components/Layout.tsx:131,180`<br>`ui/src/components/CommandPalette.tsx:71`<br>`ui/e2e/workspace.spec.ts:31-69`<br>**Source** `docs/desktop-plan.md:110` | Responsive navigation and keyboard behavior are wired. The fallback text regression is counted once under F217. |
-| **F146** Legacy canonical links and replacement routes | 5 | 🔄 Partial | `ui/src/App.tsx:115-135`<br>`ui/src/lib/workspaceLinks.ts:21-83`<br>`ui/src/lib/workspaceLinks.test.ts:15-36`<br>`ui/e2e/workspace.spec.ts:112`<br>`crates/desktop/src/lib.rs:177-216,1140`<br>**Source** `docs/desktop-plan.md:110` · `docs/linear-master-plan.md:727-757`<br>**Plan** T069, T070 | Workspace, team and nested document resolution, login returns, query strings and fragments now have tests. Renamed aliases, all historical detail routes and installed protocol round-trips remain unqualified. |
-| **F147** Resolve bundled SPA, start embedded server and create main WebView | 5 | ✅ Done | `crates/desktop/src/lib.rs:869-917,981-1004`<br>`crates/server/src/lib.rs:60-74`<br>`crates/desktop/tests/native_contract.rs:22-42`<br>`cargo check -p verk-desktop = exit 0; cargo test -p verk-desktop = 10 passed (2 lib + 8 native_contract)`<br>**Source** `docs/desktop-plan.md:114` | — |
-| **F148** Tray, hide-on-close and switchable background execution | 5 | ✅ Done | `crates/desktop/src/lib.rs:554,1051-1066,1105-1111`<br>`ui/src/pages/SettingsHubPage.tsx:592`<br>**Source** `docs/desktop-plan.md:114` | — |
-| **F149** Start-at-login setting and plugin wiring | 5 | ✅ Done | `crates/desktop/src/lib.rs:563,963-966`<br>`ui/src/pages/SettingsHubPage.tsx:605`<br>**Source** `docs/desktop-plan.md:114` | — |
-| **F150** Native notifications | 5 | 🔄 Partial | `crates/desktop/src/lib.rs:574,967,1118`<br>`crates/desktop/capabilities/default.json:13-31`<br>`ui/src/components/NativeMenuBridge.tsx:16-44`<br>`ui/src/pages/TriageAndInboxPages.tsx:268-311`<br>`rg -n verk:notify ui/src = NativeMenuBridge listener and removal only`<br>**Source** `docs/desktop-plan.md:114`<br>**Plan** T092 | A native command listens through the bridge. No producer of the verk:notify event was found in the inbox or other UI code. |
-| **F151** Global quick capture shortcut, window and issue creation | 5 | ✅ Done | `crates/desktop/src/lib.rs:519,972-1008`<br>`ui/src/App.tsx:117`<br>`ui/src/pages/QuickCapturePage.tsx:27-39`<br>**Source** `docs/desktop-plan.md:114` | — |
-| **F152** Single instance, restored window state, menus, navigation and additional windows | 5 | ✅ Done | `crates/desktop/src/lib.rs:275,332,955-963,1073`<br>`ui/src/components/NativeMenuBridge.tsx:50-65`<br>**Source** `docs/desktop-plan.md:114` | — |
-| **F153** Open a specific issue from a verk URI | 5 | ✅ Done | `crates/desktop/src/lib.rs:177-272`<br>`ui/src/components/NativeMenuBridge.tsx:47`<br>`ui/src/App.tsx:108-185`<br>`crates/desktop/tests/native_contract.rs:77`<br>`ui/src/components/Layout.tsx:277-290`<br>`ui/src/pages/IssuesPage.tsx:165-170`<br>`crates/services/src/issues.rs:329-398`<br>`ui/e2e/conformance.spec.ts:30`<br>**Source** `docs/desktop-plan.md:114` · `docs/desktop-user-guide.md:25` | — |
-| **F154** Native file dialogs and OS file drops | 5 | 🔄 Partial | `crates/desktop/src/lib.rs:968`<br>`crates/desktop/capabilities/default.json:20-29`<br>`ui/src/pages/IssuesPage.tsx:457,1018`<br>`ui/src/components/NativeMenuBridge.tsx:68-73`<br>`rg -n verk:file-drop ui/src = NativeMenuBridge emitter only`<br>**Source** `docs/desktop-plan.md:114`<br>**Plan** T093 | Plugin permissions and a drop listener exist. The bridge emits verk:file-drop without a consuming attachment workflow. No native dialog caller found. |
-| **F155** Configure Cursor, Claude, Codex, VS Code and Windsurf MCP | 5 | 🔄 Partial | `crates/desktop/src/lib.rs:107-159,776-801`<br>`crates/desktop/tests/native_contract.rs:44,158,252`<br>`ui/src/pages/McpHubPage.tsx:1-48`<br>**Source** `docs/desktop-plan.md:114` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:973 (CLI-008)` · `docs/mcp.md:18-31,203-215`<br>**Plan** T094, T095 | Repeated setup and malformed JSON protection have tests. The common writer still needs host-specific schema and path checks plus authenticated discovery in all five installed editors. |
-| **F156** Clean Windows acceptance of all native behaviors | 5 | ❓ Unknown | `.github/workflows/desktop.yml:126-127`<br>`scripts/desktop-smoke.mts:24-32`<br>`docs/status/evidence/installer-smoke.md:5-13`<br>`scripts/installer-matrix.mts:1-21`<br>**Source** `docs/desktop-plan.md:116` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:973 (CLI-008)` | The Windows checklist and helper tests do not provide a packaged machine run covering the tray, multiple windows, shortcuts and OS integration. |
-| **F157** VS Code SecretStorage migration, sign-in, create and open issue command wiring | 5 | ✅ Done | `extensions/vscode/extension.js:14-65,100-147`<br>`extensions/vscode/extension.test.js:39-85`<br>`ui/e2e/editor-extension.spec.ts:10`<br>`Live HTTP with simulated editor services exercised migration, issue linking and revocation. The installed extension host remains a release trial.`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:841 (CLI-002)` | — |
-| **F158** SDK request pipeline, cancellation, timeouts, conflicts and 16 declared method/path pairs | 5 | ✅ Done | `sdk/verk.ts:24,44,131,165,221,279,314,368`<br>`crates/server/tests/openapi_contract.rs:72`<br>`sdk/verk.test.ts:1`<br>`sdk/operations.test.ts:1-45`<br>`sdk/openapi-operations.json:1-15`<br>`bun run --cwd sdk test = 51 passed`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:819 (CLI-001)` · `docs/status/DEVELOPMENT.md:35` | The 16-operation baseline is covered. The current manifest names 39 methods. |
-| **F159** Fully typed SDK operation contracts and live integration suite | 5 | 🔄 Partial | `crates/server/src/openapi.rs:199,240`<br>`sdk/verk.ts:620-660`<br>`scripts/check-contract-drift.mts:42-76`<br>`sdk/operations.test.ts:83-126`<br>`ui/e2e/conformance.spec.ts:27`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:819 (CLI-001)` · `.kilo/plans/1798207940609-complete-phases-4-7.md:107-115`<br>**Plan** T068, T073 | All 39 methods have manifest entries. Mock responses and sampled live flows leave operation-specific schemas and a complete live client matrix open. |
+| F022 · Six-crate Rust workspace and Windows/Linux check definitions | 3 | ✅ Done | `Cargo.toml:1-14`<br>`.github/workflows/desktop.yml:127-163,178-208`<br>**Source** `docs/desktop-plan.md:78` | — |
+| F023 · PostgreSQL 16+ direct connection, TLS, notification probe and checksummed schema bootstrap | 3 | ✅ Done | `crates/db/src/pool.rs:11-16,33-66,135-169,180-217`<br>`crates/db/tests/migration_upgrade.rs:3-73`<br>`crates/db/postgres/0001_initial.sql:1-16`<br>**Source** `docs/cloud.md:13` · `docs/decisions/0029-personal-postgres.md:7` | — |
+| F024 · Full equivalence with the old schema | 3 | ✅ Done | `scripts/compare-schema.mts:50-95,149-202`<br>`scripts/compare-postgres.mts:17-118`<br>`crates/db/tests/migration_upgrade.rs:3-63`<br>`crates/db/tests/phase3_db.rs:14,359`<br>`bun scripts/compare-postgres.mts → 139 models, 1,374 defaults, 341 indexes, 263 relations, 46 enums, 4 raw checks, 10 probes`<br>**Source** `docs/desktop-plan.md:78` · `docs/status/IMPLEMENTATION_PLAN.md:593` | — |
+| F025 · Empty install, owner bootstrap, storage authorization and first-team onboarding | 3 | ✅ Done | `crates/services/src/cloud.rs:141-189,213-252`<br>`crates/server/src/setup.rs:105-118,228-249`<br>`ui/src/components/CloudGate.tsx:51-81,170-181`<br>`ui/src/pages/AuthPages.tsx:427-454`<br>`crates/db/postgres/0001_initial.sql:20`<br>**Source** `docs/cloud.md:3` · `docs/cloud.md:5` | — |
+| F026 · PostgreSQL transaction commit, rollback, cancellation and row locking | 3 | ✅ Done | `crates/db/src/pool.rs:79-99,290-318`<br>`crates/db/tests/phase3_db.rs:329,549`<br>`crates/services/src/issues.rs:1164-1178`<br>**Source** `docs/cloud.md:19` · `docs/decisions/0029-personal-postgres.md:13` | — |
+| F027 · Reject stale issue and document revisions already visible at read time | 3 | ✅ Done | `crates/server/src/rest.rs:509-549,1243-1263`<br>`crates/services/src/issues.rs:1164-1178`<br>`crates/services/src/knowledge.rs:542-547,592-607`<br>`crates/server/src/extractors.rs:135`<br>`crates/domain/src/error.rs:72-98`<br>**Source** `docs/desktop-plan.md:82` | — |
+| F028 · Open and close workflow history on issue transitions | 3 | ✅ Done | `crates/db/src/triggers.rs:10`<br>`crates/services/src/issues.rs:818,1404`<br>`crates/services/src/agents.rs:165`<br>`crates/db/postgres/0001_initial.sql:1852`<br>**Source** `docs/desktop-plan.md:83` | — |
+| F029 · Record cycle membership, scope and estimate changes | 3 | ✅ Done | `crates/db/src/triggers.rs:188`<br>`crates/services/src/issues.rs:844,1432,1571`<br>`crates/services/src/agents.rs:180`<br>`crates/db/postgres/0001_initial.sql:1542`<br>**Source** `docs/desktop-plan.md:84` | — |
+| F030 · Reset issue triage clock at queue boundaries | 3 | ✅ Done | `crates/db/src/triggers.rs:460`<br>`crates/services/src/issues.rs:1267`<br>`crates/db/tests/phase3_db.rs:355`<br>`crates/db/postgres/0001_initial.sql:459`<br>**Source** `docs/desktop-plan.md:85` | — |
+| F031 · Group notifications by thread | 3 | ✅ Done | `crates/db/src/triggers.rs:486`<br>`crates/services/src/customers_inbox.rs:1114-1142`<br>`crates/db/tests/phase3_db.rs:355`<br>`crates/db/postgres/0001_initial.sql:591`<br>**Source** `docs/desktop-plan.md:86` | — |
+| F032 · Revoke progress links on target archival or deletion | 3 | ✅ Done | `crates/db/src/triggers.rs:520`<br>`crates/services/src/issues.rs:1565,1615`<br>`crates/services/src/planning.rs:487-512`<br>`crates/services/src/customers_inbox.rs:298-325`<br>`crates/db/postgres/0001_initial.sql:910`<br>**Source** `docs/desktop-plan.md:87` | — |
+| F033 · Maintain and repair the FTS projection | 3 | ✅ Done | `crates/db/src/triggers.rs:572,604`<br>`crates/services/src/views_search.rs:1327,1349,1411,1936`<br>`crates/services/src/jobs.rs:608`<br>`crates/db/postgres/0001_initial.sql:4076`<br>**Source** `docs/desktop-plan.md:88` | — |
+| F034 · Domain errors, HTTP translation, structured logging and data folders | 3 | ✅ Done | `crates/domain/src/error.rs:72-98`<br>`crates/server/src/extractors.rs:14-33`<br>`crates/server/src/lib.rs:50-61`<br>`crates/services/src/config.rs:1-45`<br>`crates/desktop/src/lib.rs:940-956`<br>**Source** `docs/desktop-plan.md:78` · `docs/desktop-plan.md:90` | — |
+| F035 · Google desktop sign-in with PKCE, verified owner, session and disconnect | 3 | ✅ Done | `ui/src/components/CloudGate.tsx:65-104`<br>`crates/server/src/setup.rs:190-217,228-267`<br>`crates/services/src/google.rs:47-125`<br>`crates/services/src/cloud.rs:129-160,234-264`<br>`crates/services/src/auth.rs:269,316`<br>`crates/db/postgres/0001_initial.sql:36`<br>**Source** `docs/cloud.md:41` · `docs/cloud.md:6` | — |
+| F036 · Drive app-data key retrieval, device vault, temporary session and offline key export or recovery | 3 | ✅ Done | `crates/services/src/google.rs:155-211`<br>`crates/services/src/cloud.rs:25-58,191-211,253-266`<br>`ui/src/components/Infrastructure.tsx:18-23,38-45`<br>`crates/desktop/src/lib.rs:780-814`<br>`crates/services/src/google.rs:211-233`<br>**Source** `docs/cloud.md:21` · `docs/cloud.md:9` | — |
+| F037 · Self-service password reset | 3 | 🔄 Partial | `crates/server/src/route_catalog.rs:129-133,335-336`<br>`crates/services/src/oauth_and_privacy.rs:530-592`<br>`crates/services/src/delivery.rs:53`<br>`ui/src/App.tsx:116-119`<br>`crates/server/src/setup.rs:150-155`<br>`crates/services/src/auth.rs:64,150,208,837`<br>`crates/services/src/identity_extra.rs:25,52,95`<br>`ui/src/pages/SettingsHubPage.tsx:984-993`<br>**Source** `docs/desktop-plan.md:78` · `docs/cloud.md:3` · `docs/process/ship-plan.md:144` | Password registration, TOTP and reset paths remain for historical or test clients. Personal mode redirects login and reset pages, hides TOTP and forbids password APIs. No real relay recovery trial. |
+| F038 · Issue, authenticate and revoke scoped API keys | 3 | ✅ Done | `crates/server/src/route_catalog.rs:239-240`<br>`crates/server/src/rest.rs:1619-1644`<br>`crates/services/src/auth.rs:365,635,725`<br>`ui/src/pages/SettingsHubPage.tsx:490`<br>`crates/db/postgres/0001_initial.sql:702`<br>**Source** `docs/desktop-plan.md:91` | — |
+| F039 · OAuth registration, authorization, PKCE exchange and revocation API | 3 | ✅ Done | `crates/server/src/route_catalog.rs:325,331-333,361-368`<br>`crates/services/src/identity_extra.rs:108`<br>`crates/services/src/oauth_and_privacy.rs:112,196,314,437,512`<br>`ui/src/pages/OAuthAuthorizePage.tsx:87`<br>`crates/db/postgres/0001_initial.sql:1439`<br>**Source** `docs/desktop-plan.md:91` | — |
+| F040 · Role and project-scoped guest checks at the team boundary | 3 | ✅ Done | `crates/server/src/extractors.rs:109-134`<br>`crates/services/src/auth.rs:526,604`<br>`crates/services/src/teams.rs:1009`<br>`crates/services/src/team_access.rs:34,68`<br>`crates/db/postgres/0001_initial.sql:281`<br>**Source** `docs/desktop-plan.md:91` | — |
+| F041 · Service account creation, listing, modification, revocation and scope checks | 3 | ✅ Done | `crates/server/src/route_catalog.rs:250-251`<br>`crates/server/src/rest.rs:1763-1856`<br>`crates/services/src/agents.rs:632,723,799,871`<br>`crates/services/src/auth.rs:365-395`<br>`crates/server/tests/authorization_matrix.rs:71`<br>`crates/db/postgres/0001_initial.sql:166`<br>**Source** `docs/desktop-plan.md:91` | — |
+| F042 · Ordered search, webhook, notification and automation dispatch with effect suppression | 3 | ✅ Done | `crates/services/src/events.rs:108,156,219-230,266-289`<br>`crates/services/src/issues.rs:576-591`<br>`crates/db/postgres/0001_initial.sql:1642`<br>**Source** `docs/desktop-plan.md:92` | — |
+| F043 · Validate jobs, claim due work, hold, release, retry and report outcomes | 3 | ✅ Done | `crates/services/src/jobs.rs:90,289-331,347,369,396-421,486-505`<br>`crates/server/src/lib.rs:103-139`<br>`crates/db/postgres/0001_initial.sql:1692`<br>**Source** `docs/desktop-plan.md:93` · `docs/decisions/0029-personal-postgres.md:13` | — |
+| F044 · Restart catch-up, recurring scheduling and exactly-once effects | 3 | 🔄 Partial | `crates/services/src/jobs.rs:289-331,424-443,989-1021`<br>`crates/server/src/lib.rs:103-139`<br>`crates/services/src/workflow.rs:781-902`<br>`crates/services/tests/jobs_contract.rs:765-807`<br>**Source** `docs/desktop-plan.md:93` · `docs/cloud.md:19` · `docs/status/IMPLEMENTATION_PLAN.md:675,693,974` | Scheduled rules now catch up in batches of 32 intervals with atomic receipts. Process-kill tests across all 17 job effects and ambiguous external delivery reconciliation remain open. |
+| F045 · Repair or remove individual search documents on queued work | 3 | ✅ Done | `crates/services/src/jobs.rs:608-621`<br>`crates/services/src/views_search.rs:1936-1978`<br>`crates/services/tests/jobs_contract.rs:139`<br>`crates/db/postgres/0001_initial.sql:1670`<br>**Source** `docs/desktop-plan.md:93` | — |
+| F046 · Execute configured document embeddings and skip disabled providers | 3 | ✅ Done | `crates/services/src/jobs.rs:622-648`<br>`crates/services/src/embeddings.rs:87,145,165`<br>`crates/services/tests/jobs_contract.rs:211`<br>**Source** `docs/desktop-plan.md:93` | — |
+| F047 · Fan out queued team embeddings and deduplicate by model and content | 3 | ✅ Done | `crates/services/src/jobs.rs:649-662,751-810`<br>`crates/services/tests/jobs_contract.rs:301`<br>`crates/db/postgres/0001_initial.sql:1670`<br>**Source** `docs/desktop-plan.md:93` | — |
+| F048 · Process queued review reminders once per recipient and day | 3 | ✅ Done | `crates/services/src/jobs.rs:663-672`<br>`crates/services/src/knowledge_extra.rs:326-357`<br>`crates/services/tests/jobs_contract.rs:416`<br>`crates/db/postgres/0001_initial.sql:834`<br>**Source** `docs/desktop-plan.md:93` | — |
+| F049 · Record queued knowledge staleness by due period | 3 | ✅ Done | `crates/services/src/jobs.rs:673-686`<br>`crates/services/src/knowledge.rs:1117-1148`<br>`crates/services/tests/jobs_contract.rs:482`<br>`crates/db/postgres/0001_initial.sql:787`<br>**Source** `docs/desktop-plan.md:93` | — |
+| F050 · Compact autosaves while protecting current and referenced revisions | 3 | ✅ Done | `crates/services/src/jobs.rs:687-701`<br>`crates/services/src/knowledge_extra.rs:442-470`<br>`crates/services/tests/jobs_contract.rs:514`<br>`crates/db/postgres/0001_initial.sql:817`<br>**Source** `docs/desktop-plan.md:93` | — |
+| F051 · Private S3 object staging, 25 MiB limit, digest verification, retrieval and deferred deletion | 3 | ✅ Done | `crates/server/src/route_catalog.rs:285-290`<br>`crates/server/src/rest.rs:2110-2140,2213`<br>`crates/services/src/storage.rs:77-116,159-224,233`<br>`ui/src/pages/IssuesPage.tsx:512,1611`<br>`crates/server/src/lib.rs:217`<br>`crates/db/postgres/0001_initial.sql:4091`<br>**Source** `docs/cloud.md:17` | — |
+| F052 · Confine new file writes to the storage root | 3 | ✅ Done | `crates/services/src/storage.rs:140-168`<br>`crates/services/tests/offline_recovery.rs:2-12`<br>**Source** `docs/cloud.md:17` | — |
+| F053 · Loopback host, fixed port and strict origin validation | 3 | ✅ Done | `crates/server/src/setup.rs:121-144`<br>`crates/server/src/lib.rs:67-85`<br>`crates/server/src/middleware.rs:8-83`<br>`crates/cli/src/main.rs:108-118`<br>`crates/desktop/src/lib.rs:960`<br>`crates/server/src/middleware.rs:88-145`<br>**Source** `docs/desktop-plan.md:78` · `docs/desktop-plan.md:95` | — |
+| F054 · CSP, native permissions and request throttling | 3 | 🔄 Partial | `crates/desktop/tauri.conf.json:26`<br>`crates/desktop/capabilities/workspace.json:1-19`<br>`crates/server/src/rate_limit.rs:14-47`<br>`crates/server/src/rest_completion.rs:780-792`<br>`crates/server/src/lib.rs:50-63`<br>**Source** `docs/desktop-plan.md:78` · `docs/status/IMPLEMENTATION_PLAN.md:634,654,732,894` · `docs/desktop-plan.md:95` | CSP, grants and selected endpoint limits exist. A packaged least-privilege review and uniform public endpoint throttling remain unverified. |
+| F055 · Encrypt integration secrets and persist the key in OS credentials | 3 | ✅ Done | `crates/services/src/secrets.rs:47,155,174`<br>`crates/services/src/cloud.rs:25-44,209-231,253-265`<br>`crates/services/src/identity_extra.rs:151-194`<br>`crates/db/postgres/0001_initial.sql:148`<br>`crates/services/src/secrets.rs:205-230`<br>`Windows cold-process credential test → parent and child passed`<br>**Source** `docs/cloud.md:9` · `docs/desktop-plan.md:95` | — |
+| F056 · Generate OpenAPI operations, parameters and responses for catalog routes | 3 | ✅ Done | `crates/server/src/route_catalog.rs:121-125`<br>`crates/server/src/openapi.rs:162-200,241-269`<br>`crates/server/tests/openapi_contract.rs:30,47,110`<br>**Source** `docs/desktop-plan.md:96` | — |
+| F057 · Generate identical UI and SDK declarations for selected Rust contracts | 3 | ✅ Done | `crates/cli/src/main.rs:188-214,269-325`<br>`crates/cli/tests/export_types.rs:34,61`<br>`ui/src/lib/generated-types.ts:1`<br>`sdk/generated-types.ts:1`<br>`git diff --no-index --exit-code --quiet ui/src/lib/generated-types.ts sdk/generated-types.ts → 0`<br>**Source** `docs/desktop-plan.md:96` | — |
 
-### Desktop phase 6
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F160** Mandatory Rust formatting, lint and workspace test gates | 6 | ✅ Done | `.github/workflows/desktop.yml:100-114`<br>`crates/server/Cargo.toml:25-31`<br>`crates/server/Cargo.toml:28-32`<br>**Source** `docs/desktop-plan.md:78` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:997 (QA-001)` | — |
-| **F161** Crash and power-loss durability | 6 | 🔄 Partial | `crates/db/src/pool.rs:264-278`<br>`crates/db/tests/phase3_db.rs:408`<br>`crates/db/tests/migration_upgrade.rs:251-284`<br>**Source** `docs/desktop-plan.md:120` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1056 (QA-004)`<br>**Plan** T098 | WAL recovery and cancellation now have tests. Abrupt process termination, host power interruption and interrupted filesystem writes still need a recovery matrix. |
-| **F162** Create and hash SQLite backups, verify integrity and stage at an unused destination | 6 | ✅ Done | `crates/services/src/operations.rs:113,179,229`<br>`crates/db/src/pool.rs:419`<br>`crates/server/tests/hardening.rs:324`<br>**Source** `docs/desktop-plan.md:120` | — |
-| **F163** CLI restore over an existing offline installation | 6 | ✅ Done | `crates/cli/src/main.rs:127-128`<br>`crates/services/src/operations.rs:229-260`<br>`crates/cli/src/main.rs:129-139`<br>`crates/services/src/operations.rs:312-362`<br>`crates/services/tests/offline_recovery.rs:1-60`<br>**Source** `docs/desktop-plan.md:120` · `docs/desktop-user-guide.md:44` | — |
-| **F164** Manual backup from Settings | 6 | ✅ Done | `ui/src/pages/SettingsHubPage.tsx:727`<br>`crates/desktop/src/lib.rs:726-738,1121`<br>**Source** `docs/desktop-plan.md:120` | — |
-| **F165** Upgrade a synthetic prior SQLite schema and reject corrupt, modified and future migrations | 6 | ✅ Done | `crates/db/tests/migration_upgrade.rs:54,74,251,292,312,338`<br>`crates/db/src/pool.rs:283`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1036 (QA-003)` | — |
-| **F166** Enforce measured release performance budgets | 6 | 🔄 Partial | `crates/server/tests/perf_budget.rs:43,79,90`<br>`.github/workflows/desktop.yml:114`<br>`crates/server/tests/perf_budget.rs:134-156,196-209`<br>**Source** `docs/desktop-plan.md:120` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1056 (QA-004)`<br>**Plan** T100 | HTTP assertions enforce p95 on small data. Missing sustained p50 and p99 limits, reference hardware, large collections and UI timing gates. |
-| **F167** Authorization matrix across all credential, role, resource and transport combinations | 6 · P8 | 🔄 Partial | `crates/server/src/extractors.rs:94-130`<br>`crates/services/src/auth.rs:365-414,487-571`<br>`crates/server/src/rest.rs:185-220`<br>`crates/server/tests/authorization_matrix.rs:71-225`<br>`crates/server/tests/knowledge_contract.rs:197-251`<br>`crates/server/tests/identity_integrations_contract.rs:375-491`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1017 (QA-002)` · `PLAN.md:19 (Phase 8)`<br>**Plan** T097, T116 | Session-only administration, scoped team listings and forbidden access have new tests. Full OAuth, guest, transport, role and resource coverage, including revocation during live edits, remains open. |
-| **F168** Repeatable webhook and secret-redaction test gates | 6 | ✅ Done | `crates/services/tests/event_inventory.rs:215-227`<br>`crates/server/tests/security_audit.rs:129-150`<br>`crates/services/src/integrations.rs:53,193`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1056 (QA-004)` | — |
-| **F169** Team diagnostics JSON, ZIP, logs and final security review | 6 | 🔄 Partial | `crates/services/src/operations.rs:61,364-385`<br>`crates/server/src/rest.rs:1993-2033`<br>`crates/server/tests/security_audit.rs:139`<br>`crates/server/tests/governance_contract.rs:100-170`<br>`docs/status/evidence/hardening.md:5-17`<br>`crates/services/tests/jobs_contract.rs:639`<br>`crates/server/src/lib.rs:31-54`<br>**Source** `docs/desktop-plan.md:120` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1056 (QA-004)`<br>**Plan** T099 | JSON and ZIP checks pass. Full log collection, all credential types and independent final review have no retained signoff. |
-| **F170** Both themes, keyboard, zoom, motion, contrast and assistive technology | 6 | 🔄 Partial | `ui/e2e/accessibility.spec.ts:58,70`<br>`ui/lighthouse.config.cjs:1-24`<br>`docs/status/evidence/accessibility.md:3-8`<br>`ui/e2e/workspace.spec.ts:28,99`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:952 (CLI-007)`<br>**Plan** T101 | Automated accessibility scans passed. Product copy fails twice under F217. Manual assistive technology and packaged coverage remain unverified. |
-| **F171** CI matrices and retained evidence | 6 | 🔄 Partial | `.github/workflows/desktop.yml:9-28,68-98,116-155`<br>`.github/workflows/release-desktop.yml:303-361`<br>`scripts/installer-matrix.mts:1-30`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:997 (QA-001)`<br>**Plan** T102 | CI checks the inventory, schema and evidence parsers. Promotion requires a separate candidate and approval. Successful runs for the current packaged platform matrix and their evidence are missing. |
-| **F172** Reject incomplete tasks, parity and release evidence | 6 | ✅ Done | `scripts/check-release-readiness.mts:16-42,65-117`<br>`scripts/evidence.mts:1-49`<br>`scripts/generate-parity-ledger.mts:335-341`<br>`scripts/evidence.test.ts:1-26`<br>`bun run release:check = exit 1 on clean f1846d6. The gate rejected missing approval and stale evidence as required.`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1078 (QA-005)` | — |
-
-### Desktop phase 7
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F173** Signed updater discovery, platform manifest and authenticity checks | 7 | 🔄 Partial | `ui/src/components/AppUpdater.tsx:105-142,147-194`<br>`ui/src/components/AppUpdater.test.tsx:28-47`<br>`.github/workflows/release-desktop.yml:141-182,252-307`<br>`scripts/verify-desktop-artifacts.mts:59-104`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1100 (REL-001)`<br>**Plan** T104 | The updater now requires signed Tauri artifacts and blocks installation after failed backup or verification. Release key injection, platform manifests and rejection of tampered installed packages still require a signed candidate trial. |
-| **F174** Back up, download and install an available update | 7 | 🔄 Partial | `ui/src/components/AppUpdater.tsx:147-194`<br>`ui/src/components/AppUpdater.test.tsx:38-47`<br>`crates/desktop/src/lib.rs:726-773`<br>`docs/runbooks/desktop-cutover.md:3-30`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1100 (REL-001)`<br>**Plan** T110 | The app backs up before verified download and install. A signed prior-version upgrade and recovery after new writes have not been demonstrated. |
-| **F175** Capture the old database before upgrading | 7 | ✅ Done | `crates/desktop/src/lib.rs:915-917`<br>`crates/services/src/lib.rs:59-84`<br>`crates/db/src/pool.rs:193`<br>`crates/desktop/src/lib.rs:898-917`<br>`crates/services/src/operations.rs:261-289`<br>**Source** `docs/desktop-plan.md:124` | — |
-| **F176** Offline rollback, sidecar preservation and binary recovery | 7 | 🔄 Partial | `crates/desktop/src/lib.rs:746-769`<br>`crates/desktop/src/lib.rs:879-885`<br>`ui/src/pages/SettingsHubPage.tsx:749`<br>`crates/services/src/operations.rs:303-362`<br>`docs/runbooks/desktop-cutover.md:19-27`<br>**Source** `docs/desktop-plan.md:124` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1182 (REL-005)`<br>**Plan** T111 | Offline restore preserves files and staged rollback has a UI. Binary downgrade and compatible data recovery together have no package rehearsal. |
-| **F177** macOS signing, notarization and DMG qualification | 7 | 🔄 Partial | `.github/workflows/release-desktop.yml:141-182,238-309`<br>`docs/runbooks/macos-signing.md:1-15`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1122 (REL-002)`<br>**Plan** T107 | Updater signing is required. No retained evidence of Developer ID signing, notarization, stapling or a clean macOS trial. |
-| **F178** Windows NSIS and MSI Authenticode signing | 7 | 🔄 Partial | `.github/workflows/release-desktop.yml:110-182,303-307`<br>`docs/runbooks/windows-signing.md:1-15`<br>`crates/desktop/tauri.conf.json:34-47`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1142 (REL-003)`<br>**Plan** T108 | NSIS and MSI are build targets. Microsoft Authenticode certificate and trust checks have no current candidate evidence. |
-| **F179** DEB and AppImage metadata, checksums and provenance | 7 | 🔄 Partial | `scripts/verify-desktop-artifacts.mts:54-65,105-123`<br>`.github/workflows/release-desktop.yml:303-309,353-361`<br>`crates/desktop/tauri.conf.json:34-47`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1162 (REL-004)`<br>**Plan** T109 | Package hashes are checked at promotion. Distribution-specific trust, provenance and clean Linux trials remain unverified. |
-| **F180** Signed clean-install, upgrade, rollback, link and uninstall matrix | 7 | ❓ Unknown | `scripts/installer-matrix.mts:1-33`<br>`scripts/installer-matrix.test.ts:1-18`<br>`scripts/desktop-smoke.mts:19-46`<br>`docs/status/evidence/installer-smoke.md:5-13`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1182 (REL-005)` | The validator describes 25 package and journey combinations. Local fixtures validate record handling only. No independent artifact-linked run was available. |
-| **F181** Desktop orientation, data locations and agent quickstart | 7 | ✅ Done | `README.md:30-39`<br>`docs/desktop-user-guide.md:3-38`<br>`docs/agent-quickstart.md:1-30`<br>**Source** `docs/desktop-plan.md:124` | — |
-| **F182** Keep CLI, SDK and operator procedures synchronized | 7 | 🔄 Partial | `crates/cli/src/main.rs:81-161,187-229`<br>`sdk/verk.ts:131-368`<br>`docs/desktop-user-guide.md:27-46`<br>`.agents/skills/verk/references/development.md:12-24`<br>`sdk/README.md:1-23`<br>`ui/src/pages/McpHubPage.tsx:50-103`<br>**Source** `docs/desktop-plan.md:124` · `docs/mcp.md:18-31`<br>**Plan** T096 | Type checks pass for selected DTOs. CLI client options, SDK coverage and installed skill guidance diverge from the desktop hub and current server. |
-| **F183** Remove active Next.js, Prisma, Docker, Vercel and web service entry points | 7 | ✅ Done | `Cargo.toml:1-14`<br>`package.json:1-15`<br>`docs/decisions/0028-rust-desktop-rewrite.md:50-61`<br>**Source** `docs/desktop-plan.md:124` | — |
-| **F184** Freeze, approve, distribute and monitor a releasable candidate | 7 | 🛑 Broken | `docs/status/RELEASE_READINESS.md:1-8`<br>`scripts/check-release-readiness.mts:16-42,65-117`<br>`.github/workflows/release-desktop.yml:319-364`<br>`docs/runbooks/desktop-cutover.md:3-30`<br>`bun run release:check = exit 1, 964 findings on clean f1846d6`<br>**Source** `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1202 (REL-006)`<br>**Plan** T106, T112 | Clean preflight fails. Promotion now checks evidence before publishing. The current candidate lacks independent approval, matching artifact trials, cutover and monitoring evidence. |
-| **F185** Close every legacy contract by test, reviewed replacement or accepted gap | 7 | 🛑 Broken | `docs/status/evidence/catalog.json:1-12`<br>`scripts/generate-parity-ledger.mts:335-341`<br>`scripts/check-reference-inventory.mts:69-88`<br>`scripts/check-release-readiness.mts:65-117`<br>`bun run release:check = exit 1, older references to 774e04d`<br>**Source** `docs/desktop-plan.md:126` · `16773e3:docs/status/IMPLEMENTATION_PLAN.md:1078 (QA-005)`<br>**Plan** T067, T105 | Source locations resolve for all 952 IDs. All ten catalog entries still reference the older snapshot. Structural checks pass while current release evidence validation fails. |
-
-### Linear program L0
-
+### Phase 4 · Twelve functional areas
 
 | Feature | Phase | Status | Evidence | What's Missing |
 | --- | --- | --- | --- | --- |
-| **F186** Reference capture, consumer inventory and environment separation | L0 | 🔄 Partial | `crates/services/tests/linear_contract.rs:11`<br>`scripts/capture-reference-issue.mts:1-40`<br>**Source** `docs/linear-master-plan.md:167-179`<br>**Plan** T006 | Issue capture and schema pin exist. No current authorized workspace, tool, SDK consumer, environment and visual baseline. |
-| **F187** Importer corrections and read-only canaries | L0 | 🔄 Partial | `crates/services/tests/linear_contract.rs:11`<br>`crates/services/src/import_export.rs:899-909`<br>`crates/services/src/import_export/issues.graphql:1-9`<br>**Source** `docs/linear-master-plan.md:180-192`<br>**Plan** T010 | One issue selection is pinned. Seven successful source selections and read-only canary runs have no supporting trace. |
+| F058 · 1 · Workspace detail, team directory, invites, acceptance and member administration API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:137-143,150-151`<br>`crates/server/src/rest_phase4.rs:65-122,166-231`<br>`crates/services/src/phase4_areas1_4.rs:254,291,411,600,716,815`<br>`crates/db/postgres/0001_initial.sql:133`<br>**Source** `docs/desktop-plan.md:106` | — |
+| F059 · 1 · Create, inspect, change, leave and delete teams | 4 | ✅ Done | `crates/server/src/route_catalog.rs:144-146`<br>`crates/server/src/rest.rs:302-339`<br>`crates/services/src/teams.rs:146,378,554`<br>`crates/services/src/phase4_areas1_4.rs:193,229`<br>`ui/src/pages/AuthPages.tsx:442`<br>`crates/db/postgres/0001_initial.sql:225`<br>**Source** `docs/desktop-plan.md:106` | — |
+| F060 · 1 · Team invite, resend, revoke, join, member role and removal APIs | 4 | ✅ Done | `crates/server/src/route_catalog.rs:147-149,174-177`<br>`crates/services/src/teams.rs:632,793,870,945`<br>`crates/services/src/phase4_areas1_4.rs:18,132`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:147-167`<br>`crates/db/postgres/0001_initial.sql:293`<br>**Source** `docs/desktop-plan.md:106` | — |
+| F061 · 1 · Read and save member preferences | 4 | ✅ Done | `crates/server/src/route_catalog.rs:178`<br>`crates/server/src/rest.rs:432-454`<br>`crates/services/src/teams.rs:1082,1111`<br>`crates/db/postgres/0001_initial.sql:89`<br>**Source** `docs/desktop-plan.md:106` | — |
+| F062 · 1 · Workspace and team admin screens | 4 | ✅ Done | `ui/src/App.tsx:113,191`<br>`ui/src/components/WorkspaceDirectory.tsx:35,165`<br>`ui/src/pages/SettingsHubPage.tsx:140,274,852`<br>`crates/server/src/route_catalog.rs:150-151,175`<br>`crates/services/src/team_access.rs:94,124`<br>`crates/services/src/phase4_areas1_4.rs:716,815`<br>`crates/db/postgres/0001_initial.sql:121`<br>**Source** `docs/desktop-plan.md:106` · `docs/status/IMPLEMENTATION_PLAN.md:2411` | — |
+| F063 · 2 · List, inspect, create and edit issues with priority, status and filters | 4 | ✅ Done | `ui/src/App.tsx:150-151`<br>`ui/src/pages/IssuesPage.tsx:183,193,363,378`<br>`crates/server/src/route_catalog.rs:179-180`<br>`crates/server/src/rest.rs:463-509`<br>`crates/services/src/issues.rs:350,409,576,898`<br>`crates/db/postgres/0001_initial.sql:459`<br>**Source** `docs/desktop-plan.md:107` | — |
+| F064 · 2 · Drag board cards and re-pair workflow state with revision | 4 | ✅ Done | `ui/src/pages/IssuesPage.tsx:400-407,555,1105`<br>`crates/server/src/rest.rs:509-545`<br>`crates/services/src/issues.rs:871-898,1164-1178,1404`<br>`crates/db/postgres/0001_initial.sql:331`<br>**Source** `docs/desktop-plan.md:107` | — |
+| F065 · 2 · Bulk updates and cross-team transfer API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:294-295`<br>`crates/services/src/issues_extra.rs:11,67`<br>`ui/src/pages/IssuesPage.tsx:466`<br>`crates/db/postgres/0001_initial.sql:459`<br>**Source** `docs/desktop-plan.md:107` | — |
+| F066 · 2 · Archive, restore, soft-delete and recover issues through the API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:180-181,300-301`<br>`crates/services/src/issues.rs:1500,1599,1686`<br>`crates/services/src/issues_extra.rs:220,255`<br>`ui/src/pages/ViewsAndDeletedPage.tsx:454-459`<br>`crates/db/postgres/0001_initial.sql:691`<br>**Source** `docs/desktop-plan.md:107` | — |
+| F067 · 2 · Issue comments, edits, reactions, resolution and deletion API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:182-183,302-303`<br>`crates/services/src/issues.rs:1765,1815,1899`<br>`crates/services/src/issues_extra.rs:265,300,321`<br>`ui/src/pages/IssuesPage.tsx:1505,1524`<br>`crates/db/postgres/0001_initial.sql:543`<br>**Source** `docs/desktop-plan.md:107` | — |
+| F068 · 2 · Issue activity and team label list, create and edit | 4 | ✅ Done | `crates/server/src/route_catalog.rs:186-187,304`<br>`crates/services/src/issues.rs:1942,1972,2225`<br>`crates/services/src/issues_extra.rs:345`<br>`ui/src/pages/SettingsHubPage.tsx:131,204`<br>`crates/db/postgres/0001_initial.sql:776`<br>`crates/db/postgres/0001_initial.sql:378`<br>**Source** `docs/desktop-plan.md:107` | — |
+| F069 · 2 · Sub-issue listing and relation create, list and remove API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:153,155,184`<br>`crates/services/src/issues.rs:2012,2053`<br>`crates/services/src/phase4_areas1_4.rs:898,934`<br>`ui/src/components/IssueHierarchy.tsx:7-30`<br>`crates/db/postgres/0001_initial.sql:515`<br>**Source** `docs/desktop-plan.md:107` | — |
+| F070 · 2 · Upload, list and remove attachment records | 4 | ✅ Done | `crates/server/src/route_catalog.rs:156,185,285-290`<br>`crates/server/src/rest.rs:2110,2213`<br>`crates/services/src/issues.rs:2089,2191`<br>`crates/services/src/phase4_areas1_4.rs:964`<br>`ui/src/pages/IssuesPage.tsx:512,1568,1611`<br>`crates/db/postgres/0001_initial.sql:551`<br>**Source** `docs/desktop-plan.md:107` | — |
+| F071 · 2 · Reusable issue templates and drafts | 4 | ✅ Done | `crates/server/src/route_catalog.rs:157-158,188,305`<br>`crates/services/src/issues.rs:2263,2304`<br>`crates/services/src/phase4_areas1_4.rs:998,1025`<br>`crates/services/src/issues_extra.rs:396,427`<br>`ui/src/components/IssueComposer.tsx:19-52`<br>`ui/src/pages/IssuesPage.tsx:788`<br>`crates/db/postgres/0001_initial.sql:1350`<br>`crates/db/postgres/0001_initial.sql:760`<br>**Source** `docs/desktop-plan.md:107` · `docs/status/IMPLEMENTATION_PROGRESS.md:14` · `docs/status/IMPLEMENTATION_PLAN.md:1637` | — |
+| F072 · 2 · Schedule a reminder job and deliver an inbox notification | 4 | ✅ Done | `crates/server/src/route_catalog.rs:154`<br>`crates/services/src/schedules.rs:144,356-408`<br>`crates/services/src/jobs.rs:572`<br>`ui/src/components/IssueSchedule.tsx:29-51`<br>`ui/src/pages/IssuesPage.tsx:1377`<br>`crates/db/postgres/0001_initial.sql:1902`<br>**Source** `docs/desktop-plan.md:107` | — |
+| F073 · 2 · Repeat an issue on schedule | 4 | ✅ Done | `crates/server/src/route_catalog.rs:154`<br>`crates/services/src/schedules.rs:144,356,451-469,503`<br>`crates/services/src/jobs.rs:572`<br>`ui/src/components/IssueSchedule.tsx:29-51`<br>`crates/db/postgres/0001_initial.sql:1913`<br>**Source** `docs/desktop-plan.md:107` | — |
+| F074 · 2 · Watchers, link management and live presence | 4 | ✅ Done | `crates/server/src/route_catalog.rs:296-299`<br>`crates/services/src/issues_extra.rs:464,551,582,609,637,708`<br>`ui/src/components/IssueCollaboration.tsx:26-49`<br>`ui/src/pages/IssuesPage.tsx:1387`<br>`crates/db/postgres/0001_initial.sql:1087`<br>`crates/db/postgres/0001_initial.sql:567`<br>**Source** `docs/desktop-plan.md:107` · `docs/status/IMPLEMENTATION_PLAN.md:1673` | — |
+| F075 · 2 · Large collections, keyboard commands and composer depth | 4 | 🔄 Partial | `ui/src/pages/IssuesPage.tsx:183,788,907,1105`<br>`ui/src/components/IssueComposer.tsx:19-52`<br>`ui/src/lib/shortcuts.ts:5-29`<br>`crates/services/src/issues.rs:292-319`<br>`crates/server/tests/perf_budget.rs:89-122`<br>`ui/src/pages/IssuesPage.tsx:239-285`<br>`ui/e2e/workspace.spec.ts:206-225`<br>**Source** `docs/desktop-plan.md:107` · `docs/status/IMPLEMENTATION_PLAN.md:1750,1768` | The detail panel crosses adjacent pages using buttons and keyboard handlers. Nested filters, list-focus paging and native rendering at scale still need qualification. |
+| F076 · 3 · Create, edit, order and retire workflow states with issue reassignment | 4 | ✅ Done | `crates/server/src/route_catalog.rs:159,189-190`<br>`crates/services/src/workflow.rs:42,97`<br>`crates/services/src/phase4_areas1_4.rs:1072,1144`<br>`ui/src/pages/SettingsHubPage.tsx:124,191`<br>`crates/db/postgres/0001_initial.sql:331`<br>**Source** `docs/desktop-plan.md:108` | — |
+| F077 · 3 · Display triage queue and decide an issue | 4 | ✅ Done | `crates/server/src/route_catalog.rs:192-193`<br>`crates/server/src/rest.rs:822,834`<br>`crates/services/src/workflow.rs:258,278`<br>`crates/services/src/triage.rs:140`<br>`ui/src/pages/TriageAndInboxPages.tsx:44-61`<br>`crates/db/postgres/0001_initial.sql:459`<br>**Source** `docs/desktop-plan.md:108` | — |
+| F078 · 3 · Manage and apply triage rules | 4 | ✅ Done | `crates/server/src/route_catalog.rs:160,410-412`<br>`crates/services/src/phase4_areas1_4.rs:1189,1219`<br>`crates/services/src/phase4_completion.rs:16,137,157,199`<br>`crates/server/src/rest_completion.rs:343-384`<br>`crates/db/postgres/0001_initial.sql:1094`<br>**Source** `docs/desktop-plan.md:108` | — |
+| F079 · 3 · Validate, list, add, edit and delete automations | 4 | ✅ Done | `crates/server/src/route_catalog.rs:197-198`<br>`crates/server/src/rest.rs:856-910`<br>`crates/services/src/workflow.rs:440,484,535,637`<br>`ui/src/components/AutomationEditor.tsx:146-168`<br>`ui/src/pages/SettingsHubPage.tsx:922`<br>`crates/db/postgres/0001_initial.sql:1375`<br>**Source** `docs/desktop-plan.md:108` | — |
+| F080 · 3 · Event-driven and scheduled rule execution | 4 | ✅ Done | `crates/services/src/events.rs:283`<br>`crates/services/src/jobs.rs:603,989`<br>`crates/services/src/workflow.rs:658,781,899`<br>`crates/db/postgres/0001_initial.sql:1394`<br>**Source** `docs/desktop-plan.md:108` | — |
+| F081 · 4 · Stored filters, layout validation, view CRUD and owner enforcement | 4 | ✅ Done | `crates/server/src/route_catalog.rs:199-200`<br>`crates/services/src/views_search.rs:30,231,285,386`<br>`ui/src/pages/ViewsAndDeletedPage.tsx:56,115,133`<br>`crates/db/postgres/0001_initial.sql:619`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F082 · 4 · Toggle, file and reorder favorites via API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:201`<br>`crates/server/src/rest.rs:963-1019`<br>`crates/services/src/views_search.rs:541,617,646`<br>`ui/src/pages/ViewsAndDeletedPage.tsx:64-95`<br>`crates/db/postgres/0001_initial.sql:1297`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F083 · 4 · Paginate personal issues including comment activity | 4 | ✅ Done | `crates/server/src/route_catalog.rs:161-162`<br>`crates/services/src/views_search.rs:726,756,774`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:442,472,505`<br>`crates/db/postgres/0001_initial.sql:2164`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F084 · 4 · Personal navigation and view editing | 4 | ✅ Done | `ui/src/App.tsx:180-182`<br>`ui/src/pages/ViewsAndDeletedPage.tsx:41-95,115-133`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:442-505`<br>`crates/server/src/route_catalog.rs:161-162,199-201`<br>`crates/services/src/views_search.rs:285,617,726`<br>**Source** `docs/desktop-plan.md:109` · `docs/status/IMPLEMENTATION_PLAN.md:1711,1732` | — |
+| F085 · 4 · Team-scoped search, filter before limit, index health and rebuild | 4 | ✅ Done | `crates/server/src/route_catalog.rs:163,202`<br>`crates/server/src/rest.rs:1021`<br>`crates/services/src/views_search.rs:937,1058,1168,1360,1585`<br>`ui/src/pages/PlanningAndOpsPages.tsx:45`<br>`crates/db/postgres/0001_initial.sql:4076`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F086 · 5 · Create and list cycles, read history, activate, pause, resume and advance | 4 | ✅ Done | `crates/server/src/route_catalog.rs:203,205,306-309`<br>`crates/services/src/planning.rs:12,44,110`<br>`crates/services/src/planning_extra.rs:12,54,121`<br>`ui/src/pages/DocsAndCyclesPages.tsx:659-696`<br>`crates/db/postgres/0001_initial.sql:308`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F087 · 5 · Project creation, update, listing and archive | 4 | ✅ Done | `crates/server/src/route_catalog.rs:164,206-207`<br>`crates/services/src/planning.rs:163,211,304,487`<br>`ui/src/pages/ProjectsAndAgentsPages.tsx:62-98`<br>`crates/db/postgres/0001_initial.sql:415`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F088 · 5 · Add and read project milestones and status updates | 4 | ✅ Done | `crates/server/src/route_catalog.rs:310-311`<br>`crates/services/src/planning_extra.rs:293,316,368,437`<br>`ui/src/pages/ProjectsAndAgentsPages.tsx:98-111`<br>`crates/db/postgres/0001_initial.sql:447`<br>`crates/db/postgres/0001_initial.sql:739`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F089 · 5 · Create phases, evaluate requirements, transition and require override reasons | 4 | ✅ Done | `crates/server/src/route_catalog.rs:165-166,208,312-313`<br>`crates/services/src/planning.rs:565`<br>`crates/services/src/planning_extra.rs:478,522,626,756`<br>`ui/src/components/ProjectPhases.tsx:12-39`<br>`crates/db/postgres/0001_initial.sql:1200`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F090 · 5 · Workspace phase-template CRUD and transactional deep-copy instantiation | 4 | ✅ Done | `crates/server/src/route_catalog.rs:215-217`<br>`crates/services/src/phase_templates.rs:109,148,202,284,313`<br>`ui/src/components/ProjectPhases.tsx:12-39`<br>`crates/server/tests/planning_contract.rs:150`<br>`crates/db/postgres/0001_initial.sql:1273`<br>**Source** `docs/desktop-plan.md:109` · `docs/desktop-workflows.md:33` | — |
+| F091 · 5 · Roadmap aggregation and dependency cycle checks | 4 | ✅ Done | `crates/server/src/route_catalog.rs:339-340`<br>`crates/services/src/portfolio_and_templates.rs:11,70,115`<br>`ui/src/pages/RoadmapPage.tsx:41-46`<br>`crates/db/postgres/0001_initial.sql:437`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F092 · 5 · Create and list initiatives and record initiative updates via API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:209,341`<br>`crates/services/src/planning.rs:641,681`<br>`crates/services/src/portfolio_and_templates.rs:131,159`<br>`ui/src/App.tsx:167`<br>`crates/db/postgres/0001_initial.sql:346`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F093 · 5 · Release and pipeline creation, listing and release note posting | 4 | ✅ Done | `crates/server/src/route_catalog.rs:167,210,342`<br>`crates/services/src/planning.rs:729,769`<br>`crates/services/src/portfolio_and_templates.rs:228,261`<br>`crates/services/src/phase4_areas5_12.rs:109`<br>`ui/src/App.tsx:178`<br>`crates/db/postgres/0001_initial.sql:951`<br>`crates/db/postgres/0001_initial.sql:1011`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F094 · 5 · Full portfolio detail and release workflows | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:415-419`<br>`crates/services/src/phase4_completion.rs:431,605,757,805`<br>`crates/services/src/deployments.rs:31`<br>`ui/src/pages/PlanningAndOpsPages.tsx:162,326`<br>`crates/db/postgres/0001_initial.sql:1826`<br>**Source** `docs/desktop-plan.md:109` · `docs/status/IMPLEMENTATION_PLAN.md:876,1456,1789` | Portfolio and deployment APIs exist. Cross-team timeline editing, Pulse distribution and a live CI-to-release rehearsal are missing. |
+| F095 · 6 · Space and document access, creation, editing and archive | 4 | ✅ Done | `crates/server/src/route_catalog.rs:211-213`<br>`crates/services/src/knowledge.rs:136,207,315,375,507,722,781`<br>`crates/services/src/phase4_areas5_12.rs:208`<br>`ui/src/pages/DocsAndCyclesPages.tsx:121,136,198`<br>`crates/db/postgres/0001_initial.sql:787`<br>`crates/db/postgres/0001_initial.sql:1123`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F096 · 6 · Document comments, revisions and restore API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:168,316-317`<br>`crates/services/src/phase4_areas5_12.rs:153,179`<br>`crates/services/src/knowledge_extra.rs:9,44`<br>`ui/src/components/DocInspector.tsx:81-97`<br>`crates/db/postgres/0001_initial.sql:817`<br>`crates/db/postgres/0001_initial.sql:1110`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F097 · 6 · Request and decide document reviews under ACL and revision checks | 4 | ✅ Done | `crates/server/src/route_catalog.rs:318-319`<br>`crates/services/src/knowledge_extra.rs:78,168`<br>`crates/services/src/knowledge.rs:294`<br>`crates/server/tests/knowledge_contract.rs:20`<br>`crates/db/postgres/0001_initial.sql:834`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F098 · 6 · Issue, list, revoke and resolve public document links | 4 | ✅ Done | `crates/server/src/route_catalog.rs:214,320`<br>`crates/server/src/rest.rs:1309,1350,1370`<br>`crates/services/src/knowledge.rs:849,924,960`<br>`crates/services/src/knowledge_extra.rs:270`<br>`ui/src/pages/PublicSharePage.tsx:15`<br>`crates/db/postgres/0001_initial.sql:849`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F099 · 6 · Knowledge library, templates, grants and export | 4 | ✅ Done | `crates/server/src/route_catalog.rs:314-315,343,420-423`<br>`crates/services/src/phase4_completion.rs:957,994,1047,1126,1168,1192`<br>`crates/services/src/knowledge.rs:1296,1399`<br>`crates/services/src/portfolio_and_templates.rs:312,329`<br>`ui/src/components/DocInspector.tsx:73,116,165`<br>`ui/src/pages/DocsAndCyclesPages.tsx:257`<br>`crates/db/postgres/0001_initial.sql:2005`<br>**Source** `docs/desktop-plan.md:109` · `docs/status/IMPLEMENTATION_PLAN.md:857,1828,2475` · `docs/status/IMPLEMENTATION_PLAN.md:2411` | — |
+| F100 · 7 · Create customers and requests, archive customers and add contacts | 4 | ✅ Done | `crates/server/src/route_catalog.rs:169,219-220,225`<br>`crates/services/src/customers_inbox.rs:244,298,326`<br>`crates/services/src/phase4_areas5_12.rs:234,264`<br>`ui/src/pages/CustomersPage.tsx:35-40`<br>`crates/db/postgres/0001_initial.sql:885`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F101 · 7 · Customer detail, contact changes, request revision and update history | 4 | ✅ Done | `crates/server/src/route_catalog.rs:221-225`<br>`crates/services/src/customers_inbox.rs:49,120,529,563,635`<br>`crates/services/src/phase4_areas5_12.rs:324,420`<br>`ui/src/pages/CustomersPage.tsx:40,260`<br>`crates/db/postgres/0001_initial.sql:896`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F102 · 7 · Issue customer progress links and resolve public progress API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:226,321`<br>`crates/services/src/customers_inbox.rs:975`<br>`crates/services/src/identity_extra.rs:228`<br>`ui/src/pages/CustomersPage.tsx:287`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:369-392`<br>`crates/db/postgres/0001_initial.sql:910`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F103 · 7 · Ask links and requester intake | 4 | ✅ Done | `crates/server/src/route_catalog.rs:227,277`<br>`crates/server/src/rest_inbound.rs:239-273`<br>`crates/services/src/customers_inbox.rs:1055`<br>`crates/services/src/webhooks_inbound.rs:341,366`<br>`crates/services/src/requests.rs:46`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:213-254`<br>`crates/db/postgres/0001_initial.sql:1469`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F104 · 7 · Browse and mark individual inbox items | 4 | ✅ Done | `crates/server/src/route_catalog.rs:228-234`<br>`crates/services/src/customers_inbox.rs:1155,1272,1283`<br>`ui/src/pages/TriageAndInboxPages.tsx:307-330`<br>`crates/db/postgres/0001_initial.sql:591`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F105 · 7 · Snooze, bulk inbox actions, channel preferences and delivery | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:229-232`<br>`crates/services/src/customers_inbox.rs:1283,1393,1497`<br>`crates/services/src/delivery.rs:115,151`<br>`ui/src/components/DeliveryPreferences.tsx:93`<br>`ui/src/components/InboxAlerts.tsx:106`<br>`ui/src/pages/TriageAndInboxPages.tsx:381`<br>**Source** `docs/desktop-plan.md:109` · `docs/status/IMPLEMENTATION_PLAN.md:713,1093,1850` | Snooze, bulk reads, preferences and mail queue are present. Background push, bounce processing and live relay delivery remain unqualified. |
+| F106 · 8 · Guest-scoped team analytics and flow metrics | 4 | ✅ Done | `crates/server/src/route_catalog.rs:235-236`<br>`crates/services/src/reporting.rs:211-223,581-587`<br>`ui/src/pages/PlanningAndOpsPages.tsx:665-672`<br>`crates/services/tests/reporting_contract.rs:85`<br>`crates/db/postgres/0001_initial.sql:459`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F107 · 8 · Historical snapshots, selectable windows and risk analysis | 4 | 🔄 Partial | `crates/services/src/reporting.rs:223,587,662`<br>`crates/server/src/rest.rs:1521-1554`<br>`ui/src/pages/PlanningAndOpsPages.tsx:640,665-672`<br>`crates/db/postgres/0001_initial.sql:634`<br>**Source** `docs/desktop-plan.md:109` · `docs/status/IMPLEMENTATION_PLAN.md:1112` | Window parameters and snapshots exist. Historical backfill and cross-team capacity and dependency risk drilldowns are incomplete. |
+| F108 · 8 · Persist reports, dashboards and widgets | 4 | ✅ Done | `crates/server/src/route_catalog.rs:170,329-330,424-428`<br>`crates/services/src/governance.rs:568,594,630,653`<br>`crates/services/src/dashboards.rs:72,123,157`<br>`ui/src/components/DashboardStudio.tsx:15-31`<br>`crates/db/postgres/0001_initial.sql:1602`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F109 · 8 · Issue CSV, audit listing and audit export API | 4 | ✅ Done | `crates/server/src/route_catalog.rs:237-238,344`<br>`crates/services/src/reporting.rs:872,983`<br>`crates/services/src/portfolio_and_templates.rs:363`<br>`ui/src/components/OperationsConsole.tsx:46,244`<br>`crates/db/postgres/0001_initial.sql:1323`<br>**Source** `docs/desktop-plan.md:109` | — |
+| F110 · 8 · Filterable audit evidence for every mutation | 4 | 🔄 Partial | `crates/services/src/reporting.rs:739,761,872`<br>`crates/services/src/teams.rs:12`<br>`crates/services/src/scim.rs:23`<br>`crates/services/src/phase4_areas5_12.rs:179-207`<br>`crates/db/postgres/0001_initial.sql:1323`<br>**Source** `docs/desktop-plan.md:109` · `docs/status/IMPLEMENTATION_PLAN.md:829,1032` | Filtered audit reads and selected mutation records exist. No exhaustive mutation-to-audit inventory or actor coverage test was found. |
+| F111 · 9 · Claim, heartbeat, release and submit issue results under ownership checks | 4 | ✅ Done | `crates/server/src/route_catalog.rs:244-247`<br>`crates/server/src/rest.rs:1657-1731`<br>`crates/services/src/agents.rs:248,334,389,441`<br>`ui/src/pages/ProjectsAndAgentsPages.tsx:367-399`<br>`crates/db/postgres/0001_initial.sql:1512`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F112 · 9 · Persist and retrieve token-budgeted context manifests for supported targets | 4 | ✅ Done | `crates/server/src/route_catalog.rs:248-249`<br>`crates/services/src/agents.rs:909,1056,1149`<br>`ui/src/pages/ProjectsAndAgentsPages.tsx:399`<br>`crates/db/postgres/0001_initial.sql:1229`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F113 · 9 · Propose and review protected issue edits against a base revision | 4 | ✅ Done | `crates/server/src/route_catalog.rs:327-328`<br>`crates/services/src/governance.rs:253,358`<br>`crates/services/src/issues.rs:920`<br>`ui/src/components/ProposalReview.tsx:20-54`<br>`crates/db/postgres/0001_initial.sql:202`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F114 · 9 · Broader proposal targets, approvals and operator UX | 4 | ✅ Done | `crates/server/src/route_catalog.rs:327-328,430`<br>`crates/services/src/governance.rs:253,284-302,358,387,426-445`<br>`crates/services/src/phase4_completion.rs:1349,1384`<br>`ui/src/components/ProposalReview.tsx:20-54,181`<br>`crates/db/postgres/0001_initial.sql:202`<br>**Source** `docs/desktop-plan.md:110` · `docs/status/IMPLEMENTATION_PLAN.md:1072,1905,2475` · `docs/status/IMPLEMENTATION_PLAN.md:2411` | — |
+| F115 · 9 · Serve and snapshot the shared authenticated GraphQL schema | 4 | ✅ Done | `crates/server/src/route_catalog.rs:292-293`<br>`crates/server/src/graphql.rs:520-550`<br>`crates/server/tests/graphql_contract.rs:51-56`<br>`crates/server/tests/snapshots/current_graphql_schema.graphql:55-84`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F116 · 9 · Preserve Team and Linear GraphQL contracts | 4 | 🔄 Partial | `crates/server/src/linear_graphql.rs:204-330,421-453,756-819,977-1040,1163`<br>`crates/server/tests/inbound_and_mcp.rs:477-535`<br>`crates/server/src/route_catalog.rs:291-293`<br>`sdk/README.md:72-89`<br>`crates/server/src/graphql.rs:154,272,520`<br>**Source** `docs/desktop-plan.md:110` · `docs/status/IMPLEMENTATION_PLAN.md:1400` | Backward and forward paging are wired. Full legacy field and mutation replay and upstream client qualification remain open. |
+| F117 · 9 · MCP JSON-RPC discovery, validated tool registry, core and read-only profiles | 4 | ✅ Done | `crates/server/src/route_catalog.rs:354-356`<br>`crates/server/src/mcp.rs:85,192,609,656,1325,1563,1609`<br>`crates/server/tests/mcp_contract.rs:95,119`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F118 · 9 · Agent card, machine-readable text, resources, templates and prompts | 4 | ✅ Done | `crates/server/src/route_catalog.rs:126-128,357-358,369`<br>`crates/server/src/rest.rs:91,109`<br>`crates/server/src/mcp.rs:1213,1245,1384-1480`<br>`crates/server/src/rest_completion.rs:112-138`<br>`crates/services/src/skill_bundle.rs:16-36`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F119 · 9 · Cross-surface issue reads, writes, conflicts and MCP replay checks | 4 | ✅ Done | `crates/server/tests/surface_parity.rs:160-181,261,316`<br>`crates/server/src/rest.rs:509`<br>`crates/server/src/graphql.rs:311`<br>`crates/server/src/mcp.rs:706,757,1207`<br>`crates/services/src/agents.rs:514,556`<br>`crates/db/postgres/0001_initial.sql:665`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F120 · 9 · Preserve full legacy tool schemas, authorization and idempotency | 4 | 🔄 Partial | `crates/server/src/mcp.rs:706-813,883-908,1204`<br>`crates/services/src/agents.rs:514-638`<br>`crates/server/tests/inbound_and_mcp.rs:97-185`<br>`crates/server/tests/snapshots/mcp_contract.json:1-12`<br>**Source** `docs/desktop-plan.md:110` · `docs/status/IMPLEMENTATION_PLAN.md:1418` | New issue writes and replay pointers commit together. Other tools reserve before the write but can leave an ambiguous pending receipt until expiry. Legacy catalog and role denial replay remain open. |
+| F121 · 9 · Preserve every domain fact, subscription and payload contract | 4 | 🔄 Partial | `crates/services/src/events.rs:16-68,156,219`<br>`crates/services/tests/event_inventory.rs:22,114`<br>`crates/services/src/integrations.rs:415-451`<br>`docs/parity.md:9-21`<br>**Source** `docs/desktop-plan.md:110` · `docs/webhooks.md:1` · `docs/status/IMPLEMENTATION_PLAN.md:993` | The inventory and dispatch paths exist. No current payload-by-payload replay of all 83 reference facts and 45 webhook events. |
+| F122 · 10 · Automatic CSV mapping, validation, preview, atomic deduplicated issue import and checkpoint | 4 | ✅ Done | `crates/server/src/route_catalog.rs:252-253`<br>`crates/server/src/rest.rs:1857-1889`<br>`crates/services/src/import_export.rs:212,401,466,721,839`<br>`ui/src/components/DataTransfer.tsx:52-135`<br>`crates/db/postgres/0001_initial.sql:1713`<br>`crates/db/postgres/0001_initial.sql:1813`<br>**Source** `docs/desktop-plan.md:110` · `docs/desktop-workflows.md:5` | — |
+| F123 · 10 · Persist, inspect, resume and reconcile import runs | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:254-257,451-452`<br>`crates/services/src/import_export/linear.rs:222,410,459,651,801`<br>`crates/services/src/github/reporting.rs:444-568`<br>`crates/server/tests/github_desktop_contract.rs:1060-1125`<br>`ui/src/components/DataTransfer.tsx:469-477`<br>`ui/src/components/GitHubIntegrationPanel.tsx:620-631`<br>`github_desktop_contract → concurrent runs created one issue`<br>**Source** `docs/desktop-plan.md:110` · `docs/integrations/github-desktop-plan.md:155` · `docs/status/IMPLEMENTATION_PLAN.md:1247,1922` | Linear has persisted runs and checkpoints. GitHub now commits each issue, event and source mapping together and preserves local edits on retry. A durable GitHub run history with page-level resume remains open. |
+| F124 · 10 · Live Linear migration of identities, identifiers, graph, history and files | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:255-257`<br>`crates/services/src/import_export/linear.rs:279,287,462,503,547,651`<br>`crates/services/src/import_export/linear_media.rs:21,160,194`<br>`crates/services/src/import_export/issues.graphql:1-9`<br>`docs/desktop-workflows.md:19-25`<br>**Source** `docs/desktop-plan.md:110` · `docs/desktop-workflows.md:19` · `docs/status/IMPLEMENTATION_PLAN.md:1284,1922` | Issue pages, parent reconciliation and inline media exist. Full identities, comments, project graph, custom states and historical assets require migration and comparison. |
+| F125 · 10 · Portable Linear export, retrieval and cleanup | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:345-352`<br>`crates/services/src/import_export/archive.rs:88,150`<br>`crates/services/src/import_export/restore.rs:34,109,138`<br>`crates/services/src/import_export.rs:984,1024`<br>`ui/src/components/DataTransfer.tsx:52`<br>`crates/db/postgres/0001_initial.sql:1933`<br>`crates/services/src/import_export/archive.rs:272-294`<br>`crates/services/tests/import_export_contract.rs:407-465,543-630`<br>**Source** `docs/desktop-plan.md:110` · `docs/desktop-workflows.md:27` · `docs/status/IMPLEMENTATION_PLAN.md:1341,1922` | Archive restoration now handles old path-like attachment names. External files, full history, permission fidelity and large-archive rehearsal remain open. |
+| F126 · 11 · Store encrypted integration credentials and list metadata | 4 | ✅ Done | `crates/server/src/route_catalog.rs:326`<br>`crates/services/src/identity_extra.rs:151,194`<br>`crates/services/src/secrets.rs:155,174`<br>`crates/db/postgres/0001_initial.sql:148`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F127 · 11 · Outbound signed delivery, retry and delivery history | 4 | ✅ Done | `crates/server/src/route_catalog.rs:171,258`<br>`crates/services/src/integrations.rs:193,415,472,505,550`<br>`crates/services/src/jobs.rs:551`<br>`crates/services/src/phase4_areas5_12.rs:464`<br>`ui/src/pages/SettingsHubPage.tsx:931`<br>`crates/db/postgres/0001_initial.sql:1451`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F128 · 11 · Edit, pause, rotate webhook secrets and retry individual deliveries | 4 | ✅ Done | `crates/server/src/route_catalog.rs:259-261`<br>`crates/server/src/rest_inbound.rs:160,211,222`<br>`crates/services/src/integrations.rs:257,336,366,494`<br>`crates/db/postgres/0001_initial.sql:723`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F129 · 11 · Authenticate GitHub and GitLab callbacks and associate issue keys | 4 | ✅ Done | `crates/server/src/route_catalog.rs:268-269`<br>`crates/server/src/rest_inbound.rs:91-136`<br>`crates/services/src/webhooks_inbound.rs:32,88,133,231`<br>`crates/db/postgres/0001_initial.sql:934`<br>**Source** `docs/desktop-plan.md:110` · `docs/integrations/github-gitlab.md:1` | — |
+| F130 · 11 · GitHub merge completion and history consistency | 4 | ✅ Done | `crates/services/src/webhooks_inbound.rs:152-159,231-263`<br>`crates/services/src/issues.rs:997,1047,1404,1432`<br>`crates/services/src/github/policy.rs:427,762,968`<br>`crates/server/src/route_catalog.rs:459-461`<br>`crates/db/postgres/0001_initial.sql:1852`<br>**Source** `docs/desktop-plan.md:110` · `docs/integrations/github-desktop-plan.md:153` | — |
+| F131 · 11 · Slack integration | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:172-173,270,433-434`<br>`crates/server/src/rest_completion.rs:813-848`<br>`crates/services/src/webhooks_inbound.rs:271,286`<br>`crates/services/src/phase4_completion.rs:1937-2056`<br>`docs/integrations/slack.md:17-35`<br>**Source** `docs/desktop-plan.md:110` · `docs/integrations/slack.md:1` · `docs/status/IMPLEMENTATION_PLAN.md:914,2475` | Signed, mapped commands and shortcuts exist. The documented email matching, full slash grammar, mention replies and bot notification flows are not demonstrated on loopback. |
+| F132 · 11 · Authenticated email-to-issue intake | 4 | ✅ Done | `docs/integrations/email-intake.md:7-13`<br>`crates/server/src/route_catalog.rs:431`<br>`crates/server/src/rest_completion.rs:780-804`<br>`crates/services/src/phase4_completion.rs:1513-1619,1620-1822`<br>`crates/server/tests/phase4_completion_contract.rs:568-687`<br>`phase4_completion_contract → signed and Bearer deliveries, suppression and customer separation passed`<br>**Source** `docs/desktop-plan.md:110` · `docs/integrations/email-intake.md:7` · `docs/status/IMPLEMENTATION_PLAN.md:933` | — |
+| F133 · 11 · Sentry event intake | 4 | ✅ Done | `crates/server/src/route_catalog.rs:432`<br>`crates/server/src/rest_completion.rs:805-832`<br>`crates/services/src/phase4_completion.rs:1513-1575,1827-1933`<br>`crates/server/tests/phase4_completion_contract.rs:689-766`<br>`phase4_completion_contract → invalid signature, filtered actions and repeat alert passed`<br>**Source** `docs/desktop-plan.md:110` · `docs/integrations/sentry.md:14` · `docs/status/IMPLEMENTATION_PLAN.md:1052` | — |
+| F134 · 11 · SCIM discovery, user lifecycle and groups | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:262-267`<br>`crates/services/src/webhooks_inbound.rs:443,559,613,714,830`<br>`crates/services/src/scim.rs:119,147,271,422,518`<br>`crates/server/src/rest_completion.rs:874-922`<br>**Source** `docs/desktop-plan.md:110` · `docs/integrations/saml-scim.md:9` · `docs/status/IMPLEMENTATION_PLAN.md:1032,2419,2475` | Users, mapped groups and revocations are implemented. Multi-workspace live provisioning, membership reconciliation and reachability from a real IdP remain unproven. |
+| F135 · 11 · SCIM cross-workspace duplicate error contract | 4 | ✅ Done | `crates/server/src/rest_inbound.rs:33-59,326`<br>`crates/services/src/webhooks_inbound.rs:613-650`<br>`crates/server/tests/identity_integrations_contract.rs:326-341`<br>`crates/db/postgres/0001_initial.sql:121`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F136 · 11 · Workspace-configured GitHub, Google and generic OIDC sign-in | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:405-407`<br>`crates/server/src/rest_completion.rs:303-329`<br>`crates/services/src/federated_auth.rs:702,763,907`<br>`crates/server/src/setup.rs:150-155`<br>`ui/src/App.tsx:115-119`<br>**Source** `docs/desktop-plan.md:110` · `docs/decisions/0029-personal-postgres.md:7` · `docs/status/IMPLEMENTATION_PLAN.md:953,1579,2475` | SSO start and callback implementations are blocked by personal mode. Desktop Google setup does not provide organization federation. |
+| F137 · 12 · Profile editing | 4 | ✅ Done | `crates/server/src/route_catalog.rs:337`<br>`crates/services/src/oauth_and_privacy.rs:1618`<br>`ui/src/pages/AccountPage.tsx:41`<br>`crates/db/postgres/0001_initial.sql:3`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F138 · 12 · Personal data export completeness and privacy | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:136`<br>`crates/server/src/rest.rs:282`<br>`crates/services/src/oauth_and_privacy.rs:643-681,1590-1617`<br>`ui/src/pages/AccountPage.tsx:107`<br>`crates/server/tests/governance_contract.rs:407-473`<br>**Source** `docs/desktop-plan.md:110` | Export and privacy tests exist. Completeness for the later SCM, delegated work and cloud identity tables has no current coverage matrix. |
+| F139 · 12 · Erasure and successor ownership contract | 4 | 🔄 Partial | `crates/server/src/route_catalog.rs:338`<br>`crates/services/src/oauth_and_privacy.rs:1648-1724`<br>`crates/server/tests/governance_contract.rs:478`<br>`crates/services/src/cloud.rs:129-137,234-240`<br>`ui/src/pages/AccountPage.tsx:96-107`<br>**Source** `docs/desktop-plan.md:110` | Historical erasure and ownership tests exist. No verified personal owner succession, Drive-key transition or reconnect journey after erasure. |
+| F140 · 12 · Workspace controls and stale-write rejection | 4 | ✅ Done | `crates/server/src/route_catalog.rs:152`<br>`crates/services/src/phase4_areas5_12.rs:505,551`<br>`crates/server/tests/governance_contract.rs:172`<br>`ui/src/components/WorkspaceControls.tsx:286`<br>`crates/db/postgres/0001_initial.sql:65`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F141 · 12 · Retention, recovery holds and daily maintenance | 4 | ✅ Done | `crates/services/src/operations.rs:13-51`<br>`crates/services/src/governance.rs:489,535`<br>`crates/services/src/jobs.rs:543,989`<br>`crates/server/tests/governance_contract.rs:748`<br>`crates/db/postgres/0001_initial.sql:65`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F142 · 12 · Health, job and event listing and explicit queue drain | 4 | ✅ Done | `crates/server/src/route_catalog.rs:124,282-284`<br>`crates/server/src/rest.rs:73,2068-2109`<br>`crates/services/src/jobs.rs:396,858`<br>`crates/services/src/events.rs:364`<br>`ui/src/components/OperationsConsole.tsx:54`<br>`crates/db/postgres/0001_initial.sql:1692`<br>**Source** `docs/desktop-plan.md:110` | — |
+| F143 · 12 · Administration across reporting, imports, automation and governance | 4 | 🔄 Partial | `ui/src/pages/SettingsHubPage.tsx:274-275,922,982`<br>`ui/src/components/OperationsConsole.tsx:46-70,168,244`<br>`crates/server/src/route_catalog.rs:279-284,424-430`<br>**Source** `docs/desktop-plan.md:110` · `docs/status/IMPLEMENTATION_PLAN.md:1940` | Audit, diagnostics, job visibility and workflow editors exist. Complete failure recovery, replay controls and end-to-end organization policy administration remain open. |
 
-### Linear program L1
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F188** Workspace identity, nested teams, common labels and cross-team portfolio | L1 | 🔄 Partial | `crates/db/migrations/0001_initial.sql:52,270`<br>`crates/services/src/teams.rs:146,979`<br>`crates/server/src/route_catalog.rs:137-151`<br>`ui/src/components/WorkspaceDirectory.tsx:16-160`<br>`ui/e2e/directory.spec.ts:6-55`<br>**Source** `docs/linear-master-plan.md:201-214`<br>**Plan** T031 | The directory now supports invitations, member administration, ownership transfer and private team visibility. Nested teams, shared labels, aliases and full cross-team portfolio behavior remain open. |
-| **F189** Exact workflow identity, duplicate and intake semantics | L1 | 🔄 Partial | `crates/services/src/issues.rs:697-721`<br>`crates/services/src/workflow.rs:42,97`<br>`crates/services/src/webhooks_inbound.rs:180-181`<br>`crates/services/src/import_export/issues.graphql:5`<br>**Source** `docs/linear-master-plan.md:215-232`<br>**Plan** T032 | Reordering and merge completion pair status. Import retains a state category, losing source workflow identity and full duplicate semantics. |
-| **F190** Distinct archive, deletion, automated closing and recovery semantics | L1 | 🔄 Partial | `crates/services/src/issues.rs:1051,1120`<br>`crates/services/src/issues_extra.rs:221,252`<br>`crates/services/src/operations.rs:20`<br>**Source** `docs/linear-master-plan.md:233-245`<br>**Plan** T033 | Archive, recovery and retention exist. Missing evidence for automatic closure, cascading lifecycle rules and legacy tombstone semantics. |
-| **F191** Compatibility schema and operational source mapping | L1 | 🔄 Partial | `crates/db/migrations/0001_initial.sql:270,698,1589,1974`<br>`crates/services/src/import_export.rs:899-909`<br>`crates/services/src/import_export/linear.rs:353-409`<br>**Source** `docs/linear-master-plan.md:246-266`<br>**Plan** T026, T030 | Source issue mappings exist. Other historical entities and their relationships lack an equivalent migration graph. |
-
-### Linear program L2
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F192** Source discovery, manifest, graph import and cutover | L2 | 🔄 Partial | `crates/services/src/import_export.rs:210,874`<br>`crates/server/src/route_catalog.rs:238-241`<br>`crates/services/src/import_export/issues.graphql:1-9`<br>`crates/services/src/import_export/linear.rs:235-282`<br>**Source** `docs/linear-master-plan.md:275-308`<br>**Plan** T056 | CSV and single-team issue pagination exist. Missing source-wide discovery, complete manifest, relationship stages and cutover rehearsal. |
-| **F193** Source attribution, idempotency, checkpoints and deltas | L2 | 🔄 Partial | `crates/services/src/import_export.rs:899-909`<br>`crates/services/tests/import_export_contract.rs:124`<br>`crates/services/src/import_export/linear.rs:353-409,478`<br>**Source** `docs/linear-master-plan.md:309-331`<br>**Plan** T058 | Page commits and stable source IDs support replay. Missing author attribution, delta reconciliation and deletion tracking. |
-| **F194** Migrate embedded media and rewrite references with checksums | L2 | ⏳ Pending | `crates/services/src/storage.rs:53`<br>`crates/services/src/import_export.rs:899-909`<br>`crates/services/src/import_export/issues.graphql:1-9`<br>`docs/desktop-workflows.md:21-25`<br>**Source** `docs/linear-master-plan.md:332-342`<br>**Plan** T059 | The import query has no files. No authenticated media migration, checksum reconciliation or embedded URL rewrite stage. |
-| **F195** Interoperable export and complete workspace recovery | L2 | 🔄 Partial | `crates/services/src/import_export.rs:975-1013`<br>`crates/services/src/operations.rs:113,229`<br>`crates/services/src/import_export/archive.rs:150-245`<br>`docs/desktop-workflows.md:27-31`<br>**Source** `docs/linear-master-plan.md:343-354`<br>**Plan** T061 | Local ZIP and SQLite recovery are separate. No complete graph, identity, file and external asset restore rehearsal. |
-
-### Linear program L3
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F196** Workspace GraphQL, Relay filters and compatible mutations | L3 | 🔄 Partial | `crates/server/src/graphql.rs:518-562`<br>`crates/server/tests/snapshots/current_graphql_schema.graphql:55-84`<br>**Source** `docs/linear-master-plan.md:362-388`<br>**Plan** T062 | The shared API returns arrays and JSON wrappers. Missing workspace-wide Relay cursors, filters and mutation coverage. |
-| **F197** Pinned upstream SDK drop-in acceptance | L3 | ⏳ Pending | `sdk/package.json:1-13`<br>`sdk/verk.ts:44`<br>`crates/services/tests/linear_contract.rs:11`<br>`sdk/linear-documents.test.ts:1-9`<br>**Source** `docs/linear-master-plan.md:389-405`<br>**Plan** T074 | The local SDK and standalone SDL checks do not run a pinned upstream client against Verk. No upstream acceptance suite located. |
-| **F198** Tool, resource, identifier and sharing compatibility | L3 | 🔄 Partial | `crates/server/src/mcp.rs:87-120,560`<br>`crates/server/tests/mcp_contract.rs:119`<br>`crates/server/src/mcp.rs:528-565`<br>**Source** `docs/linear-master-plan.md:406-437`<br>**Plan** T065 | Legacy identifier, resource and tool coverage exceeds the selected profiles. Full caller and sharing behavior remains unverified. |
-| **F199** Dual-format webhook contracts and replay reliability | L3 | 🔄 Partial | `crates/services/src/integrations.rs:415,525`<br>`crates/services/src/events.rs:48-68`<br>`crates/services/tests/event_inventory.rs:114`<br>`crates/services/src/events.rs:48-67`<br>**Source** `docs/linear-master-plan.md:438-458`<br>**Plan** T043 | Signing and retries exist for a subset. Missing complete legacy envelopes, subscriber filters and independently replayed deliveries. |
-
-### Linear program L4
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F200** Rich multi-property composer, templates and automatic drafts | L4 | 🔄 Partial | `ui/src/pages/IssuesPage.tsx:324,457`<br>`crates/services/src/issues.rs:1693`<br>`ui/src/pages/IssuesPage.tsx:173-184,1250`<br>**Source** `docs/linear-master-plan.md:466-482`<br>**Plan** T076 | In-memory drafts and schedule controls exist. No complete rich creation, automatic durable drafts and template selection journey. |
-| **F201** Full issue detail navigation, rich editing, hierarchy and lifecycle | L4 | 🔄 Partial | `ui/src/pages/IssuesPage.tsx:170,441,1367`<br>`crates/services/src/issues_extra.rs:67,502`<br>**Source** `docs/linear-master-plan.md:483-503`<br>**Plan** T078 | Issue editing and links exist. Rich editing, subscriber controls, conversion and previous/next navigation remain incomplete. |
-| **F202** Virtualized tables, swimlanes, nested filtering and display defaults | L4 | 🔄 Partial | `crates/services/src/views_search.rs:78`<br>`ui/src/pages/IssuesPage.tsx:422,970,1018`<br>**Source** `docs/linear-master-plan.md:504-524`<br>**Plan** T081 | List, board and basic filters exist. Missing virtualization, swimlanes, nested display filters and persisted view defaults. |
-| **F203** Two keyboard maps and complete shortcut registry | L4 | 🔄 Partial | `ui/src/components/CommandPalette.tsx:71`<br>`ui/e2e/workspace.spec.ts:31`<br>**Source** `docs/linear-master-plan.md:525-555`<br>**Plan** T082 | Palette and selected shortcuts exist. No selectable two-map registry and complete key-by-key acceptance results. |
-
-### Linear program L5
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F204** Priority inbox, reminders, grouping and multi-channel notifications | L5 | 🔄 Partial | `crates/services/src/customers_inbox.rs:1127,1217`<br>`crates/server/src/route_catalog.rs:222-223`<br>`crates/services/src/customers_inbox.rs:1389-1475`<br>`ui/src/pages/TriageAndInboxPages.tsx:277-300`<br>**Source** `docs/linear-master-plan.md:562-574`<br>**Plan** T086 | Grouping, snooze and personal reminders exist. Priority sorting and outbound digest, push and email paths remain incomplete. |
-| **F205** Four personal work tabs and independent display preferences | L5 | 🔄 Partial | `crates/services/src/views_search.rs:696`<br>`crates/server/src/route_catalog.rs:161`<br>`ui/src/App.tsx:140-185`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:385-418`<br>**Source** `docs/linear-master-plan.md:575-585`<br>**Plan** T079, T080 | Four query tabs are present. Independent layouts, filters and display preference persistence per tab are missing. |
-| **F206** Assignment, wake-up, required properties and SLA triage | L5 | 🔄 Partial | `crates/services/src/workflow.rs:254,294`<br>`crates/services/src/phase4_areas1_4.rs:1206`<br>`crates/server/src/route_catalog.rs:160`<br>`crates/services/src/phase4_completion.rs:199-301`<br>**Source** `docs/linear-master-plan.md:586-598`<br>**Plan** T049, T087 | Queue decisions and rule application exist. No complete required-property, rotation, wake-up and SLA escalation workflow. |
-| **F207** Automatic cycles, exceptions, capacity and burndown | L5 | 🔄 Partial | `crates/services/src/planning_extra.rs:121`<br>`crates/db/migrations/0001_initial.sql:1613,1641`<br>`ui/src/pages/DocsAndCyclesPages.tsx:485`<br>**Source** `docs/linear-master-plan.md:599-613`<br>**Plan** T050, T087 | Manual lifecycle and history exist. Automatic scheduling exceptions, capacity and burndown experience are incomplete. |
-| **F208** Nested portfolio, timelines, status updates and Pulse | L5 | 🔄 Partial | `crates/services/src/phase4_completion.rs:605-666`<br>`ui/src/pages/PlanningAndOpsPages.tsx:164-202`<br>`ui/e2e/planning.spec.ts:54`<br>`crates/services/src/portfolio_and_templates.rs:115,159`<br>**Source** `docs/linear-master-plan.md:614-631`<br>**Plan** T036, T084 | Initiative edits now persist. Multi-team timeline editing and Pulse distribution remain incomplete. |
-| **F209** Nested knowledge, real-time editing, embeds and export | L5 | 🔄 Partial | `ui/src/lib/collaboration.ts:1-66`<br>`ui/e2e/knowledge.spec.ts:20`<br>`crates/services/src/knowledge.rs:1091-1177`<br>`ui/src/pages/DocsAndCyclesPages.tsx:98-153,340-400`<br>**Source** `docs/linear-master-plan.md:632-652`<br>**Plan** T085 | Two-window editing, clearing and reload now pass. Nested navigation, rich embeds, interrupted synchronization and complete export remain unqualified. |
-
-### Linear program L6
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F210** Customer demand aggregation and communication | L6 | 🔄 Partial | `crates/services/src/customers_inbox.rs:326,470,957`<br>`crates/server/src/route_catalog.rs:209-216`<br>`crates/services/src/customers_inbox.rs:520-554`<br>**Source** `docs/linear-master-plan.md:658-667`<br>**Plan** T051, T088 | Contact history, requests and progress links exist. Demand aggregation, impact filters and communication workflows are incomplete. |
-| **F211** Release stages, commit attribution and deployment history | L6 | 🔄 Partial | `crates/services/src/planning.rs:694`<br>`crates/services/src/phase4_areas5_12.rs:109`<br>`crates/server/src/route_catalog.rs:312`<br>`crates/services/src/phase4_completion.rs:688-798`<br>**Source** `docs/linear-master-plan.md:668-678`<br>**Plan** T052, T083 | Pipeline and release objects exist. Missing deployment ingestion, commit attribution and end-to-end stage history. |
-| **F212** Interactive metrics, shared dashboards and scheduled reports | L6 | 🔄 Partial | `crates/services/src/reporting.rs:223,591`<br>`crates/services/src/governance.rs:413`<br>`crates/server/src/route_catalog.rs:299-300`<br>`crates/services/src/phase4_completion.rs:1129-1154`<br>**Source** `docs/linear-master-plan.md:679-695`<br>**Plan** T053, T088 | The report runner returns generic analytics and flow with metric metadata. Missing computed dimensions, dashboard interaction and scheduled delivery. |
-| **F213** Nested automation designer, dry runs, priority and recovery | L6 | 🔄 Partial | `crates/services/src/workflow.rs:470,713,955`<br>`crates/server/src/route_catalog.rs:189-190`<br>**Source** `docs/linear-master-plan.md:696-712`<br>**Plan** T054, T089 | Rules can run. No complete nested designer, simulation, priority management and recovery UI. |
-| **F214** Connector ecosystem, diagnostics and replay | L6 | 🔄 Partial | `crates/server/src/route_catalog.rs:252-255`<br>`crates/services/src/webhooks_inbound.rs:195-230`<br>`crates/server/src/rest_completion.rs:727-833`<br>**Source** `docs/linear-master-plan.md:713-725`<br>**Plan** T119, T122 | Selected webhooks and intake exist. Missing full provider lifecycle, Teams, Jira, design and calendar coverage with diagnostics. |
-
-### Linear program L7
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F215** Canonical workspace URLs, alias preservation and migration redirects | L7 | 🔄 Partial | `ui/src/App.tsx:115-135`<br>`ui/src/lib/workspaceLinks.ts:21-83`<br>`ui/src/lib/workspaceLinks.test.ts:15-36`<br>`ui/e2e/workspace.spec.ts:112`<br>`crates/desktop/src/lib.rs:177-216,1140`<br>**Source** `docs/linear-master-plan.md:731-755`<br>**Plan** T069 | Workspace-aware navigation and signed-out return paths are wired. Complete alias history, historical path coverage and installed deep-link migrations are missing. |
-| **F216** Administrative policies, identity, credentials and operator console | L7 | 🔄 Partial | `ui/src/components/WorkspaceDirectory.tsx:14-166`<br>`ui/src/components/AccountPasskeys.tsx:13-55`<br>`crates/services/src/scim.rs:161-226`<br>`crates/services/src/federated_auth.rs:119-205,434-511`<br>**Source** `docs/linear-master-plan.md:756-776`<br>**Plan** T113, T115 | Directory, team visibility, passkeys and SCIM administration have advanced. Verified federation, organization-wide private-team policy and unified operator controls remain open. |
-| **F217** Visual consistency and inclusive states | L7 | 🛑 Broken | `ui/e2e/workspace.spec.ts:4-28,71-99`<br>`ui/src/lib/passkeys.ts:3-12`<br>`ui/src/pages/AuthPages.tsx:250-253`<br>`ui/src/components/AccountPasskeys.tsx:52-53`<br>`ui/e2e/accessibility.spec.ts:58-70`<br>`Chrome Playwright = 23 passed, 2 failed at workspace.spec.ts:28 and :99`<br>**Source** `docs/linear-master-plan.md:777-791`<br>**Plan** T101 | Two Chrome tests fail because fallback links show raw localhost URLs on sign-in and account screens. Keep the local destination and use a descriptive link label. Both theme scans passed. Full visual parity and assistive technology trials remain open. |
-| **F218** Production web certification under the former hosting model | L7 | ❓ Unknown | `docs/decisions/0028-rust-desktop-rewrite.md:4-11`<br>`docs/process/launch-readiness-2026-12-17.md:1-8`<br>**Source** `docs/linear-master-plan.md:792-806` | ADR 0028 retires this target. The historical launch notes cannot establish an external production deployment or certification. |
-
-### Linear program L8
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F219** Asks portals, request discussions and approvals | L8 | 🔄 Partial | `crates/services/src/webhooks_inbound.rs:234-346`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:209-249`<br>`crates/server/tests/inbound_and_mcp.rs:314-356`<br>`ui/src/pages/WorkspaceExtrasPages.test.tsx:35-50`<br>**Source** `docs/linear-master-plan.md:812-827`<br>**Plan** T117, T120, T123 | Ask now records requester email and returns a confirmed issue number. Form design, requester discussions, approvals and portal status still need implementation. |
-| **F220** Provider-authorized code reviews | L8 | ⏳ Pending | `crates/services/src/webhooks_inbound.rs:32,88`<br>`ui/src/App.tsx:140-185`<br>`crates/server/src/route_catalog.rs:252-254`<br>**Source** `docs/linear-master-plan.md:828-847`<br>**Plan** T117, T121, T124 | Git callbacks link issues. No provider review inbox, diff threads, review criteria, checks or merge interface found. |
-| **F221** Integration manifests, extension catalog, health and revocation | L8 | 🔄 Partial | `crates/services/src/identity_extra.rs:108,151`<br>`crates/server/src/route_catalog.rs:295-296`<br>`crates/services/src/events.rs:48`<br>**Source** `docs/linear-master-plan.md:848-863`<br>**Plan** T117, T118, T122 | Registration and callbacks exist. No full extension catalog, manifest lifecycle, health management and revocation journey. |
-
-### Linear program L9
-
-
-| Feature | Phase | Status | Evidence | What's Missing |
-| --- | --- | --- | --- | --- |
-| **F222** AI gateway, retrieval, drafting, suggestions, summaries and spending controls | L9 | 🔄 Partial | `crates/services/src/embeddings.rs:145-165`<br>`crates/services/src/views_search.rs:841`<br>`crates/server/src/mcp.rs:185`<br>**Source** `docs/linear-master-plan.md:869-889`<br>**Plan** T125, T126, T130 | Embeddings and search exist. No model gateway, permission-aware generation, summaries, suggestions or spend policy. |
-| **F223** Isolated coding jobs, validation and human-reviewed PR delivery | L9 | 🔄 Partial | `crates/services/src/agents.rs:248,334,441`<br>`crates/services/src/jobs.rs:535-697`<br>**Source** `docs/linear-master-plan.md:890-930`<br>**Plan** T125, T128, T130 | Agent claims and results exist. Missing isolated repository execution, bounded validation, branch controls and reviewed PR handoff. |
-| **F224** Review agent, criteria, findings and human resolution | L9 | ⏳ Pending | `crates/server/src/mcp.rs:185-553`<br>`crates/server/src/route_catalog.rs:230-237`<br>`crates/services/src/jobs.rs:535-697`<br>**Source** `docs/linear-master-plan.md:931-940`<br>**Plan** T125, T129, T130 | No pull-request analysis worker or attributable findings and dismissal flow found in the tool or job inventory. |
-| **F225** Installable agent skills, delegation, approvals and results | L9 | 🔄 Partial | `crates/services/src/agents.rs:863`<br>`crates/server/src/route_catalog.rs:230-237`<br>`crates/server/src/mcp.rs:1119`<br>`crates/desktop/src/lib.rs:805-862`<br>`ui/src/pages/McpHubPage.tsx:231-243`<br>`crates/services/src/skill_bundle.rs:16-35`<br>**Source** `docs/linear-master-plan.md:941-947`<br>**Plan** T125, T127, T130 | Skill bundles install and claims track work. Missing full delegation lifecycle and approval support beyond issue edits. |
-
-### Linear program L10
-
+### Phase 5 · Desktop and clients
 
 | Feature | Phase | Status | Evidence | What's Missing |
 | --- | --- | --- | --- | --- |
-| **F226** Desktop and browser platform qualification | L10 | 🔄 Partial | `crates/desktop/src/lib.rs:869,955-1007`<br>`crates/desktop/tauri.conf.json:28-40`<br>`docs/status/evidence/installer-smoke.md:5-13`<br>**Source** `docs/linear-master-plan.md:953-978`<br>**Plan** T103, T132 | Desktop and browser clients exist. No complete device certification. ADR 0028 supersedes the remote PWA host model. |
-| **F227** Android and iOS, touch, share, push, camera and background sync | L10 | ⏳ Pending | `Cargo.toml:1-10`<br>`ui/package.json:16-25`<br>`docs/status/audit-scope.json:17-23`<br>**Source** `docs/linear-master-plan.md:979-998`<br>**Plan** T131 | Explicitly excluded by the current audit scope. No iOS or Android project, push, share, camera or background synchronization implementation found. |
+| F144 · Serve React SPA with route splitting, Query cache, shared client and authenticated cross-device refresh | 5 | ✅ Done | `ui/src/main.tsx:6-31`<br>`ui/src/App.tsx:1-35,102-116`<br>`ui/src/lib/api.ts:114-129`<br>`crates/server/src/lib.rs:36-48`<br>`crates/server/src/setup.rs:26-59`<br>`ui/src/components/CloudGate.tsx:192-211`<br>`crates/db/postgres/0002_notifications.sql:1-10`<br>**Source** `docs/desktop-plan.md:114` · `docs/decisions/0029-personal-postgres.md:13` · `docs/desktop-plan.md:112` | — |
+| F145 · Team shell, persisted appearance, search palette, shortcuts and responsive navigation | 5 | ✅ Done | `ui/src/main.tsx:12`<br>`ui/src/components/Layout.tsx:94,143,195`<br>`ui/src/components/CommandPalette.tsx:21,68`<br>`ui/src/lib/appearance.ts:1`<br>`ui/src/lib/shortcuts.ts:53`<br>**Source** `docs/desktop-plan.md:114` · `docs/desktop-plan.md:112` | — |
+| F146 · Legacy canonical links and replacement routes | 5 | 🔄 Partial | `ui/src/App.tsx:129-148`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:625`<br>`ui/src/lib/workspaceLinks.ts:21-83`<br>`ui/src/lib/workspaceLinks.test.ts:15-36`<br>**Source** `docs/desktop-plan.md:114` · `docs/status/IMPLEMENTATION_PLAN.md:1524,1543` | Redirects cover major workspace paths. Nested object and alias history coverage across signed-out and native journeys is incomplete. |
+| F147 · Resolve bundled SPA, start embedded server and create main WebView | 5 | ✅ Done | `crates/desktop/src/lib.rs:41-72,940-987,1047`<br>`crates/server/src/setup.rs:105-143`<br>`crates/server/src/lib.rs:36-48`<br>`crates/desktop/tests/native_contract.rs:22-42`<br>**Source** `docs/desktop-plan.md:114` | — |
+| F148 · Tray, hide-on-close and switchable background execution | 5 | ✅ Done | `crates/desktop/src/lib.rs:557,1102-1124,1161-1173`<br>`ui/src/pages/SettingsHubPage.tsx:580`<br>**Source** `docs/desktop-plan.md:114` | — |
+| F149 · Start-at-login setting and plugin wiring | 5 | ✅ Done | `crates/desktop/src/lib.rs:566,1005,1173`<br>`ui/src/pages/SettingsHubPage.tsx:593`<br>**Source** `docs/desktop-plan.md:114` | — |
+| F150 · Native notifications | 5 | ✅ Done | `crates/server/src/route_catalog.rs:231`<br>`crates/services/src/customers_inbox.rs:1238`<br>`ui/src/components/InboxAlerts.tsx:52-53,79-106,150`<br>`crates/desktop/src/lib.rs:577-605,1176`<br>**Source** `docs/desktop-plan.md:114` · `docs/status/IMPLEMENTATION_PLAN.md:1960` | — |
+| F151 · Global quick capture shortcut, window and issue creation | 5 | ✅ Done | `crates/desktop/src/lib.rs:519,1014-1018,1049-1051`<br>`ui/src/App.tsx:126`<br>`ui/src/pages/QuickCapturePage.tsx:27-39`<br>`crates/server/src/rest.rs:474`<br>**Source** `docs/desktop-plan.md:114` | — |
+| F152 · Single instance, restored window state, menus, navigation and additional windows | 5 | ✅ Done | `crates/desktop/src/lib.rs:332,620,997-1005,1078,1177`<br>`ui/src/components/NativeMenuBridge.tsx:25-65`<br>**Source** `docs/desktop-plan.md:114` | — |
+| F153 · Open a specific issue from a verk URI | 5 | ✅ Done | `crates/desktop/src/lib.rs:176-265,1228`<br>`ui/src/components/NativeMenuBridge.tsx:47`<br>`ui/src/App.tsx:148-151`<br>`ui/src/pages/IssuesPage.tsx:193`<br>`crates/services/src/issues.rs:409,471`<br>**Source** `docs/desktop-plan.md:114` | — |
+| F154 · Native file dialogs and OS file drops | 5 | 🔄 Partial | `crates/desktop/tauri.conf.json:12-16`<br>`crates/desktop/src/lib.rs:277-284,629-637,780-814`<br>`ui/src/components/NativeMenuBridge.tsx:68-83`<br>`ui/src/pages/IssuesPage.tsx:496-528,1568-1599`<br>`ui/e2e/workspace.spec.ts:77-104`<br>**Source** `docs/desktop-plan.md:114` · `docs/status/IMPLEMENTATION_PLAN.md:1979` | File picker and HTML drops passed in Chrome. The desktop windows route drops through WebView file objects. Physical OS drag and drop on each packaged platform remains unverified. |
+| F155 · Configure Cursor, Claude, Codex, VS Code and Windsurf MCP | 5 | 🔄 Partial | `crates/services/src/mcp_hosts.rs:24-55,124,256,279`<br>`crates/desktop/src/lib.rs:842-874`<br>`crates/cli/src/main.rs:214-253`<br>`ui/src/pages/SettingsHubPage.tsx:404`<br>`ui/src/pages/McpHubPage.tsx:108-156`<br>**Source** `docs/desktop-plan.md:114` · `docs/status/IMPLEMENTATION_PLAN.md:1999,2019` | Seven host profiles, backups and rollback exist. Installed-host discovery and authenticated tool calls after writing these JSON files remain unverified. |
+| F156 · Clean Windows acceptance of all native behaviors | 5 | ❓ Unknown | `scripts/desktop-smoke.mts:24-32`<br>`.github/workflows/desktop.yml:165-176`<br>`docs/status/evidence/installer-smoke.md:5-13`<br>**Source** `docs/desktop-plan.md:114` | Matrix output and helper checks do not show a packaged clean-machine tray, alert, capture, file and deep-link journey. |
+| F157 · VS Code SecretStorage migration, sign-in, create and open issue command wiring | 5 | ✅ Done | `extensions/vscode/package.json:8-14,28-32`<br>`extensions/vscode/extension.js:14-65,100-160`<br>`extensions/vscode/extension.test.js:39-85`<br>`crates/server/src/route_catalog.rs:179`<br>`node --test extensions/vscode/extension.test.js → 4 passed`<br>**Source** `docs/desktop-plan.md:114` · `extensions/vscode/README.md:1` | — |
+| F158 · SDK transport, timeout, cancellation, conflict handling and 69 manifest operations | 5 | ✅ Done | `sdk/verk.ts:44-135,940-1008`<br>`sdk/operation-cases.ts:1-128`<br>`sdk/operations.test.ts:1-71`<br>`sdk/openapi-operations.json:1-15`<br>`crates/server/tests/openapi_contract.rs:72-102`<br>`bun --cwd sdk test → 82 passed`<br>**Source** `docs/desktop-plan.md:114` · `sdk/README.md:1` | — |
+| F159 · Fully typed SDK operation contracts and live integration suite | 5 | 🔄 Partial | `sdk/verk.ts:319-326,568,1011-1080`<br>`sdk/operation-cases.ts:1-128`<br>`sdk/operations.test.ts:1-71`<br>`scripts/check-contract-drift.mts:12-39`<br>`ui/e2e/team-settings.spec.ts:4-25`<br>`bun --cwd sdk test → 82 passed`<br>**Source** `docs/desktop-plan.md:114` · `sdk/README.md:1` · `docs/status/IMPLEMENTATION_PLAN.md:1495,1599` | All 69 methods have transport coverage. Search, gates, links, deployments, access and demand now have response types. Dynamic automation and proposal payloads and live coverage for every method remain open. |
 
-### Linear program L11
-
+### Phase 6 · Reliability and quality
 
 | Feature | Phase | Status | Evidence | What's Missing |
 | --- | --- | --- | --- | --- |
-| **F228** Enterprise performance, isolation, resilience and final certification | L11 | 🔄 Partial | `.github/workflows/desktop.yml:58-66`<br>`crates/server/tests/perf_budget.rs:43,134,196-209`<br>**Source** `docs/linear-master-plan.md:1000-1029`<br>**Plan** T135, T136 | Local checks cover smaller workloads. Missing enterprise scale, resilience exercises, monitored cutover, localization and independent certification. |
-| **F229** Optional entitlements and organizational usage administration | L11 | ⏳ Pending | `crates/server/src/route_catalog.rs:124-317`<br>`ui/src/App.tsx:108-185`<br>`crates/server/src/route_catalog.rs:348-371`<br>**Source** `docs/linear-master-plan.md:1000-1029`<br>**Plan** T133, T134 | No usage metering, optional entitlement routes or administration screens found in the router and SPA. |
+| F160 · Mandatory Rust formatting, lint and workspace test gates | 6 | ✅ Done | `.github/workflows/desktop.yml:127-163`<br>`Cargo.toml:1-14`<br>**Source** `docs/desktop-plan.md:120` | — |
+| F161 · Crash and power-loss durability | 6 | 🔄 Partial | `crates/db/tests/crash_recovery.rs:3-15`<br>`crates/db/tests/phase3_db.rs:329,549`<br>`crates/services/src/storage.rs:159-201,233`<br>**Source** `docs/cloud.md:23` · `docs/status/IMPLEMENTATION_PLAN.md:2084` | Rollback and cancellation tests exist. Real process death, device power interruption and database/object-store fault injection were not established. |
+| F162 · Encrypted PostgreSQL snapshot and object archive with manifest verification and fresh-target restore | 6 | ✅ Done | `crates/services/src/backup.rs:137-184,251,287-351`<br>`crates/cli/src/main.rs:156-164`<br>`crates/services/src/storage.rs:202-223`<br>**Source** `docs/cloud.md:25` | — |
+| F163 · CLI restore over an existing offline installation | 6 | 🔄 Partial | `crates/cli/src/main.rs:161-164`<br>`crates/services/src/backup.rs:306-330,352-384`<br>`docs/cloud.md:27-37`<br>**Source** `docs/cloud.md:27` | In-place offline restore was superseded. Only a fresh database and unused bucket prefix are supported. |
+| F164 · Manual backup from Settings | 6 | ✅ Done | `ui/src/pages/SettingsHubPage.tsx:718`<br>`ui/src/components/Infrastructure.tsx:25-30`<br>`crates/desktop/src/lib.rs:815-833`<br>`crates/services/src/backup.rs:137`<br>**Source** `docs/cloud.md:23` | — |
+| F165 · PostgreSQL migration checksums, idempotence, backup prerequisite and future-version refusal | 6 | ✅ Done | `crates/db/src/pool.rs:179-216,222-256`<br>`crates/db/tests/migration_upgrade.rs:3-73`<br>`crates/services/src/cloud.rs:116-119`<br>`crates/db/postgres/0005_entitlement_history.sql:1-12`<br>`crates/db/tests/phase3_db.rs:29-39`<br>**Source** `docs/cloud.md:25` | — |
+| F166 · Enforce measured release performance budgets | 6 | 🔄 Partial | `crates/server/tests/perf_budget.rs:126-251`<br>`.github/workflows/desktop.yml:78-84`<br>`cargo test -p verk-server --test perf_budget -- --include-ignored → 3 passed`<br>**Source** `docs/desktop-plan.md:120` · `docs/status/IMPLEMENTATION_PLAN.md:2128` | Synthetic database budgets passed. Sustained production hardware measurements and board rendering budgets are still missing. |
+| F167 · Authorization matrix across all credential, role, resource and transport combinations | 6 | 🔄 Partial | `crates/server/src/extractors.rs:95-134`<br>`crates/server/tests/authorization_matrix.rs:71-152`<br>`crates/server/tests/scm_providers_contract.rs:347`<br>`crates/server/src/setup.rs:150-155`<br>**Source** `docs/desktop-plan.md:120` · `docs/status/IMPLEMENTATION_PLAN.md:2065,2475` | Selected credential denials exist. No full cross-product matrix for personal mode, organization boundaries, resource classes and transports. |
+| F168 · Repeatable webhook and secret-redaction test gates | 6 | ✅ Done | `crates/services/tests/event_inventory.rs:215-227`<br>`crates/server/tests/security_audit.rs:129-150`<br>`crates/services/src/integrations.rs:53,193`<br>`.github/workflows/desktop.yml:79,163`<br>**Source** `docs/desktop-plan.md:120` | — |
+| F169 · Team diagnostics JSON, ZIP, logs and final security review | 6 | 🔄 Partial | `crates/services/src/operations.rs:56-103,127-168`<br>`crates/services/src/storage.rs:258-268`<br>`crates/server/tests/security_audit.rs:139-211`<br>`crates/server/src/lib.rs:51-61`<br>**Source** `docs/desktop-plan.md:120` · `docs/status/IMPLEMENTATION_PLAN.md:612,2104` | Team-scoped JSON and ZIP totals and five credential canaries passed. Provider log, recovery artifact and independent security review coverage remains open. |
+| F170 · Both themes, keyboard, zoom, motion, contrast and assistive technology | 6 | 🔄 Partial | `ui/e2e/accessibility.spec.ts:58-70`<br>`ui/lighthouse.config.cjs:1-24`<br>`docs/status/evidence/accessibility.md:3-8`<br>`Playwright accessibility.spec.ts → 5 passed`<br>`Lighthouse CI → login and registration accessibility and best practices each scored 1.00`<br>**Source** `docs/desktop-plan.md:120` · `docs/status/IMPLEMENTATION_PLAN.md:2149` | Automated browser accessibility cases passed. Full keyboard, motion, zoom, theme and screen reader acceptance on signed packages is outstanding. |
+| F171 · CI matrices and retained evidence | 6 | 🔄 Partial | `.github/workflows/desktop.yml:20-32,76-84,109-124,126-163,165-201`<br>`.github/workflows/release-desktop.yml:303-316`<br>`scripts/installer-matrix.mts:1-30`<br>**Source** `docs/desktop-plan.md:120` · `docs/status/IMPLEMENTATION_PLAN.md:2170` | The local contract check passed. Hosted CI execution, signed installation trials and retained release evidence are unverified. |
+| F172 · Reject incomplete tasks, parity and release evidence | 6 | ✅ Done | `scripts/check-release-readiness.mts:16-42,65-117`<br>`scripts/evidence.mts:1-49`<br>`scripts/read-plan.mts:52-84`<br>`.github/workflows/release-desktop.yml:340-356`<br>`bun run release:check → exit 1, 965 findings in working tree`<br>**Source** `docs/desktop-plan.md:120` | — |
 
-### Structural comparison of all 952 legacy contracts
+### Phase 7 · Final solo desktop release
 
-This comparison tests presence only. The tagged-source check located all 952 IDs at `aa58159`. The name crosswalk is retained from the prior review. The router, GraphQL, MCP and event inventories are unchanged in `git diff 16773e3 f1846d6`. The ledger reports 745 verified and 207 replaced across 908 solo and 44 organization contracts. Every row references one of ten catalog entries. All ten point to source or test files at the older commit. The original inventory still has 952 MISSING markers. The counts below are independent of those labels.
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F173 · Signed updater discovery, platform manifest and authenticity checks | 7 | 🔄 Partial | `ui/src/components/AppUpdater.tsx:105-142`<br>`crates/desktop/tauri.conf.json:63-65`<br>`.github/workflows/release-desktop.yml:141-186,259-314`<br>`scripts/verify-desktop-artifacts.mts:59-101`<br>**Source** `docs/desktop-plan.md:124` · `docs/status/IMPLEMENTATION_PLAN.md:2219` | Release-time key injection and signature checks exist. No current approved signed feed and matching installers were verified. |
+| F174 · Back up, download and install an available update | 7 | 🔄 Partial | `ui/src/components/AppUpdater.tsx:148-195`<br>`ui/src/components/AppUpdater.test.tsx:28-47`<br>`crates/desktop/src/lib.rs:815-833`<br>`crates/services/src/backup.rs:137`<br>**Source** `docs/desktop-plan.md:124` · `docs/status/IMPLEMENTATION_PLAN.md:2346` | Backup precedes download and install. A real signed previous-version upgrade with data validation is unproven. |
+| F175 · Capture the old database before upgrading | 7 | ✅ Done | `crates/services/src/cloud.rs:116-119`<br>`crates/db/src/pool.rs:217-255`<br>`crates/services/src/backup.rs:137-184`<br>`ui/src/components/AppUpdater.tsx:157-161`<br>**Source** `docs/cloud.md:25` | — |
+| F176 · Offline rollback, sidecar preservation and binary recovery | 7 | 🔄 Partial | `crates/desktop/src/lib.rs:834-836,1181`<br>`crates/services/src/backup.rs:306-330`<br>`docs/cloud.md:27-37`<br>**Source** `docs/cloud.md:37` · `docs/status/IMPLEMENTATION_PLAN.md:2367` | The rollback command returns a restore instruction. Binary downgrade and post-write recovery rehearsal remain open. SQLite sidecars are historical. |
+| F177 · macOS signing, notarization and DMG qualification | 7 | 🔄 Partial | `.github/workflows/release-desktop.yml:110-141,197-213,259-305`<br>`docs/runbooks/macos-signing.md:1-15`<br>**Source** `docs/desktop-plan.md:124` · `docs/status/IMPLEMENTATION_PLAN.md:2284` | DMG assembly exists. No matching Developer ID, notarization, stapling or Gatekeeper acceptance evidence. |
+| F178 · Windows NSIS and MSI Authenticode signing | 7 | 🔄 Partial | `.github/workflows/release-desktop.yml:110-141,197-213,303-315`<br>`docs/runbooks/windows-signing.md:1-15`<br>**Source** `docs/desktop-plan.md:124` · `docs/status/IMPLEMENTATION_PLAN.md:2304` | NSIS and MSI packaging paths exist. Authenticode certificate, timestamp and actual signed package verification were not found. |
+| F179 · DEB and AppImage metadata, checksums and provenance | 7 | 🔄 Partial | `.github/workflows/release-desktop.yml:110-141,208-239,313-315`<br>`scripts/verify-desktop-artifacts.mts:54-65,95-101`<br>`crates/desktop/tauri.conf.json:34-47`<br>**Source** `docs/desktop-plan.md:124` · `docs/status/IMPLEMENTATION_PLAN.md:2324` | Linux artifact collection and checks exist. Provenance and native DEB and AppImage installation results for HEAD remain unverified. |
+| F180 · Signed clean-install, upgrade, rollback, link and uninstall matrix | 7 | ❓ Unknown | `scripts/installer-matrix.mts:1-33`<br>`scripts/desktop-smoke.mts:24-32`<br>`docs/status/evidence/installer-smoke.md:5-13`<br>**Source** `docs/desktop-plan.md:124` | No signed results for all five journeys across five installer formats were found. |
+| F181 · Desktop orientation, data locations and agent quickstart | 7 | ✅ Done | `README.md:30-49`<br>`docs/cloud.md:3-45`<br>`docs/desktop-user-guide.md:1-25`<br>`docs/agent-quickstart.md:1-30`<br>**Source** `docs/desktop-plan.md:124` | — |
+| F182 · Keep CLI, SDK and operator procedures synchronized | 7 | ✅ Done | `crates/cli/src/main.rs:20-75,220-248`<br>`docs/desktop-user-guide.md:1-10`<br>`docs/cloud.md:19-49`<br>`sdk/README.md:9-90`<br>`.agents/skills/verk/references/development.md:1-27`<br>`.agents/skills/verk/references/mcp-operations.md:13-24`<br>`crates/server/tests/oauth_and_roadmap.rs:615-672`<br>`ui/e2e/team-settings.spec.ts:69-104`<br>`verk setup-mcp --client <profile> → seven previews passed, verk export-types --check → exit 0`<br>**Source** `docs/desktop-plan.md:124` · `docs/status/IMPLEMENTATION_PLAN.md:2036` · `docs/cloud.md:45` | — |
+| F183 · Remove active Next.js, Prisma, Docker, Vercel and web service entry points | 7 | ✅ Done | `Cargo.toml:1-14`<br>`package.json:1-23`<br>`docs/decisions/0028-rust-desktop-rewrite.md:4-11`<br>`ui/src/main.tsx:25`<br>**Source** `docs/desktop-plan.md:124` | — |
+| F184 · Freeze, approve, distribute and monitor a releasable candidate | 7 | 🛑 Broken | `scripts/check-release-readiness.mts:16-42,65-117`<br>`.github/workflows/release-desktop.yml:322-375`<br>`docs/status/RELEASE_READINESS.md:1-8`<br>`bun run release:check → exit 1, 965 findings in working tree`<br>**Source** `docs/desktop-plan.md:124` · `docs/status/IMPLEMENTATION_PLAN.md:2261,2390` | The release gate rejects the uncommitted tree, missing signed evidence and old approvals. No approved distribution or monitoring run. |
+| F185 · Close every legacy contract by test, reviewed replacement or accepted gap | 7 | 🛑 Broken | `docs/status/evidence/catalog.json:1-12`<br>`scripts/generate-parity-ledger.mts:335-341`<br>`scripts/check-release-readiness.mts:65-117`<br>`bun run release:check → exit 1, 965 findings in working tree`<br>**Source** `docs/desktop-plan.md:124` · `docs/status/IMPLEMENTATION_PLAN.md:177,360,1476,2241` | The 952-row inventory matches its tag, but release:check rejects evidence tied to 774e04d. Fresh behavioral results and reviewed dispositions are required. |
 
-For REST, compare method and literal path after normalizing bracketed parameters and Axum captures to a common placeholder. GraphQL compares root kind and field name. MCP compares exact tool names in the full and Linear profiles. Jobs and events compare exact strings. The same current name can match in more than one surface. A match does not prove schemas, authorization, delivery or replay. Pages include redirects and nested routes. Actions have moved to services. Those two surfaces require explicit behavioral mappings.
+### L0 · Baseline and consumer inventory
 
-| Surface | Legacy | Current | Names found | Unmatched | Current source |
-| --- | --- | --- | --- | --- | --- |
-| API method and path | 307 | 341 | 190 | 117 | crates/server/src/route_catalog.rs:124-371 |
-| Team GraphQL | 51 | 26 | 22 | 29 | crates/server/tests/snapshots/current_graphql_schema.graphql:55-84 |
-| Linear GraphQL | 116 | 26 | 14 | 102 | crates/server/src/graphql.rs:524-562 |
-| Verk MCP | 81 | 51 | 31 | 50 | crates/server/src/mcp.rs:185-595 |
-| Linear MCP | 45 | 9 | 7 | 38 | crates/server/src/mcp.rs:528-565 |
-| Jobs | 17 | 17 | 17 | 0 | crates/services/src/jobs.rs:12-29,531-690 |
-| Domain events | 83 | 27 | 22 | 61 | crates/services/src/events.rs:16-44 |
-| Webhook subscriptions | 45 | 18 | 11 | 34 | crates/services/src/events.rs:48-67 |
-| Pages | 99 | Nested SPA | — | — | ui/src/App.tsx:104-186 and ui/src/lib/workspaceLinks.ts:21-83 |
-| Server actions | 108 | REST and services | — | — | crates/server/src/route_catalog.rs:124-371 and crates/server/tests/phase4_parity.rs:41 |
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F186 · Reference capture, consumer inventory and environment separation | L0 | 🔄 Partial | `scripts/capture-reference-issue.mts:1-40`<br>`docs/status/reference/issue.json:1-39`<br>`ui/e2e/conformance.spec.ts:5-32`<br>**Source** `docs/linear-master-plan.md:167` · `docs/status/IMPLEMENTATION_PLAN.md:259` | No complete consumer register, authorized reference environment and paired visual inventory. |
+| F187 · Importer corrections and read-only canaries | L0 | 🔄 Partial | `crates/services/tests/linear_contract.rs:11-20`<br>`sdk/linear-documents.test.ts:1-9`<br>`crates/services/src/import_export/linear.rs:287,346`<br>**Source** `docs/linear-master-plan.md:180` · `docs/status/IMPLEMENTATION_PLAN.md:339` | Pinned issue selections validate. No complete seven-selection read-only canary report from a live source. |
 
-**The counts measure different things.** The 341 current method/path pairs include endpoints absent in the reference. For example, the legacy MCP bulk update operation lacks a name match, while REST has a bulk endpoint at `crates/server/src/route_catalog.rs:267`. Both GraphQL endpoints share one schema. All 17 job names remain, yet the generic import fallback records source_required at `crates/services/src/import_export.rs:874-906`.
+### L1 · Domain fidelity
 
-<details>
-<summary>Contract lookup by surface, source line and comparison result</summary>
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F188 · Workspace identity, nested teams, common labels and cross-team portfolio | L1 | 🔄 Partial | `crates/services/src/teams.rs:146`<br>`crates/services/src/team_access.rs:34-94`<br>`ui/src/components/WorkspaceDirectory.tsx:35,165`<br>`crates/db/postgres/0001_initial.sql:2114`<br>`crates/db/postgres/0001_initial.sql:2127`<br>`crates/db/postgres/0001_initial.sql:1826`<br>**Source** `docs/linear-master-plan.md:201` · `docs/status/IMPLEMENTATION_PLAN.md:769` | Hierarchy and invite controls exist. Complete shared label management and cross-team portfolio operation are not established. |
+| F189 · Exact workflow identity, duplicate and intake semantics | L1 | 🔄 Partial | `crates/services/src/issues.rs:540,871`<br>`crates/services/src/workflow.rs:278`<br>`crates/services/src/triage.rs:140`<br>`crates/services/src/import_export.rs:187`<br>`crates/services/src/import_export/linear.rs:503`<br>`crates/db/postgres/0001_initial.sql:331`<br>**Source** `docs/linear-master-plan.md:215` · `docs/status/IMPLEMENTATION_PLAN.md:791` | Local pairing exists. Imported categories, duplicate-to-canonical transitions and original workflow identity lack full fidelity. |
+| F190 · Distinct archive, deletion, automated closing and recovery semantics | L1 | 🔄 Partial | `crates/services/src/issues.rs:1500,1599,1686`<br>`crates/server/src/route_catalog.rs:194`<br>`crates/services/src/issue_lifecycle.rs:71,88,112`<br>`ui/src/components/IssueLifecycle.tsx:13`<br>`crates/db/postgres/0001_initial.sql:691`<br>**Source** `docs/linear-master-plan.md:233` · `docs/status/IMPLEMENTATION_PLAN.md:811` | Tombstones and opt-in cancellation and archive exist. Parent completion and cross-team retention rules remain incomplete. |
+| F191 · Compatibility schema and operational source mapping | L1 | 🔄 Partial | `crates/db/postgres/0001_initial.sql:2087`<br>`crates/db/postgres/0001_initial.sql:1744`<br>`crates/db/postgres/0001_initial.sql:1798`<br>`crates/services/src/import_export/linear.rs:459,651,734`<br>**Source** `docs/linear-master-plan.md:246` · `docs/status/IMPLEMENTATION_PLAN.md:675,751` | Mapping tables and issue reconciliation exist. No complete operational mapping for every historical entity and unresolved dependency. |
 
-Numbers below are `docs/parity.md` lines. For HTTP matches the arrow gives the line in `crates/server/src/route_catalog.rs`. See F004, F009, F116, F120–F121, F146 and F185 for behavioral status.
+### L2 · Migration and recovery
 
-**Pages**
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F192 · Source discovery, manifest, graph import and cutover | L2 | 🔄 Partial | `crates/server/src/route_catalog.rs:255-257`<br>`crates/services/src/import_export/linear.rs:287,410,459,734,801`<br>`ui/src/components/DataTransfer.tsx:52`<br>`crates/db/postgres/0001_initial.sql:1783`<br>**Source** `docs/linear-master-plan.md:275` · `docs/status/IMPLEMENTATION_PLAN.md:1267` | Discovery and issue checkpoints exist. Multi-entity graph cutover, complete manifests and two rehearsals are missing. |
+| F193 · Source attribution, idempotency, checkpoints and deltas | L2 | 🔄 Partial | `crates/services/src/import_export/linear.rs:459,651-705,734`<br>`crates/db/postgres/0001_initial.sql:2527`<br>`crates/db/postgres/0001_initial.sql:2546`<br>**Source** `docs/linear-master-plan.md:309` · `docs/status/IMPLEMENTATION_PLAN.md:1304` | Source issues and tombstones reconcile. Historical author and delta coverage across projects, comments and files is incomplete. |
+| F194 · Migrate embedded media and rewrite references with checksums | L2 | 🔄 Partial | `crates/services/src/import_export/linear_media.rs:21-58,93,160,183,194`<br>`crates/services/src/storage.rs:159-201`<br>`crates/db/postgres/0001_initial.sql:551`<br>**Source** `docs/linear-master-plan.md:332` · `docs/status/IMPLEMENTATION_PLAN.md:1322` | Authenticated inline images have digest and rewrite logic. Arbitrary files, all embedded references and full source-to-destination verification remain open. |
+| F195 · Interoperable export and complete workspace recovery | L2 | 🔄 Partial | `crates/services/src/import_export/archive.rs:150`<br>`crates/services/src/import_export/restore.rs:109,138`<br>`crates/services/src/backup.rs:137,287`<br>`crates/services/src/cloud.rs:282`<br>`docs/desktop-workflows.md:31-36`<br>`ui/src/components/DataTransfer.tsx:403-459`<br>**Source** `docs/linear-master-plan.md:343` · `docs/status/IMPLEMENTATION_PLAN.md:1361` | Team ZIP and infrastructure backup serve different scopes. Independent complete cross-product recovery with external assets has no rehearsal result. |
 
-Requires journey comparison (99)
+### L3 · Developer compatibility
 
-- 27 `/forgot` · 28 `/invite/[token]` · 29 `/invite/workspace/[token]` · 30 `/login` · 31 `/register`
-- 32 `/reset/[token]` · 33 `/verify/[token]` · 34 `/about` · 35 `/docs` · 36 `/`
-- 37 `/privacy` · 38 `/terms` · 39 `/[workspaceSlug]/cycle/[cycle]` · 40 `/[workspaceSlug]/document/[doc]/[[...tab]]` · 41 `/[workspaceSlug]/inbox`
-- 42 `/[workspaceSlug]/initiative/[...rest]` · 43 `/[workspaceSlug]/initiatives` · 44 `/[workspaceSlug]/issue/[identifier]/[[...slug]]` · 45 `/[workspaceSlug]/my-issues/[[...tab]]` · 46 `/[workspaceSlug]/project/[project]/[[...tab]]`
-- 47 `/[workspaceSlug]/projects/[[...rest]]` · 48 `/[workspaceSlug]/settings/[[...rest]]` · 49 `/[workspaceSlug]/team/[teamKey]/[[...view]]` · 50 `/[workspaceSlug]/view/[view]/[[...tab]]` · 51 `/~offline`
-- 52 `/account/api` · 53 `/account` · 54 `/ask/[token]` · 55 `/customer-progress` · 56 `/oauth/authorize`
-- 57 `/onboarding` · 58 `/share/[token]` · 59 `/t/[teamSlug]/agent/brief` · 60 `/t/[teamSlug]/agent/context/[snapshotId]` · 61 `/t/[teamSlug]/automations`
-- 62 `/t/[teamSlug]/board` · 63 `/t/[teamSlug]/calendar` · 64 `/t/[teamSlug]/customers/[customerId]` · 65 `/t/[teamSlug]/customers/demand` · 66 `/t/[teamSlug]/customers`
-- 67 `/t/[teamSlug]/cycles/[cycleId]` · 68 `/t/[teamSlug]/cycles` · 69 `/t/[teamSlug]/dashboards` · 70 `/t/[teamSlug]/docs/[docId]/history` · 71 `/t/[teamSlug]/docs/[docId]`
-- 72 `/t/[teamSlug]/docs` · 73 `/t/[teamSlug]/drafts` · 74 `/t/[teamSlug]/inbox` · 75 `/t/[teamSlug]/initiatives/[initiativeId]/updates` · 76 `/t/[teamSlug]/initiatives`
-- 77 `/t/[teamSlug]/insights/builder` · 78 `/t/[teamSlug]/insights` · 79 `/t/[teamSlug]/intake` · 80 `/t/[teamSlug]/issues/[issueNumber]` · 81 `/t/[teamSlug]/issues`
-- 82 `/t/[teamSlug]/issues/tmp/[tmpId]` · 83 `/t/[teamSlug]/my-issues/[[...tab]]` · 84 `/t/[teamSlug]` · 85 `/t/[teamSlug]/projects/[projectId]` · 86 `/t/[teamSlug]/projects/[projectId]/phases/[phaseId]`
-- 87 `/t/[teamSlug]/projects/[projectId]/phases` · 88 `/t/[teamSlug]/projects/[projectId]/roadmap` · 89 `/t/[teamSlug]/projects` · 90 `/t/[teamSlug]/releases/[releaseId]` · 91 `/t/[teamSlug]/releases`
-- 92 `/t/[teamSlug]/roadmap` · 93 `/t/[teamSlug]/settings/account` · 94 `/t/[teamSlug]/settings/agents` · 95 `/t/[teamSlug]/settings/api-keys` · 96 `/t/[teamSlug]/settings/api`
-- 97 `/t/[teamSlug]/settings/appearance` · 98 `/t/[teamSlug]/settings/ask` · 99 `/t/[teamSlug]/settings/audit` · 100 `/t/[teamSlug]/settings/automations` · 101 `/t/[teamSlug]/settings/export`
-- 102 `/t/[teamSlug]/settings/import/csv` · 103 `/t/[teamSlug]/settings/import` · 104 `/t/[teamSlug]/settings/labels` · 105 `/t/[teamSlug]/settings/members` · 106 `/t/[teamSlug]/settings/notifications`
-- 107 `/t/[teamSlug]/settings/oauth` · 108 `/t/[teamSlug]/settings` · 109 `/t/[teamSlug]/settings/project-statuses` · 110 `/t/[teamSlug]/settings/system` · 111 `/t/[teamSlug]/settings/templates`
-- 112 `/t/[teamSlug]/settings/views` · 113 `/t/[teamSlug]/settings/webhooks` · 114 `/t/[teamSlug]/settings/workflow` · 115 `/t/[teamSlug]/timeline` · 116 `/t/[teamSlug]/triage`
-- 117 `/t/[teamSlug]/views` · 118 `/t/go` · 119 `/t` · 120 `/w/[workspaceSlug]/knowledge` · 121 `/w/[workspaceSlug]/knowledge/pages/[pageId]`
-- 122 `/w/[workspaceSlug]/knowledge/pages/[pageId]/print` · 123 `/w/[workspaceSlug]/knowledge/search` · 124 `/w/[workspaceSlug]/knowledge/spaces/[spaceId]` · 125 `/w/[workspaceSlug]`
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F196 · Workspace GraphQL, Relay filters and compatible mutations | L3 | 🔄 Partial | `crates/server/src/linear_graphql.rs:204-330,421-453,756-819,977-1040,1163`<br>`crates/server/tests/inbound_and_mcp.rs:477-535`<br>`crates/server/src/route_catalog.rs:291-293`<br>`sdk/README.md:72-89`<br>**Source** `docs/linear-master-plan.md:362` · `docs/status/IMPLEMENTATION_PLAN.md:1383` | Cursor boundaries, backward ordering and filtered cross-team pages passed. Complete upstream comparator and mutation parity remains open. |
+| F197 · Pinned upstream SDK drop-in acceptance | L3 | 🔄 Partial | `sdk/package.json:1-13`<br>`sdk/linear-documents.test.ts:1-9`<br>`crates/server/src/linear_graphql.rs:1163`<br>**Source** `docs/linear-master-plan.md:389` · `docs/status/IMPLEMENTATION_PLAN.md:1618` | The bundled client and SDL test do not constitute a pinned upstream SDK acceptance suite. |
+| F198 · Tool, resource, identifier and sharing compatibility | L3 | 🔄 Partial | `crates/server/src/mcp.rs:85,192,609,1213,1325`<br>`crates/server/tests/mcp_contract.rs:119`<br>`docs/parity.md:9-21`<br>**Source** `docs/linear-master-plan.md:406` · `docs/status/IMPLEMENTATION_PLAN.md:1436` | Profiles and resources exist. Identifier aliases, restricted sharing and full legacy client compatibility are not proven. |
+| F199 · Dual-format webhook contracts and replay reliability | L3 | 🔄 Partial | `crates/services/src/integrations.rs:415-451,472,505,550-558`<br>`crates/services/src/jobs.rs:551`<br>`crates/db/postgres/0001_initial.sql:1451`<br>**Source** `docs/linear-master-plan.md:438` · `docs/status/IMPLEMENTATION_PLAN.md:1012` | Dual envelopes and retries exist. Missing full payload fixture comparisons and crash-replay qualification with consumers. |
 
-**Api Http Handlers**
+### L4 · Daily issue management
 
-No exact match (117)
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F200 · Rich multi-property composer, templates and automatic drafts | L4 | 🔄 Partial | `ui/src/components/IssueComposer.tsx:19-52`<br>`ui/src/pages/IssuesPage.tsx:788`<br>`crates/services/src/issues.rs:2304`<br>`crates/services/src/phase4_areas1_4.rs:1025`<br>`crates/db/postgres/0001_initial.sql:1350`<br>**Source** `docs/linear-master-plan.md:466` · `docs/status/IMPLEMENTATION_PLAN.md:1655` | Templates and autosave exist. Full creation properties, rich content and conflict recovery across devices are incomplete. |
+| F201 · Full issue detail navigation, rich editing, hierarchy and lifecycle | L4 | 🔄 Partial | `ui/src/pages/IssuesPage.tsx:193,1387`<br>`ui/src/components/IssueHierarchy.tsx:7,157`<br>`ui/src/components/IssueCollaboration.tsx:26`<br>`crates/services/src/issue_lifecycle.rs:112`<br>`ui/src/pages/IssuesPage.tsx:239-285,1280-1311`<br>`ui/e2e/workspace.spec.ts:206-225`<br>**Source** `docs/linear-master-plan.md:483` · `docs/status/IMPLEMENTATION_PLAN.md:1691` | Previous and next issue controls now preserve drafts across page boundaries. Complete rich editing and parent lifecycle semantics remain open. |
+| F202 · Virtualized tables, swimlanes, nested filtering and display defaults | L4 | 🔄 Partial | `ui/src/pages/IssuesPage.tsx:69-110,183,907,1105`<br>`ui/src/components/IssueWindow.tsx:5`<br>`crates/services/src/views_search.rs:30`<br>**Source** `docs/linear-master-plan.md:504` · `docs/status/IMPLEMENTATION_PLAN.md:1750` | Priority lanes and windowed placeholders exist. Nested Boolean filtering, general swimlanes and large-list qualification remain open. |
+| F203 · Two keyboard maps and complete shortcut registry | L4 | 🔄 Partial | `ui/src/lib/shortcuts.ts:5-29,53-80`<br>`ui/src/components/CommandPalette.tsx:21`<br>`ui/src/components/Layout.tsx:94`<br>**Source** `docs/linear-master-plan.md:525` · `docs/status/IMPLEMENTATION_PLAN.md:1768` | Two selectable maps exist. No exhaustive mapping and keyboard acceptance for all legacy commands. |
 
-- 144 `POST:/api/agent` · 145 `GET:/api/auth/[...nextauth]` · 146 `POST:/api/auth/[...nextauth]` · 152 `GET:/api/cron/cycles` · 162 `DELETE:/api/mcp/readonly`
-- 165 `DELETE:/api/mcp` · 168 `DELETE:/api/mcp/teams/[teamId]` · 179 `PUT:/api/scim/Groups` · 180 `PATCH:/api/scim/Groups` · 196 `GET:/api/teams/[teamId]/agent/next`
-- 209 `POST:/api/teams/[teamId]/customers/[customerId]/requests/[requestId]/share` · 210 `PATCH:/api/teams/[teamId]/customers/[customerId]/requests/[requestId]/updates/[updateId]` · 227 `GET:/api/teams/[teamId]/documents/[documentId]` · 238 `DELETE:/api/teams/[teamId]/export/linear/[runId]` · 243 `GET:/api/teams/[teamId]/hooks`
-- 244 `POST:/api/teams/[teamId]/hooks` · 245 `DELETE:/api/teams/[teamId]/hooks` · 248 `PATCH:/api/teams/[teamId]/initiatives/[initiativeId]/updates` · 251 `PATCH:/api/teams/[teamId]/initiatives` · 252 `DELETE:/api/teams/[teamId]/initiatives`
-- 253 `GET:/api/teams/[teamId]/insights` · 254 `POST:/api/teams/[teamId]/intake` · 259 `POST:/api/teams/[teamId]/issues/[issueId]/attachments` · 260 `DELETE:/api/teams/[teamId]/issues/[issueId]/attachments` · 263 `PATCH:/api/teams/[teamId]/issues/[issueId]/comments`
-- 264 `DELETE:/api/teams/[teamId]/issues/[issueId]/comments` · 265 `PUT:/api/teams/[teamId]/issues/[issueId]/labels` · 266 `PATCH:/api/teams/[teamId]/issues/[issueId]/labels` · 269 `DELETE:/api/teams/[teamId]/issues/[issueId]/links` · 271 `GET:/api/teams/[teamId]/issues/[issueId]/presence`
-- 273 `POST:/api/teams/[teamId]/issues/[issueId]/reactions` · 274 `DELETE:/api/teams/[teamId]/issues/[issueId]/relations/[relationId]` · 283 `POST:/api/teams/[teamId]/issues/[issueId]/sub-issues` · 284 `PUT:/api/teams/[teamId]/issues/[issueId]/sub-issues` · 285 `GET:/api/teams/[teamId]/issues/[issueId]/subscription`
-- 286 `POST:/api/teams/[teamId]/issues/[issueId]/subscription` · 287 `DELETE:/api/teams/[teamId]/issues/[issueId]/subscription` · 288 `GET:/api/teams/[teamId]/issues/[issueId]/summary` · 289 `POST:/api/teams/[teamId]/issues/[issueId]/triage` · 291 `POST:/api/teams/[teamId]/issues/deleted/[issueId]/restore`
-- 292 `GET:/api/teams/[teamId]/issues/deleted` · 295 `GET:/api/teams/[teamId]/issues/similar` · 296 `GET:/api/teams/[teamId]/issues/sync` · 297 `POST:/api/teams/[teamId]/issues/sync` · 300 `PATCH:/api/teams/[teamId]/labels`
-- 301 `DELETE:/api/teams/[teamId]/labels` · 304 `GET:/api/teams/[teamId]/notifications/desktop` · 306 `POST:/api/teams/[teamId]/project-states/[stateId]/restore` · 307 `PATCH:/api/teams/[teamId]/project-states/[stateId]` · 311 `PUT:/api/teams/[teamId]/project-states`
-- 314 `GET:/api/teams/[teamId]/projects/[projectId]/phases/[phaseId]` · 315 `POST:/api/teams/[teamId]/projects/[projectId]/phases/[phaseId]` · 316 `PATCH:/api/teams/[teamId]/projects/[projectId]/phases/[phaseId]` · 317 `DELETE:/api/teams/[teamId]/projects/[projectId]/phases/[phaseId]` · 318 `GET:/api/teams/[teamId]/projects/[projectId]/phases/analytics`
-- 326 `PATCH:/api/teams/[teamId]/projects/[projectId]/updates` · 329 `GET:/api/teams/[teamId]/pulls` · 333 `POST:/api/teams/[teamId]/releases/pipelines/[pipelineId]/notes` · 334 `PATCH:/api/teams/[teamId]/releases/pipelines/[pipelineId]/notes` · 335 `PATCH:/api/teams/[teamId]/releases/pipelines/[pipelineId]`
-- 338 `PUT:/api/teams/[teamId]/releases` · 343 `PATCH:/api/teams/[teamId]/statuses/[statusId]` · 344 `DELETE:/api/teams/[teamId]/statuses/[statusId]` · 345 `GET:/api/teams/[teamId]/statuses` · 346 `POST:/api/teams/[teamId]/statuses`
-- 347 `PUT:/api/teams/[teamId]/statuses` · 359 `PATCH:/api/workspaces/[workspaceId]/approval-policies` · 361 `POST:/api/workspaces/[workspaceId]/backups/verify` · 362 `GET:/api/workspaces/[workspaceId]/credentials` · 363 `POST:/api/workspaces/[workspaceId]/credentials`
-- 364 `DELETE:/api/workspaces/[workspaceId]/credentials` · 368 `GET:/api/workspaces/[workspaceId]/knowledge/exports/[jobId]` · 369 `GET:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/access` · 370 `GET:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/assets/[assetId]/content` · 371 `DELETE:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/assets/[assetId]/content`
-- 372 `GET:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/assets` · 373 `POST:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/assets` · 374 `GET:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/collab-token` · 375 `POST:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/comments/[commentId]/resolve` · 377 `GET:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/grants`
-- 378 `POST:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/grants` · 379 `DELETE:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/grants` · 380 `GET:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/reviews` · 381 `POST:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/reviews` · 382 `PATCH:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/reviews`
-- 383 `POST:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/revisions/[revisionId]/restore` · 384 `GET:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/revisions` · 385 `GET:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]` · 386 `PATCH:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]` · 387 `DELETE:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]`
-- 392 `GET:/api/workspaces/[workspaceId]/knowledge/settings` · 393 `PATCH:/api/workspaces/[workspaceId]/knowledge/settings` · 394 `GET:/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]/access` · 395 `GET:/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]/export` · 399 `POST:/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]/import`
-- 401 `POST:/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]/pages` · 402 `GET:/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]` · 403 `PATCH:/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]` · 404 `DELETE:/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]` · 407 `GET:/api/workspaces/[workspaceId]/knowledge/subjects`
-- 411 `DELETE:/api/workspaces/[workspaceId]/page-templates/[templateId]` · 412 `GET:/api/workspaces/[workspaceId]/page-templates` · 413 `POST:/api/workspaces/[workspaceId]/page-templates` · 418 `GET:/api/workspaces/[workspaceId]/portfolio/export` · 419 `POST:/api/workspaces/[workspaceId]/portfolio/initiatives`
-- 420 `PATCH:/api/workspaces/[workspaceId]/portfolio/initiatives` · 421 `DELETE:/api/workspaces/[workspaceId]/portfolio/initiatives` · 422 `GET:/api/workspaces/[workspaceId]/portfolio` · 423 `PATCH:/api/workspaces/[workspaceId]/proposals/[proposalId]` · 424 `GET:/api/workspaces/[workspaceId]/proposals`
-- 425 `POST:/api/workspaces/[workspaceId]/proposals` · 427 `GET:/api/workspaces/[workspaceId]/service-accounts` · 428 `POST:/api/workspaces/[workspaceId]/service-accounts` · 429 `DELETE:/api/workspaces/[workspaceId]/service-accounts` · 430 `GET:/api/workspaces/[workspaceId]/storage`
-- 436 `POST:/share/[token]/comment` · 437 `POST:/share/[token]/session`
+### L5 · Personal work and planning
 
-Name present (190)
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F204 · Priority inbox, reminders, grouping and multi-channel notifications | L5 | 🔄 Partial | `crates/services/src/customers_inbox.rs:1155,1283,1497`<br>`crates/services/src/delivery.rs:115,151`<br>`ui/src/components/InboxAlerts.tsx:79-106`<br>`ui/src/pages/TriageAndInboxPages.tsx:307`<br>**Source** `docs/linear-master-plan.md:562` · `docs/status/IMPLEMENTATION_PLAN.md:1850` | Active-client alerts and mail queue exist. Full background push and provider delivery evidence are missing. |
+| F205 · Four personal work tabs and independent display preferences | L5 | ✅ Done | `crates/server/src/rest_phase4.rs:401-430`<br>`crates/services/src/views_search.rs:696-900`<br>`crates/server/src/route_catalog.rs:161-162`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:442-607`<br>`crates/server/tests/views_search_contract.rs:383-440`<br>`ui/e2e/workspace.spec.ts:171-204`<br>**Source** `docs/linear-master-plan.md:575` · `docs/status/IMPLEMENTATION_PLAN.md:1711,1732` | — |
+| F206 · Assignment, wake-up, required properties and SLA triage | L5 | 🔄 Partial | `crates/server/src/route_catalog.rs:191-193`<br>`crates/services/src/triage.rs:49,81,140,243`<br>`ui/src/components/TriagePolicy.tsx:20`<br>`crates/services/src/jobs.rs:547`<br>`crates/db/postgres/0001_initial.sql:2462`<br>**Source** `docs/linear-master-plan.md:586` · `docs/status/IMPLEMENTATION_PLAN.md:1131,1868` | Rotation, required fields, wake and SLA tick exist. Individual availability and richer business calendars are incomplete. |
+| F207 · Automatic cycles, exceptions, capacity and burndown | L5 | 🔄 Partial | `crates/services/src/capacity.rs:40,81,170`<br>`crates/services/src/planning_extra.rs:121`<br>`crates/server/src/route_catalog.rs:204`<br>`ui/src/components/CycleCapacity.tsx:28`<br>`ui/src/pages/DocsAndCyclesPages.tsx:632`<br>`crates/db/postgres/0001_initial.sql:1533`<br>**Source** `docs/linear-master-plan.md:599` · `docs/status/IMPLEMENTATION_PLAN.md:1149,1868` | Capacity, exceptions and burndown exist. Unattended recurring rollover and historical backfill remain unverified. |
+| F208 · Nested portfolio, timelines, status updates and Pulse | L5 | 🔄 Partial | `crates/services/src/phase4_completion.rs:605`<br>`crates/services/src/portfolio_and_templates.rs:115,159`<br>`ui/src/pages/PlanningAndOpsPages.tsx:162,326`<br>`ui/src/pages/RoadmapPage.tsx:46`<br>`crates/db/postgres/0001_initial.sql:1826`<br>**Source** `docs/linear-master-plan.md:614` · `docs/status/IMPLEMENTATION_PLAN.md:876,1807` | Associations and updates exist. Cross-team interactive timelines and Pulse distribution are missing. |
+| F209 · Nested knowledge, real-time editing, embeds and export | L5 | 🔄 Partial | `crates/services/src/knowledge.rs:1196,1242,1296,1399`<br>`ui/src/components/DocInspector.tsx:49-97`<br>`ui/src/pages/DocsAndCyclesPages.tsx:96-161`<br>`crates/db/postgres/0001_initial.sql:2553`<br>**Source** `docs/linear-master-plan.md:632` · `docs/status/IMPLEMENTATION_PLAN.md:447,487,1828` | Tree, embeds, synchronization and Markdown export exist. Full rich export and robust concurrent reconnect remain open. |
 
-- 131 `GET:/.well-known/mcp/server-card.json` → 126 · 132 `GET:/.well-known/oauth-authorization-server` → 325 · 133 `GET:/.well-known/oauth-protected-resource/api/mcp/readonly` → 328 · 134 `GET:/.well-known/oauth-protected-resource/api/mcp` → 327 · 135 `GET:/.well-known/oauth-protected-resource/api/mcp/teams/[teamId]` → 329
-- 136 `GET:/.well-known/oauth-protected-resource` → 326 · 137 `GET:/.well-known/verk-agent.json` → 333 · 138 `DELETE:/api/account/connected-apps/[id]` → 332 · 139 `GET:/api/account/connected-apps` → 331 · 140 `GET:/api/account/export` → 136
-- 141 `DELETE:/api/account/sessions/[sessionId]` → 343 · 142 `POST:/api/account/sessions/revoke-all` → 135 · 143 `GET:/api/account/sessions` → 134 · 147 `POST:/api/auth/password` → 133 · 148 `POST:/api/auth/saml/acs` → 335
-- 149 `GET:/api/auth/saml/complete` → 336 · 150 `GET:/api/auth/saml/login` → 334 · 151 `GET:/api/auth/saml/metadata` → 256 · 153 `GET:/api/cron/jobs` → 262 · 154 `POST:/api/customer-progress` → 291
-- 155 `GET:/api/files/[...key]` → 264 · 156 `POST:/api/github/webhook` → 252 · 157 `POST:/api/gitlab/webhook` → 253 · 158 `POST:/api/graphql` → 265 · 159 `GET:/api/health` → 124
-- 160 `GET:/api/mcp/readonly` → 319 · 161 `POST:/api/mcp/readonly` → 319 · 163 `GET:/api/mcp` → 318 · 164 `POST:/api/mcp` → 318 · 166 `GET:/api/mcp/teams/[teamId]` → 320
-- 167 `POST:/api/mcp/teams/[teamId]` → 320 · 169 `POST:/api/oauth/register` → 295 · 170 `POST:/api/oauth/revoke` → 303 · 171 `POST:/api/oauth/token` → 302 · 172 `GET:/api/openapi` → 125
-- 173 `GET:/api/scim/Groups/[id]` → 251 · 174 `PUT:/api/scim/Groups/[id]` → 251 · 175 `PATCH:/api/scim/Groups/[id]` → 251 · 176 `DELETE:/api/scim/Groups/[id]` → 251 · 177 `GET:/api/scim/Groups` → 250
-- 178 `POST:/api/scim/Groups` → 250 · 181 `GET:/api/scim/ResourceTypes` → 247 · 182 `GET:/api/scim/ServiceProviderConfig` → 246 · 183 `GET:/api/scim/Users/[id]` → 249 · 184 `PUT:/api/scim/Users/[id]` → 249
-- 185 `PATCH:/api/scim/Users/[id]` → 249 · 186 `DELETE:/api/scim/Users/[id]` → 249 · 187 `GET:/api/scim/Users` → 248 · 188 `POST:/api/scim/Users` → 248 · 189 `POST:/api/slack/command` → 370
-- 190 `POST:/api/slack/events` → 254 · 191 `POST:/api/slack/interactivity` → 371 · 192 `GET:/api/teams/[teamId]/agent/claims` → 230 · 193 `POST:/api/teams/[teamId]/agent/claims` → 230 · 194 `GET:/api/teams/[teamId]/agent/context/[snapshotId]` → 235
-- 195 `POST:/api/teams/[teamId]/agent/context` → 234 · 197 `GET:/api/teams/[teamId]/analytics` → 224 · 198 `GET:/api/teams/[teamId]/audit/export` → 314 · 199 `GET:/api/teams/[teamId]/audit` → 227 · 200 `PATCH:/api/teams/[teamId]/automations/[automationId]` → 190
-- 201 `DELETE:/api/teams/[teamId]/automations/[automationId]` → 190 · 202 `GET:/api/teams/[teamId]/automations` → 189 · 203 `POST:/api/teams/[teamId]/automations` → 189 · 204 `PATCH:/api/teams/[teamId]/customers/[customerId]/contacts/[contactId]` → 212 · 205 `DELETE:/api/teams/[teamId]/customers/[customerId]/contacts/[contactId]` → 212
-- 206 `POST:/api/teams/[teamId]/customers/[customerId]/contacts` → 168 · 207 `PATCH:/api/teams/[teamId]/customers/[customerId]/requests/[requestId]` → 213 · 208 `DELETE:/api/teams/[teamId]/customers/[customerId]/requests/[requestId]` → 213 · 211 `POST:/api/teams/[teamId]/customers/[customerId]/requests` → 215 · 212 `GET:/api/teams/[teamId]/customers/[customerId]` → 211
-- 213 `PATCH:/api/teams/[teamId]/customers/[customerId]` → 211 · 214 `GET:/api/teams/[teamId]/customers` → 209 · 215 `POST:/api/teams/[teamId]/customers` → 209 · 216 `POST:/api/teams/[teamId]/cycles/[cycleId]/archive` → 353 · 217 `DELETE:/api/teams/[teamId]/cycles/[cycleId]/archive` → 353
-- 218 `GET:/api/teams/[teamId]/cycles/[cycleId]/history` → 196 · 219 `POST:/api/teams/[teamId]/cycles/[cycleId]/pause` → 279 · 220 `POST:/api/teams/[teamId]/cycles/[cycleId]/resume` → 280 · 221 `GET:/api/teams/[teamId]/cycles/[cycleId]` → 352 · 222 `PATCH:/api/teams/[teamId]/cycles/[cycleId]` → 352
-- 223 `DELETE:/api/teams/[teamId]/cycles/[cycleId]` → 352 · 224 `GET:/api/teams/[teamId]/cycles` → 195 · 225 `POST:/api/teams/[teamId]/cycles` → 195 · 226 `GET:/api/teams/[teamId]/diagnostics` → 257 · 228 `PUT:/api/teams/[teamId]/documents/[documentId]` → 203
-- 229 `DELETE:/api/teams/[teamId]/documents/[documentId]` → 203 · 230 `GET:/api/teams/[teamId]/documents` → 202 · 231 `POST:/api/teams/[teamId]/documents` → 202 · 232 `GET:/api/teams/[teamId]/drafts` → 184 · 233 `POST:/api/teams/[teamId]/drafts` → 184
-- 234 `POST:/api/teams/[teamId]/email` → 368 · 235 `GET:/api/teams/[teamId]/events` → 261 · 236 `GET:/api/teams/[teamId]/export/analytics` → 366 · 237 `GET:/api/teams/[teamId]/export/linear/[runId]` → 316 · 239 `GET:/api/teams/[teamId]/export/linear` → 315
-- 240 `POST:/api/teams/[teamId]/export/linear` → 315 · 241 `GET:/api/teams/[teamId]/export` → 226 · 242 `POST:/api/teams/[teamId]/graphql` → 266 · 246 `GET:/api/teams/[teamId]/initiatives/[initiativeId]/updates` → 311 · 247 `POST:/api/teams/[teamId]/initiatives/[initiativeId]/updates` → 311
-- 249 `GET:/api/teams/[teamId]/initiatives` → 200 · 250 `POST:/api/teams/[teamId]/initiatives` → 200 · 255 `GET:/api/teams/[teamId]/issues/[issueId]/activity` → 182 · 256 `POST:/api/teams/[teamId]/issues/[issueId]/archive` → 177 · 257 `DELETE:/api/teams/[teamId]/issues/[issueId]/archive` → 177
-- 258 `GET:/api/teams/[teamId]/issues/[issueId]/attachments` → 181 · 261 `GET:/api/teams/[teamId]/issues/[issueId]/comments` → 178 · 262 `POST:/api/teams/[teamId]/issues/[issueId]/comments` → 178 · 267 `GET:/api/teams/[teamId]/issues/[issueId]/links` → 271 · 268 `POST:/api/teams/[teamId]/issues/[issueId]/links` → 271
-- 270 `POST:/api/teams/[teamId]/issues/[issueId]/move` → 268 · 272 `POST:/api/teams/[teamId]/issues/[issueId]/presence` → 270 · 275 `GET:/api/teams/[teamId]/issues/[issueId]/relations` → 180 · 276 `POST:/api/teams/[teamId]/issues/[issueId]/relations` → 180 · 277 `GET:/api/teams/[teamId]/issues/[issueId]` → 176
-- 278 `PATCH:/api/teams/[teamId]/issues/[issueId]` → 176 · 279 `DELETE:/api/teams/[teamId]/issues/[issueId]` → 176 · 280 `GET:/api/teams/[teamId]/issues/[issueId]/schedule` → 154 · 281 `POST:/api/teams/[teamId]/issues/[issueId]/schedule` → 154 · 282 `GET:/api/teams/[teamId]/issues/[issueId]/sub-issues` → 153
-- 290 `POST:/api/teams/[teamId]/issues/bulk` → 267 · 293 `GET:/api/teams/[teamId]/issues` → 175 · 294 `POST:/api/teams/[teamId]/issues` → 175 · 298 `GET:/api/teams/[teamId]/labels` → 183 · 299 `POST:/api/teams/[teamId]/labels` → 183
-- 302 `GET:/api/teams/[teamId]/members` → 171 · 303 `PATCH:/api/teams/[teamId]/notifications/[notificationId]` → 219 · 305 `GET:/api/teams/[teamId]/notifications` → 218 · 308 `DELETE:/api/teams/[teamId]/project-states/[stateId]` → 355 · 309 `GET:/api/teams/[teamId]/project-states` → 354
-- 310 `POST:/api/teams/[teamId]/project-states` → 354 · 312 `POST:/api/teams/[teamId]/projects/[projectId]/archive` → 198 · 313 `DELETE:/api/teams/[teamId]/projects/[projectId]/archive` → 198 · 319 `POST:/api/teams/[teamId]/projects/[projectId]/phases/from-template` → 208 · 320 `GET:/api/teams/[teamId]/projects/[projectId]/phases` → 199
-- 321 `POST:/api/teams/[teamId]/projects/[projectId]/phases` → 199 · 322 `GET:/api/teams/[teamId]/projects/[projectId]` → 163 · 323 `PATCH:/api/teams/[teamId]/projects/[projectId]` → 163 · 324 `GET:/api/teams/[teamId]/projects/[projectId]/updates` → 283 · 325 `POST:/api/teams/[teamId]/projects/[projectId]/updates` → 283
-- 327 `GET:/api/teams/[teamId]/projects` → 197 · 328 `POST:/api/teams/[teamId]/projects` → 197 · 330 `GET:/api/teams/[teamId]/releases/[releaseId]` → 357 · 331 `PATCH:/api/teams/[teamId]/releases/[releaseId]` → 357 · 332 `DELETE:/api/teams/[teamId]/releases/[releaseId]` → 357
-- 336 `GET:/api/teams/[teamId]/releases` → 201 · 337 `POST:/api/teams/[teamId]/releases` → 201 · 339 `GET:/api/teams/[teamId]/search/reindex` → 162 · 340 `POST:/api/teams/[teamId]/search/reindex` → 162 · 341 `GET:/api/teams/[teamId]/search` → 194
-- 342 `POST:/api/teams/[teamId]/sentry` → 369 · 348 `POST:/api/teams/[teamId]/uploads` → 263 · 349 `PATCH:/api/teams/[teamId]/views/[viewId]` → 192 · 350 `DELETE:/api/teams/[teamId]/views/[viewId]` → 192 · 351 `GET:/api/teams/[teamId]/views` → 191
-- 352 `POST:/api/teams/[teamId]/views` → 191 · 353 `PATCH:/api/teams/[teamId]/webhooks/[webhookId]` → 245 · 354 `DELETE:/api/teams/[teamId]/webhooks/[webhookId]` → 245 · 355 `GET:/api/teams/[teamId]/webhooks` → 242 · 356 `POST:/api/teams/[teamId]/webhooks` → 242
-- 357 `GET:/api/workspaces/[workspaceId]/approval-policies` → 367 · 358 `POST:/api/workspaces/[workspaceId]/approval-policies` → 367 · 360 `DELETE:/api/workspaces/[workspaceId]/approval-policies` → 367 · 365 `DELETE:/api/workspaces/[workspaceId]/invites/[inviteId]` → 141 · 366 `GET:/api/workspaces/[workspaceId]/invites` → 140
-- 367 `POST:/api/workspaces/[workspaceId]/invites` → 140 · 376 `GET:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/export` → 360 · 388 `GET:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/share-links` → 205 · 389 `POST:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/share-links` → 205 · 390 `DELETE:/api/workspaces/[workspaceId]/knowledge/pages/[pageId]/share-links` → 205
-- 391 `GET:/api/workspaces/[workspaceId]/knowledge/search` → 361 · 396 `GET:/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]/grants` → 358 · 397 `POST:/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]/grants` → 358 · 398 `DELETE:/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]/grants` → 358 · 400 `GET:/api/workspaces/[workspaceId]/knowledge/spaces/[spaceId]/pages` → 359
-- 405 `GET:/api/workspaces/[workspaceId]/knowledge/spaces` → 204 · 406 `POST:/api/workspaces/[workspaceId]/knowledge/spaces` → 204 · 408 `PATCH:/api/workspaces/[workspaceId]/members/[membershipId]` → 151 · 409 `DELETE:/api/workspaces/[workspaceId]/members/[membershipId]` → 151 · 410 `GET:/api/workspaces/[workspaceId]/members` → 150
-- 414 `PATCH:/api/workspaces/[workspaceId]/phase-templates/[templateId]` → 207 · 415 `DELETE:/api/workspaces/[workspaceId]/phase-templates/[templateId]` → 207 · 416 `GET:/api/workspaces/[workspaceId]/phase-templates` → 206 · 417 `POST:/api/workspaces/[workspaceId]/phase-templates` → 206 · 426 `GET:/api/workspaces/[workspaceId]` → 138
-- 431 `GET:/api/workspaces/[workspaceId]/teams` → 139 · 432 `POST:/api/workspaces/[workspaceId]/teams` → 139 · 433 `GET:/api/workspaces` → 137 · 434 `GET:/llms-full.txt` → 128 · 435 `GET:/llms.txt` → 127
+### L6 · Business workflows
 
-**Server Actions**
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F210 · Customer demand aggregation and communication | L6 | 🔄 Partial | `crates/server/src/route_catalog.rs:218,224`<br>`crates/services/src/customers_inbox.rs:563,1674`<br>`ui/src/pages/CustomersPage.tsx:531`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:392`<br>`crates/db/postgres/0001_initial.sql:896`<br>**Source** `docs/linear-master-plan.md:658` · `docs/status/IMPLEMENTATION_PLAN.md:1169,1888` | Demand and public progress updates exist. Full authorized outbound communication, impact and delivery tracking remain incomplete. |
+| F211 · Release stages, commit attribution and deployment history | L6 | 🔄 Partial | `crates/server/src/route_catalog.rs:418-419`<br>`crates/services/src/phase4_completion.rs:757,805`<br>`crates/services/src/deployments.rs:21,31`<br>`ui/src/pages/PlanningAndOpsPages.tsx:326`<br>`crates/db/postgres/0001_initial.sql:2499`<br>**Source** `docs/linear-master-plan.md:668` · `docs/status/IMPLEMENTATION_PLAN.md:1188,1789` | Deployment history is persisted. Automated commit attribution and live CI stage reconciliation are unproven. |
+| F212 · Interactive metrics, shared dashboards and scheduled reports | L6 | 🔄 Partial | `crates/services/src/dashboards.rs:72,123,225,249`<br>`crates/server/src/route_catalog.rs:426`<br>`ui/src/components/DashboardStudio.tsx:15`<br>`crates/db/postgres/0001_initial.sql:2491`<br>**Source** `docs/linear-master-plan.md:679` · `docs/status/IMPLEMENTATION_PLAN.md:1207,1888` | Dimensions, widgets and subscriptions exist. Shared cross-team drilldowns and end-to-end scheduled delivery need evidence. |
+| F213 · Nested automation designer, dry runs, priority and recovery | L6 | 🔄 Partial | `crates/services/src/workflow.rs:657,781-902,961-1010`<br>`ui/src/components/AutomationEditor.tsx:43-147,193-217,328-362`<br>`crates/services/tests/jobs_contract.rs:765-807`<br>`ui/e2e/team-settings.spec.ts:39-66`<br>**Source** `docs/linear-master-plan.md:696` · `docs/status/IMPLEMENTATION_PLAN.md:974,1226,1905` | Visual condition groups, rollback previews and scheduled catch-up are wired. Failed-action retry eligibility and the full approval and recovery journey still require evidence. |
+| F214 · Connector ecosystem, diagnostics and replay | L6 | 🔄 Partial | `crates/server/src/route_catalog.rs:379-380,437-452,464-483`<br>`crates/services/src/connectors.rs:278,380`<br>`crates/server/src/lib.rs:170-211`<br>`crates/services/src/scm/sync.rs:636`<br>`ui/src/components/GitHubIntegrationPanel.tsx:239`<br>`ui/src/components/ScmProvidersPanel.tsx:238`<br>`crates/services/src/github/auth.rs:130,539,807,1143`<br>`crates/services/src/github/sync.rs:911,1848,1932`<br>`crates/services/src/scm/auth.rs:141,304,778,1017,1338`<br>`crates/services/src/scm/client.rs:794,943,1107`<br>`crates/services/src/scm/policy.rs:759,843`<br>`crates/services/src/backup.rs:377-378`<br>`ui/src/components/IssueDevelopmentPanel.tsx:170-227`<br>**Source** `docs/linear-master-plan.md:713` · `docs/integrations/scm-desktop.md:5` · `docs/status/IMPLEMENTATION_PLAN.md:2542,2602` · `docs/integrations/github-desktop-plan.md:143-169` | GitHub and SCM polling are implemented. Teams, Jira, design and calendar use normalized intake. Live subscriptions, provider sandboxes and complete replay remain open. GitHub outbound writes are deferred. See the provider breakdown in Section 3. |
 
-Requires journey comparison (108)
+### L7 · Navigation and administration
 
-- 443 `agents#forceReleaseClaimAction` · 444 `api-keys#createApiKeyAction` · 445 `api-keys#revokeApiKeyAction` · 446 `asks#rotateAskLinkAction` · 447 `asks#setAskLinkAction`
-- 448 `auth#registerAction` · 449 `auth#loginAction` · 450 `auth#resendConfirmationAction` · 451 `auth#passkeySignInAction` · 452 `auth#logoutAction`
-- 453 `auth#githubSignInAction` · 454 `auth#googleSignInAction` · 455 `auth#oidcSignInAction` · 456 `automations#createAutomationAction` · 457 `automations#toggleAutomationAction`
-- 458 `automations#deleteAutomationAction` · 459 `cycles#createCycleAction` · 460 `cycles#updateCycleAction` · 461 `cycles#pauseCycleAction` · 462 `cycles#resumeCycleAction`
-- 463 `cycles#scheduleNextCycleAction` · 464 `cycles#advanceCycleAction` · 465 `cycles#deleteCycleAction` · 466 `cycles#setActiveCycleAction` · 467 `documents#createDocumentAction`
-- 468 `documents#updateDocumentAction` · 469 `documents#deleteDocumentAction` · 470 `documents#addDocumentCommentAction` · 471 `drafts#saveDraftAction` · 472 `drafts#deleteDraftAction`
-- 473 `drafts#publishDraftAction` · 474 `favorites#toggleFavoriteAction` · 475 `favorites#moveFavoriteToFolderAction` · 476 `favorites#reorderFavoritesAction` · 477 `import#previewCsvAction`
-- 478 `import#importCsvAction` · 479 `insight-reports#saveInsightReportAction` · 480 `insight-reports#deleteInsightReportAction` · 481 `issue-schedules#editSchedule` · 482 `issues#createIssueAction`
-- 483 `issues#updateIssueAction` · 484 `issues#triageIssueAction` · 485 `issues#deleteIssueAction` · 486 `issues#archiveIssueAction` · 487 `issues#restoreIssueAction`
-- 488 `issues#bulkIssuesAction` · 489 `issues#reorderIssueAction` · 490 `knowledge#createSpaceAction` · 491 `knowledge#createPageAction` · 492 `knowledge#archivePageAction`
-- 493 `knowledge#addPageCommentAction` · 494 `knowledge#restorePageRevisionAction` · 495 `knowledge#requestReviewAction` · 496 `knowledge#decideReviewAction` · 497 `knowledge#resolveCommentAction`
-- 498 `members#inviteMemberAction` · 499 `members#resendInviteAction` · 500 `members#revokeInviteAction` · 501 `members#updateMemberRoleAction` · 502 `members#leaveTeamAction`
-- 503 `members#removeMemberAction` · 504 `members#setGuestProjectsAction` · 505 `notifications#saveNotificationPrefsAction` · 506 `oauth#decideAuthorizationAction` · 507 `oauth#createOAuthAppAction`
-- 508 `oauth#deleteOAuthAppAction` · 509 `oauth#updateOAuthAppAction` · 510 `oauth#revokeTeamOAuthGrantAction` · 511 `passkeys#beginPasskeyAction` · 512 `passkeys#finishPasskeyAction`
-- 513 `passkeys#removePasskeyAction` · 514 `passkeys#beginPasskeySignInAction` · 515 `password-reset#requestPasswordResetAction` · 516 `password-reset#completePasswordResetAction` · 517 `password#changePasswordAction`
-- 518 `planning#saveCapacityAction` · 519 `planning#linkProjectTeamAction` · 520 `planning#unlinkProjectTeamAction` · 521 `planning#createKeyResultAction` · 522 `preferences#saveWorkspacePreferenceDefaultsAction`
-- 523 `preferences#saveMyPreferencesAction` · 524 `preferences#clearMyPreferencesAction` · 525 `preferences#adoptBrowserPreferencesAction` · 526 `privacy#eraseAccountAction` · 527 `profile#updateProfileAction`
-- 528 `retention#setAuditRetentionAction` · 529 `roadmap#shiftProjectAction` · 530 `roadmap#setProjectDatesAction` · 531 `teams#createTeamAction` · 532 `teams#updateTeamAction`
-- 533 `teams#deleteTeamAction` · 534 `teams#acceptInviteAction` · 535 `teams#getMyTeamsAction` · 536 `two-factor#beginTwoFactorAction` · 537 `two-factor#confirmTwoFactorAction`
-- 538 `two-factor#disableTwoFactorAction` · 539 `two-factor#regenerateRecoveryCodesAction` · 540 `views#saveFilterViewAction` · 541 `workflow#addStatusAction` · 542 `workflow#updateStatusAction`
-- 543 `workflow#reorderStatusesAction` · 544 `workflow#deleteStatusAction` · 545 `workflow#setDefaultStatusAction` · 546 `workspaces#inviteWorkspaceMemberAction` · 547 `workspaces#updateWorkspaceMemberRoleAction`
-- 548 `workspaces#removeWorkspaceMemberAction` · 549 `workspaces#revokeWorkspaceInviteAction` · 550 `workspaces#acceptWorkspaceInviteAction`
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F215 · Canonical workspace URLs, alias preservation and migration redirects | L7 | 🔄 Partial | `ui/src/App.tsx:129-148`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:625`<br>`ui/src/lib/workspaceLinks.ts:21-83`<br>`crates/desktop/src/lib.rs:176-265`<br>**Source** `docs/linear-master-plan.md:731` · `docs/status/IMPLEMENTATION_PLAN.md:1524` | Current redirects lack a complete historical alias and destination replay against migrated records. |
+| F216 · Administrative policies, identity, credentials and operator console | L7 | 🔄 Partial | `crates/server/src/route_catalog.rs:175,370-372,405-407`<br>`crates/services/src/team_access.rs:34,54,124`<br>`ui/src/components/OperationsConsole.tsx:70,109`<br>`ui/src/components/WorkspaceDirectory.tsx:165`<br>`crates/server/src/setup.rs:150-155`<br>**Source** `docs/linear-master-plan.md:756` · `docs/status/IMPLEMENTATION_PLAN.md:2419,2438,2455` | Policy APIs exist. A single-owner setup and blocked provider endpoints prevent full organization sign-in certification. |
+| F217 · Visual consistency and inclusive states | L7 | 🔄 Partial | `ui/src/pages/AuthPages.tsx:314-319`<br>`ui/src/components/AccountPasskeys.tsx:108-110`<br>`ui/e2e/workspace.spec.ts:28,128`<br>`ui/e2e/accessibility.spec.ts:58-70`<br>**Source** `docs/linear-master-plan.md:777` · `docs/status/IMPLEMENTATION_PLAN.md:158,469,732,1562,2149` | Chrome regression checks cover selected interaction states. Full interaction-state, native theme and assistive technology qualification remains open. |
+| F218 · Production web certification under the former hosting model | L7 | ❓ Unknown | `docs/decisions/0028-rust-desktop-rewrite.md:4-11`<br>`docs/process/launch-readiness-2026-12-17.md:1-8`<br>`package.json:7-23`<br>**Source** `docs/linear-master-plan.md:792` | The former hosted runtime was retired. Historical launch notes and the active static site do not establish an external production web deployment. |
 
-**Mcp Verk**
+### L8 · Asks, reviews and integrations
 
-No exact match (50)
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F219 · Asks portals, request discussions and approvals | L8 | 🔄 Partial | `crates/server/src/route_catalog.rs:271-277`<br>`crates/services/src/requests.rs:46,137,178,231,287`<br>`ui/src/components/RequestInbox.tsx:167,184`<br>`ui/src/pages/WorkspaceExtrasPages.tsx:239`<br>`crates/db/postgres/0001_initial.sql:2199`<br>**Source** `docs/linear-master-plan.md:812` · `docs/status/IMPLEMENTATION_PLAN.md:894,1562,2503,2562,2619` | Forms, approval, verification and conversations exist. Arbitrary custom fields, abuse review and live requester delivery remain open. |
+| F220 · Provider-authorized code reviews | L8 | 🔄 Partial | `crates/server/src/route_catalog.rs:381-388`<br>`crates/services/src/reviews.rs:29,458,726`<br>`ui/src/pages/ReviewsPage.tsx:216-218,482`<br>`crates/services/src/github/sync.rs:1848,1932`<br>`crates/db/postgres/0001_initial.sql:2251`<br>**Source** `docs/linear-master-plan.md:828` · `docs/status/IMPLEMENTATION_PLAN.md:2503,2581,2637` | Local diffs, provider summaries and approval exist. No complete remote diff, thread synchronization and human-authorized provider merge. |
+| F221 · Integration manifests, extension catalog, health and revocation | L8 | 🔄 Partial | `crates/server/src/route_catalog.rs:373-375`<br>`crates/services/src/connectors.rs:21,69,142,225,342`<br>`ui/src/components/WorkspaceControls.tsx:286`<br>`crates/db/postgres/0001_initial.sql:2212`<br>**Source** `docs/linear-master-plan.md:848` · `docs/status/IMPLEMENTATION_PLAN.md:2503,2523,2602` | Catalog, scoped installs, removal and health records exist. External manifest lifecycle, native OAuth and subscriptions remain incomplete. |
 
-- 562 `bulk_update_issues` · 564 `list_sub_issues` · 565 `create_sub_issue` · 566 `set_parent_issue` · 567 `list_notifications`
-- 568 `update_notifications` · 571 `list_issue_state_history` · 572 `bulk_create_issues` · 575 `delete_comment` · 577 `summarize_issue`
-- 578 `suggest_triage` · 582 `list_project_statuses` · 585 `update_project` · 588 `create_status` · 592 `update_initiative`
-- 595 `set_issue_release` · 597 `save_document` · 599 `get_customer` · 600 `update_customer_request` · 601 `add_customer_request`
-- 603 `list_project_dependencies` · 604 `add_project_dependency` · 605 `remove_project_dependency` · 606 `set_customer_value` · 608 `list_audit_log`
-- 609 `list_webhooks` · 610 `create_webhook` · 611 `set_webhook_enabled` · 612 `delete_webhook` · 613 `list_webhook_deliveries`
-- 614 `retry_webhook_delivery` · 615 `create_automation` · 616 `set_automation_enabled` · 617 `delete_automation` · 618 `list_jobs`
-- 619 `get_diagnostics` · 621 `agent_heartbeat` · 622 `report_result` · 623 `release_issue` · 625 `context_delta`
-- 626 `begin_run` · 627 `end_run` · 628 `undo_run` · 630 `get_knowledge_page` · 631 `propose_change`
-- 632 `proposal_status` · 633 `search_knowledge` · 634 `evaluate_phase` · 635 `pin_context` · 636 `manage_review`
+### L9 · AI and development agents
 
-Name present (31)
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F222 · AI gateway, retrieval, drafting, suggestions, summaries and spending controls | L9 | 🔄 Partial | `crates/server/src/route_catalog.rs:376-377`<br>`crates/services/src/model_gateway.rs:122-133,214,246,307-316`<br>`ui/src/components/WorkspaceControls.tsx:349`<br>`crates/db/postgres/0001_initial.sql:2344`<br>**Source** `docs/linear-master-plan.md:869` · `docs/status/IMPLEMENTATION_PLAN.md:2662,2680,2756` | Built-in summaries and local Ollama generation exist. External providers are disabled. Paid budgets and comprehensive source retrieval are unfinished. |
+| F223 · Isolated coding jobs, validation and human-reviewed PR delivery | L9 | 🔄 Partial | `crates/server/src/route_catalog.rs:389-393`<br>`crates/services/src/isolated_runs.rs:341,592,784,837-842,913`<br>`ui/src/components/IsolatedRunsPanel.tsx:63`<br>`ui/src/pages/ProjectsAndAgentsPages.tsx:461`<br>`crates/db/postgres/0001_initial.sql:2579`<br>**Source** `docs/linear-master-plan.md:890` · `docs/status/IMPLEMENTATION_PLAN.md:2662,2719,2756` | Policy and validation records plus review decisions are wired. No provisioned disposable worker or verified remote PR publication. A solo owner can approve their own run. |
+| F224 · Review agent, criteria, findings and human resolution | L9 | 🔄 Partial | `crates/server/src/route_catalog.rs:385-388`<br>`crates/services/src/reviews.rs:572,667,838,958`<br>`ui/src/pages/ReviewsPage.tsx:329`<br>`crates/db/postgres/0001_initial.sql:2290`<br>**Source** `docs/linear-master-plan.md:931` · `docs/status/IMPLEMENTATION_PLAN.md:2662,2737,2756` | Local added-line checks and decisions exist. Broader criteria, provider diff acquisition and automated review synchronization are missing. |
+| F225 · Installable agent skills, delegation, approvals and results | L9 | 🔄 Partial | `crates/server/src/route_catalog.rs:241-243`<br>`crates/services/src/delegation.rs:92,145,190`<br>`ui/src/components/DelegatedWork.tsx:36`<br>`ui/src/pages/ProjectsAndAgentsPages.tsx:460`<br>`crates/desktop/src/lib.rs:876,922`<br>`crates/db/postgres/0001_initial.sql:2379`<br>**Source** `docs/linear-master-plan.md:941` · `docs/status/IMPLEMENTATION_PLAN.md:2662,2699,2756` | Built-in delegated work and skill installation exist. Third-party versioned packages and broader execution and approval workflows remain incomplete. |
 
-- 556 `list_issues` · 557 `get_issue` · 558 `create_issue` · 559 `update_issue` · 560 `archive_issue`
-- 561 `restore_issue` · 563 `add_relation` · 569 `get_issue_schedule` · 570 `update_issue_schedule` · 573 `add_comment`
-- 574 `list_comments` · 576 `search` · 579 `find_similar_issues` · 580 `list_cycles` · 581 `list_members`
-- 583 `list_projects` · 584 `create_project` · 586 `list_labels` · 587 `list_statuses` · 589 `get_team`
-- 590 `list_initiatives` · 591 `create_initiative` · 593 `list_releases` · 594 `create_release` · 596 `list_documents`
-- 598 `list_customers` · 602 `list_views` · 607 `list_automations` · 620 `claim_issue` · 624 `request_context`
-- 629 `list_phases`
+### L10 · Installed clients
 
-**Mcp Linear**
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F226 · Desktop and browser platform qualification | L10 | 🔄 Partial | `crates/desktop/src/lib.rs:940,997-1017`<br>`.github/workflows/desktop.yml:114-124,178-208`<br>`scripts/installer-matrix.mts:1-30`<br>**Source** `docs/linear-master-plan.md:953` · `docs/status/IMPLEMENTATION_PLAN.md:2190,2802` | Desktop and Chromium paths exist. Full browser and native platform qualification is unrecorded. |
+| F227 · Android and iOS, touch, share, push, camera and background sync | L10 | ⏳ Pending | `docs/status/audit-scope.json:17-23`<br>`Cargo.toml:1-10`<br>`ui/package.json:6-25`<br>**Source** `docs/linear-master-plan.md:979` · `docs/desktop-plan.md:169` · `docs/status/IMPLEMENTATION_PLAN.md:2782` | Explicitly excluded by current scope. No iOS or Android application entry, mobile transport, share, push, camera or background sync implementation found. |
 
-No exact match (38)
+### L11 · Final enterprise certification
 
-- 643 `get_workspace` · 644 `list_teams` · 645 `list_users` · 647 `list_project_statuses` · 648 `list_issue_statuses`
-- 649 `list_templates` · 650 `list_custom_views` · 651 `get_team` · 652 `get_user` · 653 `get_project`
-- 654 `get_template` · 655 `get_issue_status` · 657 `list_milestones` · 658 `get_milestone` · 662 `list_comments`
-- 664 `delete_comment` · 665 `get_attachment` · 666 `create_attachment` · 667 `delete_attachment` · 668 `get_notifications`
-- 669 `mark_notification` · 670 `save_project` · 671 `save_milestone` · 672 `get_status_updates` · 673 `save_status_update`
-- 674 `delete_status_update` · 675 `list_issue_labels` · 676 `save_issue_label` · 677 `create_issue_label` · 678 `retire_issue_label`
-- 679 `restore_issue_label` · 680 `list_release_pipelines` · 681 `list_releases` · 682 `get_release` · 683 `list_release_notes`
-- 684 `get_release_note` · 685 `save_release` · 686 `save_release_note`
-
-Name present (7)
-
-- 642 `whoami` · 646 `list_projects` · 656 `list_cycles` · 659 `list_issues` · 660 `get_issue`
-- 661 `save_issue` · 663 `save_comment`
-
-**Background Jobs**
-
-Name present (17)
-
-- 692 `issue.remind` · 693 `issue.repeat` · 694 `maintenance.daily` · 695 `webhook.retry_due` · 696 `search.reindex_team`
-- 697 `search.repair_document` · 698 `search.embed_document` · 699 `search.embed_team` · 700 `analytics.snapshot_teams` · 701 `knowledge.review_reminders`
-- 702 `knowledge.stale_detect` · 703 `knowledge.compact_revisions` · 704 `knowledge.export_space` · 705 `import.run` · 706 `export.linear`
-- 707 `export.linear.cleanup` · 708 `automation.schedule`
-
-**Domain Events**
-
-No exact match (61)
-
-- 714 `agent.claim.compensated` · 716 `attachment.deleted` · 720 `customer.created` · 721 `customer.updated` · 722 `customerContact.created`
-- 723 `customerContact.deleted` · 724 `customerContact.updated` · 725 `customerRequest.corrected` · 726 `customerRequest.created` · 727 `customerRequest.deleted`
-- 728 `customerRequest.revoked` · 729 `customerRequest.shared` · 730 `customerRequest.updated` · 731 `customerRequest.withdrawn` · 734 `cycle.created`
-- 735 `cycle.deleted` · 738 `cycle.scheduled` · 739 `cycle.updated` · 740 `import.completed` · 741 `initiative.created`
-- 742 `initiative.deleted` · 743 `initiative.updated` · 744 `initiativeUpdate.created` · 745 `initiativeUpdate.updated` · 750 `issue.parent_changed`
-- 751 `issue.release_changed` · 756 `knowledge.asset.created` · 757 `knowledge.asset.deleted` · 758 `knowledge.export.ready` · 759 `knowledge.page.archived`
-- 760 `knowledge.page.created` · 761 `knowledge.page.deprecated` · 762 `knowledge.page.restored` · 763 `knowledge.review.approved` · 765 `knowledge.review.rejected`
-- 766 `knowledge.review.requested` · 767 `knowledge.save.conflict` · 768 `knowledge.share.created` · 769 `knowledge.share.denied` · 770 `knowledge.share.revoked`
-- 771 `label.restored` · 772 `label.retired` · 773 `phase.approval.recorded` · 774 `phase.created` · 775 `phase.deleted`
-- 776 `phase.gate.blocked` · 777 `phase.requirement.added` · 778 `phase.requirement.removed` · 779 `phase.template.instantiated` · 781 `phase.updated`
-- 782 `pipeline.updated` · 783 `planningSubscription.updated` · 788 `projectUpdate.updated` · 789 `release.created` · 790 `release.deleted`
-- 791 `release.updated` · 792 `releaseNote.created` · 793 `releaseNote.updated` · 794 `triage.awakened` · 795 `triage.rotation.updated`
-- 796 `triage.snoozed`
-
-Name present (22)
-
-- 715 `attachment.created` · 717 `comment.created` · 718 `comment.deleted` · 719 `comment.updated` · 732 `cycle.activated`
-- 733 `cycle.advanced` · 736 `cycle.paused` · 737 `cycle.resumed` · 746 `issue.archived` · 747 `issue.created`
-- 748 `issue.deleted` · 749 `issue.labeled` · 752 `issue.restored` · 753 `issue.transferred_in` · 754 `issue.transferred_out`
-- 755 `issue.updated` · 764 `knowledge.review.overdue` · 780 `phase.transitioned` · 784 `project.created` · 785 `project.deleted`
-- 786 `project.updated` · 787 `projectUpdate.created`
-
-**Outbound Webhook Events**
-
-No exact match (34)
-
-- 808 `comment.updated` · 809 `comment.deleted` · 811 `attachment.deleted` · 812 `project.updated` · 813 `release.created`
-- 814 `release.updated` · 815 `release.deleted` · 816 `releaseNote.created` · 817 `releaseNote.updated` · 818 `initiativeUpdate.created`
-- 819 `initiativeUpdate.updated` · 821 `projectUpdate.updated` · 823 `knowledge.page.created` · 824 `knowledge.page.archived` · 825 `knowledge.page.deprecated`
-- 826 `knowledge.page.restored` · 827 `knowledge.review.requested` · 828 `knowledge.review.approved` · 829 `knowledge.review.rejected` · 831 `knowledge.save.conflict`
-- 832 `knowledge.share.created` · 833 `knowledge.share.revoked` · 834 `knowledge.share.denied` · 835 `knowledge.asset.created` · 836 `knowledge.asset.deleted`
-- 837 `knowledge.export.ready` · 838 `phase.created` · 839 `phase.updated` · 840 `phase.deleted` · 842 `phase.requirement.added`
-- 843 `phase.requirement.removed` · 844 `phase.approval.recorded` · 845 `phase.gate.blocked` · 846 `agent.claim.compensated`
-
-Name present (11)
-
-- 802 `issue.created` · 803 `issue.updated` · 804 `issue.deleted` · 805 `issue.archived` · 806 `issue.restored`
-- 807 `comment.created` · 810 `attachment.created` · 820 `projectUpdate.created` · 822 `cycle.advanced` · 830 `knowledge.review.overdue`
-- 841 `phase.transitioned`
-
-**Graphql Team**
-
-No exact match (29)
-
-- 852 `Query.changeProposals` · 853 `Query.contextSnapshot` · 854 `Query.customers` · 856 `Query.documentReviews` · 857 `Query.documentRevisions`
-- 858 `Query.documents` · 859 `Query.evaluatePhase` · 863 `Query.knowledgePage` · 864 `Query.knowledgeSpaces` · 867 `Query.pageTree`
-- 868 `Query.projectDependencies` · 869 `Query.projectPhases` · 875 `Mutation.addPhaseRequirement` · 876 `Mutation.addProjectDependency` · 877 `Mutation.archiveIssue`
-- 878 `Mutation.commentCreate` · 882 `Mutation.createKnowledgePage` · 884 `Mutation.createPhase` · 887 `Mutation.decidePageReview` · 888 `Mutation.deletePhase`
-- 893 `Mutation.recordPhaseApproval` · 894 `Mutation.removeProjectDependency` · 895 `Mutation.requestPageReview` · 896 `Mutation.restoreIssue` · 897 `Mutation.setCustomerValue`
-- 898 `Mutation.setIssueRelease` · 899 `Mutation.transitionPhase` · 900 `Mutation.updateInitiative` · 902 `Mutation.updateKnowledgePage`
-
-Name present (22)
-
-- 855 `Query.cycles` · 860 `Query.initiatives` · 861 `Query.issue` · 862 `Query.issues` · 865 `Query.labels`
-- 866 `Query.members` · 870 `Query.projects` · 871 `Query.releases` · 872 `Query.views` · 873 `Query.workflowStatuses`
-- 874 `Mutation.addComment` · 879 `Mutation.createCycle` · 880 `Mutation.createInitiative` · 881 `Mutation.createIssue` · 883 `Mutation.createLabel`
-- 885 `Mutation.createProject` · 886 `Mutation.createRelease` · 889 `Mutation.issueArchive` · 890 `Mutation.issueCreate` · 891 `Mutation.issueUnarchive`
-- 892 `Mutation.issueUpdate` · 901 `Mutation.updateIssue`
-
-**Graphql Linear**
-
-No exact match (102)
-
-- 908 `Query.attachments` · 909 `Query.comment` · 910 `Query.comments` · 911 `Query.customer` · 912 `Query.customerNeed`
-- 913 `Query.customerNeeds` · 914 `Query.customers` · 915 `Query.customView` · 916 `Query.customViews` · 917 `Query.cycle`
-- 919 `Query.initiative` · 921 `Query.initiativeToProject` · 922 `Query.initiativeToProjects` · 923 `Query.initiativeUpdate` · 924 `Query.initiativeUpdates`
-- 926 `Query.issueLabel` · 927 `Query.issueLabels` · 928 `Query.issueRelation` · 929 `Query.issueRelations` · 931 `Query.notification`
-- 932 `Query.notifications` · 933 `Query.organization` · 934 `Query.project` · 935 `Query.projectMilestone` · 936 `Query.projectMilestones`
-- 937 `Query.projectRelation` · 938 `Query.projectRelations` · 940 `Query.projectStatus` · 941 `Query.projectStatuses` · 942 `Query.projectUpdate`
-- 943 `Query.projectUpdates` · 944 `Query.release` · 945 `Query.releaseNote` · 946 `Query.releaseNotes` · 947 `Query.releasePipeline`
-- 948 `Query.releasePipelines` · 950 `Query.releaseStage` · 951 `Query.releaseStages` · 955 `Query.template` · 956 `Query.templates`
-- 957 `Query.user` · 958 `Query.users` · 960 `Query.webhook` · 961 `Query.webhooks` · 962 `Query.workflowStates`
-- 963 `Mutation.commentCreate` · 964 `Mutation.commentDelete` · 965 `Mutation.commentResolve` · 966 `Mutation.commentUnresolve` · 967 `Mutation.commentUpdate`
-- 968 `Mutation.customerCreate` · 969 `Mutation.customerNeedArchive` · 970 `Mutation.customerNeedCreate` · 971 `Mutation.customerNeedDelete` · 972 `Mutation.customerNeedUnarchive`
-- 973 `Mutation.customerNeedUpdate` · 974 `Mutation.customerUpdate` · 975 `Mutation.initiativeCreate` · 976 `Mutation.initiativeToProjectCreate` · 977 `Mutation.initiativeToProjectDelete`
-- 978 `Mutation.initiativeToProjectUpdate` · 979 `Mutation.initiativeUpdate` · 980 `Mutation.initiativeUpdateArchive` · 981 `Mutation.initiativeUpdateCreate` · 982 `Mutation.initiativeUpdateUnarchive`
-- 983 `Mutation.initiativeUpdateUpdate` · 986 `Mutation.issueDelete` · 987 `Mutation.issueLabelCreate` · 988 `Mutation.issueLabelRestore` · 989 `Mutation.issueLabelRetire`
-- 990 `Mutation.issueLabelUpdate` · 991 `Mutation.issueRelationCreate` · 992 `Mutation.issueRelationDelete` · 993 `Mutation.issueReminder` · 994 `Mutation.issueSubscribe`
-- 996 `Mutation.issueUnsubscribe` · 998 `Mutation.notificationArchive` · 999 `Mutation.notificationArchiveAll` · 1000 `Mutation.notificationMarkReadAll` · 1001 `Mutation.notificationMarkUnreadAll`
-- 1002 `Mutation.notificationSnoozeAll` · 1003 `Mutation.notificationUnarchive` · 1004 `Mutation.notificationUnsnoozeAll` · 1005 `Mutation.notificationUpdate` · 1006 `Mutation.projectCreate`
-- 1007 `Mutation.projectUpdate` · 1008 `Mutation.projectUpdateArchive` · 1009 `Mutation.projectUpdateCreate` · 1010 `Mutation.projectUpdateDelete` · 1011 `Mutation.projectUpdateUnarchive`
-- 1012 `Mutation.projectUpdateUpdate` · 1013 `Mutation.releaseArchive` · 1014 `Mutation.releaseComplete` · 1015 `Mutation.releaseCreate` · 1016 `Mutation.releaseNoteCreate`
-- 1017 `Mutation.releaseNoteUpdate` · 1018 `Mutation.releaseUnarchive` · 1019 `Mutation.releaseUpdate` · 1020 `Mutation.webhookCreate` · 1021 `Mutation.webhookDelete`
-- 1022 `Mutation.webhookRotateSecret` · 1023 `Mutation.webhookUpdate`
-
-Name present (14)
-
-- 918 `Query.cycles` · 920 `Query.initiatives` · 925 `Query.issue` · 930 `Query.issues` · 939 `Query.projects`
-- 949 `Query.releases` · 952 `Query.searchIssues` · 953 `Query.team` · 954 `Query.teams` · 959 `Query.viewer`
-- 984 `Mutation.issueArchive` · 985 `Mutation.issueCreate` · 995 `Mutation.issueUnarchive` · 997 `Mutation.issueUpdate`
-
-</details>
+| Feature | Phase | Status | Evidence | What's Missing |
+| --- | --- | --- | --- | --- |
+| F228 · Enterprise performance, isolation, resilience and final certification | L11 | 🔄 Partial | `crates/server/tests/perf_budget.rs:125-238`<br>`.github/workflows/desktop.yml:122-150`<br>`ui/src/lib/localization.ts:34-60`<br>`docs/linear-master-plan.md:1000-1028`<br>**Source** `docs/linear-master-plan.md:1000` · `docs/status/IMPLEMENTATION_PLAN.md:2872,2889` | A two-workspace access denial and a synthetic scale trial passed. Full localization, cross-platform isolation, disaster recovery and monitored cutover still need evidence. |
+| F229 · Optional entitlements and organizational usage administration | L11 | ✅ Done | `crates/server/src/route_catalog.rs:378`<br>`crates/server/src/rest_workspace.rs:118-137`<br>`crates/services/src/entitlements.rs:21-174`<br>`crates/db/postgres/0005_entitlement_history.sql:1-12`<br>`ui/src/components/WorkspaceUsage.tsx:12-117`<br>`ui/src/components/WorkspaceDirectory.tsx:121-129`<br>`crates/server/tests/phase4_completion_contract.rs:295-405`<br>`ui/e2e/directory.spec.ts:6-38,62-71`<br>`crates/services/tests/import_export_contract.rs:543-647`<br>`crates/services/src/phase4_areas1_4.rs:99-108,652-663`<br>`crates/services/src/import_export/linear_media.rs:199-216`<br>`crates/services/src/import_export/restore.rs:393-406`<br>**Source** `docs/linear-master-plan.md:1023` · `docs/status/IMPLEMENTATION_PLAN.md:2831,2852` | — |
 
 ## 6. Completion Summary
 
-**126 of 185 desktop checks are done (68.1%)**, up from 118 (63.8%). Across the entire inventory, **126 of 229 are done (55.0%)**, up from 118 (51.5%). The remaining 103 include **84 partial, 8 pending, 6 broken and 5 unknown**. Each check counts once. Only Done earns credit.
+**136 of 229 Done (59.4%)**. 93 remain open, including 85 Partial, 1 Pending, 2 Broken and 5 Unknown. Desktop coverage is 134 of 185 (72.4%).
 
-| Change since the previous (`16773e3`) audit | Checks |
-| --- | --- |
-| 8 newly done | F012 CI contracts, F017 simultaneous editing, F037 password reset, F053 fixed loopback, F055 Windows vault, F062 workspace directory, F080 scheduled rules, F103 Ask intake |
-| 7 broken → partial | F016 passkeys, F094 portfolio detail, F099 knowledge library, F146 canonical links, F173 signed updater, F208 nested portfolio, F215 canonical URLs |
-| 1 partial → broken | F217 visual consistency & inclusive states (two reproduced Playwright failures on localhost fallback copy) |
-| 5 still broken | F131 Slack integration, F132 email intake, F136 provider login, F184 release readiness, F185 legacy parity evidence |
-| 1 remained partial after deeper code check | F134 SCIM groups (RFC 7644 PATCH/PUT membership works, but `scimGroupRoles` is unimplemented and `POST`/`DELETE /Groups` diverge from `docs/integrations/saml-scim.md`) |
+Excluding retired web certification (F218) and excluded mobile (F227), active coverage is **136 of 227 (59.9%)**. Counts use equal weights and give no credit for partial implementation. F228 remains open for L11.
 
-| Scope | Total | Done | Partial | Pending | Broken | Unknown | Done % |
+| Phase or scope | Tracked | Done | Partial | Pending | Broken | Unknown | Done % |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Through P7 excluding P8 | 164 | 113 | 42 | 2 | 3 | 4 | 68.9% |
-| P8 crosswalk | 21 | 13 | 6 | 0 | 2 | 0 | 61.9% |
-| Desktop D0–D7 including P8 | 185 | 126 | 48 | 2 | 5 | 4 | 68.1% |
-| Historical L0–L11 | 44 | 0 | 36 | 6 | 1 | 1 | 0.0% |
-| All tracked | 229 | 126 | 84 | 8 | 6 | 5 | 55.0% |
-
-### Per-phase results
-
-| Scope | Total | Done | Partial | Pending | Broken | Unknown | Done % |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| D0 | 2 | 1 | 1 | 0 | 0 | 0 | 50.0% |
-| D1 | 10 | 6 | 3 | 1 | 0 | 0 | 60.0% |
-| D2 | 9 | 2 | 4 | 1 | 0 | 2 | 22.2% |
-| D3 | 36 | 33 | 3 | 0 | 0 | 0 | 91.7% |
-| D4 | 86 | 64 | 19 | 0 | 3 | 0 | 74.4% |
-| D5 | 16 | 10 | 5 | 0 | 0 | 1 | 62.5% |
-| D6 | 13 | 7 | 6 | 0 | 0 | 0 | 53.8% |
-| D7 | 13 | 3 | 7 | 0 | 2 | 1 | 23.1% |
+| 0 | 2 | 1 | 1 | 0 | 0 | 0 | 50.0% |
+| 1 | 10 | 7 | 3 | 0 | 0 | 0 | 70.0% |
+| 2 | 9 | 3 | 4 | 0 | 0 | 2 | 33.3% |
+| 3 | 36 | 33 | 3 | 0 | 0 | 0 | 91.7% |
+| 4 | 86 | 69 | 17 | 0 | 0 | 0 | 80.2% |
+| 5 | 16 | 11 | 4 | 0 | 0 | 1 | 68.8% |
+| 6 | 13 | 6 | 7 | 0 | 0 | 0 | 46.2% |
+| 7 | 13 | 4 | 6 | 0 | 2 | 1 | 30.8% |
 | L0 | 2 | 0 | 2 | 0 | 0 | 0 | 0.0% |
 | L1 | 4 | 0 | 4 | 0 | 0 | 0 | 0.0% |
-| L2 | 4 | 0 | 3 | 1 | 0 | 0 | 0.0% |
-| L3 | 4 | 0 | 3 | 1 | 0 | 0 | 0.0% |
+| L2 | 4 | 0 | 4 | 0 | 0 | 0 | 0.0% |
+| L3 | 4 | 0 | 4 | 0 | 0 | 0 | 0.0% |
 | L4 | 4 | 0 | 4 | 0 | 0 | 0 | 0.0% |
-| L5 | 6 | 0 | 6 | 0 | 0 | 0 | 0.0% |
+| L5 | 6 | 1 | 5 | 0 | 0 | 0 | 16.7% |
 | L6 | 5 | 0 | 5 | 0 | 0 | 0 | 0.0% |
-| L7 | 4 | 0 | 2 | 0 | 1 | 1 | 0.0% |
-| L8 | 3 | 0 | 2 | 1 | 0 | 0 | 0.0% |
-| L9 | 4 | 0 | 3 | 1 | 0 | 0 | 0.0% |
+| L7 | 4 | 0 | 3 | 0 | 0 | 1 | 0.0% |
+| L8 | 3 | 0 | 3 | 0 | 0 | 0 | 0.0% |
+| L9 | 4 | 0 | 4 | 0 | 0 | 0 | 0.0% |
 | L10 | 2 | 0 | 1 | 1 | 0 | 0 | 0.0% |
-| L11 | 2 | 0 | 1 | 1 | 0 | 0 | 0.0% |
+| L11 | 2 | 1 | 1 | 0 | 0 | 0 | 50.0% |
+| Desktop 0–7 | 185 | 134 | 45 | 0 | 2 | 4 | 72.4% |
+| Extended L0–L11 | 44 | 2 | 40 | 1 | 0 | 1 | 4.5% |
+| All tracked | 229 | 136 | 85 | 1 | 2 | 5 | 59.4% |
+| Active final scope | 227 | 136 | 85 | 0 | 2 | 4 | 59.9% |
 
-The root roadmap assigns the 21 organization checks to P8 once. Declared task totals come from `PLAN.md:11-20`.
+Phase 8 is a task overlay. Its four tasks reference nine distinct feature groups (F016, F018, F099, F114, F131, F134, F136, F167 and F216). Two are Done and seven are Partial, giving 22.2% on this overlapping view. T116 still requires a two-workspace qualification.
 
-| Root phase | Declared tasks | Audit checks | Done | Partial | Pending | Broken | Unknown | Done % |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| D0 | Baseline | 2 | 1 | 1 | 0 | 0 | 0 | 50.0% |
-| P1 | 12 | 10 | 6 | 3 | 1 | 0 | 0 | 60.0% |
-| P2 | 7 | 6 | 1 | 2 | 1 | 0 | 2 | 16.7% |
-| P3 | 16 | 34 | 31 | 3 | 0 | 0 | 0 | 91.2% |
-| P4 | 36 | 71 | 54 | 16 | 0 | 1 | 0 | 76.1% |
-| P5 | 24 | 16 | 10 | 5 | 0 | 0 | 1 | 62.5% |
-| P6 | 11 | 12 | 7 | 5 | 0 | 0 | 0 | 58.3% |
-| P7 | 10 | 13 | 3 | 7 | 0 | 2 | 1 | 23.1% |
-| P8 | 18 | 21 | 13 | 6 | 0 | 2 | 0 | 61.9% |
+### Progress on the 89 partial features
 
-### Top five release blockers
+Four groups met their implementation checks in this pass. These cover legacy schema translations (F024), current CLI, SDK and packaged guidance (F182), personal work tabs (F205) and optional usage controls (F229). The remaining 85 retain explicit outstanding work in Section 5. The 93 open rows also include the previous pending item, two broken release gates and five unknowns.
 
-1. **Browser regression** — Correct the visible fallback labels and rerun both failed journeys and the full suite (F217).
-2. **Identity and intake** — Complete provider code exchange, signed SAML validation, installed passkey trials and authenticated Slack and email intake (F016, F018, F131, F132, F136).
-3. **Legacy behavior** — Compare both targets across HTTP, GraphQL, MCP, events and browser routes. Resolve behavioral gaps individually (F009–F011, F116, F120–F121, F185).
-4. **Migration and recovery** — Reconcile the complete graph and media, restore independently and prove interruption recovery and scale (F015, F021, F044, F123–F125, F161, F166).
-5. **Distribution** — Qualify signed packages and upgrades on every supported platform and bind independent evidence to the candidate (F171, F173–F180, F184).
+### Five blockers for the next release
+
+| Priority | Blocker | Exit condition |
+| --- | --- | --- |
+| 1 | **Signed candidate and parity evidence** (F184–F185) | Bind approval, trust key, run ID and current proof for the 952 ledger entries to a clean release commit. |
+| 2 | **Platform certification** (F019, F156, F173–F180) | Verify signed installers, OS integration, updates and rollback on clean Windows, macOS and Linux machines. |
+| 3 | **Data recovery and ownership** (F139, F161, F163) | Demonstrate Google revocation and key recovery, sealed backups and a fresh PostgreSQL and S3 restore across two devices. |
+| 4 | **Migration and interoperability** (F009–F011, F120–F125, F192–F199) | Replay the pinned reference, reconcile imported history and files, and qualify live clients and providers. |
+| 5 | **End-user and operational scope** (F021, F166–F171, F218, F226–F228) | Verify sustained rendering and accessibility, isolation, incident response and scope decisions on retired web and excluded mobile. |
 
 ## 7. Critical Path to Final Phase
 
-| Order | Dependency and exit condition |
+The following order combines explicit prerequisites in `docs/status/implementation-plan.json` with the later storage and provider work. **Blocked** indicates a failed or unmet prerequisite. Items already implemented can be qualified in that order.
+
+1. **Blocked — establish a reproducible baseline.** Confirm clean package inputs, verify the reference tag, obtain sanitized fixtures and run the paired HTTP, UI, GraphQL and MCP comparisons. T001–T012 and F002–F012.
+2. **Blocked — qualify online ownership and consistency.** Prove Google consent denial, private bucket setup, device vault restart, key fallback, disconnect and two-machine invalidation. Repeat concurrent writes and collaborative retry across separate installs and exercise stale issue edits and lost workers before trusting stateful migrations. T013–T034 and F014–F026, F035–F044. Use `docs/cloud.md:47-73` for the separate recovery trial.
+3. **Blocked — close integrity and interoperability gaps.** Complete migration identity, graph, file and delta reconciliation, then repeat exports and independent restores. Validate mail, Sentry, GitHub retry behavior, agent receipts, event envelopes, restrictions and upstream clients. T035–T068, T073–T074, F115–F136 and L1–L3. Keep GitHub read-only until G0–G3 acceptance.
+4. **Blocked — qualify daily and native workflows.** Test desktop, browser, editor, shortcut, navigation, drag/drop and host configurations. Include permissions, diagnostics redaction, accessibility and scale. T069–T103. Proposed targets include issue-list p95 ≤500 ms, search/write p95 ≤750 ms, propagation p95 ≤2 s, 100,000 issues, Lighthouse ≥95 and 4.5:1 contrast (`docs/linear-master-plan.md:1108-1128`). The database samples in Section 4 cover only part of these targets.
+5. **Blocked — certify solo release.** T104 establishes updater trust. T105 reconciles all 952 historical contracts. T106 gates publication. T107–T109 qualify platform signing and artifacts. T110 needs recovery tests and all three platform paths. T111 needs T061 and T110. T112 requires T096, T103, T106 and T111. Bind approval to the exact commit and package digests before staged distribution. See `scripts/check-release-readiness.mts:94-117` and `.github/workflows/release-desktop.yml:322-375`.
+6. **Blocked — establish multi-workspace operation.** T113 depends on T044, T097 and T112. Close T114–T116 with delegated administration, live IdPs and cross-workspace isolation. ADR 0029 describes a trusted-owner model. An organization deployment needs a supported credential boundary before certification.
+7. **Blocked — finish external workflows and controlled agents.** T117–T124 cover extensions, intake and reviews. T125–T130 add attributable model use, skill grants, independent validation and human decisions. Verify provider-side PR delivery and revocation. T131 records the mobile exclusion. T132 requalifies the extended desktop and browser.
+8. **Blocked — certify the final product.** T133–T134 cover verified usage controls. T135 still requires localization. T136 depends directly on T112, T116, T132 and T135. Require documented discrepancy resolution, recovery after new writes, security and accessibility acceptance, monitoring and no hidden dependency on Linear. See `docs/linear-master-plan.md:1187-1278`.
+
+### Task-to-feature index in dependency order
+
+The 136 items below are the delivery plan, not an additional 136 completed features. Each row gives the task’s source heading line in `docs/status/IMPLEMENTATION_PLAN.md`, its direct predecessors and the audit rows where implementation evidence and gaps are recorded. T003 and T012 name inferred areas instead of an F number. Task IDs and prerequisites come from the JSON plan. The array carries no completion field (`scripts/read-plan.mts:15-36`).
+
+| Task | Track | Planned deliverable | Depends on | Feature references | Line |
+| --- | --- | --- | --- | --- | --- |
+| T001 | 1 | Fix raw localhost fallback copy breaking Playwright auth and account journeys | — | F217 | 158 |
+| T002 | 1 | Bind contract, status and release evidence to an immutable candidate | T001 | F185 | 177 |
+| T003 | 1 | Audit tracked .data provenance and enforce clean package inputs on every build | — | inferred Repository hygiene | 199 |
+| T004 | 1 | Reproduce the tagged application in an isolated test environment | T003 | F002 | 219 |
+| T005 | 1 | Extract and reconcile all 952 legacy contracts from the tag | T004 | F004 | 240 |
+| T006 | 1 | Inventory authorized workspaces, clients and environment boundaries | T004 | F186 | 259 |
+| T007 | 1 | Run identical authenticated HTTP, GraphQL, MCP and browser journeys against both targets | T002, T005, T006 | F009 | 279 |
+| T008 | 1 | Record sanitized HTTP fixtures for all 307 reference routes | T007 | F010 | 300 |
+| T009 | 1 | Capture all 99 reference pages in both themes | T007 | F011 | 321 |
+| T010 | 1 | Validate seven Linear source selections with read-only canaries | T006, T007 | F187 | 339 |
+| T011 | 1 | Enforce router, OpenAPI, DTO and protocol inventory drift checks | T002, T005 | F185, F012 | 360 |
+| T012 | 1 | Exercise real migrated databases and browser failure paths in CI | T003, T007, T011 | inferred Testing | 381 |
+| T013 | 2 | Add one-use browser handoff tokens for WebView and non-localhost passkeys | T012 | F016 | 410 |
+| T014 | 2 | Wire native WebView passkey handoff and physical authenticator verification | T013 | F016 | 428 |
+| T015 | 2 | Qualify interrupted collaborative writes, offline reconnect and mid-edit revocation | T013 | F209, F014 | 447 |
+| T016 | 2 | Verify passkey re-enrollment of retired version-0 records and fallback UX | T014 | F016, F217 | 469 |
+| T017 | 2 | Verify collaborative editor retry, conflict reconciliation and revocation states across reconnect | T015 | F209, F017 | 487 |
+| T018 | 2 | Replace manual SAML XML and HMAC parsing with saml-rs X.509 XML-DSIG verification | T013 | F018 | 505 |
+| T019 | 2 | Build an isolated 100k issue and 1M activity benchmark | T012 | F021 | 527 |
+| T020 | 2 | Qualify ranked search and parser compatibility on Windows | T019 | F015 | 547 |
+| T021 | 2 | Compare the first Vite login page in both themes | T009 | F020 | 567 |
+| T022 | 3 | Extend schema comparison to partial indexes, raw SQL constraints and runtime behavior | T005, T013 | F024 | 593 |
+| T023 | 3 | Qualify persistent OS keyring recovery on macOS Keychain and Linux Secret Service | T013 | F169 | 612 |
+| T024 | 3 | Verify release-build loopback port lock, WebSocket origin checks and packaged CSP | T007 | F054 | 634 |
+| T025 | 3 | Limit public intake and narrow desktop permissions | T024 | F054 | 654 |
+| T026 | 3 | Add migration 0008 for durable effect receipts, delivery outbox and scoped external entity maps | T022 | F044, F191 | 675 |
+| T027 | 3 | Recover startup failures and make recurring effects replay-safe | T026 | F044 | 693 |
+| T028 | 3 | Qualify trusted HTTPS mail relay delivery, bounce handling and restart replay | T023, T025, T027 | F105 | 713 |
+| T029 | 3 | Verify account recovery error states, throttling and disabled-relay UX in browser | T028 | F054, F217, F037 | 732 |
+| T030 | 3 | Map every source entity, relationship and unresolved reference | T026 | F191 | 751 |
+| T031 | 3 | Add migration 0009 for nested teams, workspace labels, aliases and cross-team portfolios | T030 | F188 | 769 |
+| T032 | 3 | Preserve exact workflow states, duplicate links and intake decisions | T031 | F189 | 791 |
+| T033 | 3 | Separate archive, tombstone, automatic close and recovery behavior | T027, T032 | F190 | 811 |
+| T034 | 3 | Record actor and resource audit entries for every successful mutation | T027, T031 | F110 | 829 |
+| T035 | 4 | Enforce document permissions on workspace list, search, export and sharing | T015, T031, T034 | F099 | 857 |
+| T036 | 4 | Complete portfolio detail, multi-initiative associations and release-stage APIs | T022, T031 | F094, F208 | 876 |
+| T037 | 4 | Add external requester verification, abuse throttling and status lookup for Ask intake | T025, T034 | F054, F219 | 894 |
+| T038 | 4 | Authenticate Slack commands, shortcuts and interactive events by mapped member and channel | T023, T027, T031, T034 | F131 | 914 |
+| T039 | 4 | Align email setup with signed intake and sender attribution | T023, T027, T034 | F132 | 933 |
+| T040 | 4 | Replace custom SSO HMAC callbacks with openidconnect code exchange for GitHub, Google and OIDC | T023, T024, T031 | F136 | 953 |
+| T041 | 4 | Prove crash-recovery and missed-interval catch-up for team-scoped scheduled automations | T027, T034 | F044, F213 | 974 |
+| T042 | 4 | Restore domain facts and outbound subscription payloads | T005, T027, T034 | F121 | 993 |
+| T043 | 4 | Deliver both webhook formats with filters and safe replay | T042 | F199 | 1012 |
+| T044 | 4 | Align SCIM Groups with docs/integrations/saml-scim.md (scimGroupRoles, link-existing POST, empty-not-delete DELETE and audit) | T031, T034, T042 | F134, F110 | 1032 |
+| T045 | 4 | Filter Sentry events and map severity with durable delivery IDs | T027, T042 | F133 | 1052 |
+| T046 | 4 | Extend reviewed proposals to document and project changes | T034, T035, T036, T042 | F114 | 1072 |
+| T047 | 4 | Dispatch email, digests and browser notifications according to preferences | T027, T028, T042 | F105 | 1093 |
+| T048 | 4 | Compute selectable snapshot ranges and drillable capacity and dependency risks | T031, T042 | F107 | 1112 |
+| T049 | 4 | Implement triage rotations, mandatory properties, wake-up and SLA escalation | T032, T041, T047 | F206 | 1131 |
+| T050 | 4 | Compute recurring cycles, exceptions, capacity and burndown | T027, T042 | F207 | 1149 |
+| T051 | 4 | Aggregate customer demand and track authorized outbound updates | T037, T039, T047 | F210 | 1169 |
+| T052 | 4 | Attach commits and deployment events to release stages | T036, T043 | F211 | 1188 |
+| T053 | 4 | Calculate metric dimensions and schedule scoped dashboard reports | T047, T048 | F212 | 1207 |
+| T054 | 4 | Evaluate nested automation rules with priority and simulation | T041, T042 | F213 | 1226 |
+| T055 | 4 | Persist source manifests, run state, checkpoints and reconciliation reports | T010, T027, T030 | F123 | 1247 |
+| T056 | 4 | Discover all authorized teams, identities and historical graph pages | T031, T032, T033, T055 | F192 | 1267 |
+| T057 | 4 | Import identities, workflows, identifiers, graph edges and history in dependency order | T023, T035, T042, T056 | F124 | 1284 |
+| T058 | 4 | Reconcile attribution, tombstones and incremental changes | T057 | F193 | 1304 |
+| T059 | 4 | Transfer authenticated media and rewrite embedded references | T057 | F194 | 1322 |
+| T060 | 4 | Version complete portable archives with file checksums and private retrieval | T058, T059 | F125 | 1341 |
+| T061 | 4 | Rehearse independent restoration and post-write recovery twice | T060 | F195 | 1361 |
+| T062 | 4 | Implement workspace Relay connections, filters and compatible mutations | T031, T032, T035, T042 | F196 | 1383 |
+| T063 | 4 | Qualify Team and Linear GraphQL profiles separately | T007, T062 | F116 | 1400 |
+| T064 | 4 | Restore both tool catalogs, caller restrictions and replay behavior | T007, T035, T046, T060 | F120 | 1418 |
+| T065 | 4 | Restore resources, prompts, shared identifiers and access semantics | T064 | F198 | 1436 |
+| T066 | 4 | Exercise existing phase-template lifecycle and portfolio contract | T031, T036, T052 | F094 | 1456 |
+| T067 | 4 | Close remaining HTTP and server-action differences through shared services | T008, T038, T040, T043, T044, T045, T049, T050, T051, T053, T054, T060, T063, T065, T066 | F004, F009, F185 | 1476 |
+| T068 | 4 | Publish typed operation contracts for client work | T067 | F159 | 1495 |
+| T069 | 5 | Resolve canonical workspace, team and nested object identifiers | T031, T067 | F146, F215 | 1524 |
+| T070 | 5 | Preserve browser and native destinations through redirects and login | T069 | F146 | 1543 |
+| T071 | 5 | Connect Ask rate-limit recovery, requester tracking link and revoked-link UX | T037, T068 | F219, F217 | 1562 |
+| T072 | 5 | Connect workspace provider setup and real browser sign-in | T018, T040, T068 | F136, F018 | 1579 |
+| T073 | 5 | Type all SDK operations and exercise them against a running server | T068 | F159 | 1599 |
+| T074 | 5 | Pin and run the upstream SDK against the compatibility profile | T063, T073 | F197 | 1618 |
+| T075 | 5 | Connect issue templates and durable draft management | T068 | F071 | 1637 |
+| T076 | 5 | Autosave rich composer properties with retry and conflict handling | T075 | F200 | 1655 |
+| T077 | 5 | Manage participants, watchers, links and presence in the issue drawer | T068 | F074 | 1673 |
+| T078 | 5 | Add rich detail editing, hierarchy conversion and adjacent navigation | T070, T077 | F201 | 1691 |
+| T079 | 5 | Persist saved-view edits, favorite folders and personal tab defaults | T031, T068 | F084, F205 | 1711 |
+| T080 | 5 | Edit personal views, folder order and per-tab preferences | T079 | F084, F205 | 1732 |
+| T081 | 5 | Virtualize large issue collections and add swimlanes and nested filtering | T019, T076, T079 | F075, F202 | 1750 |
+| T082 | 5 | Centralize two selectable keyboard maps and palette commands | T078, T081 | F075, F203 | 1768 |
+| T083 | 5 | Build portfolio and release detail journeys | T052, T066, T070 | F094, F211 | 1789 |
+| T084 | 5 | Support nested timelines, multi-team updates and Pulse distribution | T047, T083 | F208 | 1807 |
+| T085 | 5 | Complete nested knowledge navigation, rich embeds, templates, grants and export | T017, T035, T068, T070 | F099, F209 | 1828 |
+| T086 | 5 | Expose priority inbox groups, reminders and delivery preferences | T047, T068 | F105, F204 | 1850 |
+| T087 | 5 | Add triage controls and cycle exception and capacity views | T049, T050, T068 | F206, F207 | 1868 |
+| T088 | 5 | Connect demand filters, customer updates, dashboards and scheduled reports | T051, T053, T068 | F210, F212 | 1888 |
+| T089 | 5 | Build nested rule simulation, approval and recovery controls | T046, T054, T068 | F114, F213 | 1905 |
+| T090 | 5 | Display import source scope, reconciliation, checkpoints and restore | T061, T068 | F123, F124, F125 | 1922 |
+| T091 | 5 | Unify audit filters, dashboard editing, provider health, policy and queue recovery | T034, T072, T088, T089, T090 | F143 | 1940 |
+| T092 | 5 | Deliver authorized inbox events through native notifications | T047, T086 | F150 | 1960 |
+| T093 | 5 | Connect native file selection and drops to issue attachments | T059, T078 | F154 | 1979 |
+| T094 | 5 | Align host-specific MCP setup for Cursor, Claude, Codex, VS Code and Windsurf | T065, T068 | F155 | 1999 |
+| T095 | 5 | Test editor secret migration, revocation and real issue links | T070, T073, T094 | F155 | 2019 |
+| T096 | 5 | Synchronize installed guidance, CLI commands and SDK examples | T073, T074, T091, T095 | F182 | 2036 |
+| T097 | 6 | Generate the credential, role, resource and transport authorization matrix | T016, T029, T035, T044, T067, T071, T073, T084, T085, T091, T092, T093, T095, T096 | F167, F138, F139 | 2065 |
+| T098 | 6 | Inject abrupt termination, storage failures and host power interruption | T027, T061, T090, T093 | F161 | 2084 |
+| T099 | 6 | Redact logs, diagnostics and recovery evidence and expose job health | T027, T097 | F169 | 2104 |
+| T100 | 6 | Gate sustained large-workspace performance on reference hardware | T019, T020, T081, T085, T087 | F166 | 2128 |
+| T101 | 6 | Extend inclusive review across authenticated screens and all interaction states | T009, T016, T021, T029, T070, T071, T072, T080, T082, T083, T084, T085, T086, T087, T088, T089, T090, T091, T095 | F170, F217 | 2149 |
+| T102 | 6 | Replace matrix printouts with executable package qualification jobs | T002, T003, T092, T093, T094, T097, T098, T099, T100, T101 | F171 | 2170 |
+| T103 | 6 | Qualify supported browsers and native shells on the OS matrix | T092, T093, T094, T101, T102 | F226 | 2190 |
+| T104 | 7 | Require verified updater manifests and installers on every path | T002, T102, T103 | F173 | 2219 |
+| T105 | 7 | Reconcile every legacy row with executable evidence or reviewed disposition | T005, T008, T043, T063, T065, T067, T074, T096, T097, T099, T100, T101, T103, T104 | F185 | 2241 |
+| T106 | 7 | Block publication until the exact candidate passes all release prerequisites | T002, T102, T104, T105 | F184 | 2261 |
+| T107 | 7 | Sign, notarize, staple and verify macOS DMGs | T104 | F177 | 2284 |
+| T108 | 7 | Require Authenticode on Windows NSIS and MSI packages | T104 | F178 | 2304 |
+| T109 | 7 | Verify DEB and AppImage identity, provenance and checksums | T104 | F179 | 2324 |
+| T110 | 7 | Rehearse signed previous-version upgrades with preflight backups | T098, T106, T107, T108, T109 | F174 | 2346 |
+| T111 | 7 | Rehearse offline binary and data rollback after new writes | T061, T110 | F176, F163 | 2367 |
+| T112 | 7 | Run the solo release decision, staged distribution and rollback monitoring | T096, T103, T106, T111 | F184 | 2390 |
+| T113 | 8 | Enforce private-team policy, delegated roles and credential revocation across organizations | T044, T097, T112 | F216, F134 | 2419 |
+| T114 | 8 | Add multi-workspace private-team policy, domain restrictions and delegated roles to workspace directory | T113 | F216 | 2438 |
+| T115 | 8 | Expose organization sign-in, private-team policy and credential administration | T072, T091, T113, T114 | F216 | 2455 |
+| T116 | 8 | Qualify all eight open organization checks across two isolated workspaces | T016, T017, T038, T072, T085, T089, T097, T115 | F016, F018, F099, F114, F131, F134, F136, F167 | 2475 |
+| T117 | L8 | Add migration 0010 for scoped requests, conversations, provider installations and review state | T116 | F219, F220, F221 | 2503 |
+| T118 | L8 | Validate extension manifests, grant scopes, installation health and revocation | T117 | F221 | 2523 |
+| T119 | L8 | Implement Teams, Jira, design and calendar adapters with diagnostics and replay | T118 | F214 | 2542 |
+| T120 | L8 | Add scoped Ask forms, requester conversations, approvals and status | T071, T117 | F219 | 2562 |
+| T121 | L8 | Implement provider-authorized review inbox, diffs, threads, criteria and merge checks | T118 | F220 | 2581 |
+| T122 | L8 | Expose extension discovery, consent, health, replay and removal | T119 | F214, F221 | 2602 |
+| T123 | L8 | Build portal designer, requester status and approver views | T120 | F219 | 2619 |
+| T124 | L8 | Build the review inbox, diff, discussion and explicit merge workflow | T118, T121 | F220 | 2637 |
+| T125 | L9 | Persist delegated runs, budgets, evidence, findings and human decisions | T116, T117 | F222, F223, F224, F225 | 2662 |
+| T126 | L9 | Gate generation by permission, explicit provider selection and spending limits | T035, T113, T125 | F222 | 2680 |
+| T127 | L9 | Version skill installation and bind delegated work to approvals and attributable results | T046, T125 | F225 | 2699 |
+| T128 | L9 | Validate proposed changes in isolated workspaces and prepare reviewed pull requests | T121, T126, T127 | F223 | 2719 |
+| T129 | L9 | Run review criteria against a pinned diff and store attributable findings | T121, T126, T127 | F224 | 2737 |
+| T130 | L9 | Expose drafts, suggestions, summaries, budgets and human review for agent output | T124, T128, T129 | F222, F223, F224, F225 | 2756 |
+| T131 | L10 | Record the explicit mobile exclusion and reopening requirements | T116 | F227 | 2782 |
+| T132 | L10 | Repeat desktop and browser certification on the extended product | T122, T123, T125, T130, T131 | F226 | 2802 |
+| T133 | L11 | Implement optional organization entitlements and usage accounting | T113, T116, T125, T132 | F229 | 2831 |
+| T134 | L11 | Expose usage, allowances and policy changes to authorized administrators | T133 | F229 | 2852 |
+| T135 | L11 | Localize desktop workflows and verify layout and accessible formatting | T132, T134 | F228 | 2872 |
+| T136 | L11 | Certify enterprise scale, isolation, recovery and monitored cutover | T112, T116, T132, T135 | F228 | 2889 |
+
+## 8. Assumptions, doc contradictions and anything not determined
+
+### Assumptions and evidence standard
+
+- **Follow-up scope.** The development request authorizes implementation and verification. The initial 89 Partial rows remain the denominator for this pass. F024 measures the documented schema translations and tests. F205 uses the newest accessible team preference in a workspace and supports list and card layouts. The default API feed stays scoped to the current team unless a session requests workspace scope. F229 counts live issue attachments and monthly additions in UTC. A purge frees capacity while the historical addition remains. Commercial billing is excluded by the product plan.
+- **Retry boundaries.** Missed schedule slots evaluate currently eligible issues that existed at the slot. Historical issue values are not reconstructed. A rule definition change starts a fresh schedule. MCP receipts expire after 24 hours. Browser checks use the isolated test profile, with no live personal sign-in or external delivery.
+
+- **Snapshot.** The audit covers working-tree changes based on `a5f66fcb5345521b72bb4841061e625821354eec`. The initial Git status had no changed files. A later status reported a separate deletion of `PLAN.md` during the audit. Its committed contents were already read. I did not delete or restore it. Both reports existed at the start. The subsequent development request expanded the earlier report-only scope to implementation, configuration and test changes. Migration 0005 adds a workspace policy change history. Existing installations must complete the backup prerequisite before upgrading.
+- **Counting.** Stable one-based feature positions preserve the plan’s F references. The JSON uses six fields, English status values and evidence arrays. The Markdown adds icons. A dash means no specific missing implementation at that scope. New cloud semantics replace retired storage and authentication descriptions in their existing groups. Provider milestones, earlier plans, 136 delivery tasks and 952 protocol obligations are mapped into these groups and never summed as additional completed features. Section 3 supplies finer-grained scope. The broader rollup retains both historical exclusions to make the denominator explicit.
+- **Feature versus qualification.** Done requires connected code for the named capability. API-only checks end at their stated transport. UI claims require the client path as well. The cited locations are selected anchors in the call chain. Test definitions alone do not establish a successful live run. Partial can indicate that the deliverable explicitly requires a missing trial. Unknown is reserved for external acceptance with no decisive current result. Broken includes deterministic logic mismatches even if a failure was not exercised.
+- **Full-text inventory.** All 114 tracked Markdown inputs present at discovery and 11 JSON/CSV documents were read locally in chunks and indexed, including historical reports, decisions, hidden plans, templates and the previous versions of both outputs. Binary illustrations under docs consist of a demo GIF and 14 screenshots. They were inventoried as media, not used as proof of behavior. Third-party packages, build caches, private environment values and database contents were excluded. No live workspace was accessed.
+- **Scope precedence.** `README.md:7-14`, `docs/decisions/0029-personal-postgres.md:3-17` and `docs/cloud.md:3-37` control current installation and recovery. `docs/status/IMPLEMENTATION_PLAN.md:18-32` controls delivery ordering. The final replacement vision is `docs/linear-master-plan.md:1000-1028`. The historical plans remain useful for compatibility and explicit gaps.
+
+### Conflicting records and unresolved questions
+
+| Record | Resolution in this report |
 | --- | --- |
-| 1 · Blocked | Restore a green browser suite and establish the live legacy comparison harness. F002, F009–F011, F217 |
-| 2 · Blocked | Complete verified provider flows, access boundaries and recurring effect recovery before importing live data. F016, F018, F044, F131–F136, F167 |
-| 3 · Blocked | Reconcile schema, data, files and recovery before validating complete API and client workflows. F024, F116–F125, F159, F186–F199 |
-| 4 · Blocked | Complete portfolio, knowledge, reporting, desktop integration, accessibility and performance trials. F094, F099, F107, F146–F156, F166–F170 |
-| 5 · Blocked | Validate the immutable package set, signed updates, rollback and parity decisions before solo release. F171–F185 |
-| 6 · Blocked | Certify organization workflows, then complete extension and agent workflows and enterprise qualification. F216–F229. Mobile remains excluded from desktop scope |
+| `a5f66fc:PLAN.md:3-20` asserts 134/134 and 229/229. The existing status files at HEAD had 126 Done. | The task array contains 136 tasks with no status field. The prior 55-task checklist was superseded (`docs/status/RELEASE_READINESS.md:3-8`). Git history shows the completion claim at 576be9d followed by further implementation. All ratings were reassessed. |
+| `docs/status/IMPLEMENTATION_PLAN.md:12-32` describes 98 open features. The pre-edit coverage command found 103 non-Done. | The counts describe earlier audits. Seven repaired task links are reflected in Section 7. Current totals come from the 229 JSON rows. |
+| `docs/status/audit-scope.json:9-23` records the reference tag as unavailable. | `git rev-parse 'v0.1.0-reference^{}'` returned `aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e` and the reference script matched 952 declarations. A live paired replay was not found. |
+| `docs/desktop-plan.md:1-21`, `docs/desktop-user-guide.md:12-27` and former installer evidence describe SQLite, WAL, local folders and offline rollback. | Commit 46c4127 moved the personal workspace to PostgreSQL and S3. SQLite files are left in place without import. Fresh-target restore is implemented. The native rollback command returns instructions (`crates/desktop/src/lib.rs:832-834`). |
+| `a5f66fc:.agents/skills/verk/references/development.md:9-24`, older ADRs and web operations guides assume Next.js, public endpoints and offline outbox. | The updated bundled skill follows the desktop code and current storage guidance. Commit 442135e replaced the active application. The current deployment has no local replica or offline write queue (`docs/cloud.md:19`). Historical webhooks, public links and identity integrations require a reachable transport beyond this loopback-only installation to serve remote consumers. No public deployment was inferred. |
+| Legacy identity and team administration coexist with owner-only setup. | Browser debug tests branch at `crates/cli/src/main.rs:117-129`. Personal mode denies most auth routes (`crates/server/src/setup.rs:150-155`). Password and TOTP remain in code. GitHub and SCM connections do not establish a second Verk owner. |
+| `docs/status/IMPLEMENTATION_PROGRESS.md:7-42,64-66` describes progress across 78 feature tasks. | The file explicitly disclaims acceptance. Commit c47c449 added solo self-approval, 326af13 added GitHub and a5f66fc added broader providers. T128 still lacks independent execution and publication evidence. |
+| Legacy parity and release evidence use different clocks. | `docs/parity.md:7-21` lists 99 pages, 307 handlers, 108 actions, 81 Verk and 45 Linear tools, 17 jobs, 83 domain events, 45 webhooks and 51 Team and 116 Linear operations. The historical ledger describes implementation mappings. Full current acceptance requires independent signed evidence. |
+| Earlier raw-localhost browser failures and historical passing results | Descriptive links now exist at `ui/src/pages/AuthPages.tsx:314-319` and `ui/src/components/AccountPasskeys.tsx:108-110`. Local Chrome tests now cover the sign-in fallback and passkey cancellation. Packaged WebView behavior needs a separate check. |
+| Current external status | Live OAuth consent, credential recovery, hosted persistence, lost device, real provider scopes, signed platform artifacts, production telemetry and the existence of any approvals outside the checkout could not be established. No inference about external deployments follows from this review. |
 
 ### Cross-cutting gaps (inferred)
 
-| Area | Remaining work and evidence |
+| Area | Evidence and implication |
 | --- | --- |
-| Authentication | Qualify real providers, vault recovery off Windows, physical authenticators and trusted mail delivery. F016, F018, F037, F055, F136 |
-| Authorization and security | Extend denial and revocation checks to every credential and transport. F099, F134, F167 |
-| Error handling | Prove replay after process termination and extended offline reconnection. F017, F044, F161 |
-| Testing | Resolve the two browser failures and qualify large workloads and assisted navigation. F021, F166, F170, F217 |
-| CI/CD | Supply independently signed evidence for the exact candidate. F171, F184, F185 |
-| Observability | Retain redacted incident, delivery, upgrade and rollback records. F142, F169, F184 |
-| Docs and maintenance | Reconcile CLI, SDK and installed instructions with current behavior. F182 |
-| Repository hygiene | `git ls-files .data` lists 1,908 legacy paths. Resource inspection passed. Provenance review remains open. No database contents were inspected |
+| Auth | `crates/server/src/setup.rs:150-155`, `crates/server/src/lib.rs:78-83`, `ui/e2e/cloud-setup.spec.ts:22-46`. Add acceptance against the production owner gate to distinguish supported identity journeys from debug-only login. |
+| Authorization and security | `crates/services/src/github/mod.rs:198-262`, `crates/services/src/scm/mod.rs:172-187`, `crates/server/tests/authorization_matrix.rs:71-152`. Verify every new private resource across revoked sessions, scoped tokens, guests and different workspaces. Direct database access remains outside the app’s enforcement. |
+| Error handling | `crates/services/src/knowledge.rs:618-657`, `crates/domain/src/error.rs:78-81`, `crates/services/src/backup.rs:332-384`. Exercise lost-update responses, partial restores and retry guidance before trusting automated recovery. |
+| Testing | `crates/server/tests/perf_budget.rs:125-238` measures disposable PostgreSQL data. Add sustained packaged WebView and slow-network trials. |
+| CI/CD | `.github/workflows/desktop.yml:20-32,147-163` and `scripts/check-contract-drift.mts:12-39` enforce local contracts. Hosted CI and signed installer execution still require retained evidence. |
+| Observability | `crates/services/src/jobs.rs:926`, `crates/services/src/operations.rs:56-100`, `crates/server/src/lib.rs:170-217`. Health queries and warnings exist. No demonstrated alert delivery or operator response for stale synchronization, failed jobs and collection backlog. |
+| Docs and maintenance | `crates/server/src/openapi.rs:168-196`, `crates/server/src/setup.rs:131-137`. Inventory separately registered setup routes and check remaining historical deployment material. |
+| Repository hygiene | `git ls-files .data/db` counted 1,908 paths. `git log -1 -- .data` identifies dff08da. `scripts/package-inputs.mts:5-19` screens packaged resources. The tracked database tree still needs a provenance decision. File count alone establishes no secret exposure. |
 
-## 8. Assumptions, Contradictions and Unknowns
+### Documentation register
 
-### Assumptions
+Line counts refer to the initial snapshot. The two original report versions can be retrieved from the audited commit. The index includes supporting material without treating historical completion claims as current evidence.
 
-- This refresh compares clean `f1846d6` with the previous 229-row audit based on `16773e3`. It preserves feature names, phase types and the six JSON fields. Existing source citations were checked against current paths and moved lines. Unchanged ratings retain prior evidence where the relevant behavior has not changed.
-- Feature checks and the 136 implementation tasks overlap. The plan describes the original backlog. Passing a feature check does not approve every linked task. The 541 historical criteria and 952 legacy contracts are not additional percentage denominators.
-- Local functionality counts when the specified layers are wired and tested. External acceptance remains separate. Windows vault persistence and reset with a fixture mailbox are recorded under F055 and F037. No external relay, provider, physical device or installed shell was certified.
-- The historical mobile and web requirements remain visible. Desktop excludes mobile under `docs/status/audit-scope.json:17-23`. Unknown outcomes are F013, F019, F156, F180 and F218.
-
-### Conflicting claims and unresolved outcomes
-
-- `PLAN.md:3` and `docs/status/DEVELOPMENT.md:5` claim 134/134 tasks and 229/229 Done, whereas `docs/status/RELEASE_READINESS.md:3` marks release readiness `BLOCKED` and `docs/status/IMPLEMENTATION_PLAN.md:3` tracks 136 planned tasks. `README.md:45` and `CHANGELOG.md:17` also still claim passkeys are not ported even though `crates/services/src/passkeys.rs` and `ui/e2e/passkeys.spec.ts` implement and pass WebAuthn on `localhost`.
-- `docs/status/evidence/{accessibility,hardening,installer-smoke}.md` all record `Status: PASS`, while live verification shows 2 failing Playwright assertions (`ui/e2e/workspace.spec.ts:28,99`), stale `774e04d` commits in `docs/status/evidence/catalog.json`, and no signed cross-platform installer evidence.
-- `docs/integrations/saml-scim.md:9-13` states `POST /Groups` links an existing team without creating one, `DELETE /Groups/{id}` empties the group, and `scimGroupRoles` maps group names to roles. In code, `crates/services/src/scim.rs:93-119` creates an ownerless `Team` row, `crates/services/src/phase4_completion.rs:1679-1696` deletes the `Team` row, and `scimGroupRoles` is only defined in `crates/db/migrations/0001_initial.sql:237` with zero Rust readers.
-- `docs/integrations/email-intake.md:7-13` documents bearer token auth (`EMAIL_INTAKE_TOKEN`) with loop filtering and customer domain matching, whereas `crates/services/src/phase4_completion.rs:1449-1513` requires HMAC `X-Verk-Signature` via `EMAIL_INTAKE_SECRET` without loop suppression or customer matching.
-- The tag `v0.1.0-reference` resolves locally to `aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e` despite `"tagAvailableInAuditCheckout": false` in `docs/status/audit-scope.json:9-15`. Source matches and the historical catalog do not establish live runtime equivalence.
-- `crates/services/Cargo.toml:37-39` declares `webauthn-rs`, `openidconnect`, and `saml-rs`. Only `webauthn-rs` is imported and exercised (`crates/services/src/passkeys.rs`); `openidconnect` and `saml-rs` are unused in `crates/services/src/federated_auth.rs`. See F016, F018 and F136.
-- The desktop listener remains on IPv4 loopback (`127.0.0.1:23817`). WebAuthn requires the `localhost` browser origin (`ui/src/lib/passkeys.ts:4`). Debug-only ports (`23818`, `23819`) are guarded behind `cfg!(debug_assertions)` under F053.
-
-### History trace
-
-`git log -2 --oneline` shows `f1846d6` following `16773e3`. The revision changes 118 files including earlier audit and plan documents.
-
-`git log --oneline -- PLAN.md docs/status/evidence/catalog.json` identifies the baseline `774e04d` and the completion change `576be9d`. The latter marked the earlier inventory complete. Later history adds OAuth and desktop setup (`5b02eaf`), client and skill installation (`0e4f9c2`), automatic releases and site deployment (`cf48d1a`) and release collection/download changes (`16773e3`). The server rewrite is visible at `442135e`. Static site publication uses `.github/workflows/deploy-site.yml:21-39`. A checked-in publication workflow is evidence for plumbing only.
-
-### Document coverage
-
-The original audit recorded 122 files and 59,234 lines. The following census preserves that historical input snapshot. The refresh uses the current worktree, test results, task array and Git comparison described above.
-
-<details>
-<summary>Source census with line counts and section counts</summary>
-
-
-| Input | Lines | Headings or structured records |
+| Source at audit start | Lines | Title or structured input |
 | --- | --- | --- |
-| `.agents/skills/verk/SKILL.md` | 45 | 5 headings |
-| `.agents/skills/verk/references/development.md` | 64 | 7 headings |
-| `.agents/skills/verk/references/domain-model.md` | 50 | 7 headings |
-| `.agents/skills/verk/references/mcp-operations.md` | 135 | 12 headings |
-| `.github/ISSUE_TEMPLATE/bug_report.md` | 17 | 0 headings |
-| `.github/ISSUE_TEMPLATE/docs_issue.md` | 11 | 0 headings |
-| `.github/ISSUE_TEMPLATE/feature_request.md` | 11 | 0 headings |
-| `.github/PULL_REQUEST_TEMPLATE.md` | 15 | 3 headings |
-| `.kilo/plans/1798207940609-complete-phases-4-7.md` | 213 | 23 headings |
-| `AGENTS.md` | 39 | 4 headings |
-| `CHANGELOG.md` | 388 | 16 headings |
-| `CODE_OF_CONDUCT.md` | 123 | 12 headings |
-| `CONTRIBUTING.md` | 31 | 5 headings |
-| `PLAN.md` | 35 | 3 headings |
-| `README.md` | 91 | 12 headings |
-| `SECURITY.md` | 37 | 6 headings |
-| `crates/services/tests/fixtures/linear/README.md` | 32 | 2 headings |
-| `docs/README.md` | 81 | 8 headings |
-| `docs/accessibility.md` | 60 | 5 headings |
-| `docs/agent-quickstart.md` | 119 | 7 headings |
-| `docs/architecture.md` | 255 | 13 headings |
-| `docs/data-model.md` | 157 | 10 headings |
-| `docs/decisions/0001-vercel-neon-only-no-docker.md` | 36 | 4 headings |
-| `docs/decisions/0002-pwa-only-no-native-shells.md` | 27 | 4 headings |
-| `docs/decisions/0003-additive-migrations.md` | 32 | 4 headings |
-| `docs/decisions/0004-domain-events-then-handlers.md` | 41 | 4 headings |
-| `docs/decisions/0005-workflow-status-vs-coarse-status.md` | 36 | 4 headings |
-| `docs/decisions/0006-optional-external-collaboration.md` | 31 | 4 headings |
-| `docs/decisions/0007-mcp-idempotency-and-runs.md` | 33 | 4 headings |
-| `docs/decisions/0008-one-services-layer.md` | 32 | 4 headings |
-| `docs/decisions/0009-offline-outbox-supersession.md` | 36 | 4 headings |
-| `docs/decisions/0010-staged-rollout-flags.md` | 32 | 4 headings |
-| `docs/decisions/0011-staged-surfaces-ga-opt-out-flags.md` | 42 | 5 headings |
-| `docs/decisions/0012-mcp-two-protocol-eras.md` | 41 | 4 headings |
-| `docs/decisions/0013-agent-surface-contract.md` | 57 | 4 headings |
-| `docs/decisions/0014-optional-container-packaging.md` | 61 | 4 headings |
-| `docs/decisions/0015-object-storage-is-a-driver.md` | 50 | 4 headings |
-| `docs/decisions/0016-the-database-is-never-seeded.md` | 55 | 4 headings |
-| `docs/decisions/0017-linear-drop-in-parity.md` | 42 | 4 headings |
-| `docs/decisions/0018-workflow-state-at-the-boundary.md` | 58 | 4 headings |
-| `docs/decisions/0019-mcp-oauth-dynamic-registration.md` | 54 | 4 headings |
-| `docs/decisions/0020-linear-shaped-graphql-schema.md` | 47 | 4 headings |
-| `docs/decisions/0021-workspace-credentials.md` | 35 | 4 headings |
-| `docs/decisions/0022-imports-keep-source-identifiers.md` | 53 | 4 headings |
-| `docs/decisions/0023-linear-keymap-default.md` | 34 | 4 headings |
-| `docs/decisions/0024-canonical-linear-urls.md` | 32 | 4 headings |
-| `docs/decisions/0025-virtualised-issue-list.md` | 28 | 4 headings |
-| `docs/decisions/0026-installed-clients-beside-the-pwa.md` | 52 | 4 headings |
-| `docs/decisions/0027-asks-reviews-and-agents-in-scope.md` | 54 | 4 headings |
-| `docs/decisions/0028-rust-desktop-rewrite.md` | 65 | 4 headings |
-| `docs/decisions/README.md` | 64 | 7 headings |
-| `docs/deployment.md` | 108 | 7 headings |
-| `docs/desktop-plan.md` | 162 | 14 headings |
-| `docs/desktop-user-guide.md` | 70 | 12 headings |
-| `docs/desktop-workflows.md` | 47 | 8 headings |
-| `docs/docker.md` | 273 | 15 headings |
-| `docs/environments.md` | 97 | 9 headings |
-| `docs/i18n.md` | 43 | 5 headings |
-| `docs/integrations/email-intake.md` | 21 | 5 headings |
-| `docs/integrations/github-gitlab.md` | 33 | 6 headings |
-| `docs/integrations/saml-scim.md` | 35 | 5 headings |
-| `docs/integrations/sentry.md` | 24 | 5 headings |
-| `docs/integrations/slack.md` | 43 | 9 headings |
-| `docs/knowledge-phases-agents.md` | 156 | 10 headings |
-| `docs/linear-change-register.md` | 335 | 19 headings |
-| `docs/linear-dropin-plan.md` | 226 | 26 headings |
-| `docs/linear-master-plan.md` | 1301 | 81 headings |
-| `docs/linear-parity-matrix.md` | 146 | 12 headings |
-| `docs/linear-parity-report.md` | 132 | 15 headings |
-| `docs/linear-remaining-development.md` | 975 | 72 headings |
-| `docs/linear-remaining-tasks.md` | 1051 | 63 headings |
-| `docs/linear-remaining-work.csv` | 496 | 495 data rows |
-| `docs/linear-replacement-plan.md` | 317 | 23 headings |
-| `docs/linear-task-list.md` | 942 | 67 headings |
-| `docs/local-database.md` | 55 | 6 headings |
-| `docs/mcp.md` | 271 | 17 headings |
-| `docs/migrations.md` | 49 | 6 headings |
-| `docs/parity.md` | 1023 | 12 headings |
-| `docs/performance.md` | 50 | 4 headings |
-| `docs/process/README.md` | 17 | 1 headings |
-| `docs/process/final-audit-report.md` | 352 | 28 headings |
-| `docs/process/ga-checklist.md` | 41 | 4 headings |
-| `docs/process/knowledge-closure-history.md` | 127 | 4 headings |
-| `docs/process/launch-readiness-2026-12-17.md` | 84 | 8 headings |
-| `docs/process/live-qa-log.md` | 117 | 7 headings |
-| `docs/process/plans/2026-11-13-verk-remaining-linear-features.md` | 168 | 11 headings |
-| `docs/process/roadmap-completion.md` | 32 | 3 headings |
-| `docs/process/ship-plan.md` | 864 | 91 headings |
-| `docs/process/ship-report.md` | 3537 | 146 headings |
-| `docs/process/vision.md` | 88 | 13 headings |
-| `docs/reference/error-codes.md` | 41 | 4 headings |
-| `docs/reference/rate-limits.md` | 44 | 4 headings |
-| `docs/runbooks/backup-restore.md` | 102 | 7 headings |
-| `docs/runbooks/desktop-cutover.md` | 30 | 5 headings |
-| `docs/runbooks/incident-response.md` | 55 | 6 headings |
-| `docs/runbooks/macos-signing.md` | 28 | 4 headings |
-| `docs/runbooks/secret-rotation.md` | 90 | 9 headings |
-| `docs/runbooks/windows-signing.md` | 20 | 4 headings |
-| `docs/slack-app-manifest.json` | 58 | 5 top-level items |
-| `docs/status/DEVELOPMENT.md` | 70 | 6 headings |
-| `docs/status/IMPLEMENTATION_PLAN.md` | 1230 | 67 headings |
-| `docs/status/PROJECT_STATUS_REPORT.md` | 2645 | 46 headings |
-| `docs/status/RELEASE_READINESS.md` | 11 | 1 headings |
-| `docs/status/audit-coverage.json` | 207 | 36 top-level items |
-| `docs/status/audit-scope.json` | 43 | 6 top-level items |
-| `docs/status/evidence/accessibility.md` | 8 | 1 headings |
-| `docs/status/evidence/catalog.json` | 1077 | 5 top-level items |
-| `docs/status/evidence/catalog.schema.json` | 58 | 6 top-level items |
-| `docs/status/evidence/hardening.md` | 17 | 2 headings |
-| `docs/status/evidence/installer-smoke.md` | 13 | 2 headings |
-| `docs/status/implementation-plan.json` | 2836 | 12 top-level items |
-| `docs/status/parity-ledger.json` | 22194 | 5 top-level items |
-| `docs/status/parity-mapping.json` | 7377 | 8 top-level items |
-| `docs/status/project-status.json` | 3045 | 229 top-level items |
-| `docs/status/reference/issue.json` | 39 | 8 top-level items |
-| `docs/testing.md` | 123 | 6 headings |
-| `docs/troubleshooting.md` | 86 | 11 headings |
-| `docs/webhooks.md` | 185 | 9 headings |
-| `extensions/vscode/README.md` | 40 | 5 headings |
-| `sdk/README.md` | 66 | 5 headings |
-| `.audit/linear-to-drop-2026-12-18.md` | 191 | 14 headings |
-| `.audit/linear-to-drop-checklist-2026-12-18.csv` | 28 | 27 data rows |
-
-</details>
+| `.agents/skills/verk/SKILL.md` | 33 | Verk |
+| `.agents/skills/verk/references/development.md` | 32 | Developing Verk |
+| `.agents/skills/verk/references/domain-model.md` | 50 | Verk domain model |
+| `.agents/skills/verk/references/mcp-operations.md` | 96 | Verk MCP operations |
+| `.github/ISSUE_TEMPLATE/bug_report.md` | 17 | bug_report.md |
+| `.github/ISSUE_TEMPLATE/docs_issue.md` | 11 | docs_issue.md |
+| `.github/ISSUE_TEMPLATE/feature_request.md` | 11 | feature_request.md |
+| `.github/PULL_REQUEST_TEMPLATE.md` | 15 | PULL_REQUEST_TEMPLATE.md |
+| `.kilo/plans/1798207940609-complete-phases-4-7.md` | 213 | Complete Verk Phases 4-7 |
+| `AGENTS.md` | 41 | Verk — agent working guide |
+| `CHANGELOG.md` | 394 | Changelog |
+| `CODE_OF_CONDUCT.md` | 123 | Contributor Covenant Code of Conduct |
+| `CONTRIBUTING.md` | 32 | Contributing to Verk |
+| `PLAN.md` | 35 | Verk — Local-First Linear Replacement |
+| `README.md` | 84 | Verk |
+| `SECURITY.md` | 37 | Security policy |
+| `crates/services/tests/fixtures/linear/README.md` | 32 | Linear's published GraphQL schema, pinned |
+| `docs/README.md` | 83 | Verk documentation |
+| `docs/accessibility.md` | 60 | Accessibility |
+| `docs/agent-quickstart.md` | 119 | Agent quickstart |
+| `docs/architecture.md` | 255 | Architecture |
+| `docs/cloud.md` | 73 | Verk on trusted computers |
+| `docs/data-model.md` | 157 | Data model |
+| `docs/decisions/0001-vercel-neon-only-no-docker.md` | 36 | ADR 0001 — Vercel + Neon only, no Docker |
+| `docs/decisions/0002-pwa-only-no-native-shells.md` | 27 | ADR 0002 — The installed PWA is the only client |
+| `docs/decisions/0003-additive-migrations.md` | 32 | ADR 0003 — Migrations are additive-only |
+| `docs/decisions/0004-domain-events-then-handlers.md` | 41 | ADR 0004 — Services record domain events, handlers consume them |
+| `docs/decisions/0005-workflow-status-vs-coarse-status.md` | 36 | ADR 0005 — Every issue carries a workflow status and a coarse status |
+| `docs/decisions/0006-optional-external-collaboration.md` | 31 | ADR 0006 — Realtime collaboration is a separate, optional process |
+| `docs/decisions/0007-mcp-idempotency-and-runs.md` | 33 | ADR 0007 — Every MCP write is idempotent, runs can be undone |
+| `docs/decisions/0008-one-services-layer.md` | 32 | ADR 0008 — One services layer behind UI, REST, GraphQL, MCP and sync |
+| `docs/decisions/0009-offline-outbox-supersession.md` | 36 | ADR 0009 — The offline outbox — supersession, rebase-once, parked conflicts |
+| `docs/decisions/0010-staged-rollout-flags.md` | 32 | ADR 0010 — New surfaces ship behind opt-in production flags |
+| `docs/decisions/0011-staged-surfaces-ga-opt-out-flags.md` | 42 | ADR 0011 — Staged surfaces are GA, their flags become opt-out |
+| `docs/decisions/0012-mcp-two-protocol-eras.md` | 41 | ADR 0012 — One MCP endpoint serves two protocol eras |
+| `docs/decisions/0013-agent-surface-contract.md` | 57 | ADR 0013 — The agent surface is a contract, held by a test |
+| `docs/decisions/0014-optional-container-packaging.md` | 61 | ADR 0014 — Container packaging is optional and lives beside the Vercel deploy |
+| `docs/decisions/0015-object-storage-is-a-driver.md` | 50 | ADR 0015 — Object storage is a driver, not a vendor |
+| `docs/decisions/0016-the-database-is-never-seeded.md` | 55 | ADR 0016 — The database is never seeded |
+| `docs/decisions/0017-linear-drop-in-parity.md` | 42 | ADR 0017 — Verk targets Linear drop-in parity |
+| `docs/decisions/0018-workflow-state-at-the-boundary.md` | 58 | 0018-workflow-state-at-the-boundary.md |
+| `docs/decisions/0019-mcp-oauth-dynamic-registration.md` | 54 | ADR 0019 — MCP hosts sign in with OAuth and register themselves |
+| `docs/decisions/0020-linear-shaped-graphql-schema.md` | 47 | ADR 0020 — A Linear-shaped GraphQL schema lives beside Verk's |
+| `docs/decisions/0021-workspace-credentials.md` | 35 | ADR 0021 — Workspace credentials and the raw Authorization header |
+| `docs/decisions/0022-imports-keep-source-identifiers.md` | 53 | ADR 0022 — Imports keep the source's identifiers, creators and dates |
+| `docs/decisions/0023-linear-keymap-default.md` | 34 | ADR 0023 — The Linear keymap is the default |
+| `docs/decisions/0024-canonical-linear-urls.md` | 32 | ADR 0024 — Linear-shaped URLs become the canonical ones |
+| `docs/decisions/0025-virtualised-issue-list.md` | 28 | ADR 0025 — The issue list is virtualised with @tanstack/react-virtual |
+| `docs/decisions/0026-installed-clients-beside-the-pwa.md` | 52 | ADR 0026 — Installed clients ship beside the PWA |
+| `docs/decisions/0027-asks-reviews-and-agents-in-scope.md` | 54 | ADR 0027 — Asks, Reviews and coding agents are in scope |
+| `docs/decisions/0028-rust-desktop-rewrite.md` | 65 | ADR 0028 — Verk becomes a local-first desktop app with a Rust backend |
+| `docs/decisions/0029-personal-postgres.md` | 17 | 0029. Personal PostgreSQL workspaces |
+| `docs/decisions/README.md` | 64 | Architecture decision records |
+| `docs/deployment.md` | 108 | Deployment and operations |
+| `docs/desktop-plan.md` | 176 | Verk desktop rewrite — the final plan |
+| `docs/desktop-user-guide.md` | 108 | Current desktop quick start |
+| `docs/desktop-workflows.md` | 47 | Desktop workflows |
+| `docs/docker.md` | 273 | Running Verk in Docker |
+| `docs/environments.md` | 97 | Environments, controls and revisions |
+| `docs/i18n.md` | 43 | Languages (i18n) |
+| `docs/integrations/email-intake.md` | 21 | Email intake |
+| `docs/integrations/github-desktop-plan.md` | 169 | GitHub for Verk desktop |
+| `docs/integrations/github-gitlab.md` | 75 | GitHub and GitLab |
+| `docs/integrations/saml-scim.md` | 35 | SAML and SCIM |
+| `docs/integrations/scm-desktop.md` | 32 | Source Code Providers for Verk Desktop (GitHub, GitLab, Bitbucket, Azure DevOps) |
+| `docs/integrations/sentry.md` | 24 | Sentry |
+| `docs/integrations/slack.md` | 43 | Slack |
+| `docs/knowledge-phases-agents.md` | 156 | Knowledge, Phases & the Agent Control Plane |
+| `docs/linear-change-register.md` | 335 | Remaining work — contracts, change register and iterations |
+| `docs/linear-dropin-plan.md` | 226 | Verk as a Linear drop-in — implementation plan |
+| `docs/linear-master-plan.md` | 1301 | VERK — Complete Linear Replacement Development Master Plan |
+| `docs/linear-parity-matrix.md` | 146 | Linear parity matrix |
+| `docs/linear-parity-report.md` | 132 | Verk vs Linear — parity report |
+| `docs/linear-remaining-development.md` | 975 | Verk · Remaining Linear replacement work |
+| `docs/linear-remaining-tasks.md` | 1051 | Remaining Linear replacement work — the execution task list |
+| `docs/linear-remaining-work.csv` | 496 | linear-remaining-work.csv |
+| `docs/linear-replacement-plan.md` | 317 | Linear → Verk — the final implementation plan |
+| `docs/linear-task-list.md` | 942 | Linear replacement — the master task list |
+| `docs/local-database.md` | 55 | A local database for development |
+| `docs/mcp.md` | 271 | MCP server |
+| `docs/migrations.md` | 49 | Migrations |
+| `docs/parity.md` | 1023 | Verk Parity Inventory |
+| `docs/performance.md` | 50 | Performance |
+| `docs/process/README.md` | 17 | Process records |
+| `docs/process/final-audit-report.md` | 352 | Verk — Final-Phase Audit & Status Report |
+| `docs/process/ga-checklist.md` | 41 | Verk GA candidate checklist |
+| `docs/process/knowledge-closure-history.md` | 127 | Knowledge, phases and agents — closure history |
+| `docs/process/launch-readiness-2026-12-17.md` | 84 | Verk — product completion and launch readiness |
+| `docs/process/live-qa-log.md` | 117 | Live QA log — production-readiness pass (15 December 2026) |
+| `docs/process/plans/2026-11-13-verk-remaining-linear-features.md` | 168 | Remaining Linear features implementation plan |
+| `docs/process/roadmap-completion.md` | 32 | Twelve-month roadmap completion |
+| `docs/process/ship-plan.md` | 864 | Ship plan |
+| `docs/process/ship-report.md` | 3537 | Verk — Ship Readiness Report |
+| `docs/process/vision.md` | 88 | Verk — the founding vision |
+| `docs/reference/error-codes.md` | 41 | Error codes |
+| `docs/reference/rate-limits.md` | 44 | Rate limits |
+| `docs/runbooks/backup-restore.md` | 102 | Backup and restore |
+| `docs/runbooks/desktop-cutover.md` | 30 | Desktop Cutover and Rollback |
+| `docs/runbooks/incident-response.md` | 55 | Runbook — incident response |
+| `docs/runbooks/macos-signing.md` | 28 | macOS Signing and Notarization |
+| `docs/runbooks/secret-rotation.md` | 90 | Runbook — rotating secrets |
+| `docs/runbooks/windows-signing.md` | 20 | Windows Authenticode Signing |
+| `docs/slack-app-manifest.json` | 58 | slack-app-manifest.json |
+| `docs/status/DEVELOPMENT.md` | 70 | Desktop development report |
+| `docs/status/IMPLEMENTATION_PLAN.md` | 3237 | Verk development implementation plan |
+| `docs/status/IMPLEMENTATION_PROGRESS.md` | 66 | Verk development progress |
+| `docs/status/PROJECT_STATUS_REPORT.md` | 2121 | Verk project status report |
+| `docs/status/RELEASE_READINESS.md` | 135 | Release readiness |
+| `docs/status/audit-coverage.json` | 207 | audit-coverage.json |
+| `docs/status/audit-scope.json` | 44 | audit-scope.json |
+| `docs/status/evidence/accessibility.md` | 8 | Accessibility Evidence |
+| `docs/status/evidence/catalog.json` | 1077 | catalog.json |
+| `docs/status/evidence/catalog.schema.json` | 58 | catalog.schema.json |
+| `docs/status/evidence/hardening.md` | 17 | Hardening Evidence |
+| `docs/status/evidence/installer-smoke.md` | 13 | Installer Smoke Evidence |
+| `docs/status/implementation-plan.json` | 6548 | implementation-plan.json |
+| `docs/status/parity-ledger.json` | 22194 | parity-ledger.json |
+| `docs/status/parity-mapping.json` | 7377 | parity-mapping.json |
+| `docs/status/project-status.json` | 3023 | project-status.json |
+| `docs/status/reference/issue.json` | 39 | issue.json |
+| `docs/testing.md` | 123 | Testing |
+| `docs/troubleshooting.md` | 86 | Troubleshooting |
+| `docs/webhooks.md` | 185 | Webhooks |
+| `extensions/vscode/README.md` | 40 | Verk for VS Code |
+| `sdk/README.md` | 93 | Verk TypeScript SDK |

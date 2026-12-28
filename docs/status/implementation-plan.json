@@ -526,7 +526,7 @@
       "cargo run -p verk-cli -- export-types --check"
     ],
     "estimate": "M",
-    "source_feature": "F185 Close every legacy contract by test, reviewed replacement or accepted gap | G02 | G03 | G04 | inferred CI/CD"
+    "source_feature": "F185 Close every legacy contract by test, reviewed replacement or accepted gap | G02 | G03 | G04 | inferred CI/CD | F012 Validate status coverage and generated contracts in CI"
   },
   {
     "id": "T012",
@@ -698,7 +698,7 @@
       "bun run check:status-plan"
     ],
     "estimate": "M",
-    "source_feature": "F209 Nested knowledge, real-time editing, embeds and export | inferred Authorization and security"
+    "source_feature": "F209 Nested knowledge, real-time editing, embeds and export | inferred Authorization and security | F014 Concurrent application and agent edits"
   },
   {
     "id": "T016",
@@ -779,7 +779,7 @@
       "bun run --cwd ui test:e2e"
     ],
     "estimate": "M",
-    "source_feature": "F209 Nested knowledge, real-time editing, embeds and export | inferred Error handling"
+    "source_feature": "F209 Nested knowledge, real-time editing, embeds and export | inferred Error handling | F017 Live editing and convergence between two windows"
   },
   {
     "id": "T018",
@@ -1282,7 +1282,7 @@
       "bun run --cwd ui test:e2e"
     ],
     "estimate": "S",
-    "source_feature": "F054 CSP, native permissions and request throttling | F217 Visual consistency and inclusive states"
+    "source_feature": "F054 CSP, native permissions and request throttling | F217 Visual consistency and inclusive states | F037 Self-service password reset"
   },
   {
     "id": "T030",
@@ -4498,7 +4498,7 @@
       "bun run check:status-plan"
     ],
     "estimate": "L",
-    "source_feature": "F167 Authorization matrix across all credential, role, resource and transport combinations | inferred Authorization and security"
+    "source_feature": "F167 Authorization matrix across all credential, role, resource and transport combinations | inferred Authorization and security | F138 12 · Personal data export completeness and privacy | F139 12 · Erasure and successor ownership contract"
   },
   {
     "id": "T098",
@@ -5243,7 +5243,7 @@
       "bun run build:desktop"
     ],
     "estimate": "L",
-    "source_feature": "F176 Offline rollback, sidecar preservation and binary recovery | G12"
+    "source_feature": "F176 Offline rollback, sidecar preservation and binary recovery | G12 | F163 CLI restore over an existing offline installation"
   },
   {
     "id": "T112",

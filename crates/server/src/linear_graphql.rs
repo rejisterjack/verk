@@ -201,30 +201,62 @@ fn eq(filter: Option<EntityFilter>) -> Result<Option<String>> {
 fn cursor(scope: &str, index: usize) -> String {
     URL_SAFE_NO_PAD.encode(format!("{scope}:{index}"))
 }
-fn paging(first: Option<i32>, after: Option<String>, scope: &str) -> Result<(usize, usize)> {
-    let n = first.unwrap_or(50);
-    if !(1..=100).contains(&n) {
-        return Err("first must be between 1 and 100".into());
+struct PageArgs {
+    first: Option<i32>,
+    after: Option<String>,
+    last: Option<i32>,
+    before: Option<String>,
+}
+
+struct Window {
+    start: usize,
+    take: usize,
+    next: bool,
+}
+impl PageArgs {
+    fn window(&self, scope: &str, total: usize) -> Result<Window> {
+        if self.first.is_some() && self.last.is_some() {
+            return Err("Specify first or last, not both".into());
+        }
+        let n = self.first.or(self.last).unwrap_or(50);
+        if !(1..=100).contains(&n) {
+            return Err("Page size must be between 1 and 100".into());
+        }
+        let decode = |v: &String| {
+            URL_SAFE_NO_PAD
+                .decode(v)
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
+                .and_then(|v| {
+                    v.strip_prefix(&format!("{scope}:"))
+                        .and_then(|s| s.parse::<usize>().ok())
+                })
+                .filter(|x| (1..=total).contains(x))
+                .ok_or_else(|| async_graphql::Error::new("Invalid or out-of-scope cursor"))
+        };
+        let low = self.after.as_ref().map(decode).transpose()?.unwrap_or(0);
+        let high = self
+            .before
+            .as_ref()
+            .map(decode)
+            .transpose()?
+            .map_or(total, |pos| pos - 1);
+        if low > high {
+            return Err("Cursors out of order".into());
+        }
+        let take = (high - low).min(n as usize);
+        let backwards = self.last.is_some() || (self.first.is_none() && self.before.is_some());
+        let start = if backwards { high - take } else { low };
+        Ok(Window {
+            start,
+            take,
+            next: start + take < total,
+        })
     }
-    let start = match after {
-        None => 0,
-        Some(v) => URL_SAFE_NO_PAD
-            .decode(v)
-            .ok()
-            .and_then(|b| String::from_utf8(b).ok())
-            .and_then(|v| {
-                v.strip_prefix(&format!("{scope}:"))
-                    .and_then(|s| s.parse::<usize>().ok())
-            })
-            .filter(|x| *x <= 10_000_000)
-            .ok_or_else(|| async_graphql::Error::new("Invalid or out-of-scope cursor"))?,
-    };
-    Ok((start, n as usize))
 }
 async fn connection(
     ctx: &Context<'_>,
-    first: Option<i32>,
-    after: Option<String>,
+    args: PageArgs,
     filter: Option<IssueFilter>,
     team: Option<&str>,
     archived: bool,
@@ -250,8 +282,7 @@ async fn connection(
         ])
         .to_string(),
     );
-    let (start, n) = paging(first, after, &signature)?;
-    let mut offset = start;
+
     let mut out = Vec::new();
     let mut query = ListIssuesFilter {
         assignee_id: eq(f.assignee)?,
@@ -269,31 +300,35 @@ async fn connection(
         include_archived: Some(archived),
         ..Default::default()
     };
+    let mut segments = Vec::new();
+    let mut total = 0;
     for t in scope
         .teams
         .iter()
         .filter(|t| selected.as_ref().is_none_or(|id| id == &t.id))
     {
         let actor = scope.resolve(services, &t.id).await?;
-        if offset > 0 {
-            let count = issues::count_filtered_issues(&services.db, &actor, &query).await? as usize;
-            if offset >= count {
-                offset -= count;
-                continue;
-            }
-        }
-        query.limit = Some((n + 1 - out.len()) as i64);
-        query.offset = Some(offset as i64);
-        let list = issues::list_issues(&services.db, &actor, query.clone()).await?;
-        offset = 0;
-        if !list.is_empty() {
-            out.extend(convert(services, &actor, &Team::from(t), list).await?)
-        }
-        if out.len() > n {
-            break;
-        }
+        let count = issues::count_filtered_issues(&services.db, &actor, &query).await? as usize;
+        segments.push((t, actor, total..total + count));
+        total += count;
     }
-    let mut connection = Connection::new(start > 0, out.len() > n);
+    let Window {
+        start,
+        take: n,
+        next,
+    } = args.window(&signature, total)?;
+    for (t, actor, range) in segments {
+        let from = start.max(range.start);
+        let to = (start + n).min(range.end);
+        if from >= to {
+            continue;
+        }
+        query.limit = Some((to - from) as i64);
+        query.offset = Some((from - range.start) as i64);
+        let list = issues::list_issues(&services.db, &actor, query.clone()).await?;
+        out.extend(convert(services, &actor, &Team::from(t), list).await?);
+    }
+    let mut connection = Connection::new(start > 0, next);
     for (i, item) in out.into_iter().take(n).enumerate() {
         connection
             .edges
@@ -363,8 +398,7 @@ fn page<T: async_graphql::OutputType + serde::de::DeserializeOwned>(
     ctx: &Context<'_>,
     key: &str,
     rows: Vec<serde_json::Value>,
-    first: Option<i32>,
-    after: Option<String>,
+    args: PageArgs,
 ) -> Result<Connection<String, T>> {
     let scope = ctx.data::<Scope>()?;
     let signature = verk_domain::sha256_hex(
@@ -375,8 +409,12 @@ fn page<T: async_graphql::OutputType + serde::de::DeserializeOwned>(
         ])
         .to_string(),
     );
-    let (offset, take) = paging(first, after, &signature)?;
-    let mut connection = Connection::new(offset > 0, offset + take < rows.len());
+    let Window {
+        start: offset,
+        take,
+        next,
+    } = args.window(&signature, rows.len())?;
+    let mut connection = Connection::new(offset > 0, next);
     for (index, row) in rows.into_iter().enumerate().skip(offset).take(take) {
         connection
             .edges
@@ -389,8 +427,7 @@ async fn catalog<T: async_graphql::OutputType + serde::de::DeserializeOwned>(
     ctx: &Context<'_>,
     name: &str,
     team: Option<&str>,
-    first: Option<i32>,
-    after: Option<String>,
+    args: PageArgs,
 ) -> Result<Connection<String, T>> {
     let s = ctx.data::<AppServices>()?;
     let scope = ctx.data::<Scope>()?;
@@ -417,13 +454,7 @@ async fn catalog<T: async_graphql::OutputType + serde::de::DeserializeOwned>(
             }
         }
     }
-    page(
-        ctx,
-        &format!("{name}:{}", team.unwrap_or("*")),
-        rows,
-        first,
-        after,
-    )
+    page(ctx, &format!("{name}:{}", team.unwrap_or("*")), rows, args)
 }
 
 #[async_graphql::ComplexObject]
@@ -433,13 +464,19 @@ impl Issue {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, IssueLabel>> {
         page(
             ctx,
             &format!("labels:{}", self.id),
             self.label_nodes.clone(),
-            first,
-            after,
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
         )
     }
     async fn comments(
@@ -447,6 +484,8 @@ impl Issue {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, Comment>> {
         let s = ctx.data::<AppServices>()?;
         let actor = ctx.data::<Scope>()?.resolve(s, &self.team.id).await?;
@@ -454,8 +493,12 @@ impl Issue {
             ctx,
             &format!("comments:{}", self.id),
             issues::list_comments(&s.db, &actor, &self.id).await?,
-            first,
-            after,
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
         )
     }
     async fn children(
@@ -463,6 +506,8 @@ impl Issue {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, Issue>> {
         let filter = IssueFilter {
             parent: Some(EntityFilter {
@@ -473,7 +518,19 @@ impl Issue {
             }),
             ..Default::default()
         };
-        connection(ctx, first, after, Some(filter), Some(&self.team.id), false).await
+        connection(
+            ctx,
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
+            Some(filter),
+            Some(&self.team.id),
+            false,
+        )
+        .await
     }
 }
 #[async_graphql::ComplexObject]
@@ -483,8 +540,21 @@ impl Team {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, Project>> {
-        catalog(ctx, "projects", Some(&self.id), first, after).await
+        catalog(
+            ctx,
+            "projects",
+            Some(&self.id),
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
+        )
+        .await
     }
 
     async fn cycles(
@@ -492,8 +562,21 @@ impl Team {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, Cycle>> {
-        catalog(ctx, "cycles", Some(&self.id), first, after).await
+        catalog(
+            ctx,
+            "cycles",
+            Some(&self.id),
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
+        )
+        .await
     }
 
     async fn labels(
@@ -501,8 +584,21 @@ impl Team {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, IssueLabel>> {
-        catalog(ctx, "labels", Some(&self.id), first, after).await
+        catalog(
+            ctx,
+            "labels",
+            Some(&self.id),
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
+        )
+        .await
     }
 
     async fn states(
@@ -510,22 +606,42 @@ impl Team {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, WorkflowState>> {
-        catalog(ctx, "states", Some(&self.id), first, after).await
+        catalog(
+            ctx,
+            "states",
+            Some(&self.id),
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
+        )
+        .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn issues(
         &self,
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
         filter: Option<IssueFilter>,
         include_archived: Option<bool>,
     ) -> Result<Connection<String, Issue>> {
         connection(
             ctx,
-            first,
-            after,
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
             filter,
             Some(&self.id),
             include_archived.unwrap_or(false),
@@ -541,8 +657,21 @@ impl Query {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, Project>> {
-        catalog(ctx, "projects", None, first, after).await
+        catalog(
+            ctx,
+            "projects",
+            None,
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
+        )
+        .await
     }
 
     async fn cycles(
@@ -550,8 +679,21 @@ impl Query {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, Cycle>> {
-        catalog(ctx, "cycles", None, first, after).await
+        catalog(
+            ctx,
+            "cycles",
+            None,
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
+        )
+        .await
     }
 
     async fn issue_labels(
@@ -559,8 +701,21 @@ impl Query {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, IssueLabel>> {
-        catalog(ctx, "labels", None, first, after).await
+        catalog(
+            ctx,
+            "labels",
+            None,
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
+        )
+        .await
     }
 
     async fn workflow_states(
@@ -568,8 +723,21 @@ impl Query {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, WorkflowState>> {
-        catalog(ctx, "states", None, first, after).await
+        catalog(
+            ctx,
+            "states",
+            None,
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
+        )
+        .await
     }
 
     async fn viewer(&self, ctx: &Context<'_>) -> Result<User> {
@@ -585,11 +753,30 @@ impl Query {
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
     ) -> Result<Connection<String, Team>> {
         let scope = ctx.data::<Scope>()?;
-        let signature = verk_domain::sha256_hex(&format!("teams:{}", scope.auth.principal.user_id));
-        let (start, n) = paging(first, after, &signature)?;
-        let mut result = Connection::new(start > 0, start + n < scope.teams.len());
+        let signature = verk_domain::sha256_hex(
+            &serde_json::json!([
+                "teams",
+                scope.auth.principal.user_id,
+                scope.teams.iter().map(|t| &t.id).collect::<Vec<_>>()
+            ])
+            .to_string(),
+        );
+        let Window {
+            start,
+            take: n,
+            next,
+        } = PageArgs {
+            first,
+            after,
+            last,
+            before,
+        }
+        .window(&signature, scope.teams.len())?;
+        let mut result = Connection::new(start > 0, next);
         for (i, t) in scope.teams.iter().enumerate().skip(start).take(n) {
             result
                 .edges
@@ -605,18 +792,25 @@ impl Query {
             .find(|t| t.id == id)
             .map(Team::from))
     }
+    #[allow(clippy::too_many_arguments)]
     async fn issues(
         &self,
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        last: Option<i32>,
+        before: Option<String>,
         filter: Option<IssueFilter>,
         include_archived: Option<bool>,
     ) -> Result<Connection<String, Issue>> {
         connection(
             ctx,
-            first,
-            after,
+            PageArgs {
+                first,
+                after,
+                last,
+                before,
+            },
             filter,
             None,
             include_archived.unwrap_or(false),

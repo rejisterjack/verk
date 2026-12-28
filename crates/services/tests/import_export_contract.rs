@@ -461,6 +461,7 @@ async fn archive_round_trip_has_hashes_owner_guard_and_enforced_expiry() {
     let bytes = archive::download(&app.db, &app.storage, &actor, id)
         .await
         .unwrap();
+    verify_metered_restore(&bytes).await;
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
     assert_eq!(manifest["summary"]["issues"], 1);
@@ -521,4 +522,138 @@ async fn archive_round_trip_has_hashes_owner_guard_and_enforced_expiry() {
         .await
         .unwrap();
     assert!(app.storage.get(&key).await.is_err());
+}
+
+async fn configure_usage(app: &AppServices, actor: &TeamActor, cap: i64, bytes: i64) {
+    let limits = serde_json::from_value(
+        serde_json::json!({"enforcementEnabled":true,"maxIssues":cap,"maxStorageBytes":bytes}),
+    )
+    .unwrap();
+    verk_services::entitlements::set_limits(&app.db, &actor.principal, &actor.workspace_id, limits)
+        .await
+        .unwrap();
+}
+
+async fn metered(app: &AppServices, actor: &TeamActor) -> Value {
+    verk_services::entitlements::usage(&app.db, &actor.principal, &actor.workspace_id)
+        .await
+        .unwrap()
+}
+
+async fn verify_metered_restore(bytes: &[u8]) {
+    use verk_services::import_export::restore::restore;
+    let (app, actor, team) = admin_fixture("meter").await;
+    let db = &app.db;
+    configure_usage(&app, &actor, 1, 7).await;
+    assert!(matches!(
+        restore(db, &app.storage, &actor, bytes.to_vec(), None).await,
+        Err(DomainError::Forbidden(_))
+    ));
+    let empty = metered(&app, &actor).await;
+    assert_eq!(empty["used"]["issues"], 0);
+    assert_eq!(empty["periods"], serde_json::json!([]));
+    configure_usage(&app, &actor, 1, 8).await;
+    let preview = restore(db, &app.storage, &actor, bytes.to_vec(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        metered(&app, &actor).await["periods"],
+        serde_json::json!([])
+    );
+    let confirm = Some(preview["sha256"].as_str().unwrap());
+    let applied = restore(db, &app.storage, &actor, bytes.to_vec(), confirm)
+        .await
+        .unwrap();
+    assert_eq!(applied["applied"], true);
+    let replay = restore(db, &app.storage, &actor, bytes.to_vec(), confirm)
+        .await
+        .unwrap();
+    assert_eq!(replay["replayed"], true);
+    let usage = metered(&app, &actor).await;
+    assert_eq!(usage["used"]["storageBytes"], 8);
+    assert_eq!(usage["used"]["issues"], 1);
+    let restored_name: String = sqlx::query_scalar(r#"SELECT name FROM "Attachment""#)
+        .fetch_one(db.reader())
+        .await
+        .unwrap();
+    assert_eq!(restored_name, "test.txt");
+    let periods = usage["periods"].as_array().unwrap();
+    assert_eq!(periods.len(), 2);
+    assert!(
+        periods
+            .iter()
+            .any(|v| v["metric"] == "storageBytes" && v["added"] == 8)
+    );
+    assert!(
+        periods
+            .iter()
+            .any(|v| v["metric"] == "issues" && v["added"] == 1)
+    );
+    let id: String = sqlx::query_scalar(r#"SELECT id FROM "Issue" WHERE "teamId"=$1"#)
+        .bind(&team)
+        .fetch_one(db.reader())
+        .await
+        .unwrap();
+    let add = || {
+        verk_services::issues::create_attachment_record(
+            db,
+            &actor,
+            &id,
+            "b.txt",
+            "/api/files/b.txt",
+            8,
+            "text/plain",
+            false,
+        )
+    };
+    assert!(matches!(add().await, Err(DomainError::Forbidden(_))));
+    // Model a completed purge. Historical additions stay immutable.
+    sqlx::query(r#"DELETE FROM "Attachment" WHERE "issueId"=$1"#)
+        .bind(&id)
+        .execute(db.reader())
+        .await
+        .unwrap();
+    let freed = metered(&app, &actor).await;
+    assert_eq!(freed["used"]["storageBytes"], 0);
+    assert_eq!(freed["periods"], usage["periods"]);
+    add().await.unwrap();
+    let restored = metered(&app, &actor).await;
+    assert_eq!(restored["used"]["storageBytes"], 8);
+    assert_eq!(
+        restored["periods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["metric"] == "storageBytes")
+            .map(|v| v["added"].as_i64().unwrap())
+            .sum::<i64>(),
+        16
+    );
+}
+
+#[tokio::test]
+async fn metered_csv_import_rolls_back_and_deduplicates_at_capacity() {
+    let (app, actor, _) = admin_fixture("meters").await;
+    let csv = "ID,Title,Status\nS-1,First,Todo\nS-2,Second,Todo\n";
+    configure_usage(&app, &actor, 1, 0).await;
+    assert!(matches!(
+        import_csv_issues(&app.db, &actor, csv, false).await,
+        Err(DomainError::Forbidden(_))
+    ));
+    assert_eq!(
+        metered(&app, &actor).await["periods"],
+        serde_json::json!([])
+    );
+    configure_usage(&app, &actor, 2, 0).await;
+    let first = import_csv_issues(&app.db, &actor, csv, false)
+        .await
+        .unwrap();
+    assert_eq!(first["created"], 2);
+    let replay = import_csv_issues(&app.db, &actor, csv, false)
+        .await
+        .unwrap();
+    assert_eq!(replay["skipped"], 2);
+    let usage = metered(&app, &actor).await;
+    assert_eq!(usage["used"]["issues"], 2);
+    assert_eq!(usage["periods"][0]["added"], 2);
 }

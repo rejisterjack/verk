@@ -147,6 +147,18 @@ async fn loopback_auth_and_zero_secret_diagnostics_audit() {
         wh_secret.as_str(),
     ];
 
+    services
+        .storage
+        .put(&format!("teams/{tid}/probe.txt"), b"abc")
+        .await
+        .unwrap();
+    services
+        .storage
+        .put(&format!("teams/{tid}extra/other.txt"), b"foreign")
+        .await
+        .unwrap();
+    assert_eq!(services.storage.total_bytes().await.unwrap(), 10);
+
     // Inspect diagnostics JSON
     let (st, _, diag_bytes) = call_raw(
         &app,
@@ -159,6 +171,7 @@ async fn loopback_auth_and_zero_secret_diagnostics_audit() {
     assert_eq!(st, StatusCode::OK);
     let diag_str = String::from_utf8(diag_bytes).unwrap();
     let diagnostics: Value = serde_json::from_str(&diag_str).unwrap();
+    assert_eq!(diagnostics["storage"]["bytes"], 3);
     assert!(diagnostics["storage"].get("root").is_none());
     assert!(!diag_str.contains("verk/test/"));
     for secret in forbidden_secrets {
@@ -192,9 +205,14 @@ async fn loopback_auth_and_zero_secret_diagnostics_audit() {
     .await;
     assert_eq!(st, StatusCode::OK);
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).unwrap();
+    assert_eq!(archive.len(), 1);
     let mut entry = archive.by_name("diagnostics.json").unwrap();
     let mut content = String::new();
     entry.read_to_string(&mut content).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&content).unwrap()["storageBytes"],
+        3
+    );
     assert!(!content.contains("verk/test/"));
     for secret in forbidden_secrets {
         assert!(

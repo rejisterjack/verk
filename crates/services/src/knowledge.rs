@@ -577,7 +577,7 @@ pub(crate) async fn write_document_tx(
         return Err(DomainError::forbidden("Document edit access required"));
     }
     let current: Option<(String, String, String, i64, Option<String>)> = sqlx::query_as(
-        r#"SELECT "title", "body", "lifecycle", "revision", "projectId" FROM "Document" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
+        r#"SELECT "title", "body", "lifecycle", "revision", "projectId" FROM "Document" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL FOR UPDATE"#,
     )
     .bind(doc_id)
     .bind(&actor.team_id)
@@ -615,7 +615,7 @@ pub(crate) async fn write_document_tx(
     let rev_id = new_id();
     let now = now_ms();
 
-    sqlx::query(
+    let updated = sqlx::query(
         r#"
         UPDATE "Document"
         SET "title" = $1, "body" = $2, "revision" = $3, "updatedById" = $4, "updatedAt" = $5,
@@ -636,6 +636,9 @@ pub(crate) async fn write_document_tx(
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if updated.rows_affected() != 1 {
+        return Err(DomainError::conflict("Document changed during save", None));
+    }
 
     sqlx::query(
         r#"
