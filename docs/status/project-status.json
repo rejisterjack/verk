@@ -4,61 +4,64 @@
     "phase": 0,
     "status": "Done",
     "evidence": [
-      "docs/decisions/0028-rust-desktop-rewrite.md:26-50",
       "Cargo.toml:1-14",
-      "§4 V1"
+      "docs/decisions/0028-rust-desktop-rewrite.md:26-50",
+      "README.md:12",
+      "git rev-parse v0.1.0-reference^{} → aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:7"
+    "source_doc": "docs/desktop-plan.md:12"
   },
   {
     "feature": "Freeze a runnable tagged comparison baseline",
     "phase": 0,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "docs/status/audit-scope.json:9-15",
-      "§4 V1",
-      "docs/status/DEVELOPMENT.md:1"
+      "scripts/capture-reference-issue.mts:1-40",
+      "docs/status/reference/issue.json:1-39",
+      "git rev-parse v0.1.0-reference^{} → aa58159c0d6cd5de8fc0dce8e6fab019a830ca4e"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:7"
+    "missing": "The tag resolves and one fixture exists. A running reference environment and a reproducible full replay remain unverified.",
+    "source_doc": "docs/desktop-plan.md:12 · docs/status/IMPLEMENTATION_PLAN.md:219"
   },
   {
     "feature": "Record scope, input files, baseline digest and mobile decision",
     "phase": 1,
     "status": "Done",
     "evidence": [
-      "docs/status/audit-scope.json:1-21",
-      "docs/status/implementation-plan.json:6-18"
+      "docs/status/audit-scope.json:1-23",
+      "scripts/check-reference-inventory.mts:1-18"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:29 (FND-001)"
+    "source_doc": "docs/desktop-plan.md:46"
   },
   {
     "feature": "Inventory pages, handlers, actions, tools, jobs, events and both schemas",
     "phase": 1,
     "status": "Done",
     "evidence": [
-      "docs/parity.md:3-21",
-      "scripts/generate-parity-ledger.mts:1-35",
-      "docs/status/parity-mapping.json:1-9",
-      "§4 V7",
-      "docs/status/DEVELOPMENT.md:1"
+      "scripts/check-reference-inventory.mts:9-18,66-88",
+      "scripts/compare-schema.mts:8-47",
+      "scripts/compare-postgres.mts:13-54",
+      "crates/db/src/pool.rs:11-17",
+      ".github/workflows/desktop.yml:129-158",
+      "bun scripts/check-reference-inventory.mts → 952 matches",
+      "bun scripts/compare-postgres.mts → 139 models and 1,374 columns across five migrations"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:43 · docs/status/IMPLEMENTATION_PLAN.md:73 (FND-003)"
+    "source_doc": "docs/desktop-plan.md:46 · docs/status/IMPLEMENTATION_PLAN.md:240,1476"
   },
   {
     "feature": "Build and test a deterministic current Axum catalog",
     "phase": 1,
     "status": "Done",
     "evidence": [
-      "crates/server/src/lib.rs:30-38",
-      "crates/server/src/route_catalog.rs:123-306",
-      "crates/server/tests/route_catalog.rs:6-32"
+      "crates/server/src/lib.rs:36-41",
+      "crates/server/src/route_catalog.rs:71-125,489",
+      "crates/server/tests/route_catalog.rs:6-39"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:51 (FND-002)"
+    "source_doc": "docs/desktop-plan.md:46 · README.md:33-39"
   },
   {
     "feature": "Pin and validate the licensed external GraphQL fixture",
@@ -66,217 +69,208 @@
     "status": "Done",
     "evidence": [
       "crates/services/tests/linear_contract.rs:11-20",
-      "crates/services/tests/fixtures/linear/README.md:1-15"
+      "crates/services/tests/fixtures/linear/README.md:1-20",
+      "sdk/linear-documents.test.ts:1-9"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:162 (FND-007)"
+    "source_doc": "docs/desktop-plan.md:46 · crates/services/tests/fixtures/linear/README.md:1-20"
   },
   {
     "feature": "Run component tests under Vitest and jsdom",
     "phase": 1,
     "status": "Done",
     "evidence": [
-      "ui/package.json:9-14",
-      "ui/vitest.config.ts:1-11",
-      "ui/src/App.test.tsx:1",
-      "§4 V5"
+      "ui/vitest.config.ts:1-15",
+      "ui/package.json:10-14",
+      "ui/src/components/GitHubIntegrationPanel.test.tsx:1-32",
+      "Vitest → 17 passed in 7 files"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:185 (FND-008)"
+    "source_doc": "docs/desktop-plan.md:46 · docs/cloud.md:47"
   },
   {
     "feature": "Start an isolated browser database and exercise onboarding",
     "phase": 1,
     "status": "Done",
     "evidence": [
-      "ui/playwright.config.ts:8-39",
+      "ui/playwright.config.ts:9-42",
+      "crates/cli/src/main.rs:117-126",
+      "crates/db/src/pool.rs:260-275",
       "ui/e2e/global.setup.ts:4-17",
-      "ui/e2e/smoke.spec.ts:3",
-      "§4 V6"
+      "ui/e2e/smoke.spec.ts:3"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:208 (FND-009)"
+    "source_doc": "docs/desktop-plan.md:46 · docs/status/IMPLEMENTATION_PLAN.md:381"
   },
   {
     "feature": "Dual-target HTTP, GraphQL, MCP and browser conformance harness",
     "phase": 1,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/tests/surface_parity.rs:181",
-      "crates/server/tests/graphql_contract.rs:56",
-      "crates/server/tests/mcp_contract.rs:119",
-      "ui/playwright.config.ts:9",
-      "§4 V2",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/tests/surface_parity.rs:160-181",
+      "ui/e2e/conformance.spec.ts:5-64",
+      "ui/playwright.config.ts:9-16"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:44-48"
+    "missing": "The harness targets the current isolated server. Matched authenticated runs against the tag across four transports are absent.",
+    "source_doc": "docs/desktop-plan.md:46 · docs/status/IMPLEMENTATION_PLAN.md:279,1476"
   },
   {
     "feature": "Record fixed legacy HTTP requests and responses",
     "phase": 1,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "§4 V2",
-      "docs/parity.md:3-5",
-      "docs/status/DEVELOPMENT.md:1"
+      "docs/status/reference/issue.json:1-39",
+      "scripts/capture-reference-issue.mts:125-194"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:49"
+    "missing": "Only one stored reference fixture under docs/status/reference. The plan requires 307 routes including denial and conflict responses.",
+    "source_doc": "docs/desktop-plan.md:46 · docs/status/IMPLEMENTATION_PLAN.md:300"
   },
   {
     "feature": "Capture every reference page in both themes",
     "phase": 1,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "§4 V2",
+      "ui/e2e/accessibility.spec.ts:58-70",
       "ui/playwright.config.ts:18-23",
-      "docs/status/DEVELOPMENT.md:1"
+      "docs/desktop-plan.md:55",
+      "git ls-files docs/screenshots → 14 files, 0 under reference/"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:50"
+    "missing": "14 tracked screenshots, zero in screenshots/reference. The 99-page two-theme baseline is missing.",
+    "source_doc": "docs/desktop-plan.md:46 · docs/status/IMPLEMENTATION_PLAN.md:321"
   },
   {
     "feature": "Validate status coverage and generated contracts in CI",
     "phase": 1,
     "status": "Done",
     "evidence": [
-      "scripts/check-status-plan-coverage.mts:20-39",
-      "scripts/check-contract-drift.mts:81-89",
-      ".github/workflows/desktop.yml:17-18",
-      "§4 V10",
-      "scripts/check-status-plan-coverage.mts:97-106",
-      "docs/status/DEVELOPMENT.md:1"
+      ".github/workflows/desktop.yml:20-31",
+      "scripts/check-contract-drift.mts:12-39",
+      "sdk/operation-cases.ts:1-128",
+      "sdk/operations.test.ts:5-71",
+      "crates/server/tests/openapi_contract.rs:72-102",
+      "bun run contracts:check → exit 0, UI and SDK match fresh export"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:232 (FND-010) · docs/status/IMPLEMENTATION_PLAN.md:140 (FND-006)"
+    "source_doc": "docs/desktop-plan.md:46 · docs/status/IMPLEMENTATION_PLAN.md:360"
   },
   {
     "feature": "Prove sign-in, list, create, move and MCP through the actual shell",
     "phase": 2,
-    "status": "Done",
+    "status": "Unknown",
     "evidence": [
-      "crates/desktop/src/lib.rs:749-758",
+      "crates/desktop/src/lib.rs:960-987",
       "ui/e2e/smoke.spec.ts:3",
-      "ui/e2e/workspace.spec.ts:31",
       "crates/server/tests/surface_parity.rs:181",
-      "docs/status/DEVELOPMENT.md:1"
+      "scripts/desktop-smoke.mts:24-36"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:56"
+    "missing": "Browser, service and health checks are separate. No packaged shell sign-in through MCP transcript was found.",
+    "source_doc": "docs/desktop-plan.md:59"
   },
   {
     "feature": "Concurrent application and agent edits",
     "phase": 2,
     "status": "Done",
     "evidence": [
-      "crates/server/tests/hardening.rs:29,75,100",
-      "§4 V4",
-      "crates/server/tests/hardening.rs:75",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/tests/hardening.rs:25-29,75,100",
+      "crates/services/src/issues.rs:1164-1178",
+      "crates/services/src/knowledge.rs:579-608,618-664",
+      "crates/server/tests/knowledge_contract.rs:268-306",
+      "crates/domain/src/error.rs:72-98",
+      "cargo test -p verk-server --test knowledge_contract → 2 passed"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:60"
+    "source_doc": "docs/desktop-plan.md:59 · docs/decisions/0029-personal-postgres.md:13"
   },
   {
     "feature": "Windows parser and ranked 100k-issue search",
     "phase": 2,
     "status": "Done",
     "evidence": [
-      "crates/domain/src/search.rs:19,75",
-      "crates/server/tests/views_search_contract.rs:201",
-      "crates/server/tests/perf_budget.rs:38",
-      "§4 V4",
-      "crates/server/tests/hardening.rs:75",
-      "crates/server/tests/perf_budget.rs:104",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/domain/src/search.rs:19-75",
+      "crates/services/src/views_search.rs:967-981,1053,1168",
+      "crates/server/tests/perf_budget.rs:126-238",
+      "Windows PostgreSQL 16 scale run → 100,000 issues, correct title ranking, search p95 18 ms"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:61"
+    "source_doc": "docs/desktop-plan.md:59 · docs/status/IMPLEMENTATION_PLAN.md:547"
   },
   {
     "feature": "WebView and browser passkey registration and login",
     "phase": 2,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:128-135,279-295",
-      "ui/src/pages/AuthPages.tsx:94",
-      "§4 V2",
-      "crates/services/src/federated_auth.rs:1",
-      "crates/server/tests/phase4_completion_contract.rs:36",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:394-403",
+      "crates/services/src/passkeys.rs:116,204,376,481",
+      "crates/desktop/src/lib.rs:647",
+      "crates/server/src/setup.rs:150-155",
+      "ui/src/App.tsx:114-119"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:62 · docs/status/IMPLEMENTATION_PLAN.md:771 (BE-013)"
+    "missing": "Handoff and browser ceremonies exist in test mode. Personal mode blocks the routes. No physical authenticator trial.",
+    "source_doc": "docs/desktop-plan.md:59 · docs/status/IMPLEMENTATION_PLAN.md:410,428,469,2475"
   },
   {
     "feature": "Live editing and convergence between two windows",
     "phase": 2,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:303",
-      "crates/server/src/collab.rs:76-99",
-      "crates/services/src/knowledge.rs:801",
-      "ui/src/pages/DocsAndCyclesPages.tsx:113",
-      "§4 V2",
-      "crates/server/src/collab.rs:1",
-      "ui/src/pages/DocsAndCyclesPages.tsx:97",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:353",
+      "crates/server/src/collab.rs:37-110",
+      "crates/services/src/knowledge.rs:1196,1242-1277",
+      "ui/src/lib/collaboration.ts:41-110",
+      "ui/e2e/knowledge.spec.ts:4-82",
+      "Playwright knowledge.spec.ts → 3 passed, including a lost update before server receipt"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:63"
+    "source_doc": "docs/desktop-plan.md:59"
   },
   {
     "feature": "SAML test IdP login and tamper rejection",
     "phase": 2,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:243",
-      "crates/services/src/webhooks_inbound.rs:824-835",
-      "crates/server/src/rest_inbound.rs:379",
-      "crates/services/src/federated_auth.rs:1",
-      "crates/server/tests/phase4_completion_contract.rs:36",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:370-372",
+      "crates/services/src/federated_auth.rs:97,191,476",
+      "crates/server/src/setup.rs:150-155"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:64 · docs/status/IMPLEMENTATION_PLAN.md:771 (BE-013) · .kilo/plans/1798207940609-complete-phases-4-7.md:87-95"
+    "missing": "SAML handlers exist behind the personal auth deny rule. No current IdP success and tamper trial.",
+    "source_doc": "docs/desktop-plan.md:59 · docs/status/IMPLEMENTATION_PLAN.md:505,1579,2475"
   },
   {
     "feature": "Clean Windows install, launch and uninstall trial",
     "phase": 2,
-    "status": "Done",
+    "status": "Unknown",
     "evidence": [
-      "docs/status/evidence/installer-smoke.md:3-5",
-      ".github/workflows/release-desktop.yml:42-55",
-      "docs/status/DEVELOPMENT.md:1"
+      "scripts/desktop-smoke.mts:24-32",
+      "scripts/installer-matrix.mts:1-21",
+      "docs/status/evidence/installer-smoke.md:5-13"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:65"
+    "missing": "The recorded checks cover helpers. A clean Windows installation, launch and uninstall log for HEAD could not be located.",
+    "source_doc": "docs/desktop-plan.md:59"
   },
   {
     "feature": "First Vite page visual equivalence",
     "phase": 2,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/playwright.config.ts:18-23",
-      "§4 V2",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/pages/AuthPages.tsx:153,314-319",
+      "ui/e2e/accessibility.spec.ts:58-70",
+      "ui/src/components/CloudGate.tsx:51",
+      "git ls-files docs/screenshots → 14 files, 0 under reference/"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:66"
+    "missing": "Accessibility coverage exists. No reference images or approved visual differences for both themes and the new setup page.",
+    "source_doc": "docs/desktop-plan.md:59 · docs/status/IMPLEMENTATION_PLAN.md:567"
   },
   {
     "feature": "Large list, board and activity stress trial",
     "phase": 2,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/tests/perf_budget.rs:11,38,74,85",
-      "docs/status/evidence/hardening.md:19",
-      "crates/server/tests/perf_budget.rs:104",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/tests/perf_budget.rs:126-238",
+      "ui/src/pages/IssuesPage.tsx:183,907,1105",
+      "PostgreSQL 16 scale run → list p95 21 ms, board query p95 16 ms"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:67"
+    "missing": "The 100k-issue and million-activity database run passed. Native WebView rendering and activity navigation at this scale remain unmeasured.",
+    "source_doc": "docs/desktop-plan.md:59 · docs/status/IMPLEMENTATION_PLAN.md:527"
   },
   {
     "feature": "Six-crate Rust workspace and Windows/Linux check definitions",
@@ -284,81 +278,76 @@
     "status": "Done",
     "evidence": [
       "Cargo.toml:1-14",
-      ".github/workflows/desktop.yml:85-97",
-      "crates/server/src/lib.rs:30",
-      "crates/desktop/src/lib.rs:631",
-      "crates/cli/src/main.rs:81",
-      ".github/workflows/desktop.yml:112-140",
-      ".github/workflows/desktop.yml:88",
-      "docs/status/DEVELOPMENT.md:1"
+      ".github/workflows/desktop.yml:127-163,178-208"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:75"
+    "source_doc": "docs/desktop-plan.md:78"
   },
   {
-    "feature": "SQLite bootstrap, checksummed migrations, constraints and FTS5",
+    "feature": "PostgreSQL 16+ direct connection, TLS, notification probe and checksummed schema bootstrap",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/db/migrations/0001_initial.sql:1",
-      "crates/db/src/pool.rs:91-146",
-      "crates/db/tests/phase3_db.rs:14-58",
-      "crates/db/tests/migration_upgrade.rs:54"
+      "crates/db/src/pool.rs:11-16,33-66,135-169,180-217",
+      "crates/db/tests/migration_upgrade.rs:3-73",
+      "crates/db/postgres/0001_initial.sql:1-16"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:76"
+    "source_doc": "docs/cloud.md:13 · docs/decisions/0029-personal-postgres.md:7"
   },
   {
     "feature": "Full equivalence with the old schema",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/db/tests/phase3_db.rs:35-55",
-      "crates/db/tests/migration_upgrade.rs:69",
-      "docs/status/DEVELOPMENT.md:1"
+      "scripts/compare-schema.mts:50-95,149-202",
+      "scripts/compare-postgres.mts:17-118",
+      "crates/db/tests/migration_upgrade.rs:3-63",
+      "crates/db/tests/phase3_db.rs:14,359",
+      "bun scripts/compare-postgres.mts → 139 models, 1,374 defaults, 341 indexes, 263 relations, 46 enums, 4 raw checks, 10 probes"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:76"
+    "source_doc": "docs/desktop-plan.md:78 · docs/status/IMPLEMENTATION_PLAN.md:593"
   },
   {
-    "feature": "Empty first launch and registration bootstrap",
+    "feature": "Empty install, owner bootstrap, storage authorization and first-team onboarding",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/db/src/pool.rs:233",
-      "crates/services/src/lib.rs:52-68",
-      "crates/services/src/auth.rs:64",
-      "ui/e2e/global.setup.ts:9-14",
-      "§4 V2"
+      "crates/services/src/cloud.rs:141-189,213-252",
+      "crates/server/src/setup.rs:105-118,228-249",
+      "ui/src/components/CloudGate.tsx:51-81,170-181",
+      "ui/src/pages/AuthPages.tsx:427-454",
+      "crates/db/postgres/0001_initial.sql:20"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-user-guide.md:10"
+    "source_doc": "docs/cloud.md:3 · docs/cloud.md:5"
   },
   {
-    "feature": "Foreign keys, WAL, ten-second wait, readers, serialized immediate writes and rollback",
+    "feature": "PostgreSQL transaction commit, rollback, cancellation and row locking",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/db/src/pool.rs:91-146,188-227",
-      "crates/db/tests/phase3_db.rs:168",
-      "crates/server/tests/hardening.rs:29"
+      "crates/db/src/pool.rs:79-99,290-318",
+      "crates/db/tests/phase3_db.rs:329,549",
+      "crates/services/src/issues.rs:1164-1178"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:77"
+    "source_doc": "docs/cloud.md:19 · docs/decisions/0029-personal-postgres.md:13"
   },
   {
-    "feature": "Issue and document revision conflict detection",
+    "feature": "Reject stale issue and document revisions already visible at read time",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/server/src/rest.rs:471-515",
-      "crates/services/src/issues.rs:668",
-      "crates/services/src/knowledge.rs:422",
-      "crates/server/tests/surface_parity.rs:181",
-      "crates/server/tests/knowledge_contract.rs:20"
+      "crates/server/src/rest.rs:509-549,1243-1263",
+      "crates/services/src/issues.rs:1164-1178",
+      "crates/services/src/knowledge.rs:542-547,592-607",
+      "crates/server/src/extractors.rs:135",
+      "crates/domain/src/error.rs:72-98"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:77"
+    "source_doc": "docs/desktop-plan.md:82"
   },
   {
     "feature": "Open and close workflow history on issue transitions",
@@ -366,74 +355,78 @@
     "status": "Done",
     "evidence": [
       "crates/db/src/triggers.rs:10",
-      "crates/services/src/issues.rs:889",
-      "crates/db/tests/phase3_db.rs:194"
+      "crates/services/src/issues.rs:818,1404",
+      "crates/services/src/agents.rs:165",
+      "crates/db/postgres/0001_initial.sql:1852"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:79"
+    "source_doc": "docs/desktop-plan.md:83"
   },
   {
     "feature": "Record cycle membership, scope and estimate changes",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/db/src/triggers.rs:186",
-      "crates/services/src/issues.rs:589,917",
-      "crates/services/src/planning_extra.rs:229",
-      "crates/db/tests/phase3_db.rs:194"
+      "crates/db/src/triggers.rs:188",
+      "crates/services/src/issues.rs:844,1432,1571",
+      "crates/services/src/agents.rs:180",
+      "crates/db/postgres/0001_initial.sql:1542"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:80"
+    "source_doc": "docs/desktop-plan.md:84"
   },
   {
     "feature": "Reset issue triage clock at queue boundaries",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/db/src/triggers.rs:457",
-      "crates/services/src/issues.rs:768",
-      "crates/db/tests/phase3_db.rs:194"
+      "crates/db/src/triggers.rs:460",
+      "crates/services/src/issues.rs:1267",
+      "crates/db/tests/phase3_db.rs:355",
+      "crates/db/postgres/0001_initial.sql:459"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:81"
+    "source_doc": "docs/desktop-plan.md:85"
   },
   {
     "feature": "Group notifications by thread",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/db/src/triggers.rs:483",
-      "crates/services/src/customers_inbox.rs:1044,1226",
-      "crates/db/tests/phase3_db.rs:194"
+      "crates/db/src/triggers.rs:486",
+      "crates/services/src/customers_inbox.rs:1114-1142",
+      "crates/db/tests/phase3_db.rs:355",
+      "crates/db/postgres/0001_initial.sql:591"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:82"
+    "source_doc": "docs/desktop-plan.md:86"
   },
   {
     "feature": "Revoke progress links on target archival or deletion",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/db/src/triggers.rs:517",
-      "crates/services/src/issues.rs:982,1032",
-      "crates/services/src/planning.rs:444",
-      "crates/services/src/customers_inbox.rs:308"
+      "crates/db/src/triggers.rs:520",
+      "crates/services/src/issues.rs:1565,1615",
+      "crates/services/src/planning.rs:487-512",
+      "crates/services/src/customers_inbox.rs:298-325",
+      "crates/db/postgres/0001_initial.sql:910"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:83"
+    "source_doc": "docs/desktop-plan.md:87"
   },
   {
     "feature": "Maintain and repair the FTS projection",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/db/src/triggers.rs:569",
-      "crates/services/src/views_search.rs:1136,1221",
-      "crates/services/src/events.rs:217",
-      "crates/services/tests/jobs_contract.rs:139"
+      "crates/db/src/triggers.rs:572,604",
+      "crates/services/src/views_search.rs:1327,1349,1411,1936",
+      "crates/services/src/jobs.rs:608",
+      "crates/db/postgres/0001_initial.sql:4076"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:84"
+    "source_doc": "docs/desktop-plan.md:88"
   },
   {
     "feature": "Domain errors, HTTP translation, structured logging and data folders",
@@ -441,1788 +434,1852 @@
     "status": "Done",
     "evidence": [
       "crates/domain/src/error.rs:72-98",
-      "crates/server/src/extractors.rs:19-33",
-      "crates/services/src/config.rs:121-144",
-      "crates/desktop/src/lib.rs:632-637",
-      "crates/services/src/lib.rs:52"
+      "crates/server/src/extractors.rs:14-33",
+      "crates/server/src/lib.rs:50-61",
+      "crates/services/src/config.rs:1-45",
+      "crates/desktop/src/lib.rs:940-956"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:85"
+    "source_doc": "docs/desktop-plan.md:78 · docs/desktop-plan.md:90"
   },
   {
-    "feature": "Password registration, login, logout, sessions and password changes",
+    "feature": "Google desktop sign-in with PKCE, verified owner, session and disconnect",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:128-134",
-      "crates/services/src/auth.rs:64,150,268,746",
-      "ui/src/pages/AuthPages.tsx:109,227",
-      "ui/src/pages/AccountPage.tsx:26"
+      "ui/src/components/CloudGate.tsx:65-104",
+      "crates/server/src/setup.rs:190-217,228-267",
+      "crates/services/src/google.rs:47-125",
+      "crates/services/src/cloud.rs:129-160,234-264",
+      "crates/services/src/auth.rs:269,316",
+      "crates/db/postgres/0001_initial.sql:36"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:86"
+    "source_doc": "docs/cloud.md:41 · docs/cloud.md:6"
   },
   {
-    "feature": "TOTP enrollment, verification and disabling",
+    "feature": "Drive app-data key retrieval, device vault, temporary session and offline key export or recovery",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:279-281",
-      "crates/services/src/identity_extra.rs:25,52,95",
-      "crates/services/src/auth.rs:693",
-      "ui/src/pages/SettingsHubPage.tsx:1054,1111"
+      "crates/services/src/google.rs:155-211",
+      "crates/services/src/cloud.rs:25-58,191-211,253-266",
+      "ui/src/components/Infrastructure.tsx:18-23,38-45",
+      "crates/desktop/src/lib.rs:780-814",
+      "crates/services/src/google.rs:211-233"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:86"
+    "source_doc": "docs/cloud.md:21 · docs/cloud.md:9"
   },
   {
     "feature": "Self-service password reset",
     "phase": 3,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:292-293",
-      "crates/services/src/oauth_and_privacy.rs:291-301,333",
-      "ui/src/App.tsx:70-118",
-      "ui/src/pages/WorkspaceExtrasPages.tsx:1",
-      "ui/src/App.tsx:91",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:129-133,335-336",
+      "crates/services/src/oauth_and_privacy.rs:530-592",
+      "crates/services/src/delivery.rs:53",
+      "ui/src/App.tsx:116-119",
+      "crates/server/src/setup.rs:150-155",
+      "crates/services/src/auth.rs:64,150,208,837",
+      "crates/services/src/identity_extra.rs:25,52,95",
+      "ui/src/pages/SettingsHubPage.tsx:984-993"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:86"
+    "missing": "Password registration, TOTP and reset paths remain for historical or test clients. Personal mode redirects login and reset pages, hides TOTP and forbids password APIs. No real relay recovery trial.",
+    "source_doc": "docs/desktop-plan.md:78 · docs/cloud.md:3 · docs/process/ship-plan.md:144"
   },
   {
     "feature": "Issue, authenticate and revoke scoped API keys",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:219-220",
-      "crates/services/src/auth.rs:317,585,675",
-      "ui/src/pages/SettingsHubPage.tsx:389",
-      "crates/domain/tests/auth_scopes.rs:16"
+      "crates/server/src/route_catalog.rs:239-240",
+      "crates/server/src/rest.rs:1619-1644",
+      "crates/services/src/auth.rs:365,635,725",
+      "ui/src/pages/SettingsHubPage.tsx:490",
+      "crates/db/postgres/0001_initial.sql:702"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:86"
+    "source_doc": "docs/desktop-plan.md:91"
   },
   {
     "feature": "OAuth registration, authorization, PKCE exchange and revocation API",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:282,288-291",
-      "crates/services/src/oauth_and_privacy.rs:85,141,273",
-      "crates/server/tests/oauth_and_roadmap.rs:48",
-      "§4 V4"
+      "crates/server/src/route_catalog.rs:325,331-333,361-368",
+      "crates/services/src/identity_extra.rs:108",
+      "crates/services/src/oauth_and_privacy.rs:112,196,314,437,512",
+      "ui/src/pages/OAuthAuthorizePage.tsx:87",
+      "crates/db/postgres/0001_initial.sql:1439"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:86"
+    "source_doc": "docs/desktop-plan.md:91"
   },
   {
     "feature": "Role and project-scoped guest checks at the team boundary",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/auth.rs:470,554",
-      "crates/services/src/teams.rs:980",
-      "crates/services/tests/phase3_core.rs:18",
-      "crates/server/tests/teams_contract.rs:179"
+      "crates/server/src/extractors.rs:109-134",
+      "crates/services/src/auth.rs:526,604",
+      "crates/services/src/teams.rs:1009",
+      "crates/services/src/team_access.rs:34,68",
+      "crates/db/postgres/0001_initial.sql:281"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:86"
+    "source_doc": "docs/desktop-plan.md:91"
   },
   {
     "feature": "Service account creation, listing, modification, revocation and scope checks",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:227-228",
-      "crates/services/src/agents.rs:586,677,753,825",
-      "crates/services/tests/agents_contract.rs:415",
-      "crates/server/tests/authorization_matrix.rs:71"
+      "crates/server/src/route_catalog.rs:250-251",
+      "crates/server/src/rest.rs:1763-1856",
+      "crates/services/src/agents.rs:632,723,799,871",
+      "crates/services/src/auth.rs:365-395",
+      "crates/server/tests/authorization_matrix.rs:71",
+      "crates/db/postgres/0001_initial.sql:166"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:86"
+    "source_doc": "docs/desktop-plan.md:91"
   },
   {
     "feature": "Ordered search, webhook, notification and automation dispatch with effect suppression",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/events.rs:106,154,217-279",
-      "crates/services/tests/event_inventory.rs:255"
+      "crates/services/src/events.rs:108,156,219-230,266-289",
+      "crates/services/src/issues.rs:576-591",
+      "crates/db/postgres/0001_initial.sql:1642"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:87 · docs/status/IMPLEMENTATION_PLAN.md:336 (SUR-005)"
+    "source_doc": "docs/desktop-plan.md:92"
   },
   {
     "feature": "Validate jobs, claim due work, hold, release, retry and report outcomes",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/jobs.rs:90,282,337,359,386",
-      "crates/services/tests/jobs_contract.rs:86,639"
+      "crates/services/src/jobs.rs:90,289-331,347,369,396-421,486-505",
+      "crates/server/src/lib.rs:103-139",
+      "crates/db/postgres/0001_initial.sql:1692"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:88 · docs/status/IMPLEMENTATION_PLAN.md:359 (JOB-001)"
+    "source_doc": "docs/desktop-plan.md:93 · docs/decisions/0029-personal-postgres.md:13"
   },
   {
     "feature": "Restart catch-up, recurring scheduling and exactly-once effects",
     "phase": 3,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/lib.rs:67-68",
-      "crates/server/src/lib.rs:62-75",
-      "crates/services/src/jobs.rs:524-672",
-      "§4 V2",
-      "crates/services/src/jobs.rs:967",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/jobs.rs:289-331,424-443,989-1021",
+      "crates/server/src/lib.rs:103-139",
+      "crates/services/src/workflow.rs:781-902",
+      "crates/services/tests/jobs_contract.rs:765-807"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:88"
+    "missing": "Scheduled rules now catch up in batches of 32 intervals with atomic receipts. Process-kill tests across all 17 job effects and ambiguous external delivery reconciliation remain open.",
+    "source_doc": "docs/desktop-plan.md:93 · docs/cloud.md:19 · docs/status/IMPLEMENTATION_PLAN.md:675,693,974"
   },
   {
     "feature": "Repair or remove individual search documents on queued work",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/jobs.rs:579",
-      "crates/services/src/views_search.rs:1746",
-      "crates/services/tests/jobs_contract.rs:139"
+      "crates/services/src/jobs.rs:608-621",
+      "crates/services/src/views_search.rs:1936-1978",
+      "crates/services/tests/jobs_contract.rs:139",
+      "crates/db/postgres/0001_initial.sql:1670"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:380 (JOB-002)"
+    "source_doc": "docs/desktop-plan.md:93"
   },
   {
     "feature": "Execute configured document embeddings and skip disabled providers",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/jobs.rs:593",
+      "crates/services/src/jobs.rs:622-648",
       "crates/services/src/embeddings.rs:87,145,165",
       "crates/services/tests/jobs_contract.rs:211"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:400 (JOB-003)"
+    "source_doc": "docs/desktop-plan.md:93"
   },
   {
     "feature": "Fan out queued team embeddings and deduplicate by model and content",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/jobs.rs:620,722,777",
-      "crates/services/tests/jobs_contract.rs:301"
+      "crates/services/src/jobs.rs:649-662,751-810",
+      "crates/services/tests/jobs_contract.rs:301",
+      "crates/db/postgres/0001_initial.sql:1670"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:421 (JOB-004)"
+    "source_doc": "docs/desktop-plan.md:93"
   },
   {
     "feature": "Process queued review reminders once per recipient and day",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/jobs.rs:634",
-      "crates/services/src/knowledge_extra.rs:326",
-      "crates/services/tests/jobs_contract.rs:416"
+      "crates/services/src/jobs.rs:663-672",
+      "crates/services/src/knowledge_extra.rs:326-357",
+      "crates/services/tests/jobs_contract.rs:416",
+      "crates/db/postgres/0001_initial.sql:834"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:440 (JOB-005)"
+    "source_doc": "docs/desktop-plan.md:93"
   },
   {
     "feature": "Record queued knowledge staleness by due period",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/jobs.rs:644",
-      "crates/services/src/knowledge.rs:899",
-      "crates/services/tests/jobs_contract.rs:482"
+      "crates/services/src/jobs.rs:673-686",
+      "crates/services/src/knowledge.rs:1117-1148",
+      "crates/services/tests/jobs_contract.rs:482",
+      "crates/db/postgres/0001_initial.sql:787"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:460 (JOB-006)"
+    "source_doc": "docs/desktop-plan.md:93"
   },
   {
     "feature": "Compact autosaves while protecting current and referenced revisions",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/jobs.rs:658",
-      "crates/services/src/knowledge_extra.rs:439",
-      "crates/services/tests/jobs_contract.rs:514,602"
+      "crates/services/src/jobs.rs:687-701",
+      "crates/services/src/knowledge_extra.rs:442-470",
+      "crates/services/tests/jobs_contract.rs:514",
+      "crates/db/postgres/0001_initial.sql:817"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:480 (JOB-007)"
+    "source_doc": "docs/desktop-plan.md:93"
   },
   {
-    "feature": "Store and retrieve local attachments with size limits",
+    "feature": "Private S3 object staging, 25 MiB limit, digest verification, retrieval and deferred deletion",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:250-251",
-      "crates/server/src/rest.rs:1985,2061",
-      "crates/services/src/storage.rs:37,57",
-      "ui/src/pages/IssuesPage.tsx:456"
+      "crates/server/src/route_catalog.rs:285-290",
+      "crates/server/src/rest.rs:2110-2140,2213",
+      "crates/services/src/storage.rs:77-116,159-224,233",
+      "ui/src/pages/IssuesPage.tsx:512,1611",
+      "crates/server/src/lib.rs:217",
+      "crates/db/postgres/0001_initial.sql:4091"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:89"
+    "source_doc": "docs/cloud.md:17"
   },
   {
     "feature": "Confine new file writes to the storage root",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/storage.rs:25-34,44-51",
-      "crates/services/tests/phase3_core.rs:268",
-      "crates/services/src/storage.rs:62",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/storage.rs:140-168",
+      "crates/services/tests/offline_recovery.rs:2-12"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:89"
+    "source_doc": "docs/cloud.md:17"
   },
   {
     "feature": "Loopback host, fixed port and strict origin validation",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/config.rs:130-137",
-      "crates/cli/src/main.rs:81-83",
-      "crates/server/src/lib.rs:56-59",
-      "crates/server/src/middleware.rs:8-52",
-      "crates/server/src/middleware.rs:44",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/setup.rs:121-144",
+      "crates/server/src/lib.rs:67-85",
+      "crates/server/src/middleware.rs:8-83",
+      "crates/cli/src/main.rs:108-118",
+      "crates/desktop/src/lib.rs:960",
+      "crates/server/src/middleware.rs:88-145"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:90"
+    "source_doc": "docs/desktop-plan.md:78 · docs/desktop-plan.md:95"
   },
   {
     "feature": "CSP, native permissions and request throttling",
     "phase": 3,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/desktop/capabilities/default.json:5-28",
-      "crates/desktop/tauri.conf.json:23-26",
-      "crates/server/src/rate_limit.rs:18",
-      "crates/server/src/route_catalog.rs:242",
-      "crates/server/src/middleware.rs:31",
-      "crates/server/src/rest.rs:150",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/desktop/tauri.conf.json:26",
+      "crates/desktop/capabilities/workspace.json:1-19",
+      "crates/server/src/rate_limit.rs:14-47",
+      "crates/server/src/rest_completion.rs:780-792",
+      "crates/server/src/lib.rs:50-63"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:90"
+    "missing": "CSP, grants and selected endpoint limits exist. A packaged least-privilege review and uniform public endpoint throttling remain unverified.",
+    "source_doc": "docs/desktop-plan.md:78 · docs/status/IMPLEMENTATION_PLAN.md:634,654,732,894 · docs/desktop-plan.md:95"
   },
   {
     "feature": "Encrypt integration secrets and persist the key in OS credentials",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/services/src/secrets.rs:20-70,95,114",
-      "crates/services/tests/phase3_core.rs:268",
-      "crates/services/src/secrets.rs:29",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/secrets.rs:47,155,174",
+      "crates/services/src/cloud.rs:25-44,209-231,253-265",
+      "crates/services/src/identity_extra.rs:151-194",
+      "crates/db/postgres/0001_initial.sql:148",
+      "crates/services/src/secrets.rs:205-230",
+      "Windows cold-process credential test → parent and child passed"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:90"
+    "source_doc": "docs/cloud.md:9 · docs/desktop-plan.md:95"
   },
   {
-    "feature": "Generate OpenAPI paths, operation IDs, parameters and response entries from the router",
+    "feature": "Generate OpenAPI operations, parameters and responses for catalog routes",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:124",
-      "crates/server/src/openapi.rs:4,199,240",
+      "crates/server/src/route_catalog.rs:121-125",
+      "crates/server/src/openapi.rs:162-200,241-269",
       "crates/server/tests/openapi_contract.rs:30,47,110"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:91 · docs/status/IMPLEMENTATION_PLAN.md:96 (FND-004)"
+    "source_doc": "docs/desktop-plan.md:96"
   },
   {
     "feature": "Generate identical UI and SDK declarations for selected Rust contracts",
     "phase": 3,
     "status": "Done",
     "evidence": [
-      "crates/cli/src/main.rs:151-173,266-306",
+      "crates/cli/src/main.rs:188-214,269-325",
       "crates/cli/tests/export_types.rs:34,61",
-      "scripts/check-contract-drift.mts:89-109",
-      "§4 V7"
+      "ui/src/lib/generated-types.ts:1",
+      "sdk/generated-types.ts:1",
+      "git diff --no-index --exit-code --quiet ui/src/lib/generated-types.ts sdk/generated-types.ts → 0"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:91 · docs/status/IMPLEMENTATION_PLAN.md:117 (FND-005)"
+    "source_doc": "docs/desktop-plan.md:96"
   },
   {
     "feature": "1 · Workspace detail, team directory, invites, acceptance and member administration API",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:136-142,149-150",
-      "crates/services/src/phase4_areas1_4.rs:286,406,595,678",
-      "crates/server/tests/teams_contract.rs:475"
+      "crates/server/src/route_catalog.rs:137-143,150-151",
+      "crates/server/src/rest_phase4.rs:65-122,166-231",
+      "crates/services/src/phase4_areas1_4.rs:254,291,411,600,716,815",
+      "crates/db/postgres/0001_initial.sql:133"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:101 · docs/status/IMPLEMENTATION_PLAN.md:502 (BE-001)"
+    "source_doc": "docs/desktop-plan.md:106"
   },
   {
     "feature": "1 · Create, inspect, change, leave and delete teams",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:143-145",
-      "crates/services/src/teams.rs:146,363",
-      "crates/services/src/phase4_areas1_4.rs:188,224",
-      "ui/src/pages/AuthPages.tsx:328",
-      "crates/server/tests/teams_contract.rs:138"
+      "crates/server/src/route_catalog.rs:144-146",
+      "crates/server/src/rest.rs:302-339",
+      "crates/services/src/teams.rs:146,378,554",
+      "crates/services/src/phase4_areas1_4.rs:193,229",
+      "ui/src/pages/AuthPages.tsx:442",
+      "crates/db/postgres/0001_initial.sql:225"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:101 · docs/status/IMPLEMENTATION_PLAN.md:502 (BE-001)"
+    "source_doc": "docs/desktop-plan.md:106"
   },
   {
     "feature": "1 · Team invite, resend, revoke, join, member role and removal APIs",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:146-148,170-172",
-      "crates/services/src/teams.rs:616,763,832,905",
-      "crates/services/src/phase4_areas1_4.rs:18",
-      "crates/server/tests/teams_contract.rs:298"
+      "crates/server/src/route_catalog.rs:147-149,174-177",
+      "crates/services/src/teams.rs:632,793,870,945",
+      "crates/services/src/phase4_areas1_4.rs:18,132",
+      "ui/src/pages/WorkspaceExtrasPages.tsx:147-167",
+      "crates/db/postgres/0001_initial.sql:293"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:101 · docs/status/IMPLEMENTATION_PLAN.md:502 (BE-001)"
+    "source_doc": "docs/desktop-plan.md:106"
   },
   {
     "feature": "1 · Read and save member preferences",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:173",
-      "crates/services/src/teams.rs:1053,1082"
+      "crates/server/src/route_catalog.rs:178",
+      "crates/server/src/rest.rs:432-454",
+      "crates/services/src/teams.rs:1082,1111",
+      "crates/db/postgres/0001_initial.sql:89"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:101"
+    "source_doc": "docs/desktop-plan.md:106"
   },
   {
     "feature": "1 · Workspace and team admin screens",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "ui/src/App.tsx:76-118",
-      "ui/src/pages/SettingsHubPage.tsx:151,782",
-      "ui/e2e/team-settings.spec.ts:4",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/App.tsx:113,191",
+      "ui/src/components/WorkspaceDirectory.tsx:35,165",
+      "ui/src/pages/SettingsHubPage.tsx:140,274,852",
+      "crates/server/src/route_catalog.rs:150-151,175",
+      "crates/services/src/team_access.rs:94,124",
+      "crates/services/src/phase4_areas1_4.rs:716,815",
+      "crates/db/postgres/0001_initial.sql:121"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:101 · docs/status/IMPLEMENTATION_PLAN.md:863 (CLI-003)"
+    "source_doc": "docs/desktop-plan.md:106 · docs/status/IMPLEMENTATION_PLAN.md:2411"
   },
   {
     "feature": "2 · List, inspect, create and edit issues with priority, status and filters",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:174-175",
-      "crates/services/src/issues.rs:247,330,404,668",
-      "ui/src/pages/IssuesPage.tsx:158,323,379",
-      "ui/e2e/workspace.spec.ts:31"
+      "ui/src/App.tsx:150-151",
+      "ui/src/pages/IssuesPage.tsx:183,193,363,378",
+      "crates/server/src/route_catalog.rs:179-180",
+      "crates/server/src/rest.rs:463-509",
+      "crates/services/src/issues.rs:350,409,576,898",
+      "crates/db/postgres/0001_initial.sql:459"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102"
+    "source_doc": "docs/desktop-plan.md:107"
   },
   {
     "feature": "2 · Drag board cards and re-pair workflow state with revision",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "ui/src/pages/IssuesPage.tsx:352-358,1017",
-      "crates/server/src/rest.rs:471-515",
-      "crates/services/src/issues.rs:622",
-      "ui/e2e/workspace.spec.ts:31"
+      "ui/src/pages/IssuesPage.tsx:400-407,555,1105",
+      "crates/server/src/rest.rs:509-545",
+      "crates/services/src/issues.rs:871-898,1164-1178,1404",
+      "crates/db/postgres/0001_initial.sql:331"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102"
+    "source_doc": "docs/desktop-plan.md:107"
   },
   {
     "feature": "2 · Bulk updates and cross-team transfer API",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:254-255",
+      "crates/server/src/route_catalog.rs:294-295",
       "crates/services/src/issues_extra.rs:11,67",
-      "ui/src/pages/IssuesPage.tsx:421",
-      "crates/server/tests/inbound_and_mcp.rs:50"
+      "ui/src/pages/IssuesPage.tsx:466",
+      "crates/db/postgres/0001_initial.sql:459"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102"
+    "source_doc": "docs/desktop-plan.md:107"
   },
   {
     "feature": "2 · Archive, restore, soft-delete and recover issues through the API",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:175-176,259-260",
-      "crates/services/src/issues.rs:951,1018",
-      "crates/services/src/issues_extra.rs:196,227",
-      "ui/src/pages/ViewsAndDeletedPage.tsx:249-254"
+      "crates/server/src/route_catalog.rs:180-181,300-301",
+      "crates/services/src/issues.rs:1500,1599,1686",
+      "crates/services/src/issues_extra.rs:220,255",
+      "ui/src/pages/ViewsAndDeletedPage.tsx:454-459",
+      "crates/db/postgres/0001_initial.sql:691"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102"
+    "source_doc": "docs/desktop-plan.md:107"
   },
   {
     "feature": "2 · Issue comments, edits, reactions, resolution and deletion API",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:177-178,261-262",
-      "crates/services/src/issues.rs:1137,1206",
-      "crates/services/src/issues_extra.rs:249,284,304",
-      "ui/src/pages/IssuesPage.tsx:440,1362"
+      "crates/server/src/route_catalog.rs:182-183,302-303",
+      "crates/services/src/issues.rs:1765,1815,1899",
+      "crates/services/src/issues_extra.rs:265,300,321",
+      "ui/src/pages/IssuesPage.tsx:1505,1524",
+      "crates/db/postgres/0001_initial.sql:543"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102"
+    "source_doc": "docs/desktop-plan.md:107"
   },
   {
     "feature": "2 · Issue activity and team label list, create and edit",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:181-182,263",
-      "crates/services/src/issues.rs:1489,1279",
-      "crates/services/src/issues_extra.rs:328",
-      "ui/src/pages/SettingsHubPage.tsx:198"
+      "crates/server/src/route_catalog.rs:186-187,304",
+      "crates/services/src/issues.rs:1942,1972,2225",
+      "crates/services/src/issues_extra.rs:345",
+      "ui/src/pages/SettingsHubPage.tsx:131,204",
+      "crates/db/postgres/0001_initial.sql:776",
+      "crates/db/postgres/0001_initial.sql:378"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102"
+    "source_doc": "docs/desktop-plan.md:107"
   },
   {
     "feature": "2 · Sub-issue listing and relation create, list and remove API",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:152,154,179",
-      "crates/services/src/issues.rs:1319,1360",
-      "crates/services/src/phase4_areas1_4.rs:825,861"
+      "crates/server/src/route_catalog.rs:153,155,184",
+      "crates/services/src/issues.rs:2012,2053",
+      "crates/services/src/phase4_areas1_4.rs:898,934",
+      "ui/src/components/IssueHierarchy.tsx:7-30",
+      "crates/db/postgres/0001_initial.sql:515"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102"
+    "source_doc": "docs/desktop-plan.md:107"
   },
   {
     "feature": "2 · Upload, list and remove attachment records",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:155,180",
-      "crates/server/src/rest.rs:1985",
-      "crates/services/src/issues.rs:1396,1455",
-      "crates/services/src/phase4_areas1_4.rs:891",
-      "ui/src/pages/IssuesPage.tsx:456"
+      "crates/server/src/route_catalog.rs:156,185,285-290",
+      "crates/server/src/rest.rs:2110,2213",
+      "crates/services/src/issues.rs:2089,2191",
+      "crates/services/src/phase4_areas1_4.rs:964",
+      "ui/src/pages/IssuesPage.tsx:512,1568,1611",
+      "crates/db/postgres/0001_initial.sql:551"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102"
+    "source_doc": "docs/desktop-plan.md:107"
   },
   {
     "feature": "2 · Reusable issue templates and drafts",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:156-157,183,264",
-      "crates/services/src/issues.rs:1556",
-      "crates/services/src/phase4_areas1_4.rs:943",
-      "crates/services/src/issues_extra.rs:410",
-      "ui/src/pages/IssuesPage.tsx:323",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:157-158,188,305",
+      "crates/services/src/issues.rs:2263,2304",
+      "crates/services/src/phase4_areas1_4.rs:998,1025",
+      "crates/services/src/issues_extra.rs:396,427",
+      "ui/src/components/IssueComposer.tsx:19-52",
+      "ui/src/pages/IssuesPage.tsx:788",
+      "crates/db/postgres/0001_initial.sql:1350",
+      "crates/db/postgres/0001_initial.sql:760"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102"
+    "source_doc": "docs/desktop-plan.md:107 · docs/status/IMPLEMENTATION_PROGRESS.md:14 · docs/status/IMPLEMENTATION_PLAN.md:1637"
   },
   {
     "feature": "2 · Schedule a reminder job and deliver an inbox notification",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:153",
-      "crates/services/src/phase4_areas1_4.rs:991",
-      "crates/services/src/jobs.rs:556",
-      "crates/services/src/issues.rs:1614-1629"
+      "crates/server/src/route_catalog.rs:154",
+      "crates/services/src/schedules.rs:144,356-408",
+      "crates/services/src/jobs.rs:572",
+      "ui/src/components/IssueSchedule.tsx:29-51",
+      "ui/src/pages/IssuesPage.tsx:1377",
+      "crates/db/postgres/0001_initial.sql:1902"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102 · docs/parity.md:692"
+    "source_doc": "docs/desktop-plan.md:107"
   },
   {
     "feature": "2 · Repeat an issue on schedule",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/services/src/jobs.rs:556-558",
-      "crates/services/src/issues.rs:1595-1630",
-      "crates/services/src/jobs.rs:967",
-      "crates/services/src/schedules.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:154",
+      "crates/services/src/schedules.rs:144,356,451-469,503",
+      "crates/services/src/jobs.rs:572",
+      "ui/src/components/IssueSchedule.tsx:29-51",
+      "crates/db/postgres/0001_initial.sql:1913"
     ],
     "missing": "—",
-    "source_doc": "docs/parity.md:693"
+    "source_doc": "docs/desktop-plan.md:107"
   },
   {
     "feature": "2 · Watchers, link management and live presence",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:256-258",
-      "crates/services/src/issues_extra.rs:447,477,522,550",
-      "ui/src/pages/IssuesPage.tsx:287-323",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:296-299",
+      "crates/services/src/issues_extra.rs:464,551,582,609,637,708",
+      "ui/src/components/IssueCollaboration.tsx:26-49",
+      "ui/src/pages/IssuesPage.tsx:1387",
+      "crates/db/postgres/0001_initial.sql:1087",
+      "crates/db/postgres/0001_initial.sql:567"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102"
+    "source_doc": "docs/desktop-plan.md:107 · docs/status/IMPLEMENTATION_PLAN.md:1673"
   },
   {
     "feature": "2 · Large collections, keyboard commands and composer depth",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/src/pages/IssuesPage.tsx:158,969,1017",
-      "ui/src/components/CommandPalette.tsx:71",
-      "ui/e2e/workspace.spec.ts:31",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/pages/IssuesPage.tsx:183,788,907,1105",
+      "ui/src/components/IssueComposer.tsx:19-52",
+      "ui/src/lib/shortcuts.ts:5-29",
+      "crates/services/src/issues.rs:292-319",
+      "crates/server/tests/perf_budget.rs:89-122",
+      "ui/src/pages/IssuesPage.tsx:239-285",
+      "ui/e2e/workspace.spec.ts:206-225"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:102 · docs/linear-master-plan.md:460-557"
+    "missing": "The detail panel crosses adjacent pages using buttons and keyboard handlers. Nested filters, list-focus paging and native rendering at scale still need qualification.",
+    "source_doc": "docs/desktop-plan.md:107 · docs/status/IMPLEMENTATION_PLAN.md:1750,1768"
   },
   {
     "feature": "3 · Create, edit, order and retire workflow states with issue reassignment",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:158,184-185",
+      "crates/server/src/route_catalog.rs:159,189-190",
       "crates/services/src/workflow.rs:42,97",
-      "crates/services/src/phase4_areas1_4.rs:1020,1092",
-      "crates/server/tests/workflow_contract.rs:55,201"
+      "crates/services/src/phase4_areas1_4.rs:1072,1144",
+      "ui/src/pages/SettingsHubPage.tsx:124,191",
+      "crates/db/postgres/0001_initial.sql:331"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:103 · docs/status/IMPLEMENTATION_PLAN.md:525 (BE-002)"
+    "source_doc": "docs/desktop-plan.md:108"
   },
   {
     "feature": "3 · Display triage queue and decide an issue",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:186-187",
-      "crates/services/src/workflow.rs:254,294",
-      "ui/src/pages/TriageAndInboxPages.tsx:44-49"
+      "crates/server/src/route_catalog.rs:192-193",
+      "crates/server/src/rest.rs:822,834",
+      "crates/services/src/workflow.rs:258,278",
+      "crates/services/src/triage.rs:140",
+      "ui/src/pages/TriageAndInboxPages.tsx:44-61",
+      "crates/db/postgres/0001_initial.sql:459"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:103"
+    "source_doc": "docs/desktop-plan.md:108"
   },
   {
     "feature": "3 · Manage and apply triage rules",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:159",
-      "crates/services/src/phase4_areas1_4.rs:1137,1167",
-      "crates/services/src/workflow.rs:294",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:160,410-412",
+      "crates/services/src/phase4_areas1_4.rs:1189,1219",
+      "crates/services/src/phase4_completion.rs:16,137,157,199",
+      "crates/server/src/rest_completion.rs:343-384",
+      "crates/db/postgres/0001_initial.sql:1094"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:103 · .kilo/plans/1798207940609-complete-phases-4-7.md:38-49"
+    "source_doc": "docs/desktop-plan.md:108"
   },
   {
     "feature": "3 · Validate, list, add, edit and delete automations",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:188-189",
-      "crates/services/src/workflow.rs:381,540,591,692",
-      "crates/server/tests/workflow_contract.rs:254"
+      "crates/server/src/route_catalog.rs:197-198",
+      "crates/server/src/rest.rs:856-910",
+      "crates/services/src/workflow.rs:440,484,535,637",
+      "ui/src/components/AutomationEditor.tsx:146-168",
+      "ui/src/pages/SettingsHubPage.tsx:922",
+      "crates/db/postgres/0001_initial.sql:1375"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:525 (BE-002)"
+    "source_doc": "docs/desktop-plan.md:108"
   },
   {
     "feature": "3 · Event-driven and scheduled rule execution",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/services/src/events.rs:279",
-      "crates/services/src/workflow.rs:470,713,955",
-      "crates/services/src/jobs.rs:576",
-      "§4 V2",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/events.rs:283",
+      "crates/services/src/jobs.rs:603,989",
+      "crates/services/src/workflow.rs:658,781,899",
+      "crates/db/postgres/0001_initial.sql:1394"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:525 (BE-002)"
+    "source_doc": "docs/desktop-plan.md:108"
   },
   {
     "feature": "4 · Stored filters, layout validation, view CRUD and owner enforcement",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:190-191",
+      "crates/server/src/route_catalog.rs:199-200",
       "crates/services/src/views_search.rs:30,231,285,386",
-      "crates/server/tests/views_search_contract.rs:116"
+      "ui/src/pages/ViewsAndDeletedPage.tsx:56,115,133",
+      "crates/db/postgres/0001_initial.sql:619"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:104 · docs/status/IMPLEMENTATION_PLAN.md:547 (BE-003)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "4 · Toggle, file and reorder favorites via API",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:192",
-      "crates/server/src/rest.rs:926-964",
-      "crates/services/src/views_search.rs:541,617,646"
+      "crates/server/src/route_catalog.rs:201",
+      "crates/server/src/rest.rs:963-1019",
+      "crates/services/src/views_search.rs:541,617,646",
+      "ui/src/pages/ViewsAndDeletedPage.tsx:64-95",
+      "crates/db/postgres/0001_initial.sql:1297"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:547 (BE-003)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "4 · Paginate personal issues including comment activity",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:160",
-      "crates/services/src/views_search.rs:696",
-      "crates/server/tests/views_search_contract.rs:324"
+      "crates/server/src/route_catalog.rs:161-162",
+      "crates/services/src/views_search.rs:726,756,774",
+      "ui/src/pages/WorkspaceExtrasPages.tsx:442,472,505",
+      "crates/db/postgres/0001_initial.sql:2164"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:547 (BE-003)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "4 · Personal navigation and view editing",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "ui/src/pages/ViewsAndDeletedPage.tsx:57-80",
-      "ui/src/App.tsx:76-118",
-      "crates/server/src/rest.rs:926",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/App.tsx:180-182",
+      "ui/src/pages/ViewsAndDeletedPage.tsx:41-95,115-133",
+      "ui/src/pages/WorkspaceExtrasPages.tsx:442-505",
+      "crates/server/src/route_catalog.rs:161-162,199-201",
+      "crates/services/src/views_search.rs:285,617,726"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:863 (CLI-003)"
+    "source_doc": "docs/desktop-plan.md:109 · docs/status/IMPLEMENTATION_PLAN.md:1711,1732"
   },
   {
     "feature": "4 · Team-scoped search, filter before limit, index health and rebuild",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:161,193",
-      "crates/services/src/views_search.rs:841,1170,1395",
-      "ui/src/pages/PlanningAndOpsPages.tsx:44",
-      "crates/server/tests/views_search_contract.rs:201"
+      "crates/server/src/route_catalog.rs:163,202",
+      "crates/server/src/rest.rs:1021",
+      "crates/services/src/views_search.rs:937,1058,1168,1360,1585",
+      "ui/src/pages/PlanningAndOpsPages.tsx:45",
+      "crates/db/postgres/0001_initial.sql:4076"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:104"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "5 · Create and list cycles, read history, activate, pause, resume and advance",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:194-195,265-268",
-      "crates/services/src/planning.rs:44,110",
+      "crates/server/src/route_catalog.rs:203,205,306-309",
+      "crates/services/src/planning.rs:12,44,110",
       "crates/services/src/planning_extra.rs:12,54,121",
-      "ui/src/pages/DocsAndCyclesPages.tsx:437,477"
+      "ui/src/pages/DocsAndCyclesPages.tsx:659-696",
+      "crates/db/postgres/0001_initial.sql:308"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:104 · docs/status/IMPLEMENTATION_PLAN.md:569 (BE-004)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "5 · Project creation, update, listing and archive",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:162,196-197",
-      "crates/services/src/planning.rs:205,298,423",
-      "ui/src/pages/ProjectsAndAgentsPages.tsx:79",
-      "ui/e2e/planning.spec.ts:4"
+      "crates/server/src/route_catalog.rs:164,206-207",
+      "crates/services/src/planning.rs:163,211,304,487",
+      "ui/src/pages/ProjectsAndAgentsPages.tsx:62-98",
+      "crates/db/postgres/0001_initial.sql:415"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:569 (BE-004)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "5 · Add and read project milestones and status updates",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:269-270",
-      "crates/services/src/planning_extra.rs:304,356",
-      "ui/src/pages/ProjectsAndAgentsPages.tsx:92,105"
+      "crates/server/src/route_catalog.rs:310-311",
+      "crates/services/src/planning_extra.rs:293,316,368,437",
+      "ui/src/pages/ProjectsAndAgentsPages.tsx:98-111",
+      "crates/db/postgres/0001_initial.sql:447",
+      "crates/db/postgres/0001_initial.sql:739"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:104"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "5 · Create phases, evaluate requirements, transition and require override reasons",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:163-164,198,271-272",
-      "crates/services/src/planning_extra.rs:466,509,612,742",
-      "crates/server/tests/planning_contract.rs:332,474"
+      "crates/server/src/route_catalog.rs:165-166,208,312-313",
+      "crates/services/src/planning.rs:565",
+      "crates/services/src/planning_extra.rs:478,522,626,756",
+      "ui/src/components/ProjectPhases.tsx:12-39",
+      "crates/db/postgres/0001_initial.sql:1200"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:569 (BE-004)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "5 · Workspace phase-template CRUD and transactional deep-copy instantiation",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:205-207",
-      "crates/services/src/phase_templates.rs:109,147,195,271,293",
-      "crates/server/tests/planning_contract.rs:162"
+      "crates/server/src/route_catalog.rs:215-217",
+      "crates/services/src/phase_templates.rs:109,148,202,284,313",
+      "ui/src/components/ProjectPhases.tsx:12-39",
+      "crates/server/tests/planning_contract.rs:150",
+      "crates/db/postgres/0001_initial.sql:1273"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:592 (BE-005)"
+    "source_doc": "docs/desktop-plan.md:109 · docs/desktop-workflows.md:33"
   },
   {
     "feature": "5 · Roadmap aggregation and dependency cycle checks",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:296-297",
-      "crates/services/src/portfolio_and_templates.rs:70,115",
-      "ui/src/pages/RoadmapPage.tsx:46",
-      "crates/server/tests/oauth_and_roadmap.rs:48"
+      "crates/server/src/route_catalog.rs:339-340",
+      "crates/services/src/portfolio_and_templates.rs:11,70,115",
+      "ui/src/pages/RoadmapPage.tsx:41-46",
+      "crates/db/postgres/0001_initial.sql:437"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:104"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "5 · Create and list initiatives and record initiative updates via API",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:199,298",
-      "crates/services/src/planning.rs:577,606",
-      "crates/services/src/portfolio_and_templates.rs:159",
-      "ui/src/App.tsx:84-105"
+      "crates/server/src/route_catalog.rs:209,341",
+      "crates/services/src/planning.rs:641,681",
+      "crates/services/src/portfolio_and_templates.rs:131,159",
+      "ui/src/App.tsx:167",
+      "crates/db/postgres/0001_initial.sql:346"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:104"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "5 · Release and pipeline creation, listing and release note posting",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:165,200,299",
-      "crates/services/src/planning.rs:654,694",
-      "crates/services/src/portfolio_and_templates.rs:251",
-      "crates/services/src/phase4_areas5_12.rs:109"
+      "crates/server/src/route_catalog.rs:167,210,342",
+      "crates/services/src/planning.rs:729,769",
+      "crates/services/src/portfolio_and_templates.rs:228,261",
+      "crates/services/src/phase4_areas5_12.rs:109",
+      "ui/src/App.tsx:178",
+      "crates/db/postgres/0001_initial.sql:951",
+      "crates/db/postgres/0001_initial.sql:1011"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:104"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "5 · Full portfolio detail and release workflows",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:194-200,265-272,298-299",
-      "ui/src/pages/ProjectsAndAgentsPages.tsx:56-105",
-      "ui/src/pages/PlanningAndOpsPages.tsx:169-174",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:415-419",
+      "crates/services/src/phase4_completion.rs:431,605,757,805",
+      "crates/services/src/deployments.rs:31",
+      "ui/src/pages/PlanningAndOpsPages.tsx:162,326",
+      "crates/db/postgres/0001_initial.sql:1826"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:569 (BE-004) · docs/status/IMPLEMENTATION_PLAN.md:885 (CLI-004)"
+    "missing": "Portfolio and deployment APIs exist. Cross-team timeline editing, Pulse distribution and a live CI-to-release rehearsal are missing.",
+    "source_doc": "docs/desktop-plan.md:109 · docs/status/IMPLEMENTATION_PLAN.md:876,1456,1789"
   },
   {
     "feature": "6 · Space and document access, creation, editing and archive",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:201-203",
-      "crates/services/src/knowledge.rs:136,194,268,320,422",
-      "ui/src/pages/DocsAndCyclesPages.tsx:98,113",
-      "ui/e2e/knowledge.spec.ts:4",
-      "crates/services/src/phase4_areas5_12.rs:208"
+      "crates/server/src/route_catalog.rs:211-213",
+      "crates/services/src/knowledge.rs:136,207,315,375,507,722,781",
+      "crates/services/src/phase4_areas5_12.rs:208",
+      "ui/src/pages/DocsAndCyclesPages.tsx:121,136,198",
+      "crates/db/postgres/0001_initial.sql:787",
+      "crates/db/postgres/0001_initial.sql:1123"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:614 (BE-006)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "6 · Document comments, revisions and restore API",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:166,273-274",
+      "crates/server/src/route_catalog.rs:168,316-317",
       "crates/services/src/phase4_areas5_12.rs:153,179",
       "crates/services/src/knowledge_extra.rs:9,44",
-      "ui/src/pages/DocsAndCyclesPages.tsx:78"
+      "ui/src/components/DocInspector.tsx:81-97",
+      "crates/db/postgres/0001_initial.sql:817",
+      "crates/db/postgres/0001_initial.sql:1110"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:104"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "6 · Request and decide document reviews under ACL and revision checks",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:275-276",
+      "crates/server/src/route_catalog.rs:318-319",
       "crates/services/src/knowledge_extra.rs:78,168",
-      "crates/server/tests/knowledge_contract.rs:20"
+      "crates/services/src/knowledge.rs:294",
+      "crates/server/tests/knowledge_contract.rs:20",
+      "crates/db/postgres/0001_initial.sql:834"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:614 (BE-006)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "6 · Issue, list, revoke and resolve public document links",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:204,277",
-      "crates/services/src/knowledge.rs:665,740,776",
+      "crates/server/src/route_catalog.rs:214,320",
+      "crates/server/src/rest.rs:1309,1350,1370",
+      "crates/services/src/knowledge.rs:849,924,960",
       "crates/services/src/knowledge_extra.rs:270",
       "ui/src/pages/PublicSharePage.tsx:15",
-      "crates/server/tests/knowledge_contract.rs:20"
+      "crates/db/postgres/0001_initial.sql:849"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:636 (BE-007)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "6 · Knowledge library, templates, grants and export",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:203-204,300",
-      "crates/services/src/knowledge.rs:844",
-      "crates/services/src/jobs.rs:559",
-      "ui/src/pages/DocsAndCyclesPages.tsx:140,154",
-      "crates/services/src/portfolio_and_templates.rs:306",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:314-315,343,420-423",
+      "crates/services/src/phase4_completion.rs:957,994,1047,1126,1168,1192",
+      "crates/services/src/knowledge.rs:1296,1399",
+      "crates/services/src/portfolio_and_templates.rs:312,329",
+      "ui/src/components/DocInspector.tsx:73,116,165",
+      "ui/src/pages/DocsAndCyclesPages.tsx:257",
+      "crates/db/postgres/0001_initial.sql:2005"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:614 (BE-006) · docs/status/IMPLEMENTATION_PLAN.md:907 (CLI-005)"
+    "source_doc": "docs/desktop-plan.md:109 · docs/status/IMPLEMENTATION_PLAN.md:857,1828,2475 · docs/status/IMPLEMENTATION_PLAN.md:2411"
   },
   {
     "feature": "7 · Create customers and requests, archive customers and add contacts",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:167,208-210",
-      "crates/services/src/customers_inbox.rs:233,286,313",
-      "crates/services/src/phase4_areas5_12.rs:234,263",
-      "ui/src/pages/CustomersPage.tsx:49,70",
-      "ui/e2e/admin-journeys.spec.ts:4"
+      "crates/server/src/route_catalog.rs:169,219-220,225",
+      "crates/services/src/customers_inbox.rs:244,298,326",
+      "crates/services/src/phase4_areas5_12.rs:234,264",
+      "ui/src/pages/CustomersPage.tsx:35-40",
+      "crates/db/postgres/0001_initial.sql:885"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:658 (BE-008)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "7 · Customer detail, contact changes, request revision and update history",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/rest_phase4_b.rs:202-317",
-      "crates/services/src/customers_inbox.rs:118,606,789",
-      "crates/server/src/route_catalog.rs:167,208-212",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:221-225",
+      "crates/services/src/customers_inbox.rs:49,120,529,563,635",
+      "crates/services/src/phase4_areas5_12.rs:324,420",
+      "ui/src/pages/CustomersPage.tsx:40,260",
+      "crates/db/postgres/0001_initial.sql:896"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:658 (BE-008)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "7 · Issue customer progress links and resolve public progress API",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:211,278",
-      "crates/services/src/customers_inbox.rs:920",
+      "crates/server/src/route_catalog.rs:226,321",
+      "crates/services/src/customers_inbox.rs:975",
       "crates/services/src/identity_extra.rs:228",
-      "crates/services/tests/customer_reporting_security.rs:68"
+      "ui/src/pages/CustomersPage.tsx:287",
+      "ui/src/pages/WorkspaceExtrasPages.tsx:369-392",
+      "crates/db/postgres/0001_initial.sql:910"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:658 (BE-008)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "7 · Ask links and requester intake",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:212,242",
-      "crates/services/src/webhooks_inbound.rs:269,298",
-      "ui/src/App.tsx:70-118",
-      "crates/server/tests/inbound_and_mcp.rs:50",
-      "ui/src/pages/WorkspaceExtrasPages.tsx:1",
-      "ui/src/App.tsx:91",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:227,277",
+      "crates/server/src/rest_inbound.rs:239-273",
+      "crates/services/src/customers_inbox.rs:1055",
+      "crates/services/src/webhooks_inbound.rs:341,366",
+      "crates/services/src/requests.rs:46",
+      "ui/src/pages/WorkspaceExtrasPages.tsx:213-254",
+      "crates/db/postgres/0001_initial.sql:1469"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:658 (BE-008)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "7 · Browse and mark individual inbox items",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:213-214",
-      "crates/services/src/customers_inbox.rs:1073,1151",
-      "ui/src/pages/TriageAndInboxPages.tsx:270-292"
+      "crates/server/src/route_catalog.rs:228-234",
+      "crates/services/src/customers_inbox.rs:1155,1272,1283",
+      "ui/src/pages/TriageAndInboxPages.tsx:307-330",
+      "crates/db/postgres/0001_initial.sql:591"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:104"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "7 · Snooze, bulk inbox actions, channel preferences and delivery",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/customers_inbox.rs:1162,1269,1327",
-      "crates/server/src/rest_phase4_b.rs:334-406",
-      "crates/server/src/route_catalog.rs:213-214",
-      "crates/server/src/rest.rs:1447",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:229-232",
+      "crates/services/src/customers_inbox.rs:1283,1393,1497",
+      "crates/services/src/delivery.rs:115,151",
+      "ui/src/components/DeliveryPreferences.tsx:93",
+      "ui/src/components/InboxAlerts.tsx:106",
+      "ui/src/pages/TriageAndInboxPages.tsx:381"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:658 (BE-008)"
+    "missing": "Snooze, bulk reads, preferences and mail queue are present. Background push, bounce processing and live relay delivery remain unqualified.",
+    "source_doc": "docs/desktop-plan.md:109 · docs/status/IMPLEMENTATION_PLAN.md:713,1093,1850"
   },
   {
     "feature": "8 · Guest-scoped team analytics and flow metrics",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:215-216",
-      "crates/services/src/reporting.rs:223,591",
-      "ui/src/pages/PlanningAndOpsPages.tsx:278,285",
-      "crates/services/tests/reporting_contract.rs:87"
+      "crates/server/src/route_catalog.rs:235-236",
+      "crates/services/src/reporting.rs:211-223,581-587",
+      "ui/src/pages/PlanningAndOpsPages.tsx:665-672",
+      "crates/services/tests/reporting_contract.rs:85",
+      "crates/db/postgres/0001_initial.sql:459"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:681 (BE-009)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "8 · Historical snapshots, selectable windows and risk analysis",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/reporting.rs:666",
-      "crates/services/src/jobs.rs:553",
-      "crates/server/src/rest.rs:1467-1484",
-      "ui/src/pages/PlanningAndOpsPages.tsx:267",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/reporting.rs:223,587,662",
+      "crates/server/src/rest.rs:1521-1554",
+      "ui/src/pages/PlanningAndOpsPages.tsx:640,665-672",
+      "crates/db/postgres/0001_initial.sql:634"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:681 (BE-009)"
+    "missing": "Window parameters and snapshots exist. Historical backfill and cross-team capacity and dependency risk drilldowns are incomplete.",
+    "source_doc": "docs/desktop-plan.md:109 · docs/status/IMPLEMENTATION_PLAN.md:1112"
   },
   {
     "feature": "8 · Persist reports, dashboards and widgets",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:168,286-287",
-      "crates/services/src/governance.rs:397,423,458,481",
-      "crates/services/src/phase4_areas5_12.rs:449",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:170,329-330,424-428",
+      "crates/services/src/governance.rs:568,594,630,653",
+      "crates/services/src/dashboards.rs:72,123,157",
+      "ui/src/components/DashboardStudio.tsx:15-31",
+      "crates/db/postgres/0001_initial.sql:1602"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:681 (BE-009)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "8 · Issue CSV, audit listing and audit export API",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:217-218,301",
-      "crates/services/src/reporting.rs:827,938",
-      "crates/services/src/portfolio_and_templates.rs:340",
-      "crates/services/tests/reporting_contract.rs:378"
+      "crates/server/src/route_catalog.rs:237-238,344",
+      "crates/services/src/reporting.rs:872,983",
+      "crates/services/src/portfolio_and_templates.rs:363",
+      "ui/src/components/OperationsConsole.tsx:46,244",
+      "crates/db/postgres/0001_initial.sql:1323"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:681 (BE-009)"
+    "source_doc": "docs/desktop-plan.md:109"
   },
   {
     "feature": "8 · Filterable audit evidence for every mutation",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
+      "crates/services/src/reporting.rs:739,761,872",
       "crates/services/src/teams.rs:12",
-      "crates/services/src/reporting.rs:715,827",
-      "crates/server/src/rest.rs:1505",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/scim.rs:23",
+      "crates/services/src/phase4_areas5_12.rs:179-207",
+      "crates/db/postgres/0001_initial.sql:1323"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:681 (BE-009)"
+    "missing": "Filtered audit reads and selected mutation records exist. No exhaustive mutation-to-audit inventory or actor coverage test was found.",
+    "source_doc": "docs/desktop-plan.md:109 · docs/status/IMPLEMENTATION_PLAN.md:829,1032"
   },
   {
     "feature": "9 · Claim, heartbeat, release and submit issue results under ownership checks",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:221-224",
+      "crates/server/src/route_catalog.rs:244-247",
+      "crates/server/src/rest.rs:1657-1731",
       "crates/services/src/agents.rs:248,334,389,441",
-      "crates/services/tests/agents_contract.rs:83,307",
-      "ui/src/pages/ProjectsAndAgentsPages.tsx:374"
+      "ui/src/pages/ProjectsAndAgentsPages.tsx:367-399",
+      "crates/db/postgres/0001_initial.sql:1512"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:704 (BE-010)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "9 · Persist and retrieve token-budgeted context manifests for supported targets",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:225-226",
-      "crates/services/src/agents.rs:863,1010,1103",
-      "crates/services/tests/agents_contract.rs:365",
-      "ui/src/pages/ProjectsAndAgentsPages.tsx:400"
+      "crates/server/src/route_catalog.rs:248-249",
+      "crates/services/src/agents.rs:909,1056,1149",
+      "ui/src/pages/ProjectsAndAgentsPages.tsx:399",
+      "crates/db/postgres/0001_initial.sql:1229"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:704 (BE-010)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "9 · Propose and review protected issue edits against a base revision",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:284-285",
-      "crates/services/src/governance.rs:137,200",
-      "crates/services/tests/agents_contract.rs:454"
+      "crates/server/src/route_catalog.rs:327-328",
+      "crates/services/src/governance.rs:253,358",
+      "crates/services/src/issues.rs:920",
+      "ui/src/components/ProposalReview.tsx:20-54",
+      "crates/db/postgres/0001_initial.sql:202"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:704 (BE-010)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "9 · Broader proposal targets, approvals and operator UX",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/services/src/governance.rs:12,200",
-      "ui/src/pages/ProjectsAndAgentsPages.tsx:369-417",
-      "sdk/verk.ts:344,406",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:327-328,430",
+      "crates/services/src/governance.rs:253,284-302,358,387,426-445",
+      "crates/services/src/phase4_completion.rs:1349,1384",
+      "ui/src/components/ProposalReview.tsx:20-54,181",
+      "crates/db/postgres/0001_initial.sql:202"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:704 (BE-010) · docs/status/IMPLEMENTATION_PLAN.md:929 (CLI-006)"
+    "source_doc": "docs/desktop-plan.md:110 · docs/status/IMPLEMENTATION_PLAN.md:1072,1905,2475 · docs/status/IMPLEMENTATION_PLAN.md:2411"
   },
   {
     "feature": "9 · Serve and snapshot the shared authenticated GraphQL schema",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:252-253",
-      "crates/server/src/graphql.rs:524,531,544",
+      "crates/server/src/route_catalog.rs:292-293",
+      "crates/server/src/graphql.rs:520-550",
       "crates/server/tests/graphql_contract.rs:51-56",
       "crates/server/tests/snapshots/current_graphql_schema.graphql:55-84"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:254 (SUR-001)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "9 · Preserve Team and Linear GraphQL contracts",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/graphql.rs:544-562",
-      "crates/server/tests/snapshots/current_graphql_schema.graphql:55-84",
-      "docs/parity.md:19-20",
-      "§4 V2",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/linear_graphql.rs:204-330,421-453,756-819,977-1040,1163",
+      "crates/server/tests/inbound_and_mcp.rs:477-535",
+      "crates/server/src/route_catalog.rs:291-293",
+      "sdk/README.md:72-89",
+      "crates/server/src/graphql.rs:154,272,520"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:46 · docs/status/IMPLEMENTATION_PLAN.md:254 (SUR-001)"
+    "missing": "Backward and forward paging are wired. Full legacy field and mutation replay and upstream client qualification remain open.",
+    "source_doc": "docs/desktop-plan.md:110 · docs/status/IMPLEMENTATION_PLAN.md:1400"
   },
   {
     "feature": "9 · MCP JSON-RPC discovery, validated tool registry, core and read-only profiles",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:304-306",
-      "crates/server/src/mcp.rs:185,534,581,1206",
+      "crates/server/src/route_catalog.rs:354-356",
+      "crates/server/src/mcp.rs:85,192,609,656,1325,1563,1609",
       "crates/server/tests/mcp_contract.rs:95,119"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:275 (SUR-002)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "9 · Agent card, machine-readable text, resources, templates and prompts",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:125-127",
-      "crates/server/src/rest.rs:90",
-      "crates/server/src/mcp.rs:1284-1369",
-      "crates/server/tests/mcp_contract.rs:119"
+      "crates/server/src/route_catalog.rs:126-128,357-358,369",
+      "crates/server/src/rest.rs:91,109",
+      "crates/server/src/mcp.rs:1213,1245,1384-1480",
+      "crates/server/src/rest_completion.rs:112-138",
+      "crates/services/src/skill_bundle.rs:16-36"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:296 (SUR-003)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "9 · Cross-surface issue reads, writes, conflicts and MCP replay checks",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/tests/surface_parity.rs:181",
-      "crates/server/src/rest.rs:471",
-      "crates/server/src/graphql.rs:308",
-      "crates/server/src/mcp.rs:627",
-      "crates/server/tests/inbound_and_mcp.rs:50"
+      "crates/server/tests/surface_parity.rs:160-181,261,316",
+      "crates/server/src/rest.rs:509",
+      "crates/server/src/graphql.rs:311",
+      "crates/server/src/mcp.rs:706,757,1207",
+      "crates/services/src/agents.rs:514,556",
+      "crates/db/postgres/0001_initial.sql:665"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:317 (SUR-004)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "9 · Preserve full legacy tool schemas, authorization and idempotency",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/mcp.rs:91-121,541,645",
-      "crates/server/tests/snapshots/mcp_contract.json:1-12",
-      "docs/parity.md:14-15",
-      "§4 V2",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/mcp.rs:706-813,883-908,1204",
+      "crates/services/src/agents.rs:514-638",
+      "crates/server/tests/inbound_and_mcp.rs:97-185",
+      "crates/server/tests/snapshots/mcp_contract.json:1-12"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:47 · docs/status/IMPLEMENTATION_PLAN.md:275 (SUR-002)"
+    "missing": "New issue writes and replay pointers commit together. Other tools reserve before the write but can leave an ambiguous pending receipt until expiry. Legacy catalog and role denial replay remain open.",
+    "source_doc": "docs/desktop-plan.md:110 · docs/status/IMPLEMENTATION_PLAN.md:1418"
   },
   {
     "feature": "9 · Preserve every domain fact, subscription and payload contract",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/events.rs:16-68",
+      "crates/services/src/events.rs:16-68,156,219",
       "crates/services/tests/event_inventory.rs:22,114",
-      "docs/parity.md:17-18",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/integrations.rs:415-451",
+      "docs/parity.md:9-21"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:336 (SUR-005)"
+    "missing": "The inventory and dispatch paths exist. No current payload-by-payload replay of all 83 reference facts and 45 webhook events.",
+    "source_doc": "docs/desktop-plan.md:110 · docs/webhooks.md:1 · docs/status/IMPLEMENTATION_PLAN.md:993"
   },
   {
     "feature": "10 · Automatic CSV mapping, validation, preview, atomic deduplicated issue import and checkpoint",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:229-230",
-      "crates/services/src/import_export.rs:207,396,459",
-      "ui/src/pages/SettingsHubPage.tsx:991,1010",
-      "crates/services/tests/import_export_contract.rs:46,93,124"
+      "crates/server/src/route_catalog.rs:252-253",
+      "crates/server/src/rest.rs:1857-1889",
+      "crates/services/src/import_export.rs:212,401,466,721,839",
+      "ui/src/components/DataTransfer.tsx:52-135",
+      "crates/db/postgres/0001_initial.sql:1713",
+      "crates/db/postgres/0001_initial.sql:1813"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:727 (BE-011)"
+    "source_doc": "docs/desktop-plan.md:110 · docs/desktop-workflows.md:5"
   },
   {
     "feature": "10 · Persist, inspect, resume and reconcile import runs",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:231",
-      "crates/server/src/rest.rs:1800",
-      "crates/services/src/import_export.rs:841-891,1052",
-      "crates/services/tests/import_export_contract.rs:335",
-      "crates/server/src/rest.rs:1759-1786",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:254-257,451-452",
+      "crates/services/src/import_export/linear.rs:222,410,459,651,801",
+      "crates/services/src/github/reporting.rs:444-568",
+      "crates/server/tests/github_desktop_contract.rs:1060-1125",
+      "ui/src/components/DataTransfer.tsx:469-477",
+      "ui/src/components/GitHubIntegrationPanel.tsx:620-631",
+      "github_desktop_contract → concurrent runs created one issue"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:727 (BE-011)"
+    "missing": "Linear has persisted runs and checkpoints. GitHub now commits each issue, event and source mapping together and preserves local edits on retry. A durable GitHub run history with page-level resume remains open.",
+    "source_doc": "docs/desktop-plan.md:110 · docs/integrations/github-desktop-plan.md:155 · docs/status/IMPLEMENTATION_PLAN.md:1247,1922"
   },
   {
     "feature": "10 · Live Linear migration of identities, identifiers, graph, history and files",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/import_export.rs:858-870",
-      "crates/services/tests/linear_contract.rs:11",
-      "crates/services/src/identity_extra.rs:151",
-      "ui/src/pages/SettingsHubPage.tsx:991",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:255-257",
+      "crates/services/src/import_export/linear.rs:279,287,462,503,547,651",
+      "crates/services/src/import_export/linear_media.rs:21,160,194",
+      "crates/services/src/import_export/issues.graphql:1-9",
+      "docs/desktop-workflows.md:19-25"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:727 (BE-011)"
+    "missing": "Issue pages, parent reconciliation and inline media exist. Full identities, comments, project graph, custom states and historical assets require migration and comparison.",
+    "source_doc": "docs/desktop-plan.md:110 · docs/desktop-workflows.md:19 · docs/status/IMPLEMENTATION_PLAN.md:1284,1922"
   },
   {
     "feature": "10 · Portable Linear export, retrieval and cleanup",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:302",
-      "crates/server/src/rest_wave2.rs:431-453",
-      "crates/services/src/jobs.rs:568-575",
-      "crates/services/src/import_export.rs:935-971",
-      "crates/services/tests/import_export_contract.rs:181",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:345-352",
+      "crates/services/src/import_export/archive.rs:88,150",
+      "crates/services/src/import_export/restore.rs:34,109,138",
+      "crates/services/src/import_export.rs:984,1024",
+      "ui/src/components/DataTransfer.tsx:52",
+      "crates/db/postgres/0001_initial.sql:1933",
+      "crates/services/src/import_export/archive.rs:272-294",
+      "crates/services/tests/import_export_contract.rs:407-465,543-630"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:727 (BE-011)"
+    "missing": "Archive restoration now handles old path-like attachment names. External files, full history, permission fidelity and large-archive rehearsal remain open.",
+    "source_doc": "docs/desktop-plan.md:110 · docs/desktop-workflows.md:27 · docs/status/IMPLEMENTATION_PLAN.md:1341,1922"
   },
   {
     "feature": "11 · Store encrypted integration credentials and list metadata",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:283",
+      "crates/server/src/route_catalog.rs:326",
       "crates/services/src/identity_extra.rs:151,194",
-      "crates/services/src/secrets.rs:95"
+      "crates/services/src/secrets.rs:155,174",
+      "crates/db/postgres/0001_initial.sql:148"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "11 · Outbound signed delivery, retry and delivery history",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:232-233,169",
-      "crates/services/src/integrations.rs:192,409,519",
-      "ui/src/pages/SettingsHubPage.tsx:926",
-      "crates/services/tests/event_inventory.rs:227",
-      "§4 V4",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:171,258",
+      "crates/services/src/integrations.rs:193,415,472,505,550",
+      "crates/services/src/jobs.rs:551",
+      "crates/services/src/phase4_areas5_12.rs:464",
+      "ui/src/pages/SettingsHubPage.tsx:931",
+      "crates/db/postgres/0001_initial.sql:1451"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "11 · Edit, pause, rotate webhook secrets and retry individual deliveries",
     "phase": 4,
     "status": "Done",
     "evidence": [
+      "crates/server/src/route_catalog.rs:259-261",
       "crates/server/src/rest_inbound.rs:160,211,222",
-      "crates/services/src/integrations.rs:255,362,615",
-      "crates/server/src/route_catalog.rs:169,232-233",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/integrations.rs:257,336,366,494",
+      "crates/db/postgres/0001_initial.sql:723"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "11 · Authenticate GitHub and GitLab callbacks and associate issue keys",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:239-240",
-      "crates/server/src/rest_inbound.rs:91,116",
-      "crates/services/src/webhooks_inbound.rs:32,148",
-      "crates/server/tests/inbound_and_mcp.rs:50"
+      "crates/server/src/route_catalog.rs:268-269",
+      "crates/server/src/rest_inbound.rs:91-136",
+      "crates/services/src/webhooks_inbound.rs:32,88,133,231",
+      "crates/db/postgres/0001_initial.sql:934"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)"
+    "source_doc": "docs/desktop-plan.md:110 · docs/integrations/github-gitlab.md:1"
   },
   {
     "feature": "11 · GitHub merge completion and history consistency",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/services/src/webhooks_inbound.rs:125-141",
-      "crates/services/src/issues.rs:889,917",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/webhooks_inbound.rs:152-159,231-263",
+      "crates/services/src/issues.rs:997,1047,1404,1432",
+      "crates/services/src/github/policy.rs:427,762,968",
+      "crates/server/src/route_catalog.rs:459-461",
+      "crates/db/postgres/0001_initial.sql:1852"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012) · docs/desktop-plan.md:78-81"
+    "source_doc": "docs/desktop-plan.md:110 · docs/integrations/github-desktop-plan.md:153"
   },
   {
     "feature": "11 · Slack integration",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:241",
-      "crates/services/src/webhooks_inbound.rs:230-265",
-      "docs/integrations/slack.md:1-18",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:172-173,270,433-434",
+      "crates/server/src/rest_completion.rs:813-848",
+      "crates/services/src/webhooks_inbound.rs:271,286",
+      "crates/services/src/phase4_completion.rs:1937-2056",
+      "docs/integrations/slack.md:17-35"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)"
+    "missing": "Signed, mapped commands and shortcuts exist. The documented email matching, full slash grammar, mention replies and bot notification flows are not demonstrated on loopback.",
+    "source_doc": "docs/desktop-plan.md:110 · docs/integrations/slack.md:1 · docs/status/IMPLEMENTATION_PLAN.md:914,2475"
   },
   {
     "feature": "11 · Authenticated email-to-issue intake",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:234-243",
-      "crates/services/src/webhooks_inbound.rs:298",
-      "§4 V2",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "docs/integrations/email-intake.md:7-13",
+      "crates/server/src/route_catalog.rs:431",
+      "crates/server/src/rest_completion.rs:780-804",
+      "crates/services/src/phase4_completion.rs:1513-1619,1620-1822",
+      "crates/server/tests/phase4_completion_contract.rs:568-687",
+      "phase4_completion_contract → signed and Bearer deliveries, suppression and customer separation passed"
     ],
     "missing": "—",
-    "source_doc": "docs/integrations/email-intake.md:1-14 · .kilo/plans/1798207940609-complete-phases-4-7.md:55-60"
+    "source_doc": "docs/desktop-plan.md:110 · docs/integrations/email-intake.md:7 · docs/status/IMPLEMENTATION_PLAN.md:933"
   },
   {
     "feature": "11 · Sentry event intake",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:232-243",
-      "§4 V2",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:432",
+      "crates/server/src/rest_completion.rs:805-832",
+      "crates/services/src/phase4_completion.rs:1513-1575,1827-1933",
+      "crates/server/tests/phase4_completion_contract.rs:689-766",
+      "phase4_completion_contract → invalid signature, filtered actions and repeat alert passed"
     ],
     "missing": "—",
-    "source_doc": "docs/integrations/sentry.md:1-14"
+    "source_doc": "docs/desktop-plan.md:110 · docs/integrations/sentry.md:14 · docs/status/IMPLEMENTATION_PLAN.md:1052"
   },
   {
     "feature": "11 · SCIM discovery, user lifecycle and groups",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:234-238",
-      "crates/server/src/rest_inbound.rs:278,325,352",
-      "crates/services/src/webhooks_inbound.rs:420,511,536",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:262-267",
+      "crates/services/src/webhooks_inbound.rs:443,559,613,714,830",
+      "crates/services/src/scim.rs:119,147,271,422,518",
+      "crates/server/src/rest_completion.rs:874-922"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)"
+    "missing": "Users, mapped groups and revocations are implemented. Multi-workspace live provisioning, membership reconciliation and reachability from a real IdP remain unproven.",
+    "source_doc": "docs/desktop-plan.md:110 · docs/integrations/saml-scim.md:9 · docs/status/IMPLEMENTATION_PLAN.md:1032,2419,2475"
   },
   {
     "feature": "11 · SCIM cross-workspace duplicate error contract",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/tests/identity_integrations_contract.rs:357-370",
-      "crates/services/src/webhooks_inbound.rs:642-659",
-      "crates/server/src/rest_inbound.rs:314",
-      "§4 V4",
-      "crates/server/src/rest_inbound.rs:32-53",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/rest_inbound.rs:33-59,326",
+      "crates/services/src/webhooks_inbound.rs:613-650",
+      "crates/server/tests/identity_integrations_contract.rs:326-341",
+      "crates/db/postgres/0001_initial.sql:121"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:749 (BE-012)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "11 · Workspace-configured GitHub, Google and generic OIDC sign-in",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:128-135,243,282,288-295",
-      "ui/src/pages/AuthPages.tsx:94",
-      "§4 V2",
-      "crates/services/src/federated_auth.rs:1",
-      "crates/server/tests/phase4_completion_contract.rs:36",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:405-407",
+      "crates/server/src/rest_completion.rs:303-329",
+      "crates/services/src/federated_auth.rs:702,763,907",
+      "crates/server/src/setup.rs:150-155",
+      "ui/src/App.tsx:115-119"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:771 (BE-013)"
+    "missing": "SSO start and callback implementations are blocked by personal mode. Desktop Google setup does not provide organization federation.",
+    "source_doc": "docs/desktop-plan.md:110 · docs/decisions/0029-personal-postgres.md:7 · docs/status/IMPLEMENTATION_PLAN.md:953,1579,2475"
   },
   {
     "feature": "12 · Profile editing",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:294",
-      "crates/services/src/oauth_and_privacy.rs:1372",
-      "ui/src/pages/AccountPage.tsx:33"
+      "crates/server/src/route_catalog.rs:337",
+      "crates/services/src/oauth_and_privacy.rs:1618",
+      "ui/src/pages/AccountPage.tsx:41",
+      "crates/db/postgres/0001_initial.sql:3"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:794 (BE-014)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "12 · Personal data export completeness and privacy",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:135",
-      "crates/services/src/oauth_and_privacy.rs:397,1366",
-      "ui/src/pages/AccountPage.tsx:155",
-      "crates/server/tests/governance_contract.rs:236",
-      "§4 V3",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:136",
+      "crates/server/src/rest.rs:282",
+      "crates/services/src/oauth_and_privacy.rs:643-681,1590-1617",
+      "ui/src/pages/AccountPage.tsx:107",
+      "crates/server/tests/governance_contract.rs:407-473"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:794 (BE-014)"
+    "missing": "Export and privacy tests exist. Completeness for the later SCM, delegated work and cloud identity tables has no current coverage matrix.",
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "12 · Erasure and successor ownership contract",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:295",
-      "crates/services/src/oauth_and_privacy.rs:1432-1474",
-      "ui/src/pages/AccountPage.tsx:193",
-      "crates/server/tests/oauth_and_roadmap.rs:284",
+      "crates/server/src/route_catalog.rs:338",
+      "crates/services/src/oauth_and_privacy.rs:1648-1724",
       "crates/server/tests/governance_contract.rs:478",
-      "§4 V4",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/cloud.rs:129-137,234-240",
+      "ui/src/pages/AccountPage.tsx:96-107"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:794 (BE-014)"
+    "missing": "Historical erasure and ownership tests exist. No verified personal owner succession, Drive-key transition or reconnect journey after erasure.",
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "12 · Workspace controls and stale-write rejection",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:151",
-      "crates/services/src/phase4_areas5_12.rs:517,563",
-      "crates/server/src/rest_phase4_b.rs:447,458",
+      "crates/server/src/route_catalog.rs:152",
+      "crates/services/src/phase4_areas5_12.rs:505,551",
       "crates/server/tests/governance_contract.rs:172",
-      "§4 V3",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/components/WorkspaceControls.tsx:286",
+      "crates/db/postgres/0001_initial.sql:65"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:794 (BE-014)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "12 · Retention, recovery holds and daily maintenance",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/services/src/operations.rs:19-55",
-      "crates/services/src/governance.rs:310,364",
-      "crates/services/src/jobs.rs:532",
+      "crates/services/src/operations.rs:13-51",
+      "crates/services/src/governance.rs:489,535",
+      "crates/services/src/jobs.rs:543,989",
       "crates/server/tests/governance_contract.rs:748",
-      "crates/services/src/jobs.rs:967",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/db/postgres/0001_initial.sql:65"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:794 (BE-014)"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "12 · Health, job and event listing and explicit queue drain",
     "phase": 4,
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:123,247-249",
-      "crates/server/src/rest.rs:72,1943,1954,1965",
-      "crates/services/src/jobs.rs:829",
-      "crates/services/src/events.rs:360"
+      "crates/server/src/route_catalog.rs:124,282-284",
+      "crates/server/src/rest.rs:73,2068-2109",
+      "crates/services/src/jobs.rs:396,858",
+      "crates/services/src/events.rs:364",
+      "ui/src/components/OperationsConsole.tsx:54",
+      "crates/db/postgres/0001_initial.sql:1692"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:105"
+    "source_doc": "docs/desktop-plan.md:110"
   },
   {
     "feature": "12 · Administration across reporting, imports, automation and governance",
     "phase": 4,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/src/App.tsx:105-114",
-      "ui/src/pages/SettingsHubPage.tsx:165,173,991",
-      "ui/src/pages/ProjectsAndAgentsPages.tsx:369",
-      "ui/src/pages/PlanningAndOpsPages.tsx:267",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/pages/SettingsHubPage.tsx:274-275,922,982",
+      "ui/src/components/OperationsConsole.tsx:46-70,168,244",
+      "crates/server/src/route_catalog.rs:279-284,424-430"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:929 (CLI-006)"
+    "missing": "Audit, diagnostics, job visibility and workflow editors exist. Complete failure recovery, replay controls and end-to-end organization policy administration remain open.",
+    "source_doc": "docs/desktop-plan.md:110 · docs/status/IMPLEMENTATION_PLAN.md:1940"
   },
   {
-    "feature": "Serve the React SPA with route splitting, query caching and a shared HTTP client",
+    "feature": "Serve React SPA with route splitting, Query cache, shared client and authenticated cross-device refresh",
     "phase": 5,
     "status": "Done",
     "evidence": [
-      "ui/src/main.tsx:1-20",
-      "ui/src/App.tsx:64-118",
-      "crates/server/src/lib.rs:40-46",
+      "ui/src/main.tsx:6-31",
+      "ui/src/App.tsx:1-35,102-116",
       "ui/src/lib/api.ts:114-129",
-      "§4 V5"
+      "crates/server/src/lib.rs:36-48",
+      "crates/server/src/setup.rs:26-59",
+      "ui/src/components/CloudGate.tsx:192-211",
+      "crates/db/postgres/0002_notifications.sql:1-10"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:107"
+    "source_doc": "docs/desktop-plan.md:114 · docs/decisions/0029-personal-postgres.md:13 · docs/desktop-plan.md:112"
   },
   {
     "feature": "Team shell, persisted appearance, search palette, shortcuts and responsive navigation",
     "phase": 5,
     "status": "Done",
     "evidence": [
-      "ui/src/main.tsx:7-12",
-      "ui/src/components/Layout.tsx:128,166",
-      "ui/src/components/CommandPalette.tsx:71",
-      "ui/e2e/workspace.spec.ts:31,71"
+      "ui/src/main.tsx:12",
+      "ui/src/components/Layout.tsx:94,143,195",
+      "ui/src/components/CommandPalette.tsx:21,68",
+      "ui/src/lib/appearance.ts:1",
+      "ui/src/lib/shortcuts.ts:53"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:107"
+    "source_doc": "docs/desktop-plan.md:114 · docs/desktop-plan.md:112"
   },
   {
     "feature": "Legacy canonical links and replacement routes",
     "phase": 5,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/src/App.tsx:70-118",
-      "crates/server/src/lib.rs:40-46",
-      "docs/parity.md:23-30",
-      "ui/src/pages/WorkspaceExtrasPages.tsx:1",
-      "ui/src/App.tsx:91",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/App.tsx:129-148",
+      "ui/src/pages/WorkspaceExtrasPages.tsx:625",
+      "ui/src/lib/workspaceLinks.ts:21-83",
+      "ui/src/lib/workspaceLinks.test.ts:15-36"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:107 · docs/linear-master-plan.md:727-757"
+    "missing": "Redirects cover major workspace paths. Nested object and alias history coverage across signed-out and native journeys is incomplete.",
+    "source_doc": "docs/desktop-plan.md:114 · docs/status/IMPLEMENTATION_PLAN.md:1524,1543"
   },
   {
     "feature": "Resolve bundled SPA, start embedded server and create main WebView",
     "phase": 5,
     "status": "Done",
     "evidence": [
-      "crates/desktop/src/lib.rs:631-662,749-758",
-      "crates/server/src/lib.rs:52-60",
-      "crates/desktop/tests/native_contract.rs:18-38",
-      "§4 V8"
+      "crates/desktop/src/lib.rs:41-72,940-987,1047",
+      "crates/server/src/setup.rs:105-143",
+      "crates/server/src/lib.rs:36-48",
+      "crates/desktop/tests/native_contract.rs:22-42"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:111"
+    "source_doc": "docs/desktop-plan.md:114"
   },
   {
     "feature": "Tray, hide-on-close and switchable background execution",
     "phase": 5,
     "status": "Done",
     "evidence": [
-      "crates/desktop/src/lib.rs:506,803-818,857-863",
-      "ui/src/pages/SettingsHubPage.tsx:487"
+      "crates/desktop/src/lib.rs:557,1102-1124,1161-1173",
+      "ui/src/pages/SettingsHubPage.tsx:580"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:111"
+    "source_doc": "docs/desktop-plan.md:114"
   },
   {
     "feature": "Start-at-login setting and plugin wiring",
     "phase": 5,
     "status": "Done",
     "evidence": [
-      "crates/desktop/src/lib.rs:515,731-734",
-      "ui/src/pages/SettingsHubPage.tsx:500"
+      "crates/desktop/src/lib.rs:566,1005,1173",
+      "ui/src/pages/SettingsHubPage.tsx:593"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:111"
+    "source_doc": "docs/desktop-plan.md:114"
   },
   {
     "feature": "Native notifications",
     "phase": 5,
     "status": "Done",
     "evidence": [
-      "crates/desktop/src/lib.rs:526,735,870",
-      "crates/desktop/capabilities/default.json:13-26",
-      "§4 V2",
-      "ui/src/components/NativeMenuBridge.tsx:16",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:231",
+      "crates/services/src/customers_inbox.rs:1238",
+      "ui/src/components/InboxAlerts.tsx:52-53,79-106,150",
+      "crates/desktop/src/lib.rs:577-605,1176"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:111"
+    "source_doc": "docs/desktop-plan.md:114 · docs/status/IMPLEMENTATION_PLAN.md:1960"
   },
   {
     "feature": "Global quick capture shortcut, window and issue creation",
     "phase": 5,
     "status": "Done",
     "evidence": [
-      "crates/desktop/src/lib.rs:471,740-762",
-      "ui/src/App.tsx:73",
-      "ui/src/pages/QuickCapturePage.tsx:27-39"
+      "crates/desktop/src/lib.rs:519,1014-1018,1049-1051",
+      "ui/src/App.tsx:126",
+      "ui/src/pages/QuickCapturePage.tsx:27-39",
+      "crates/server/src/rest.rs:474"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:111"
+    "source_doc": "docs/desktop-plan.md:114"
   },
   {
     "feature": "Single instance, restored window state, menus, navigation and additional windows",
     "phase": 5,
     "status": "Done",
     "evidence": [
-      "crates/desktop/src/lib.rs:231,284,723-731,825",
-      "ui/src/components/NativeMenuBridge.tsx:28-43"
+      "crates/desktop/src/lib.rs:332,620,997-1005,1078,1177",
+      "ui/src/components/NativeMenuBridge.tsx:25-65"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:111"
+    "source_doc": "docs/desktop-plan.md:114"
   },
   {
     "feature": "Open a specific issue from a verk URI",
     "phase": 5,
     "status": "Done",
     "evidence": [
-      "crates/desktop/src/lib.rs:208-228",
-      "ui/src/components/NativeMenuBridge.tsx:25",
-      "ui/src/App.tsx:70-118",
-      "crates/desktop/tests/native_contract.rs:73",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/desktop/src/lib.rs:176-265,1228",
+      "ui/src/components/NativeMenuBridge.tsx:47",
+      "ui/src/App.tsx:148-151",
+      "ui/src/pages/IssuesPage.tsx:193",
+      "crates/services/src/issues.rs:409,471"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:111 · docs/desktop-user-guide.md:25"
+    "source_doc": "docs/desktop-plan.md:114"
   },
   {
     "feature": "Native file dialogs and OS file drops",
     "phase": 5,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/desktop/src/lib.rs:736",
-      "crates/desktop/capabilities/default.json:22-24",
-      "ui/src/pages/IssuesPage.tsx:456,1017",
-      "§4 V2",
-      "ui/src/components/NativeMenuBridge.tsx:16",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/desktop/tauri.conf.json:12-16",
+      "crates/desktop/src/lib.rs:277-284,629-637,780-814",
+      "ui/src/components/NativeMenuBridge.tsx:68-83",
+      "ui/src/pages/IssuesPage.tsx:496-528,1568-1599",
+      "ui/e2e/workspace.spec.ts:77-104"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:111"
+    "missing": "File picker and HTML drops passed in Chrome. The desktop windows route drops through WebView file objects. Physical OS drag and drop on each packaged platform remains unverified.",
+    "source_doc": "docs/desktop-plan.md:114 · docs/status/IMPLEMENTATION_PLAN.md:1979"
   },
   {
     "feature": "Configure Cursor, Claude, Codex, VS Code and Windsurf MCP",
     "phase": 5,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/desktop/src/lib.rs:145-204,606-627",
-      "ui/src/pages/SettingsHubPage.tsx:426",
-      "crates/desktop/tests/native_contract.rs:40,104",
-      "§4 V8",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/mcp_hosts.rs:24-55,124,256,279",
+      "crates/desktop/src/lib.rs:842-874",
+      "crates/cli/src/main.rs:214-253",
+      "ui/src/pages/SettingsHubPage.tsx:404",
+      "ui/src/pages/McpHubPage.tsx:108-156"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:111 · docs/status/IMPLEMENTATION_PLAN.md:973 (CLI-008)"
+    "missing": "Seven host profiles, backups and rollback exist. Installed-host discovery and authenticated tool calls after writing these JSON files remain unverified.",
+    "source_doc": "docs/desktop-plan.md:114 · docs/status/IMPLEMENTATION_PLAN.md:1999,2019"
   },
   {
     "feature": "Clean Windows acceptance of all native behaviors",
     "phase": 5,
-    "status": "Done",
+    "status": "Unknown",
     "evidence": [
-      "docs/status/evidence/installer-smoke.md:3-5",
-      ".github/workflows/desktop.yml:109-110",
-      "scripts/desktop-smoke.mts:22-34",
-      "docs/status/DEVELOPMENT.md:1"
+      "scripts/desktop-smoke.mts:24-32",
+      ".github/workflows/desktop.yml:165-176",
+      "docs/status/evidence/installer-smoke.md:5-13"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:113 · docs/status/IMPLEMENTATION_PLAN.md:973 (CLI-008)"
+    "missing": "Matrix output and helper checks do not show a packaged clean-machine tray, alert, capture, file and deep-link journey.",
+    "source_doc": "docs/desktop-plan.md:114"
   },
   {
     "feature": "VS Code SecretStorage migration, sign-in, create and open issue command wiring",
     "phase": 5,
     "status": "Done",
     "evidence": [
-      "extensions/vscode/extension.js:35,50-61,82",
-      "extensions/vscode/extension.test.js:1",
-      "§4 V5"
+      "extensions/vscode/package.json:8-14,28-32",
+      "extensions/vscode/extension.js:14-65,100-160",
+      "extensions/vscode/extension.test.js:39-85",
+      "crates/server/src/route_catalog.rs:179",
+      "node --test extensions/vscode/extension.test.js → 4 passed"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:841 (CLI-002)"
+    "source_doc": "docs/desktop-plan.md:114 · extensions/vscode/README.md:1"
   },
   {
-    "feature": "SDK request pipeline, cancellation, timeouts, conflicts and 16 declared method/path pairs",
+    "feature": "SDK transport, timeout, cancellation, conflict handling and 69 manifest operations",
     "phase": 5,
     "status": "Done",
     "evidence": [
-      "sdk/verk.ts:24,44,127,161,222,272,307,344",
-      "crates/server/tests/openapi_contract.rs:72",
-      "sdk/verk.test.ts:1",
-      "§4 V5"
+      "sdk/verk.ts:44-135,940-1008",
+      "sdk/operation-cases.ts:1-128",
+      "sdk/operations.test.ts:1-71",
+      "sdk/openapi-operations.json:1-15",
+      "crates/server/tests/openapi_contract.rs:72-102",
+      "bun --cwd sdk test → 82 passed"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:819 (CLI-001)"
+    "source_doc": "docs/desktop-plan.md:114 · sdk/README.md:1"
   },
   {
     "feature": "Fully typed SDK operation contracts and live integration suite",
     "phase": 5,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/openapi.rs:199,240",
-      "sdk/verk.ts:376-420",
-      "scripts/check-contract-drift.mts:42-76",
-      "docs/status/DEVELOPMENT.md:1"
+      "sdk/verk.ts:319-326,568,1011-1080",
+      "sdk/operation-cases.ts:1-128",
+      "sdk/operations.test.ts:1-71",
+      "scripts/check-contract-drift.mts:12-39",
+      "ui/e2e/team-settings.spec.ts:4-25",
+      "bun --cwd sdk test → 82 passed"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:819 (CLI-001) · .kilo/plans/1798207940609-complete-phases-4-7.md:107-115"
+    "missing": "All 69 methods have transport coverage. Search, gates, links, deployments, access and demand now have response types. Dynamic automation and proposal payloads and live coverage for every method remain open.",
+    "source_doc": "docs/desktop-plan.md:114 · sdk/README.md:1 · docs/status/IMPLEMENTATION_PLAN.md:1495,1599"
   },
   {
     "feature": "Mandatory Rust formatting, lint and workspace test gates",
     "phase": 6,
     "status": "Done",
     "evidence": [
-      ".github/workflows/desktop.yml:95-97",
-      "crates/desktop/src/lib.rs:93",
-      "crates/services/tests/reporting_contract.rs:57",
-      "crates/server/tests/governance_contract.rs:240",
-      "crates/server/Cargo.toml:25-31",
-      "§4 V3",
-      ".github/workflows/desktop.yml:88",
-      "docs/status/DEVELOPMENT.md:1"
+      ".github/workflows/desktop.yml:127-163",
+      "Cargo.toml:1-14"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:75 · docs/status/IMPLEMENTATION_PLAN.md:997 (QA-001)"
+    "source_doc": "docs/desktop-plan.md:120"
   },
   {
     "feature": "Crash and power-loss durability",
     "phase": 6,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/db/tests/crash_recovery.rs:8",
-      "crates/db/src/pool.rs:390",
-      "docs/status/evidence/hardening.md:19",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/db/tests/crash_recovery.rs:3-15",
+      "crates/db/tests/phase3_db.rs:329,549",
+      "crates/services/src/storage.rs:159-201,233"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:117 · docs/status/IMPLEMENTATION_PLAN.md:1056 (QA-004)"
+    "missing": "Rollback and cancellation tests exist. Real process death, device power interruption and database/object-store fault injection were not established.",
+    "source_doc": "docs/cloud.md:23 · docs/status/IMPLEMENTATION_PLAN.md:2084"
   },
   {
-    "feature": "Create and hash SQLite backups, verify integrity and stage at an unused destination",
+    "feature": "Encrypted PostgreSQL snapshot and object archive with manifest verification and fresh-target restore",
     "phase": 6,
     "status": "Done",
     "evidence": [
-      "crates/services/src/operations.rs:112,177,211",
-      "crates/db/src/pool.rs:369",
-      "crates/server/tests/hardening.rs:324",
-      "crates/desktop/tests/native_contract.rs:84"
+      "crates/services/src/backup.rs:137-184,251,287-351",
+      "crates/cli/src/main.rs:156-164",
+      "crates/services/src/storage.rs:202-223"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:117"
+    "source_doc": "docs/cloud.md:25"
   },
   {
     "feature": "CLI restore over an existing offline installation",
     "phase": 6,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/cli/src/main.rs:123-125",
-      "crates/services/src/operations.rs:211-224",
-      "crates/services/src/operations.rs:256",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/cli/src/main.rs:161-164",
+      "crates/services/src/backup.rs:306-330,352-384",
+      "docs/cloud.md:27-37"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:117 · docs/desktop-user-guide.md:44"
+    "missing": "In-place offline restore was superseded. Only a fresh database and unused bucket prefix are supported.",
+    "source_doc": "docs/cloud.md:27"
   },
   {
     "feature": "Manual backup from Settings",
     "phase": 6,
     "status": "Done",
     "evidence": [
-      "ui/src/pages/SettingsHubPage.tsx:656",
-      "crates/server/src/route_catalog.rs:246",
-      "crates/server/src/rest.rs:1934-1941",
-      "crates/desktop/src/lib.rs:565",
-      "ui/src/lib/api.ts:125-129",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/pages/SettingsHubPage.tsx:718",
+      "ui/src/components/Infrastructure.tsx:25-30",
+      "crates/desktop/src/lib.rs:815-833",
+      "crates/services/src/backup.rs:137"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:117"
+    "source_doc": "docs/cloud.md:23"
   },
   {
-    "feature": "Upgrade a synthetic prior SQLite schema and reject corrupt, modified and future migrations",
+    "feature": "PostgreSQL migration checksums, idempotence, backup prerequisite and future-version refusal",
     "phase": 6,
     "status": "Done",
     "evidence": [
-      "crates/db/tests/migration_upgrade.rs:54,69,238,279,299,325",
-      "crates/db/src/pool.rs:233"
+      "crates/db/src/pool.rs:179-216,222-256",
+      "crates/db/tests/migration_upgrade.rs:3-73",
+      "crates/services/src/cloud.rs:116-119",
+      "crates/db/postgres/0005_entitlement_history.sql:1-12",
+      "crates/db/tests/phase3_db.rs:29-39"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:1036 (QA-003)"
+    "source_doc": "docs/cloud.md:25"
   },
   {
     "feature": "Enforce measured release performance budgets",
     "phase": 6,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/tests/perf_budget.rs:38,74,85",
-      ".github/workflows/desktop.yml:97",
-      "docs/status/evidence/hardening.md:19",
-      "crates/server/tests/perf_budget.rs:104",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/tests/perf_budget.rs:126-251",
+      ".github/workflows/desktop.yml:78-84",
+      "cargo test -p verk-server --test perf_budget -- --include-ignored → 3 passed"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:117 · docs/status/IMPLEMENTATION_PLAN.md:1056 (QA-004)"
+    "missing": "Synthetic database budgets passed. Sustained production hardware measurements and board rendering budgets are still missing.",
+    "source_doc": "docs/desktop-plan.md:120 · docs/status/IMPLEMENTATION_PLAN.md:2128"
   },
   {
     "feature": "Authorization matrix across all credential, role, resource and transport combinations",
     "phase": 6,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/tests/authorization_matrix.rs:71",
-      "crates/services/tests/phase3_core.rs:18",
-      "crates/server/tests/teams_contract.rs:179",
-      "docs/status/evidence/hardening.md:19",
-      "crates/server/tests/authorization_matrix.rs:189",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/extractors.rs:95-134",
+      "crates/server/tests/authorization_matrix.rs:71-152",
+      "crates/server/tests/scm_providers_contract.rs:347",
+      "crates/server/src/setup.rs:150-155"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:1017 (QA-002)"
+    "missing": "Selected credential denials exist. No full cross-product matrix for personal mode, organization boundaries, resource classes and transports.",
+    "source_doc": "docs/desktop-plan.md:120 · docs/status/IMPLEMENTATION_PLAN.md:2065,2475"
   },
   {
     "feature": "Repeatable webhook and secret-redaction test gates",
@@ -2230,206 +2287,193 @@
     "status": "Done",
     "evidence": [
       "crates/services/tests/event_inventory.rs:215-227",
-      "crates/server/tests/security_audit.rs:127-148",
-      "crates/services/src/integrations.rs:53,192",
-      "§4 V4",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/tests/security_audit.rs:129-150",
+      "crates/services/src/integrations.rs:53,193",
+      ".github/workflows/desktop.yml:79,163"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:1056 (QA-004)"
+    "source_doc": "docs/desktop-plan.md:120"
   },
   {
     "feature": "Team diagnostics JSON, ZIP, logs and final security review",
     "phase": 6,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/operations.rs:60,231-252",
-      "crates/server/src/rest.rs:1889-1929",
-      "crates/server/tests/security_audit.rs:137",
-      "docs/status/evidence/hardening.md:19",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/operations.rs:56-103,127-168",
+      "crates/services/src/storage.rs:258-268",
+      "crates/server/tests/security_audit.rs:139-211",
+      "crates/server/src/lib.rs:51-61"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:117 · docs/status/IMPLEMENTATION_PLAN.md:1056 (QA-004)"
+    "missing": "Team-scoped JSON and ZIP totals and five credential canaries passed. Provider log, recovery artifact and independent security review coverage remains open.",
+    "source_doc": "docs/desktop-plan.md:120 · docs/status/IMPLEMENTATION_PLAN.md:612,2104"
   },
   {
     "feature": "Both themes, keyboard, zoom, motion, contrast and assistive technology",
     "phase": 6,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/e2e/accessibility.spec.ts:56,68",
+      "ui/e2e/accessibility.spec.ts:58-70",
       "ui/lighthouse.config.cjs:1-24",
-      "docs/status/evidence/accessibility.md:3-7",
-      "§4 V6",
-      "docs/status/DEVELOPMENT.md:1"
+      "docs/status/evidence/accessibility.md:3-8",
+      "Playwright accessibility.spec.ts → 5 passed",
+      "Lighthouse CI → login and registration accessibility and best practices each scored 1.00"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:952 (CLI-007)"
+    "missing": "Automated browser accessibility cases passed. Full keyboard, motion, zoom, theme and screen reader acceptance on signed packages is outstanding.",
+    "source_doc": "docs/desktop-plan.md:120 · docs/status/IMPLEMENTATION_PLAN.md:2149"
   },
   {
     "feature": "CI matrices and retained evidence",
     "phase": 6,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      ".github/workflows/desktop.yml:9-18,50-53,69-82,109-110,137-140",
-      ".github/workflows/release-desktop.yml:30-39",
-      ".github/workflows/desktop.yml:88",
-      "docs/status/DEVELOPMENT.md:1"
+      ".github/workflows/desktop.yml:20-32,76-84,109-124,126-163,165-201",
+      ".github/workflows/release-desktop.yml:303-316",
+      "scripts/installer-matrix.mts:1-30"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:997 (QA-001)"
+    "missing": "The local contract check passed. Hosted CI execution, signed installation trials and retained release evidence are unverified.",
+    "source_doc": "docs/desktop-plan.md:120 · docs/status/IMPLEMENTATION_PLAN.md:2170"
   },
   {
     "feature": "Reject incomplete tasks, parity and release evidence",
     "phase": 6,
     "status": "Done",
     "evidence": [
-      "scripts/check-release-readiness.mts:93-168",
-      "scripts/generate-parity-ledger.mts:295-354",
-      "docs/status/evidence/catalog.json:1-7",
-      "§4 V9",
-      "ui/src/pages/WorkspaceExtrasPages.tsx:1",
-      "ui/src/App.tsx:91",
-      "docs/status/DEVELOPMENT.md:1"
+      "scripts/check-release-readiness.mts:16-42,65-117",
+      "scripts/evidence.mts:1-49",
+      "scripts/read-plan.mts:52-84",
+      ".github/workflows/release-desktop.yml:340-356",
+      "bun run release:check → exit 1, 965 findings in working tree"
     ],
     "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:1078 (QA-005)"
+    "source_doc": "docs/desktop-plan.md:120"
   },
   {
     "feature": "Signed updater discovery, platform manifest and authenticity checks",
     "phase": 7,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/desktop/src/lib.rs:738",
-      "crates/desktop/tauri.conf.json:28-36,55-62",
-      "ui/src/pages/SettingsHubPage.tsx:529",
-      "scripts/verify-desktop-artifacts.mts:54-73",
-      "crates/desktop/tauri.conf.json:56-62",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/components/AppUpdater.tsx:105-142",
+      "crates/desktop/tauri.conf.json:63-65",
+      ".github/workflows/release-desktop.yml:141-186,259-314",
+      "scripts/verify-desktop-artifacts.mts:59-101"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:1100 (REL-001)"
+    "missing": "Release-time key injection and signature checks exist. No current approved signed feed and matching installers were verified.",
+    "source_doc": "docs/desktop-plan.md:124 · docs/status/IMPLEMENTATION_PLAN.md:2219"
   },
   {
     "feature": "Back up, download and install an available update",
     "phase": 7,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/src/pages/SettingsHubPage.tsx:569-601",
-      "ui/src/lib/api.ts:125-129",
-      "crates/server/src/rest.rs:1934-1941",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/components/AppUpdater.tsx:148-195",
+      "ui/src/components/AppUpdater.test.tsx:28-47",
+      "crates/desktop/src/lib.rs:815-833",
+      "crates/services/src/backup.rs:137"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:1100 (REL-001)"
+    "missing": "Backup precedes download and install. A real signed previous-version upgrade with data validation is unproven.",
+    "source_doc": "docs/desktop-plan.md:124 · docs/status/IMPLEMENTATION_PLAN.md:2346"
   },
   {
     "feature": "Capture the old database before upgrading",
     "phase": 7,
     "status": "Done",
     "evidence": [
-      "crates/desktop/src/lib.rs:659-674",
-      "crates/services/src/lib.rs:52-68",
-      "crates/db/src/pool.rs:146",
-      "crates/services/src/operations.rs:256",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/cloud.rs:116-119",
+      "crates/db/src/pool.rs:217-255",
+      "crates/services/src/backup.rs:137-184",
+      "ui/src/components/AppUpdater.tsx:157-161"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:121"
+    "source_doc": "docs/cloud.md:25"
   },
   {
     "feature": "Offline rollback, sidecar preservation and binary recovery",
     "phase": 7,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/desktop/src/lib.rs:104,578-601,642",
-      "crates/desktop/tests/native_contract.rs:84",
-      "docs/status/evidence/installer-smoke.md:3-5",
-      "crates/services/src/operations.rs:256",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/desktop/src/lib.rs:834-836,1181",
+      "crates/services/src/backup.rs:306-330",
+      "docs/cloud.md:27-37"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:121 · docs/status/IMPLEMENTATION_PLAN.md:1182 (REL-005)"
+    "missing": "The rollback command returns a restore instruction. Binary downgrade and post-write recovery rehearsal remain open. SQLite sidecars are historical.",
+    "source_doc": "docs/cloud.md:37 · docs/status/IMPLEMENTATION_PLAN.md:2367"
   },
   {
     "feature": "macOS signing, notarization and DMG qualification",
     "phase": 7,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      ".github/workflows/release-desktop.yml:78-113",
-      "docs/runbooks/macos-signing.md:1-18",
-      "docs/status/evidence/installer-smoke.md:3-5",
-      "docs/status/DEVELOPMENT.md:1"
+      ".github/workflows/release-desktop.yml:110-141,197-213,259-305",
+      "docs/runbooks/macos-signing.md:1-15"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:1122 (REL-002)"
+    "missing": "DMG assembly exists. No matching Developer ID, notarization, stapling or Gatekeeper acceptance evidence.",
+    "source_doc": "docs/desktop-plan.md:124 · docs/status/IMPLEMENTATION_PLAN.md:2284"
   },
   {
     "feature": "Windows NSIS and MSI Authenticode signing",
     "phase": 7,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      ".github/workflows/release-desktop.yml:85-94,101-120",
-      "crates/desktop/tauri.conf.json:35-54",
-      "docs/runbooks/windows-signing.md:1-19",
-      "docs/status/DEVELOPMENT.md:1"
+      ".github/workflows/release-desktop.yml:110-141,197-213,303-315",
+      "docs/runbooks/windows-signing.md:1-15"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:1142 (REL-003)"
+    "missing": "NSIS and MSI packaging paths exist. Authenticode certificate, timestamp and actual signed package verification were not found.",
+    "source_doc": "docs/desktop-plan.md:124 · docs/status/IMPLEMENTATION_PLAN.md:2304"
   },
   {
     "feature": "DEB and AppImage metadata, checksums and provenance",
     "phase": 7,
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/desktop/tauri.conf.json:35-41",
-      ".github/workflows/release-desktop.yml:121-126",
-      "scripts/verify-desktop-artifacts.mts:32-54",
-      "docs/status/evidence/installer-smoke.md:3",
-      "docs/status/DEVELOPMENT.md:1"
+      ".github/workflows/release-desktop.yml:110-141,208-239,313-315",
+      "scripts/verify-desktop-artifacts.mts:54-65,95-101",
+      "crates/desktop/tauri.conf.json:34-47"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:1162 (REL-004)"
+    "missing": "Linux artifact collection and checks exist. Provenance and native DEB and AppImage installation results for HEAD remain unverified.",
+    "source_doc": "docs/desktop-plan.md:124 · docs/status/IMPLEMENTATION_PLAN.md:2324"
   },
   {
     "feature": "Signed clean-install, upgrade, rollback, link and uninstall matrix",
     "phase": 7,
-    "status": "Done",
+    "status": "Unknown",
     "evidence": [
-      "docs/status/evidence/installer-smoke.md:3-5",
-      "scripts/desktop-smoke.mts:46-64",
-      "§4 V9",
-      "crates/services/src/operations.rs:256",
-      "docs/status/DEVELOPMENT.md:1"
+      "scripts/installer-matrix.mts:1-33",
+      "scripts/desktop-smoke.mts:24-32",
+      "docs/status/evidence/installer-smoke.md:5-13"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:1182 (REL-005)"
+    "missing": "No signed results for all five journeys across five installer formats were found.",
+    "source_doc": "docs/desktop-plan.md:124"
   },
   {
     "feature": "Desktop orientation, data locations and agent quickstart",
     "phase": 7,
     "status": "Done",
     "evidence": [
-      "docs/desktop-user-guide.md:1-43",
-      "README.md:1-20",
-      "docs/agent-quickstart.md:67"
+      "README.md:30-49",
+      "docs/cloud.md:3-45",
+      "docs/desktop-user-guide.md:1-25",
+      "docs/agent-quickstart.md:1-30"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:121"
+    "source_doc": "docs/desktop-plan.md:124"
   },
   {
     "feature": "Keep CLI, SDK and operator procedures synchronized",
     "phase": 7,
     "status": "Done",
     "evidence": [
-      "crates/cli/src/main.rs:81-151,177-219",
-      "sdk/verk.ts:127-344",
-      "docs/desktop-user-guide.md:38-48",
-      "§4 V7",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/cli/src/main.rs:20-75,220-248",
+      "docs/desktop-user-guide.md:1-10",
+      "docs/cloud.md:19-49",
+      "sdk/README.md:9-90",
+      ".agents/skills/verk/references/development.md:1-27",
+      ".agents/skills/verk/references/mcp-operations.md:13-24",
+      "crates/server/tests/oauth_and_roadmap.rs:615-672",
+      "ui/e2e/team-settings.spec.ts:69-104",
+      "verk setup-mcp --client <profile> → seven previews passed, verk export-types --check → exit 0"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:121"
+    "source_doc": "docs/desktop-plan.md:124 · docs/status/IMPLEMENTATION_PLAN.md:2036 · docs/cloud.md:45"
   },
   {
     "feature": "Remove active Next.js, Prisma, Docker, Vercel and web service entry points",
@@ -2437,609 +2481,638 @@
     "status": "Done",
     "evidence": [
       "Cargo.toml:1-14",
-      "package.json:1-15",
-      "docs/decisions/0028-rust-desktop-rewrite.md:50-61",
-      "§4 V1"
+      "package.json:1-23",
+      "docs/decisions/0028-rust-desktop-rewrite.md:4-11",
+      "ui/src/main.tsx:25"
     ],
     "missing": "—",
-    "source_doc": "docs/desktop-plan.md:121"
+    "source_doc": "docs/desktop-plan.md:124"
   },
   {
     "feature": "Freeze, approve, distribute and monitor a releasable candidate",
     "phase": 7,
-    "status": "Done",
+    "status": "Broken",
     "evidence": [
-      "docs/runbooks/desktop-cutover.md:3-30",
-      "docs/status/RELEASE_READINESS.md:3-7",
-      "§4 V9",
-      "docs/status/DEVELOPMENT.md:1"
+      "scripts/check-release-readiness.mts:16-42,65-117",
+      ".github/workflows/release-desktop.yml:322-375",
+      "docs/status/RELEASE_READINESS.md:1-8",
+      "bun run release:check → exit 1, 965 findings in working tree"
     ],
-    "missing": "—",
-    "source_doc": "docs/status/IMPLEMENTATION_PLAN.md:1202 (REL-006)"
+    "missing": "The release gate rejects the uncommitted tree, missing signed evidence and old approvals. No approved distribution or monitoring run.",
+    "source_doc": "docs/desktop-plan.md:124 · docs/status/IMPLEMENTATION_PLAN.md:2261,2390"
   },
   {
     "feature": "Close every legacy contract by test, reviewed replacement or accepted gap",
     "phase": 7,
-    "status": "Done",
+    "status": "Broken",
     "evidence": [
-      "docs/status/parity-mapping.json:1-6,33",
-      "docs/status/evidence/catalog.json:1-7",
-      "docs/parity.md:9-21",
-      "§4 V9",
-      "docs/status/DEVELOPMENT.md:1"
+      "docs/status/evidence/catalog.json:1-12",
+      "scripts/generate-parity-ledger.mts:335-341",
+      "scripts/check-release-readiness.mts:65-117",
+      "bun run release:check → exit 1, 965 findings in working tree"
     ],
-    "missing": "—",
-    "source_doc": "docs/desktop-plan.md:123 · docs/status/IMPLEMENTATION_PLAN.md:1078 (QA-005)"
+    "missing": "The 952-row inventory matches its tag, but release:check rejects evidence tied to 774e04d. Fresh behavioral results and reviewed dispositions are required.",
+    "source_doc": "docs/desktop-plan.md:124 · docs/status/IMPLEMENTATION_PLAN.md:177,360,1476,2241"
   },
   {
     "feature": "Reference capture, consumer inventory and environment separation",
     "phase": "L0",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/tests/linear_contract.rs:11",
-      "docs/status/audit-scope.json:9-14",
-      "docs/status/evidence/catalog.json:1-7",
-      "docs/status/DEVELOPMENT.md:1"
+      "scripts/capture-reference-issue.mts:1-40",
+      "docs/status/reference/issue.json:1-39",
+      "ui/e2e/conformance.spec.ts:5-32"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:167-179"
+    "missing": "No complete consumer register, authorized reference environment and paired visual inventory.",
+    "source_doc": "docs/linear-master-plan.md:167 · docs/status/IMPLEMENTATION_PLAN.md:259"
   },
   {
     "feature": "Importer corrections and read-only canaries",
     "phase": "L0",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/tests/linear_contract.rs:11",
-      "crates/services/src/import_export.rs:858-869",
-      "crates/server/src/route_catalog.rs:302",
-      "§4 V3",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/tests/linear_contract.rs:11-20",
+      "sdk/linear-documents.test.ts:1-9",
+      "crates/services/src/import_export/linear.rs:287,346"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:180-192"
+    "missing": "Pinned issue selections validate. No complete seven-selection read-only canary report from a live source.",
+    "source_doc": "docs/linear-master-plan.md:180 · docs/status/IMPLEMENTATION_PLAN.md:339"
   },
   {
     "feature": "Workspace identity, nested teams, common labels and cross-team portfolio",
     "phase": "L1",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/db/migrations/0001_initial.sql:52,270",
-      "crates/services/src/teams.rs:146,980",
-      "crates/server/src/route_catalog.rs:136-150",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/teams.rs:146",
+      "crates/services/src/team_access.rs:34-94",
+      "ui/src/components/WorkspaceDirectory.tsx:35,165",
+      "crates/db/postgres/0001_initial.sql:2114",
+      "crates/db/postgres/0001_initial.sql:2127",
+      "crates/db/postgres/0001_initial.sql:1826"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:201-214"
+    "missing": "Hierarchy and invite controls exist. Complete shared label management and cross-team portfolio operation are not established.",
+    "source_doc": "docs/linear-master-plan.md:201 · docs/status/IMPLEMENTATION_PLAN.md:769"
   },
   {
     "feature": "Exact workflow identity, duplicate and intake semantics",
     "phase": "L1",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/issues.rs:622-665",
-      "crates/services/src/workflow.rs:42,97",
-      "crates/services/src/webhooks_inbound.rs:125-140",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/issues.rs:540,871",
+      "crates/services/src/workflow.rs:278",
+      "crates/services/src/triage.rs:140",
+      "crates/services/src/import_export.rs:187",
+      "crates/services/src/import_export/linear.rs:503",
+      "crates/db/postgres/0001_initial.sql:331"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:215-232"
+    "missing": "Local pairing exists. Imported categories, duplicate-to-canonical transitions and original workflow identity lack full fidelity.",
+    "source_doc": "docs/linear-master-plan.md:215 · docs/status/IMPLEMENTATION_PLAN.md:791"
   },
   {
     "feature": "Distinct archive, deletion, automated closing and recovery semantics",
     "phase": "L1",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/issues.rs:951,1018",
-      "crates/services/src/issues_extra.rs:196,227",
-      "crates/services/src/operations.rs:19",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/issues.rs:1500,1599,1686",
+      "crates/server/src/route_catalog.rs:194",
+      "crates/services/src/issue_lifecycle.rs:71,88,112",
+      "ui/src/components/IssueLifecycle.tsx:13",
+      "crates/db/postgres/0001_initial.sql:691"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:233-245"
+    "missing": "Tombstones and opt-in cancellation and archive exist. Parent completion and cross-team retention rules remain incomplete.",
+    "source_doc": "docs/linear-master-plan.md:233 · docs/status/IMPLEMENTATION_PLAN.md:811"
   },
   {
     "feature": "Compatibility schema and operational source mapping",
     "phase": "L1",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/db/migrations/0001_initial.sql:270,698,1589,1974",
-      "crates/services/src/import_export.rs:858-869",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/db/postgres/0001_initial.sql:2087",
+      "crates/db/postgres/0001_initial.sql:1744",
+      "crates/db/postgres/0001_initial.sql:1798",
+      "crates/services/src/import_export/linear.rs:459,651,734"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:246-266"
+    "missing": "Mapping tables and issue reconciliation exist. No complete operational mapping for every historical entity and unresolved dependency.",
+    "source_doc": "docs/linear-master-plan.md:246 · docs/status/IMPLEMENTATION_PLAN.md:675,751"
   },
   {
     "feature": "Source discovery, manifest, graph import and cutover",
     "phase": "L2",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/import_export.rs:207,459,841",
-      "crates/server/src/route_catalog.rs:229-231",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:255-257",
+      "crates/services/src/import_export/linear.rs:287,410,459,734,801",
+      "ui/src/components/DataTransfer.tsx:52",
+      "crates/db/postgres/0001_initial.sql:1783"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:275-308"
+    "missing": "Discovery and issue checkpoints exist. Multi-entity graph cutover, complete manifests and two rehearsals are missing.",
+    "source_doc": "docs/linear-master-plan.md:275 · docs/status/IMPLEMENTATION_PLAN.md:1267"
   },
   {
     "feature": "Source attribution, idempotency, checkpoints and deltas",
     "phase": "L2",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/import_export.rs:628,652,858-869",
-      "crates/services/tests/import_export_contract.rs:124",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/import_export/linear.rs:459,651-705,734",
+      "crates/db/postgres/0001_initial.sql:2527",
+      "crates/db/postgres/0001_initial.sql:2546"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:309-331"
+    "missing": "Source issues and tombstones reconcile. Historical author and delta coverage across projects, comments and files is incomplete.",
+    "source_doc": "docs/linear-master-plan.md:309 · docs/status/IMPLEMENTATION_PLAN.md:1304"
   },
   {
     "feature": "Migrate embedded media and rewrite references with checksums",
     "phase": "L2",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/storage.rs:37",
-      "crates/services/src/import_export.rs:858-869",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/import_export/linear_media.rs:21-58,93,160,183,194",
+      "crates/services/src/storage.rs:159-201",
+      "crates/db/postgres/0001_initial.sql:551"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:332-342"
+    "missing": "Authenticated inline images have digest and rewrite logic. Arbitrary files, all embedded references and full source-to-destination verification remain open.",
+    "source_doc": "docs/linear-master-plan.md:332 · docs/status/IMPLEMENTATION_PLAN.md:1322"
   },
   {
     "feature": "Interoperable export and complete workspace recovery",
     "phase": "L2",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/import_export.rs:935-969",
-      "crates/services/src/operations.rs:112,211",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/import_export/archive.rs:150",
+      "crates/services/src/import_export/restore.rs:109,138",
+      "crates/services/src/backup.rs:137,287",
+      "crates/services/src/cloud.rs:282",
+      "docs/desktop-workflows.md:31-36",
+      "ui/src/components/DataTransfer.tsx:403-459"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:343-354"
+    "missing": "Team ZIP and infrastructure backup serve different scopes. Independent complete cross-product recovery with external assets has no rehearsal result.",
+    "source_doc": "docs/linear-master-plan.md:343 · docs/status/IMPLEMENTATION_PLAN.md:1361"
   },
   {
     "feature": "Workspace GraphQL, Relay filters and compatible mutations",
     "phase": "L3",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/graphql.rs:518-562",
-      "crates/server/tests/snapshots/current_graphql_schema.graphql:55-84",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/linear_graphql.rs:204-330,421-453,756-819,977-1040,1163",
+      "crates/server/tests/inbound_and_mcp.rs:477-535",
+      "crates/server/src/route_catalog.rs:291-293",
+      "sdk/README.md:72-89"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:362-388"
+    "missing": "Cursor boundaries, backward ordering and filtered cross-team pages passed. Complete upstream comparator and mutation parity remains open.",
+    "source_doc": "docs/linear-master-plan.md:362 · docs/status/IMPLEMENTATION_PLAN.md:1383"
   },
   {
     "feature": "Pinned upstream SDK drop-in acceptance",
     "phase": "L3",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "sdk/package.json:1-12",
-      "sdk/verk.ts:44",
-      "crates/services/tests/linear_contract.rs:11",
-      "docs/status/DEVELOPMENT.md:1"
+      "sdk/package.json:1-13",
+      "sdk/linear-documents.test.ts:1-9",
+      "crates/server/src/linear_graphql.rs:1163"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:389-405"
+    "missing": "The bundled client and SDL test do not constitute a pinned upstream SDK acceptance suite.",
+    "source_doc": "docs/linear-master-plan.md:389 · docs/status/IMPLEMENTATION_PLAN.md:1618"
   },
   {
     "feature": "Tool, resource, identifier and sharing compatibility",
     "phase": "L3",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/mcp.rs:87-120,541",
+      "crates/server/src/mcp.rs:85,192,609,1213,1325",
       "crates/server/tests/mcp_contract.rs:119",
-      "docs/status/DEVELOPMENT.md:1"
+      "docs/parity.md:9-21"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:406-437"
+    "missing": "Profiles and resources exist. Identifier aliases, restricted sharing and full legacy client compatibility are not proven.",
+    "source_doc": "docs/linear-master-plan.md:406 · docs/status/IMPLEMENTATION_PLAN.md:1436"
   },
   {
     "feature": "Dual-format webhook contracts and replay reliability",
     "phase": "L3",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/integrations.rs:409,519",
-      "crates/services/src/events.rs:48-68",
-      "crates/services/tests/event_inventory.rs:114",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/integrations.rs:415-451,472,505,550-558",
+      "crates/services/src/jobs.rs:551",
+      "crates/db/postgres/0001_initial.sql:1451"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:438-458"
+    "missing": "Dual envelopes and retries exist. Missing full payload fixture comparisons and crash-replay qualification with consumers.",
+    "source_doc": "docs/linear-master-plan.md:438 · docs/status/IMPLEMENTATION_PLAN.md:1012"
   },
   {
     "feature": "Rich multi-property composer, templates and automatic drafts",
     "phase": "L4",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/src/pages/IssuesPage.tsx:323,456",
-      "crates/services/src/issues.rs:1556",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/components/IssueComposer.tsx:19-52",
+      "ui/src/pages/IssuesPage.tsx:788",
+      "crates/services/src/issues.rs:2304",
+      "crates/services/src/phase4_areas1_4.rs:1025",
+      "crates/db/postgres/0001_initial.sql:1350"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:466-482"
+    "missing": "Templates and autosave exist. Full creation properties, rich content and conflict recovery across devices are incomplete.",
+    "source_doc": "docs/linear-master-plan.md:466 · docs/status/IMPLEMENTATION_PLAN.md:1655"
   },
   {
     "feature": "Full issue detail navigation, rich editing, hierarchy and lifecycle",
     "phase": "L4",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/src/pages/IssuesPage.tsx:169,440,1362",
-      "crates/services/src/issues_extra.rs:67,477",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/pages/IssuesPage.tsx:193,1387",
+      "ui/src/components/IssueHierarchy.tsx:7,157",
+      "ui/src/components/IssueCollaboration.tsx:26",
+      "crates/services/src/issue_lifecycle.rs:112",
+      "ui/src/pages/IssuesPage.tsx:239-285,1280-1311",
+      "ui/e2e/workspace.spec.ts:206-225"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:483-503"
+    "missing": "Previous and next issue controls now preserve drafts across page boundaries. Complete rich editing and parent lifecycle semantics remain open.",
+    "source_doc": "docs/linear-master-plan.md:483 · docs/status/IMPLEMENTATION_PLAN.md:1691"
   },
   {
     "feature": "Virtualized tables, swimlanes, nested filtering and display defaults",
     "phase": "L4",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/views_search.rs:78",
-      "ui/src/pages/IssuesPage.tsx:421,969,1017",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/pages/IssuesPage.tsx:69-110,183,907,1105",
+      "ui/src/components/IssueWindow.tsx:5",
+      "crates/services/src/views_search.rs:30"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:504-524"
+    "missing": "Priority lanes and windowed placeholders exist. Nested Boolean filtering, general swimlanes and large-list qualification remain open.",
+    "source_doc": "docs/linear-master-plan.md:504 · docs/status/IMPLEMENTATION_PLAN.md:1750"
   },
   {
     "feature": "Two keyboard maps and complete shortcut registry",
     "phase": "L4",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/src/components/CommandPalette.tsx:71",
-      "ui/e2e/workspace.spec.ts:31",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/lib/shortcuts.ts:5-29,53-80",
+      "ui/src/components/CommandPalette.tsx:21",
+      "ui/src/components/Layout.tsx:94"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:525-555"
+    "missing": "Two selectable maps exist. No exhaustive mapping and keyboard acceptance for all legacy commands.",
+    "source_doc": "docs/linear-master-plan.md:525 · docs/status/IMPLEMENTATION_PLAN.md:1768"
   },
   {
     "feature": "Priority inbox, reminders, grouping and multi-channel notifications",
     "phase": "L5",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/customers_inbox.rs:1073,1162,1327",
-      "crates/server/src/route_catalog.rs:213-214",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/customers_inbox.rs:1155,1283,1497",
+      "crates/services/src/delivery.rs:115,151",
+      "ui/src/components/InboxAlerts.tsx:79-106",
+      "ui/src/pages/TriageAndInboxPages.tsx:307"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:562-574"
+    "missing": "Active-client alerts and mail queue exist. Full background push and provider delivery evidence are missing.",
+    "source_doc": "docs/linear-master-plan.md:562 · docs/status/IMPLEMENTATION_PLAN.md:1850"
   },
   {
     "feature": "Four personal work tabs and independent display preferences",
     "phase": "L5",
     "status": "Done",
     "evidence": [
-      "crates/services/src/views_search.rs:696",
-      "crates/server/src/route_catalog.rs:160",
-      "ui/src/App.tsx:76-118",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/rest_phase4.rs:401-430",
+      "crates/services/src/views_search.rs:696-900",
+      "crates/server/src/route_catalog.rs:161-162",
+      "ui/src/pages/WorkspaceExtrasPages.tsx:442-607",
+      "crates/server/tests/views_search_contract.rs:383-440",
+      "ui/e2e/workspace.spec.ts:171-204"
     ],
     "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:575-585"
+    "source_doc": "docs/linear-master-plan.md:575 · docs/status/IMPLEMENTATION_PLAN.md:1711,1732"
   },
   {
     "feature": "Assignment, wake-up, required properties and SLA triage",
     "phase": "L5",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/workflow.rs:254,294",
-      "crates/services/src/phase4_areas1_4.rs:1167",
-      "crates/server/src/route_catalog.rs:159",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:191-193",
+      "crates/services/src/triage.rs:49,81,140,243",
+      "ui/src/components/TriagePolicy.tsx:20",
+      "crates/services/src/jobs.rs:547",
+      "crates/db/postgres/0001_initial.sql:2462"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:586-598"
+    "missing": "Rotation, required fields, wake and SLA tick exist. Individual availability and richer business calendars are incomplete.",
+    "source_doc": "docs/linear-master-plan.md:586 · docs/status/IMPLEMENTATION_PLAN.md:1131,1868"
   },
   {
     "feature": "Automatic cycles, exceptions, capacity and burndown",
     "phase": "L5",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
+      "crates/services/src/capacity.rs:40,81,170",
       "crates/services/src/planning_extra.rs:121",
-      "crates/db/migrations/0001_initial.sql:1613,1641",
-      "ui/src/pages/DocsAndCyclesPages.tsx:437",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:204",
+      "ui/src/components/CycleCapacity.tsx:28",
+      "ui/src/pages/DocsAndCyclesPages.tsx:632",
+      "crates/db/postgres/0001_initial.sql:1533"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:599-613"
+    "missing": "Capacity, exceptions and burndown exist. Unattended recurring rollover and historical backfill remain unverified.",
+    "source_doc": "docs/linear-master-plan.md:599 · docs/status/IMPLEMENTATION_PLAN.md:1149,1868"
   },
   {
     "feature": "Nested portfolio, timelines, status updates and Pulse",
     "phase": "L5",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/planning.rs:298",
+      "crates/services/src/phase4_completion.rs:605",
       "crates/services/src/portfolio_and_templates.rs:115,159",
-      "ui/src/pages/ProjectsAndAgentsPages.tsx:105",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/pages/PlanningAndOpsPages.tsx:162,326",
+      "ui/src/pages/RoadmapPage.tsx:46",
+      "crates/db/postgres/0001_initial.sql:1826"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:614-631"
+    "missing": "Associations and updates exist. Cross-team interactive timelines and Pulse distribution are missing.",
+    "source_doc": "docs/linear-master-plan.md:614 · docs/status/IMPLEMENTATION_PLAN.md:876,1807"
   },
   {
     "feature": "Nested knowledge, real-time editing, embeds and export",
     "phase": "L5",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/knowledge.rs:320,665",
-      "crates/server/src/route_catalog.rs:303",
-      "ui/src/pages/DocsAndCyclesPages.tsx:113",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/knowledge.rs:1196,1242,1296,1399",
+      "ui/src/components/DocInspector.tsx:49-97",
+      "ui/src/pages/DocsAndCyclesPages.tsx:96-161",
+      "crates/db/postgres/0001_initial.sql:2553"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:632-652"
+    "missing": "Tree, embeds, synchronization and Markdown export exist. Full rich export and robust concurrent reconnect remain open.",
+    "source_doc": "docs/linear-master-plan.md:632 · docs/status/IMPLEMENTATION_PLAN.md:447,487,1828"
   },
   {
     "feature": "Customer demand aggregation and communication",
     "phase": "L6",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/customers_inbox.rs:313,456,920",
-      "crates/server/src/route_catalog.rs:208-211",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:218,224",
+      "crates/services/src/customers_inbox.rs:563,1674",
+      "ui/src/pages/CustomersPage.tsx:531",
+      "ui/src/pages/WorkspaceExtrasPages.tsx:392",
+      "crates/db/postgres/0001_initial.sql:896"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:658-667"
+    "missing": "Demand and public progress updates exist. Full authorized outbound communication, impact and delivery tracking remain incomplete.",
+    "source_doc": "docs/linear-master-plan.md:658 · docs/status/IMPLEMENTATION_PLAN.md:1169,1888"
   },
   {
     "feature": "Release stages, commit attribution and deployment history",
     "phase": "L6",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/planning.rs:694",
-      "crates/services/src/phase4_areas5_12.rs:109",
-      "crates/server/src/route_catalog.rs:299",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:418-419",
+      "crates/services/src/phase4_completion.rs:757,805",
+      "crates/services/src/deployments.rs:21,31",
+      "ui/src/pages/PlanningAndOpsPages.tsx:326",
+      "crates/db/postgres/0001_initial.sql:2499"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:668-678"
+    "missing": "Deployment history is persisted. Automated commit attribution and live CI stage reconciliation are unproven.",
+    "source_doc": "docs/linear-master-plan.md:668 · docs/status/IMPLEMENTATION_PLAN.md:1188,1789"
   },
   {
     "feature": "Interactive metrics, shared dashboards and scheduled reports",
     "phase": "L6",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/reporting.rs:223,591",
-      "crates/services/src/governance.rs:423",
-      "crates/server/src/route_catalog.rs:286-287",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/dashboards.rs:72,123,225,249",
+      "crates/server/src/route_catalog.rs:426",
+      "ui/src/components/DashboardStudio.tsx:15",
+      "crates/db/postgres/0001_initial.sql:2491"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:679-695"
+    "missing": "Dimensions, widgets and subscriptions exist. Shared cross-team drilldowns and end-to-end scheduled delivery need evidence.",
+    "source_doc": "docs/linear-master-plan.md:679 · docs/status/IMPLEMENTATION_PLAN.md:1207,1888"
   },
   {
     "feature": "Nested automation designer, dry runs, priority and recovery",
     "phase": "L6",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/workflow.rs:470,713,955",
-      "crates/server/src/route_catalog.rs:188-189",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/services/src/workflow.rs:657,781-902,961-1010",
+      "ui/src/components/AutomationEditor.tsx:43-147,193-217,328-362",
+      "crates/services/tests/jobs_contract.rs:765-807",
+      "ui/e2e/team-settings.spec.ts:39-66"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:696-712"
+    "missing": "Visual condition groups, rollback previews and scheduled catch-up are wired. Failed-action retry eligibility and the full approval and recovery journey still require evidence.",
+    "source_doc": "docs/linear-master-plan.md:696 · docs/status/IMPLEMENTATION_PLAN.md:974,1226,1905"
   },
   {
     "feature": "Connector ecosystem, diagnostics and replay",
     "phase": "L6",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/route_catalog.rs:239-242",
-      "crates/services/src/webhooks_inbound.rs:230-265",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:379-380,437-452,464-483",
+      "crates/services/src/connectors.rs:278,380",
+      "crates/server/src/lib.rs:170-211",
+      "crates/services/src/scm/sync.rs:636",
+      "ui/src/components/GitHubIntegrationPanel.tsx:239",
+      "ui/src/components/ScmProvidersPanel.tsx:238",
+      "crates/services/src/github/auth.rs:130,539,807,1143",
+      "crates/services/src/github/sync.rs:911,1848,1932",
+      "crates/services/src/scm/auth.rs:141,304,778,1017,1338",
+      "crates/services/src/scm/client.rs:794,943,1107",
+      "crates/services/src/scm/policy.rs:759,843",
+      "crates/services/src/backup.rs:377-378",
+      "ui/src/components/IssueDevelopmentPanel.tsx:170-227"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:713-725"
+    "missing": "GitHub and SCM polling are implemented. Teams, Jira, design and calendar use normalized intake. Live subscriptions, provider sandboxes and complete replay remain open. GitHub outbound writes are deferred. See the provider breakdown in Section 3.",
+    "source_doc": "docs/linear-master-plan.md:713 · docs/integrations/scm-desktop.md:5 · docs/status/IMPLEMENTATION_PLAN.md:2542,2602 · docs/integrations/github-desktop-plan.md:143-169"
   },
   {
     "feature": "Canonical workspace URLs, alias preservation and migration redirects",
     "phase": "L7",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/src/App.tsx:70-118",
-      "crates/desktop/src/lib.rs:208-219",
-      "ui/src/pages/WorkspaceExtrasPages.tsx:1",
-      "ui/src/App.tsx:91",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/App.tsx:129-148",
+      "ui/src/pages/WorkspaceExtrasPages.tsx:625",
+      "ui/src/lib/workspaceLinks.ts:21-83",
+      "crates/desktop/src/lib.rs:176-265"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:731-755"
+    "missing": "Current redirects lack a complete historical alias and destination replay against migrated records.",
+    "source_doc": "docs/linear-master-plan.md:731 · docs/status/IMPLEMENTATION_PLAN.md:1524"
   },
   {
     "feature": "Administrative policies, identity, credentials and operator console",
     "phase": "L7",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/src/pages/SettingsHubPage.tsx:135-198",
-      "crates/server/src/route_catalog.rs:136-151,234-243",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:175,370-372,405-407",
+      "crates/services/src/team_access.rs:34,54,124",
+      "ui/src/components/OperationsConsole.tsx:70,109",
+      "ui/src/components/WorkspaceDirectory.tsx:165",
+      "crates/server/src/setup.rs:150-155"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:756-776"
+    "missing": "Policy APIs exist. A single-owner setup and blocked provider endpoints prevent full organization sign-in certification.",
+    "source_doc": "docs/linear-master-plan.md:756 · docs/status/IMPLEMENTATION_PLAN.md:2419,2438,2455"
   },
   {
     "feature": "Visual consistency and inclusive states",
     "phase": "L7",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "ui/src/main.tsx:7-12",
-      "ui/e2e/workspace.spec.ts:71",
-      "ui/e2e/accessibility.spec.ts:68",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/src/pages/AuthPages.tsx:314-319",
+      "ui/src/components/AccountPasskeys.tsx:108-110",
+      "ui/e2e/workspace.spec.ts:28,128",
+      "ui/e2e/accessibility.spec.ts:58-70"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:777-791"
+    "missing": "Chrome regression checks cover selected interaction states. Full interaction-state, native theme and assistive technology qualification remains open.",
+    "source_doc": "docs/linear-master-plan.md:777 · docs/status/IMPLEMENTATION_PLAN.md:158,469,732,1562,2149"
   },
   {
     "feature": "Production web certification under the former hosting model",
     "phase": "L7",
-    "status": "Done",
+    "status": "Unknown",
     "evidence": [
       "docs/decisions/0028-rust-desktop-rewrite.md:4-11",
-      "docs/README.md:3",
-      "§4 V1",
       "docs/process/launch-readiness-2026-12-17.md:1-8",
-      "docs/status/DEVELOPMENT.md:1"
+      "package.json:7-23"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:792-806"
+    "missing": "The former hosted runtime was retired. Historical launch notes and the active static site do not establish an external production web deployment.",
+    "source_doc": "docs/linear-master-plan.md:792"
   },
   {
     "feature": "Asks portals, request discussions and approvals",
     "phase": "L8",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/webhooks_inbound.rs:269,298",
-      "crates/server/src/route_catalog.rs:242",
-      "ui/src/App.tsx:70-118",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "ui/src/pages/WorkspaceExtrasPages.tsx:1",
-      "ui/src/App.tsx:91",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:271-277",
+      "crates/services/src/requests.rs:46,137,178,231,287",
+      "ui/src/components/RequestInbox.tsx:167,184",
+      "ui/src/pages/WorkspaceExtrasPages.tsx:239",
+      "crates/db/postgres/0001_initial.sql:2199"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:812-827"
+    "missing": "Forms, approval, verification and conversations exist. Arbitrary custom fields, abuse review and live requester delivery remain open.",
+    "source_doc": "docs/linear-master-plan.md:812 · docs/status/IMPLEMENTATION_PLAN.md:894,1562,2503,2562,2619"
   },
   {
     "feature": "Provider-authorized code reviews",
     "phase": "L8",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/webhooks_inbound.rs:32,148",
-      "ui/src/App.tsx:76-118",
-      "crates/server/src/route_catalog.rs:239-241",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:381-388",
+      "crates/services/src/reviews.rs:29,458,726",
+      "ui/src/pages/ReviewsPage.tsx:216-218,482",
+      "crates/services/src/github/sync.rs:1848,1932",
+      "crates/db/postgres/0001_initial.sql:2251"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:828-847"
+    "missing": "Local diffs, provider summaries and approval exist. No complete remote diff, thread synchronization and human-authorized provider merge.",
+    "source_doc": "docs/linear-master-plan.md:828 · docs/status/IMPLEMENTATION_PLAN.md:2503,2581,2637"
   },
   {
     "feature": "Integration manifests, extension catalog, health and revocation",
     "phase": "L8",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/identity_extra.rs:108,151",
-      "crates/server/src/route_catalog.rs:282-283",
-      "crates/services/src/events.rs:48",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:373-375",
+      "crates/services/src/connectors.rs:21,69,142,225,342",
+      "ui/src/components/WorkspaceControls.tsx:286",
+      "crates/db/postgres/0001_initial.sql:2212"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:848-863"
+    "missing": "Catalog, scoped installs, removal and health records exist. External manifest lifecycle, native OAuth and subscriptions remain incomplete.",
+    "source_doc": "docs/linear-master-plan.md:848 · docs/status/IMPLEMENTATION_PLAN.md:2503,2523,2602"
   },
   {
     "feature": "AI gateway, retrieval, drafting, suggestions, summaries and spending controls",
     "phase": "L9",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/embeddings.rs:145-165",
-      "crates/services/src/views_search.rs:841",
-      "crates/server/src/mcp.rs:185",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:376-377",
+      "crates/services/src/model_gateway.rs:122-133,214,246,307-316",
+      "ui/src/components/WorkspaceControls.tsx:349",
+      "crates/db/postgres/0001_initial.sql:2344"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:869-889"
+    "missing": "Built-in summaries and local Ollama generation exist. External providers are disabled. Paid budgets and comprehensive source retrieval are unfinished.",
+    "source_doc": "docs/linear-master-plan.md:869 · docs/status/IMPLEMENTATION_PLAN.md:2662,2680,2756"
   },
   {
     "feature": "Isolated coding jobs, validation and human-reviewed PR delivery",
     "phase": "L9",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/agents.rs:248,334,441",
-      "crates/services/src/jobs.rs:524-673",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:389-393",
+      "crates/services/src/isolated_runs.rs:341,592,784,837-842,913",
+      "ui/src/components/IsolatedRunsPanel.tsx:63",
+      "ui/src/pages/ProjectsAndAgentsPages.tsx:461",
+      "crates/db/postgres/0001_initial.sql:2579"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:890-930"
+    "missing": "Policy and validation records plus review decisions are wired. No provisioned disposable worker or verified remote PR publication. A solo owner can approve their own run.",
+    "source_doc": "docs/linear-master-plan.md:890 · docs/status/IMPLEMENTATION_PLAN.md:2662,2719,2756"
   },
   {
     "feature": "Review agent, criteria, findings and human resolution",
     "phase": "L9",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/server/src/mcp.rs:185-534",
-      "crates/server/src/route_catalog.rs:221-228",
-      "crates/services/src/jobs.rs:524-673",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:385-388",
+      "crates/services/src/reviews.rs:572,667,838,958",
+      "ui/src/pages/ReviewsPage.tsx:329",
+      "crates/db/postgres/0001_initial.sql:2290"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:931-940"
+    "missing": "Local added-line checks and decisions exist. Broader criteria, provider diff acquisition and automated review synchronization are missing.",
+    "source_doc": "docs/linear-master-plan.md:931 · docs/status/IMPLEMENTATION_PLAN.md:2662,2737,2756"
   },
   {
     "feature": "Installable agent skills, delegation, approvals and results",
     "phase": "L9",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/services/src/agents.rs:863",
-      "crates/server/src/route_catalog.rs:221-228",
-      "crates/server/src/mcp.rs:1094",
-      "crates/services/src/phase4_completion.rs:1",
-      "crates/server/src/rest_completion.rs:1",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:241-243",
+      "crates/services/src/delegation.rs:92,145,190",
+      "ui/src/components/DelegatedWork.tsx:36",
+      "ui/src/pages/ProjectsAndAgentsPages.tsx:460",
+      "crates/desktop/src/lib.rs:876,922",
+      "crates/db/postgres/0001_initial.sql:2379"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:941-947"
+    "missing": "Built-in delegated work and skill installation exist. Third-party versioned packages and broader execution and approval workflows remain incomplete.",
+    "source_doc": "docs/linear-master-plan.md:941 · docs/status/IMPLEMENTATION_PLAN.md:2662,2699,2756"
   },
   {
     "feature": "Desktop and browser platform qualification",
     "phase": "L10",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      "crates/desktop/src/lib.rs:631,723-761",
-      "crates/desktop/tauri.conf.json:28-40",
-      "docs/status/evidence/installer-smoke.md:3",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/desktop/src/lib.rs:940,997-1017",
+      ".github/workflows/desktop.yml:114-124,178-208",
+      "scripts/installer-matrix.mts:1-30"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:953-978"
+    "missing": "Desktop and Chromium paths exist. Full browser and native platform qualification is unrecorded.",
+    "source_doc": "docs/linear-master-plan.md:953 · docs/status/IMPLEMENTATION_PLAN.md:2190,2802"
   },
   {
     "feature": "Android and iOS, touch, share, push, camera and background sync",
     "phase": "L10",
-    "status": "Done",
+    "status": "Pending",
     "evidence": [
-      "docs/status/audit-scope.json:16-20",
+      "docs/status/audit-scope.json:17-23",
       "Cargo.toml:1-10",
-      "ui/package.json:15-24",
-      "docs/status/DEVELOPMENT.md:1"
+      "ui/package.json:6-25"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:979-998"
+    "missing": "Explicitly excluded by current scope. No iOS or Android application entry, mobile transport, share, push, camera or background sync implementation found.",
+    "source_doc": "docs/linear-master-plan.md:979 · docs/desktop-plan.md:169 · docs/status/IMPLEMENTATION_PLAN.md:2782"
   },
   {
     "feature": "Enterprise performance, isolation, resilience and final certification",
     "phase": "L11",
-    "status": "Done",
+    "status": "Partial",
     "evidence": [
-      ".github/workflows/desktop.yml:45-53",
-      "docs/status/evidence/hardening.md:17-19",
-      "docs/status/evidence/installer-smoke.md:3-5",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/tests/perf_budget.rs:125-238",
+      ".github/workflows/desktop.yml:122-150",
+      "ui/src/lib/localization.ts:34-60",
+      "docs/linear-master-plan.md:1000-1028"
     ],
-    "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:1000-1029"
+    "missing": "A two-workspace access denial and a synthetic scale trial passed. Full localization, cross-platform isolation, disaster recovery and monitored cutover still need evidence.",
+    "source_doc": "docs/linear-master-plan.md:1000 · docs/status/IMPLEMENTATION_PLAN.md:2872,2889"
   },
   {
     "feature": "Optional entitlements and organizational usage administration",
     "phase": "L11",
     "status": "Done",
     "evidence": [
-      "crates/server/src/route_catalog.rs:123-306",
-      "ui/src/App.tsx:70-118",
-      "docs/status/DEVELOPMENT.md:1"
+      "crates/server/src/route_catalog.rs:378",
+      "crates/server/src/rest_workspace.rs:118-137",
+      "crates/services/src/entitlements.rs:21-174",
+      "crates/db/postgres/0005_entitlement_history.sql:1-12",
+      "ui/src/components/WorkspaceUsage.tsx:12-117",
+      "ui/src/components/WorkspaceDirectory.tsx:121-129",
+      "crates/server/tests/phase4_completion_contract.rs:295-405",
+      "ui/e2e/directory.spec.ts:6-38,62-71",
+      "crates/services/tests/import_export_contract.rs:543-647",
+      "crates/services/src/phase4_areas1_4.rs:99-108,652-663",
+      "crates/services/src/import_export/linear_media.rs:199-216",
+      "crates/services/src/import_export/restore.rs:393-406"
     ],
     "missing": "—",
-    "source_doc": "docs/linear-master-plan.md:1000-1029"
+    "source_doc": "docs/linear-master-plan.md:1023 · docs/status/IMPLEMENTATION_PLAN.md:2831,2852"
   }
 ]

@@ -47,6 +47,7 @@
       "title": "List statuses",
       "toolsets": [
         "full",
+        "linear",
         "readonly"
       ]
     },
@@ -111,13 +112,37 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "assigneeId": {
+            "type": "string"
+          },
+          "cycleId": {
+            "type": "string"
+          },
+          "includeArchived": {
+            "type": "boolean"
+          },
           "limit": {
             "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "parentId": {
+            "type": "string"
           },
           "priority": {
             "type": "string"
           },
+          "projectId": {
+            "type": "string"
+          },
+          "rootsOnly": {
+            "type": "boolean"
+          },
           "search": {
+            "type": "string"
+          },
+          "stateId": {
             "type": "string"
           },
           "status": {
@@ -195,10 +220,22 @@
           "idempotencyKey": {
             "type": "string"
           },
+          "labelIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parentId": {
+            "type": "string"
+          },
           "priority": {
             "type": "string"
           },
           "projectId": {
+            "type": "string"
+          },
+          "stateId": {
             "type": "string"
           },
           "status": {
@@ -235,6 +272,12 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "assigneeId": {
+            "type": "string"
+          },
+          "cycleId": {
+            "type": "string"
+          },
           "description": {
             "type": "string"
           },
@@ -244,11 +287,26 @@
           "issue": {
             "type": "string"
           },
+          "labelIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parentId": {
+            "type": "string"
+          },
           "priority": {
+            "type": "string"
+          },
+          "projectId": {
             "type": "string"
           },
           "revision": {
             "type": "integer"
+          },
+          "stateId": {
+            "type": "string"
           },
           "status": {
             "type": "string"
@@ -403,6 +461,7 @@
       "toolsets": [
         "full",
         "core",
+        "linear",
         "readonly"
       ]
     },
@@ -643,6 +702,7 @@
       "title": "List views",
       "toolsets": [
         "full",
+        "linear",
         "readonly"
       ]
     },
@@ -691,6 +751,12 @@
           },
           "issueId": {
             "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "snoozeUntilMs": {
+            "type": "integer"
           }
         },
         "required": [
@@ -913,6 +979,7 @@
       "title": "List initiatives",
       "toolsets": [
         "full",
+        "linear",
         "readonly"
       ]
     },
@@ -971,6 +1038,7 @@
       "title": "List releases",
       "toolsets": [
         "full",
+        "linear",
         "readonly"
       ]
     },
@@ -1032,6 +1100,7 @@
       "title": "List documents",
       "toolsets": [
         "full",
+        "linear",
         "readonly"
       ]
     },
@@ -1275,6 +1344,7 @@
       "title": "List customers",
       "toolsets": [
         "full",
+        "linear",
         "readonly"
       ]
     },
@@ -1339,6 +1409,7 @@
       "title": "List inbox",
       "toolsets": [
         "full",
+        "linear",
         "readonly"
       ]
     },
@@ -1650,6 +1721,12 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "assigneeId": {
+            "type": "string"
+          },
+          "cycleId": {
+            "type": "string"
+          },
           "description": {
             "type": "string"
           },
@@ -1660,8 +1737,28 @@
             "description": "Deduplicates retries of this write with the same arguments.",
             "type": "string"
           },
+          "labelIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parentId": {
+            "type": "string"
+          },
           "priority": {
+            "maximum": 4,
+            "minimum": 0,
             "type": "integer"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "stateId": {
+            "type": "string"
           },
           "status": {
             "type": "string"
@@ -1720,12 +1817,249 @@
         "full",
         "linear"
       ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Export document"
+      },
+      "description": "Export an authorized document and its direct embeds as Markdown.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "documentId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentId"
+        ],
+        "type": "object"
+      },
+      "name": "export_document",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Export document",
+      "toolsets": [
+        "full",
+        "linear",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get customer demand"
+      },
+      "description": "Aggregate deduplicated customer demand by issue or project.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_customer_demand",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Get customer demand",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List release deployments"
+      },
+      "description": "List deployment stage transitions recorded for a release.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "releaseId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "releaseId"
+        ],
+        "type": "object"
+      },
+      "name": "list_release_deployments",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List release deployments",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Run insight report"
+      },
+      "description": "Execute a saved analytics insight report with team visibility.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "reportId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reportId"
+        ],
+        "type": "object"
+      },
+      "name": "run_insight_report",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Run insight report",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List isolated runs"
+      },
+      "description": "List isolated coding-agent runs for the current team.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_isolated_runs",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List isolated runs",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Create isolated run"
+      },
+      "description": "Launch an isolated coding run against an allowlisted repository and unprotected branch.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "baseBranch": {
+            "type": "string"
+          },
+          "budgetCents": {
+            "type": "integer"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issueId": {
+            "type": "string"
+          },
+          "maxDurationSeconds": {
+            "type": "integer"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "workingBranch": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issueId",
+          "repository",
+          "workingBranch"
+        ],
+        "type": "object"
+      },
+      "name": "create_isolated_run",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Create isolated run",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Cancel isolated run"
+      },
+      "description": "Cancel an isolated coding run and immediately revoke its task credential.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "type": "object"
+      },
+      "name": "cancel_isolated_run",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Cancel isolated run",
+      "toolsets": [
+        "full"
+      ]
     }
   ],
   "toolsetCounts": {
     "core": 10,
-    "full": 51,
-    "linear": 9,
-    "readonly": 27
+    "full": 58,
+    "linear": 18,
+    "readonly": 32
   }
 }

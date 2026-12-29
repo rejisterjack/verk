@@ -6,7 +6,6 @@ use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 use verk_server::build_router;
 use verk_services::AppServices;
-use verk_services::oauth_and_privacy::issue_password_reset_token;
 
 async fn req_json(
     app: &axum::Router,
@@ -46,7 +45,7 @@ async fn req_json(
 
 #[tokio::test]
 async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services.clone());
 
     // Register user & create team
@@ -230,10 +229,20 @@ async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(forgot, json!({ "ok": true }));
-    let reset_tok = issue_password_reset_token(&services.db, "alice@verk.local")
+    let payload: String = sqlx::query_scalar(r#"SELECT "payload" FROM "ResetDelivery""#)
+        .fetch_one(services.db.reader())
         .await
-        .unwrap()
         .unwrap();
+    assert!(!payload.contains("alice@verk.local"));
+    let message: Value =
+        serde_json::from_str(&services.secrets.decrypt(&payload).unwrap()).unwrap();
+    assert_eq!(message["to"], "alice@verk.local");
+    let reset_tok = message["resetUrl"]
+        .as_str()
+        .unwrap()
+        .strip_prefix(&format!("{}/reset/", services.config.base_url))
+        .unwrap();
+    assert!(!payload.contains(reset_tok));
 
     let (st, _, _) = req_json(
         &app,
@@ -245,6 +254,22 @@ async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+
+    let remaining: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "ResetDelivery""#)
+        .fetch_one(services.db.reader())
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+    let (st, _, _) = req_json(
+        &app,
+        "POST",
+        "/api/auth/reset-password",
+        None,
+        None,
+        Some(json!({"token":reset_tok,"newPassword":"replayedpassword"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
 
     let (st, _, _) = req_json(&app, "GET", "/api/auth/me", Some(&cookie), None, None).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
@@ -290,7 +315,7 @@ async fn oauth_pkce_flow_password_reset_and_dependency_cycle_detection() {
 
 #[tokio::test]
 async fn mcp_oauth21_discovery_pkce_refresh_and_connected_app_revoke() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services.clone());
 
     // 1. Register local solo user & team
@@ -620,5 +645,29 @@ async fn mcp_oauth21_discovery_pkce_refresh_and_connected_app_revoke() {
     let zip_bytes = axum::body::to_bytes(zip_resp.into_body(), 1024 * 1024)
         .await
         .unwrap();
-    assert!(zip_bytes.starts_with(b"PK"));
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).unwrap();
+    let files = verk_services::skill_bundle::skill_bundle_files();
+    assert_eq!(archive.len(), files.len());
+    assert_eq!(
+        md_bytes.as_ref(),
+        verk_services::skill_bundle::VERK_SKILL_MD.as_bytes()
+    );
+    for (path, source) in files {
+        let mut installed = String::new();
+        archive
+            .by_name(&format!("verk/{path}"))
+            .unwrap()
+            .read_to_string(&mut installed)
+            .unwrap();
+        assert_eq!(&installed, source);
+        for obsolete in [
+            "Next.js",
+            "IndexedDB outbox",
+            "mcp:smoke",
+            "<your-verk-host>",
+        ] {
+            assert!(!installed.contains(obsolete), "{path} contains {obsolete}");
+        }
+    }
 }

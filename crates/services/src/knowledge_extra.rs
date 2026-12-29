@@ -16,7 +16,7 @@ pub async fn list_document_revisions(
         r#"
         SELECT "id", "revisionNumber", "title", "kind", "changeSource", "createdAt"
         FROM "DocumentRevision"
-        WHERE "documentId" = ?
+        WHERE "documentId" = $1
         ORDER BY "revisionNumber" DESC
         LIMIT 100
         "#,
@@ -51,7 +51,7 @@ pub async fn restore_document_revision(
     assert_role(actor.role, Role::Member)?;
     require_document_capability(db, actor, document_id, KnowledgeCapability::Edit).await?;
     let rev: Option<(String, String)> = sqlx::query_as(
-        r#"SELECT "title", "body" FROM "DocumentRevision" WHERE "id" = ? AND "documentId" = ?"#,
+        r#"SELECT "title", "body" FROM "DocumentRevision" WHERE "id" = $1 AND "documentId" = $2"#,
     )
     .bind(revision_id)
     .bind(document_id)
@@ -93,8 +93,8 @@ pub async fn request_document_review(
     for reviewer_id in &reviewers {
         let eligible: Option<i64> = sqlx::query_scalar(
             r#"
-            SELECT 1 FROM "Membership"
-            WHERE "teamId" = ? AND "userId" = ? AND "role" IN ('OWNER', 'ADMIN', 'MEMBER')
+            SELECT 1::bigint FROM "Membership"
+            WHERE "teamId" = $1 AND "userId" = $2 AND "role" IN ('OWNER', 'ADMIN', 'MEMBER')
             "#,
         )
         .bind(&actor.team_id)
@@ -113,7 +113,7 @@ pub async fn request_document_review(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let rev_id: Option<(Option<String>,)> = sqlx::query_as(
-        r#"SELECT "currentRevisionId" FROM "Document" WHERE "id" = ? AND "teamId" = ?"#,
+        r#"SELECT "currentRevisionId" FROM "Document" WHERE "id" = $1 AND "teamId" = $2"#,
     )
     .bind(document_id)
     .bind(&actor.team_id)
@@ -126,7 +126,7 @@ pub async fn request_document_review(
         ));
     };
     sqlx::query(
-        r#"UPDATE "DocumentReview" SET "status" = 'CANCELLED', "decidedAt" = ? WHERE "documentId" = ? AND "status" = 'PENDING'"#,
+        r#"UPDATE "DocumentReview" SET "status" = 'CANCELLED', "decidedAt" = $1 WHERE "documentId" = $2 AND "status" = 'PENDING'"#,
     )
     .bind(now)
     .bind(document_id)
@@ -137,7 +137,7 @@ pub async fn request_document_review(
         r#"
         INSERT INTO "DocumentReview"
             ("id", "documentId", "revisionId", "status", "requestedById", "reviewerIds", "note", "createdAt")
-        VALUES (?, ?, ?, 'PENDING', ?, ?, ?, ?)
+        VALUES ($1, $2, $3, 'PENDING', $4, $5, $6, $7)
         "#,
     )
     .bind(&id)
@@ -152,7 +152,7 @@ pub async fn request_document_review(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     let _ = sqlx::query(
-        r#"UPDATE "Document" SET "lifecycle" = 'IN_REVIEW', "reviewDueAt" = NULL, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+        r#"UPDATE "Document" SET "lifecycle" = 'IN_REVIEW', "reviewDueAt" = NULL, "updatedAt" = $1 WHERE "id" = $2 AND "teamId" = $3"#,
     )
     .bind(now)
     .bind(document_id)
@@ -191,7 +191,7 @@ pub async fn decide_document_review(
         SELECT r."revisionId", r."reviewerIds", d."currentRevisionId"
         FROM "DocumentReview" r
         JOIN "Document" d ON d."id" = r."documentId"
-        WHERE r."id" = ? AND r."documentId" = ? AND r."status" = 'PENDING' AND d."teamId" = ?
+        WHERE r."id" = $1 AND r."documentId" = $2 AND r."status" = 'PENDING' AND d."teamId" = $3
         "#,
     )
     .bind(review_id)
@@ -218,7 +218,7 @@ pub async fn decide_document_review(
     }
 
     sqlx::query(
-        r#"UPDATE "DocumentReview" SET "status" = ?, "decidedById" = ?, "decidedAt" = ?, "note" = COALESCE(?, "note") WHERE "id" = ?"#,
+        r#"UPDATE "DocumentReview" SET "status" = $1, "decidedById" = $2, "decidedAt" = $3, "note" = COALESCE($4, "note") WHERE "id" = $5"#,
     )
     .bind(status)
     .bind(&actor.principal.user_id)
@@ -233,13 +233,13 @@ pub async fn decide_document_review(
         sqlx::query(
             r#"
             UPDATE "Document"
-            SET "lifecycle" = 'APPROVED', "approvedRevisionId" = ?,
+            SET "lifecycle" = 'APPROVED', "approvedRevisionId" = $1,
                 "reviewDueAt" = CASE
                     WHEN COALESCE("reviewIntervalDays", (SELECT "reviewIntervalDays" FROM "KnowledgeSpace" WHERE "id" = "Document"."spaceId")) IS NULL THEN NULL
-                    ELSE ? + COALESCE("reviewIntervalDays", (SELECT "reviewIntervalDays" FROM "KnowledgeSpace" WHERE "id" = "Document"."spaceId")) * 86400000
+                    ELSE $2 + COALESCE("reviewIntervalDays", (SELECT "reviewIntervalDays" FROM "KnowledgeSpace" WHERE "id" = "Document"."spaceId")) * 86400000
                 END,
-                "updatedAt" = ?
-            WHERE "id" = ? AND "teamId" = ? AND "currentRevisionId" = ?
+                "updatedAt" = $3
+            WHERE "id" = $4 AND "teamId" = $5 AND "currentRevisionId" = $6
             "#,
         )
         .bind(&rev_id)
@@ -253,7 +253,7 @@ pub async fn decide_document_review(
         .map_err(|e| DomainError::Internal(e.to_string()))?;
     } else {
         sqlx::query(
-            r#"UPDATE "Document" SET "lifecycle" = 'DRAFT', "reviewDueAt" = NULL, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+            r#"UPDATE "Document" SET "lifecycle" = 'DRAFT', "reviewDueAt" = NULL, "updatedAt" = $1 WHERE "id" = $2 AND "teamId" = $3"#,
         )
         .bind(now)
         .bind(document_id)
@@ -284,7 +284,7 @@ pub async fn resolve_public_share_link(db: &Database, raw_token: &str) -> Domain
         FROM "DocumentShareLink" l
         JOIN "Document" d ON d."id" = l."documentId"
         JOIN "DocumentRevision" r ON r."id" = d."approvedRevisionId" AND r."documentId" = d."id"
-        WHERE l."tokenHash" = ? AND d."archivedAt" IS NULL AND d."approvedRevisionId" IS NOT NULL
+        WHERE l."tokenHash" = $1 AND d."archivedAt" IS NULL AND d."approvedRevisionId" IS NOT NULL
         "#,
     )
     .bind(&hash)
@@ -301,7 +301,7 @@ pub async fn resolve_public_share_link(db: &Database, raw_token: &str) -> Domain
 
     if let Ok(mut tx) = db.begin_write().await {
         let _ = sqlx::query(
-            r#"UPDATE "DocumentShareLink" SET "accessCount" = "accessCount" + 1, "lastAccessAt" = ? WHERE "id" = ?"#,
+            r#"UPDATE "DocumentShareLink" SET "accessCount" = "accessCount" + 1, "lastAccessAt" = $1 WHERE "id" = $2"#,
         )
         .bind(now)
         .bind(&link_id)
@@ -332,8 +332,8 @@ pub async fn send_review_reminders(
         r#"
         SELECT "id", "title", "ownerId", "workspaceId"
         FROM "Document"
-        WHERE "teamId" = ? AND "archivedAt" IS NULL
-          AND "reviewDueAt" IS NOT NULL AND "reviewDueAt" <= ?
+        WHERE "teamId" = $1 AND "archivedAt" IS NULL
+          AND "reviewDueAt" IS NOT NULL AND "reviewDueAt" <= $2
         ORDER BY "id" ASC
         "#,
     )
@@ -351,7 +351,7 @@ pub async fn send_review_reminders(
     for (document_id, title, owner_id, workspace_id) in documents {
         let outbound_enabled = if let Some(workspace_id) = workspace_id.as_deref() {
             sqlx::query_scalar::<_, Option<i64>>(
-                r#"SELECT "outboundEffects" FROM "WorkspaceControl" WHERE "workspaceId" = ?"#,
+                r#"SELECT "outboundEffects" FROM "WorkspaceControl" WHERE "workspaceId" = $1"#,
             )
             .bind(workspace_id)
             .fetch_optional(db.reader())
@@ -370,7 +370,7 @@ pub async fn send_review_reminders(
 
         let mut recipients = owner_id.into_iter().collect::<Vec<_>>();
         let reviewer_rows: Vec<(String,)> = sqlx::query_as(
-            r#"SELECT "reviewerIds" FROM "DocumentReview" WHERE "documentId" = ? AND "status" = 'PENDING'"#,
+            r#"SELECT "reviewerIds" FROM "DocumentReview" WHERE "documentId" = $1 AND "status" = 'PENDING'"#,
         )
         .bind(&document_id)
         .fetch_all(db.reader())
@@ -393,11 +393,10 @@ pub async fn send_review_reminders(
             let mut tx = db.begin_write().await?;
             let inserted = sqlx::query(
                 r#"
-                INSERT OR IGNORE INTO "Notification"
+                INSERT INTO "Notification"
                     ("id", "userId", "teamId", "issueId", "type", "title", "body",
                      "threadKey", "deliveryKey", "surfacedAt", "createdAt", "updatedAt")
-                VALUES (?, ?, ?, NULL, 'REMINDER', ?, ?, ?, ?, ?, ?, ?)
-                "#,
+                VALUES ($1, $2, $3, NULL, 'REMINDER', $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING"#,
             )
             .bind(&notification_id)
             .bind(&user_id)
@@ -413,6 +412,10 @@ pub async fn send_review_reminders(
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?
             .rows_affected();
+            if inserted > 0 {
+                crate::delivery::queue_inbox_tx(&mut tx, &user_id, team_id, &notification_id, now)
+                    .await?;
+            }
             tx.commit().await?;
             if inserted == 0 {
                 result.already_reminded += 1;
@@ -442,7 +445,7 @@ pub async fn compact_document_revisions(
     older_than_ms: i64,
 ) -> DomainResult<RevisionCompactionResult> {
     let documents: Vec<(String,)> =
-        sqlx::query_as(r#"SELECT "id" FROM "Document" WHERE "teamId" = ? ORDER BY "id" ASC"#)
+        sqlx::query_as(r#"SELECT "id" FROM "Document" WHERE "teamId" = $1 ORDER BY "id" ASC"#)
             .bind(team_id)
             .fetch_all(db.reader())
             .await
@@ -458,7 +461,7 @@ pub async fn compact_document_revisions(
             r#"
             SELECT "id", "title", "body", "revisionNumber"
             FROM "DocumentRevision"
-            WHERE "documentId" = ? AND "kind" = 'AUTOSAVE' AND "createdAt" < ?
+            WHERE "documentId" = $1 AND "kind" = 'AUTOSAVE' AND "createdAt" < $2
             ORDER BY "revisionNumber" ASC, "id" ASC
             "#,
         )
@@ -473,11 +476,11 @@ pub async fn compact_document_revisions(
             let protected: i64 = sqlx::query_scalar(
                 r#"
                 SELECT CASE WHEN
-                    EXISTS (SELECT 1 FROM "Document" WHERE "id" = ? AND ("currentRevisionId" = ? OR "approvedRevisionId" = ?))
-                    OR EXISTS (SELECT 1 FROM "DocumentReview" WHERE "revisionId" = ?)
-                    OR EXISTS (SELECT 1 FROM "PhaseRequirement" WHERE "documentRevisionId" = ?)
-                    OR EXISTS (SELECT 1 FROM "ContextSnapshotItem" WHERE "revisionId" = ?)
-                THEN 1 ELSE 0 END
+                    EXISTS (SELECT 1 FROM "Document" WHERE "id" = $1 AND ("currentRevisionId" = $2 OR "approvedRevisionId" = $3))
+                    OR EXISTS (SELECT 1 FROM "DocumentReview" WHERE "revisionId" = $4)
+                    OR EXISTS (SELECT 1 FROM "PhaseRequirement" WHERE "documentRevisionId" = $5)
+                    OR EXISTS (SELECT 1 FROM "ContextSnapshotItem" WHERE "revisionId" = $6)
+                THEN 1::bigint ELSE 0 END
                 "#,
             )
             .bind(&document_id)
@@ -496,7 +499,7 @@ pub async fn compact_document_revisions(
             let newer_duplicate: i64 = sqlx::query_scalar(
                 r#"
                 SELECT count(*) FROM "DocumentRevision"
-                WHERE "documentId" = ? AND "revisionNumber" > ? AND "title" = ? AND "body" = ?
+                WHERE "documentId" = $1 AND "revisionNumber" > $2 AND "title" = $3 AND "body" = $4
                 "#,
             )
             .bind(&document_id)
@@ -511,7 +514,7 @@ pub async fn compact_document_revisions(
                 continue;
             }
             result.deleted += sqlx::query(
-                r#"DELETE FROM "DocumentRevision" WHERE "id" = ? AND "documentId" = ? AND "kind" = 'AUTOSAVE'"#,
+                r#"DELETE FROM "DocumentRevision" WHERE "id" = $1 AND "documentId" = $2 AND "kind" = 'AUTOSAVE'"#,
             )
             .bind(&revision_id)
             .bind(&document_id)

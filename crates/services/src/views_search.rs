@@ -1,9 +1,9 @@
 use serde_json::{Map, Value};
-use sqlx::{QueryBuilder, Sqlite};
+use sqlx::{Postgres, QueryBuilder};
 use verk_db::{Database, remove_search_document_fts, sync_search_document_fts};
 use verk_domain::{
     DomainError, DomainResult, Role, TeamActor, assert_role, can_see_issue, guest_can_see_project,
-    ms_to_iso, new_id, now_ms, parse_search_query, to_fts5_match,
+    ms_to_iso, new_id, now_ms, parse_search_query, to_tsquery,
 };
 
 use crate::events::DomainEventRecord;
@@ -196,7 +196,7 @@ pub async fn list_views(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Va
         r#"
             SELECT "id", "name", "filterJson", "layout", "pinned", "shared", "ownerId", "createdAt"
             FROM "SavedView"
-            WHERE "teamId" = ? AND ("shared" = 1 OR "ownerId" = ?)
+            WHERE "teamId" = $1 AND ("shared" = 1 OR "ownerId" = $2)
             ORDER BY "pinned" DESC, "name" ASC
             "#,
     )
@@ -250,7 +250,7 @@ pub async fn create_view(
         r#"
         INSERT INTO "SavedView"
             ("id", "teamId", "name", "filterJson", "layout", "pinned", "shared", "ownerId", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(&id)
@@ -311,7 +311,7 @@ pub async fn update_view(
 
     let mut tx = db.begin_write().await?;
     let existing: Option<(Option<String>,)> =
-        sqlx::query_as(r#"SELECT "ownerId" FROM "SavedView" WHERE "id" = ? AND "teamId" = ?"#)
+        sqlx::query_as(r#"SELECT "ownerId" FROM "SavedView" WHERE "id" = $1 AND "teamId" = $2"#)
             .bind(view_id)
             .bind(&actor.team_id)
             .fetch_optional(tx.conn())
@@ -335,13 +335,13 @@ pub async fn update_view(
     sqlx::query(
         r#"
         UPDATE "SavedView"
-        SET "name" = COALESCE(?, "name"),
-            "filterJson" = COALESCE(?, "filterJson"),
-            "layout" = COALESCE(?, "layout"),
-            "pinned" = COALESCE(?, "pinned"),
-            "shared" = COALESCE(?, "shared"),
-            "updatedAt" = ?
-        WHERE "id" = ? AND "teamId" = ?
+        SET "name" = COALESCE($1, "name"),
+            "filterJson" = COALESCE($2, "filterJson"),
+            "layout" = COALESCE($3, "layout"),
+            "pinned" = COALESCE($4, "pinned"),
+            "shared" = COALESCE($5, "shared"),
+            "updatedAt" = $6
+        WHERE "id" = $7 AND "teamId" = $8
         "#,
     )
     .bind(name)
@@ -359,7 +359,7 @@ pub async fn update_view(
     let row: (String, String, String, i64, i64, Option<String>, i64) = sqlx::query_as(
         r#"
         SELECT "name", "filterJson", "layout", "pinned", "shared", "ownerId", "updatedAt"
-        FROM "SavedView" WHERE "id" = ?
+        FROM "SavedView" WHERE "id" = $1
         "#,
     )
     .bind(view_id)
@@ -387,7 +387,7 @@ pub async fn delete_view(db: &Database, actor: &TeamActor, view_id: &str) -> Dom
     assert_role(actor.role, Role::Member)?;
     let mut tx = db.begin_write().await?;
     let existing: Option<(Option<String>,)> =
-        sqlx::query_as(r#"SELECT "ownerId" FROM "SavedView" WHERE "id" = ? AND "teamId" = ?"#)
+        sqlx::query_as(r#"SELECT "ownerId" FROM "SavedView" WHERE "id" = $1 AND "teamId" = $2"#)
             .bind(view_id)
             .bind(&actor.team_id)
             .fetch_optional(tx.conn())
@@ -401,7 +401,7 @@ pub async fn delete_view(db: &Database, actor: &TeamActor, view_id: &str) -> Dom
             "Only the view owner or a team admin can delete this view",
         ));
     }
-    sqlx::query(r#"DELETE FROM "SavedView" WHERE "id" = ? AND "teamId" = ?"#)
+    sqlx::query(r#"DELETE FROM "SavedView" WHERE "id" = $1 AND "teamId" = $2"#)
         .bind(view_id)
         .bind(&actor.team_id)
         .execute(tx.conn())
@@ -418,7 +418,7 @@ pub async fn list_favorites(db: &Database, actor: &TeamActor) -> DomainResult<Ve
         r#"
         SELECT "id", "kind", "targetId", "folder", "position"
         FROM "Favorite"
-        WHERE "teamId" = ? AND "userId" = ?
+        WHERE "teamId" = $1 AND "userId" = $2
         ORDER BY "position" ASC, "createdAt" ASC
         "#,
     )
@@ -457,7 +457,7 @@ async fn favorite_target_visible(
             let row: Option<(String, Option<String>, String, Option<String>)> = sqlx::query_as(
                 r#"
                 SELECT "visibility", "projectId", "creatorId", "assigneeId"
-                FROM "Issue" WHERE "id" = ? AND "teamId" = ?
+                FROM "Issue" WHERE "id" = $1 AND "teamId" = $2
                 "#,
             )
             .bind(target_id)
@@ -481,7 +481,7 @@ async fn favorite_target_visible(
         }
         "project" => {
             let exists: Option<(String,)> =
-                sqlx::query_as(r#"SELECT "id" FROM "Project" WHERE "id" = ? AND "teamId" = ?"#)
+                sqlx::query_as(r#"SELECT "id" FROM "Project" WHERE "id" = $1 AND "teamId" = $2"#)
                     .bind(target_id)
                     .bind(&actor.team_id)
                     .fetch_optional(db.reader())
@@ -492,7 +492,7 @@ async fn favorite_target_visible(
         }
         "doc" => {
             let row: Option<(Option<String>,)> = sqlx::query_as(
-                r#"SELECT "projectId" FROM "Document" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+                r#"SELECT "projectId" FROM "Document" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
             )
             .bind(target_id)
             .bind(&actor.team_id)
@@ -505,7 +505,7 @@ async fn favorite_target_visible(
         }
         "view" => {
             let exists: Option<(i64, Option<String>)> = sqlx::query_as(
-                r#"SELECT "shared", "ownerId" FROM "SavedView" WHERE "id" = ? AND "teamId" = ?"#,
+                r#"SELECT "shared", "ownerId" FROM "SavedView" WHERE "id" = $1 AND "teamId" = $2"#,
             )
             .bind(target_id)
             .bind(&actor.team_id)
@@ -525,7 +525,7 @@ async fn favorite_target_visible(
             } else {
                 "Initiative"
             };
-            let query = format!(r#"SELECT "id" FROM "{table}" WHERE "id" = ? AND "teamId" = ?"#);
+            let query = format!(r#"SELECT "id" FROM "{table}" WHERE "id" = $1 AND "teamId" = $2"#);
             let exists: Option<(String,)> = sqlx::query_as(&query)
                 .bind(target_id)
                 .bind(&actor.team_id)
@@ -558,7 +558,7 @@ pub async fn toggle_favorite(
         ));
     }
     let existing: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "id" FROM "Favorite" WHERE "teamId" = ? AND "userId" = ? AND "kind" = ? AND "targetId" = ?"#,
+        r#"SELECT "id" FROM "Favorite" WHERE "teamId" = $1 AND "userId" = $2 AND "kind" = $3 AND "targetId" = $4"#,
     )
     .bind(&actor.team_id)
     .bind(&actor.principal.user_id)
@@ -573,7 +573,7 @@ pub async fn toggle_favorite(
     let mut tx = db.begin_write().await?;
 
     let favorited = if let Some((fid,)) = existing {
-        sqlx::query(r#"DELETE FROM "Favorite" WHERE "id" = ?"#)
+        sqlx::query(r#"DELETE FROM "Favorite" WHERE "id" = $1"#)
             .bind(&fid)
             .execute(tx.conn())
             .await
@@ -581,7 +581,7 @@ pub async fn toggle_favorite(
         false
     } else {
         let (count, max_position): (i64, Option<f64>) = sqlx::query_as(
-            r#"SELECT COUNT(*), MAX("position") FROM "Favorite" WHERE "teamId" = ? AND "userId" = ?"#,
+            r#"SELECT COUNT(*), MAX("position") FROM "Favorite" WHERE "teamId" = $1 AND "userId" = $2"#,
         )
         .bind(&actor.team_id)
         .bind(&actor.principal.user_id)
@@ -594,7 +594,7 @@ pub async fn toggle_favorite(
         sqlx::query(
             r#"
             INSERT INTO "Favorite" ("id", "userId", "teamId", "kind", "targetId", "folder", "position", "createdAt")
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             "#,
         )
         .bind(new_id())
@@ -628,7 +628,7 @@ pub async fn set_favorite_folder(
     }
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
-        r#"UPDATE "Favorite" SET "folder" = ? WHERE "id" = ? AND "teamId" = ? AND "userId" = ?"#,
+        r#"UPDATE "Favorite" SET "folder" = $1 WHERE "id" = $2 AND "teamId" = $3 AND "userId" = $4"#,
     )
     .bind(folder)
     .bind(favorite_id)
@@ -657,7 +657,7 @@ pub async fn reorder_favorites(
     }
     let mut tx = db.begin_write().await?;
     let owned: Vec<(String,)> =
-        sqlx::query_as(r#"SELECT "id" FROM "Favorite" WHERE "teamId" = ? AND "userId" = ?"#)
+        sqlx::query_as(r#"SELECT "id" FROM "Favorite" WHERE "teamId" = $1 AND "userId" = $2"#)
             .bind(&actor.team_id)
             .bind(&actor.principal.user_id)
             .fetch_all(tx.conn())
@@ -670,7 +670,7 @@ pub async fn reorder_favorites(
         ));
     }
     for (index, id) in ordered_ids.iter().enumerate() {
-        sqlx::query(r#"UPDATE "Favorite" SET "position" = ? WHERE "id" = ?"#)
+        sqlx::query(r#"UPDATE "Favorite" SET "position" = $1 WHERE "id" = $2"#)
             .bind((index + 1) as f64)
             .bind(id)
             .execute(tx.conn())
@@ -684,6 +684,9 @@ pub async fn reorder_favorites(
 
 #[derive(sqlx::FromRow)]
 struct MyIssueRow {
+    team_id: String,
+    team_key: String,
+    team_slug: String,
     id: String,
     number: i64,
     title: String,
@@ -693,33 +696,125 @@ struct MyIssueRow {
     updated_at: i64,
 }
 
+#[derive(serde::Deserialize, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TabLayout {
+    #[default]
+    List,
+    Cards,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TabSettings {
+    #[serde(default)]
+    pub layout: TabLayout,
+    #[serde(default)]
+    pub hide_priority: bool,
+    pub open_only: bool,
+    pub unread_only: bool,
+    pub compact: bool,
+}
+
+fn validate_tab(tab: &str) -> DomainResult<()> {
+    if !matches!(tab, "assigned" | "created" | "subscribed" | "activity") {
+        return Err(DomainError::validation("Invalid my-issues tab"));
+    }
+    Ok(())
+}
+
+pub async fn tab_settings(
+    db: &Database,
+    actor: &TeamActor,
+    tab: &str,
+) -> DomainResult<TabSettings> {
+    validate_tab(tab)?;
+    let row:Option<(bool,bool,bool,String,bool)>=sqlx::query_as(r#"SELECT coalesce(("filtersJson"::jsonb->>'openOnly')::boolean,false),coalesce(("filtersJson"::jsonb->>'unreadOnly')::boolean,false),coalesce(("layoutJson"::jsonb->>'compact')::boolean,false),
+        coalesce("layoutJson"::jsonb->>'layout','list'),coalesce(("layoutJson"::jsonb->>'hidePriority')::boolean,false)
+        FROM "PersonalTabPreference" p JOIN "Team" t ON t.id=p."teamId"
+        JOIN "Membership" m ON m."teamId"=t.id AND m."userId"=p."userId"
+        WHERE p."userId"=$1 AND t."workspaceId"=$2 AND p."tabKey"=$3
+          AND ($4 OR t.id=$5)
+        ORDER BY p."updatedAt" DESC, p."teamId" LIMIT 1"#)
+        .bind(&actor.principal.user_id).bind(&actor.workspace_id).bind(tab)
+        .bind(actor.principal.via == verk_domain::AuthVia::Session).bind(&actor.team_id)
+        .fetch_optional(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    let (open_only, unread_only, compact, layout, hide_priority) = row.unwrap_or_default();
+    Ok(TabSettings {
+        layout: if layout == "cards" {
+            TabLayout::Cards
+        } else {
+            TabLayout::List
+        },
+        hide_priority,
+        open_only,
+        unread_only,
+        compact,
+    })
+}
+
+pub async fn set_tab_settings(
+    db: &Database,
+    actor: &TeamActor,
+    tab: &str,
+    input: TabSettings,
+) -> DomainResult<TabSettings> {
+    validate_tab(tab)?;
+    let mut tx = db.begin_write().await?;
+    sqlx::query(r#"INSERT INTO "PersonalTabPreference"("userId","teamId","tabKey","layoutJson","filtersJson","updatedAt") VALUES($1,$2,$3,$4,$5,$6)
+        ON CONFLICT("userId","teamId","tabKey") DO UPDATE SET "layoutJson"=excluded."layoutJson","filtersJson"=excluded."filtersJson","updatedAt"=excluded."updatedAt""#)
+        .bind(&actor.principal.user_id).bind(&actor.team_id).bind(tab)
+        .bind(serde_json::json!({"compact":input.compact,"layout":input.layout,"hidePriority":input.hide_priority}).to_string())
+        .bind(serde_json::json!({"openOnly":input.open_only,"unreadOnly":input.unread_only}).to_string())
+        .bind(now_ms()).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    tx.commit().await?;
+    Ok(input)
+}
+
 pub async fn list_my_issues(
     db: &Database,
+    workspace: bool,
     actor: &TeamActor,
     tab: &str,
     open_only: bool,
     unread_only: bool,
     page: i64,
 ) -> DomainResult<Value> {
-    if !["assigned", "created", "subscribed", "activity"].contains(&tab) {
-        return Err(DomainError::validation("Invalid my-issues tab"));
-    }
+    actor.principal.require_scope("issues:read")?;
+    validate_tab(tab)?;
     if !(0..=10_000).contains(&page) {
         return Err(DomainError::validation(
             "My-issues page must be between 0 and 10000",
         ));
     }
 
-    let mut query = QueryBuilder::<Sqlite>::new(
-        r#"SELECT i."id" AS id, i."number" AS number, i."title" AS title,
+    let mut query = QueryBuilder::<Postgres>::new(
+        r#"SELECT t.id AS team_id,t.key AS team_key,t.slug AS team_slug,i."id" AS id, i."number" AS number, i."title" AS title,
                   i."status" AS status, i."priority" AS priority, i."revision" AS revision,
                   i."updatedAt" AS updated_at
-           FROM "Issue" i
-           WHERE i."teamId" = "#,
+           FROM "Issue" i JOIN "Team" t ON t.id=i."teamId"
+           JOIN "Membership" m ON m."teamId"=t.id AND m."userId"="#,
     );
     query
-        .push_bind(&actor.team_id)
-        .push(r#" AND i."archivedAt" IS NULL AND "#);
+        .push_bind(&actor.principal.user_id)
+        .push(r#" WHERE t."workspaceId"="#)
+        .push_bind(&actor.workspace_id);
+    let aggregate = workspace && actor.principal.via == verk_domain::AuthVia::Session;
+    if aggregate {
+        // Apply each membership's visibility rules before the global order and limit.
+        query.push(
+            r#" AND (m.role <> 'GUEST' OR m."guestProjectIds"::jsonb = '[]'::jsonb
+              OR m."guestProjectIds"::jsonb @> jsonb_build_array(i."projectId"))
+            AND (m.role IN ('OWNER','ADMIN') OR i.visibility <> 'RESTRICTED'
+              OR i."creatorId"=m."userId" OR i."assigneeId"=m."userId")"#,
+        );
+    } else {
+        query.push(r#" AND t.id="#).push_bind(&actor.team_id);
+    }
+    query.push(
+        r#" AND i."archivedAt" IS NULL AND NOT EXISTS (
+        SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL) AND "#,
+    );
     match tab {
         "assigned" => {
             query
@@ -764,7 +859,7 @@ pub async fn list_my_issues(
             .push_bind(&actor.principal.user_id)
             .push(r#" AND n."readAt" IS NULL)"#);
     }
-    if actor.role == Role::Guest && !actor.guest_project_ids.is_empty() {
+    if !aggregate && actor.role == Role::Guest && !actor.guest_project_ids.is_empty() {
         query.push(r#" AND i."projectId" IN ("#);
         let mut separated = query.separated(", ");
         for project_id in &actor.guest_project_ids {
@@ -772,7 +867,7 @@ pub async fn list_my_issues(
         }
         separated.push_unseparated(")");
     }
-    if !actor.role.satisfies(Role::Admin) {
+    if !aggregate && !actor.role.satisfies(Role::Admin) {
         query
             .push(r#" AND (i."visibility" != 'RESTRICTED' OR i."creatorId" = "#)
             .push_bind(&actor.principal.user_id)
@@ -796,7 +891,8 @@ pub async fn list_my_issues(
             serde_json::json!({
                 "id": row.id,
                 "number": row.number,
-                "identifier": format!("{}-{}", actor.team_key, row.number),
+                "identifier": format!("{}-{}", row.team_key, row.number),
+                "teamId": row.team_id, "teamSlug":row.team_slug,
                 "title": row.title,
                 "status": row.status,
                 "priority": row.priority,
@@ -808,7 +904,7 @@ pub async fn list_my_issues(
     Ok(serde_json::json!({ "issues": issues, "more": more, "page": page }))
 }
 
-// --- Full-Text Search (SQLite FTS5) ---
+// --- Full-Text Search (PostgreSQL text search) ---
 
 #[derive(sqlx::FromRow)]
 struct SearchRow {
@@ -823,7 +919,7 @@ struct SearchRow {
 }
 
 fn push_string_filter<'a>(
-    query: &mut QueryBuilder<'a, Sqlite>,
+    query: &mut QueryBuilder<'a, Postgres>,
     column: &str,
     values: &'a [String],
 ) {
@@ -868,7 +964,7 @@ pub async fn search_team(
         return Err(DomainError::validation("Invalid priority search filter"));
     }
 
-    let fts_expr = to_fts5_match(&parsed);
+    let fts_expr = to_tsquery(&parsed);
     let visible_doc_ids: Vec<String> =
         if parsed.kind.is_empty() || parsed.kind.iter().any(|kind| kind == "doc") {
             crate::knowledge::list_documents(db, actor)
@@ -879,10 +975,62 @@ pub async fn search_team(
         } else {
             Vec::new()
         };
-    let mut query = QueryBuilder::<Sqlite>::new(
+    if fts_expr.is_none() && (!parsed.terms.is_empty() || !parsed.phrases.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let mut rows = search_rows(db, actor, &parsed, &visible_doc_ids, fts_expr, lim, None).await?;
+    let mut approximate = false;
+    if rows.is_empty()
+        && parsed.phrases.is_empty()
+        && parsed.terms.len() == 1
+        && parsed.terms[0].chars().all(char::is_alphabetic)
+    {
+        let needle: Vec<char> = parsed.terms[0].to_lowercase().chars().collect();
+        if (4..=32).contains(&needle.len()) {
+            rows = search_rows(
+                db,
+                actor,
+                &parsed,
+                &visible_doc_ids,
+                None,
+                lim,
+                Some(&needle),
+            )
+            .await?;
+            approximate = true;
+        }
+    }
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(serde_json::json!({
+            "id": row.id,
+            "kind": row.kind,
+            "resourceId": row.resource_id,
+            "issueId": row.issue_id,
+            "issueNumber": row.issue_number,
+            "identifier": row.issue_number.map(|n| format!("{}-{n}", actor.team_key)),
+            "title": row.title,
+            "snippet": row.body, "approximate":approximate,
+            "archivedAt": row.archived_at.map(ms_to_iso),
+        }));
+    }
+
+    Ok(out)
+}
+
+async fn search_rows(
+    db: &Database,
+    actor: &TeamActor,
+    parsed: &verk_domain::ParsedSearchQuery,
+    visible_doc_ids: &[String],
+    fts_expr: Option<String>,
+    lim: i64,
+    typo: Option<&[char]>,
+) -> DomainResult<Vec<SearchRow>> {
+    let mut query = QueryBuilder::<Postgres>::new(
         r#"SELECT d."id" AS id, d."kind" AS kind, d."resourceId" AS resource_id,
                   d."issueId" AS issue_id, d."issueNumber" AS issue_number,
-                  d."title" AS title, d."body" AS body, d."archivedAt" AS archived_at
+                  d."title" AS title, substr(d."body",1,180) AS body, d."archivedAt" AS archived_at
            "#,
     );
     if fts_expr.is_some() {
@@ -902,12 +1050,13 @@ pub async fn search_team(
     query.push_bind(&actor.team_id);
     if let Some(fts_expr) = fts_expr.as_ref() {
         query
-            .push(r#" AND "SearchDocumentFts" MATCH "#)
-            .push_bind(fts_expr);
+            .push(" AND f.document @@ to_tsquery('simple', ")
+            .push_bind(fts_expr)
+            .push(")");
     }
 
     // Exclude stale issue/comment rows and apply all visibility rules before rank and LIMIT.
-    query.push(r#" AND (d."issueId" IS NULL OR i."id" IS NOT NULL)"#);
+    query.push(r#" AND (d."issueId" IS NULL OR (i."id" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "IssueDeletion" gone WHERE gone."issueId"=i.id AND gone."purgedAt" IS NULL)))"#);
     if actor.role == Role::Guest && !actor.guest_project_ids.is_empty() {
         query.push(r#" AND COALESCE(i."projectId", d."projectId") IN ("#);
         let mut separated = query.separated(", ");
@@ -921,7 +1070,7 @@ pub async fn search_team(
     } else {
         query.push(r#" AND (d."kind" != 'doc' OR d."resourceId" IN ("#);
         let mut separated = query.separated(", ");
-        for document_id in &visible_doc_ids {
+        for document_id in visible_doc_ids {
             separated.push_bind(document_id);
         }
         separated.push_unseparated("))");
@@ -1014,12 +1163,35 @@ pub async fn search_team(
         }
         query.push("))");
     }
-    if fts_expr.is_some() {
-        query.push(
-            r#" ORDER BY bm25("SearchDocumentFts", 0.0, 0.0, 0.0, 5.0, 1.0) ASC, d."updatedAt" DESC"#,
-        );
+    if let Some(expr) = fts_expr.as_ref() {
+        query
+            .push(" ORDER BY ts_rank(f.document, to_tsquery('simple', ")
+            .push_bind(expr)
+            .push(r#")) DESC, d."updatedAt" DESC,d."id" ASC"#);
     } else {
-        query.push(r#" ORDER BY d."updatedAt" DESC"#);
+        query.push(r#" ORDER BY d."updatedAt" DESC,d."id" ASC"#);
+    }
+    if let Some(needle) = typo {
+        use futures::TryStreamExt;
+        let mut stream = query.build_query_as::<SearchRow>().fetch(db.reader());
+        let mut matches = Vec::new();
+        while let Some(row) = stream
+            .try_next()
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?
+        {
+            if row
+                .title
+                .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_' && c != '#')
+                .any(|word| verk_domain::search_word_near(needle, word))
+            {
+                matches.push(row);
+                if matches.len() >= lim as usize {
+                    break;
+                }
+            }
+        }
+        return Ok(matches);
     }
     query.push(" LIMIT ").push_bind(lim);
     let rows: Vec<SearchRow> = query
@@ -1028,22 +1200,7 @@ pub async fn search_team(
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(serde_json::json!({
-            "id": row.id,
-            "kind": row.kind,
-            "resourceId": row.resource_id,
-            "issueId": row.issue_id,
-            "issueNumber": row.issue_number,
-            "identifier": row.issue_number.map(|n| format!("{}-{n}", actor.team_key)),
-            "title": row.title,
-            "snippet": row.body.chars().take(180).collect::<String>(),
-            "archivedAt": row.archived_at.map(ms_to_iso),
-        }));
-    }
-
-    Ok(out)
+    Ok(rows)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1062,11 +1219,45 @@ pub async fn upsert_search_doc(
     body: &str,
     archived_at: Option<i64>,
 ) -> DomainResult<()> {
-    let now = now_ms();
     let mut tx = db.begin_write().await?;
+    upsert_search_doc_in_tx(
+        &mut tx,
+        team_id,
+        kind,
+        resource_id,
+        issue_id,
+        issue_number,
+        project_id,
+        creator_id,
+        assignee_id,
+        is_restricted,
+        title,
+        body,
+        archived_at,
+    )
+    .await?;
+    tx.commit().await
+}
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn upsert_search_doc_in_tx(
+    tx: &mut verk_db::WriteTx,
+    team_id: &str,
+    kind: &str,
+    resource_id: &str,
+    issue_id: Option<&str>,
+    issue_number: Option<i64>,
+    project_id: Option<&str>,
+    creator_id: Option<&str>,
+    assignee_id: Option<&str>,
+    is_restricted: bool,
+    title: &str,
+    body: &str,
+    archived_at: Option<i64>,
+) -> DomainResult<()> {
+    let now = now_ms();
     let existing: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "id" FROM "SearchDocument" WHERE "teamId" = ? AND "kind" = ? AND "resourceId" = ?"#,
+        r#"SELECT "id" FROM "SearchDocument" WHERE "teamId" = $1 AND "kind" = $2 AND "resourceId" = $3"#,
     )
     .bind(team_id)
     .bind(kind)
@@ -1079,10 +1270,10 @@ pub async fn upsert_search_doc(
         sqlx::query(
             r#"
             UPDATE "SearchDocument"
-            SET "issueId" = ?, "issueNumber" = ?, "projectId" = ?, "creatorId" = ?,
-                "assigneeId" = ?, "isRestricted" = ?, "title" = ?, "body" = ?,
-                "archivedAt" = ?, "updatedAt" = ?
-            WHERE "id" = ?
+            SET "issueId" = $1, "issueNumber" = $2, "projectId" = $3, "creatorId" = $4,
+                "assigneeId" = $5, "isRestricted" = $6, "title" = $7, "body" = $8,
+                "archivedAt" = $9, "updatedAt" = $10
+            WHERE "id" = $11
             "#,
         )
         .bind(issue_id)
@@ -1108,7 +1299,7 @@ pub async fn upsert_search_doc(
                 ("id", "teamId", "kind", "resourceId", "issueId", "issueNumber", "projectId",
                  "creatorId", "assigneeId", "isRestricted", "title", "body", "archivedAt",
                  "createdAt", "updatedAt")
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
             "#,
         )
         .bind(&fresh)
@@ -1132,9 +1323,8 @@ pub async fn upsert_search_doc(
         fresh
     };
 
-    // Trigger 6: sync FTS5 table inside the same write transaction
+    // Trigger 6: sync full-text table inside the same write transaction
     sync_search_document_fts(tx.conn(), &doc_id, team_id, kind, title, body).await?;
-    tx.commit().await?;
     Ok(())
 }
 
@@ -1146,7 +1336,7 @@ pub async fn remove_search_doc(
 ) -> DomainResult<()> {
     let mut tx = db.begin_write().await?;
     let ids: Vec<(String,)> = sqlx::query_as(
-        r#"SELECT "id" FROM "SearchDocument" WHERE "teamId" = ? AND "kind" = ? AND "resourceId" = ?"#,
+        r#"SELECT "id" FROM "SearchDocument" WHERE "teamId" = $1 AND "kind" = $2 AND "resourceId" = $3"#,
     )
     .bind(team_id)
     .bind(kind)
@@ -1157,7 +1347,7 @@ pub async fn remove_search_doc(
 
     for (doc_id,) in ids {
         remove_search_document_fts(tx.conn(), &doc_id).await?;
-        sqlx::query(r#"DELETE FROM "SearchDocument" WHERE "id" = ?"#)
+        sqlx::query(r#"DELETE FROM "SearchDocument" WHERE "id" = $1"#)
             .bind(&doc_id)
             .execute(tx.conn())
             .await
@@ -1173,7 +1363,7 @@ pub async fn search_index_health(db: &Database, team_id: &str) -> DomainResult<V
         SELECT COUNT(*),
                COALESCE(SUM(CASE WHEN "kind" = 'issue' THEN 1 ELSE 0 END), 0),
                MIN("updatedAt")
-        FROM "SearchDocument" WHERE "teamId" = ?
+        FROM "SearchDocument" WHERE "teamId" = $1
         "#,
     )
     .bind(team_id)
@@ -1181,7 +1371,7 @@ pub async fn search_index_health(db: &Database, team_id: &str) -> DomainResult<V
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     let (source_issues,): (i64,) =
-        sqlx::query_as(r#"SELECT COUNT(*) FROM "Issue" WHERE "teamId" = ?"#)
+        sqlx::query_as(r#"SELECT COUNT(*) FROM "Issue" WHERE "teamId" = $1"#)
             .bind(team_id)
             .fetch_one(db.reader())
             .await
@@ -1189,7 +1379,7 @@ pub async fn search_index_health(db: &Database, team_id: &str) -> DomainResult<V
     let (pending_jobs,): (i64,) = sqlx::query_as(
         r#"
         SELECT COUNT(*) FROM "BackgroundJob"
-        WHERE "teamId" = ? AND "kind" LIKE 'search.%' AND "status" IN ('queued', 'running')
+        WHERE "teamId" = $1 AND "kind" LIKE 'search.%' AND "status" IN ('queued', 'running')
         "#,
     )
     .bind(team_id)
@@ -1197,7 +1387,7 @@ pub async fn search_index_health(db: &Database, team_id: &str) -> DomainResult<V
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     let by_kind: Vec<(String, i64)> = sqlx::query_as(
-        r#"SELECT "kind", COUNT(*) FROM "SearchDocument" WHERE "teamId" = ? GROUP BY "kind""#,
+        r#"SELECT "kind", COUNT(*) FROM "SearchDocument" WHERE "teamId" = $1 GROUP BY "kind""#,
     )
     .bind(team_id)
     .fetch_all(db.reader())
@@ -1237,7 +1427,7 @@ pub async fn handle_search_event(db: &Database, event: &DomainEventRecord) -> Do
                 r#"
                 SELECT "number", "title", "description", "visibility", "projectId",
                        "creatorId", "assigneeId", "archivedAt"
-                FROM "Issue" WHERE "id" = ?
+                FROM "Issue" WHERE "id" = $1
                 "#,
             )
             .bind(res_id)
@@ -1283,7 +1473,7 @@ pub async fn handle_search_event(db: &Database, event: &DomainEventRecord) -> Do
                     SELECT c."body", i."id", i."number", i."title", i."projectId",
                            i."creatorId", i."assigneeId", i."archivedAt", i."visibility"
                     FROM "Comment" c JOIN "Issue" i ON i."id" = c."issueId"
-                    WHERE c."id" = ? AND i."teamId" = ?
+                    WHERE c."id" = $1 AND i."teamId" = $2
                     "#,
             )
             .bind(res_id)
@@ -1327,7 +1517,7 @@ pub async fn handle_search_event(db: &Database, event: &DomainEventRecord) -> Do
         "project.created" | "project.updated" => {
             let row: Option<(String, String, Option<i64>)> =
                 sqlx::query_as(
-                    r#"SELECT "name", "summary", "archivedAt" FROM "Project" WHERE "id" = ? AND "teamId" = ?"#,
+                    r#"SELECT "name", "summary", "archivedAt" FROM "Project" WHERE "id" = $1 AND "teamId" = $2"#,
                 )
                     .bind(res_id)
                     .bind(&event.team_id)
@@ -1358,7 +1548,7 @@ pub async fn handle_search_event(db: &Database, event: &DomainEventRecord) -> Do
         }
         "document.created" | "document.updated" | "document.archived" => {
             let row: Option<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
-                r#"SELECT "title", "body", "projectId", "archivedAt" FROM "Document" WHERE "id" = ? AND "teamId" = ?"#,
+                r#"SELECT "title", "body", "projectId", "archivedAt" FROM "Document" WHERE "id" = $1 AND "teamId" = $2"#,
             )
             .bind(res_id)
             .bind(&event.team_id)
@@ -1407,7 +1597,7 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
         r#"
         SELECT "id", "number", "title", "description", "visibility", "projectId",
                "creatorId", "assigneeId", "archivedAt"
-        FROM "Issue" WHERE "teamId" = ?
+        FROM "Issue" WHERE "teamId" = $1
         "#,
     )
     .bind(team_id)
@@ -1450,7 +1640,7 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
         SELECT c."id", c."body", i."id", i."number", i."projectId", i."creatorId",
                i."assigneeId", i."visibility", i."archivedAt"
         FROM "Comment" c JOIN "Issue" i ON i."id" = c."issueId"
-        WHERE i."teamId" = ?
+        WHERE i."teamId" = $1
         "#,
     )
     .bind(team_id)
@@ -1470,7 +1660,7 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
         archived_at,
     ) in comments
     {
-        let (title,): (String,) = sqlx::query_as(r#"SELECT "title" FROM "Issue" WHERE "id" = ?"#)
+        let (title,): (String,) = sqlx::query_as(r#"SELECT "title" FROM "Issue" WHERE "id" = $1"#)
             .bind(&issue_id)
             .fetch_one(db.reader())
             .await
@@ -1494,7 +1684,7 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
     }
 
     let projects: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
-        r#"SELECT "id", "name", "summary", "archivedAt" FROM "Project" WHERE "teamId" = ?"#,
+        r#"SELECT "id", "name", "summary", "archivedAt" FROM "Project" WHERE "teamId" = $1"#,
     )
     .bind(team_id)
     .fetch_all(db.reader())
@@ -1521,7 +1711,7 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
     }
 
     let documents: Vec<(String, String, String, Option<String>, Option<i64>)> = sqlx::query_as(
-        r#"SELECT "id", "title", "body", "projectId", "archivedAt" FROM "Document" WHERE "teamId" = ?"#,
+        r#"SELECT "id", "title", "body", "projectId", "archivedAt" FROM "Document" WHERE "teamId" = $1"#,
     )
     .bind(team_id)
     .fetch_all(db.reader())
@@ -1548,7 +1738,7 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
     }
 
     let initiatives: Vec<(String, String)> =
-        sqlx::query_as(r#"SELECT "id", "name" FROM "Initiative" WHERE "teamId" = ?"#)
+        sqlx::query_as(r#"SELECT "id", "name" FROM "Initiative" WHERE "teamId" = $1"#)
             .bind(team_id)
             .fetch_all(db.reader())
             .await
@@ -1574,7 +1764,7 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
     }
 
     let cycles: Vec<(String, String, i64, i64, Option<i64>)> = sqlx::query_as(
-        r#"SELECT "id", "name", "startDate", "endDate", "archivedAt" FROM "Cycle" WHERE "teamId" = ?"#,
+        r#"SELECT "id", "name", "startDate", "endDate", "archivedAt" FROM "Cycle" WHERE "teamId" = $1"#,
     )
     .bind(team_id)
     .fetch_all(db.reader())
@@ -1602,7 +1792,7 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
     }
 
     let releases: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
-        r#"SELECT "id", "name", "description", "archivedAt" FROM "Release" WHERE "teamId" = ?"#,
+        r#"SELECT "id", "name", "description", "archivedAt" FROM "Release" WHERE "teamId" = $1"#,
     )
     .bind(team_id)
     .fetch_all(db.reader())
@@ -1629,7 +1819,7 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
     }
 
     let customers: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
-        r#"SELECT "id", "name", "domain", "archivedAt" FROM "Customer" WHERE "teamId" = ?"#,
+        r#"SELECT "id", "name", "domain", "archivedAt" FROM "Customer" WHERE "teamId" = $1"#,
     )
     .bind(team_id)
     .fetch_all(db.reader())
@@ -1659,7 +1849,7 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
         r#"
         SELECT u."id", u."name", u."email"
         FROM "Membership" m JOIN "User" u ON u."id" = m."userId"
-        WHERE m."teamId" = ?
+        WHERE m."teamId" = $1
         "#,
     )
     .bind(team_id)
@@ -1679,13 +1869,13 @@ pub async fn reindex_team(db: &Database, team_id: &str) -> DomainResult<usize> {
         r#"
         SELECT d."kind", d."resourceId"
         FROM "SearchDocument" d
-        WHERE d."teamId" = ? AND (
+        WHERE d."teamId" = $1 AND (
             (d."kind" = 'issue' AND NOT EXISTS (
-                SELECT 1 FROM "Issue" i WHERE i."id" = d."resourceId" AND i."teamId" = d."teamId"
+                SELECT 1 FROM "Issue" i WHERE i."id" = d."resourceId" AND i."teamId" = d."teamId" AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" x WHERE x."issueId"=i.id AND x."purgedAt" IS NULL)
             )) OR
             (d."kind" = 'comment' AND NOT EXISTS (
                 SELECT 1 FROM "Comment" c JOIN "Issue" i ON i."id" = c."issueId"
-                WHERE c."id" = d."resourceId" AND i."teamId" = d."teamId"
+                WHERE c."id" = d."resourceId" AND i."teamId" = d."teamId" AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" x WHERE x."issueId"=i.id AND x."purgedAt" IS NULL)
             )) OR
             (d."kind" = 'project' AND NOT EXISTS (
                 SELECT 1 FROM "Project" p WHERE p."id" = d."resourceId" AND p."teamId" = d."teamId"
@@ -1752,7 +1942,7 @@ pub async fn repair_search_document(
     let canonical = load_canonical_search_document(db, team_id, kind, resource_id).await?;
     let Some(doc) = canonical else {
         let existed: i64 = sqlx::query_scalar(
-            r#"SELECT count(*) FROM "SearchDocument" WHERE "teamId" = ? AND "kind" = ? AND "resourceId" = ?"#,
+            r#"SELECT count(*) FROM "SearchDocument" WHERE "teamId" = $1 AND "kind" = $2 AND "resourceId" = $3"#,
         )
         .bind(team_id)
         .bind(kind)
@@ -1787,7 +1977,7 @@ pub async fn repair_search_document(
                 WHERE f.doc_id = d."id" AND f.team_id = d."teamId" AND f.kind = d."kind"
                   AND f.title = d."title" AND f.body = d."body")
         FROM "SearchDocument" d
-        WHERE d."teamId" = ? AND d."kind" = ? AND d."resourceId" = ?
+        WHERE d."teamId" = $1 AND d."kind" = $2 AND d."resourceId" = $3
         "#,
     )
     .bind(team_id)
@@ -1838,7 +2028,7 @@ async fn load_canonical_search_document(
 ) -> DomainResult<Option<CanonicalSearchDocument>> {
     let doc = match kind {
         "issue" => sqlx::query_as::<_, (i64, String, String, String, Option<String>, String, Option<String>, Option<i64>)>(
-            r#"SELECT "number", "title", "description", "visibility", "projectId", "creatorId", "assigneeId", "archivedAt" FROM "Issue" WHERE "id" = ? AND "teamId" = ?"#,
+            r#"SELECT "number", "title", "description", "visibility", "projectId", "creatorId", "assigneeId", "archivedAt" FROM "Issue" WHERE "id" = $1 AND "teamId" = $2 AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" x WHERE x."issueId"="Issue".id AND x."purgedAt" IS NULL)"#,
         )
         .bind(resource_id)
         .bind(team_id)
@@ -1851,7 +2041,7 @@ async fn load_canonical_search_document(
             title, body, archived_at,
         }),
         "comment" => sqlx::query_as::<_, (String, String, String, i64, String, Option<String>, String, Option<String>, Option<i64>)>(
-            r#"SELECT c."body", i."title", i."id", i."number", i."visibility", i."projectId", c."authorId", i."assigneeId", i."archivedAt" FROM "Comment" c JOIN "Issue" i ON i."id" = c."issueId" WHERE c."id" = ? AND i."teamId" = ?"#,
+            r#"SELECT c."body", i."title", i."id", i."number", i."visibility", i."projectId", c."authorId", i."assigneeId", i."archivedAt" FROM "Comment" c JOIN "Issue" i ON i."id" = c."issueId" WHERE c."id" = $1 AND i."teamId" = $2 AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" x WHERE x."issueId"=i.id AND x."purgedAt" IS NULL)"#,
         )
         .bind(resource_id)
         .bind(team_id)
@@ -1864,39 +2054,39 @@ async fn load_canonical_search_document(
             title, body, archived_at,
         }),
         "project" => sqlx::query_as::<_, (String, String, Option<String>, Option<i64>)>(
-            r#"SELECT "name", "summary", "leadId", "archivedAt" FROM "Project" WHERE "id" = ? AND "teamId" = ?"#,
+            r#"SELECT "name", "summary", "leadId", "archivedAt" FROM "Project" WHERE "id" = $1 AND "teamId" = $2"#,
         )
         .bind(resource_id).bind(team_id).fetch_optional(db.reader()).await
         .map_err(|e| DomainError::Internal(e.to_string()))?
         .map(|(title, body, lead, archived_at)| CanonicalSearchDocument { issue_id: None, issue_number: None, project_id: Some(resource_id.to_string()), creator_id: lead, assignee_id: None, is_restricted: false, title, body, archived_at }),
         "doc" | "document" => {
             sqlx::query_as::<_, (String, String, Option<String>, Option<String>, Option<i64>)>(
-                r#"SELECT "title", "body", "projectId", "ownerId", "archivedAt" FROM "Document" WHERE "id" = ? AND "teamId" = ?"#,
+                r#"SELECT "title", "body", "projectId", "ownerId", "archivedAt" FROM "Document" WHERE "id" = $1 AND "teamId" = $2"#,
             )
         }
         .bind(resource_id).bind(team_id).fetch_optional(db.reader()).await
         .map_err(|e| DomainError::Internal(e.to_string()))?
         .map(|(title, body, project_id, owner, archived_at)| CanonicalSearchDocument { issue_id: None, issue_number: None, project_id, creator_id: owner, assignee_id: None, is_restricted: false, title, body, archived_at }),
         "initiative" => sqlx::query_as::<_, (String, String)>(
-            r#"SELECT "name", "health" FROM "Initiative" WHERE "id" = ? AND "teamId" = ?"#,
+            r#"SELECT "name", "health" FROM "Initiative" WHERE "id" = $1 AND "teamId" = $2"#,
         )
         .bind(resource_id).bind(team_id).fetch_optional(db.reader()).await
         .map_err(|e| DomainError::Internal(e.to_string()))?
         .map(|(title, body)| CanonicalSearchDocument { issue_id: None, issue_number: None, project_id: None, creator_id: None, assignee_id: None, is_restricted: false, title, body, archived_at: None }),
         "cycle" => sqlx::query_as::<_, (String, i64, i64, Option<i64>)>(
-            r#"SELECT "name", "startDate", "endDate", "archivedAt" FROM "Cycle" WHERE "id" = ? AND "teamId" = ?"#,
+            r#"SELECT "name", "startDate", "endDate", "archivedAt" FROM "Cycle" WHERE "id" = $1 AND "teamId" = $2"#,
         )
         .bind(resource_id).bind(team_id).fetch_optional(db.reader()).await
         .map_err(|e| DomainError::Internal(e.to_string()))?
         .map(|(title, start, end, archived_at)| CanonicalSearchDocument { issue_id: None, issue_number: None, project_id: None, creator_id: None, assignee_id: None, is_restricted: false, title, body: format!("{start} {end}"), archived_at }),
         "customer" => sqlx::query_as::<_, (String, String, String, Option<String>, Option<i64>)>(
-            r#"SELECT "name", "domain", "tier", "ownerId", "archivedAt" FROM "Customer" WHERE "id" = ? AND "teamId" = ?"#,
+            r#"SELECT "name", "domain", "tier", "ownerId", "archivedAt" FROM "Customer" WHERE "id" = $1 AND "teamId" = $2"#,
         )
         .bind(resource_id).bind(team_id).fetch_optional(db.reader()).await
         .map_err(|e| DomainError::Internal(e.to_string()))?
         .map(|(title, domain, tier, owner, archived_at)| CanonicalSearchDocument { issue_id: None, issue_number: None, project_id: None, creator_id: owner, assignee_id: None, is_restricted: false, title, body: format!("{domain} {tier}"), archived_at }),
         "person" | "user" => sqlx::query_as::<_, (Option<String>, String)>(
-            r#"SELECT u."name", u."email" FROM "Membership" m JOIN "User" u ON u."id" = m."userId" WHERE m."userId" = ? AND m."teamId" = ?"#,
+            r#"SELECT u."name", u."email" FROM "Membership" m JOIN "User" u ON u."id" = m."userId" WHERE m."userId" = $1 AND m."teamId" = $2"#,
         )
         .bind(resource_id).bind(team_id).fetch_optional(db.reader()).await
         .map_err(|e| DomainError::Internal(e.to_string()))?

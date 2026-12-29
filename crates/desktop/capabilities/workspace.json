@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "workspace",
+  "description": "Workspace windows can manage backups, signed updates and local agent setup.",
+  "windows": [
+    "main",
+    "window-*"
+  ],
+  "remote": {
+    "urls": [
+      "http://localhost:23817/*",
+      "http://127.0.0.1:23817/*"
+    ]
+  },
+  "permissions": [
+    "allow-trigger-local-backup",
+    "allow-export-recovery-key",
+    "allow-rollback-last-upgrade",
+    "allow-setup-mcp-client",
+    "updater:allow-check",
+    "updater:allow-download",
+    "updater:allow-install",
+    "allow-install-verk-skill"
+  ]
+}

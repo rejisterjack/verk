@@ -3,10 +3,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use verk_desktop_lib::{
-    GitHubReleaseAsset, apply_pending_restore, bundled_ui_candidates, is_newer_version,
-    pending_restore_path, resolve_bundled_ui, route_from_deep_link, select_platform_asset,
-    validate_github_release_download_url, validate_update_asset_name, wait_for_server,
-    write_mcp_client_config,
+    GitHubReleaseAsset, bundled_ui_candidates, is_newer_version, resolve_bundled_ui,
+    route_from_deep_link, select_platform_asset, validate_github_release_download_url,
+    validate_update_asset_name, wait_for_server, write_mcp_client_config,
 };
 
 fn temporary_dir(name: &str) -> std::path::PathBuf {
@@ -117,42 +116,6 @@ fn readiness_probe_and_deep_links_are_deterministic() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-#[tokio::test]
-async fn pending_restore_is_applied_before_sqlite_opens_and_preserves_sidecars() {
-    let root = temporary_dir("rollback");
-    let database = root.join("verk.db");
-    let wal = root.join("verk.db-wal");
-    std::fs::write(&database, b"current").unwrap();
-    std::fs::write(&wal, b"wal").unwrap();
-    let mut cfg = verk_services::AppConfig::from_env();
-    cfg.data_dir = root.join("source");
-    cfg.db_path = cfg.data_dir.join("source.db");
-    cfg.backups_dir = cfg.data_dir.join("backups");
-    cfg.logs_dir = cfg.data_dir.join("logs");
-    cfg.files_dir = cfg.data_dir.join("files");
-    let services = verk_services::AppServices::initialize(cfg).await.unwrap();
-    let staged = pending_restore_path(&database);
-    std::fs::write(&staged, b"corrupt").unwrap();
-    assert!(apply_pending_restore(&database).await.is_err());
-    assert_eq!(std::fs::read(&database).unwrap(), b"current");
-    std::fs::remove_file(&staged).unwrap();
-    services.db.backup_to(&staged).await.unwrap();
-    // Wait for SQLx to close the SQLite handles before deleting the fixture on Windows.
-    services.db.reader().close().await;
-    services.db.writer().close().await;
-    drop(services);
-    let expected = std::fs::read(&staged).unwrap();
-
-    let safety = apply_pending_restore(&database).await.unwrap().unwrap();
-    assert_eq!(std::fs::read(&database).unwrap(), expected);
-    assert_eq!(std::fs::read(&safety).unwrap(), b"current");
-    let mut safety_wal = safety.as_os_str().to_os_string();
-    safety_wal.push("-wal");
-    assert_eq!(std::fs::read(safety_wal).unwrap(), b"wal");
-    assert!(!pending_restore_path(&database).exists());
-    std::fs::remove_dir_all(root).unwrap();
-}
-
 #[cfg(unix)]
 #[test]
 fn mcp_configuration_rejects_symlinked_parent_directories() {
@@ -246,4 +209,54 @@ fn in_app_updater_validates_versions_github_urls_and_platform_assets() {
         select_platform_asset(&assets, "linux").map(|a| a.name.as_str()),
         Some("Verk_0.2.1_amd64.AppImage")
     );
+}
+
+#[test]
+fn mcp_setup_is_repeatable_and_preserves_malformed_settings() {
+    let root = temporary_dir("mcp-safe");
+    let target = root.join("mcp.json");
+    let install = || write_mcp_client_config(&target, "http://127.0.0.1:23817", "");
+    install().unwrap();
+    let first = std::fs::read(&target).unwrap();
+    install().unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), first);
+    for malformed in [
+        r#"{"mcpServers":[]}"#,
+        r#"{"mcpServers":{"verk":"custom"}}"#,
+        "{",
+    ] {
+        std::fs::write(&target, malformed).unwrap();
+        assert!(install().is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), malformed);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn native_setup_and_installation_are_limited_to_workspace_windows() {
+    let basic: serde_json::Value =
+        serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+    let workspace: serde_json::Value =
+        serde_json::from_str(include_str!("../capabilities/workspace.json")).unwrap();
+    assert_eq!(
+        workspace["windows"],
+        serde_json::json!(["main", "window-*"])
+    );
+    for permission in [
+        "allow-install-verk-skill",
+        "allow-setup-mcp-client",
+        "updater:allow-install",
+        "allow-rollback-last-upgrade",
+        "allow-export-recovery-key",
+        "allow-trigger-local-backup",
+    ] {
+        let value = serde_json::json!(permission);
+        assert!(!basic["permissions"].as_array().unwrap().contains(&value));
+        assert!(
+            workspace["permissions"]
+                .as_array()
+                .unwrap()
+                .contains(&value)
+        );
+    }
 }

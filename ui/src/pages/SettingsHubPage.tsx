@@ -1,4 +1,12 @@
+import { personal } from "../components/CloudGate";
+import { locale as regionalLocale } from "../lib/localization";
+import { IssueLifecycle } from "../components/IssueLifecycle";
+import { AutomationEditor } from "../components/AutomationEditor";
+import { OperationsConsole } from "../components/OperationsConsole";
+import { WorkspaceControls } from "../components/WorkspaceControls";
+import { WorkspaceDirectory } from "../components/WorkspaceDirectory";
 import { DataTransfer } from "../components/DataTransfer";
+import { ScmProvidersPanel } from "../components/ScmProvidersPanel";
 import { LoadError } from "../components/UI";
 import { useReportError } from "../components/Toast";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
@@ -35,17 +43,19 @@ function hookHost(url: string) {
 }
 
 type Tab =
+  | "controls"
   | "appearance"
   | "integrations"
   | "desktop"
   | "workflow"
+  | "directory"
   | "members"
   | "automations"
   | "import"
   | "security";
 
 export function SettingsHubPage() {
-  const { team } = useOutletContext<{ team: Team }>();
+  const { team, user } = useOutletContext<{ team: Team; user: { id: string } }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -55,12 +65,8 @@ export function SettingsHubPage() {
   const canAdminister = team.role === "OWNER" || team.role === "ADMIN";
 
   const requested = searchParams.get("tab");
-  const adminTabs: Tab[] = ["integrations", "workflow", "members", "automations", "import"];
-  const requestedTab = [
-    "desktop",
-    ...adminTabs,
-    "security",
-  ].includes(requested ?? "")
+  const adminTabs: Tab[] = ["controls", "integrations", "workflow", "members", "automations", "import"];
+  const requestedTab = ["desktop", ...adminTabs, "directory", "security"].includes(requested ?? "")
     ? (requested as Tab)
     : "appearance";
   const tab = !canAdminister && adminTabs.includes(requestedTab) ? "appearance" : requestedTab;
@@ -76,8 +82,6 @@ export function SettingsHubPage() {
   const [inviteToken, setInviteToken] = useState<string | null>(null);
 
   // Automations & Webhooks
-  const [autoName, setAutoName] = useState("");
-  const [autoTrigger, setAutoTrigger] = useState("issue_created");
   const [hookUrl, setHookUrl] = useState("");
   const [hookFormat, setHookFormat] = useState("verk");
 
@@ -144,6 +148,8 @@ export function SettingsHubPage() {
           id: string;
           name: string;
           trigger: string;
+          conditions: Record<string, unknown> | null;
+          actions: Record<string, string>[];
           enabled: boolean;
           runCount: number;
         }>;
@@ -213,10 +219,12 @@ export function SettingsHubPage() {
     { id: "appearance", label: "Appearance", icon: <IconPalette size={13} /> },
     { id: "desktop", label: "App & backups", icon: <IconMonitor size={13} /> },
     { id: "workflow", label: "Workflow & Labels", icon: <IconSettings size={13} />, admin: true },
+    { id: "directory", label: "Workspace directory", icon: <IconUsers size={13} /> },
     { id: "members", label: "Members", icon: <IconUsers size={13} />, admin: true },
     { id: "automations", label: "Automations", icon: <IconBolt size={13} />, admin: true },
     { id: "import", label: "Import and export", icon: <IconDatabase size={13} />, admin: true },
-    { id: "security", label: "Security & 2FA", icon: <IconShield size={13} /> },
+    { id: "security", label: personal ? "Security" : "Security & 2FA", icon: <IconShield size={13} /> },
+    { id: "controls", label: "Workspace controls", icon: <IconBolt size={13} />, admin: true },
     { id: "integrations", label: "Advanced integrations", icon: <IconKey size={13} />, admin: true },
   ];
   const tabs = allTabs.filter((item) => canAdminister || !item.admin);
@@ -261,14 +269,19 @@ export function SettingsHubPage() {
         {/* Active Panel */}
         <div className="verk-scroll-thin flex-1 overflow-y-auto p-5 md:p-6">
           <div className="settings-content">
+            {tab === "controls" && (
+              <div className="space-y-4">
+                <WorkspaceControls key={team.id} team={team} />
+                <OperationsConsole key={"ops-" + team.id} team={team} />
+              </div>
+            )}
+            {tab === "directory" && <WorkspaceDirectory workspaceId={team.workspaceId} userId={user.id} />}
             {failedSection && <LoadError query={failedSection} />}
             {tab === "appearance" && (
               <>
                 <section className="rounded-lg border border-separator bg-background p-5">
                   <h2 className="text-[14px] font-semibold text-foreground">Theme</h2>
-                  <p className="mt-0.5 text-[12px] text-muted">
-                    Choose how Verk looks on this device.
-                  </p>
+                  <p className="mt-0.5 text-[12px] text-muted">Choose how Verk looks on this device.</p>
                   <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
                     {themeChoices.map((choice) => {
                       const active = prefs.theme === choice.id;
@@ -284,11 +297,7 @@ export function SettingsHubPage() {
                           onClick={() => update({ theme: choice.id })}
                           type="button"
                         >
-                          <div
-                            className="theme-preview"
-                            aria-hidden="true"
-                            data-preview={choice.id}
-                          >
+                          <div className="theme-preview" aria-hidden="true" data-preview={choice.id}>
                             <div />
                             <div>
                               <i />
@@ -297,9 +306,7 @@ export function SettingsHubPage() {
                             </div>
                           </div>
                           <div className="flex w-full items-center justify-between">
-                            <span className={active ? "text-accent" : "text-muted"}>
-                              {choice.icon}
-                            </span>
+                            <span className={active ? "text-accent" : "text-muted"}>{choice.icon}</span>
                             {active && <IconCheck className="text-accent" size={14} />}
                           </div>
                           <div className="mt-2.5 text-[13px] font-semibold text-foreground">
@@ -345,9 +352,7 @@ export function SettingsHubPage() {
                 </section>
 
                 <section className="space-y-4 rounded-lg border border-separator bg-background p-5">
-                  <h2 className="text-[14px] font-semibold text-foreground">
-                    Display & Accessibility
-                  </h2>
+                  <h2 className="text-[14px] font-semibold text-foreground">Display & Accessibility</h2>
                   <Switch
                     checked={prefs.density === "compact"}
                     description="Fit more items on screen with smaller rows and controls."
@@ -370,17 +375,24 @@ export function SettingsHubPage() {
 
             {tab === "integrations" && (
               <>
+                <ScmProvidersPanel team={team} />
+
                 <section className="rounded-lg border border-separator bg-background p-5">
                   <h2 className="text-[14px] font-semibold text-foreground">
                     MCP OAuth 2.1 (No API key required)
                   </h2>
                   <p className="mt-0.5 text-[12px] text-muted">
-                    Connect AI agents and editors using OAuth 2.1 + PKCE. Click Authenticate in your
-                    IDE to jump straight to Verk and approve access — zero manual API keys stored on
-                    disk.
+                    Connect AI agents and editors using OAuth 2.1 + PKCE. Click Authenticate in your IDE to
+                    jump straight to Verk and approve access — zero manual API keys stored on disk.
                   </p>
                   <div className="mt-3 flex items-center justify-between gap-2 rounded-md border border-separator bg-surface px-3 py-2 font-mono text-[12px] text-foreground">
-                    <span className="truncate">{`${window.location.origin}/api/mcp`}</span>
+                    <input
+                      aria-label="MCP server address"
+                      className="min-w-0 flex-1 truncate rounded-md bg-surface text-foreground"
+                      onFocus={(event) => event.currentTarget.select()}
+                      readOnly
+                      value={window.location.origin + "/api/mcp"}
+                    />
                     <CopyButton label="Copy MCP URL" value={`${window.location.origin}/api/mcp`} />
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5">
@@ -408,9 +420,7 @@ export function SettingsHubPage() {
                       </Button>
                     ))}
                   </div>
-                  {mcpStatus && (
-                    <p className="mt-2 font-mono text-[12px] text-success">{mcpStatus}</p>
-                  )}
+                  {mcpStatus && <p className="mt-2 font-mono text-[12px] text-success">{mcpStatus}</p>}
 
                   <div className="mt-5 border-t border-separator/70 pt-4">
                     <h3 className="text-[13px] font-semibold text-foreground">
@@ -419,8 +429,8 @@ export function SettingsHubPage() {
                     <div className="mt-2 space-y-1.5">
                       {(connectedAppsQ.data?.apps ?? []).length === 0 ? (
                         <p className="text-[12px] text-muted">
-                          No OAuth apps connected yet. When an IDE or agent authenticates, it will
-                          appear here for one-click revocation.
+                          No OAuth apps connected yet. When an IDE or agent authenticates, it will appear
+                          here for one-click revocation.
                         </p>
                       ) : (
                         (connectedAppsQ.data?.apps ?? []).map((app) => (
@@ -429,9 +439,7 @@ export function SettingsHubPage() {
                             className="flex items-center justify-between gap-2 rounded-lg border border-separator bg-surface/60 px-3 py-2 text-[12px]"
                           >
                             <div className="min-w-0">
-                              <div className="truncate font-medium text-foreground">
-                                {app.appName}
-                              </div>
+                              <div className="truncate font-medium text-foreground">{app.appName}</div>
                               <div className="text-[11px] text-muted">
                                 {app.teamName} · {app.scopes.join(", ")}
                               </div>
@@ -466,8 +474,8 @@ export function SettingsHubPage() {
                     Manual API keys (optional fallback)
                   </h2>
                   <p className="mt-0.5 text-[12px] text-muted">
-                    Use API keys only for headless scripts or CLI automation that cannot open an
-                    OAuth approval window.
+                    Use API keys only for headless scripts or CLI automation that cannot open an OAuth
+                    approval window.
                   </p>
                   <div className="mt-4 flex gap-2">
                     <input
@@ -479,13 +487,10 @@ export function SettingsHubPage() {
                     <Button
                       onClick={async () => {
                         try {
-                          const res = await apiFetch<{ key: string }>(
-                            `/api/teams/${team.id}/api-keys`,
-                            {
-                              method: "POST",
-                              body: JSON.stringify({ name: keyName, role: "MEMBER" }),
-                            },
-                          );
+                          const res = await apiFetch<{ key: string }>(`/api/teams/${team.id}/api-keys`, {
+                            method: "POST",
+                            body: JSON.stringify({ name: keyName, role: "MEMBER" }),
+                          });
                           setMcpStatus(null);
                           setCreatedKey(res.key);
                           void qc.invalidateQueries({ queryKey: ["api-keys", team.id] });
@@ -522,9 +527,7 @@ export function SettingsHubPage() {
                                   apiKey: createdKey,
                                 });
                                 setMcpStatus(
-                                  path
-                                    ? `Connected ${c}.`
-                                    : "Open Verk on your desktop to finish setup.",
+                                  path ? `Connected ${c}.` : "Open Verk on your desktop to finish setup.",
                                 );
                               } catch (error) {
                                 reportError(error);
@@ -539,9 +542,7 @@ export function SettingsHubPage() {
                       </div>
                     </div>
                   )}
-                  {mcpStatus && (
-                    <p className="mt-2 font-mono text-[12px] text-success">{mcpStatus}</p>
-                  )}
+                  {mcpStatus && <p className="mt-2 font-mono text-[12px] text-success">{mcpStatus}</p>}
 
                   <div className="mt-4 space-y-1.5">
                     {(keysQ.data?.apiKeys ?? []).map((k) => (
@@ -568,9 +569,7 @@ export function SettingsHubPage() {
                 {desktopStatus && (
                   <section className="space-y-4 rounded-lg border border-separator bg-background p-5">
                     <div>
-                      <h2 className="text-[14px] font-semibold text-foreground">
-                        Desktop preferences
-                      </h2>
+                      <h2 className="text-[14px] font-semibold text-foreground">Desktop preferences</h2>
                     </div>
                     <Switch
                       checked={desktopStatus.runInBackground}
@@ -606,7 +605,7 @@ export function SettingsHubPage() {
                           </h3>
                           <p className="mt-0.5 text-[12px] text-muted">
                             Installed version {desktopStatus.version}. Verk checks GitHub Releases
-                            automatically and backs up your SQLite database before installing.
+                            automatically and backs up your PostgreSQL database and files before installing.
                           </p>
                         </div>
                         <Button
@@ -643,7 +642,7 @@ export function SettingsHubPage() {
                               <div className="text-[11px] text-muted">
                                 Replaces v{updater.info.currentVersion}
                                 {updater.info.publishedAt
-                                  ? ` · ${new Date(updater.info.publishedAt).toLocaleDateString()}`
+                                  ? ` · ${new Date(updater.info.publishedAt).toLocaleDateString(regionalLocale)}`
                                   : ""}
                                 {updater.info.assetSize
                                   ? ` · ${(updater.info.assetSize / (1024 * 1024)).toFixed(1)} MB`
@@ -684,9 +683,12 @@ export function SettingsHubPage() {
                               </div>
                               <p className="text-[11px] text-muted">
                                 Downloaded{" "}
-                                {Math.ceil(updater.progress.downloaded / 1024).toLocaleString()} KB
+                                {Math.ceil(updater.progress.downloaded / 1024).toLocaleString(
+                                  regionalLocale,
+                                )}{" "}
+                                KB
                                 {updater.progress.total
-                                  ? ` of ${Math.ceil(updater.progress.total / 1024).toLocaleString()} KB (${updater.progress.percent ?? 0}%)`
+                                  ? ` of ${Math.ceil(updater.progress.total / 1024).toLocaleString(regionalLocale)} KB (${updater.progress.percent ?? 0}%)`
                                   : ""}
                               </p>
                             </div>
@@ -713,9 +715,11 @@ export function SettingsHubPage() {
                             setBackupBusy(true);
                             setBackupMsg(null);
                             try {
-                              const result = await invokeTauri<{ bytes: number }>("trigger_local_backup", { preUpgrade: false });
+                              const result = await invokeTauri<{ path: string }>("trigger_local_backup", {
+                                preUpgrade: false,
+                              });
                               if (!result) throw new Error("Desktop backup unavailable.");
-                              setBackupMsg(`Backup verified on this device · ${Math.ceil(result.bytes / 1024).toLocaleString()} KB`);
+                              setBackupMsg("Encrypted backup verified at " + result.path);
                             } catch (error) {
                               reportError(error);
                             } finally {
@@ -728,30 +732,14 @@ export function SettingsHubPage() {
                           <IconDatabase size={13} />
                           Create backup
                         </Button>
-                        <Button
-                          disabled={backupBusy}
-                          onClick={async () => {
-                            if (!window.confirm("Restore the last pre-upgrade database on restart? Changes made since that backup will only be available in a safety copy.")) return;
-                            setBackupBusy(true);
-                            setBackupMsg(null);
-                            try {
-                              const message = await invokeTauri<string>("rollback_last_upgrade");
-                              if (!message) throw new Error("Desktop rollback unavailable.");
-                              setBackupMsg("Rollback verified. Restart Verk to restore the database.");
-                            } catch (error) {
-                              reportError(error);
-                            } finally {
-                              setBackupBusy(false);
-                            }
-                          }}
-                          size="md"
-                          variant="secondary"
-                        >
-                          Restore pre-upgrade backup
-                        </Button>
+                        <p className="text-[12px] text-muted">
+                          Use the Verk CLI to restore a backup into a new database and bucket.
+                        </p>
                       </>
                     ) : (
-                      <p className="text-[12px] text-muted">Open the desktop app to back up or restore this device.</p>
+                      <p className="text-[12px] text-muted">
+                        Open the desktop app to create a portable backup.
+                      </p>
                     )}
                     <a
                       className="inline-flex h-8 items-center gap-1.5 rounded-md border border-separator bg-surface px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-default"
@@ -762,7 +750,9 @@ export function SettingsHubPage() {
                     </a>
                   </div>
                   {backupMsg && (
-                    <p role="status" className="mt-2 font-mono text-[12px] text-success">{backupMsg}</p>
+                    <p role="status" className="mt-2 font-mono text-[12px] text-success">
+                      {backupMsg}
+                    </p>
                   )}
                 </section>
               </>
@@ -853,21 +843,16 @@ export function SettingsHubPage() {
 
             {tab === "members" && (
               <section className="rounded-lg border border-separator bg-background p-5">
-                <h2 className="text-[14px] font-semibold text-foreground">
-                  Team Members & Invites
-                </h2>
+                <h2 className="text-[14px] font-semibold text-foreground">Team Members & Invites</h2>
                 <form
                   className="mt-3 flex flex-wrap gap-2"
                   onSubmit={async (e) => {
                     try {
                       e.preventDefault();
-                      const res = await apiFetch<{ token: string }>(
-                        `/api/teams/${team.id}/invites`,
-                        {
-                          method: "POST",
-                          body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
-                        },
-                      );
+                      const res = await apiFetch<{ token: string }>(`/api/teams/${team.id}/invites`, {
+                        method: "POST",
+                        body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
+                      });
                       setInviteToken(res.token);
                       setInviteEmail("");
                       toast({ title: "Invitation created", tone: "success" });
@@ -931,76 +916,13 @@ export function SettingsHubPage() {
 
             {tab === "automations" && (
               <>
-                <section className="rounded-lg border border-separator bg-background p-5">
-                  <h2 className="text-[14px] font-semibold text-foreground">Automations</h2>
-                  <form
-                    className="mt-3 flex flex-wrap gap-2"
-                    onSubmit={async (e) => {
-                      try {
-                        e.preventDefault();
-                        await apiFetch(`/api/teams/${team.id}/automations`, {
-                          method: "POST",
-                          body: JSON.stringify({
-                            name: autoName,
-                            trigger: autoTrigger,
-                            actions: [{ type: "set_priority", priority: "HIGH" }],
-                          }),
-                        });
-                        setAutoName("");
-                        void qc.invalidateQueries({ queryKey: ["automations", team.id] });
-                        toast({ title: "Automation rule added", tone: "success" });
-                      } catch (error) {
-                        reportError(error);
-                      }
-                    }}
-                  >
-                    <input
-                      className="h-8 flex-1 rounded-md border border-separator bg-field-background px-3 text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
-                      onChange={(e) => setAutoName(e.target.value)}
-                      placeholder="Automation rule name…"
-                      required
-                      aria-label="Automation name"
-                      value={autoName}
-                    />
-                    <select
-                      className="h-8 rounded-md border border-separator bg-field-background px-2 text-[12px]"
-                      onChange={(e) => setAutoTrigger(e.target.value)}
-                      aria-label="Trigger"
-                      value={autoTrigger}
-                    >
-                      <option value="issue_created">On issue created</option>
-                      <option value="status_changed">On status changed</option>
-                      <option value="comment_created">On comment created</option>
-                    </select>
-                    <Button size="md" type="submit" variant="primary">
-                      Add rule
-                    </Button>
-                  </form>
-                  <div className="mt-3 space-y-1.5">
-                    {(autosQ.data?.automations ?? []).map((a) => (
-                      <div
-                        key={a.id}
-                        className="flex items-center justify-between rounded-lg border border-separator bg-surface/60 px-3 py-2 text-[12px]"
-                      >
-                        <div>
-                          <span className="font-medium text-foreground">{a.name}</span>{" "}
-                          <span className="font-mono text-[11px] text-muted">
-                            · {a.trigger.replaceAll("_", " ")} · {a.runCount} runs
-                          </span>
-                        </div>
-                        <Badge dot mono tone={a.enabled ? "success" : "neutral"}>
-                          {a.enabled ? "ON" : "OFF"}
-                        </Badge>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-
+                {["ADMIN", "OWNER"].includes(team.role) && (
+                  <IssueLifecycle key={"cleanup-" + team.id} team={team} />
+                )}
+                <AutomationEditor key={team.id} team={team} rules={autosQ.data?.automations ?? []} />
                 <section className="rounded-lg border border-separator bg-background p-5">
                   <h2 className="text-[14px] font-semibold text-foreground">Outbound Webhooks</h2>
-                  <p className="mt-0.5 text-[12px] text-muted">
-                    Notify connected apps when issues change.
-                  </p>
+                  <p className="mt-0.5 text-[12px] text-muted">Notify connected apps when issues change.</p>
                   <form
                     className="mt-3 flex flex-wrap gap-2"
                     onSubmit={async (e) => {
@@ -1046,7 +968,7 @@ export function SettingsHubPage() {
                         key={w.id}
                         className="flex items-center justify-between gap-2 rounded-lg border border-separator bg-surface/60 px-3 py-2 font-mono text-[12px]"
                       >
-                        <span className="truncate text-foreground">{hookHost(w.url)}</span>
+                        <WebhookHistory teamId={team.id} hook={w} refresh={()=>void hooksQ.refetch()}/>
                         <Badge mono tone="neutral">
                           {w.format}
                         </Badge>
@@ -1059,7 +981,13 @@ export function SettingsHubPage() {
 
             {tab === "import" && <DataTransfer key={team.id} teamId={team.id} />}
 
-            {tab === "security" && (
+            {tab === "security" && personal && (
+              <section className="rounded-lg border border-separator bg-background p-5">
+                <h2 className="text-[14px] font-semibold text-foreground">Google sign-in</h2>
+                <p className="mt-2 text-[13px] text-muted">Manage two-step verification in your Google account. Review signed-in devices and export your recovery key in Account.</p>
+              </section>
+            )}
+            {tab === "security" && !personal && (
               <section className="rounded-lg border border-separator bg-background p-5">
                 <h2 className="text-[14px] font-semibold text-foreground">
                   Two-Factor Authentication (TOTP)
@@ -1180,4 +1108,25 @@ export function SettingsHubPage() {
       </div>
     </div>
   );
+}
+
+
+function WebhookHistory({hook,teamId,refresh}:{hook:{id:string;enabled:boolean;url:string};teamId:string;refresh:()=>void}){
+ const [open,setOpen]=useState(false);
+ const root="/api/teams/"+teamId;
+ const path=root+"/webhooks/"+hook.id;
+ const logs=useQuery({queryKey:["webhook-history",path],enabled:open,queryFn:()=>apiFetch<{deliveries:{id:string;event:string;attempts:number;status:string;lastCode?:number;createdAt:string}[]}>(path+"/deliveries")});
+ const act=useMutation({mutationFn:(id?:string)=>id?apiFetch(root+"/webhook-deliveries/"+encodeURIComponent(id)+"/retry",{method:"POST"}):apiFetch(path,{method:"PATCH",body:JSON.stringify({enabled:!hook.enabled})}),onSettled:()=>{refresh();void logs.refetch()}});
+ return <details className="min-w-0 flex-1" onToggle={e=>setOpen(e.currentTarget.open)}>
+ <summary className="cursor-pointer break-all">{hookHost(hook.url)} · {hook.enabled?"Enabled":"Paused"}</summary>
+ <div className="mt-2 space-y-2 font-sans">
+ <Button size="xs" disabled={act.isPending} onClick={()=>{if(!hook.enabled||window.confirm("Disable this webhook and cancel pending deliveries?"))act.mutate(undefined)}}>{hook.enabled?"Disable":"Enable"}</Button>
+ <Button size="xs" onClick={()=>void logs.refetch()}>Refresh</Button>
+ {logs.isError&&<LoadError query={logs}/>}
+ {act.isError&&<p className="text-danger" role="alert">The delivery or subscription changed. Refresh and try again.</p>}
+ {logs.data?.deliveries.length===0&&<p className="text-muted">No deliveries yet.</p>}
+ {logs.data?.deliveries.map(d=><div key={d.id} className="border-t border-separator py-1"><p>{d.event} · {d.status} · {d.attempts} attempts {d.lastCode?" · HTTP "+d.lastCode:""}</p>
+ <p className="break-all text-muted">{d.id} · {new Date(d.createdAt).toLocaleString()}</p>
+ {hook.enabled&&["failed","pending"].includes(d.status)&&<Button size="xs" disabled={act.isPending} onClick={()=>act.mutate(d.id)}>Retry delivery</Button>}
+ </div>)}</div></details>
 }

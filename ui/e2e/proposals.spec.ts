@@ -40,7 +40,11 @@ test("reviews require a decision and preserve concurrent issue edits", async ({
   await page.getByLabel("Token limit").fill("256");
   await page.getByRole("button", { name: "Create team brief" }).click();
   await expect(page.getByText(/Estimated tokens .* of 256/)).toBeVisible();
-  const first = page.getByRole("article").filter({ hasText: "Ship release" });
+  // The other proposal's issue heading changes to the newly approved title.
+  // Match the proposed value, which must disappear from the pending list.
+  const first = page.getByRole("article").filter({
+    has: page.getByRole("definition").filter({ hasText: /^Ship release$/ }),
+  });
   page.once("dialog", (dialog) => dialog.accept());
   await first.getByRole("button", { name: "Approve and apply" }).click();
   await expect(first).toHaveCount(0);
@@ -56,6 +60,9 @@ test("reviews require a decision and preserve concurrent issue edits", async ({
   );
   await expect(
     sdk.reviewProposal(team, proposal.id, "APPROVED"),
+  ).resolves.toMatchObject({ id: proposal.id, status: "APPLIED", replayed: true });
+  await expect(
+    sdk.reviewProposal(team, proposal.id, "REJECTED"),
   ).rejects.toMatchObject({ status: 409 });
   expect((await sdk.getIssue(team, issue.id)).revision).toBe(
     issue.revision + 1,

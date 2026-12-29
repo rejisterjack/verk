@@ -1,14 +1,14 @@
 //! Explicit Rust replacements for all 9 PostgreSQL database triggers
 //! (from 8 functions in 7 migrations), executed inside the caller's `WriteTx`.
 
-use sqlx::SqliteConnection;
+use sqlx::PgConnection;
 use verk_domain::{DomainError, DomainResult, new_uuid, now_ms};
 
 /// Trigger 1 (`recordIssueWorkflowChange`):
 /// When an issue's coarse `status` or `workflowStatusId` changes, close the open
 /// `IssueStateHistory` span and open a new one with monotonic timestamps.
 pub async fn record_issue_workflow_change(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     issue_id: &str,
     team_id: &str,
     new_status: &str,
@@ -20,7 +20,7 @@ pub async fn record_issue_workflow_change(
     }
 
     let bounds: (Option<i64>, Option<i64>) = sqlx::query_as(
-        r#"SELECT max("startedAt"), max("endedAt") FROM "IssueStateHistory" WHERE "issueId" = ?"#,
+        r#"SELECT max("startedAt"), max("endedAt") FROM "IssueStateHistory" WHERE "issueId" = $1"#,
     )
     .bind(issue_id)
     .fetch_one(&mut *conn)
@@ -36,7 +36,7 @@ pub async fn record_issue_workflow_change(
     }
 
     sqlx::query(
-        r#"UPDATE "IssueStateHistory" SET "endedAt" = ? WHERE "issueId" = ? AND "endedAt" IS NULL"#,
+        r#"UPDATE "IssueStateHistory" SET "endedAt" = $1 WHERE "issueId" = $2 AND "endedAt" IS NULL"#,
     )
     .bind(changed_at)
     .bind(issue_id)
@@ -46,7 +46,7 @@ pub async fn record_issue_workflow_change(
 
     let wf: Option<(String, String)> = if let Some(wf_id) = new_workflow_status_id {
         sqlx::query_as(
-            r#"SELECT "name", "type" FROM "WorkflowStatus" WHERE "id" = ? AND "teamId" = ?"#,
+            r#"SELECT "name", "type" FROM "WorkflowStatus" WHERE "id" = $1 AND "teamId" = $2"#,
         )
         .bind(wf_id)
         .bind(team_id)
@@ -75,7 +75,7 @@ pub async fn record_issue_workflow_change(
         r#"
         INSERT INTO "IssueStateHistory"
             ("id", "issueId", "sourceId", "stateId", "name", "type", "startedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&span_id)
@@ -121,7 +121,7 @@ pub struct CycleScopeContext {
 
 #[allow(clippy::too_many_arguments)]
 async fn write_cycle_scope_event(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     cycle_id: &str,
     team_id: &str,
     issue_id: &str,
@@ -135,19 +135,21 @@ async fn write_cycle_scope_event(
     reason: Option<&str>,
     advance_id: Option<&str>,
 ) -> DomainResult<()> {
-    let cycle_exists: Option<(i64,)> = sqlx::query_as(r#"SELECT 1 FROM "Cycle" WHERE "id" = ?"#)
-        .bind(cycle_id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let cycle_exists: Option<(i64,)> =
+        sqlx::query_as(r#"SELECT 1::bigint FROM "Cycle" WHERE "id" = $1"#)
+            .bind(cycle_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     if cycle_exists.is_none() {
         return Ok(());
     }
-    let team_exists: Option<(i64,)> = sqlx::query_as(r#"SELECT 1 FROM "Team" WHERE "id" = ?"#)
-        .bind(team_id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let team_exists: Option<(i64,)> =
+        sqlx::query_as(r#"SELECT 1::bigint FROM "Team" WHERE "id" = $1"#)
+            .bind(team_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     if team_exists.is_none() {
         return Ok(());
     }
@@ -157,7 +159,7 @@ async fn write_cycle_scope_event(
         INSERT INTO "CycleScopeEvent"
             ("id", "cycleId", "teamId", "issueId", "issueNumber", "kind", "at",
              "estimate", "previousEstimate", "status", "assigneeId", "reason", "advanceId")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         "#,
     )
     .bind(new_uuid())
@@ -184,7 +186,7 @@ async fn write_cycle_scope_event(
 /// Records `CycleScopeEvent` rows whenever an issue joins/leaves a cycle, is archived/restored,
 /// deleted, or has its estimate, status, or assignee changed while in a cycle.
 pub async fn record_cycle_scope_change(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     old: Option<&CycleIssueSnapshot>,
     new: Option<&CycleIssueSnapshot>,
     ctx: &CycleScopeContext,
@@ -226,12 +228,13 @@ pub async fn record_cycle_scope_change(
                 "IN_PROGRESS" => n.started_at.unwrap_or(now_at),
                 _ => now_at,
             };
-            let has_prior: Option<(i64,)> =
-                sqlx::query_as(r#"SELECT 1 FROM "CycleScopeEvent" WHERE "issueId" = ? LIMIT 1"#)
-                    .bind(&n.id)
-                    .fetch_optional(&mut *conn)
-                    .await
-                    .map_err(|e| DomainError::Internal(e.to_string()))?;
+            let has_prior: Option<(i64,)> = sqlx::query_as(
+                r#"SELECT 1::bigint FROM "CycleScopeEvent" WHERE "issueId" = $1 LIMIT 1"#,
+            )
+            .bind(&n.id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
 
             let (mut reason, event_at) = if has_prior.is_some() {
                 ("restored", now_at)
@@ -515,7 +518,7 @@ pub enum ProgressTarget {
 }
 
 pub async fn revoke_linked_progress(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     target: ProgressTarget,
     target_id: &str,
 ) -> DomainResult<()> {
@@ -530,8 +533,8 @@ pub async fn revoke_linked_progress(
         SET "shareDigest" = NULL,
             "shareExpiresAt" = NULL,
             "revision" = "revision" + 1,
-            "updatedAt" = ?
-        WHERE "shareDigest" IS NOT NULL AND "{col}" = ?
+            "updatedAt" = $1
+        WHERE "shareDigest" IS NOT NULL AND "{col}" = $2
         "#
     );
     sqlx::query(&sql)
@@ -564,17 +567,17 @@ pub fn should_clear_progress_link(
         || old_customer_id != new_customer_id
 }
 
-/// Trigger 6 (`search_document_vector_update` -> SQLite FTS5):
+/// Trigger 6 (`search_document_vector_update` -> PostgreSQL text search):
 /// Keeps `SearchDocumentFts` synchronized on every insert/update of `SearchDocument`.
 pub async fn sync_search_document_fts(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     doc_id: &str,
     team_id: &str,
     kind: &str,
     title: &str,
     body: &str,
 ) -> DomainResult<()> {
-    sqlx::query(r#"DELETE FROM "SearchDocumentFts" WHERE doc_id = ?"#)
+    sqlx::query(r#"DELETE FROM "SearchDocumentFts" WHERE doc_id = $1"#)
         .bind(doc_id)
         .execute(&mut *conn)
         .await
@@ -583,7 +586,7 @@ pub async fn sync_search_document_fts(
     sqlx::query(
         r#"
         INSERT INTO "SearchDocumentFts" (doc_id, team_id, kind, title, body)
-        VALUES (?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(doc_id)
@@ -598,11 +601,8 @@ pub async fn sync_search_document_fts(
     Ok(())
 }
 
-pub async fn remove_search_document_fts(
-    conn: &mut SqliteConnection,
-    doc_id: &str,
-) -> DomainResult<()> {
-    sqlx::query(r#"DELETE FROM "SearchDocumentFts" WHERE doc_id = ?"#)
+pub async fn remove_search_document_fts(conn: &mut PgConnection, doc_id: &str) -> DomainResult<()> {
+    sqlx::query(r#"DELETE FROM "SearchDocumentFts" WHERE doc_id = $1"#)
         .bind(doc_id)
         .execute(&mut *conn)
         .await

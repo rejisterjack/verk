@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Structured search query parsed from user input (`status:in_progress priority:high "login bug"`),
-/// preserving Verk's `lib/search.ts` filter syntax while targeting SQLite FTS5.
+/// preserving Verk's `lib/search.ts` filter syntax while targeting PostgreSQL.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedSearchQuery {
@@ -44,7 +44,11 @@ pub fn parse_search_query(raw: &str) -> ParsedSearchQuery {
             continue;
         }
         let start = i;
-        while i < chars.len() && !chars[i].is_whitespace() {
+        let mut quoted = false;
+        while i < chars.len() && (quoted || !chars[i].is_whitespace()) {
+            if chars[i] == '"' {
+                quoted = !quoted;
+            }
             i += 1;
         }
         let token: String = chars[start..i].iter().collect();
@@ -71,25 +75,49 @@ pub fn parse_search_query(raw: &str) -> ParsedSearchQuery {
     parsed
 }
 
-/// Converts a parsed search query into a safe SQLite FTS5 `MATCH` expression.
-pub fn to_fts5_match(parsed: &ParsedSearchQuery) -> Option<String> {
+/// Build a PostgreSQL tsquery using only alphanumeric lexemes and generated operators.
+pub fn to_tsquery(parsed: &ParsedSearchQuery) -> Option<String> {
+    fn words(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+    }
     let mut clauses = Vec::new();
     for phrase in &parsed.phrases {
-        let escaped = phrase.replace('"', "\"\"");
-        clauses.push(format!("\"{escaped}\""));
-    }
-    for term in &parsed.terms {
-        let cleaned: String = term
-            .chars()
-            .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '#'))
-            .collect();
-        if !cleaned.is_empty() {
-            clauses.push(format!("\"{cleaned}\"*"));
+        let terms = words(phrase).collect::<Vec<_>>();
+        if !terms.is_empty() {
+            clauses.push(format!("({})", terms.join(" <-> ")))
         }
     }
-    if clauses.is_empty() {
-        None
-    } else {
-        Some(clauses.join(" AND "))
+    for term in &parsed.terms {
+        clauses.extend(words(term).map(|part| format!("{part}:*")));
+    }
+    (!clauses.is_empty()).then(|| clauses.join(" & "))
+}
+
+pub fn search_word_near(needle: &[char], word: &str) -> bool {
+    let mut candidate = [char::default(); 33];
+    let mut n = 0;
+    for ch in word.chars().flat_map(char::to_lowercase) {
+        if n == candidate.len() {
+            return false;
+        }
+        candidate[n] = ch;
+        n += 1;
+    }
+    let word = &candidate[..n];
+    if word.len().abs_diff(needle.len()) > 1 {
+        return false;
+    }
+    let offset = needle.iter().zip(word).take_while(|(a, b)| a == b).count();
+    let (a, b) = (&needle[offset..], &word[offset..]);
+    if a.is_empty() || b.is_empty() {
+        return true;
+    }
+    match a.len().cmp(&b.len()) {
+        std::cmp::Ordering::Less => a == &b[1..],
+        std::cmp::Ordering::Greater => &a[1..] == b,
+        std::cmp::Ordering::Equal => {
+            a[1..] == b[1..] || (a.len() >= 2 && a[0] == b[1] && a[1] == b[0] && a[2..] == b[2..])
+        }
     }
 }

@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use verk_domain::{DomainError, Role, TeamActor, sha256_hex};
 use verk_services::AppServices;
 use verk_services::agents::{
-    check_tool_idempotency, claim_issue, create_context_snapshot, heartbeat_claim, list_claims,
-    release_claim, save_tool_idempotency, submit_claim_result,
+    ToolReceipt, claim_issue, complete_tool, create_context_snapshot, create_reserved_issue,
+    heartbeat_claim, list_claims, release_claim, reserve_tool, submit_claim_result,
 };
 use verk_services::customers_inbox::{create_customer, list_customers, list_inbox};
 use verk_services::issues::{
@@ -25,9 +25,7 @@ use verk_services::planning::{
 use verk_services::reporting::{get_flow_report, get_team_analytics};
 use verk_services::teams::{get_team, list_my_teams, list_team_members};
 use verk_services::views_search::{list_views, search_team};
-use verk_services::workflow::{
-    decide_triage_issue, list_automations, list_triage_queue, list_workflow_statuses,
-};
+use verk_services::workflow::{list_automations, list_triage_queue, list_workflow_statuses};
 
 use crate::extractors::{ApiError, authenticate_request, authenticate_team};
 
@@ -108,9 +106,18 @@ impl ToolDef {
                     | "save_comment"
                     | "list_issues"
                     | "get_issue"
+                    | "list_comments"
                     | "list_projects"
                     | "list_cycles"
                     | "list_labels"
+                    | "list_statuses"
+                    | "list_documents"
+                    | "export_document"
+                    | "list_initiatives"
+                    | "list_releases"
+                    | "list_customers"
+                    | "list_inbox"
+                    | "list_views"
                     | "search"
             ),
         }
@@ -217,7 +224,7 @@ fn all_tool_defs() -> Vec<ToolDef> {
             description: "List issues in the team with optional filters.",
             read_only: true,
             destructive: false,
-            schema: json!({"type":"object","properties":{"status":{"type":"string"},"priority":{"type":"string"},"search":{"type":"string"},"limit":{"type":"integer"}}}),
+            schema: json!({"type":"object","properties":{"status":{"type":"string"},"priority":{"type":"string"},"search":{"type":"string"},"limit":{"type":"integer"},"projectId":{"type":"string"},"cycleId":{"type":"string"},"parentId":{"type":"string"},"assigneeId":{"type":"string"},"stateId":{"type":"string"},"offset":{"type":"integer"},"rootsOnly":{"type":"boolean"},"includeArchived":{"type":"boolean"}}}),
         },
         ToolDef {
             name: "get_issue",
@@ -231,14 +238,14 @@ fn all_tool_defs() -> Vec<ToolDef> {
             description: "Create a new issue in the team.",
             read_only: false,
             destructive: false,
-            schema: json!({"type":"object","required":["title"],"properties":{"title":{"type":"string"},"description":{"type":"string"},"status":{"type":"string"},"priority":{"type":"string"},"assigneeId":{"type":"string"},"projectId":{"type":"string"},"cycleId":{"type":"string"},"idempotencyKey":{"type":"string"}}}),
+            schema: json!({"type":"object","required":["title"],"properties":{"title":{"type":"string"},"description":{"type":"string"},"status":{"type":"string"},"priority":{"type":"string"},"assigneeId":{"type":"string"},"projectId":{"type":"string"},"cycleId":{"type":"string"},"idempotencyKey":{"type":"string"},"parentId":{"type":"string"},"stateId":{"type":"string"},"labelIds":{"type":"array","items":{"type":"string"}}}}),
         },
         ToolDef {
             name: "update_issue",
             description: "Update an existing issue with optional revision check.",
             read_only: false,
             destructive: false,
-            schema: json!({"type":"object","required":["issue"],"properties":{"issue":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"status":{"type":"string"},"priority":{"type":"string"},"revision":{"type":"integer"},"idempotencyKey":{"type":"string"}}}),
+            schema: json!({"type":"object","required":["issue"],"properties":{"issue":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"status":{"type":"string"},"priority":{"type":"string"},"revision":{"type":"integer"},"idempotencyKey":{"type":"string"},"projectId":{"type":"string"},"cycleId":{"type":"string"},"parentId":{"type":"string"},"assigneeId":{"type":"string"},"stateId":{"type":"string"},"labelIds":{"type":"array","items":{"type":"string"}}}}),
         },
         ToolDef {
             name: "archive_issue",
@@ -329,7 +336,7 @@ fn all_tool_defs() -> Vec<ToolDef> {
             description: "Accept, decline, duplicate, or snooze a triage issue.",
             read_only: false,
             destructive: false,
-            schema: json!({"type":"object","required":["issueId","decision"],"properties":{"issueId":{"type":"string"},"decision":{"type":"string"}}}),
+            schema: json!({"type":"object","required":["issueId","decision"],"properties":{"revision":{"type":"integer"},"snoozeUntilMs":{"type":"integer"},"issueId":{"type":"string"},"decision":{"type":"string"}}}),
         },
         ToolDef {
             name: "list_automations",
@@ -538,7 +545,7 @@ fn all_tool_defs() -> Vec<ToolDef> {
             description: "Linear-compatible create or update issue.",
             read_only: false,
             destructive: false,
-            schema: json!({"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"status":{"type":"string"},"priority":{"type":"integer"}}}),
+            schema: json!({"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"status":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":4},"projectId":{"type":"string"},"cycleId":{"type":"string"},"parentId":{"type":"string"},"assigneeId":{"type":"string"},"stateId":{"type":"string"},"labelIds":{"type":"array","items":{"type":"string"}},"revision":{"type":"integer"}}}),
         },
         ToolDef {
             name: "save_comment",
@@ -546,6 +553,55 @@ fn all_tool_defs() -> Vec<ToolDef> {
             read_only: false,
             destructive: false,
             schema: json!({"type":"object","required":["issueId","body"],"properties":{"issueId":{"type":"string"},"body":{"type":"string"}}}),
+        },
+        ToolDef {
+            name: "export_document",
+            description: "Export an authorized document and its direct embeds as Markdown.",
+            read_only: true,
+            destructive: false,
+            schema: json!({"type":"object","required":["documentId"],"properties":{"documentId":{"type":"string"}}}),
+        },
+        ToolDef {
+            name: "get_customer_demand",
+            description: "Aggregate deduplicated customer demand by issue or project.",
+            read_only: true,
+            destructive: false,
+            schema: json!({"type":"object","properties":{"tier":{"type":"string"},"status":{"type":"string"}}}),
+        },
+        ToolDef {
+            name: "list_release_deployments",
+            description: "List deployment stage transitions recorded for a release.",
+            read_only: true,
+            destructive: false,
+            schema: json!({"type":"object","required":["releaseId"],"properties":{"releaseId":{"type":"string"}}}),
+        },
+        ToolDef {
+            name: "run_insight_report",
+            description: "Execute a saved analytics insight report with team visibility.",
+            read_only: true,
+            destructive: false,
+            schema: json!({"type":"object","required":["reportId"],"properties":{"reportId":{"type":"string"}}}),
+        },
+        ToolDef {
+            name: "list_isolated_runs",
+            description: "List isolated coding-agent runs for the current team.",
+            read_only: true,
+            destructive: false,
+            schema: json!({"type":"object","properties":{}}),
+        },
+        ToolDef {
+            name: "create_isolated_run",
+            description: "Launch an isolated coding run against an allowlisted repository and unprotected branch.",
+            read_only: false,
+            destructive: false,
+            schema: json!({"type":"object","required":["issueId","repository","workingBranch"],"properties":{"issueId":{"type":"string"},"repository":{"type":"string"},"baseBranch":{"type":"string"},"workingBranch":{"type":"string"},"budgetCents":{"type":"integer"},"maxDurationSeconds":{"type":"integer"}}}),
+        },
+        ToolDef {
+            name: "cancel_isolated_run",
+            description: "Cancel an isolated coding run and immediately revoke its task credential.",
+            read_only: false,
+            destructive: true,
+            schema: json!({"type":"object","required":["runId"],"properties":{"runId":{"type":"string"},"reason":{"type":"string"}}}),
         },
     ]
 }
@@ -643,6 +699,10 @@ fn validate_tool_arguments(def: &ToolDef, args: &Value) -> Result<(), DomainErro
     Ok(())
 }
 
+// Serialize duplicate calls on this local server until the receipt is durable.
+static IDEM_LOCKS: std::sync::LazyLock<Vec<tokio::sync::Mutex<()>>> =
+    std::sync::LazyLock::new(|| (0..64).map(|_| tokio::sync::Mutex::new(())).collect());
+
 async fn execute_tool(
     services: &AppServices,
     actor: &TeamActor,
@@ -661,20 +721,101 @@ async fn execute_tool(
     }
     validate_tool_arguments(def, &args)?;
 
-    // Check idempotency key for write tools
-    let idem_key = args
-        .get("idempotencyKey")
-        .and_then(|v| v.as_str())
-        .map(ToOwned::to_owned);
+    let idem_key = match args.get("idempotencyKey").and_then(Value::as_str) {
+        Some(key) if key.trim().is_empty() || key.len() > 128 => {
+            return Err(DomainError::validation(
+                "Use a nonempty idempotency key of at most 128 bytes",
+            ));
+        }
+        Some(key) if !def.read_only => Some(sha256_hex(
+            &json!([
+                actor.team_id,
+                actor.principal.user_id,
+                actor.principal.api_key_id,
+                actor.principal.service_account_id,
+                actor.principal.via,
+                actor.role,
+                actor.guest_project_ids,
+                actor.principal.scopes,
+                name,
+                key
+            ])
+            .to_string(),
+        )),
+        _ => None,
+    };
+    let _serial = if let Some(key) = &idem_key {
+        let stripe = usize::from_str_radix(&key[..2], 16).unwrap_or(0) % IDEM_LOCKS.len();
+        Some(IDEM_LOCKS[stripe].lock().await)
+    } else {
+        None
+    };
     let args_hash = sha256_hex(&args.to_string());
-    if !def.read_only
-        && let Some(ref k) = idem_key
-        && let Some(cached) =
-            check_tool_idempotency(&services.db, &actor.team_id, name, k, &args_hash).await?
-    {
-        return Ok(cached);
+    let mut creation_tx = None;
+    let mut reservation = None;
+    if let Some(k) = &idem_key {
+        let mut tx = services.db.begin_write().await?;
+        match reserve_tool(&mut tx, &actor.team_id, name, k, &args_hash).await? {
+            ToolReceipt::Reserved(id) => {
+                reservation = Some(id);
+                if name == "create_issue"
+                    || (name == "save_issue" && args.get("id").and_then(Value::as_str).is_none())
+                {
+                    creation_tx = Some(tx);
+                } else {
+                    tx.commit().await?;
+                }
+            }
+            ToolReceipt::IssueCommitted(id, issue) => {
+                tx.commit().await?;
+                let result = json!(get_issue(&services.db, actor, &issue).await?);
+                complete_tool(&services.db, &id, &result).await?;
+                return Ok(result);
+            }
+            ToolReceipt::Completed(cached) => {
+                tx.commit().await?;
+                if name != "delete_issue"
+                    && let Some(issue) = args
+                        .get("issue")
+                        .or_else(|| cached.get("issueId"))
+                        .or_else(|| cached.get("identifier").and_then(|_| cached.get("id")))
+                        .and_then(Value::as_str)
+                {
+                    get_issue(&services.db, actor, issue).await?;
+                }
+                if matches!(name, "create_document" | "update_document") {
+                    let id = cached
+                        .get("id")
+                        .or_else(|| args.get("documentId"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if !list_documents(&services.db, actor)
+                        .await?
+                        .iter()
+                        .any(|d| d["id"] == id)
+                    {
+                        return Err(DomainError::not_found("Document unavailable"));
+                    }
+                }
+                return Ok(cached);
+            }
+        }
     }
 
+    let issue_input = || {
+        let mut input = args.clone();
+        if let Some(state) = args.get("stateId") {
+            input["workflowStatusId"] = state.clone();
+        }
+        if name == "save_issue"
+            && let Some(p) = args.get("priority")
+        {
+            input["priorityValue"] = p.clone();
+            input.as_object_mut().unwrap().remove("priority");
+        }
+        input
+    };
+    let invalid_field = |_: serde_json::Error| DomainError::validation("Invalid issue fields");
     let str_arg = |k: &str| -> Result<String, DomainError> {
         args.get(k)
             .and_then(|v| v.as_str())
@@ -703,22 +844,7 @@ async fn execute_tool(
             let issues = list_issues(
                 &services.db,
                 actor,
-                ListIssuesFilter {
-                    status: args
-                        .get("status")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    priority: args
-                        .get("priority")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    search: args
-                        .get("search")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    limit: args.get("limit").and_then(|v| v.as_i64()),
-                    ..Default::default()
-                },
+                serde_json::from_value::<ListIssuesFilter>(issue_input()).map_err(invalid_field)?,
             )
             .await?;
             json!({ "issues": issues })
@@ -727,127 +853,52 @@ async fn execute_tool(
             serde_json::to_value(get_issue(&services.db, actor, &str_arg("issue")?).await?)
                 .unwrap_or(Value::Null)
         }
-        "create_issue" => {
-            let dto = create_issue(
-                &services.db,
-                actor,
-                CreateIssueInput {
-                    title: str_arg("title")?,
-                    description: args
-                        .get("description")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    status: args
-                        .get("status")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    priority: args
-                        .get("priority")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    assignee_id: args
-                        .get("assigneeId")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    project_id: args
-                        .get("projectId")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    cycle_id: args
-                        .get("cycleId")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    ..Default::default()
-                },
-                services.config.webhook_allow_private,
-            )
-            .await?;
-            serde_json::to_value(dto).unwrap_or(Value::Null)
-        }
-        "update_issue" => {
-            let dto = update_issue(
-                &services.db,
-                actor,
-                &str_arg("issue")?,
-                UpdateIssueInput {
-                    title: args
-                        .get("title")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    description: args
-                        .get("description")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    status: args
-                        .get("status")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    priority: args
-                        .get("priority")
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned),
-                    revision: args.get("revision").and_then(|v| v.as_i64()),
-                    ..Default::default()
-                },
-                services.config.webhook_allow_private,
-            )
-            .await?;
-            serde_json::to_value(dto).unwrap_or(Value::Null)
-        }
-        "save_issue" => {
-            if let Some(id) = args.get("id").and_then(|v| v.as_str()) {
-                let dto = update_issue(
+        "create_issue" | "update_issue" | "save_issue" => {
+            let reference = match name {
+                "update_issue" => Some(str_arg("issue")?),
+                "save_issue" => args.get("id").and_then(Value::as_str).map(str::to_owned),
+                _ => None,
+            };
+            let dto = if let Some(reference) = reference {
+                let mut patch = serde_json::from_value::<UpdateIssueInput>(issue_input())
+                    .map_err(invalid_field)?;
+                if patch.revision.is_none() {
+                    patch.revision =
+                        Some(get_issue(&services.db, actor, &reference).await?.revision);
+                }
+                update_issue(
                     &services.db,
                     actor,
-                    id,
-                    UpdateIssueInput {
-                        title: args
-                            .get("title")
-                            .and_then(|v| v.as_str())
-                            .map(ToOwned::to_owned),
-                        description: args
-                            .get("description")
-                            .and_then(|v| v.as_str())
-                            .map(ToOwned::to_owned),
-                        status: args
-                            .get("status")
-                            .and_then(|v| v.as_str())
-                            .map(ToOwned::to_owned),
-                        priority_value: args
-                            .get("priority")
-                            .and_then(|v| v.as_i64())
-                            .map(|n| n as i32),
-                        ..Default::default()
-                    },
+                    &reference,
+                    patch,
                     services.config.webhook_allow_private,
                 )
-                .await?;
-                serde_json::to_value(dto).unwrap_or(Value::Null)
+                .await?
             } else {
-                let dto = create_issue(
-                    &services.db,
-                    actor,
-                    CreateIssueInput {
-                        title: str_arg("title")?,
-                        description: args
-                            .get("description")
-                            .and_then(|v| v.as_str())
-                            .map(ToOwned::to_owned),
-                        status: args
-                            .get("status")
-                            .and_then(|v| v.as_str())
-                            .map(ToOwned::to_owned),
-                        priority_value: args
-                            .get("priority")
-                            .and_then(|v| v.as_i64())
-                            .map(|n| n as i32),
-                        ..Default::default()
-                    },
-                    services.config.webhook_allow_private,
-                )
-                .await?;
-                serde_json::to_value(dto).unwrap_or(Value::Null)
-            }
+                str_arg("title")?;
+                let input = serde_json::from_value::<CreateIssueInput>(issue_input())
+                    .map_err(invalid_field)?;
+                if let (Some(tx), Some(id)) = (creation_tx, reservation.as_deref()) {
+                    create_reserved_issue(
+                        &services.db,
+                        tx,
+                        actor,
+                        input,
+                        services.config.webhook_allow_private,
+                        id,
+                    )
+                    .await?
+                } else {
+                    create_issue(
+                        &services.db,
+                        actor,
+                        input,
+                        services.config.webhook_allow_private,
+                    )
+                    .await?
+                }
+            };
+            json!(dto)
         }
         "archive_issue" => serde_json::to_value(
             archive_issue(
@@ -939,12 +990,13 @@ async fn execute_tool(
         "list_views" => json!({ "views": list_views(&services.db, actor).await? }),
         "list_triage" => json!({ "issues": list_triage_queue(&services.db, actor).await? }),
         "triage_issue" => {
-            decide_triage_issue(
+            verk_services::triage::decide(
                 &services.db,
                 actor,
                 &str_arg("issueId")?,
                 &str_arg("decision")?,
-                None,
+                args["snoozeUntilMs"].as_i64(),
+                args["revision"].as_i64(),
             )
             .await?
         }
@@ -1103,14 +1155,56 @@ async fn execute_tool(
             )
             .await?
         }
+        "export_document" => {
+            let doc_id = str_arg("documentId")?;
+            let markdown =
+                verk_services::knowledge::export_document(&services.db, actor, &doc_id).await?;
+            json!({ "documentId": doc_id, "markdown": markdown })
+        }
+        "get_customer_demand" => {
+            let filter: verk_services::customers_inbox::DemandFilter =
+                serde_json::from_value(args.clone())
+                    .map_err(|_| DomainError::validation("Invalid customer demand filter"))?;
+            verk_services::customers_inbox::demand(&services.db, actor, filter).await?
+        }
+        "list_release_deployments" => {
+            let rel_id = str_arg("releaseId")?;
+            verk_services::deployments::list(&services.db, actor, &rel_id).await?
+        }
+        "run_insight_report" => {
+            let report_id = str_arg("reportId")?;
+            verk_services::dashboards::run(&services.db, actor, &report_id).await?
+        }
+        "list_isolated_runs" => {
+            verk_services::isolated_runs::list_runs(&services.db, actor).await?
+        }
+        "create_isolated_run" => {
+            let input = verk_services::isolated_runs::CreateIsolatedRunInput {
+                issue_id: str_arg("issueId")?,
+                repository: str_arg("repository")?,
+                base_branch: args
+                    .get("baseBranch")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+                working_branch: str_arg("workingBranch")?,
+                budget_cents: args.get("budgetCents").and_then(Value::as_i64),
+                max_duration_seconds: args.get("maxDurationSeconds").and_then(Value::as_i64),
+            };
+            verk_services::isolated_runs::create_run(&services.db, actor, input).await?
+        }
+        "cancel_isolated_run" => {
+            let run_id = str_arg("runId")?;
+            let reason = args
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            verk_services::isolated_runs::cancel_run(&services.db, actor, &run_id, reason).await?
+        }
         _ => return Err(DomainError::not_found(format!("Unknown MCP tool: {name}"))),
     };
 
-    if !def.read_only
-        && let Some(ref k) = idem_key
-    {
-        let _ =
-            save_tool_idempotency(&services.db, &actor.team_id, name, k, &args_hash, &result).await;
+    if let Some(id) = reservation {
+        complete_tool(&services.db, &id, &result).await?;
     }
 
     Ok(result)
@@ -1242,6 +1336,7 @@ async fn handle_mcp_rpc(
     };
     let effective_readonly = readonly || selected_toolset == Toolset::Readonly;
     let selected_tools = tools_for(selected_toolset, readonly);
+    let available = |name: &str| selected_tools.iter().any(|tool| tool.name == name);
 
     match req.method.as_str() {
         "initialize" => Json(json!({
@@ -1306,27 +1401,21 @@ async fn handle_mcp_rpc(
                 })),
             }
         }
-        "resources/list" => Json(json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "result": {
-                "resources": [
-                    { "uri": format!("verk://team/{}", actor.team_slug), "name": "Team summary", "mimeType": "application/json" }
+        "resources/list" => {
+            let resources = if available("get_team") {
+                vec![
+                    json!({"uri":format!("verk://team/{}",actor.team_slug),"name":"Team summary","mimeType":"application/json"}),
                 ]
-            }
-        })),
-        "resources/templates/list" => Json(json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "result": {
-                "resourceTemplates": [{
-                    "uriTemplate": "verk://issue/{issue}",
-                    "name": "Issue",
-                    "description": "A team-visible issue addressed by id, number, or key.",
-                    "mimeType": "application/json"
-                }]
-            }
-        })),
+            } else {
+                vec![]
+            };
+            Json(json!({"jsonrpc":"2.0","id":id,"result":{"resources":resources}}))
+        }
+        "resources/templates/list" => {
+            let templates=[("get_issue","issue/{issue}","Issue"),("list_comments","comments/{issue}","Issue comments"),("list_projects","project/{id}","Project"),("list_documents","document/{id}","Document")]
+              .into_iter().filter(|(tool,_,_)|available(tool)).map(|(_,path,label)|json!({"uriTemplate":format!("verk://{path}"),"name":label,"mimeType":"application/json"})).collect::<Vec<_>>();
+            Json(json!({"jsonrpc":"2.0","id":id,"result":{"resourceTemplates":templates}}))
+        }
         "resources/read" => {
             let uri = req
                 .params
@@ -1336,23 +1425,39 @@ async fn handle_mcp_rpc(
             let Some(uri) = uri else {
                 return rpc_error(id, -32602, "resources/read requires a string uri");
             };
-            let value = if uri == format!("verk://team/{}", actor.team_slug) {
-                get_team(&services.db, actor).await
-            } else if let Some(issue) = uri.strip_prefix("verk://issue/") {
-                if issue.is_empty() || issue.contains('/') {
-                    Err(DomainError::validation("Invalid Verk issue resource URI"))
-                } else {
-                    get_issue(&services.db, actor, issue)
-                        .await
-                        .and_then(|issue| {
-                            serde_json::to_value(issue)
-                                .map_err(|error| DomainError::Internal(error.to_string()))
-                        })
+            let value = match uri
+                .strip_prefix("verk://")
+                .and_then(|v| v.split_once('/'))
+                .filter(|(_, key)| !key.is_empty() && !key.contains('/'))
+            {
+                Some(("team", key)) if available("get_team") && key == actor.team_slug => {
+                    get_team(&services.db, actor).await
                 }
-            } else {
-                Err(DomainError::not_found(format!(
-                    "Unknown or inaccessible MCP resource: {uri}"
-                )))
+                Some(("issue", key)) if available("get_issue") => {
+                    get_issue(&services.db, actor, key).await.map(|v| json!(v))
+                }
+                Some(("comments", key)) if available("list_comments") => {
+                    list_comments(&services.db, actor, key)
+                        .await
+                        .map(|v| json!(v))
+                }
+                Some(("document", key)) if available("list_documents") => {
+                    list_documents(&services.db, actor).await.and_then(|rows| {
+                        rows.into_iter()
+                            .find(|v| v["id"] == key)
+                            .ok_or_else(|| DomainError::not_found("Document unavailable"))
+                    })
+                }
+                Some(("project", key)) if available("list_projects") => {
+                    list_projects(&services.db, actor).await.and_then(|rows| {
+                        rows.into_iter()
+                            .find(|v| v["id"] == key)
+                            .ok_or_else(|| DomainError::not_found("Project unavailable"))
+                    })
+                }
+                _ => Err(DomainError::not_found(
+                    "Unknown or inaccessible MCP resource",
+                )),
             };
             match value {
                 Ok(value) => Json(json!({

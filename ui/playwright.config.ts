@@ -38,8 +38,10 @@ export default defineConfig({
     env: {
       ...process.env,
       AUTH_URL: baseURL,
+      VERK_MAIL_TOKEN: "",
+      VERK_MAIL_ENDPOINT: "",
+      CREDENTIAL_ENCRYPTION_KEY: "isolated-playwright-fixture",
       VERK_DATA_DIR: dataDir,
-      VERK_DB_PATH: join(dataDir, "verk.db"),
       VERK_UI_DIST_DIR: uiDist,
     },
     url: `${baseURL}/api/health`,

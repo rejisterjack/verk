@@ -44,7 +44,7 @@ async fn send_json(
 
 #[tokio::test]
 async fn end_to_end_desktop_server_smoke() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
 
     // 1. Health & schema integrity

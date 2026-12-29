@@ -1,3 +1,4 @@
+import { locale, message } from "../lib/localization";
 import { useLocation } from "react-router-dom";
 import { userMessage } from "../lib/api";
 import { destinations } from "./navigation";
@@ -10,12 +11,10 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "subt
 export type ButtonSize = "xs" | "sm" | "md";
 
 const BTN_VARIANTS: Record<ButtonVariant, string> = {
-  primary:
-    "bg-accent text-accent-foreground hover:opacity-92 shadow-card border border-transparent",
+  primary: "bg-accent text-accent-foreground hover:opacity-92 shadow-card border border-transparent",
   secondary: "bg-overlay text-foreground border border-separator hover:bg-default shadow-card",
   subtle: "bg-surface text-foreground border border-separator/80 hover:bg-default",
-  ghost:
-    "bg-transparent text-muted border border-transparent hover:bg-default/70 hover:text-foreground",
+  ghost: "bg-transparent text-muted border border-transparent hover:bg-default/70 hover:text-foreground",
   danger: "bg-danger-soft text-danger-soft-foreground border border-danger/25 hover:bg-danger/20",
 };
 
@@ -181,10 +180,7 @@ export function Switch({
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="min-w-0">
-        <label
-          className="block cursor-pointer text-[13px] font-medium text-foreground"
-          htmlFor={id}
-        >
+        <label className="block cursor-pointer text-[13px] font-medium text-foreground" htmlFor={id}>
           {label}
         </label>
         {description && <p className="mt-0.5 text-[12px] text-muted">{description}</p>}
@@ -265,16 +261,16 @@ export function Breadcrumb() {
   );
 }
 
-export function LoadError({
-  query,
-}: {
-  query: { error: unknown; refetch: () => Promise<unknown> };
-}) {
+export function LoadError({ query }: { query: { error: unknown; refetch: () => Promise<unknown> } }) {
   return (
     <div role="alert" className="flex flex-col items-center gap-3 px-4 py-10 text-center">
-      <h2 className="text-[15px] font-semibold">Couldn’t load this view</h2>
+      <h2 className="text-[15px] font-semibold">
+        {message("Couldn’t load this view", "No se pudo cargar esta vista", "تعذر تحميل هذا العرض")}
+      </h2>
       <p className="max-w-xs text-muted">{userMessage(query.error)}</p>
-      <Button onClick={() => void query.refetch()}>Try again</Button>
+      <Button onClick={() => void query.refetch()}>
+        {message("Try again", "Reintentar", "إعادة المحاولة")}
+      </Button>
     </div>
   );
 }
@@ -295,11 +291,11 @@ export function PageHeader({
       <div className="flex min-w-0 items-center gap-2.5">
         <Breadcrumb />
         {icon && <span className="text-muted">{icon}</span>}
-        <h1 className="truncate text-[14px] font-semibold tracking-tight text-foreground">
-          {title}
-        </h1>
+        <h1 className="truncate text-[14px] font-semibold tracking-tight text-foreground">{title}</h1>
         {typeof count === "number" && (
-          <span className="tabular-nums text-[11px] font-medium text-muted">{count}</span>
+          <span className="tabular-nums text-[11px] font-medium text-muted">
+            {count.toLocaleString(locale)}
+          </span>
         )}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -338,7 +334,7 @@ export function EmptyState({
 
 export function SkeletonRows({ count = 5 }: { count?: number }) {
   return (
-    <div className="space-y-1.5" aria-busy="true" aria-label="Loading">
+    <div className="space-y-1.5" role="status" aria-busy="true" aria-label="Loading">
       {Array.from({ length: count }).map((_, i) => (
         <div
           key={i}
@@ -359,17 +355,4 @@ export function SkeletonRows({ count = 5 }: { count?: number }) {
 
 /* ── Relative time formatting ────────────────────────────────────────────── */
 
-export function formatRelativeTime(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const time = new Date(iso).getTime();
-  if (Number.isNaN(time)) return iso.slice(0, 10);
-  const diffSec = Math.floor((Date.now() - time) / 1000);
-  if (diffSec < 45) return "just now";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 30) return `${diffDay}d ago`;
-  return iso.slice(0, 10);
-}
+export { relativeTime as formatRelativeTime } from "../lib/localization";

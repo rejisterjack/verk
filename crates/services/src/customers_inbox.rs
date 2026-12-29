@@ -19,7 +19,7 @@ pub async fn list_customers(db: &Database, actor: &TeamActor) -> DomainResult<Ve
         r#"
         SELECT "id", "name", "domain", "tier", "arr", "status", "createdAt", "updatedAt"
         FROM "Customer"
-        WHERE "teamId" = ? AND "archivedAt" IS NULL
+        WHERE "teamId" = $1 AND "archivedAt" IS NULL
         ORDER BY "arr" DESC, "name" ASC
         "#,
     )
@@ -72,7 +72,7 @@ pub async fn get_customer(
         SELECT "id", "name", "domain", "tier", "arr", "status", "size", "logoUrl",
                "ownerId", "domains", "externalIds", "createdAt", "updatedAt"
         FROM "Customer"
-        WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL
+        WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL
         "#,
     )
     .bind(customer_id)
@@ -134,7 +134,7 @@ pub async fn update_customer(
         r#"
         SELECT "name", "domain", "tier", "arr", "status", "updatedAt"
         FROM "Customer"
-        WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL
+        WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL
         "#,
     )
     .bind(customer_id)
@@ -197,8 +197,8 @@ pub async fn update_customer(
     let result = sqlx::query(
         r#"
         UPDATE "Customer"
-        SET "name" = ?, "domain" = ?, "tier" = ?, "arr" = ?, "status" = ?, "updatedAt" = ?
-        WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL AND "updatedAt" = ?
+        SET "name" = $1, "domain" = $2, "tier" = $3, "arr" = $4, "status" = $5, "updatedAt" = $6
+        WHERE "id" = $7 AND "teamId" = $8 AND "archivedAt" IS NULL AND "updatedAt" = $9
         "#,
     )
     .bind(&name)
@@ -266,7 +266,7 @@ pub async fn create_customer(
         r#"
         INSERT INTO "Customer"
             ("id", "teamId", "name", "domain", "tier", "arr", "status", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8)
         "#,
     )
     .bind(&id)
@@ -305,7 +305,7 @@ pub async fn archive_customer(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
-        r#"UPDATE "Customer" SET "archivedAt" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+        r#"UPDATE "Customer" SET "archivedAt" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
     )
     .bind(now)
     .bind(now)
@@ -342,7 +342,7 @@ pub async fn create_customer_request(
     let mut tx = db.begin_write().await?;
 
     let customer_exists: Option<(i64,)> = sqlx::query_as(
-        r#"SELECT 1 FROM "Customer" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+        r#"SELECT 1::bigint FROM "Customer" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
     )
     .bind(customer_id)
     .bind(&actor.team_id)
@@ -355,7 +355,7 @@ pub async fn create_customer_request(
 
     if let Some(issue_id) = issue_id {
         let issue_exists: Option<(i64,)> = sqlx::query_as(
-            r#"SELECT 1 FROM "Issue" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+            r#"SELECT 1::bigint FROM "Issue" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
         )
         .bind(issue_id)
         .bind(&actor.team_id)
@@ -369,7 +369,7 @@ pub async fn create_customer_request(
 
     if let Some(project_id) = project_id {
         let project_exists: Option<(i64,)> = sqlx::query_as(
-            r#"SELECT 1 FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+            r#"SELECT 1::bigint FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
         )
         .bind(project_id)
         .bind(&actor.team_id)
@@ -381,11 +381,20 @@ pub async fn create_customer_request(
         }
     }
 
+    // Serialize retries with the original insert, including unlinked requests.
+    let previous:Option<(String,i64)>=sqlx::query_as(r#"SELECT id,revision FROM "CustomerRequest" WHERE "customerId"=$1 AND "creatorId"=$2 AND "issueId" IS NOT DISTINCT FROM $3 AND "projectId" IS NOT DISTINCT FROM $4 AND body=$5 AND "archivedAt" IS NULL AND status='OPEN' ORDER BY "createdAt" DESC LIMIT 1"#)
+        .bind(customer_id).bind(&actor.principal.user_id).bind(issue_id).bind(project_id).bind(clean_body).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    if let Some((id, revision)) = previous {
+        tx.commit().await?;
+        return Ok(
+            serde_json::json!({"id":id,"customerId":customer_id,"issueId":issue_id,"projectId":project_id,"body":clean_body,"status":"OPEN","revision":revision,"deduplicated":true}),
+        );
+    }
     sqlx::query(
         r#"
         INSERT INTO "CustomerRequest"
             ("id", "customerId", "issueId", "projectId", "creatorId", "body", "priority", "status", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, 'NONE', 'OPEN', ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, 'NONE', 'OPEN', $7, $8)
         "#,
     )
     .bind(&id)
@@ -476,7 +485,7 @@ pub async fn list_customer_requests(
     actor.principal.require_scope("customers:read")?;
     assert_role(actor.role, Role::Member)?;
     let customer_exists: Option<(i64,)> = sqlx::query_as(
-        r#"SELECT 1 FROM "Customer" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+        r#"SELECT 1::bigint FROM "Customer" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
     )
     .bind(customer_id)
     .bind(&actor.team_id)
@@ -493,7 +502,7 @@ pub async fn list_customer_requests(
                r."archivedAt", r."revision", r."createdAt", r."updatedAt"
         FROM "CustomerRequest" r
         JOIN "Customer" c ON c."id" = r."customerId"
-        WHERE r."customerId" = ? AND c."teamId" = ? AND c."archivedAt" IS NULL
+        WHERE r."customerId" = $1 AND c."teamId" = $2 AND c."archivedAt" IS NULL
         ORDER BY r."createdAt" DESC
         "#
     } else {
@@ -503,7 +512,7 @@ pub async fn list_customer_requests(
                r."archivedAt", r."revision", r."createdAt", r."updatedAt"
         FROM "CustomerRequest" r
         JOIN "Customer" c ON c."id" = r."customerId"
-        WHERE r."customerId" = ? AND c."teamId" = ? AND c."archivedAt" IS NULL
+        WHERE r."customerId" = $1 AND c."teamId" = $2 AND c."archivedAt" IS NULL
           AND r."archivedAt" IS NULL
         ORDER BY r."createdAt" DESC
         "#
@@ -532,7 +541,7 @@ pub async fn get_customer_request(
                r."archivedAt", r."revision", r."createdAt", r."updatedAt"
         FROM "CustomerRequest" r
         JOIN "Customer" c ON c."id" = r."customerId"
-        WHERE r."id" = ? AND r."customerId" = ? AND c."teamId" = ?
+        WHERE r."id" = $1 AND r."customerId" = $2 AND c."teamId" = $3
           AND c."archivedAt" IS NULL
         "#,
     )
@@ -575,7 +584,7 @@ pub async fn list_customer_request_updates(
         FROM "CustomerRequestUpdate" u
         JOIN "CustomerRequest" r ON r."id" = u."requestId"
         JOIN "Customer" c ON c."id" = r."customerId"
-        WHERE u."requestId" = ? AND r."customerId" = ? AND c."teamId" = ?
+        WHERE u."requestId" = $1 AND r."customerId" = $2 AND c."teamId" = $3
         ORDER BY u."createdAt" ASC
         "#,
     )
@@ -588,10 +597,10 @@ pub async fn list_customer_request_updates(
     if rows.is_empty() {
         let request_exists: Option<(i64,)> = sqlx::query_as(
             r#"
-            SELECT 1
+            SELECT 1::bigint
             FROM "CustomerRequest" r
             JOIN "Customer" c ON c."id" = r."customerId"
-            WHERE r."id" = ? AND r."customerId" = ? AND c."teamId" = ?
+            WHERE r."id" = $1 AND r."customerId" = $2 AND c."teamId" = $3
             "#,
         )
         .bind(request_id)
@@ -653,7 +662,7 @@ pub async fn update_customer_request(
                r."contactId", r."priority", r."customerId", r."revision"
         FROM "CustomerRequest" r
         JOIN "Customer" c ON c."id" = r."customerId"
-        WHERE r."id" = ? AND r."customerId" = ? AND c."teamId" = ?
+        WHERE r."id" = $1 AND r."customerId" = $2 AND c."teamId" = $3
           AND r."archivedAt" IS NULL AND c."archivedAt" IS NULL
         "#,
     )
@@ -719,6 +728,15 @@ pub async fn update_customer_request(
         Some(Value::Bool(value)) => *value,
         Some(_) => return Err(DomainError::validation("published must be a boolean")),
     };
+    if published {
+        let allowed:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "CustomerRequest" WHERE id=$1 AND "customerId"=$2 AND "updatesEnabled"=1 AND "shareDigest" IS NOT NULL AND ("shareExpiresAt" IS NULL OR "shareExpiresAt">$3) AND "archivedAt" IS NULL)"#)
+            .bind(request_id).bind(customer_id).bind(now_ms()).fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+        if !allowed || update_body.is_none() {
+            return Err(DomainError::forbidden(
+                "Updates need an active progress link and recipient permission",
+            ));
+        }
+    }
     let has_request_patch = patch.as_object().is_some_and(|body| {
         [
             "body",
@@ -765,13 +783,13 @@ pub async fn update_customer_request(
     let result = sqlx::query(
         r#"
         UPDATE "CustomerRequest"
-        SET "body" = ?, "status" = ?, "priority" = ?, "issueId" = ?,
-            "detachedIssueId" = ?, "projectId" = ?, "contactId" = ?,
-            "shareDigest" = CASE WHEN ? THEN NULL ELSE "shareDigest" END,
-            "shareExpiresAt" = CASE WHEN ? THEN NULL ELSE "shareExpiresAt" END,
-            "revision" = "revision" + 1, "updatedAt" = ?
-        WHERE "id" = ? AND "customerId" = ? AND "revision" = ? AND "archivedAt" IS NULL
-          AND EXISTS (SELECT 1 FROM "Customer" c WHERE c."id" = "CustomerRequest"."customerId" AND c."teamId" = ? AND c."archivedAt" IS NULL)
+        SET "body" = $1, "status" = $2, "priority" = $3, "issueId" = $4,
+            "detachedIssueId" = $5, "projectId" = $6, "contactId" = $7,
+            "shareDigest" = CASE WHEN $8 THEN NULL ELSE "shareDigest" END,
+            "shareExpiresAt" = CASE WHEN $9 THEN NULL ELSE "shareExpiresAt" END,
+            "revision" = "revision" + 1, "updatedAt" = $10
+        WHERE "id" = $11 AND "customerId" = $12 AND "revision" = $13 AND "archivedAt" IS NULL
+          AND EXISTS (SELECT 1 FROM "Customer" c WHERE c."id" = "CustomerRequest"."customerId" AND c."teamId" = $14 AND c."archivedAt" IS NULL)
         "#,
     )
     .bind(&body)
@@ -802,7 +820,7 @@ pub async fn update_customer_request(
             r#"
             INSERT INTO "CustomerRequestUpdate"
                 ("id", "requestId", "authorId", "status", "body", "published", "createdAt")
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             "#,
         )
         .bind(new_id())
@@ -810,7 +828,7 @@ pub async fn update_customer_request(
         .bind(&actor.principal.user_id)
         .bind(&status)
         .bind(update_body)
-        .bind(published)
+        .bind(i64::from(published))
         .bind(now)
         .execute(tx.conn())
         .await
@@ -839,10 +857,10 @@ pub async fn archive_customer_request(
     let result = sqlx::query(
         r#"
         UPDATE "CustomerRequest"
-        SET "archivedAt" = ?, "shareDigest" = NULL, "shareExpiresAt" = NULL,
-            "revision" = "revision" + 1, "updatedAt" = ?
-        WHERE "id" = ? AND "customerId" = ? AND "revision" = ? AND "archivedAt" IS NULL
-          AND EXISTS (SELECT 1 FROM "Customer" c WHERE c."id" = "CustomerRequest"."customerId" AND c."teamId" = ? AND c."archivedAt" IS NULL)
+        SET "archivedAt" = $1, "shareDigest" = NULL, "shareExpiresAt" = NULL,
+            "revision" = "revision" + 1, "updatedAt" = $2
+        WHERE "id" = $3 AND "customerId" = $4 AND "revision" = $5 AND "archivedAt" IS NULL
+          AND EXISTS (SELECT 1 FROM "Customer" c WHERE c."id" = "CustomerRequest"."customerId" AND c."teamId" = $6 AND c."archivedAt" IS NULL)
         "#,
     )
     .bind(now)
@@ -860,7 +878,7 @@ pub async fn archive_customer_request(
             SELECT r."revision"
             FROM "CustomerRequest" r
             JOIN "Customer" c ON c."id" = r."customerId"
-            WHERE r."id" = ? AND r."customerId" = ? AND c."teamId" = ? AND r."archivedAt" IS NULL
+            WHERE r."id" = $1 AND r."customerId" = $2 AND c."teamId" = $3 AND r."archivedAt" IS NULL
             "#,
         )
         .bind(request_id)
@@ -899,7 +917,7 @@ fn nullable_id_patch(patch: &Value, key: &str) -> DomainResult<Option<Option<Str
 }
 
 async fn validate_request_links(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut sqlx::PgConnection,
     team_id: &str,
     customer_id: &str,
     issue_id: Option<&str>,
@@ -908,7 +926,7 @@ async fn validate_request_links(
 ) -> DomainResult<()> {
     if let Some(issue_id) = issue_id {
         let exists: Option<(i64,)> = sqlx::query_as(
-            r#"SELECT 1 FROM "Issue" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+            r#"SELECT 1::bigint FROM "Issue" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
         )
         .bind(issue_id)
         .bind(team_id)
@@ -921,7 +939,7 @@ async fn validate_request_links(
     }
     if let Some(project_id) = project_id {
         let exists: Option<(i64,)> = sqlx::query_as(
-            r#"SELECT 1 FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "archivedAt" IS NULL"#,
+            r#"SELECT 1::bigint FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
         )
         .bind(project_id)
         .bind(team_id)
@@ -935,10 +953,10 @@ async fn validate_request_links(
     if let Some(contact_id) = contact_id {
         let exists: Option<(i64,)> = sqlx::query_as(
             r#"
-            SELECT 1
+            SELECT 1::bigint
             FROM "CustomerContact" cc
             JOIN "Customer" c ON c."id" = cc."customerId"
-            WHERE cc."id" = ? AND cc."customerId" = ? AND c."teamId" = ? AND c."archivedAt" IS NULL
+            WHERE cc."id" = $1 AND cc."customerId" = $2 AND c."teamId" = $3 AND c."archivedAt" IS NULL
             "#,
         )
         .bind(contact_id)
@@ -981,13 +999,13 @@ pub async fn share_customer_request_progress(
     let result = sqlx::query(
         r#"
         UPDATE "CustomerRequest"
-        SET "shareDigest" = ?, "shareExpiresAt" = ?, "revision" = "revision" + 1, "updatedAt" = ?
-        WHERE "id" = ? AND "archivedAt" IS NULL
+        SET "shareDigest" = $1, "shareExpiresAt" = $2, "revision" = "revision" + 1, "updatedAt" = $3
+        WHERE "id" = $4 AND "archivedAt" IS NULL
           AND EXISTS (
               SELECT 1
               FROM "Customer" c
               WHERE c."id" = "CustomerRequest"."customerId"
-                AND c."teamId" = ?
+                AND c."teamId" = $5
                 AND c."archivedAt" IS NULL
           )
           AND (
@@ -995,8 +1013,8 @@ pub async fn share_customer_request_progress(
                   SELECT 1
                   FROM "Issue" i
                   WHERE i."id" = "CustomerRequest"."issueId"
-                    AND i."teamId" = ?
-                    AND i."archivedAt" IS NULL
+                    AND i."teamId" = $6
+                    AND i."archivedAt" IS NULL AND i.visibility='TEAM'
               )
           )
           AND (
@@ -1004,7 +1022,7 @@ pub async fn share_customer_request_progress(
                   SELECT 1
                   FROM "Project" p
                   WHERE p."id" = "CustomerRequest"."projectId"
-                    AND p."teamId" = ?
+                    AND p."teamId" = $7
                     AND p."archivedAt" IS NULL
               )
           )
@@ -1046,11 +1064,11 @@ pub async fn rotate_ask_link(db: &Database, actor: &TeamActor) -> DomainResult<V
     sqlx::query(
         r#"
         INSERT INTO "AskLink" ("teamId", "tokenHash", "prefix", "enabled", "heading", "createdAt", "rotatedAt")
-        VALUES (?, ?, ?, 1, '', ?, ?)
+        VALUES ($1, $2, $3, 1, '', $4, $5)
         ON CONFLICT ("teamId") DO UPDATE SET
             "tokenHash" = excluded."tokenHash",
             "prefix" = excluded."prefix",
-            "rotatedAt" = excluded."rotatedAt"
+            "enabled" = 1, "rotatedAt" = excluded."rotatedAt"
         "#,
     )
     .bind(&actor.team_id)
@@ -1061,6 +1079,15 @@ pub async fn rotate_ask_link(db: &Database, actor: &TeamActor) -> DomainResult<V
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+    crate::reporting::actor_audit_tx(
+        &mut tx,
+        actor,
+        "ask.link_rotated",
+        "AskLink",
+        &actor.team_id,
+        "Rotated public request link",
+    )
+    .await?;
     tx.commit().await?;
 
     Ok(serde_json::json!({ "token": token, "prefix": prefix, "enabled": true }))
@@ -1103,7 +1130,7 @@ pub(crate) async fn create_notification_tx(
         INSERT INTO "Notification"
             ("id", "userId", "teamId", "issueId", "type", "title", "body",
              "threadKey", "surfacedAt", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(&id)
@@ -1121,6 +1148,7 @@ pub(crate) async fn create_notification_tx(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
+    crate::delivery::queue_inbox_tx(tx, user_id, team_id, &id, now).await?;
     Ok(id)
 }
 
@@ -1130,25 +1158,24 @@ pub async fn list_inbox(
     include_archived: bool,
 ) -> DomainResult<Vec<Value>> {
     actor.principal.require_scope("notifications:read")?;
-    let sql = if include_archived {
-        r#"
-        SELECT "id", "issueId", "type", "title", "body", "threadKey",
-               "readAt", "snoozedUntil", "archivedAt", "surfacedAt", "createdAt"
-        FROM "Notification"
-        WHERE "userId" = ? AND "teamId" = ?
-        ORDER BY "surfacedAt" DESC
+    // Apply current membership and issue restrictions before paging the inbox.
+    let sql = r#"
+        SELECT n.id,n."issueId",n.type,n.title,n.body,n."threadKey",
+               n."readAt",n."snoozedUntil",n."archivedAt",n."surfacedAt",n."createdAt",(SELECT d.id FROM "DashboardDigest" g JOIN "Dashboard" d ON d.id=g."dashboardId" WHERE g."notificationId"=n.id AND g."userId"=n."userId" AND d."teamId"=n."teamId" AND (d.shared=1 OR d."ownerId"=n."userId"))
+        FROM "Notification" n
+        JOIN "Membership" m ON m."userId"=n."userId" AND m."teamId"=n."teamId"
+        JOIN "User" u ON u.id=m."userId" AND u.disabled=0
+        LEFT JOIN "Issue" i ON i.id=n."issueId" AND i."teamId"=n."teamId"
+        WHERE n."userId"=$1 AND n."teamId"=$2 AND ($3 OR n."archivedAt" IS NULL)
+        AND (n."issueId" IS NULL OR (
+            i.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL) AND
+            (i.visibility<>'RESTRICTED' OR m.role IN ('OWNER','ADMIN') OR n."userId" IN (i."creatorId",i."assigneeId"))
+            AND (m.role<>'GUEST' OR jsonb_array_length(m."guestProjectIds"::jsonb)=0
+                 OR i."projectId" IN (SELECT value FROM jsonb_array_elements_text(m."guestProjectIds"::jsonb) AS elements(value)))
+        ))
+        ORDER BY n."surfacedAt" DESC,n.id DESC
         LIMIT 100
-        "#
-    } else {
-        r#"
-        SELECT "id", "issueId", "type", "title", "body", "threadKey",
-               "readAt", "snoozedUntil", "archivedAt", "surfacedAt", "createdAt"
-        FROM "Notification"
-        WHERE "userId" = ? AND "teamId" = ? AND "archivedAt" IS NULL
-        ORDER BY "surfacedAt" DESC
-        LIMIT 100
-        "#
-    };
+    "#;
 
     let rows: Vec<(
         String,
@@ -1162,9 +1189,11 @@ pub async fn list_inbox(
         Option<i64>,
         i64,
         i64,
+        Option<String>,
     )> = sqlx::query_as(sql)
         .bind(&actor.principal.user_id)
         .bind(&actor.team_id)
+        .bind(include_archived)
         .fetch_all(db.reader())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -1184,10 +1213,11 @@ pub async fn list_inbox(
                 archived,
                 surfaced,
                 created,
+                dashboard,
             )| {
                 serde_json::json!({
                     "id": id,
-                    "issueId": issue_id,
+                    "issueId": issue_id,"dashboardId":dashboard,
                     "type": ntype,
                     "title": title,
                     "body": body,
@@ -1201,6 +1231,42 @@ pub async fn list_inbox(
             },
         )
         .collect())
+}
+
+/// Desktop notifications contain only opaque references. Re-read this feed on
+/// activation so an old notification cannot reveal a revoked or snoozed issue.
+pub async fn desktop_notifications(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
+    let now = now_ms();
+    let preferences = get_notification_preferences(db, actor).await?;
+    let mut muted = value_string_list(&preferences, "mutedTypes");
+    muted.extend(value_string_list(&preferences, "browserMuted"));
+    let entries = list_inbox(db, actor, false)
+        .await?
+        .into_iter()
+        .filter_map(|item| {
+            let kind = item["type"].as_str()?;
+            let surfaced = item["surfacedAt"]
+                .as_str()
+                .and_then(verk_domain::parse_iso_to_ms)?;
+            let snoozed = item["snoozedUntil"]
+                .as_str()
+                .and_then(verk_domain::parse_iso_to_ms)
+                .unwrap_or(0);
+            if !item["readAt"].is_null()
+                || snoozed > now
+                || surfaced > now
+                || muted
+                    .iter()
+                    .any(|t| t.eq_ignore_ascii_case(kind) || t == "*")
+            {
+                return None;
+            }
+            Some(json!({"id":item["id"],"issueId":item["issueId"],"at":surfaced.max(snoozed)}))
+        })
+        .collect::<Vec<_>>();
+    Ok(
+        json!({"userId":actor.principal.user_id,"slug":actor.team_slug,"notifications":entries,"now":now}),
+    )
 }
 
 pub async fn mark_notification(
@@ -1248,7 +1314,7 @@ pub async fn update_notification(
         SELECT "issueId", "readAt", "archivedAt", "snoozedUntil", "unsnoozedAt",
                "surfacedAt", "createdAt"
         FROM "Notification"
-        WHERE "id" = ? AND "userId" = ? AND "teamId" = ?
+        WHERE "id" = $1 AND "userId" = $2 AND "teamId" = $3
         "#,
     )
     .bind(notification_id)
@@ -1292,9 +1358,9 @@ pub async fn update_notification(
     let result = sqlx::query(
         r#"
         UPDATE "Notification"
-        SET "readAt" = ?, "archivedAt" = ?, "snoozedUntil" = ?, "unsnoozedAt" = ?,
-            "threadKey" = ?, "surfacedAt" = ?, "updatedAt" = ?
-        WHERE "id" = ? AND "userId" = ? AND "teamId" = ?
+        SET "readAt" = $1, "archivedAt" = $2, "snoozedUntil" = $3, "unsnoozedAt" = $4,
+            "threadKey" = $5, "surfacedAt" = $6, "updatedAt" = $7
+        WHERE "id" = $8 AND "userId" = $9 AND "teamId" = $10
         "#,
     )
     .bind(read_at)
@@ -1352,14 +1418,16 @@ pub async fn mark_all_notifications(
     let result = sqlx::query(
         r#"
         UPDATE "Notification"
-        SET "readAt" = CASE WHEN ? THEN ? ELSE "readAt" END,
-            "archivedAt" = CASE WHEN ? THEN ? ELSE "archivedAt" END,
-            "snoozedUntil" = CASE WHEN ? THEN ? ELSE "snoozedUntil" END,
-            "unsnoozedAt" = CASE WHEN ? THEN ? WHEN ? THEN NULL ELSE "unsnoozedAt" END,
-            "surfacedAt" = CASE WHEN ? THEN ? ELSE "surfacedAt" END,
-            "updatedAt" = ?
-        WHERE "userId" = ? AND "teamId" = ?
-          AND (? OR ("archivedAt" IS NULL AND ("snoozedUntil" IS NULL OR "snoozedUntil" <= ?)))
+        SET "readAt" = CASE WHEN $1 THEN $2 ELSE "readAt" END,
+            "archivedAt" = CASE WHEN $3 THEN $4 ELSE "archivedAt" END,
+            "snoozedUntil" = CASE WHEN $5 THEN $6 ELSE "snoozedUntil" END,
+            "unsnoozedAt" = CASE WHEN $7 THEN $8 WHEN $9 THEN NULL ELSE "unsnoozedAt" END,
+            "surfacedAt" = CASE WHEN $10 THEN $11 ELSE "surfacedAt" END,
+            "updatedAt" = $12
+        WHERE "userId" = $13 AND "teamId" = $14
+          AND ("archivedAt" IS NULL OR $15)
+          AND (CASE WHEN $16 THEN "snoozedUntil" IS NOT NULL AND "snoozedUntil">$17
+               ELSE "snoozedUntil" IS NULL OR "snoozedUntil"<=$18 END)
         "#,
     )
     .bind(read.is_some())
@@ -1377,7 +1445,9 @@ pub async fn mark_all_notifications(
     .bind(now)
     .bind(&actor.principal.user_id)
     .bind(&actor.team_id)
-    .bind(archive.is_some() || snoozed_until.is_some())
+    .bind(archive == Some(false))
+    .bind(unsnoozing)
+    .bind(now)
     .bind(now)
     .execute(tx.conn())
     .await
@@ -1388,29 +1458,38 @@ pub async fn mark_all_notifications(
 
 pub async fn get_notification_preferences(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
     actor.principal.require_scope("notifications:read")?;
-    let row: Option<(String, String, String, i64)> = sqlx::query_as(
+    let mut conn = db
+        .reader()
+        .acquire()
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    read_preferences(&mut conn, actor).await
+}
+
+async fn read_preferences(conn: &mut sqlx::PgConnection, actor: &TeamActor) -> DomainResult<Value> {
+    let row: Option<(String, String, String, String, i64)> = sqlx::query_as(
         r#"
-        SELECT "mutedTypes", "emailMuted", "browserMuted", "updatedAt"
+        SELECT "mutedTypes", "emailMuted", "browserMuted", "emailMode", "updatedAt"
         FROM "NotificationPreference"
-        WHERE "userId" = ?
+        WHERE "userId" = $1
         "#,
     )
     .bind(&actor.principal.user_id)
-    .fetch_optional(db.reader())
+    .fetch_optional(conn)
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let Some((muted, email, browser, updated)) = row else {
+    let Some((muted, email, browser, mode, updated)) = row else {
         return Ok(json!({
             "mutedTypes": [],
             "emailMuted": [],
-            "browserMuted": [],
+            "browserMuted": [], "emailMode":"off",
             "updatedAt": null,
         }));
     };
     Ok(json!({
         "mutedTypes": parse_string_list(&muted),
         "emailMuted": parse_string_list(&email),
-        "browserMuted": parse_string_list(&browser),
+        "browserMuted": parse_string_list(&browser), "emailMode":mode,
         "updatedAt": ms_to_iso(updated),
     }))
 }
@@ -1421,14 +1500,30 @@ pub async fn save_notification_preferences(
     muted_types: Option<Vec<String>>,
     email_muted: Option<Vec<String>>,
     browser_muted: Option<Vec<String>>,
+    email_mode: Option<&str>,
 ) -> DomainResult<Value> {
     actor.principal.require_scope("notifications:write")?;
-    if muted_types.is_none() && email_muted.is_none() && browser_muted.is_none() {
+    if muted_types.is_none()
+        && email_muted.is_none()
+        && browser_muted.is_none()
+        && email_mode.is_none()
+    {
         return Err(DomainError::validation(
             "No notification preference fields were provided",
         ));
     }
-    let current = get_notification_preferences(db, actor).await?;
+    let mut tx = db.begin_write().await?;
+    let current = read_preferences(tx.conn(), actor).await?;
+    let mode = email_mode
+        .or_else(|| current["emailMode"].as_str())
+        .unwrap_or("off");
+    if !matches!(mode, "off" | "immediate" | "daily") {
+        return Err(DomainError::validation("Unknown inbox delivery mode"));
+    }
+    if mode != "off" && email_mode.is_some() && actor.principal.via != verk_domain::AuthVia::Session
+    {
+        return Err(DomainError::forbidden("Sign in to enable mail delivery"));
+    }
     let muted = normalize_string_list(
         muted_types.unwrap_or_else(|| value_string_list(&current, "mutedTypes")),
     );
@@ -1445,16 +1540,16 @@ pub async fn save_notification_preferences(
     let browser_json =
         serde_json::to_string(&browser).map_err(|e| DomainError::Internal(e.to_string()))?;
     let now = now_ms();
-    let mut tx = db.begin_write().await?;
     sqlx::query(
         r#"
         INSERT INTO "NotificationPreference"
-            ("userId", "mutedTypes", "emailMuted", "browserMuted", "updatedAt")
-        VALUES (?, ?, ?, ?, ?)
+            ("userId", "mutedTypes", "emailMuted", "browserMuted", "emailMode", "updatedAt")
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT ("userId") DO UPDATE SET
             "mutedTypes" = excluded."mutedTypes",
             "emailMuted" = excluded."emailMuted",
             "browserMuted" = excluded."browserMuted",
+            "emailMode"=excluded."emailMode",
             "updatedAt" = excluded."updatedAt"
         "#,
     )
@@ -1462,6 +1557,7 @@ pub async fn save_notification_preferences(
     .bind(muted_json)
     .bind(email_json)
     .bind(browser_json)
+    .bind(mode)
     .bind(now)
     .execute(tx.conn())
     .await
@@ -1470,7 +1566,7 @@ pub async fn save_notification_preferences(
     Ok(json!({
         "mutedTypes": muted,
         "emailMuted": email,
-        "browserMuted": browser,
+        "browserMuted": browser, "emailMode":mode,
         "updatedAt": ms_to_iso(now),
     }))
 }
@@ -1529,7 +1625,7 @@ pub async fn handle_notification_event(
         "comment.created" => {
             if let Some(issue_id) = event.payload.get("issueId").and_then(|v| v.as_str()) {
                 let subs: Vec<(String,)> = sqlx::query_as(
-                    r#"SELECT "userId" FROM "IssueSubscription" WHERE "issueId" = ?"#,
+                    r#"SELECT "userId" FROM "IssueSubscription" WHERE "issueId" = $1"#,
                 )
                 .bind(issue_id)
                 .fetch_all(db.reader())
@@ -1565,4 +1661,33 @@ pub async fn handle_notification_event(
         _ => {}
     }
     Ok(())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DemandFilter {
+    status: Option<String>,
+    priority: Option<String>,
+    tier: Option<String>,
+    project_id: Option<String>,
+}
+pub async fn demand(db: &Database, actor: &TeamActor, query: DemandFilter) -> DomainResult<Value> {
+    actor.principal.require_scope("customers:read")?;
+    assert_role(actor.role, Role::Member)?;
+    let rows:Vec<(String,String,String,i64,i64)>=sqlx::query_as(r#"SELECT c.id,c.name,c.tier,c.arr,COUNT(DISTINCT r.id)
+     FROM "Customer" c JOIN "CustomerRequest" r ON r."customerId"=c.id LEFT JOIN "Issue" i ON i.id=r."issueId" AND i."teamId"=c."teamId"
+     WHERE c."teamId"=$1 AND c."archivedAt" IS NULL AND r."archivedAt" IS NULL AND ($2::text IS NULL OR r.status=$2)
+     AND ($3::text IS NULL OR r.priority=$3) AND ($4::text IS NULL OR c.tier=$4) AND ($5::text IS NULL OR r."projectId"=$5)
+     AND (r."issueId" IS NULL OR (i.id IS NOT NULL AND ($6 OR i.visibility='TEAM' OR i."assigneeId"=$7 OR i."creatorId"=$7)
+         AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL)))
+     GROUP BY c.id ORDER BY COUNT(DISTINCT r.id) DESC,c.arr DESC,c.id"#)
+        .bind(&actor.team_id).bind(query.status).bind(query.priority).bind(query.tier).bind(query.project_id)
+        .bind(actor.role.satisfies(Role::Admin)).bind(&actor.principal.user_id).fetch_all(db.reader()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    let arr = rows.iter().map(|r| i128::from(r.3)).sum::<i128>();
+    let requests = rows.iter().map(|r| r.4).sum::<i64>();
+    let arr = i64::try_from(arr)
+        .map_err(|_| DomainError::validation("Customer revenue exceeds the report range"))?;
+    Ok(
+        serde_json::json!({"arr":arr,"requests":requests,"customers":rows.len(),"rows":rows.into_iter().map(|(id,name,tier,arr,count)|serde_json::json!({"id":id,"name":name,"tier":tier,"arr":arr,"requests":count})).collect::<Vec<_>>()}),
+    )
 }

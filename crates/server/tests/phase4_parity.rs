@@ -39,7 +39,7 @@ async fn call(
 
 #[tokio::test]
 async fn phase4_areas_1_through_12_full_parity_journey() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
 
     // Owner + Teammate accounts

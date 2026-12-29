@@ -70,7 +70,7 @@ pub fn build_openapi_document(base_url: &str) -> Value {
         },
         "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
         "paths": {
-            "/api/health": { "get": { "tags": ["Operations"], "security": [], "summary": "Liveness & SQLite integrity check" } },
+            "/api/health": { "get": { "tags": ["Operations"], "security": [], "summary": "Liveness & PostgreSQL integrity check" } },
             "/api/openapi": { "get": { "tags": ["Operations"], "security": [], "summary": "OpenAPI 3.1.0 document" } },
             "/.well-known/mcp/server-card.json": { "get": { "tags": ["MCP"], "security": [], "summary": "MCP discovery server card" } },
             "/api/auth/register": { "post": { "tags": ["Auth"], "security": [], "summary": "Register local account" } },
@@ -121,10 +121,10 @@ pub fn build_openapi_document(base_url: &str) -> Value {
             "/api/teams/{teamId}/labels": { "get": { "tags": ["Issues"], "summary": "List labels" }, "post": { "tags": ["Issues"], "summary": "Create label" } },
             "/api/teams/{teamId}/workflow": { "get": { "tags": ["Workflow"], "summary": "List workflow statuses" }, "post": { "tags": ["Workflow"], "summary": "Create workflow status (Admin)" } },
             "/api/teams/{teamId}/triage": { "get": { "tags": ["Workflow"], "summary": "List triage queue" } },
-            "/api/teams/{teamId}/triage/{issueId}": { "post": { "tags": ["Workflow"], "summary": "Accept, decline, duplicate, or snooze triage issue" } },
+            "/api/teams/{teamId}/triage/{issueId}": { "post": { "tags": ["Workflow"], "summary": "Accept, decline, duplicate, snooze or wake a triage issue" } },
             "/api/teams/{teamId}/automations": { "get": { "tags": ["Workflow"], "summary": "List automations (Admin)" }, "post": { "tags": ["Workflow"], "summary": "Create automation (Admin)" } },
             "/api/teams/{teamId}/views": { "get": { "tags": ["Search"], "summary": "List saved views" }, "post": { "tags": ["Search"], "summary": "Create saved view" } },
-            "/api/teams/{teamId}/search": { "get": { "tags": ["Search"], "summary": "SQLite FTS5 full-text search" } },
+            "/api/teams/{teamId}/search": { "get": { "tags": ["Search"], "summary": "PostgreSQL text search full-text search" } },
             "/api/teams/{teamId}/cycles": { "get": { "tags": ["Planning"], "summary": "List cycles" }, "post": { "tags": ["Planning"], "summary": "Create cycle" } },
             "/api/teams/{teamId}/cycles/{cycleId}/advance": { "post": { "tags": ["Planning"], "summary": "Advance cycle & rollover unfinished issues" } },
             "/api/teams/{teamId}/projects": { "get": { "tags": ["Planning"], "summary": "List projects" }, "post": { "tags": ["Planning"], "summary": "Create project" } },
@@ -149,11 +149,11 @@ pub fn build_openapi_document(base_url: &str) -> Value {
             "/api/teams/{teamId}/webhooks": { "get": { "tags": ["Integrations"], "summary": "List outbound webhooks (Admin)" }, "post": { "tags": ["Integrations"], "summary": "Create outbound webhook (Admin)" } },
             "/api/teams/{teamId}/diagnostics": { "get": { "tags": ["Operations"], "summary": "Admin diagnostics report (zero credentials)" } },
             "/api/teams/{teamId}/diagnostics/bundle": { "get": { "tags": ["Operations"], "summary": "Download redacted diagnostics ZIP bundle" } },
-            "/api/teams/{teamId}/backups": { "post": { "tags": ["Operations"], "summary": "Create hot SQLite backup (VACUUM INTO)" } },
+            "/api/teams/{teamId}/backups": { "post": { "tags": ["Operations"], "summary": "Create encrypted PostgreSQL and S3 backup" } },
             "/api/teams/{teamId}/uploads": { "post": { "tags": ["Files"], "summary": "Multipart file upload (max 25 MB)" } },
             "/api/files/{key}": { "get": { "tags": ["Files"], "summary": "Stream authenticated local file (traversal-guarded)" } },
             "/api/teams/{teamId}/graphql": { "post": { "tags": ["GraphQL"], "summary": "Team GraphQL schema endpoint" } },
-            "/api/graphql": { "post": { "tags": ["GraphQL"], "summary": "Linear-compatible GraphQL schema endpoint" } },
+            "/api/graphql": { "post": { "tags": ["GraphQL"], "summary": "Native GraphQL. Select connections using X-Verk-GraphQL-Profile set to linear." } },
             "/api/mcp": { "post": { "tags": ["MCP"], "summary": "Streamable HTTP MCP JSON-RPC 2.0 endpoint (?tools=all|core|linear|readonly)" } },
             "/api/mcp/readonly": { "post": { "tags": ["MCP"], "summary": "Read-only Streamable HTTP MCP endpoint" } }
         }
@@ -182,6 +182,7 @@ pub fn build_openapi_document(base_url: &str) -> Value {
                 "operationId".to_string(),
                 Value::String(operation_id(route.method.as_openapi_str(), path.as_ref())),
             );
+        workflow_contract(&mut operation, method, path.as_ref());
         ensure_operation_contract(&mut operation, path.as_ref());
 
         paths
@@ -276,4 +277,288 @@ fn operation_id(method: &str, path: &str) -> String {
         }
     }
     id.trim_end_matches('_').to_string()
+}
+
+// Preserve catalog-derived method names and path parameters.
+fn workflow_contract(op: &mut Value, method: &str, path: &str) {
+    if path == "/api/graphql" || path == "/api/graphql/linear" || path.ends_with("/graphql") {
+        op["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","required":["query"],"properties":{"query":{"type":"string"},"operationName":{"type":"string"},"variables":{"type":"object"}}}}}});
+        if path == "/api/graphql" {
+            op["parameters"] = json!([{"name":"X-Verk-GraphQL-Profile","in":"header","schema":{"type":"string","enum":["linear"]}},{"name":"X-Verk-Team-Id","in":"header","schema":{"type":"string"}}]);
+        }
+        if path == "/api/graphql/linear" {
+            op["summary"] = json!("Connection-based GraphQL for accessible teams");
+            op["parameters"] =
+                json!([{"name":"X-Verk-Workspace-Id","in":"header","schema":{"type":"string"}}]);
+        }
+        return;
+    }
+    let Some(route) = path.strip_prefix("/api/teams/{teamId}/") else {
+        return;
+    };
+    if route == "issues" && method == "get" {
+        op["parameters"] = Value::Array(
+            [
+                "status",
+                "priority",
+                "search",
+                "assigneeId",
+                "projectId",
+                "cycleId",
+                "parentId",
+                "titleContains",
+                "titleEquals",
+                "workflowStatusId",
+                "limit",
+                "offset",
+                "includeArchived",
+                "rootsOnly",
+            ]
+            .into_iter()
+            .map(|name| {
+                let kind = match name {
+                    "offset" | "limit" => "integer",
+                    "includeArchived" | "rootsOnly" => "boolean",
+                    _ => "string",
+                };
+                json!({"name":name,"in":"query","schema":{"type":kind}})
+            })
+            .collect(),
+        );
+        return;
+    }
+    if route == "triage" && method == "get" {
+        op["parameters"] =
+            json!([{"name":"snoozed","in":"query","schema":{"type":"boolean","default":false}}]);
+        return;
+    }
+    if route == "import/archive" {
+        op["summary"] =
+            json!("Preview a version 2 ZIP or restore the matching preview into an empty team");
+        op["security"] = json!([{"cookieAuth":[]}]);
+        op["parameters"] = json!([{"in":"header","name":"X-Verk-Restore-Sha256","schema":{"type":"string","pattern":"^[0-9a-f]{64}$"},"description":"Omit for preview. Supply the archive digest to apply."}]);
+        op["requestBody"] = json!({"required":true,"content":{"application/zip":{"schema":{"type":"string","format":"binary"}}}});
+        return;
+    }
+    let summary = match (route, method) {
+        ("issue-lifecycle", "get") => "Get daily issue cleanup rules and preview",
+        ("issue-lifecycle", "post") => "Preview proposed daily cleanup rules",
+        ("issue-lifecycle", "put") => "Save daily cleanup rules",
+        ("triage/policy", "get") => "Get team rotation, active owner and response settings",
+        ("triage/policy", "put") => "Update the triage rotation and response settings",
+        ("cycles/{cycleId}/capacity", "get") => "Get team capacity and visible daily cycle scope",
+        ("cycles/{cycleId}/capacity", "put") => "Replace capacity, exceptions and skipped weeks",
+        ("reviews/{review}/scan", "post") => "Scan added lines of a pinned unified diff",
+        ("agent/grant", "put") => "Grant or revoke the built-in checklist skill",
+        ("agent/runs", "post") => "Queue a local checklist draft",
+        ("agent/runs", "get") => "List visible runs and grant information",
+        ("agent/runs/{run}", "patch") => "Resume, cancel, approve or reject a run",
+        ("automations/simulate", "post") => "Preview a rule in a rolled-back transaction",
+        ("automations/order", "put") => "Set the complete rule priority order",
+        ("agents/isolated/policy", "get") => {
+            "Get isolated coding runner policy and allowlisted repositories"
+        }
+        ("agents/isolated/policy", "put") => {
+            "Update isolated coding runner policy or emergency kill switch"
+        }
+        ("agents/isolated/runs", "get") => "List isolated coding runs for the team",
+        ("agents/isolated/runs", "post") => {
+            "Launch an isolated coding run with a short-lived task credential"
+        }
+        ("agents/isolated/runs/{runId}/validate", "post") => {
+            "Submit diff and redacted validation results for an isolated run"
+        }
+        ("agents/isolated/runs/{runId}/decide", "post") => {
+            "Approve or reject a validated isolated coding run (independent admin required)"
+        }
+        ("agents/isolated/runs/{runId}/cancel", "post") => {
+            "Cancel an isolated coding run and revoke its task credential"
+        }
+        ("documents/{docId}/links", "patch") => {
+            "Move a document parent or embed/remove another authorized document"
+        }
+        ("documents/{docId}/export.md", "get") => {
+            "Export a document and its direct authorized embeds as Markdown"
+        }
+        ("releases/{releaseId}/deployments", "get") => {
+            "List deployment stage transitions for a release"
+        }
+        ("releases/{releaseId}/deployments", "post") => {
+            "Record an idempotent deployment event on a release stage"
+        }
+        ("access-policy", "get") => {
+            "Get team parent hierarchy, allowed email domains, and invite delegates"
+        }
+        ("access-policy", "put") => "Update team hierarchy, domain allowlist, and invite delegates",
+        ("customer-demand", "get") => "Aggregate deduplicated customer demand by issue and project",
+        ("integrations/github", "get") => {
+            "Get sanitized GitHub App connection status, installations, repositories, and sync health (Owner session)"
+        }
+        ("integrations/github/attempts", "post") => {
+            "Start GitHub App device authorization flow (Owner session)"
+        }
+        ("integrations/github/attempts/{attemptId}", "get") => {
+            "Poll GitHub App device authorization attempt status"
+        }
+        ("integrations/github/attempts/{attemptId}", "delete") => {
+            "Cancel an active GitHub device authorization attempt"
+        }
+        ("integrations/github/attempts/{attemptId}/confirm", "post") => {
+            "Explicitly confirm the returned GitHub account and store encrypted grant"
+        }
+        ("integrations/github/installations/refresh", "post") => {
+            "Refresh accessible GitHub App installations"
+        }
+        ("integrations/github/installations/{installationId}/repositories", "get") => {
+            "Search accessible repositories for a GitHub installation"
+        }
+        ("integrations/github/repositories/preview", "post") => {
+            "Preview repository mapping scope, sync range, and disclosure"
+        }
+        ("integrations/github/repositories", "put") => {
+            "Create or update a workspace repository mapping (1 repo -> 1 team)"
+        }
+        ("integrations/github/repositories/{repositoryId}", "delete") => {
+            "Remove a repository mapping and purge derived private data"
+        }
+        ("integrations/github/sync", "post") => {
+            "Trigger immediate GitHub repository sync or historical backfill"
+        }
+        ("integrations/github/pause", "post") => "Pause GitHub sync while preserving mappings",
+        ("integrations/github/resume", "post") => "Resume paused GitHub sync",
+        ("integrations/github/disconnect", "post") => {
+            "Disconnect GitHub, revoke stored tokens, and purge derived private data"
+        }
+        ("integrations/github/dashboard", "get") => {
+            "Get GitHub development dashboard, inbox signals, and flow metrics"
+        }
+        ("integrations/github/import/preview", "post") => {
+            "Dry-run preview of one-way GitHub Issues import"
+        }
+        ("integrations/github/import/run", "post") => "Run resumable one-way GitHub Issues import",
+        ("issues/{issueId}/development", "get") => {
+            "Get issue Development panel: branch suggestion, linked/suggested PRs, reviews, and checks"
+        }
+        ("issues/{issueId}/development/link", "post") => {
+            "Manually link a GitHub pull request to an issue"
+        }
+        ("issues/{issueId}/development/references/{referenceId}/confirm", "post") => {
+            "Confirm a suggested pull request link"
+        }
+        ("issues/{issueId}/development/references/{referenceId}/ignore", "post") => {
+            "Ignore a suggested pull request link (survives resync)"
+        }
+        ("issues/{issueId}/development/references/{referenceId}", "patch") => {
+            "Update Primary/Required flags on a confirmed pull request link"
+        }
+        ("issues/{issueId}/development/references/{referenceId}", "delete") => {
+            "Unlink a pull request from an issue (survives resync)"
+        }
+        ("issues/{issueId}/development/opt-out", "put") => {
+            "Toggle per-issue opt-out from GitHub workflow automation"
+        }
+        ("integrations/github/policy", "get") => {
+            "Get team opt-in GitHub workflow automation policy and recent effects"
+        }
+        ("integrations/github/policy", "put") => {
+            "Update team opt-in GitHub workflow automation policy or kill switch"
+        }
+        ("integrations/github/policy/preview", "post") => {
+            "Dry-run preview of GitHub workflow automation transitions"
+        }
+        ("integrations/scm/{provider}", "get") => {
+            "Get sanitized GitLab, Bitbucket, or Azure DevOps connection status, repositories, and sync health"
+        }
+        ("integrations/scm/{provider}/attempts", "post") => {
+            "Start OAuth PKCE or Device Code authorization for GitLab, Bitbucket, or Azure DevOps"
+        }
+        ("integrations/scm/{provider}/attempts/{attemptId}", "get") => {
+            "Poll SCM provider authorization attempt status"
+        }
+        ("integrations/scm/{provider}/attempts/{attemptId}", "delete") => {
+            "Cancel an active SCM provider authorization attempt"
+        }
+        ("integrations/scm/{provider}/attempts/{attemptId}/confirm", "post") => {
+            "Confirm returned SCM provider account and store encrypted grant"
+        }
+        ("integrations/scm/{provider}/repositories/discover", "get") => {
+            "Discover and search accessible repositories for GitLab, Bitbucket, or Azure DevOps"
+        }
+        ("integrations/scm/{provider}/repositories/preview", "post") => {
+            "Preview SCM repository mapping scope, sync range, and disclosure"
+        }
+        ("integrations/scm/{provider}/repositories", "put") => {
+            "Create or update a workspace SCM repository mapping (1 repo -> 1 team)"
+        }
+        ("integrations/scm/{provider}/repositories/{repositoryId}", "delete") => {
+            "Remove an SCM repository mapping and purge derived private cache"
+        }
+        ("integrations/scm/{provider}/sync", "post") => {
+            "Trigger immediate sync or backfill for GitLab, Bitbucket, or Azure DevOps"
+        }
+        ("integrations/scm/{provider}/pause", "post") => "Pause SCM provider sync",
+        ("integrations/scm/{provider}/resume", "post") => "Resume paused SCM provider sync",
+        ("integrations/scm/{provider}/disconnect", "post") => {
+            "Disconnect SCM provider, clear tokens, and purge derived private data"
+        }
+        ("issues/{issueId}/development/scm/{provider}/link", "post") => {
+            "Manually link a GitLab MR, Bitbucket PR, or Azure DevOps PR to an issue"
+        }
+        ("issues/{issueId}/development/scm/references/{referenceId}/confirm", "post") => {
+            "Confirm a suggested SCM merge/pull request link"
+        }
+        ("issues/{issueId}/development/scm/references/{referenceId}/ignore", "post") => {
+            "Ignore a suggested SCM merge/pull request link (survives resync)"
+        }
+        ("issues/{issueId}/development/scm/references/{referenceId}", "patch") => {
+            "Update Primary/Required flags on a confirmed SCM reference"
+        }
+        ("issues/{issueId}/development/scm/references/{referenceId}", "delete") => {
+            "Unlink an SCM merge/pull request from an issue (survives resync)"
+        }
+        ("integrations/scm/{provider}/policy", "get") => {
+            "Get team opt-in SCM workflow automation policy and recent effects"
+        }
+        ("integrations/scm/{provider}/policy", "put") => {
+            "Update team opt-in SCM workflow automation policy or kill switch"
+        }
+        ("integrations/scm/{provider}/policy/preview", "post") => {
+            "Dry-run preview of SCM workflow automation transitions"
+        }
+        _ => return,
+    };
+    op["summary"] = json!(summary);
+    op["security"] = json!([{"cookieAuth":[]}]);
+    if method == "get" {
+        return;
+    }
+    let schema = match route {
+        "issue-lifecycle" => {
+            json!({"type":"object","properties":{"revision":{"type":"integer"},"closeDays":{"type":["integer","null"],"minimum":1,"maximum":3650},"archiveDays":{"type":["integer","null"],"minimum":1,"maximum":3650}},"required":["revision","closeDays","archiveDays"]})
+        }
+        "triage/policy" => {
+            json!({"type":"object","properties":{"revision":{"type":"integer"},"rotation":{"type":"array","items":{"type":"string"},"uniqueItems":true},"holidays":{"type":"array","items":{"type":"string"},"uniqueItems":true},"required":{"type":"array","items":{"type":"string"},"uniqueItems":true},"slaHours":{"type":["integer","null"],"minimum":1,"maximum":8760}},"required":["revision","rotation","holidays","required","slaHours"]})
+        }
+        "cycles/{cycleId}/capacity" => {
+            json!({"type":"object","properties":{"version":{"type":"integer"},"skipWeeks":{"type":"integer","minimum":0,"maximum":52},"exceptionDates":{"type":"array","items":{"type":"string"},"uniqueItems":true},"members":{"type":"array","items":{"type":"object","properties":{"userId":{"type":"string"},"points":{"type":"integer"},"daysOff":{"type":"integer"}},"required":["userId","points","daysOff"]}}},"required":["version","skipWeeks","exceptionDates","members"]})
+        }
+        "reviews/{review}/scan" => {
+            json!({"type":"object","properties":{"expectedHeadSha":{"type":"string"}},"required":["expectedHeadSha"]})
+        }
+        "agent/grant" => {
+            json!({"oneOf":[{"type":"object","properties":{"version":{"type":"string"},"days":{"type":"integer","minimum":1,"maximum":90}},"required":["version","days"]},{"type":"object","properties":{"version":{"type":"string"},"revokeId":{"type":"string"}},"required":["version","revokeId"]}]})
+        }
+        "agent/runs" => {
+            json!({"type":"object","properties":{"grantId":{"type":"string"},"issue":{"type":"string"},"revision":{"type":"integer"},"requestId":{"type":"string"}},"required":["grantId","issue","revision","requestId"]})
+        }
+        "agent/runs/{run}" => {
+            json!({"type":"object","properties":{"action":{"type":"string","enum":["cancel","resume","approve","reject"]},"reason":{"type":"string"}},"required":["action"]})
+        }
+        "automations/order" => json!({"type":"array","items":{"type":"string"},"uniqueItems":true}),
+        "automations/simulate" => {
+            json!({"type":"object","properties":{"trigger":{"type":"string"},"issueId":{"type":"string"},"actions":{"type":"array","items":{"type":"object"}},"conditions":{}},"required":["trigger","issueId","actions"]})
+        }
+        _ => return,
+    };
+    op["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":schema}}});
 }

@@ -54,6 +54,7 @@ fn inventories_are_unique_current_and_coherent() {
             "project.deleted",
             "project.updated",
             "projectUpdate.created",
+            "release.deployment",
         ]
     );
     assert_eq!(
@@ -77,6 +78,7 @@ fn inventories_are_unique_current_and_coherent() {
             "phaseTemplate.instantiated",
             "project.created",
             "projectUpdate.created",
+            "release.deployment",
         ]
     );
     assert_eq!(
@@ -181,7 +183,7 @@ fn linear_mappings_are_unique_supported_and_drive_envelopes() {
 }
 
 async fn setup_admin() -> (AppServices, verk_domain::TeamActor) {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(
         &services.db,
         "Event Admin",
@@ -308,7 +310,7 @@ async fn dispatch_order_and_suppression_modes_remain_deterministic() {
             let workspace_id = actor.workspace_id.clone();
             Box::pin(async move {
                 sqlx::query(
-                    r#"INSERT OR REPLACE INTO "WorkspaceControl" ("workspaceId", "pausedWorkers", "outboundEffects", "updatedAt") VALUES (?, '[]', 0, 0)"#,
+                    r#"INSERT INTO "WorkspaceControl" ("workspaceId", "pausedWorkers", "outboundEffects", "updatedAt") VALUES ($1, '[]', 0, 0) ON CONFLICT ("workspaceId") DO UPDATE SET "pausedWorkers"=EXCLUDED."pausedWorkers","outboundEffects"=EXCLUDED."outboundEffects","updatedAt"=EXCLUDED."updatedAt""#,
                 )
                 .bind(workspace_id)
                 .execute(&mut *conn)

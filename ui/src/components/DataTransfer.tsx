@@ -1,3 +1,4 @@
+import {locale as regionalLocale} from "../lib/localization";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
@@ -21,7 +22,7 @@ type Run = {
   source: string;
   status: string;
   stage: string;
-  counts?: { created: number; skipped: number };
+  counts?: { created: number; skipped: number;updated?:number;images?:number;archived?:number;unresolved?:number };
   error?: string;
   cursor?: { sourceTeamId?: string };
 };
@@ -59,6 +60,21 @@ export function DataTransfer({ teamId }: { teamId: string }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [result, setResult] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [sources,setSources]=useState<Array<{id:string;key:string;name:string;archived:boolean}>>([]);
+  const [discovering,setDiscovering]=useState(false);
+  const [source,setSource]=useState("");
+  const [lookupError,setLookupError]=useState("");
+  async function discover(form:HTMLFormElement|null){
+    if(!form)return;
+    const apiKey=new FormData(form).get("apiKey");
+    if(!apiKey){setLookupError("Enter a personal API key to list teams.");return;}
+    setDiscovering(true);setLookupError("");setSources([]);setSource("");
+    try{
+     const data=await apiFetch<{teams:typeof sources}>(root+"/import/discover",{method:"POST",body:JSON.stringify({apiKey})});
+     setSources(data.teams);if(!data.teams.length)setLookupError("No readable teams were returned.");
+    }catch{setLookupError("Could not list teams. Check the key and its read access.")}
+    finally{setDiscovering(false)}
+  }
   const runs = useQuery({
     queryKey: ["imports", teamId],
     queryFn: () => apiFetch<{ runs: Run[] }>(root + "/import/runs"),
@@ -71,8 +87,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
     refetchInterval: (query) => (query.state.data?.exports.some(active) ? 4000 : false),
   });
   const linear =
-    runs.data?.runs.filter((run) => run.source === "linear" && run.stage !== "source_required") ??
-    [];
+    runs.data?.runs.filter((run) => run.source === "linear" && run.stage !== "source_required") ?? [];
   function reset() {
     setPlan(null);
     setResult("");
@@ -121,8 +136,8 @@ export function DataTransfer({ teamId }: { teamId: string }) {
       <section className={card}>
         <h2 className={heading}>Import CSV</h2>
         <p className="text-muted">
-          Preview up to 5,000 rows or 5 MB. An ID column lets Verk skip issues already imported from
-          this source.
+          Preview up to 5,000 rows or 5 MB. An ID column lets Verk skip issues already imported from this
+          source.
         </p>
         <label className="block">
           CSV data
@@ -206,8 +221,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
       <section className={card}>
         <h2 className={heading}>Import from Linear</h2>
         <p className="text-muted">
-          Copy active issues with their descriptions, priorities and workflow states. Existing
-          matches are skipped. Only workspace administrators can start an import.
+          Copy active and archived issues, workflow states, source attribution and parent links. Newer source edits update unchanged local issues. Trashed source issues become local archives. Local edits are reported for review.
         </p>
         <form
           className="space-y-3"
@@ -217,7 +231,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
             const form = e.currentTarget;
             const values = new FormData(form);
             setSubmitting(true);
-            form.reset();
+            form.reset();setSource("");setSources([]);
             try {
               await apiFetch(root + "/import/runs", {
                 method: "POST",
@@ -238,8 +252,8 @@ export function DataTransfer({ teamId }: { teamId: string }) {
         >
           <div className="grid gap-3 sm:grid-cols-2">
             <label>
-              Linear team ID
-              <input className={field} required name="sourceTeamId" disabled={submitting} />
+              Source team
+              {sources.length?<select className={field} required name="sourceTeamId" value={source} onChange={e=>setSource(e.target.value)} disabled={submitting}><option value="">Choose an accessible team</option>{sources.map(t=><option value={t.id} key={t.id}>{t.key} · {t.name}{t.archived?" (archived)":""}</option>)}</select>:<input className={field} required name="sourceTeamId" placeholder="Team ID or list teams" disabled={submitting||discovering} value={source} onChange={e=>setSource(e.target.value)}/>}
             </label>
             <label>
               Personal API key
@@ -247,17 +261,20 @@ export function DataTransfer({ teamId }: { teamId: string }) {
                 className={field}
                 required
                 name="apiKey"
+                onChange={()=>{setSources([]);setLookupError("")}}
                 type="password"
                 autoComplete="off"
-                disabled={submitting}
+                disabled={submitting||discovering}
               />
             </label>
           </div>
           <p className="text-muted">
-            Verk stores the key encrypted until completion or cancellation. Cancelling keeps issues
-            already imported.
+            Verk stores the key encrypted until completion or cancellation. Cancelling keeps issues already
+            imported.
           </p>
-          <Button type="submit" loading={submitting}>
+          {lookupError&&<p role="alert" className="text-danger">{lookupError}</p>}
+          <Button type="button" loading={discovering} disabled={submitting} onClick={e=>void discover(e.currentTarget.form)}>List teams</Button>
+          <Button type="submit" disabled={discovering} loading={submitting}>
             Start Linear import
           </Button>
         </form>
@@ -268,8 +285,9 @@ export function DataTransfer({ teamId }: { teamId: string }) {
               {run.cursor?.sourceTeamId} · {run.status}
             </p>
             <p className="text-muted">
-              {run.counts?.created ?? 0} imported · {run.counts?.skipped ?? 0} skipped
+              {run.counts?.created ?? 0} imported · {run.counts?.updated??0} updated · {run.counts?.skipped ?? 0} skipped · {run.counts?.archived??0} archived · {run.counts?.images??0} images · {run.counts?.unresolved??0} unresolved
             </p>
+            <ImportReport root={root} run={run}/>
             {run.error && <p className="text-danger">{run.error}</p>}
             <div className="flex gap-2">
               {actions[run.status]?.map((action) => (
@@ -297,8 +315,9 @@ export function DataTransfer({ teamId }: { teamId: string }) {
       <section className={card}>
         <h2 className={heading}>Export team data</h2>
         <p className="text-muted">
-          ZIP files include active issues, documents, local attachments and a checksum manifest.
-          External attachments are skipped. Archives up to 25 MB are available for 24 hours.
+          ZIP files include active issues, projects, cycles, labels, comments, documents, local attachments
+          and a checksum manifest. External attachments are skipped. Archives up to 25 MB are available for
+          24 hours.
         </p>
         <div className="flex flex-wrap gap-2">
           <a className={link} href={root + "/export"}>
@@ -316,7 +335,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
         {exports.data?.exports.map((item) => (
           <div key={item.id} className="space-y-1 border-t border-separator pt-3">
             <p>
-              {new Date(item.createdAt).toLocaleString()} · {item.status}
+              {new Date(item.createdAt).toLocaleString(regionalLocale)} · {item.status}
             </p>
             {item.status === "completed" && (
               <>
@@ -324,8 +343,7 @@ export function DataTransfer({ teamId }: { teamId: string }) {
                   Download ZIP
                 </a>
                 <p className="text-muted">
-                  {item.size.toLocaleString()} bytes · Expires{" "}
-                  {new Date(item.expiresAt).toLocaleString()}
+                  {item.size.toLocaleString(regionalLocale)} bytes · Expires {new Date(item.expiresAt).toLocaleString(regionalLocale)}
                 </p>
                 <p className="break-all font-mono text-[11px] text-muted">SHA-256 {item.sha256}</p>
               </>
@@ -338,6 +356,125 @@ export function DataTransfer({ teamId }: { teamId: string }) {
           </div>
         ))}
       </section>
+      <ArchiveRestore key={teamId} root={root} />
     </div>
   );
+}
+
+type RestoreReport = {
+  applied: boolean;
+  replayed?: boolean;
+  sha256: string;
+  projects: number;
+  cycles: number;
+  issues: number;
+  labels: number;
+  comments: number;
+  relations: number;
+  documents: number;
+  attachments: number;
+  externalAttachmentsSkipped: number;
+  unresolvedReferences: number;
+};
+function ArchiveRestore({ root }: { root: string }) {
+  const [file, select] = useState<File | null>(null);
+  const [report, setReport] = useState<RestoreReport | null>(null);
+  const [error, setError] = useState("");
+  const client = useQueryClient();
+  const restore = useMutation({
+    mutationFn: (confirm: boolean) =>
+      apiFetch<RestoreReport>(root + "/import/archive", {
+        method: "POST",
+        body: file,
+        headers: {
+          "Content-Type": "application/zip",
+          ...(confirm && report ? { "X-Verk-Restore-Sha256": report.sha256 } : {}),
+        },
+      }),
+    onMutate: () => setError(""),
+    onSuccess: (result) => {
+      setReport(result);
+      if (result.applied) void client.invalidateQueries();
+    },
+    onError: () =>
+      setError(
+        "Restore unavailable. Check that you own an empty team and selected an intact version 2 Verk ZIP within your workspace limits.",
+      ),
+  });
+  return (
+    <section className={card}>
+      <h2 className={heading}>Restore a team archive</h2>
+      <p className="text-muted">
+        Select a version 2 ZIP up to 25 MB. A team owner can restore into an empty team. Documents go into a
+        restricted space. Cycles start inactive. Account permissions, assignments and external files are
+        excluded.
+      </p>
+      <input
+        className={field}
+        aria-label="Team archive"
+        type="file"
+        accept=".zip,application/zip"
+        disabled={restore.isPending}
+        onChange={(e) => {
+          setReport(null);
+          const chosen = e.target.files?.[0] ?? null;
+          setError(chosen && chosen.size > 25 * 1024 * 1024 ? "Select a ZIP up to 25 MB." : "");
+          select(chosen);
+        }}
+      />
+      {file && !report && (
+        <Button
+          disabled={file.size > 25 * 1024 * 1024}
+          loading={restore.isPending}
+          onClick={() => restore.mutate(false)}
+        >
+          Preview restore
+        </Button>
+      )}
+      {error && (
+        <p className="text-danger" role="alert">
+          {error}
+        </p>
+      )}
+      {report && (
+        <>
+          <h3 className="font-medium" role="status">
+            {report.replayed ? "Already restored" : report.applied ? "Restored" : "Preview only"}
+          </h3>
+          <p>
+            {report.issues} issues · {report.comments} comments · {report.relations} relations ·{" "}
+            {report.labels} labels · {report.projects} projects · {report.cycles} cycles ·{" "}
+            {report.documents} documents · {report.attachments} attachments
+          </p>
+          {(report.unresolvedReferences > 0 || report.externalAttachmentsSkipped > 0) && (
+            <p className="text-warning">
+              {report.unresolvedReferences} references could not be linked.{" "}
+              {report.externalAttachmentsSkipped} external attachments were skipped.
+            </p>
+          )}
+          <p className="break-all font-mono text-muted">SHA-256 {report.sha256}</p>
+          {!report.applied && (
+            <Button variant="primary" loading={restore.isPending} onClick={() => restore.mutate(true)}>
+              Restore into this team
+            </Button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function ImportReport({root,run}:{root:string;run:Run}){
+ const [open,setOpen]=useState(false);
+ const q=useQuery({queryKey:["import-report",root,run.id,run.status,run.counts?.created],enabled:open,refetchInterval:open&&active(run)?5000:false,
+ queryFn:()=>apiFetch<{manifest:{resources?:string[]};notices:{id:string;reason:string}[];checkpoints:{at:string;total:number;created:number}[]}>(root+"/import/runs/"+encodeURIComponent(run.id)+"/report")});
+ return <details onToggle={e=>setOpen(e.currentTarget.open)}><summary className="cursor-pointer text-accent">Scope and reconciliation</summary>
+ {q.isError&&<LoadError query={q}/>}
+ {q.data&&<div className="max-h-52 space-y-1 overflow-auto text-xs">
+ <p>Run {run.id} · {q.data.manifest.resources?.join(", ")}</p>
+ {q.data.notices.map(n=><p className="break-all text-warning" key={n.id+n.reason}>{n.id} · {n.reason}</p>)}
+ {q.data.notices.length===500&&<p>Showing the first 500 notices.</p>}
+ {q.data.checkpoints.map((c,i)=><p key={i}>{new Date(c.at).toLocaleString()} · {c.total} read · {c.created} created</p>)}
+ </div>}
+ </details>
 }

@@ -2,22 +2,37 @@
 
 pub mod agents;
 pub mod auth;
+pub mod backup;
+pub mod capacity;
+pub mod cloud;
 pub mod config;
+pub mod connectors;
 pub mod customers_inbox;
+pub mod dashboards;
+pub mod delegation;
+pub mod delivery;
+pub mod deployments;
 pub mod embeddings;
+pub mod entitlements;
 pub mod events;
 pub mod federated_auth;
+pub mod github;
+pub mod google;
 pub mod governance;
 pub mod identity_extra;
 pub mod import_export;
 pub mod integrations;
+pub mod isolated_runs;
 pub mod issues;
 pub mod issues_extra;
 pub mod jobs;
 pub mod knowledge;
 pub mod knowledge_extra;
+pub mod mcp_hosts;
+pub mod model_gateway;
 pub mod oauth_and_privacy;
 pub mod operations;
+mod passkeys;
 pub mod phase4_areas1_4;
 pub mod phase4_areas5_12;
 pub mod phase4_completion;
@@ -26,11 +41,17 @@ pub mod planning;
 pub mod planning_extra;
 pub mod portfolio_and_templates;
 pub mod reporting;
+pub mod requests;
+pub mod reviews;
 pub mod schedules;
+mod scim;
+pub mod scm;
 pub mod secrets;
 pub mod skill_bundle;
 pub mod storage;
+pub mod team_access;
 pub mod teams;
+pub mod triage;
 pub mod views_search;
 pub mod webhooks_inbound;
 pub mod workflow;
@@ -57,41 +78,25 @@ impl AppServices {
         config.ensure_dirs().map_err(|e| {
             verk_domain::DomainError::Internal(format!("Failed to create data directories: {e}"))
         })?;
-        let db = Database::open(&config.db_path).await?;
-        let storage = FileStorage::new(config.files_dir.clone())?;
-        let secrets = SecretStore::initialize_with_data_dir(&config.data_dir);
-
-        let services = Self {
-            db,
-            config: Arc::new(config),
-            storage,
-            secrets,
-        };
-
-        // Catch up any recurring and overdue background jobs that became due while the desktop app was closed.
-        if let Err(error) = jobs::enqueue_periodic_jobs(&services.db).await {
-            tracing::warn!(%error, "Startup periodic job enqueue failed");
-        }
-        if let Err(error) =
-            jobs::run_due_jobs(&services.db, &services.config, &services.storage, 25).await
-        {
-            tracing::warn!(%error, "Startup background job catch-up failed");
-        }
-
-        Ok(services)
+        cloud::resume(config).await
     }
 
-    pub async fn initialize_in_memory() -> DomainResult<Self> {
+    pub async fn initialize_test() -> DomainResult<Self> {
         let mut config = AppConfig::from_env();
         let tmp = std::env::temp_dir().join(format!("verk-mem-{}", verk_domain::new_id()));
         config.data_dir = tmp.clone();
-        config.files_dir = tmp.join("files");
+
         config.backups_dir = tmp.join("backups");
         config.logs_dir = tmp.join("logs");
         config.ensure_dirs().ok();
-        let db = Database::open_in_memory().await?;
-        let storage = FileStorage::new(config.files_dir.clone())?;
+        let db = Database::isolated_test().await?;
         let secrets = SecretStore::initialize();
+        let storage = FileStorage::new(
+            db.clone(),
+            Arc::new(object_store::memory::InMemory::new()),
+            "test",
+            secrets.clone(),
+        );
         Ok(Self {
             db,
             config: Arc::new(config),

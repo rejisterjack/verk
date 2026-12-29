@@ -29,7 +29,7 @@ pub async fn begin_two_factor(db: &Database, principal: &Principal) -> DomainRes
     sqlx::query(
         r#"
         INSERT INTO "TwoFactor" ("userId", "secret", "recoveryHashes", "enabledAt", "createdAt")
-        VALUES (?, ?, '[]', NULL, ?)
+        VALUES ($1, $2, '[]', NULL, $3)
         ON CONFLICT ("userId") DO UPDATE SET "secret" = excluded."secret", "enabledAt" = NULL
         "#,
     )
@@ -55,7 +55,7 @@ pub async fn confirm_two_factor(
     code: &str,
 ) -> DomainResult<Value> {
     let row: Option<(String,)> =
-        sqlx::query_as(r#"SELECT "secret" FROM "TwoFactor" WHERE "userId" = ?"#)
+        sqlx::query_as(r#"SELECT "secret" FROM "TwoFactor" WHERE "userId" = $1"#)
             .bind(&principal.user_id)
             .fetch_optional(db.reader())
             .await
@@ -78,7 +78,7 @@ pub async fn confirm_two_factor(
 
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        r#"UPDATE "TwoFactor" SET "enabledAt" = ?, "recoveryHashes" = ?, "lastStep" = ? WHERE "userId" = ?"#,
+        r#"UPDATE "TwoFactor" SET "enabledAt" = $1, "recoveryHashes" = $2, "lastStep" = $3 WHERE "userId" = $4"#,
     )
     .bind(now)
     .bind(serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".to_string()))
@@ -94,7 +94,7 @@ pub async fn confirm_two_factor(
 
 pub async fn disable_two_factor(db: &Database, principal: &Principal) -> DomainResult<()> {
     let mut tx = db.begin_write().await?;
-    sqlx::query(r#"DELETE FROM "TwoFactor" WHERE "userId" = ?"#)
+    sqlx::query(r#"DELETE FROM "TwoFactor" WHERE "userId" = $1"#)
         .bind(&principal.user_id)
         .execute(tx.conn())
         .await
@@ -123,7 +123,7 @@ pub async fn register_oauth_client(
         r#"
         INSERT INTO "OAuthApp"
             ("id", "isDynamic", "name", "clientId", "redirectUris", "tokenEndpointAuthMethod", "createdAt")
-        VALUES (?, 1, ?, ?, ?, 'none', ?)
+        VALUES ($1, 1, $2, $3, $4, 'none', $5)
         "#,
     )
     .bind(&id)
@@ -166,7 +166,7 @@ pub async fn store_integration_credential(
         INSERT INTO "IntegrationCredential"
             ("id", "workspaceId", "teamId", "provider", "name", "ciphertext", "iv", "authTag",
              "keyVersion", "createdById", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, 'embedded', 'embedded', 1, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, 'embedded', 'embedded', 1, $7, $8, $9)
         "#,
     )
     .bind(&id)
@@ -200,7 +200,7 @@ pub async fn list_integration_credentials(
         r#"
         SELECT "id", "provider", "name", "lastUsedAt", "createdAt"
         FROM "IntegrationCredential"
-        WHERE "workspaceId" = ?
+        WHERE "workspaceId" = $1
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -225,42 +225,32 @@ pub async fn list_integration_credentials(
 }
 
 /// Public Customer Progress lookup by bearer share token (`POST /api/customer-progress`).
-pub async fn lookup_customer_progress(db: &Database, raw_token: &str) -> DomainResult<Value> {
-    let digest = sha256_hex(raw_token);
+pub async fn lookup_customer_progress(db: &Database, token: &str) -> DomainResult<Value> {
+    progress(db, token, None).await
+}
+pub async fn progress(db: &Database, token: &str, permission: Option<bool>) -> DomainResult<Value> {
     let now = now_ms();
-    let row: Option<(
-        String,
-        String,
-        String,
-        Option<i64>,
-        Option<String>,
-        Option<String>,
-    )> = sqlx::query_as(
-        r#"
-            SELECT r."id", r."body", r."status", r."shareExpiresAt", i."status", p."status"
-            FROM "CustomerRequest" r
-            LEFT JOIN "Issue" i ON i."id" = r."issueId"
-            LEFT JOIN "Project" p ON p."id" = r."projectId"
-            WHERE r."shareDigest" = ? AND r."archivedAt" IS NULL
-            "#,
-    )
-    .bind(&digest)
-    .fetch_optional(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    let Some((id, body, status, expires, issue_status, project_status)) = row else {
-        return Err(DomainError::not_found("Progress link not found or revoked"));
-    };
-    if expires.is_some_and(|e| e <= now) {
-        return Err(DomainError::forbidden("Progress link expired"));
+    let mut tx = db.begin_write().await?;
+    let (id,body,status,issue,project,mut enabled):(String,String,String,Option<String>,Option<String>,bool)=sqlx::query_as(
+        r#"SELECT r.id,r.body,r.status,i.status,p.status,r."updatesEnabled"<>0 FROM "CustomerRequest" r JOIN "Customer" c ON c.id=r."customerId"
+         LEFT JOIN "Issue" i ON i.id=r."issueId" AND i."teamId"=c."teamId" AND i.visibility='TEAM' AND i."archivedAt" IS NULL
+         LEFT JOIN "Project" p ON p.id=r."projectId" AND p."teamId"=c."teamId" AND p."archivedAt" IS NULL
+         WHERE r."shareDigest"=$1 AND r."archivedAt" IS NULL AND c."archivedAt" IS NULL AND (r."shareExpiresAt" IS NULL OR r."shareExpiresAt">$2)
+         AND (r."issueId" IS NULL OR (i.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL)))
+         AND (r."projectId" IS NULL OR p.id IS NOT NULL)"#)
+        .bind(sha256_hex(token)).bind(now).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?.ok_or_else(||DomainError::not_found("Progress link expired or revoked"))?;
+    if let Some(value) = permission
+        && value != enabled
+    {
+        sqlx::query(r#"UPDATE "CustomerRequest" SET "updatesEnabled"=$1,revision=revision+1,"updatedAt"=$2 WHERE id=$3"#)
+            .bind(i64::from(value)).bind(now).bind(&id).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+        enabled = value;
     }
-
-    Ok(json!({
-        "id": id,
-        "body": body,
-        "status": status,
-        "issueStatus": issue_status,
-        "projectStatus": project_status,
-    }))
+    let updates:Vec<(String,String,i64)>=sqlx::query_as(r#"SELECT status,body,"createdAt" FROM "CustomerRequestUpdate" WHERE "requestId"=$1 AND published=1 AND "withdrawnAt" IS NULL ORDER BY "createdAt" DESC,id DESC LIMIT 100"#)
+      .bind(&id).fetch_all(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    tx.commit().await?;
+    Ok(
+        json!({"id":id,"body":body,"status":status,"issueStatus":issue,"projectStatus":project,"updatesEnabled":enabled,
+       "updates":updates.into_iter().map(|(status,body,created)|json!({"body":body,"status":status,"createdAt":ms_to_iso(created)})).collect::<Vec<_>>() }),
+    )
 }

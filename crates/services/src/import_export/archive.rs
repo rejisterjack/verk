@@ -35,7 +35,7 @@ pub async fn start(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
     let now = now_ms();
     let id = new_id();
     let mut tx = db.begin_write().await?;
-    sqlx::query(r#"INSERT INTO "LinearExportRun" ("id","teamId","workspaceId","userId","createdAt","expiresAt") VALUES (?,?,?,?,?,?)"#)
+    sqlx::query(r#"INSERT INTO "LinearExportRun" ("id","teamId","workspaceId","userId","createdAt","expiresAt") VALUES ($1,$2,$3,$4,$5,$6)"#)
         .bind(&id).bind(&actor.team_id).bind(&actor.workspace_id).bind(&actor.principal.user_id)
         .bind(now).bind(now+LIFETIME).execute(tx.conn()).await.map_err(failed)?;
     let job = |kind: &str, when: i64| EnqueueJobInput {
@@ -59,7 +59,7 @@ pub async fn start(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
 
 pub(super) async fn exists(db: &Database, team: &str, id: &str) -> DomainResult<bool> {
     let persisted: Option<String> =
-        sqlx::query_scalar(r#"SELECT "teamId" FROM "LinearExportRun" WHERE "id"=?"#)
+        sqlx::query_scalar(r#"SELECT "teamId" FROM "LinearExportRun" WHERE "id"=$1"#)
             .bind(id)
             .fetch_optional(db.reader())
             .await
@@ -75,7 +75,7 @@ pub async fn list(db: &Database, actor: &TeamActor) -> DomainResult<Value> {
     let rows:Vec<(String,String,i64,i64,Option<i64>,Option<String>)>=sqlx::query_as(r#"
         SELECT r."id",r."status",r."createdAt",r."expiresAt",p."size",p."sha256" FROM "LinearExportRun" r
         LEFT JOIN "LinearExportPart" p ON r."id"=p."runId" AND p."number"=1
-        WHERE r."teamId"=? AND r."userId"=? AND r."workspaceId"=? AND r."expiresAt">? ORDER BY r."createdAt" DESC LIMIT 20"#)
+        WHERE r."teamId"=$1 AND r."userId"=$2 AND r."workspaceId"=$3 AND r."expiresAt">$4 ORDER BY r."createdAt" DESC LIMIT 20"#)
         .bind(&actor.team_id).bind(&actor.principal.user_id).bind(&actor.workspace_id).bind(now_ms())
         .fetch_all(db.reader()).await.map_err(failed)?;
     Ok(
@@ -93,7 +93,7 @@ pub async fn download(
 ) -> DomainResult<Vec<u8>> {
     authorize(actor)?;
     let hash:String=sqlx::query_scalar(r#"SELECT p."sha256" FROM "LinearExportRun" r JOIN "LinearExportPart" p ON p."runId"=r."id"
-        WHERE r."id"=? AND r."teamId"=? AND r."workspaceId"=? AND r."userId"=? AND r."status"='completed' AND r."expiresAt">? AND p."number"=1"#)
+        WHERE r."id"=$1 AND r."teamId"=$2 AND r."workspaceId"=$3 AND r."userId"=$4 AND r."status"='completed' AND r."expiresAt">$5 AND p."number"=1"#)
         .bind(id).bind(&actor.team_id).bind(&actor.workspace_id).bind(&actor.principal.user_id).bind(now_ms())
         .fetch_optional(db.reader()).await.map_err(failed)?.ok_or_else(missing)?;
     let bytes = storage.get(&key(&actor.team_id, id)).await?;
@@ -110,7 +110,7 @@ pub(super) async fn expire(
     id: &str,
 ) -> DomainResult<()> {
     let expires: i64 = sqlx::query_scalar(
-        r#"SELECT "expiresAt" FROM "LinearExportRun" WHERE "id"=? AND "teamId"=?"#,
+        r#"SELECT "expiresAt" FROM "LinearExportRun" WHERE "id"=$1 AND "teamId"=$2"#,
     )
     .bind(id)
     .bind(team)
@@ -122,7 +122,7 @@ pub(super) async fn expire(
     }
     storage.delete(&key(team, id)).await?;
     let mut tx = db.begin_write().await?;
-    sqlx::query(r#"DELETE FROM "LinearExportRun" WHERE "id"=? AND "teamId"=?"#)
+    sqlx::query(r#"DELETE FROM "LinearExportRun" WHERE "id"=$1 AND "teamId"=$2"#)
         .bind(id)
         .bind(team)
         .execute(tx.conn())
@@ -140,7 +140,7 @@ pub(super) async fn build(
     let result = assemble(db, storage, team, id).await;
     if result.is_err() {
         let mut tx = db.begin_write().await?;
-        sqlx::query(r#"UPDATE "LinearExportRun" SET "status"='failed',"finishedAt"=?,"error"='Export failed' WHERE "id"=? AND "teamId"=? AND "status"='queued'"#)
+        sqlx::query(r#"UPDATE "LinearExportRun" SET "status"='failed',"finishedAt"=$1,"error"='Export failed' WHERE "id"=$2 AND "teamId"=$3 AND "status"='queued'"#)
         .bind(now_ms()).bind(id).bind(team).execute(tx.conn()).await.map_err(failed)?;
         tx.commit().await?;
     }
@@ -159,7 +159,7 @@ async fn assemble(
         r#"SELECT EXISTS(SELECT 1 FROM "LinearExportRun" r
         JOIN "Membership" m ON m."userId"=r."userId" AND m."teamId"=r."teamId"
         JOIN "User" u ON u."id"=m."userId" JOIN "Team" t ON t."id"=m."teamId"
-        WHERE r."id"=? AND r."teamId"=? AND r."workspaceId"=t."workspaceId" AND r."expiresAt">?
+        WHERE r."id"=$1 AND r."teamId"=$2 AND r."workspaceId"=t."workspaceId" AND r."expiresAt">$3
         AND r."status"='queued' AND m."role" IN ('ADMIN','OWNER') AND u."disabled"=0)"#,
     )
     .bind(id)
@@ -171,12 +171,50 @@ async fn assemble(
     if !allowed {
         return Err(missing());
     }
-    let issues:Vec<(String,i64,String,String,String,String)>=sqlx::query_as(r#"SELECT "id","number","title","description","status","priority" FROM "Issue" WHERE "teamId"=? AND "archivedAt" IS NULL ORDER BY "number""#)
+    let issues:Vec<(String,i64,String,String,String,String)>=sqlx::query_as(r#"SELECT "id","number","title","description","status","priority" FROM "Issue" WHERE "teamId"=$1 AND "archivedAt" IS NULL ORDER BY "number""#)
         .bind(team).fetch_all(&mut *snapshot).await.map_err(failed)?;
-    let docs:Vec<(String,String,String)>=sqlx::query_as(r#"SELECT d."id",d."title",d."body" FROM "Document" d JOIN "Team" t ON d."teamId"=t."id" AND d."workspaceId"=t."workspaceId" WHERE d."teamId"=? AND d."archivedAt" IS NULL ORDER BY d."id""#)
+    let docs:Vec<(String,String,String)>=sqlx::query_as(r#"SELECT d."id",d."title",d."body" FROM "Document" d JOIN "Team" t ON d."teamId"=t."id" AND d."workspaceId"=t."workspaceId" WHERE d."teamId"=$1 AND d."archivedAt" IS NULL ORDER BY d."id""#)
         .bind(team).fetch_all(&mut *snapshot).await.map_err(failed)?;
-    let attachments:Vec<(String,String,String,String)>=sqlx::query_as(r#"SELECT a."id",a."name",a."url",a."issueId" FROM "Attachment" a JOIN "Issue" i ON i."id"=a."issueId" WHERE i."teamId"=? AND i."archivedAt" IS NULL ORDER BY a."id""#)
+    let attachments:Vec<(String,String,String,String)>=sqlx::query_as(r#"SELECT a."id",a."name",a."url",a."issueId" FROM "Attachment" a JOIN "Issue" i ON i."id"=a."issueId" WHERE i."teamId"=$1 AND i."archivedAt" IS NULL ORDER BY a."id""#)
         .bind(team).fetch_all(&mut *snapshot).await.map_err(failed)?;
+    let mut graph = json!({});
+    for (kind, query) in [
+        (
+            "projects",
+            r#"SELECT jsonb_build_object('id',id,'name',name,'summary',summary,'status',status,'start',"startDate",'target',"targetDate")::text FROM "Project" WHERE "teamId"=$1 AND "archivedAt" IS NULL ORDER BY id"#,
+        ),
+        (
+            "cycles",
+            r#"SELECT jsonb_build_object('id',id,'name',name,'number',number,'start',"startDate",'end',"endDate",'exceptions',"exceptionDates")::text FROM "Cycle" WHERE "teamId"=$1 AND "archivedAt" IS NULL ORDER BY number"#,
+        ),
+        (
+            "labels",
+            r#"SELECT DISTINCT jsonb_build_object('id',l.id,'name',l.name,'color',l.color,'group',l."group")::text FROM "Label" l JOIN "IssueLabel" il ON il."labelId"=l.id JOIN "Issue" i ON i.id=il."issueId" JOIN "Team" t ON t.id=i."teamId" AND t."workspaceId"=l."workspaceId" WHERE i."teamId"=$1 AND i."archivedAt" IS NULL AND (l."teamId" IS NULL OR l."teamId"=i."teamId") ORDER BY 1"#,
+        ),
+        (
+            "issues",
+            r#"SELECT jsonb_build_object('id',i.id,'number',i.number,'title',i.title,'description',i.description,'priority',i.priority,'status',i.status,'visibility',i.visibility,'estimate',i.estimate,'project',i."projectId",'parent',i."parentId",'cycle',i."cycleId",'start',i."startDate",'due',i."dueDate",'triage',i."triageAt",'labels',(SELECT coalesce(jsonb_agg("labelId"), '[]'::jsonb) FROM "IssueLabel" WHERE "issueId"=i.id))::text FROM "Issue" i WHERE "teamId"=$1 AND "archivedAt" IS NULL ORDER BY number"#,
+        ),
+        (
+            "relations",
+            r#"SELECT jsonb_build_object('from',r."fromIssueId",'to',r."toIssueId",'type',r.type)::text FROM "IssueRelation" r JOIN "Issue" i ON i.id=r."fromIssueId" JOIN "Issue" j ON j.id=r."toIssueId" AND i."teamId"=j."teamId" WHERE i."teamId"=$1 AND i."archivedAt" IS NULL AND j."archivedAt" IS NULL ORDER BY r.id"#,
+        ),
+        (
+            "comments",
+            r#"SELECT jsonb_build_object('id',c.id,'issue',c."issueId",'parent',c."parentId",'body',c.body,'author',coalesce(c."sourceAuthorName",u.name,'Imported author'),'created',c."createdAt",'resolved',c."resolvedAt")::text FROM "Comment" c JOIN "Issue" i ON i.id=c."issueId" JOIN "User" u ON u.id=c."authorId" WHERE i."teamId"=$1 AND i."archivedAt" IS NULL ORDER BY c."createdAt",c.id"#,
+        ),
+    ] {
+        let rows: Vec<String> = sqlx::query_scalar(query)
+            .bind(team)
+            .fetch_all(&mut *snapshot)
+            .await
+            .map_err(failed)?;
+        graph[kind] = Value::Array(
+            rows.into_iter()
+                .map(|v| serde_json::from_str(&v).map_err(failed))
+                .collect::<DomainResult<Vec<_>>>()?,
+        );
+    }
     snapshot.commit().await.map_err(failed)?;
 
     let mut csv = csv::Writer::from_writer(Vec::new());
@@ -217,6 +255,11 @@ async fn assemble(
         &csv.into_inner().map_err(failed)?,
         json!({"count":issues.len()}),
     )?;
+    add(
+        "team.json".into(),
+        &serde_json::to_vec(&graph).map_err(failed)?,
+        json!({}),
+    )?;
     for (index, (doc, title, body)) in docs.iter().enumerate() {
         add(
             format!("documents/{index}.md"),
@@ -234,6 +277,19 @@ async fn assemble(
             return Err(missing());
         }
         let bytes = storage.get(local).await?;
+        // Old clients could supply an entire path as an attachment name.
+        // Store only a portable display name. The ZIP path is always generated.
+        let name = name
+            .rsplit(['/', '\\'])
+            .next()
+            .map(str::trim)
+            .filter(|v| {
+                !matches!(*v, "" | "." | "..")
+                    && !v.contains(':')
+                    && !v.chars().any(char::is_control)
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("attachment-{index}"));
         add(
             format!("attachments/{index}"),
             &bytes,
@@ -241,7 +297,7 @@ async fn assemble(
         )?;
     }
     let summary = json!({"issues":issues.len(),"documents":docs.len(),"attachments":attachments.len()-skipped,"externalAttachmentsSkipped":skipped});
-    let manifest = json!({"version":1,"teamId":team,"runId":id,"summary":summary,"files":files});
+    let manifest = json!({"version":2,"teamId":team,"runId":id,"summary":summary,"files":files});
     zip.start_file("manifest.json", opts).map_err(failed)?;
     zip.write_all(manifest.to_string().as_bytes())
         .map_err(failed)?;
@@ -251,8 +307,8 @@ async fn assemble(
     let hash = digest(&bytes);
     let mut tx = db.begin_write().await?;
     let result = sqlx::query(
-        r#"UPDATE "LinearExportRun" SET "status"='completed',"phase"='done',"finishedAt"=?
-        WHERE "id"=? AND "teamId"=? AND "expiresAt">? AND "status"='queued'"#,
+        r#"UPDATE "LinearExportRun" SET "status"='completed',"phase"='done',"finishedAt"=$1
+        WHERE "id"=$2 AND "teamId"=$3 AND "expiresAt">$4 AND "status"='queued'"#,
     )
     .bind(now_ms())
     .bind(id)
@@ -267,7 +323,7 @@ async fn assemble(
         return Err(missing());
     }
     sqlx::query(r#"INSERT INTO "LinearExportPart" ("id","runId","number","phase","url","sha256","size","issueIds","documentIds","projectIds","summary")
-        VALUES (?,?,1,'done',?,?,?, ?,?,'[]',?)"#)
+        VALUES ($1,$2,1,'done',$3,$4,$5, $6,$7,'[]',$8)"#)
         .bind(new_id()).bind(id).bind(format!("/api/teams/{team}/export/linear/{id}")).bind(hash).bind(bytes.len() as i64)
         .bind(json!(issues.iter().map(|row|&row.0).collect::<Vec<_>>()).to_string())
         .bind(json!(docs.iter().map(|row|&row.0).collect::<Vec<_>>()).to_string())

@@ -16,8 +16,8 @@ use verk_services::identity_extra::{
 };
 use verk_services::issues_extra::{
     add_issue_link, bulk_update_issues, create_template, delete_comment, list_deleted_issues,
-    list_issue_links, list_templates, move_issue_to_team, recover_deleted_issue, resolve_comment,
-    set_issue_subscription, touch_issue_presence, update_comment, update_label,
+    list_issue_links, list_templates, move_issue_to_team, resolve_comment, set_issue_subscription,
+    touch_issue_presence, update_comment, update_label,
 };
 use verk_services::knowledge_extra::{
     decide_document_review, list_document_revisions, request_document_review,
@@ -28,7 +28,7 @@ use verk_services::planning_extra::{
     list_project_milestones, list_project_updates, pause_or_resume_cycle, set_cycle_active,
 };
 
-use crate::extractors::{ApiResult, authenticate_request, authenticate_team, parse_if_match};
+use crate::extractors::{ApiResult, authenticate_team, parse_if_match, require_session};
 
 // --- Bulk Issues, Move, Deleted Recovery, Templates, Comments, Labels, Presence, Links ---
 
@@ -100,7 +100,14 @@ pub async fn deleted_issue_recover(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    recover_deleted_issue(&services.db, &actor, &issue_id).await?;
+    verk_services::issues::recover_tombstone(
+        &services.db,
+        &actor,
+        &issue_id,
+        parse_if_match(&headers),
+        services.config.webhook_allow_private,
+    )
+    .await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -196,6 +203,27 @@ pub async fn templates_create(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(json!({ "template": tpl }))))
+}
+
+pub async fn issue_subscribe_get(
+    State(services): State<AppServices>,
+    Path((team_id, issue_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
+    Ok(Json(
+        verk_services::issues_extra::issue_people(&services.db, &actor, &issue_id).await?,
+    ))
+}
+
+pub async fn issue_link_delete(
+    State(services): State<AppServices>,
+    Path((team_id, issue_id, link)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    verk_services::issues_extra::remove_issue_link(&services.db, &actor, &issue_id, &link).await?;
+    Ok(Json(json!({"deleted":true})))
 }
 
 pub async fn issue_subscribe_post(
@@ -494,6 +522,11 @@ pub async fn public_customer_progress_post(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let token = body["token"].as_str().unwrap_or("");
+    if let Some(value) = body["updatesEnabled"].as_bool() {
+        return Ok(Json(
+            verk_services::identity_extra::progress(&services.db, token, Some(value)).await?,
+        ));
+    }
     Ok(Json(lookup_customer_progress(&services.db, token).await?))
 }
 
@@ -503,7 +536,7 @@ pub async fn two_factor_begin(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     Ok(Json(begin_two_factor(&services.db, &auth.principal).await?))
 }
 
@@ -512,7 +545,7 @@ pub async fn two_factor_confirm(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     Ok(Json(
         confirm_two_factor(
             &services.db,
@@ -527,7 +560,7 @@ pub async fn two_factor_disable(
     State(services): State<AppServices>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     disable_two_factor(&services.db, &auth.principal).await?;
     Ok(Json(json!({ "disabled": true })))
 }
@@ -689,4 +722,39 @@ pub async fn dashboards_create(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(dash)))
+}
+
+pub async fn document_links(
+    State(services): State<AppServices>,
+    Path((team, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(change): Json<verk_services::knowledge::LinkChange>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team, Role::Member).await?;
+    let revision = parse_if_match(&headers).ok_or_else(|| {
+        verk_domain::DomainError::validation("If-Match is required for link changes")
+    })?;
+    Ok(Json(
+        json!({"document":verk_services::knowledge::change_link(&services.db,&actor,&id,revision,change).await?}),
+    ))
+}
+pub async fn document_markdown(
+    State(services): State<AppServices>,
+    Path((team, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let actor = authenticate_team(&services, &headers, &team, Role::Guest).await?;
+    let content = verk_services::knowledge::export_document(&services.db, &actor, &id).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=document.md",
+            ),
+        ],
+        content,
+    )
+        .into_response())
 }

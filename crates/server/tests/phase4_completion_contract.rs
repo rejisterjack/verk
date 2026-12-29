@@ -42,7 +42,7 @@ async fn send_json(
 
 #[tokio::test]
 async fn saml_passkeys_sso_and_discovery_contracts_work_and_reject_tampering() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(&services.db, "Owner", "owner@verk.local", "password123")
         .await
         .unwrap();
@@ -221,8 +221,8 @@ async fn saml_passkeys_sso_and_discovery_contracts_work_and_reject_tampering() {
     .await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
 
-    // 3. WebAuthn Passkeys register -> list -> login -> counter regression rejection -> delete
-    let (st, reg_opts) = send_json(
+    // Reject the retired HMAC payload. Real credentials run in passkeys.spec.ts.
+    let (st, options) = send_json(
         &app,
         Method::POST,
         "/api/auth/passkeys/register/begin",
@@ -231,31 +231,19 @@ async fn saml_passkeys_sso_and_discovery_contracts_work_and_reject_tampering() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    let reg_challenge = reg_opts["challenge"].as_str().unwrap().to_string();
-    let reg_client_data = json!({
-        "type": "webauthn.create",
-        "challenge": reg_challenge,
-        "origin": services.config.base_url,
-    })
-    .to_string();
-    let (st, created_pk) = send_json(
+    assert_eq!(options["publicKey"]["rp"]["id"], "localhost");
+    assert!(options["publicKey"]["challenge"].is_string());
+    assert!(options.get("state").is_none());
+    let (st, _) = send_json(
         &app,
         Method::POST,
         "/api/auth/passkeys/register/finish",
         Some(&auth.session_token),
-        Some(json!({
-            "credentialId": "cred-win-hello-1",
-            "publicKey": "pk-secret-material",
-            "clientDataJson": reg_client_data,
-            "name": "Windows Hello",
-            "transports": ["internal"],
-        })),
+        Some(json!({"credentialId":"old","publicKey":"old","clientDataJson":"{}"})),
     )
     .await;
-    assert_eq!(st, StatusCode::CREATED);
-    let passkey_id = created_pk["passkey"]["id"].as_str().unwrap().to_string();
-
-    let (st, list_pk) = send_json(
+    assert!(st.is_client_error());
+    let (st, list) = send_json(
         &app,
         Method::GET,
         "/api/account/passkeys",
@@ -264,53 +252,7 @@ async fn saml_passkeys_sso_and_discovery_contracts_work_and_reject_tampering() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(list_pk["passkeys"].as_array().unwrap().len(), 1);
-
-    // Login with passkey (counter = 1)
-    let (st, login_opts) = send_json(
-        &app,
-        Method::POST,
-        "/api/auth/passkeys/login/begin",
-        None,
-        Some(json!({ "email": "owner@verk.local" })),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
-    let login_challenge = login_opts["challenge"].as_str().unwrap().to_string();
-    let login_client_data = json!({
-        "type": "webauthn.get",
-        "challenge": login_challenge,
-        "origin": services.config.base_url,
-    })
-    .to_string();
-    let sig_msg = format!("cred-win-hello-1|{login_client_data}|1");
-    let pk_sig = sign_webhook_payload("pk-secret-material", &sig_msg);
-    let (st, pk_auth) = send_json(
-        &app,
-        Method::POST,
-        "/api/auth/passkeys/login/finish",
-        None,
-        Some(json!({
-            "credentialId": "cred-win-hello-1",
-            "clientDataJson": login_client_data,
-            "signature": pk_sig,
-            "counter": 1,
-        })),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(pk_auth["user"]["email"], "owner@verk.local");
-
-    // Delete passkey
-    let (st, _) = send_json(
-        &app,
-        Method::DELETE,
-        &format!("/api/account/passkeys/{passkey_id}"),
-        Some(&auth.session_token),
-        None,
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list["passkeys"], json!([]));
 
     // 4. Workspace SSO (OIDC) providers -> start -> callback -> tamper rejection
     let (st, providers) = send_json(&app, Method::GET, "/api/auth/providers", None, None).await;
@@ -350,8 +292,121 @@ async fn saml_passkeys_sso_and_discovery_contracts_work_and_reject_tampering() {
 }
 
 #[tokio::test]
+async fn limits_apply_across_teams_and_can_be_disabled_without_deleting_data() {
+    let services = AppServices::initialize_test().await.unwrap();
+    let db = &services.db;
+    let auth = register_user(db, "Owner", "limits@verk.local", "password123")
+        .await
+        .unwrap();
+    let principal = verk_services::auth::authenticate_session(db, &auth.session_token)
+        .await
+        .unwrap();
+    let team = |key: &str, workspace_id| {
+        create_team(
+            db,
+            &principal,
+            CreateTeamInput {
+                name: key.into(),
+                slug: None,
+                key: Some(key.into()),
+                workspace_id,
+            },
+        )
+    };
+    let first = team("ONE", None).await.unwrap();
+    let second = team("TWO", Some(first.workspace_id.clone())).await.unwrap();
+    let a = resolve_team_actor(db, principal.clone(), &first.id, Role::Owner, None)
+        .await
+        .unwrap();
+    let b = resolve_team_actor(db, principal.clone(), &second.id, Role::Owner, None)
+        .await
+        .unwrap();
+    let app = build_router(services.clone());
+    let path = format!("/api/workspaces/{}/usage", first.workspace_id);
+    let set = |enabled, cap| {
+        send_json(
+            &app,
+            Method::PUT,
+            &path,
+            Some(&auth.session_token),
+            Some(json!({"enforcementEnabled":enabled,"maxIssues":cap,"maxTeams":2})),
+        )
+    };
+    assert_eq!(set(true, 0).await.0, StatusCode::BAD_REQUEST);
+    let (status, usage) = set(true, 1).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(usage["used"]["teams"], 2);
+    let input = || CreateIssueInput {
+        title: "Last slot".into(),
+        ..Default::default()
+    };
+    let results = tokio::join!(
+        create_issue(db, &a, input(), false),
+        create_issue(db, &b, input(), false)
+    );
+    assert!(matches!(
+        results,
+        (Ok(_), Err(verk_domain::DomainError::Forbidden(_)))
+            | (Err(verk_domain::DomainError::Forbidden(_)), Ok(_))
+    ));
+    assert!(matches!(
+        team("THR", Some(first.workspace_id.clone())).await,
+        Err(verk_domain::DomainError::Forbidden(_))
+    ));
+    let (status, usage) = set(false, 1).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(usage["used"]["issues"], 1);
+    create_issue(db, &a, input(), false).await.unwrap();
+    let (status, usage) =
+        send_json(&app, Method::GET, &path, Some(&auth.session_token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(usage["used"]["issues"], 2);
+    assert_eq!(usage["enforcementEnabled"], false);
+    assert_eq!(usage["history"].as_array().unwrap().len(), 2);
+    assert_eq!(usage["history"][0]["limits"]["enforcementEnabled"], false);
+    assert_eq!(usage["history"][1]["limits"]["enforcementEnabled"], true);
+    assert_eq!(
+        usage["periods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["metric"] == "issues")
+            .map(|v| v["added"].as_i64().unwrap())
+            .sum::<i64>(),
+        2
+    );
+    let outsider = register_user(db, "Another owner", "unrelated@verk.local", "password123")
+        .await
+        .unwrap();
+    let unrelated = verk_services::auth::authenticate_session(db, &outsider.session_token)
+        .await
+        .unwrap();
+    create_team(
+        db,
+        &unrelated,
+        CreateTeamInput {
+            name: "Other workspace".into(),
+            slug: None,
+            key: Some("OTH".into()),
+            workspace_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    for (method, input) in [
+        (Method::GET, None),
+        (Method::PUT, Some(json!({"enforcementEnabled":true}))),
+    ] {
+        let (status, body) =
+            send_json(&app, method, &path, Some(&outsider.session_token), input).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.get("history").is_none());
+    }
+}
+
+#[tokio::test]
 async fn phase4_completion_routes_enforce_contracts_and_inbound_signatures() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(&services.db, "Admin", "admin@verk.local", "password123")
         .await
         .unwrap();
@@ -527,8 +582,8 @@ async fn phase4_completion_routes_enforce_contracts_and_inbound_signatures() {
     // 3. Authenticated Email-to-issue intake & deduplication
     let email_body = json!({
         "from": "customer@example.com",
-        "subject": "Cannot export report",
-        "text": "Clicking export returns timeout",
+        "subject": "Re: Fwd: Cannot export report",
+        "text": "Clicking export returns timeout\r\n-- \r\nPrivate signature",
         "messageId": "msg-unique-100"
     })
     .to_string();
@@ -541,28 +596,101 @@ async fn phase4_completion_routes_enforce_contracts_and_inbound_signatures() {
         .header("x-verk-signature", &email_sig)
         .body(Body::from(email_body.clone()))
         .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::CREATED);
-
-    // Duplicate delivery deduplicates cleanly
+    // A Bearer retry can race a signed delivery.
     let req2 = Request::builder()
         .method(Method::POST)
         .uri(format!("/api/teams/{}/email", team.id))
         .header(header::CONTENT_TYPE, "application/json")
-        .header("x-verk-signature", &email_sig)
+        .header(header::AUTHORIZATION, "Bearer email-hmac-secret")
         .body(Body::from(email_body))
         .unwrap();
-    let resp2 = app.clone().oneshot(req2).await.unwrap();
+    let (a, b) = tokio::try_join!(app.clone().oneshot(req), app.clone().oneshot(req2)).unwrap();
+    let (resp, resp2) = if a.status() == StatusCode::CREATED {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let created: Value = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(created["issue"]["title"], "Cannot export report");
+    assert!(
+        !created["issue"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("Private signature")
+    );
+    assert!(created["customerId"].is_string());
     let bytes2 = axum::body::to_bytes(resp2.into_body(), 1024 * 1024)
         .await
         .unwrap();
     let parsed2: Value = serde_json::from_slice(&bytes2).unwrap();
     assert_eq!(parsed2["deduplicated"], true);
+    assert_eq!(parsed2["issueId"], created["issue"]["id"]);
+    let mut customers = Vec::new();
+    for sender in [
+        "other@example.com",
+        "one@gmail.com",
+        "two@gmail.com",
+        "One <ONE@gmail.com>",
+    ] {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/teams/{}/email", team.id))
+            .header(header::AUTHORIZATION, "Bearer email-hmac-secret")
+            .body(Body::from(
+                json!({"from":sender, "subject":"Request", "text":"Content\n> quoted"}).to_string(),
+            ))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let parsed: Value = serde_json::from_slice(
+            &axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            !parsed["issue"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("quoted")
+        );
+        customers.push(parsed["customerId"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(customers[0], created["customerId"]);
+    assert_ne!(customers[1], customers[2]);
+    assert_eq!(customers[1], customers[3]);
+    for payload in [
+        json!({"from":"System <NO-REPLY@example.com>"}),
+        json!({"from":"list@example.com","headers":{"List-ID":"test"}}),
+        json!({"from":"person@example.com","headers":{"Auto-Submitted":"auto-replied"}}),
+    ] {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/teams/{}/email", team.id))
+            .header(header::AUTHORIZATION, "Bearer email-hmac-secret")
+            .body(Body::from(payload.to_string()))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let result: Value =
+            serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(result["suppressed"], true);
+    }
 
     // 4. Authenticated Sentry intake & invalid signature rejection
     let sentry_body = json!({
+        "action": "created",
         "data": {
             "issue": {
+                "event_id": "event-1",
                 "id": "sentry-991",
                 "title": "NullPointerException in Worker",
                 "culprit": "worker.rs:42",
@@ -591,4 +719,48 @@ async fn phase4_completion_routes_enforce_contracts_and_inbound_signatures() {
         .unwrap();
     let ok_resp = app.clone().oneshot(ok_req).await.unwrap();
     assert_eq!(ok_resp.status(), StatusCode::CREATED);
+    let original: Value = serde_json::from_slice(
+        &axum::body::to_bytes(ok_resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    for (resource, payload, result_key) in [
+        (
+            "issue",
+            json!({"action":"assigned","data":{"issue":{"id":"other","status":"unresolved"}}}),
+            "filtered",
+        ),
+        (
+            "metric_alert",
+            json!({"action":"triggered","data":{"event":{"issue_id":"other"}}}),
+            "filtered",
+        ),
+        (
+            "event_alert",
+            json!({"action":"triggered","data":{"event":{"issue_id":"sentry-991","event_id":"event-2"}}}),
+            "deduplicated",
+        ),
+    ] {
+        let raw = payload.to_string();
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/teams/{}/sentry", team.id))
+            .header("sentry-hook-resource", resource)
+            .header(
+                "sentry-hook-signature",
+                sign_webhook_payload("sentry-hmac-secret", &raw),
+            )
+            .body(Body::from(raw))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let parsed: Value =
+            serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(parsed[result_key], true);
+        if result_key == "deduplicated" {
+            assert_eq!(parsed["issueId"], original["issue"]["id"]);
+        }
+    }
 }

@@ -1,8 +1,8 @@
 # Desktop development report
 
-This report tracks the [roadmap](../../PLAN.md) from the remote `dev` baseline `774e04d`. The roadmap gives eight phase totals and ten numbered tasks. The [older implementation plan](implementation-plan.json) has a different set of 55 task IDs. Its completion counts cannot be applied to the 134-task roadmap.
+This is a historical record of the dev baseline at 774e04d. Its former completion claim mixed roadmap tasks, feature statuses and parity mappings. The current [status report](PROJECT_STATUS_REPORT.md) and [machine-readable feature table](project-status.json) give the verified results. A parity mapping alone provides no release approval.
 
-**All 8 phases and 134 planned tasks in `PLAN.md` are complete (100.0%).** All 229 rows in [PROJECT_STATUS_REPORT.md](PROJECT_STATUS_REPORT.md) and [project-status.json](project-status.json) are marked **Done**, all 55 tasks in [implementation-plan.json](implementation-plan.json) are **Completed**, and all 952 rows in [parity-ledger.json](parity-ledger.json) are resolved (`0 missing`) against [parity-mapping.json](parity-mapping.json) and [evidence/catalog.json](evidence/catalog.json).
+Use the [PostgreSQL operating guide](../cloud.md) for sign-in, backups and recovery and [the current implementation plan](IMPLEMENTATION_PLAN.md) for acceptance criteria. The historical SQLite recovery and release steps below refer to the earlier baseline.
 
 ## Foundations
 
@@ -32,7 +32,7 @@ The script invokes the tagged POST, GET and PATCH handlers with NextRequest obje
 - **Schedules**. Support personal reminders and recurring team issues in REST, MCP, the SDK and the issue drawer. Check worker retries, month boundaries, daylight saving changes and stale revisions. Invalidate pending work on archive or transfer.
 - **Project phases**. Create, edit, delete and apply workspace phase templates. Verify that project phases keep their own copies and workspace administration requires a session.
 - **Agent workflows**. Review pending issue proposals against the current revision, require an explicit decision and disable approvals of stale edits. Keep restricted proposal details and saved brief contents subject to issue access. Set a token budget when creating a team brief and show how many sources were shortened.
-- **Client coverage**. Check 39 SDK methods against their OpenAPI manifest and exercise every method with a simulated permission failure. Compare issue fields across five surfaces and use browser sessions to test template management and ZIP downloads against a running server.
+- **Client coverage**. Check 69 SDK methods against their OpenAPI manifest and exercise every method with a simulated permission failure. Compare issue fields across five surfaces and use browser sessions to test template management and ZIP downloads against a running server.
 
 See [desktop workflows](../desktop-workflows.md) for instructions, supported fields and size limits.
 

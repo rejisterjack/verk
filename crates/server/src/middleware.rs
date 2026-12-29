@@ -7,6 +7,13 @@ use verk_domain::new_uuid;
 
 fn is_allowed_host(host: &str) -> bool {
     let trimmed = host.trim();
+    if let Some((_, port)) = trimmed.rsplit_once(':')
+        && !trimmed.ends_with(']')
+        && port != "23817"
+        && !(cfg!(debug_assertions) && matches!(port, "23818" | "23819"))
+    {
+        return false;
+    }
     if trimmed.is_empty() {
         return false;
     }
@@ -59,6 +66,9 @@ fn is_allowed_origin(origin: &str) -> bool {
     let Some(scheme) = uri.scheme_str() else {
         return false;
     };
+    if !is_allowed_host(authority.as_str()) {
+        return false;
+    }
     let host = authority.host().to_lowercase();
     match scheme.to_ascii_lowercase().as_str() {
         "http" => matches!(
@@ -76,11 +86,11 @@ fn is_allowed_origin(origin: &str) -> bool {
 /// 2. Rejects cross-site `Origin` headers (blocks arbitrary websites reaching localhost:23817).
 /// 3. Attaches `X-Request-Id` and strict security response headers.
 pub async fn local_security_middleware(req: Request<Body>, next: Next) -> Response {
-    if let Some(host) = req
-        .headers()
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        && !is_allowed_host(host)
+    if req.headers().get_all(header::HOST).iter().count() > 1
+        || req
+            .headers()
+            .get(header::HOST)
+            .is_some_and(|v| !v.to_str().is_ok_and(is_allowed_host))
     {
         return (
             StatusCode::FORBIDDEN,
@@ -92,11 +102,11 @@ pub async fn local_security_middleware(req: Request<Body>, next: Next) -> Respon
             .into_response();
     }
 
-    if let Some(origin) = req
-        .headers()
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        && !is_allowed_origin(origin)
+    if req.headers().get_all(header::ORIGIN).iter().count() > 1
+        || req
+            .headers()
+            .get(header::ORIGIN)
+            .is_some_and(|v| !v.to_str().is_ok_and(is_allowed_origin))
     {
         return (
             StatusCode::FORBIDDEN,
@@ -140,7 +150,12 @@ mod tests {
     #[test]
     fn origin_validation_rejects_prefix_and_userinfo_spoofs() {
         assert!(is_allowed_origin("http://localhost:23817"));
-        assert!(is_allowed_origin("http://127.0.0.1:23818"));
+        assert_eq!(
+            is_allowed_origin("http://127.0.0.1:23818"),
+            cfg!(debug_assertions)
+        );
+        assert!(!is_allowed_origin("http://127.0.0.1:5999"));
+        assert!(!is_allowed_host("localhost:65536"));
         assert!(is_allowed_origin("http://tauri.localhost"));
         assert!(is_allowed_origin("https://tauri.localhost"));
         assert!(is_allowed_origin("tauri://localhost"));

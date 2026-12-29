@@ -10,10 +10,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Test plan and release evidence validators
+        run: bun test scripts/read-plan.test.ts scripts/release-workflow.test.ts scripts/evidence.test.ts scripts/package-inputs.test.ts scripts/installer-matrix.test.ts
+      - name: Reconcile the tagged source with the legacy inventory
+        run: |
+          bun scripts/check-reference-inventory.mts
+          bun scripts/compare-schema.mts
+          bun test scripts/compare-schema.test.ts
+      - name: Install SDK type checker
+        working-directory: sdk
+        run: bun install --frozen-lockfile
       - name: Verify generated contracts and status coverage
         run: bun run contracts:check
 
@@ -47,6 +60,18 @@ jobs:
   auth-migration-hardening:
     needs: contracts
     runs-on: ubuntu-latest
+    env:
+      VERK_TEST_DATABASE_URL: postgresql://verk_test:verk_test@127.0.0.1:5432/verk_test?sslmode=disable
+      RUST_TEST_THREADS: "2"
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: verk_test
+          POSTGRES_PASSWORD: verk_test
+          POSTGRES_DB: verk_test
+        ports: ["5432:5432"]
+        options: --health-cmd="pg_isready -U verk_test" --health-interval=5s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -54,10 +79,25 @@ jobs:
         run: cargo test -p verk-server --test authorization_matrix --test security_audit --test hardening --test phase4_completion_contract --test perf_budget
       - name: Run synthetic desktop upgrade contracts
         run: cargo test -p verk-db --test migration_upgrade
+      - name: Measure ranked search and list queries with 100k issues and 1M activities
+        run: cargo test -p verk-server --test perf_budget postgres_target_scale -- --ignored --nocapture
 
   browser-journey:
     needs: client-surfaces
     runs-on: ubuntu-latest
+    env:
+      VERK_E2E_USE_BUILT_CLI: "1"
+      VERK_TEST_DATABASE_URL: postgresql://verk_test:verk_test@127.0.0.1:5432/verk_test?sslmode=disable
+      RUST_TEST_THREADS: "2"
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: verk_test
+          POSTGRES_PASSWORD: verk_test
+          POSTGRES_DB: verk_test
+        ports: ["5432:5432"]
+        options: --health-cmd="pg_isready -U verk_test" --health-interval=5s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -70,6 +110,8 @@ jobs:
       - name: Install Chromium
         working-directory: ui
         run: bunx playwright install --with-deps chromium
+      - name: Compile the test server before starting the browser timeout
+        run: cargo build --locked -p verk-cli
       - name: Run deterministic browser journey
         working-directory: ui
         run: bun run test:e2e
@@ -90,10 +132,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        postgres: [16, 17]
+    runs-on: ubuntu-latest
+    env:
+      VERK_TEST_DATABASE_URL: postgresql://verk_test:verk_test@127.0.0.1:5432/verk_test?sslmode=disable
+      RUST_TEST_THREADS: "2"
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}-alpine
+        env:
+          POSTGRES_USER: verk_test
+          POSTGRES_PASSWORD: verk_test
+          POSTGRES_DB: verk_test
+        ports: ["5432:5432"]
+        options: --health-cmd="pg_isready -U verk_test" --health-interval=5s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Verify the migrated PostgreSQL catalog against the reference
+        run: bun scripts/compare-postgres.mts
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
@@ -141,6 +203,8 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run build
+      - name: Inspect desktop resource inputs
+        run: bun scripts/package-inputs.mts
       - name: Check native host and contracts
         run: |
           cargo check -p verk-desktop

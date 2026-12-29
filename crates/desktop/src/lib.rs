@@ -16,11 +16,12 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::oneshot;
 use tracing::{info, warn};
-use verk_services::operations::create_backup;
+use verk_services::backup::create_backup;
 use verk_services::{AppConfig, AppServices};
 
 pub struct DesktopState {
-    pub services: AppServices,
+    pub services: Arc<std::sync::OnceLock<AppServices>>,
+    pub config: AppConfig,
     pub run_in_background: Arc<AtomicBool>,
     pub server_url: String,
 }
@@ -78,8 +79,6 @@ pub fn wait_for_server(port: u16, attempts: usize, delay: std::time::Duration) -
     false
 }
 
-pub use verk_services::operations::{apply_pending_restore, pending_restore_path};
-
 fn is_os_system_symlink(path: &Path) -> bool {
     // On macOS, /var -> private/var, /tmp -> private/tmp, and /etc -> private/etc are OS-managed
     // top-level symlinks (including std::env::temp_dir() under /var/folders). Allow those root
@@ -131,11 +130,11 @@ pub fn write_mcp_client_config(
     if !existing.is_object() {
         return Err("Existing MCP configuration must be a JSON object".to_string());
     }
-    if existing
-        .get("mcpServers")
-        .and_then(|value| value.as_object())
-        .is_none()
-    {
+    if let Some(servers) = existing.get("mcpServers") {
+        if !servers.is_object() || servers.get("verk").is_some_and(|value| !value.is_object()) {
+            return Err("Existing MCP configuration contains invalid server settings".into());
+        }
+    } else {
         existing["mcpServers"] = serde_json::json!({});
     }
     existing["mcpServers"]["verk"] = if api_key.trim().is_empty() {
@@ -184,11 +183,46 @@ pub fn route_from_deep_link(url: &str) -> String {
         }
         return "/".into();
     }
+    let (trimmed, suffix) = trimmed.split_at(trimmed.find(['?', '#']).unwrap_or(trimmed.len()));
     if trimmed.starts_with('/')
-        || trimmed.contains(['?', '#', '%', '\\'])
-        || trimmed
-            .split('/')
-            .any(|segment| matches!(segment, "." | ".."))
+        || trimmed.len() + suffix.len() > 4096
+        || !trimmed
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'/'))
+        || trimmed.contains("//")
+        || suffix.contains(['\\', '\r', '\n'])
+        || suffix.chars().any(char::is_control)
+    {
+        return "/".into();
+    }
+    let (query, fragment) = suffix.split_once('#').unwrap_or((suffix, ""));
+    if !fragment
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return "/".into();
+    }
+    if !query.is_empty()
+        && !query.trim_start_matches('?').split('&').all(|pair| {
+            pair.split_once('=').is_some_and(|(key, val)| {
+                matches!(
+                    key,
+                    "issue"
+                        | "project"
+                        | "document"
+                        | "view"
+                        | "cycle"
+                        | "initiative"
+                        | "tab"
+                        | "priority"
+                        | "status"
+                        | "mode"
+                ) && !val.is_empty()
+                    && val
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            })
+        })
     {
         return "/".into();
     }
@@ -204,12 +238,25 @@ pub fn route_from_deep_link(url: &str) -> String {
             && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
             && number.parse::<u64>().is_ok_and(|n| n > 0)
         {
-            return format!("/resolve/issue/{ident}");
+            return format!("/resolve/issue/{ident}{suffix}");
         }
         return "/".into();
     }
-    if trimmed.starts_with("t/") {
-        format!("/{trimmed}")
+    let segments: Vec<_> = trimmed.split('/').collect();
+    if matches!(
+        segments.as_slice(),
+        ["t", _, _, ..]
+            | ["w", _]
+            | ["w", _, "knowledge", ..]
+            | [
+                _,
+                "team" | "project" | "document" | "issue" | "cycle" | "view" | "initiative",
+                _,
+                ..
+            ]
+    ) && segments[0] != "api"
+    {
+        format!("/{trimmed}{suffix}")
     } else {
         "/".into()
     }
@@ -229,6 +276,7 @@ fn open_main_window(app: &AppHandle, server_url: &str) {
     if let Ok(parsed) = server_url.parse() {
         let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
             .title("Verk")
+            .disable_drag_drop_handler()
             .inner_size(1200.0, 800.0)
             .center();
         #[cfg(target_os = "windows")]
@@ -269,14 +317,14 @@ fn open_external_url(url: &str) {
     #[cfg(target_os = "macos")]
     let result = std::process::Command::new("open").arg(url).spawn();
     #[cfg(target_os = "windows")]
-    let result = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
+    let result = std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", url])
         .spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
     let result = std::process::Command::new("xdg-open").arg(url).spawn();
 
     if let Err(error) = result {
-        warn!(%error, %url, "Could not open external URL");
+        warn!(%error, "Could not open external URL");
     }
 }
 
@@ -495,10 +543,13 @@ async fn get_desktop_status(
     Ok(DesktopStatus {
         version: env!("CARGO_PKG_VERSION"),
         server_url: state.server_url.clone(),
-        data_dir: state.services.config.data_dir.display().to_string(),
+        data_dir: state.config.data_dir.display().to_string(),
         run_in_background: state.run_in_background.load(Ordering::Relaxed),
         autostart_enabled,
-        keyring_available: state.services.secrets.keyring_available(),
+        keyring_available: state
+            .services
+            .get()
+            .is_some_and(|s| s.secrets.keyring_available()),
     })
 }
 
@@ -520,6 +571,35 @@ async fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
         mgr.disable().map_err(|e| e.to_string())?;
     }
     Ok(enabled)
+}
+
+#[tauri::command]
+fn enable_inbox_alerts(app: AppHandle) -> Result<bool, String> {
+    app.notification()
+        .request_permission()
+        .map(|p| p == tauri_plugin_notification::PermissionState::Granted)
+        .map_err(|_| "Could not request permission to send alerts".to_owned())
+}
+
+#[tauri::command]
+fn notify_inbox(app: AppHandle, ticket: String) -> Result<(), String> {
+    if ticket.len() != 36 || !ticket.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return Err("Invalid alert reference".into());
+    }
+    let notifications = app.notification();
+    if !matches!(
+        notifications.permission_state(),
+        Ok(tauri_plugin_notification::PermissionState::Granted)
+    ) {
+        return Err("Desktop alerts are disabled".into());
+    }
+    notifications
+        .builder()
+        .title("Verk")
+        .body("New activity in your inbox")
+        .extra("ticket", ticket)
+        .show()
+        .map_err(|_| "Could not show a desktop alert".to_owned())
 }
 
 #[tauri::command]
@@ -548,6 +628,7 @@ async fn open_new_window(
     let parsed = full.parse().map_err(|e| format!("Invalid URL: {e}"))?;
     let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(parsed))
         .title(title.unwrap_or_else(|| "Verk".to_string()))
+        .disable_drag_drop_handler()
         .inner_size(1200.0, 800.0)
         .center();
     #[cfg(target_os = "windows")]
@@ -563,6 +644,27 @@ async fn open_quick_capture(app: AppHandle, state: State<'_, DesktopState>) -> R
 }
 
 #[tauri::command]
+async fn open_passkey_browser(token: String) -> Result<bool, String> {
+    if token.len() != 58 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid passkey handoff".into());
+    }
+    let destination = format!("http://localhost:23817/passkey-browser#{token}");
+    #[cfg(target_os = "windows")]
+    let result = std::process::Command::new("explorer.exe")
+        .arg(destination)
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(destination).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open")
+        .arg(destination)
+        .spawn();
+    result
+        .map(|_| true)
+        .map_err(|_| "Could not launch the passkey browser".into())
+}
+
+#[tauri::command]
 async fn open_external_link(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     if !trimmed.starts_with("https://") {
@@ -572,49 +674,14 @@ async fn open_external_link(url: String) -> Result<(), String> {
     Ok(())
 }
 
-const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/rejisterjack/verk/releases/latest";
 const GITHUB_RELEASE_DOWNLOAD_PREFIX: &str =
     "https://github.com/rejisterjack/verk/releases/download/";
-const MAX_UPDATE_BYTES: u64 = 250 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GitHubReleaseAsset {
     pub name: String,
     pub browser_download_url: String,
     pub size: u64,
-}
-
-#[derive(Debug, Deserialize)]
-struct GitHubLatestRelease {
-    tag_name: String,
-    name: Option<String>,
-    body: Option<String>,
-    html_url: String,
-    published_at: Option<String>,
-    assets: Vec<GitHubReleaseAsset>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppUpdateInfo {
-    pub update_available: bool,
-    pub current_version: String,
-    pub latest_version: String,
-    pub release_name: String,
-    pub notes: String,
-    pub published_at: Option<String>,
-    pub release_url: String,
-    pub download_url: Option<String>,
-    pub asset_name: Option<String>,
-    pub asset_size: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateProgressPayload {
-    downloaded: u64,
-    total: Option<u64>,
-    percent: Option<u8>,
 }
 
 pub fn parse_semver_triplet(raw: &str) -> Option<(u64, u64, u64)> {
@@ -710,229 +777,38 @@ pub fn select_platform_asset<'a>(
 }
 
 #[tauri::command]
-async fn check_app_update() -> Result<AppUpdateInfo, String> {
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .user_agent(format!("Verk-Desktop/{current}"))
-        .build()
-        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
-
-    let response = client
-        .get(GITHUB_RELEASES_API)
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|e| format!("Could not reach GitHub Releases: {e}"))?;
-
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(AppUpdateInfo {
-            update_available: false,
-            current_version: current.clone(),
-            latest_version: current,
-            release_name: "No published release yet".to_string(),
-            notes: String::new(),
-            published_at: None,
-            release_url: "https://github.com/rejisterjack/verk/releases".to_string(),
-            download_url: None,
-            asset_name: None,
-            asset_size: None,
-        });
-    }
-
-    if !response.status().is_success() {
-        return Err(format!(
-            "GitHub Releases returned HTTP {}",
-            response.status().as_u16()
-        ));
-    }
-
-    let release: GitHubLatestRelease = response
-        .json()
-        .await
-        .map_err(|e| format!("Invalid GitHub Releases payload: {e}"))?;
-
-    let latest_clean = release
-        .tag_name
-        .trim()
-        .trim_start_matches(['v', 'V'])
-        .to_string();
-    let update_available = is_newer_version(&current, &latest_clean);
-    let asset = select_platform_asset(&release.assets, std::env::consts::OS);
-
-    Ok(AppUpdateInfo {
-        update_available,
-        current_version: current,
-        latest_version: latest_clean.clone(),
-        release_name: release
-            .name
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| format!("Verk v{latest_clean}")),
-        notes: release.body.unwrap_or_default(),
-        published_at: release.published_at,
-        release_url: release.html_url,
-        download_url: asset.map(|a| a.browser_download_url.clone()),
-        asset_name: asset.map(|a| a.name.clone()),
-        asset_size: asset.map(|a| a.size),
-    })
-}
-
-#[tauri::command]
-async fn download_app_update(
-    app: AppHandle,
+async fn export_recovery_key(
+    handle: AppHandle,
     state: State<'_, DesktopState>,
-    download_url: String,
-    asset_name: String,
-) -> Result<String, String> {
-    validate_github_release_download_url(&download_url)?;
-    validate_update_asset_name(&asset_name)?;
-
-    // Preserve pre-upgrade SQLite backup invariant before applying any update.
-    create_backup(
-        &state.services.db,
-        &state.services.config.backups_dir,
-        "pre-upgrade",
-    )
-    .await
-    .map_err(|e| format!("Pre-update backup failed: {e}"))?;
-
-    let updates_dir = state.services.config.data_dir.join("updates");
-    std::fs::create_dir_all(&updates_dir).map_err(|e| e.to_string())?;
-    let part_path = updates_dir.join(format!("{asset_name}.part"));
-    let final_path = updates_dir.join(&asset_name);
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(300))
-        .user_agent(format!("Verk-Desktop/{}", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
-
-    let mut response = client
-        .get(&download_url)
-        .send()
+) -> Result<bool, String> {
+    use std::io::Write;
+    use tauri_plugin_dialog::DialogExt;
+    let app = state.services.get().ok_or("Connect a workspace first")?;
+    let Some(target) = handle
+        .dialog()
+        .file()
+        .set_title("Save private Verk recovery key")
+        .set_file_name("verk-recovery-key.txt")
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = target.into_path().map_err(|_| "Select a local file")?;
+    let key = verk_services::cloud::recovery_key(app)
         .await
-        .map_err(|e| format!("Download failed: {e}"))?;
-
-    if !response.status().is_success() {
-        return Err(format!(
-            "Installer download returned HTTP {}",
-            response.status().as_u16()
-        ));
-    }
-
-    let total = response.content_length();
-    if let Some(len) = total
-        && len > MAX_UPDATE_BYTES
+        .map_err(|_| "Unlock your saved device first")?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
     {
-        return Err("Update installer exceeds maximum allowed size".to_string());
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
-
-    let mut file = std::fs::File::create(&part_path).map_err(|e| e.to_string())?;
-    let mut downloaded: u64 = 0;
-    let mut last_percent: Option<u8> = None;
-
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| format!("Interrupted download: {e}"))?
-    {
-        downloaded = downloaded.saturating_add(chunk.len() as u64);
-        if downloaded > MAX_UPDATE_BYTES {
-            let _ = std::fs::remove_file(&part_path);
-            return Err("Update installer exceeds maximum allowed size".to_string());
-        }
-        file.write_all(&chunk).map_err(|e| e.to_string())?;
-        let percent = total
-            .filter(|&t| t > 0)
-            .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8);
-        if percent != last_percent || total.is_none() {
-            last_percent = percent;
-            let _ = app.emit(
-                "verk://update-progress",
-                UpdateProgressPayload {
-                    downloaded,
-                    total,
-                    percent,
-                },
-            );
-        }
-    }
-    file.flush().map_err(|e| e.to_string())?;
-    drop(file);
-
-    if final_path.exists() {
-        let _ = std::fs::remove_file(&final_path);
-    }
-    std::fs::rename(&part_path, &final_path).map_err(|e| e.to_string())?;
-    let _ = app.emit(
-        "verk://update-progress",
-        UpdateProgressPayload {
-            downloaded,
-            total: Some(downloaded),
-            percent: Some(100),
-        },
-    );
-
-    Ok(final_path.display().to_string())
-}
-
-#[tauri::command]
-async fn install_downloaded_update(
-    app: AppHandle,
-    state: State<'_, DesktopState>,
-    installer_path: String,
-) -> Result<(), String> {
-    let updates_dir = state.services.config.data_dir.join("updates");
-    let canonical_dir = std::fs::canonicalize(&updates_dir)
-        .map_err(|_| "Update directory does not exist".to_string())?;
-    let canonical_installer = std::fs::canonicalize(&installer_path)
-        .map_err(|_| "Downloaded update installer was not found".to_string())?;
-    if !canonical_installer.starts_with(&canonical_dir) || !canonical_installer.is_file() {
-        return Err("Refusing to execute installer outside Verk updates directory".to_string());
-    }
-
-    let filename = canonical_installer
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| "Invalid installer path".to_string())?;
-    validate_update_asset_name(filename)?;
-
-    #[cfg(target_os = "windows")]
-    {
-        if filename.to_ascii_lowercase().ends_with(".msi") {
-            std::process::Command::new("msiexec")
-                .arg("/i")
-                .arg(&canonical_installer)
-                .arg("/passive")
-                .spawn()
-                .map_err(|e| format!("Failed to launch MSI installer: {e}"))?;
-        } else {
-            // NSIS passive mode updates Verk in-place without tedious wizard clicks.
-            std::process::Command::new(&canonical_installer)
-                .arg("/P")
-                .spawn()
-                .map_err(|e| format!("Failed to launch setup installer: {e}"))?;
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&canonical_installer)
-            .spawn()
-            .map_err(|e| format!("Failed to open DMG installer: {e}"))?;
-    }
-
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&canonical_installer)
-            .spawn()
-            .map_err(|e| format!("Failed to open installer: {e}"))?;
-    }
-
-    app.exit(0);
-    Ok(())
+    let mut file = opts.open(path).map_err(|_| "Choose a new private file")?;
+    file.write_all(key.as_bytes())
+        .and_then(|_| file.sync_all())
+        .map_err(|_| "Could not save the key")?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -940,9 +816,10 @@ async fn trigger_local_backup(
     state: State<'_, DesktopState>,
     pre_upgrade: Option<bool>,
 ) -> Result<serde_json::Value, String> {
+    let app = state.services.get().ok_or("Connect a workspace first")?;
     create_backup(
-        &state.services.db,
-        &state.services.config.backups_dir,
+        app,
+        None,
         if pre_upgrade.unwrap_or(false) {
             "pre-upgrade"
         } else {
@@ -953,33 +830,9 @@ async fn trigger_local_backup(
     .map_err(|e| e.to_string())
 }
 
-/// Phase 7 Rollback Command: finds the most recent `pre-upgrade` SQLite backup, verifies its
-/// integrity, and restores it safely (keeping a safety copy of the current DB).
 #[tauri::command]
-async fn rollback_last_upgrade(state: State<'_, DesktopState>) -> Result<String, String> {
-    let dir = &state.services.config.backups_dir;
-    let mut candidates: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("verk-backup-pre-upgrade-") && n.ends_with(".db"))
-        })
-        .collect();
-    candidates.sort();
-    let latest = candidates
-        .pop()
-        .ok_or_else(|| "No pre-upgrade backup found to roll back to".to_string())?;
-    let pending = pending_restore_path(&state.services.config.db_path);
-    let staged = verk_services::operations::restore_backup(&latest, &pending)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(format!(
-        "Verified rollback staged at {}. Restart Verk to apply it.",
-        staged.display()
-    ))
+async fn rollback_last_upgrade() -> Result<String, String> {
+    Err("Restore a verified .verkbackup into a fresh database with verk restore.".into())
 }
 
 /// One-click MCP configuration installer for Cursor, Claude Desktop, Codex, VS Code, Windsurf.
@@ -993,24 +846,29 @@ async fn setup_mcp_client(
 ) -> Result<String, String> {
     let home = directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
+        .ok_or("Could not locate the user home directory")?;
+    let host = verk_services::mcp_hosts::McpHost::parse(&client).map_err(|e| e.to_string())?;
+    let target = host.config_path(&home);
+    let outcome = verk_services::mcp_hosts::install_host_config_at(
+        host,
+        &target,
+        &state.server_url,
+        api_key.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(outcome.target.display().to_string())
+}
 
-    let target = match client.to_lowercase().as_str() {
-        "cursor" => home.join(".cursor").join("mcp.json"),
-        "claude" => home.join(".claude").join("mcp.json"),
-        "claude-code" => home.join(".claude.json"),
-        "codex" => home.join(".codex").join("mcp.json"),
-        "vscode" => home.join(".vscode").join("mcp.json"),
-        "windsurf" => home
-            .join(".codeium")
-            .join("windsurf")
-            .join("mcp_config.json"),
-        "postqode" => home.join(".postqode").join("mcp.json"),
-        other => return Err(format!("Unsupported MCP client: {other}")),
-    };
-
-    write_mcp_client_config(&target, &state.server_url, api_key.as_deref().unwrap_or(""))?;
-    Ok(target.display().to_string())
+#[tauri::command]
+async fn rollback_mcp_client(client: String) -> Result<String, String> {
+    let home = directories::BaseDirs::new()
+        .map(|b| b.home_dir().to_path_buf())
+        .ok_or("Could not locate the user home directory")?;
+    let host = verk_services::mcp_hosts::McpHost::parse(&client).map_err(|e| e.to_string())?;
+    let target = host.config_path(&home);
+    let restored =
+        verk_services::mcp_hosts::rollback_host_config_at(&target).map_err(|e| e.to_string())?;
+    Ok(restored.display().to_string())
 }
 
 /// Writes the canonical Verk AI Agent skill bundle (`SKILL.md` + `references/*.md` + `agents/openai.yaml`)
@@ -1064,7 +922,7 @@ pub fn write_verk_skill_bundle(target_dir: &Path) -> Result<usize, String> {
 async fn install_verk_skill(target: String) -> Result<String, String> {
     let home = directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
+        .ok_or("Could not locate the user home directory")?;
 
     let dest = match target.to_lowercase().as_str() {
         "cursor" => home.join(".cursor").join("skills").join("verk"),
@@ -1090,15 +948,8 @@ pub fn run() {
     let runtime = tokio::runtime::Runtime::new().expect("Failed to start Tokio runtime");
     let mut config = AppConfig::from_env();
     config.host = "127.0.0.1".to_string();
-    match runtime.block_on(apply_pending_restore(&config.db_path)) {
-        Ok(Some(safety)) => info!(path = %safety.display(), "Applied pending offline rollback"),
-        Ok(None) => {}
-        Err(error) => {
-            warn!(%error, "Pending rollback could not be applied; refusing to start");
-            return;
-        }
-    }
-    let server_url = format!("http://127.0.0.1:{}", config.port);
+    // WebAuthn requires a DNS relying party. The listener remains IPv4 loopback only.
+    let server_url = format!("http://localhost:{}", config.port);
     let app_dir = std::env::var_os("APPDIR").map(PathBuf::from);
     let bundled_ui = std::env::current_exe()
         .ok()
@@ -1106,50 +957,28 @@ pub fn run() {
     if let Some(dir) = bundled_ui {
         config.ui_dist_dir = Some(dir);
     }
-    let server_port = config.port;
-    let version_marker = config.data_dir.join(".verk-version");
-    let current_ver = env!("CARGO_PKG_VERSION");
-    let upgrading = std::fs::read_to_string(&version_marker)
-        .ok()
-        .as_deref()
-        .map(str::trim)
-        != Some(current_ver);
-    if upgrading
-        && config.db_path.try_exists().unwrap_or(true)
-        && let Err(error) = runtime.block_on(verk_services::operations::snapshot_before_upgrade(
-            &config.db_path,
-            &config.backups_dir,
-        ))
-    {
-        warn!(%error, "Pre-upgrade backup failed; refusing to migrate");
-        return;
-    }
-    let services = runtime
-        .block_on(AppServices::initialize(config))
-        .expect("Failed to initialize Verk services");
-    if upgrading && let Err(error) = std::fs::write(&version_marker, current_ver) {
-        warn!(%error, "Could not persist desktop version marker");
-    }
-
+    let listener = match runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:23817")) {
+        Ok(listener) => listener,
+        Err(_) => {
+            warn!("Verk could not acquire the loopback port");
+            return;
+        }
+    };
+    let setup = verk_server::setup::Setup::new(config.clone());
+    let setup_fragment = setup.fragment();
+    let services = setup.app.clone();
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-    let srv_services = services.clone();
     runtime.spawn(async move {
-        if let Err(e) = verk_server::serve(srv_services, async move {
-            let _ = shutdown_rx.await;
-        })
-        .await
+        if setup
+            .serve(listener, async move {
+                let _ = shutdown_rx.await;
+            })
+            .await
+            .is_err()
         {
-            warn!(error = %e, "Embedded Verk server stopped with error");
+            warn!("Embedded Verk server stopped");
         }
     });
-
-    if !wait_for_server(server_port, 100, std::time::Duration::from_millis(50)) {
-        warn!(
-            server_port,
-            "Embedded Verk server did not become ready; refusing to open the desktop shell"
-        );
-        return;
-    }
 
     let run_in_background = Arc::new(AtomicBool::new(true));
     let bg_for_window = run_in_background.clone();
@@ -1157,6 +986,7 @@ pub fn run() {
     let url_for_shortcut = server_url.clone();
 
     let desktop_state = DesktopState {
+        config,
         services,
         run_in_background,
         server_url: server_url.clone(),
@@ -1198,7 +1028,16 @@ pub fn run() {
                 .first()
                 .cloned()
                 .ok_or("Missing main window config")?;
-            main_window.url = WebviewUrl::External(url_for_tray.parse()?);
+            let initial = std::env::args_os()
+                .skip(1)
+                .find_map(|arg| {
+                    arg.to_str()
+                        .filter(|arg| arg.starts_with("verk://"))
+                        .map(route_from_deep_link)
+                })
+                .unwrap_or_else(|| "/".into());
+            main_window.url =
+                WebviewUrl::External(format!("{url_for_tray}{initial}{setup_fragment}").parse()?);
             #[cfg(target_os = "windows")]
             {
                 // On Windows, render a unified single-row VS Code-style titlebar + menu inside
@@ -1211,6 +1050,18 @@ pub fn run() {
             if let Err(e) = app.global_shortcut().register("CmdOrCtrl+Shift+V") {
                 warn!(error = %e, "Could not register global quick-capture shortcut");
             }
+
+            let alert_app = app.handle().clone();
+            app.notification().on_action(move |action| {
+                if action.action_id() == "tap"
+                    && let Some(ticket) = action
+                        .notification()
+                        .and_then(|n| n.extra().get("ticket"))
+                        .and_then(serde_json::Value::as_str)
+                {
+                    emit_to_main(&alert_app, "verk://inbox-alert", ticket);
+                }
+            })?;
 
             // Deep link handler (`verk://...`)
             let handle_for_dl = app.handle().clone();
@@ -1277,11 +1128,12 @@ pub fn run() {
                 "menu-new-window" => open_main_window(app, &url_menu),
                 "menu-quick-capture" => open_quick_capture_window(app, &url_menu),
                 "menu-backup" => {
-                    if let Some(st) = app.try_state::<DesktopState>() {
-                        let db = st.services.db.clone();
-                        let dir = st.services.config.backups_dir.clone();
+                    if let Some(app) = app
+                        .try_state::<DesktopState>()
+                        .and_then(|s| s.services.get().cloned())
+                    {
                         tauri::async_runtime::spawn(async move {
-                            let _ = create_backup(&db, &dir, "menu").await;
+                            let _ = create_backup(&app, None, "menu").await;
                         });
                     }
                 }
@@ -1320,16 +1172,18 @@ pub fn run() {
             set_background_mode,
             set_autostart,
             send_native_notification,
+            enable_inbox_alerts,
+            notify_inbox,
             open_new_window,
             open_quick_capture,
             trigger_local_backup,
+            export_recovery_key,
             rollback_last_upgrade,
             setup_mcp_client,
+            rollback_mcp_client,
             install_verk_skill,
+            open_passkey_browser,
             open_external_link,
-            check_app_update,
-            download_app_update,
-            install_downloaded_update,
         ])
         .run(tauri::generate_context!());
 
@@ -1349,10 +1203,25 @@ mod tests {
         for invalid in [
             "verk:////other.host",
             "verk://t/../api",
+            "verk://api/team/id",
+            "verk://t/acme/docs?document=../private",
+            "verk://t/acme/%2e%2e/api",
             "verk://issue/ENG-2?redirect=elsewhere",
             "https://other.host",
         ] {
             assert_eq!(route_from_deep_link(invalid), "/");
+        }
+        for path in [
+            "t/acme/docs?document=doc-1#intro",
+            "acme/project/p1?mode=detail",
+            "w/acme/knowledge/doc-1",
+            "acme/view/v1",
+            "acme/team/ENG/board?priority=HIGH",
+        ] {
+            assert_eq!(
+                route_from_deep_link(&format!("verk://{path}")),
+                format!("/{path}")
+            );
         }
         assert_eq!(route_from_deep_link("verk://new"), "/quick-capture");
         assert_eq!(

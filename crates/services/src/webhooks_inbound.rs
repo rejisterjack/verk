@@ -143,15 +143,91 @@ async fn link_merge_requests(
     let mut completed = 0;
     for (key, number) in keys {
         let mut tx = db.begin_write().await?;
-        let matches: Vec<(String,String,bool)> = sqlx::query_as(r#"
-            SELECT i."id", i."teamId", CASE WHEN ? = 'github_pr' THEN t."githubMergeCompletes" ELSE 1 END
-            FROM "Issue" i JOIN "Team" t ON t."id"=i."teamId"
-            WHERE upper(t."key") = ? AND i."number" = ? AND i."archivedAt" IS NULL
-            AND (nullif(CASE WHEN ? = 'github_pr' THEN t."githubRepo" ELSE t."gitlabProject" END, '') IS NULL
-              OR lower(CASE WHEN ? = 'github_pr' THEN t."githubRepo" ELSE t."gitlabProject" END) = lower(?))
-            LIMIT 2"#)
-            .bind(kind).bind(&key).bind(number).bind(kind).bind(kind).bind(repository)
-            .fetch_all(tx.conn()).await.map_err(|e| DomainError::Internal(e.to_string()))?;
+        let matches: Vec<(String, String, bool)> = if kind == "github_pr" {
+            let Some(repo_name) = repository.map(str::trim).filter(|r| !r.is_empty()) else {
+                tx.rollback().await?;
+                continue;
+            };
+            // Reconcile GitHub desktop connections: require a verified mapped GitHubRepository
+            // (and active connected state — never let a legacy webhook bypass pause or revocation!).
+            // When a workspace has no GitHubConnection at all, require an explicit non-empty Team.githubRepo match.
+            sqlx::query_as(
+                r#"
+                SELECT i."id", i."teamId",
+                       CASE WHEN EXISTS(SELECT 1 FROM "GitHubConnection" c WHERE c."workspaceId" = t."workspaceId")
+                            THEN COALESCE((SELECT p."enableMergedCompletion" <> 0 AND p."killSwitch" = 0 FROM "GitHubTeamPolicy" p WHERE p."teamId" = t."id"), false)
+                            ELSE t."githubMergeCompletes" <> 0
+                       END
+                FROM "Issue" i
+                JOIN "Team" t ON t."id" = i."teamId"
+                WHERE upper(t."key") = $1
+                  AND i."number" = $2
+                  AND i."archivedAt" IS NULL
+                  AND (
+                      EXISTS (
+                          SELECT 1
+                          FROM "GitHubRepository" r
+                          JOIN "GitHubConnection" c ON c."id" = r."connectionId"
+                          WHERE r."teamId" = t."id"
+                            AND r."enabled" = 1
+                            AND r."ownerTransferPending" = 0
+                            AND c."state" = 'connected'
+                            AND lower(r."fullName") = lower($3)
+                            AND (r."projectId" IS NULL OR r."projectId" = i."projectId")
+                      )
+                      OR (
+                          NOT EXISTS (SELECT 1 FROM "GitHubConnection" c WHERE c."workspaceId" = t."workspaceId")
+                          AND nullif(trim(t."githubRepo"), '') IS NOT NULL
+                          AND lower(t."githubRepo") = lower($3)
+                      )
+                  )
+                LIMIT 2
+                "#,
+            )
+            .bind(&key)
+            .bind(number)
+            .bind(repo_name)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?
+        } else {
+            // Reconcile GitLab webhooks with ScmConnection/ScmRepository when GitLab Desktop
+            // is connected (preventing paused/revoked bypass), while keeping standalone legacy
+            // GitLab webhook behavior intact when no ScmConnection exists for the workspace.
+            sqlx::query_as(
+                r#"
+                SELECT i."id", i."teamId",
+                       CASE WHEN EXISTS(SELECT 1 FROM "ScmConnection" c WHERE c."workspaceId" = t."workspaceId" AND c."provider" = 'gitlab')
+                            THEN COALESCE((SELECT p."enableMergedCompletion" <> 0 AND p."killSwitch" = 0 FROM "ScmTeamPolicy" p WHERE p."teamId" = t."id" AND p."provider" = 'gitlab'), false)
+                            ELSE true
+                       END
+                FROM "Issue" i JOIN "Team" t ON t."id" = i."teamId"
+                WHERE upper(t."key") = $1 AND i."number" = $2 AND i."archivedAt" IS NULL
+                  AND (
+                      EXISTS (
+                          SELECT 1
+                          FROM "ScmRepository" r
+                          JOIN "ScmConnection" c ON c."id" = r."connectionId"
+                          WHERE r."teamId" = t."id" AND r."provider" = 'gitlab'
+                            AND r."enabled" = 1 AND c."state" = 'connected'
+                            AND lower(r."fullName") = lower($3)
+                            AND (r."projectId" IS NULL OR r."projectId" = i."projectId")
+                      )
+                      OR (
+                          NOT EXISTS (SELECT 1 FROM "ScmConnection" c WHERE c."workspaceId" = t."workspaceId" AND c."provider" = 'gitlab')
+                          AND (nullif(t."gitlabProject", '') IS NULL OR lower(t."gitlabProject") = lower($3))
+                      )
+                  )
+                LIMIT 2
+                "#,
+            )
+            .bind(&key)
+            .bind(number)
+            .bind(repository)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?
+        };
         let [(issue, team, auto_complete)] = matches.as_slice() else {
             tx.rollback().await?;
             continue;
@@ -160,8 +236,8 @@ async fn link_merge_requests(
             let result = sqlx::query(
                 r#"
                 INSERT INTO "IssueLink" ("id","issueId","kind","url","title","createdAt")
-                SELECT ?,?,?,?,?,? WHERE NOT EXISTS (
-                    SELECT 1 FROM "IssueLink" WHERE "issueId"=? AND "url"=?
+                SELECT $1,$2,$3,$4,$5,$6 WHERE NOT EXISTS (
+                    SELECT 1 FROM "IssueLink" WHERE "issueId"=$7 AND "url"=$8
                 )"#,
             )
             .bind(new_id())
@@ -198,6 +274,21 @@ pub fn process_slack_event(
     signature_header: Option<&str>,
     signing_secret: Option<&str>,
 ) -> DomainResult<Value> {
+    verify_slack_request(raw_body, timestamp_header, signature_header, signing_secret)?;
+    let body: Value = serde_json::from_str(raw_body)
+        .map_err(|_| DomainError::validation("Invalid Slack JSON payload"))?;
+    if body.get("type").and_then(Value::as_str) == Some("url_verification") {
+        return Ok(json!({ "challenge": body["challenge"] }));
+    }
+    Ok(json!({ "ok": true }))
+}
+
+pub fn verify_slack_request(
+    raw_body: &str,
+    timestamp_header: Option<&str>,
+    signature_header: Option<&str>,
+    signing_secret: Option<&str>,
+) -> DomainResult<()> {
     let secret = signing_secret
         .filter(|secret| !secret.is_empty())
         .ok_or_else(|| {
@@ -222,25 +313,37 @@ pub fn process_slack_event(
         return Err(DomainError::unauthorized("Invalid Slack signature"));
     }
 
-    let body: Value = serde_json::from_str(raw_body)
-        .map_err(|_| DomainError::validation("Invalid Slack JSON payload"))?;
-    if body.get("type").and_then(Value::as_str) == Some("url_verification") {
-        return Ok(json!({ "challenge": body["challenge"] }));
+    Ok(())
+}
+
+/// Slack signs the original form bytes. Decode only after signature verification.
+pub fn parse_slack_payload(raw: &str) -> DomainResult<Value> {
+    let invalid = || DomainError::validation("Invalid Slack request");
+    if raw.trim_start().starts_with('{') {
+        return serde_json::from_str(raw).map_err(|_| invalid());
     }
-    Ok(json!({ "ok": true }))
+    let mut fields = serde_json::Map::new();
+    for (key, value) in url::form_urlencoded::parse(raw.as_bytes()) {
+        if fields
+            .insert(key.into_owned(), Value::String(value.into_owned()))
+            .is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    if let Some(body) = fields.get("payload").and_then(Value::as_str) {
+        return serde_json::from_str(body).map_err(|_| invalid());
+    }
+    Ok(Value::Object(fields))
 }
 
 /// Public Ask form lookup (`GET /api/ask/{token}`) and submission (`POST /api/ask/{token}`).
 pub async fn lookup_ask_link(db: &Database, raw_token: &str) -> DomainResult<Value> {
     let hash = sha256_hex(raw_token);
-    let row: Option<(String, i64, String, String, String)> = sqlx::query_as(
-        r#"
-        SELECT a."teamId", a."enabled", a."heading", t."name", t."slug"
-        FROM "AskLink" a
-        JOIN "Team" t ON t."id" = a."teamId"
-        WHERE a."tokenHash" = ?
-        "#,
-    )
+    let row: Option<(String,i64,String,String,String)> = sqlx::query_as(
+        r#"SELECT a."teamId",a.enabled,a.heading,t.name,t.slug FROM "AskLink" a JOIN "Team" t ON t.id=a."teamId" WHERE a."tokenHash"=$1
+         UNION ALL SELECT f."teamId",f.enabled,f.heading,t.name,t.slug FROM "AskForm" f JOIN "Team" t ON t.id=f."teamId" WHERE f."tokenHash"=$2"#)
+    .bind(&hash)
     .bind(&hash)
     .fetch_optional(db.reader())
     .await
@@ -267,76 +370,31 @@ pub async fn submit_public_ask(
     description: &str,
     requester_email: Option<&str>,
 ) -> DomainResult<Value> {
-    let info = lookup_ask_link(db, raw_token).await?;
-    let team_id = info["teamId"].as_str().unwrap_or("");
     let clean_title = title.trim();
     if clean_title.is_empty() {
         return Err(DomainError::validation("Title is required"));
     }
-
-    // Attribute to the team's first owner/admin as creator while preserving external requester
-    let owner_id: Option<String> = sqlx::query_scalar(
-        r#"SELECT "userId" FROM "Membership" WHERE "teamId" = ? ORDER BY CASE "role" WHEN 'OWNER' THEN 0 WHEN 'ADMIN' THEN 1 ELSE 2 END LIMIT 1"#,
-    )
-    .bind(team_id)
-    .fetch_optional(db.reader())
-    .await
-    .ok()
-    .flatten();
-
-    let Some(creator_id) = owner_id else {
-        return Err(DomainError::Internal("Team has no owner".to_string()));
-    };
-
-    let now = now_ms();
-    let issue_id = new_id();
-    let full_desc = match requester_email.filter(|e| !e.trim().is_empty()) {
-        Some(em) => format!("{description}\n\n---\nSubmitted via Ask by: {}", em.trim()),
-        None => description.to_string(),
-    };
-
-    let mut tx = db.begin_write().await?;
-    let (next_num,): (i64,) = sqlx::query_as(
-        r#"UPDATE "Team" SET "issueCounter" = "issueCounter" + 1, "updatedAt" = ? WHERE "id" = ? RETURNING "issueCounter""#,
-    )
-    .bind(now)
-    .bind(team_id)
-    .fetch_one(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    sqlx::query(
-        r#"
-        INSERT INTO "Issue"
-            ("id", "teamId", "number", "title", "description", "status", "priority", "estimate",
-             "visibility", "order", "revision", "creatorId", "triageAt", "externalCreator",
-             "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, 'BACKLOG', 'NONE', 'NONE', 'TEAM', 1000, 0, ?, ?, ?, ?, ?)
-        "#,
-    )
-    .bind(&issue_id)
-    .bind(team_id)
-    .bind(next_num)
-    .bind(clean_title)
-    .bind(&full_desc)
-    .bind(&creator_id)
-    .bind(now)
-    .bind(requester_email)
-    .bind(now)
-    .bind(now)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    tx.commit().await?;
-
-    Ok(json!({ "ok": true, "issueId": issue_id, "number": next_num }))
+    let requester_email = requester_email.map(str::trim).filter(|e| !e.is_empty());
+    if let Some(email) = requester_email
+        && (email.len() > 254
+            || email.chars().any(|c| c.is_whitespace() || c.is_control())
+            || !email.split_once('@').is_some_and(|(name, host)| {
+                !name.is_empty() && !host.is_empty() && !host.contains('@')
+            }))
+    {
+        return Err(DomainError::validation("Invalid email"));
+    }
+    if clean_title.len() > 500 || description.len() > 24000 {
+        return Err(DomainError::validation("Request exceeds the length limit"));
+    }
+    crate::requests::submit(db, raw_token, clean_title, description, requester_email).await
 }
 
 // --- SCIM 2.0 Users & Groups CRUD ---
 
 async fn ensure_scim_workspace(db: &Database, workspace_id: &str) -> DomainResult<()> {
     let exists: bool =
-        sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Workspace" WHERE "id" = ?)"#)
+        sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Workspace" WHERE "id" = $1)"#)
             .bind(workspace_id)
             .fetch_one(db.reader())
             .await
@@ -407,7 +465,7 @@ pub async fn scim_list_users_page(
             r#"
             SELECT COUNT(*) FROM "WorkspaceMember" wm
             JOIN "User" u ON u."id" = wm."userId"
-            WHERE wm."workspaceId" = ? AND lower(u."email") = ?
+            WHERE wm."workspaceId" = $1 AND lower(u."email") = $2
             "#,
         )
         .bind(workspace_id)
@@ -415,7 +473,7 @@ pub async fn scim_list_users_page(
         .fetch_one(db.reader())
         .await
     } else {
-        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "WorkspaceMember" WHERE "workspaceId" = ?"#)
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "WorkspaceMember" WHERE "workspaceId" = $1"#)
             .bind(workspace_id)
             .fetch_one(db.reader())
             .await
@@ -429,9 +487,9 @@ pub async fn scim_list_users_page(
                 SELECT u."id", u."email", u."name", u."disabled"
                 FROM "WorkspaceMember" wm
                 JOIN "User" u ON u."id" = wm."userId"
-                WHERE wm."workspaceId" = ? AND lower(u."email") = ?
+                WHERE wm."workspaceId" = $1 AND lower(u."email") = $2
                 ORDER BY u."createdAt" ASC, u."id" ASC
-                LIMIT ? OFFSET ?
+                LIMIT $3 OFFSET $4
                 "#,
             )
             .bind(workspace_id)
@@ -446,9 +504,9 @@ pub async fn scim_list_users_page(
                 SELECT u."id", u."email", u."name", u."disabled"
                 FROM "WorkspaceMember" wm
                 JOIN "User" u ON u."id" = wm."userId"
-                WHERE wm."workspaceId" = ?
+                WHERE wm."workspaceId" = $1
                 ORDER BY u."createdAt" ASC, u."id" ASC
-                LIMIT ? OFFSET ?
+                LIMIT $2 OFFSET $3
                 "#,
             )
             .bind(workspace_id)
@@ -484,7 +542,7 @@ pub async fn scim_get_user(
         SELECT u."id", u."email", u."name", u."disabled"
         FROM "WorkspaceMember" wm
         JOIN "User" u ON u."id" = wm."userId"
-        WHERE wm."workspaceId" = ? AND u."id" = ?
+        WHERE wm."workspaceId" = $1 AND u."id" = $2
         "#,
     )
     .bind(workspace_id)
@@ -506,29 +564,12 @@ pub async fn scim_delete_user(
     ensure_scim_workspace(db, workspace_id).await?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;
-    let owner_count: i64 = sqlx::query_scalar(
-        r#"
-        SELECT COUNT(*) FROM "Membership" m
-        JOIN "Team" t ON t."id" = m."teamId"
-        WHERE t."workspaceId" = ? AND m."userId" = ? AND m."role" = 'OWNER'
-        "#,
-    )
-    .bind(workspace_id)
-    .bind(user_id)
-    .fetch_one(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    if owner_count != 0 {
-        return Err(DomainError::conflict(
-            "SCIM cannot deprovision a team owner",
-            None,
-        ));
-    }
+    crate::scim::revoke_workspace(&mut tx, user_id, workspace_id).await?;
     sqlx::query(
         r#"
         DELETE FROM "Membership"
-        WHERE "userId" = ? AND "teamId" IN (
-            SELECT "id" FROM "Team" WHERE "workspaceId" = ?
+        WHERE "userId" = $1 AND "teamId" IN (
+            SELECT "id" FROM "Team" WHERE "workspaceId" = $2
         )
         "#,
     )
@@ -538,7 +579,7 @@ pub async fn scim_delete_user(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     let deleted =
-        sqlx::query(r#"DELETE FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "userId" = ?"#)
+        sqlx::query(r#"DELETE FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "userId" = $2"#)
             .bind(workspace_id)
             .bind(user_id)
             .execute(tx.conn())
@@ -548,14 +589,15 @@ pub async fn scim_delete_user(
         return Err(DomainError::not_found("SCIM user not found"));
     }
     let remaining_workspaces: i64 =
-        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "WorkspaceMember" WHERE "userId" = ?"#)
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "WorkspaceMember" WHERE "userId" = $1"#)
             .bind(user_id)
             .fetch_one(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     if remaining_workspaces == 0 {
+        crate::scim::revoke_account(&mut tx, user_id).await?;
         let disabled =
-            sqlx::query(r#"UPDATE "User" SET "disabled" = 1, "updatedAt" = ? WHERE "id" = ?"#)
+            sqlx::query(r#"UPDATE "User" SET "disabled" = 1, "updatedAt" = $1 WHERE "id" = $2"#)
                 .bind(now)
                 .bind(user_id)
                 .execute(tx.conn())
@@ -592,7 +634,7 @@ pub async fn scim_create_user(
 
     let mut tx = db.begin_write().await?;
     let existing: Option<(String, String, Option<String>, i64)> = sqlx::query_as(
-        r#"SELECT "id", "email", "name", "disabled" FROM "User" WHERE lower("email") = ?"#,
+        r#"SELECT "id", "email", "name", "disabled" FROM "User" WHERE lower("email") = $1"#,
     )
     .bind(&email)
     .fetch_optional(tx.conn())
@@ -604,7 +646,7 @@ pub async fn scim_create_user(
             r#"
             SELECT EXISTS(
                 SELECT 1 FROM "WorkspaceMember"
-                WHERE "workspaceId" = ? AND "userId" = ?
+                WHERE "workspaceId" = $1 AND "userId" = $2
             )
             "#,
         )
@@ -628,7 +670,7 @@ pub async fn scim_create_user(
     sqlx::query(
         r#"
         INSERT INTO "User" ("id", "email", "name", "disabled", "externalId", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&id)
@@ -642,12 +684,18 @@ pub async fn scim_create_user(
     .await
     .map_err(|_| DomainError::conflict("SCIM user could not be created", None))?;
 
+    crate::entitlements::account(
+        tx.conn(),
+        workspace_id,
+        crate::entitlements::Resource::Member,
+        &id,
+    )
+    .await?;
     sqlx::query(
         r#"
-        INSERT OR IGNORE INTO "WorkspaceMember"
+        INSERT INTO "WorkspaceMember"
             ("id", "workspaceId", "userId", "role", "createdAt")
-        VALUES (?, ?, ?, 'MEMBER', ?)
-        "#,
+        VALUES ($1, $2, $3, 'MEMBER', $4) ON CONFLICT DO NOTHING"#,
     )
     .bind(new_id())
     .bind(workspace_id)
@@ -670,20 +718,47 @@ pub async fn scim_patch_user(
     body: &Value,
 ) -> DomainResult<Value> {
     ensure_scim_workspace(db, workspace_id).await?;
-    let mut requested_active = body.get("active").and_then(Value::as_bool);
-    if let Some(ops) = body.get("Operations").and_then(Value::as_array) {
-        for op in ops {
-            if op
-                .get("path")
-                .and_then(Value::as_str)
-                .is_some_and(|path| path.eq_ignore_ascii_case("active"))
-            {
-                requested_active =
-                    Some(op.get("value").and_then(Value::as_bool).ok_or_else(|| {
-                        DomainError::validation("SCIM active operation requires a boolean value")
-                    })?);
+    let invalid = || {
+        DomainError::validation("Expected an add or replace operation with a boolean active value")
+    };
+    let mut requested_active = body
+        .get("active")
+        .map(|v| v.as_bool().ok_or_else(invalid))
+        .transpose()?;
+    if let Some(ops) = body.get("Operations").or_else(|| body.get("operations")) {
+        for op in ops
+            .as_array()
+            .filter(|a| !a.is_empty())
+            .ok_or_else(invalid)?
+        {
+            if !matches!(
+                op["op"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "replace" | "add"
+            ) {
+                return Err(invalid());
             }
+            let value = match op.get("path") {
+                Some(path)
+                    if path
+                        .as_str()
+                        .is_some_and(|v| v.eq_ignore_ascii_case("active")) =>
+                {
+                    &op["value"]
+                }
+                None if op["value"].as_object().is_some_and(|o| o.len() == 1) => {
+                    &op["value"]["active"]
+                }
+                _ => return Err(invalid()),
+            };
+            requested_active = Some(value.as_bool().ok_or_else(invalid)?);
         }
+    }
+    if requested_active.is_none() {
+        return Err(invalid());
     }
 
     let now = now_ms();
@@ -693,7 +768,7 @@ pub async fn scim_patch_user(
         SELECT u."id", u."email", u."name", u."disabled"
         FROM "WorkspaceMember" wm
         JOIN "User" u ON u."id" = wm."userId"
-        WHERE wm."workspaceId" = ? AND u."id" = ?
+        WHERE wm."workspaceId" = $1 AND u."id" = $2
         "#,
     )
     .bind(workspace_id)
@@ -712,7 +787,7 @@ pub async fn scim_patch_user(
             let other_workspace_count: i64 = sqlx::query_scalar(
                 r#"
                 SELECT COUNT(*) FROM "WorkspaceMember"
-                WHERE "userId" = ? AND "workspaceId" != ?
+                WHERE "userId" = $1 AND "workspaceId" != $2
                 "#,
             )
             .bind(user_id)
@@ -727,8 +802,12 @@ pub async fn scim_patch_user(
                 ));
             }
         }
+        if !active {
+            crate::scim::revoke_workspace(&mut tx, user_id, workspace_id).await?;
+            crate::scim::revoke_account(&mut tx, user_id).await?;
+        }
         let updated =
-            sqlx::query(r#"UPDATE "User" SET "disabled" = ?, "updatedAt" = ? WHERE "id" = ?"#)
+            sqlx::query(r#"UPDATE "User" SET "disabled" = $1, "updatedAt" = $2 WHERE "id" = $3"#)
                 .bind(resulting_disabled)
                 .bind(now)
                 .bind(user_id)
@@ -751,7 +830,7 @@ pub async fn scim_patch_user(
 pub async fn scim_list_groups(db: &Database, workspace_id: &str) -> DomainResult<Value> {
     ensure_scim_workspace(db, workspace_id).await?;
     let teams: Vec<(String, String)> = sqlx::query_as(
-        r#"SELECT "id", "name" FROM "Team" WHERE "workspaceId" = ? ORDER BY "name" ASC"#,
+        r#"SELECT "id", "name" FROM "Team" WHERE "workspaceId" = $1 ORDER BY "name" ASC"#,
     )
     .bind(workspace_id)
     .fetch_all(db.reader())
@@ -759,23 +838,9 @@ pub async fn scim_list_groups(db: &Database, workspace_id: &str) -> DomainResult
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     let mut resources = Vec::with_capacity(teams.len());
-    for (tid, name) in teams {
-        let members: Vec<(String, String)> = sqlx::query_as(
-            r#"SELECT u."id", u."email" FROM "Membership" m JOIN "User" u ON u."id" = m."userId" WHERE m."teamId" = ?"#,
-        )
-        .bind(&tid)
-        .fetch_all(db.reader())
-        .await
-        .unwrap_or_default();
-
-        resources.push(json!({
-            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
-            "id": tid,
-            "displayName": name,
-            "members": members.into_iter().map(|(uid, email)| json!({ "value": uid, "display": email })).collect::<Vec<_>>(),
-        }));
+    for (tid, _) in teams {
+        resources.push(crate::scim::scim_get_group(db, workspace_id, &tid).await?);
     }
-
     Ok(json!({
         "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
         "totalResults": resources.len(),

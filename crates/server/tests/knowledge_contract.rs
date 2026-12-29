@@ -18,7 +18,7 @@ use verk_services::teams::{CreateTeamInput, create_team, invite_team_member};
 
 #[tokio::test]
 async fn knowledge_acl_review_concurrency_and_share_link_contract() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let owner_auth = register_user(
         &services.db,
         "Knowledge Owner",
@@ -205,6 +205,43 @@ async fn knowledge_acl_review_concurrency_and_share_link_contract() {
     .await
     .unwrap();
     let restricted_document_id = restricted_document["id"].as_str().unwrap().to_string();
+    for endpoint in [
+        format!("spaces/{space_id}/pages"),
+        "search?q=Security".to_string(),
+        format!("pages/{restricted_document_id}/export"),
+    ] {
+        for (token, allowed) in [
+            (&owner_auth.session_token, true),
+            (&reviewer_auth.session_token, false),
+        ] {
+            let request = Request::builder()
+                .uri(format!(
+                    "/api/workspaces/{}/knowledge/{endpoint}",
+                    team.workspace_id
+                ))
+                .header(
+                    header::COOKIE,
+                    format!("{}={token}", verk_services::auth::SESSION_COOKIE_NAME),
+                )
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let expected = if !allowed && endpoint.ends_with("/export") {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::OK
+            };
+            assert_eq!(response.status(), expected, "{endpoint}");
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            let content = String::from_utf8(bytes.to_vec()).unwrap();
+            assert_eq!(content.contains("Security contract"), allowed, "{endpoint}");
+            if !allowed {
+                assert!(!content.contains(&restricted_document_id));
+            }
+        }
+    }
     assert!(
         list_documents(&services.db, &reviewer_actor)
             .await
@@ -228,17 +265,31 @@ async fn knowledge_acl_review_concurrency_and_share_link_contract() {
     .unwrap();
     let document_id = document["id"].as_str().unwrap().to_string();
 
-    let updated = update_document(
-        &services.db,
-        &owner_actor,
-        &document_id,
-        None,
-        Some("second"),
-        Some(1),
-        None,
+    let save = || {
+        update_document(
+            &services.db,
+            &owner_actor,
+            &document_id,
+            None,
+            Some("second"),
+            Some(1),
+            Some("first"),
+        )
+    };
+    let (first, second) = tokio::join!(save(), save());
+    let updated = match (first, second) {
+        (Ok(saved), Err(DomainError::Conflict { .. }))
+        | (Err(DomainError::Conflict { .. }), Ok(saved)) => saved,
+        results => panic!("expected one save and one revision conflict, got {results:?}"),
+    };
+    let revisions: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM "DocumentRevision" WHERE "documentId"=$1 AND "revisionNumber"=2"#,
     )
+    .bind(&document_id)
+    .fetch_one(services.db.reader())
     .await
     .unwrap();
+    assert_eq!(revisions, 1);
     assert_eq!(updated["revision"], 2);
     assert!(matches!(
         update_document(
@@ -407,4 +458,84 @@ async fn knowledge_acl_review_concurrency_and_share_link_contract() {
         resolve_public_share_link(&services.db, "not-a-real-token").await,
         Err(DomainError::NotFound(_))
     ));
+}
+
+#[tokio::test]
+async fn collaborative_retry_keeps_revision_and_index_and_rejects_stale_edits() {
+    use verk_services::knowledge::{apply_collaboration_update, collaboration_snapshot};
+    use yrs::{Doc, ReadTxn, Text, Transact};
+    let services = AppServices::initialize_test().await.unwrap();
+    let db = &services.db;
+    let auth = register_user(db, "Editor", "editor@verk.test", "testpassword")
+        .await
+        .unwrap();
+    let owner = authenticate_session(db, &auth.session_token).await.unwrap();
+    let team = create_team(
+        db,
+        &owner,
+        CreateTeamInput {
+            name: "Editing".into(),
+            key: Some("EDT".into()),
+            slug: None,
+            workspace_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let actor = resolve_team_actor(db, owner, &team.id, Role::Member, None)
+        .await
+        .unwrap();
+    let resource = create_document(db, &actor, "Untitled", "", None, None)
+        .await
+        .unwrap();
+    let id = resource["id"].as_str().unwrap();
+    let snapshot = || collaboration_snapshot(db, &actor, id);
+    let original = snapshot().await.unwrap();
+    // A title change must not invalidate the still-identical text baseline.
+    update_document(
+        db,
+        &actor,
+        id,
+        Some("Renamed"),
+        None,
+        Some(original.revision),
+        None,
+    )
+    .await
+    .unwrap();
+    let delta = {
+        let doc = Doc::with_client_id(33);
+        let text = doc.get_or_insert_text("content");
+        text.push(&mut doc.transact_mut(), "uniquedocword");
+        doc.transact()
+            .encode_state_as_update_v1(&Default::default())
+    };
+    let send = || apply_collaboration_update(db, &actor, id, original.epoch, &delta);
+    send().await.unwrap();
+    let first = snapshot().await.unwrap();
+    assert_eq!(first.title, "Renamed");
+    assert_eq!(first.body, "uniquedocword");
+    assert_eq!(first.revision, original.revision + 2);
+    send().await.unwrap();
+    assert_eq!(snapshot().await.unwrap().revision, first.revision);
+    let indexed = || {
+        sqlx::query_scalar::<_,i64>(
+        r#"SELECT count(*) FROM "SearchDocumentFts" WHERE document @@ plainto_tsquery('simple','uniquedocword')"#)
+        .fetch_one(db.reader())
+    };
+    assert_eq!(indexed().await.unwrap(), 1);
+    update_document(
+        db,
+        &actor,
+        id,
+        None,
+        Some("replacement"),
+        Some(first.revision),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(send().await, Err(DomainError::Conflict { .. })));
+    assert_eq!(snapshot().await.unwrap().body, "replacement");
+    assert_eq!(indexed().await.unwrap(), 0);
 }

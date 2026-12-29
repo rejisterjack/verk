@@ -129,7 +129,7 @@ async fn create_workspace(
 
 #[tokio::test]
 async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
-    let mut services = AppServices::initialize_in_memory().await.unwrap();
+    let mut services = AppServices::initialize_test().await.unwrap();
     let unconfigured_app = build_router(services.clone());
 
     for (method, uri) in [
@@ -386,6 +386,153 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{provisioned}");
     let provisioned_id = provisioned["id"].as_str().unwrap();
+    let session = verk_services::auth::create_session_for_user(&services.db, provisioned_id)
+        .await
+        .unwrap();
+    for invalid in [
+        json!({"displayName":"Nonexistent"}),
+        json!({"displayName":"Workspace One","externalId":team_two}),
+    ] {
+        let (status, _) = call_scim(
+            &app,
+            "POST",
+            "/api/scim/Groups",
+            &scim_headers,
+            Some(invalid.to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let mut tx = services.db.begin_write().await.unwrap();
+    sqlx::query(r#"UPDATE "Team" SET "scimGroupRoles"=$1 WHERE id=$2"#)
+        .bind(json!({"Workspace One":"ADMIN"}).to_string())
+        .bind(&team_one)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"UPDATE "WorkspaceMember" SET role='ADMIN' WHERE "workspaceId"=$1 AND "userId"=$2"#,
+    )
+    .bind(&workspace_one)
+    .bind(provisioned_id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let (status,group)=call_scim(&app,"POST","/api/scim/Groups",&scim_headers,
+        Some(json!({"displayName":"workspace one","members":[{"value":"provisioned@example.com"},{"value":user_two}]}).to_string())).await;
+    assert_eq!(status, StatusCode::CREATED, "{group}");
+    assert_eq!(group["id"], team_one);
+    let role = |group: &Value, user: &str| {
+        group["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["value"] == user)
+            .map(|m| m["role"].clone())
+    };
+    assert_eq!(role(&group, provisioned_id), Some(json!("ADMIN")));
+    assert_eq!(role(&group, &user_one), Some(json!("OWNER")));
+    assert_eq!(role(&group, &user_two), None);
+    let id = group["id"].as_str().unwrap();
+    let path = format!("/api/scim/Groups/{id}");
+    let operations = json!({"Operations":[{"op":"replace","path":"displayName","value":"Should roll back"},{"op":"add","path":"members","value":[{"value":provisioned_id,"role":"OWNER"}]}]});
+    let (status, err) = call_scim(
+        &app,
+        "PATCH",
+        &path,
+        &scim_headers,
+        Some(operations.to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(err["scimType"], "invalidValue");
+    let (_, unchanged) = call_scim(&app, "GET", &path, &scim_headers, None).await;
+    assert_eq!(group, unchanged);
+    let mut tx = services.db.begin_write().await.unwrap();
+    sqlx::query(r#"INSERT INTO "ApiKey"(id,"teamId","createdById",name,"keyHash",prefix) VALUES ('directory-fixture',$1,$2,'fixture','synthetic','fixture')"#)
+        .bind(id).bind(provisioned_id).execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    for _ in 0..2 {
+        let remove = json!({"Operations":[{"op":"Remove","path":format!("members[value eq \"{provisioned_id}\"]")}]});
+        let (status, empty) = call_scim(
+            &app,
+            "PATCH",
+            &path,
+            &scim_headers,
+            Some(remove.to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{empty}");
+        assert_eq!(empty["members"].as_array().unwrap().len(), 1);
+        assert_eq!(role(&empty, &user_one), Some(json!("OWNER")));
+    }
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            r#"SELECT "revokedAt" IS NOT NULL FROM "ApiKey" WHERE id='directory-fixture'"#
+        )
+        .fetch_one(services.db.reader())
+        .await
+        .unwrap()
+    );
+    for op in ["add", "add", "replace"] {
+        let patch = json!({"Operations":[{"op":op,"path":"members","value":[{"value":provisioned_id,"role":"guest"}]}]});
+        let (status, updated) =
+            call_scim(&app, "PATCH", &path, &scim_headers, Some(patch.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        assert_eq!(updated["members"].as_array().unwrap().len(), 2);
+        assert_eq!(role(&updated, provisioned_id), Some(json!("GUEST")));
+        assert_eq!(role(&updated, &user_one), Some(json!("OWNER")));
+    }
+    let (status, _) = call_scim(
+        &app,
+        "PUT",
+        &path,
+        &scim_headers,
+        Some(
+            json!({"displayName":"Support","members":[{"value":provisioned_id,"role":"OWNER"}]})
+                .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, replaced) = call_scim(
+        &app,
+        "PUT",
+        &path,
+        &scim_headers,
+        Some(
+            json!({
+                "displayName":"Workspace One","members":[{"value":provisioned_id}]
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(role(&replaced, &user_one), Some(json!("OWNER")));
+    assert_eq!(role(&replaced, provisioned_id), Some(json!("GUEST")));
+    let (status, _) = call_scim(&app, "DELETE", &path, &scim_headers, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, remaining) = call_scim(&app, "GET", &path, &scim_headers, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(remaining["members"].as_array().unwrap().len(), 1);
+    assert_eq!(role(&remaining, &user_one), Some(json!("OWNER")));
+    let actions:Vec<String>=sqlx::query_scalar(r#"SELECT action FROM "AuditLog" WHERE "workspaceId"=$1 AND "teamId"=$2 AND "targetType"='SCIM_GROUP' ORDER BY sequence_no"#)
+        .bind(&workspace_one).bind(&team_one).fetch_all(services.db.reader()).await.unwrap();
+    assert_eq!(
+        actions,
+        [
+            "scim.group.linked",
+            "scim.group.patched",
+            "scim.group.patched",
+            "scim.group.patched",
+            "scim.group.patched",
+            "scim.group.patched",
+            "scim.group.replaced",
+            "scim.group.emptied"
+        ]
+    );
     let (status, _, patched) = call_app(
         &app,
         "PATCH",
@@ -397,6 +544,19 @@ async fn inbound_signatures_and_scim_workspace_isolation_fail_closed() {
     .await;
     assert_eq!(status, StatusCode::OK, "{patched}");
     assert!(!patched["active"].as_bool().unwrap());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(r#"SELECT COUNT(*) FROM "Session" WHERE "userId"=$1"#)
+            .bind(provisioned_id)
+            .fetch_one(services.db.reader())
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(
+        verk_services::auth::authenticate_session(&services.db, &session.session_token)
+            .await
+            .is_err()
+    );
 
     let filtered = scim_list_users_page(
         &services.db,

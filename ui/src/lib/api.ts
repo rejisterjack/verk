@@ -1,3 +1,4 @@
+import { commonError, message } from "./localization";
 export interface User {
   id: string;
   email: string;
@@ -34,6 +35,7 @@ export interface Issue {
   assigneeId: string | null;
   projectId: string | null;
   cycleId: string | null;
+  parentId?: string | null;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -48,21 +50,75 @@ export interface ApiErrorShape {
 
 // Only product copy crosses the presentation boundary.
 function messageFor(status: number, body: ApiErrorShape) {
+  if (body.error?.startsWith("Complete these fields first: ")) {
+    const fields = body.error.slice("Complete these fields first: ".length).split(", ");
+    const allowed = ["priority", "assignee", "project", "estimate", "label", "dueDate", "description"];
+    if (fields.length <= allowed.length && fields.every((field) => allowed.includes(field))) {
+      const translated = fields.map((field) =>
+        message(
+          field,
+          ["prioridad", "responsable", "proyecto", "estimación", "etiqueta", "fecha límite", "descripción"][
+            allowed.indexOf(field)
+          ],
+          ["الأولوية", "المسؤول", "المشروع", "التقدير", "التصنيف", "الموعد النهائي", "الوصف"][
+            allowed.indexOf(field)
+          ],
+        ),
+      );
+      return (
+        message("Complete these fields first — ", "Completa estos campos — ", "أكمل الحقول التالية — ") +
+        translated.join(", ")
+      );
+    }
+  }
   switch (body.error) {
     case "Two-factor authentication code required":
-      return "Enter the code from your authenticator app.";
+      return message(
+        "Enter the code from your authenticator app.",
+        "Introduce el código de tu aplicación de autenticación.",
+        "أدخل الرمز من تطبيق المصادقة.",
+      );
     case "Invalid two-factor code":
-      return "Check your code and try again.";
+      return message(
+        "Check your code and try again.",
+        "Comprueba el código e inténtalo de nuevo.",
+        "تحقق من الرمز وحاول مرة أخرى.",
+      );
     case "Two-factor code was already used":
-      return "Wait for the next code and try again.";
-    case "An account with that email already exists":
-      return "You already have an account. Sign in with this email.";
-    case "Invalid email or password":
+      return message(
+        "Wait for the next code and try again.",
+        "Espera al siguiente código.",
+        "انتظر الرمز التالي وحاول مرة أخرى.",
+      );
     case "Invalid credentials":
-      return "Check your email and password and try again.";
+    case "Invalid email or password":
+      return message(
+        "Check your email and password and try again.",
+        "Revisa el correo y la contraseña.",
+        "تحقق من البريد الإلكتروني وكلمة المرور.",
+      );
+    case "An account with that email already exists":
+      return message(
+        "You already have an account. Sign in with this email.",
+        "Ya existe una cuenta. Inicia sesión con este correo.",
+        "لديك حساب بالفعل. سجّل الدخول بهذا البريد.",
+      );
     case "Team slug already in use":
-      return "That team URL is taken. Choose another.";
+      return message(
+        "That team URL is taken. Choose another.",
+        "Elige otra dirección para el equipo.",
+        "اختر عنوانًا آخر للفريق.",
+      );
+    case "Supply a complete unified diff with file paths and matching hunk ranges":
+      return message(
+        "Provide a complete unified diff, including file paths and line ranges.",
+        "Incluye las rutas y los intervalos de líneas del diff unificado.",
+        "أرفق الفروقات الموحدة مع مسارات الملفات ونطاقات الأسطر.",
+      );
   }
+  return commonError(status, body.currentRevision != null, statusMessage(status, body));
+}
+function statusMessage(status: number, body: ApiErrorShape) {
   switch (status) {
     case 400:
     case 422:
@@ -86,7 +142,14 @@ function messageFor(status: number, body: ApiErrorShape) {
   }
 }
 
-export function userMessage(error: unknown, fallback = "Something went wrong. Please try again.") {
+export function userMessage(
+  error: unknown,
+  fallback = message(
+    "Something went wrong. Please try again.",
+    "Algo salió mal. Inténtalo de nuevo.",
+    "حدث خطأ. حاول مرة أخرى.",
+  ),
+) {
   return error instanceof VerkApiError ? error.message : fallback;
 }
 
@@ -96,12 +159,15 @@ export class VerkApiError extends Error {
   code: string;
   currentRevision?: number;
 
-  constructor(status: number, body: ApiErrorShape) {
+  retryAfterSeconds?: number;
+
+  constructor(status: number, body: ApiErrorShape, retryAfter?: string | null) {
     super(messageFor(status, body));
     this.needsCode = status === 401 && body.error === "Two-factor authentication code required";
     this.status = status;
     this.code = body.code || "UNKNOWN";
     this.currentRevision = body.currentRevision;
+    if (retryAfter && /^\d+$/.test(retryAfter)) this.retryAfterSeconds = Math.max(1, Number(retryAfter));
   }
 }
 
@@ -126,7 +192,7 @@ export async function apiFetch<T>(
     const body: ApiErrorShape = await resp
       .json()
       .catch(() => ({ error: resp.statusText, code: "HTTP_ERROR" }));
-    throw new VerkApiError(resp.status, body);
+    throw new VerkApiError(resp.status, body, resp.headers.get("Retry-After"));
   }
   const ct = resp.headers.get("content-type") ?? "";
   if (ct.includes("application/json")) {
@@ -136,10 +202,7 @@ export async function apiFetch<T>(
 }
 
 /** Optional Tauri v2 IPC bridge — gracefully returns null when running in a normal browser. */
-export async function invokeTauri<T>(
-  cmd: string,
-  args?: Record<string, unknown>,
-): Promise<T | null> {
+export async function invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
   const internals = (
     window as unknown as {
       __TAURI_INTERNALS__?: {

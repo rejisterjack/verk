@@ -48,7 +48,7 @@ async fn call_app(
 
 #[tokio::test]
 async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
-    let mut services = AppServices::initialize_in_memory().await.unwrap();
+    let mut services = AppServices::initialize_test().await.unwrap();
     Arc::make_mut(&mut services.config)
         .inbound_security
         .github_webhook_secret = Some("unused".to_string());
@@ -128,7 +128,7 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
         &format!("/api/mcp/teams/{t1_id}"),
         Some(&cookie),
         &[],
-        Some(mcp_req),
+        Some(mcp_req.clone()),
     )
     .await;
     let r2: Value = serde_json::from_str(&r2_txt).unwrap();
@@ -136,6 +136,55 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
         r2["result"]["structuredContent"]["id"].as_str().unwrap(),
         id1
     );
+
+    // Reproduce the durable state left by interruption between commit and response.
+    sqlx::query(
+        r#"UPDATE "ToolIdempotencyKey" SET status='issue_committed',result=$1 WHERE "teamId"=$2"#,
+    )
+    .bind(id1)
+    .bind(&t1_id)
+    .execute(services.db.reader())
+    .await
+    .unwrap();
+    let endpoint = format!("/api/mcp/teams/{t1_id}");
+    let invoke = |req: String| call_app(&app, "POST", &endpoint, Some(&cookie), &[], Some(req));
+    let (_, _, recovered) = invoke(mcp_req.clone()).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&recovered).unwrap()["result"]["structuredContent"]["id"],
+        id1
+    );
+    let (_, _, mismatch) = invoke(mcp_req.replace("Idempotent MCP task", "Different")).await;
+    assert!(mismatch.contains("different arguments"), "{mismatch}");
+    let count: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "Issue" WHERE "teamId"=$1"#)
+        .bind(&t1_id)
+        .fetch_one(services.db.reader())
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    let reserve = |mut tx: verk_db::WriteTx| {
+        let team = t1_id.clone();
+        async move {
+            let result =
+                verk_services::agents::reserve_tool(&mut tx, &team, "create_issue", "race", "same")
+                    .await;
+            tx.commit().await.unwrap();
+            result
+        }
+    };
+    let (a, b) = tokio::join!(
+        reserve(services.db.begin_write().await.unwrap()),
+        reserve(services.db.begin_write().await.unwrap())
+    );
+    assert!(matches!(
+        (a, b),
+        (
+            Ok(verk_services::agents::ToolReceipt::Reserved(_)),
+            Err(verk_domain::DomainError::Conflict { .. })
+        ) | (
+            Err(verk_domain::DomainError::Conflict { .. }),
+            Ok(verk_services::agents::ToolReceipt::Reserved(_))
+        )
+    ));
 
     // 2. Bulk update issue status -> DONE
     let (st, _, bulk_txt) = call_app(
@@ -155,8 +204,48 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
     assert_eq!(bulk["succeeded"], 1);
 
     // 3. GitHub PR webhook links ALP-1
+    // GitHub webhooks must NOT match a missing repository or unconfigured Team.githubRepo.
+    let unmapped_payload = json!({
+        "action": "opened",
+        "pull_request": {
+            "title": "Fix ALP-1 edge case",
+            "body": "Closes ALP-1",
+            "html_url": "https://github.com/acme/repo/pull/42",
+            "merged": false,
+            "head": { "ref": "fix/alp-1" }
+        }
+    })
+    .to_string();
+    let unmapped_sig = sign_webhook_payload("unused", &unmapped_payload);
+    let (st, _, unmapped_txt) = call_app(
+        &app,
+        "POST",
+        "/api/github/webhook",
+        None,
+        &[
+            ("x-github-event", "pull_request"),
+            ("x-hub-signature-256", &unmapped_sig),
+        ],
+        Some(unmapped_payload),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let unmapped: Value = serde_json::from_str(&unmapped_txt).unwrap();
+    assert_eq!(unmapped["linked"], 0);
+
+    let mut tx = services.db.begin_write().await.unwrap();
+    sqlx::query(
+        r#"UPDATE "Team" SET "githubMergeCompletes"=1, "githubRepo"='acme/repo' WHERE "id"=$1"#,
+    )
+    .bind(&t1_id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
     let gh_payload = json!({
         "action": "opened",
+        "repository": { "full_name": "acme/repo" },
         "pull_request": {
             "title": "Fix ALP-1 edge case",
             "body": "Closes ALP-1",
@@ -182,16 +271,6 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
     assert_eq!(st, StatusCode::OK);
     let gh: Value = serde_json::from_str(&gh_txt).unwrap();
     assert_eq!(gh["linked"], 1);
-
-    let mut tx = services.db.begin_write().await.unwrap();
-    sqlx::query(
-        r#"UPDATE "Team" SET "githubMergeCompletes"=1, "githubRepo"='acme/repo' WHERE "id"=?"#,
-    )
-    .bind(&t1_id)
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
 
     for (repo, completed) in [("acme/other", 0), ("acme/repo", 1), ("acme/repo", 0)] {
         let payload = json!({
@@ -337,11 +416,136 @@ async fn inbound_webhooks_ask_saml_bulk_move_and_mcp_idempotency() {
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
-    assert_eq!(serde_json::from_str::<Value>(&sub_txt).unwrap()["ok"], true);
+    let submission: Value = serde_json::from_str(&sub_txt).unwrap();
+    assert_eq!(submission["ok"], true);
+    assert!(submission["number"].as_i64().unwrap() > 0);
+    let requester: Option<String> = sqlx::query_scalar(
+        r#"SELECT "externalCreator" FROM "Issue" WHERE "id" = $1 AND "teamId" = $2"#,
+    )
+    .bind(submission["issueId"].as_str().unwrap())
+    .bind(&t1_id)
+    .fetch_one(services.db.reader())
+    .await
+    .unwrap();
+    // Until proof of ownership the email belongs to the private request, never the issue.
+    assert!(requester.is_none());
+    let pending:String=sqlx::query_scalar(r#"SELECT "requesterEmail" FROM "AskRequest" WHERE "issueId"=$1 AND "emailVerifiedAt" IS NULL"#)
+      .bind(submission["issueId"].as_str().unwrap()).fetch_one(services.db.reader()).await.unwrap();
+    assert_eq!(pending, "ext@customer.io");
+    let ask_path = format!("/api/ask/{ask_token}");
+    let submit = |body: Value| call_app(&app, "POST", &ask_path, None, &[], Some(body.to_string()));
+    assert_eq!(
+        submit(json!({"title":"Invalid","email":"invalid"})).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    for _ in 0..8 {
+        assert_eq!(
+            submit(json!({"title":"Anonymous"})).await.0,
+            StatusCode::CREATED
+        );
+    }
+    assert_eq!(
+        submit(json!({"title":"Limited"})).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        call_app(
+            &app,
+            "POST",
+            &format!("/api/teams/{t1_id}/ask"),
+            Some(&cookie),
+            &[],
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call_app(&app, "GET", &ask_path, None, &[], None).await.0,
+        StatusCode::NOT_FOUND
+    );
 
     // 6. SAML 2.0 SP Metadata XML
     let (st, _, saml_xml) = call_app(&app, "GET", "/api/auth/saml/metadata", None, &[], None).await;
     assert_eq!(st, StatusCode::OK);
     assert!(saml_xml.contains("EntityDescriptor"));
     assert!(saml_xml.contains("/api/auth/saml/acs"));
+}
+
+#[tokio::test]
+async fn relay_pages_preserve_order_and_reject_cross_filter_cursors() {
+    let app = build_router(AppServices::initialize_test().await.unwrap());
+    let (_, cookie, _) = call_app(
+        &app,
+        "POST",
+        "/api/auth/register",
+        None,
+        &[],
+        Some(
+            json!({"name":"Pages","email":"pages@verk.local","password":"password123"}).to_string(),
+        ),
+    )
+    .await;
+    let cookie = cookie.unwrap();
+    let post = |path: String, body: Value| {
+        let app = &app;
+        let cookie = &cookie;
+        async move {
+            let (status, _, body) = call_app(
+                app,
+                "POST",
+                &path,
+                Some(cookie),
+                &[],
+                Some(body.to_string()),
+            )
+            .await;
+            assert!(status.is_success(), "{status} {body}");
+            serde_json::from_str::<Value>(&body).unwrap()
+        }
+    };
+    for key in ["RED", "BLU"] {
+        let team = post("/api/teams".into(), json!({"name":key,"key":key})).await;
+        let team_id = team["team"]["id"].as_str().unwrap();
+        for title in ["Match one", "Other", "Match two"] {
+            post(
+                format!("/api/teams/{team_id}/issues"),
+                json!({"title":title}),
+            )
+            .await;
+        }
+    }
+    let query = |text: &str, vars: Value| {
+        post(
+            "/api/graphql/linear".into(),
+            json!({"query":text,"variables":vars}),
+        )
+    };
+    let all=query(r#"{ issues(first:10,filter:{title:{containsIgnoreCase:"match"}}){edges{cursor node{id}}} teams(last:1){pageInfo{hasPreviousPage startCursor} nodes{id}} }"#,json!({})).await;
+    let edges = all["data"]["issues"]["edges"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{all}"));
+    assert_eq!(edges.len(), 4);
+    assert_eq!(all["data"]["teams"]["pageInfo"]["hasPreviousPage"], true);
+    let page=query(r#"query($c:String!){ issues(last:2,before:$c,filter:{title:{containsIgnoreCase:"match"}}){edges{cursor node{id}} pageInfo{hasNextPage hasPreviousPage}} }"#,json!({"c":edges[3]["cursor"]})).await;
+    let rows = &page["data"]["issues"];
+    assert_eq!(rows["edges"], json!(&edges[1..3]), "{page}");
+    assert_eq!(
+        rows["pageInfo"],
+        json!({"hasNextPage":true,"hasPreviousPage":true})
+    );
+    let first=query("query($c:String!){ teams(last:1,before:$c){pageInfo{hasPreviousPage hasNextPage} nodes{id}} }",json!({"c":all["data"]["teams"]["pageInfo"]["startCursor"]})).await;
+    assert_eq!(
+        first["data"]["teams"]["pageInfo"],
+        json!({"hasPreviousPage":false,"hasNextPage":true})
+    );
+    for text in [
+        "query($c:String!){ issues(last:2,before:$c){nodes{id}} }",
+        "{teams(first:1,last:1){nodes{id}}}",
+        "{teams(last:0){nodes{id}}}",
+    ] {
+        let err = query(text, json!({"c":edges[3]["cursor"]})).await;
+        assert!(err["errors"].is_array(), "{err}");
+    }
 }

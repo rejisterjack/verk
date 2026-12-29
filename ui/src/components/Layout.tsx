@@ -1,3 +1,14 @@
+import { launchingWindow, disconnect } from "./CloudGate";
+import {
+  useKeyMap,
+  keyLabel,
+  navShortcut,
+  layouts,
+  changeLayout,
+  canUseShortcuts,
+  type KeyMap,
+} from "../lib/shortcuts";
+import { useInboxAlerts } from "./InboxAlerts";
 import { destinations, sections } from "./navigation";
 import { useModalFocus } from "./useModalFocus";
 import { VerkApiError } from "../lib/api";
@@ -43,41 +54,41 @@ interface NavGroup {
   }>;
 }
 
-const SHORTCUTS: Array<{ group: string; items: Array<{ keys: string[]; desc: string }> }> = [
-  {
-    group: "General",
-    items: [
-      { keys: ["⌘", "K"], desc: "Open command palette" },
-      { keys: ["/"], desc: "Jump to search" },
-      { keys: ["["], desc: "Toggle sidebar" },
-      { keys: ["?"], desc: "Show keyboard shortcuts" },
-      { keys: ["Esc"], desc: "Close dialog or inspector" },
-    ],
-  },
-  {
-    group: "Navigation",
-    items: destinations
-      .filter((item) => item.shortcut.startsWith("G "))
-      .map((item) => ({
-        keys: item.shortcut.split(" "),
-        desc: `Go to ${item.label}`,
-      })),
-  },
-  {
-    group: "Issues & Triage",
-    items: [
-      { keys: ["C"], desc: "New issue in list or board" },
-      { keys: ["J", "K"], desc: "Move selection down / up" },
-      { keys: ["Enter"], desc: "Open selected issue" },
-      { keys: ["X"], desc: "Toggle bulk checkbox" },
-    ],
-  },
-];
-
-function isEditableTarget(el: EventTarget | null): boolean {
-  if (!(el instanceof HTMLElement)) return false;
-  const tag = el.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+function shortcutGroups(keys: KeyMap) {
+  return [
+    {
+      group: "General",
+      items: [
+        { keys: [navigator.platform.includes("Mac") ? "⌘" : "Ctrl", "K"], desc: "Open command palette" },
+        { keys: ["/"], desc: "Jump to search" },
+        { keys: ["["], desc: "Toggle sidebar" },
+        { keys: ["?"], desc: "Show keyboard shortcuts" },
+        { keys: ["Esc"], desc: "Close dialog or inspector" },
+      ],
+    },
+    {
+      group: "Navigation",
+      items: destinations
+        .filter((item) => item.shortcut.startsWith("G "))
+        .map((item) => ({
+          keys: navShortcut(item.shortcut, keys).split(" "),
+          desc: `Go to ${item.label}`,
+        })),
+    },
+    {
+      group: "Issues & Triage",
+      items: [
+        { keys: [keyLabel(keys.create)], desc: "New issue in list or board" },
+        { keys: [keyLabel(keys.next), keyLabel(keys.previous)], desc: "Move selection down / up" },
+        { keys: ["Enter"], desc: "Open selected issue" },
+        { keys: [keyLabel(keys.select)], desc: "Toggle bulk checkbox" },
+        {
+          keys: [keyLabel(keys.accept), keyLabel(keys.snooze), keyLabel(keys.decline)],
+          desc: "Accept, snooze or decline in triage",
+        },
+      ],
+    },
+  ];
 }
 
 export function Layout() {
@@ -105,6 +116,7 @@ export function Layout() {
   }, [sidebarCollapsed]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [teamMenuOpen, setTeamMenuOpen] = useState(false);
+  const { name: layout, keys } = useKeyMap();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
     try {
@@ -161,13 +173,16 @@ export function Layout() {
     };
   }, [toggleTheme]);
 
+  useInboxAlerts(meQuery.data?.user, meQuery.data?.teams);
   const teams = meQuery.data?.teams ?? [];
   const linkedTeams = identifier
-    ? teams.filter((t) => t.key.toUpperCase() === identifier.slice(0, identifier.lastIndexOf("-")).toUpperCase())
+    ? teams.filter(
+        (t) => t.key.toUpperCase() === identifier.slice(0, identifier.lastIndexOf("-")).toUpperCase(),
+      )
     : [];
   const activeTeam = identifier
     ? linkedTeams[0]
-    : teams.find((t) => t.slug === teamSlug || t.id === teamSlug) ?? teams[0];
+    : teams.find((t) => t.slug === teamSlug || t.id === teamSlug);
 
   // Live sidebar counters (quiet, cached)
   const inboxQuery = useQuery({
@@ -185,11 +200,12 @@ export function Layout() {
     queryKey: ["triage", activeTeam?.id],
     enabled: Boolean(activeTeam?.id),
     staleTime: 30_000,
-    queryFn: () =>
-      apiFetch<{ issues: Array<{ id: string }> }>(`/api/teams/${activeTeam!.id}/triage`),
+    queryFn: () => apiFetch<{ issues: Array<{ id: string }> }>(`/api/teams/${activeTeam!.id}/triage`),
   });
 
-  const unreadCount = (inboxQuery.data?.notifications ?? []).filter((n) => !n.readAt && !(n.snoozedUntil && Date.parse(n.snoozedUntil) > Date.now())).length;
+  const unreadCount = (inboxQuery.data?.notifications ?? []).filter(
+    (n) => !n.readAt && !(n.snoozedUntil && Date.parse(n.snoozedUntil) > Date.now()),
+  ).length;
   const triageCount = (triageQuery.data?.issues ?? []).length;
 
   // Global keyboard shortcuts (G-chords, [, /, ?)
@@ -200,11 +216,14 @@ export function Layout() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Escape") setTeamMenuOpen(false);
-      if (isEditableTarget(e.target) || document.querySelector('[aria-modal="true"]')) return;
+      if (!canUseShortcuts(e)) {
+        pendingChord.current = null;
+        return;
+      }
 
       const key = e.key.toLowerCase();
 
-      if (pendingChord.current === "g") {
+      if (pendingChord.current === keys.prefix) {
         pendingChord.current = null;
         if (chordTimer.current) window.clearTimeout(chordTimer.current);
         const dest = destinations.find((item) => item.shortcut === `G ${key.toUpperCase()}`);
@@ -215,8 +234,8 @@ export function Layout() {
         return;
       }
 
-      if (key === "g") {
-        pendingChord.current = "g";
+      if (key === keys.prefix) {
+        pendingChord.current = keys.prefix;
         if (chordTimer.current) window.clearTimeout(chordTimer.current);
         chordTimer.current = window.setTimeout(() => {
           pendingChord.current = null;
@@ -243,9 +262,10 @@ export function Layout() {
       window.removeEventListener("keydown", onKeyDown, true);
       if (chordTimer.current) window.clearTimeout(chordTimer.current);
     };
-  }, [activeTeam, navigate, shortcutsOpen]);
+  }, [activeTeam, navigate, shortcutsOpen, keys]);
 
   const handleLogout = async () => {
+    if (launchingWindow) return disconnect();
     await apiFetch("/api/auth/logout", { method: "POST" });
     qc.clear();
     navigate("/login");
@@ -274,7 +294,13 @@ export function Layout() {
     );
   }
   if (meQuery.isError) {
-    return <Navigate replace to="/login" state={{ identifier }} />;
+    return (
+      <Navigate
+        replace
+        to="/login"
+        state={{ identifier, returnTo: location.pathname + location.search + location.hash }}
+      />
+    );
   }
 
   if (identifier) {
@@ -283,11 +309,28 @@ export function Layout() {
         <main className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden overscroll-none">
           <h1 className="font-semibold">Could not match this issue to a team</h1>
           <p className="text-sm text-muted">Check the issue key and your team access.</p>
-          <NavLink className="text-accent underline" to={teams[0] ? `/t/${teams[0].slug}/issues` : "/onboarding"}>Open Verk</NavLink>
+          <NavLink
+            className="text-accent underline"
+            to={teams[0] ? `/t/${teams[0].slug}/issues` : "/onboarding"}
+          >
+            Open Verk
+          </NavLink>
         </main>
       );
     }
-    return <Navigate replace to={`/t/${activeTeam.slug}/issues?issue=${encodeURIComponent(identifier.toUpperCase())}`} />;
+    const query = new URLSearchParams(location.search);
+    query.set("issue", identifier.toUpperCase());
+    return <Navigate replace to={"/t/" + activeTeam.slug + "/issues?" + query + location.hash} />;
+  }
+  if (!activeTeam && teams.length) {
+    return (
+      <main className="flex h-full flex-col items-center justify-center gap-3">
+        <h1 className="font-semibold">This team is unavailable</h1>
+        <NavLink className="text-accent underline" to="/t">
+          Open Verk
+        </NavLink>
+      </main>
+    );
   }
   if (!activeTeam) {
     return <Navigate replace to="/onboarding" />;
@@ -300,7 +343,7 @@ export function Layout() {
       .filter((item) => item.group === group)
       .map(({ path, label, Icon, shortcut }) => ({
         label,
-        shortcut,
+        shortcut: navShortcut(shortcut, keys),
         icon: <Icon size={15} />,
         to: `${base}/${path}`,
         badge: path === "inbox" ? unreadCount : path === "triage" ? triageCount : undefined,
@@ -426,7 +469,7 @@ export function Layout() {
         >
           <IconSearch size={12} />
           <span className="flex-1 text-left">Search…</span>
-          <Kbd>⌘K</Kbd>
+          <Kbd>{navigator.platform.includes("Mac") ? "⌘K" : "Ctrl K"}</Kbd>
         </button>
         <button
           aria-label="Quick capture new issue"
@@ -481,9 +524,7 @@ export function Layout() {
                         <>
                           <span
                             className={
-                              isActive
-                                ? "text-foreground"
-                                : "text-muted group-hover:text-foreground"
+                              isActive ? "text-foreground" : "text-muted group-hover:text-foreground"
                             }
                           >
                             {item.icon}
@@ -674,7 +715,7 @@ export function Layout() {
           >
             <IconSearch size={11} />
             <span>Search</span>
-            <Kbd>⌘K</Kbd>
+            <Kbd>{navigator.platform.includes("Mac") ? "⌘K" : "Ctrl K"}</Kbd>
           </button>
         </div>
 
@@ -716,17 +757,25 @@ export function Layout() {
               </button>
             </div>
             <div className="mt-4 space-y-4">
-              {SHORTCUTS.map((section) => (
+              <label className="flex items-center justify-between text-xs">
+                Keyboard layout
+                <select
+                  className="rounded-md border border-separator bg-surface px-2 py-1"
+                  value={layout}
+                  onChange={(e) => changeLayout(e.target.value === "arrows" ? "arrows" : "classic")}
+                >
+                  <option value="classic">{layouts.classic.label}</option>
+                  <option value="arrows">{layouts.arrows.label}</option>
+                </select>
+              </label>
+              {shortcutGroups(keys).map((section) => (
                 <div key={section.group}>
                   <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
                     {section.group}
                   </div>
                   <div className="space-y-1.5">
                     {section.items.map((item) => (
-                      <div
-                        key={item.desc}
-                        className="flex items-center justify-between text-[12px]"
-                      >
+                      <div key={item.desc} className="flex items-center justify-between text-[12px]">
                         <span className="text-foreground">{item.desc}</span>
                         <span className="flex items-center gap-1">
                           {item.keys.map((k, idx) => (

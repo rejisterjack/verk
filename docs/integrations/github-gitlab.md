@@ -1,33 +1,75 @@
 # GitHub and GitLab
 
-GitHub sign-in, and pull/merge requests that work an issue. Verk **never merges** pull requests.
+Verk Desktop integrates with **GitHub**, **GitLab**, **Bitbucket**, and **Azure DevOps** via read-only OAuth / Device Flow and efficient local polling — **no tunnel, public webhook listener, or bundled secret is required**. See [scm-desktop.md](scm-desktop.md) for the complete multi-provider setup matrix (including Bitbucket and Azure DevOps). Google remains the authoritative sign-in and recovery identity for personal Verk Desktop workspaces; GitHub cannot sign in to Verk, unlock backups, or transfer workspace ownership. Verk **never merges** pull requests automatically.
 
-## Local development
+## GitHub for Verk Desktop (recommended)
 
-Verk's local port is **23817** (`AUTH_URL=http://localhost:23817`). GitHub can't reach `localhost`, so for webhooks run a tunnel to that port (`ngrok http 23817` or `cloudflared tunnel --url http://localhost:23817`) and use the tunnel URL as the webhook base. For GitHub sign-in the OAuth callback `http://localhost:23817/api/auth/callback/github` works without a tunnel, because the browser does the redirect.
+### 1. App registration & permissions
 
-## GitHub sign-in
+Configure a public GitHub App registration with **Device Flow** enabled, **Expiring user authorization tokens** enabled, and **Webhooks** disabled:
 
-Create a GitHub OAuth App whose callback is `{AUTH_URL}/api/auth/callback/github`; set `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`. On a private host, set `AUTH_ALLOWED_GITHUB` to a comma-separated list of GitHub usernames or numeric account ids; an empty value leaves sign-up open.
+- `VERK_GITHUB_APP_CLIENT_ID` — public GitHub App client ID (no client secret or private key is shipped or required).
+- `VERK_GITHUB_APP_SLUG` — app slug used for installation links (defaults to `verk-desktop`).
+- `VERK_GITHUB_APP_ID` — numeric GitHub App ID (optional display metadata).
 
-## Pull requests that work an issue
+**Read-only repository permissions (first release):**
 
-A pull request that mentions the team key (`ACM-123` for slug `acme-engineering`) is stored as one GitHub link on that issue. Requirements:
+- **Metadata**: Read-only (repository picker and rename/transfer detection)
+- **Pull requests**: Read-only (PR state, commits, review summaries, head/base branches)
+- **Checks** & **Commit statuses**: Read-only (current-head CI check runs and legacy statuses)
+- **Issues**: Read-only *(optional — only needed for one-way GitHub Issues import)*
 
-- `GITHUB_WEBHOOK_SECRET` is set, and the webhook URL is `{AUTH_URL}/api/github/webhook` (content type JSON, `pull_request` events).
-- The team's `githubRepo` matches `repository.full_name` — only matching teams are ever touched.
+A Verk toggle cannot narrow the GitHub App registration's permission grant. No write permissions are requested in desktop builds.
 
-Behavior:
+### 2. Connecting and mapping repositories
 
-- The pull request is linked on the issue once, with a comment.
-- Opening it (not as a draft) or marking it ready moves a backlog or todo issue to In progress.
-- Merging it finishes the issue when the text says "fixes/closes/resolves ENG-12", or when the team turned on **merging completes issues**.
-- When the issue status changes and `GITHUB_TOKEN` is set, Verk posts a comment on that pull request that links back to the issue, and `GET /api/teams/{id}/pulls` lists open pull requests for an issue's branch.
+1. After creating your first team (or anytime under **Settings → Integrations → GitHub**), click **Connect GitHub** (or **Skip for now** — all Verk features remain usable without GitHub).
+2. Open GitHub in your system browser, enter the short device code shown in Verk, and explicitly confirm the returned `@login` account. Your Google and GitHub email addresses can differ.
+3. Choose or install the GitHub App on your personal account or organization (organization admins may need to approve installation access), then click **Refresh access**.
+4. Search repositories by `owner/name`, assign each selected repository to one Verk team (and optional project), review the mapping preview, and save.
+5. Baseline sync fetches open PRs and the last 30 days of updated closed PRs without emitting historical notifications or status changes.
 
-## GitLab
+### 3. Linking & opt-in workflow automation
 
-The same rules for merge requests. Set the team's GitLab project, `GITLAB_WEBHOOK_SECRET`, and add `/api/gitlab/webhook` with the **Merge request events** trigger and that secret as the token. Only teams whose `gitlabProject` matches `project.path_with_namespace` are ever touched.
+- Same-repository branch/title matches (`VRK-142`) link automatically; fork PRs and free-form body mentions appear as **suggestions** requiring explicit confirmation.
+- Every status-changing automation rule starts **disabled**. Enable rules per team under **Settings → Integrations → GitHub → Workflow automation**, run **Preview impact (dry run)** first, and use the per-team **Emergency kill switch** or per-issue **Automation opt-out** anytime.
+- External GitHub reviews never satisfy a local Verk `CodeReview` approval gate implicitly; local findings and approvals remain pinned to the head SHA.
 
-## Rotating the webhook secrets
+### 4. Privacy & PostgreSQL storage
 
-Both sides must change together, or requests fail verification in one direction — see [runbooks/secret-rotation.md](../runbooks/secret-rotation.md).
+Selected PR titles, branch names, review summaries, and check summaries are stored in your direct PostgreSQL database. Anyone with direct PostgreSQL access can read stored plaintext metadata. Raw payloads, source code, patches, check logs, and tokens are never stored in search, diagnostics, or outbound webhooks. Access and refresh tokens are encrypted in Rust with AES-256-GCM under the `github_desktop_app` namespace and are never exposed to React, CLI, or MCP.
+
+### 5. Multi-device sync, lost device revocation, restore & rollback
+
+- **Trusted computers:** Signing into the same workspace with the same Google owner and PostgreSQL/S3 URLs resumes GitHub sync automatically. Token rotation is coordinated atomically via PostgreSQL claims so only one device rotates a given refresh token generation.
+- **Pause vs. Disconnect:** **Pause** keeps mappings and stops background work. **Disconnect GitHub** clears the shared encrypted token pair across all devices, stops jobs, and deletes synced private PR data while keeping your Verk issues and completed activity history.
+- **Lost or compromised device:**
+  1. From another trusted Verk computer, open **Settings → Integrations → GitHub** and click **Disconnect**.
+  2. Revoke the Verk Desktop authorization on GitHub at `https://github.com/settings/connections/applications` and, if needed, remove the app installation at `https://github.com/settings/installations`.
+  3. Rotate your PostgreSQL credentials and S3 keys per [cloud.md](../cloud.md).
+- **Restoring from a `.verkbackup` archive:** Restore preserves repository mappings and policies, clears active sync leases and queued GitHub jobs, erases restored GitHub tokens, and marks the connection `reconnect_required` (`RESTORED_BACKUP`) so a restored archive never competes with the source workspace over a superseded refresh token. Reconnect GitHub once the restored target is authoritative.
+- **Rollback:** Enable the per-team automation **Emergency kill switch** first, then click **Pause** (or **Disconnect**). Google sign-in, PostgreSQL, S3, and all core Verk features remain unaffected.
+
+### 6. Troubleshooting
+
+| Symptom | Cause & fix |
+| --- | --- |
+| **Connect GitHub** is disabled | `VERK_GITHUB_APP_CLIENT_ID` is not configured in this build. Set the public client ID or skip GitHub. |
+| **No accessible installations** | Install the GitHub App via **Manage access on GitHub** (or await organization admin approval), then click **Refresh access**. |
+| **Reconnect required** | Token was revoked on GitHub, expired, or restored from backup. Click **Reconnect GitHub** and sign in with the same GitHub account (or **Disconnect** first to switch accounts). |
+| **Repository paused (`ownership_transfer`)** | Repository owner changed on GitHub. Verify the new owner and save the mapping to confirm before sync resumes. |
+| **Repository paused (`permission_denied`)** | GitHub returned 403/404 for the private repo. Protected PR data is hidden without deleting history; verify installation repo access on GitHub and click **Refresh access**. |
+| **Stale sync / rate limited** | Verk automatically backs off using GitHub's `Retry-After` / reset headers and suppresses automation on incomplete facts. |
+
+---
+
+## GitLab (webhook integration)
+
+GitLab merge requests continue to use signed inbound webhooks (`/api/gitlab/webhook`) isolated from GitHub Desktop polling:
+
+- Set the team's `gitlabProject` (`group/project`) and configure `GITLAB_WEBHOOK_SECRET`.
+- Send **Merge request events** with the `X-Gitlab-Token` header matching `GITLAB_WEBHOOK_SECRET`.
+
+## Legacy signed GitHub webhooks
+
+If a self-hosted deployment retains `GITHUB_WEBHOOK_SECRET` for `/api/github/webhook`, GitHub events require a verified repository mapping (never matching a blank `Team.githubRepo`) and cannot bypass a paused, revoked, or disconnected GitHub Desktop connection. See [runbooks/secret-rotation.md](../runbooks/secret-rotation.md) for webhook secret rotation.

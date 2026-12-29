@@ -1,7 +1,7 @@
 pub mod pool;
 pub mod triggers;
 
-pub use pool::{Database, IntegrityReport, WriteTx};
+pub use pool::{Database, IntegrityReport, WriteTx, connection_options};
 pub use triggers::{
     CycleIssueSnapshot, CycleScopeContext, ProgressTarget, TriageClockFields,
     apply_triage_clock_reset, compute_notification_thread, record_cycle_scope_change,

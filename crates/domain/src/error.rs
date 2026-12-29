@@ -103,7 +103,10 @@ impl DomainError {
             _ => None,
         };
         ErrorBody {
-            error: self.to_string(),
+            error: match self {
+                Self::Internal(_) => "An internal error occurred.".into(),
+                _ => self.to_string(),
+            },
             code: self.code(),
             current_revision,
         }

@@ -1,0 +1,157 @@
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { apiFetch, invokeTauri } from "../lib/api";
+import { Button } from "./UI";
+import { launchingWindow, disconnect, driveDisclosure, openGoogle, removalPrompt, setup } from "./CloudGate";
+
+export function Infrastructure() {
+  const [message, setMessage] = useState("");
+  const query = useQuery({
+    queryKey: ["infrastructure"],
+    enabled: launchingWindow,
+    queryFn: () => apiFetch<{bucket:string; version:string; latency:number; bytes:number; saved:boolean}>("/api/setup/infrastructure"),
+    refetchInterval: 60000,
+  });
+  if (!launchingWindow) return null;
+  const data = query.data;
+  async function recovery() {
+    if (!window.confirm("This file can unlock your backups and encrypted credentials. Save it offline in a private location.")) return;
+    try {
+      const saved = await invokeTauri<boolean>("export_recovery_key");
+      if (saved) setMessage("Recovery key exported. Keep it separate from your backups.");
+      if (saved === null) setMessage("Open Verk desktop to export a recovery key.");
+    } catch { setMessage("Unlock your system keychain and choose a new file."); }
+  }
+  async function backup() {
+    setMessage("Preparing an encrypted backup…");
+    try {
+      const result = await invokeTauri<{path:string}>("trigger_local_backup", { preUpgrade:false });
+      setMessage(result ? "Saved to " + result.path : "Run verk backup from the CLI to export a backup.");
+    } catch { setMessage("Check PostgreSQL client tools, disk space and storage permissions."); }
+  }
+  return <section className="space-y-4 rounded-lg border border-separator bg-background p-5 text-[13px]">
+    <h2 className="text-[14px] font-semibold">Infrastructure</h2>
+    {data ? <dl className="grid grid-cols-2 gap-2">
+      <dt className="text-muted">PostgreSQL</dt><dd>{data.version} · {data.latency} ms</dd>
+      <dt className="text-muted">Private storage</dt><dd className="break-all">{data.bucket}</dd>
+      <dt className="text-muted">Stored files</dt><dd>{(data.bytes/1048576).toFixed(2)} MB</dd>
+      <dt className="text-muted">Device credentials</dt><dd>{data.saved ? "System keychain" : "Session only"}</dd>
+    </dl> : <p role="status">{query.isError ? "Connection unavailable" : "Checking connection…"}</p>}
+    <div className="flex flex-wrap gap-2">
+      <Button variant="secondary" onClick={() => void query.refetch()}>Check connection</Button>
+      <Button variant="secondary" onClick={() => void backup()}>Create backup</Button>
+      <Button variant="secondary" disabled={!data?.saved} onClick={() => void recovery()}>Export recovery key</Button>
+      <Button variant="secondary" onClick={() => {
+        if (window.confirm("Remove this computer’s saved connection and sign out? Your remote data will be preserved.")) void disconnect();
+      }}>Disconnect device</Button>
+    </div>
+    <DriveConnection />
+    {message && <p role="status" className="break-all">{message}</p>}
+  </section>;
+}
+
+
+type Change =
+  | { action: "save"; databaseUrl?: string }
+  | { action: "remove" }
+  | { action: "rotateStorage"; accessKey: string; secretKey: string };
+type PendingChange = Change & { attempt: string };
+const keyInput = "mt-1 block w-full rounded-md border border-separator bg-field-background px-3 py-2 text-foreground focus:border-accent";
+
+function DriveConnection() {
+  const [url, setUrl] = useState("");
+  const [pending, setPending] = useState<PendingChange | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function begin(change: Change) {
+    const prompt = change.action === "remove" ? removalPrompt
+      : change.action === "rotateStorage" ? "Test and replace S3 credentials for this workspace on all devices?"
+      : "Save this workspace for Google sign-in on other devices? This replaces any previously saved connection for this account.";
+    if (!window.confirm(prompt)) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const attempt = await openGoogle();
+      if (!attempt) throw new Error("Restart Verk and try again.");
+      setPending({ ...change, attempt });
+      setUrl("");
+      setMessage("Confirm your Google account in the browser to continue.");
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "Could not open Google.");
+    } finally { setBusy(false); }
+  }
+
+  useEffect(() => {
+    if (!pending) return;
+    let cancelled = false;
+    let timer: number;
+    const expires = Date.now() + 600_000;
+    async function poll(request: PendingChange) {
+      try {
+        const status = await setup("status");
+        if (cancelled) return;
+        if (status.failed || Date.now() >= expires) throw new Error("Google sign-in failed or expired.");
+        if (!status.verified) {
+          timer = window.setTimeout(() => void poll(request), 1200);
+          return;
+        }
+        setBusy(true);
+        setMessage(request.action === "rotateStorage" ? "Testing S3 credentials…" : "Updating Google Drive…");
+        await setup("profile", request);
+        if (cancelled) return;
+        setMessage(request.action === "rotateStorage"
+          ? "S3 credentials updated. Restart Verk on every device before retiring the old keys."
+          : request.action === "remove"
+          ? "Saved connection removed. Your recovery key and current session are unchanged."
+          : request.databaseUrl
+            ? "New connection saved to Drive. Sign in again on each device to use the updated URL."
+            : "Connection saved. Use this Google account to open Verk on another device.");
+      } catch (e) {
+        if (cancelled) return;
+        setMessage(e instanceof Error ? e.message : "Could not update the connection.");
+      }
+      setPending(null);
+      setBusy(false);
+    }
+    void poll(pending);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [pending]);
+
+  return <div className="space-y-3 border-t border-separator pt-4">
+    <h3 className="font-semibold">Sign in on other devices</h3>
+    <p className="leading-relaxed text-muted">{driveDisclosure} Confirm your Google account to save or remove this connection.</p>
+    <details>
+      <summary className="cursor-pointer text-accent">Update a changed database URL</summary>
+      <label className="mt-2 block">New PostgreSQL URL
+        <input type="password" autoComplete="new-password" disabled={busy || !!pending}
+          className={keyInput}
+          value={url} placeholder="postgresql://…" onChange={event => setUrl(event.target.value)} />
+      </label>
+      <p className="mt-1 text-[12px] text-muted">Leave blank to save the current connection. Changes apply at the next Google sign-in.</p>
+    </details>
+    <div className="flex flex-wrap gap-2">
+      <Button disabled={busy || !!pending} onClick={() => void begin({action:"save",databaseUrl:url.trim() || undefined})}>{url.trim() ? "Save updated connection" : "Save connection to Drive"}</Button>
+      <Button disabled={busy || !!pending} onClick={() => void begin({action:"remove"})}>Remove from Drive</Button>
+      {pending && !busy && <Button onClick={() => {
+        void setup("profile", {action:"cancel", attempt:pending.attempt}).catch(() => {});
+        setPending(null); setMessage("");
+      }}>Cancel</Button>}
+    </div>
+    <details>
+      <summary className="cursor-pointer text-accent">Replace S3 access keys</summary>
+      <form className="mt-2 space-y-2" autoComplete="off" onSubmit={event => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        event.currentTarget.reset();
+        void begin({action:"rotateStorage", accessKey:String(form.get("access")), secretKey:String(form.get("secret"))});
+      }}>
+        <p className="text-[12px] text-muted">Verk tests the new keys against your current bucket and saves them encrypted in PostgreSQL. Restart Verk on each device before revoking the old keys.</p>
+        <label className="block">New access key ID<input className={keyInput} type="password" autoComplete="new-password" name="access" required disabled={busy || !!pending} /></label>
+        <label className="block">New secret access key<input className={keyInput} type="password" autoComplete="new-password" name="secret" required disabled={busy || !!pending} /></label>
+        <Button type="submit" disabled={busy || !!pending}>Test and replace S3 keys</Button>
+      </form>
+    </details>
+    {message && <p role="status">{message}</p>}
+  </div>;
+}

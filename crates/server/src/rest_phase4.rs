@@ -8,16 +8,16 @@ use verk_services::AppServices;
 use verk_services::jobs::{EnqueueJobInput, enqueue_job};
 use verk_services::phase4_areas1_4::{
     accept_team_invite, accept_workspace_invite, create_triage_rule, delete_attachment,
-    delete_draft, delete_relation, delete_team, get_workspace, invite_workspace_member, leave_team,
-    list_sub_issues, list_triage_rules, list_workspace_invites, list_workspace_members,
-    publish_draft, remove_workspace_member, reorder_workflow_statuses, resend_workspace_invite,
-    revoke_team_invite, revoke_workspace_invite, update_workflow_status,
+    delete_draft_checked, delete_relation, delete_team, get_workspace, invite_workspace_member,
+    leave_team, list_sub_issues, list_triage_rules, list_workspace_invites, list_workspace_members,
+    publish_draft_checked, remove_workspace_member, reorder_workflow_statuses,
+    resend_workspace_invite, revoke_team_invite, revoke_workspace_invite, update_workflow_status,
     update_workspace_member_role,
 };
 use verk_services::teams::{CreateTeamInput, create_team};
 use verk_services::views_search::{list_my_issues, search_index_health, update_view};
 
-use crate::extractors::{ApiResult, authenticate_request, authenticate_team};
+use crate::extractors::{ApiResult, authenticate_team, require_session};
 
 // Area 1
 pub async fn invite_accept_post(
@@ -25,7 +25,7 @@ pub async fn invite_accept_post(
     Path(token): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     Ok(Json(
         accept_team_invite(&services.db, &auth.principal, &token).await?,
     ))
@@ -67,7 +67,7 @@ pub async fn workspace_members_get(
     Path(workspace_id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     Ok(Json(json!({
         "members": list_workspace_members(&services.db, &auth.principal, &workspace_id).await?
     })))
@@ -78,7 +78,7 @@ pub async fn workspace_get(
     Path(workspace_id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     Ok(Json(json!({
         "workspace": get_workspace(&services.db, &auth.principal, &workspace_id).await?
     })))
@@ -89,7 +89,7 @@ pub async fn workspace_teams_get(
     Path(workspace_id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     let workspace = get_workspace(&services.db, &auth.principal, &workspace_id).await?;
     Ok(Json(json!({
         "teams": workspace.get("teams").cloned().unwrap_or_else(|| json!([]))
@@ -102,7 +102,7 @@ pub async fn workspace_teams_post(
     headers: HeaderMap,
     Json(mut input): Json<CreateTeamInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     input.workspace_id = Some(workspace_id);
     let team = create_team(&services.db, &auth.principal, input).await?;
     Ok((StatusCode::CREATED, Json(json!({ "team": team }))))
@@ -113,7 +113,7 @@ pub async fn workspace_invites_get(
     Path(workspace_id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     Ok(Json(json!({
         "invites": list_workspace_invites(&services.db, &auth.principal, &workspace_id).await?
     })))
@@ -125,7 +125,7 @@ pub async fn workspace_invites_post(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     let role: Role = body
         .get("role")
         .and_then(Value::as_str)
@@ -147,7 +147,7 @@ pub async fn workspace_invite_resend_post(
     Path((workspace_id, invite_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     Ok(Json(
         resend_workspace_invite(&services.db, &auth.principal, &workspace_id, &invite_id).await?,
     ))
@@ -158,7 +158,7 @@ pub async fn workspace_invite_delete(
     Path((workspace_id, invite_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     revoke_workspace_invite(&services.db, &auth.principal, &workspace_id, &invite_id).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -168,10 +168,18 @@ pub async fn workspace_invite_accept_post(
     Path(token): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     Ok(Json(
         accept_workspace_invite(&services.db, &auth.principal, &token).await?,
     ))
+}
+
+fn membership_revision(headers: &HeaderMap) -> ApiResult<Option<i64>> {
+    let revision = crate::extractors::parse_if_match(headers);
+    if headers.contains_key("if-match") && !revision.is_some_and(|v| v > 0) {
+        return Err(verk_domain::DomainError::validation("Invalid membership revision").into());
+    }
+    Ok(revision)
 }
 
 pub async fn workspace_member_patch(
@@ -180,7 +188,7 @@ pub async fn workspace_member_patch(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
+    let auth = require_session(&services, &headers).await?;
     let role = body
         .get("role")
         .and_then(Value::as_str)
@@ -191,7 +199,18 @@ pub async fn workspace_member_patch(
         &auth.principal,
         &workspace_id,
         &membership_id,
+        membership_revision(&headers)?,
         role,
+        body.get("transferOwnership")
+            .map(|v| {
+                v.as_bool().ok_or_else(|| {
+                    verk_domain::DomainError::validation(
+                        "Expected a boolean transferOwnership flag",
+                    )
+                })
+            })
+            .transpose()?
+            .unwrap_or(false),
     )
     .await?;
     Ok(Json(json!({ "ok": true })))
@@ -202,8 +221,15 @@ pub async fn workspace_member_delete(
     Path((workspace_id, membership_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let auth = authenticate_request(&services, &headers).await?;
-    remove_workspace_member(&services.db, &auth.principal, &workspace_id, &membership_id).await?;
+    let auth = require_session(&services, &headers).await?;
+    remove_workspace_member(
+        &services.db,
+        &auth.principal,
+        &workspace_id,
+        &membership_id,
+        membership_revision(&headers)?,
+    )
+    .await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -245,7 +271,13 @@ pub async fn draft_delete(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    delete_draft(&services.db, &actor, &draft_id).await?;
+    delete_draft_checked(
+        &services.db,
+        &actor,
+        &draft_id,
+        crate::extractors::parse_if_match(&headers),
+    )
+    .await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -255,11 +287,12 @@ pub async fn draft_publish_post(
     headers: HeaderMap,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    let issue = publish_draft(
+    let issue = publish_draft_checked(
         &services.db,
         &actor,
         &draft_id,
         services.config.webhook_allow_private,
+        crate::extractors::parse_if_match(&headers),
     )
     .await?;
     Ok((StatusCode::CREATED, Json(json!({ "issue": issue }))))
@@ -367,6 +400,7 @@ pub async fn triage_rules_create(
 // Area 4
 #[derive(Deserialize)]
 pub struct MyIssuesQuery {
+    pub workspace: Option<bool>,
     pub tab: Option<String>,
     pub open: Option<bool>,
     pub unread: Option<bool>,
@@ -384,6 +418,7 @@ pub async fn my_issues_get(
     Ok(Json(
         list_my_issues(
             &services.db,
+            q.workspace.unwrap_or(false),
             &actor,
             tab,
             q.open.unwrap_or(false),

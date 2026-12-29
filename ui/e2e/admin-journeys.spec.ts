@@ -25,26 +25,34 @@ test("customer requests preserve concurrent drafts and revoke shared access on a
   const progress = () => page.request.post("/api/customer-progress", { data: { token } });
   await expect(page.getByText(/Progress access expires/)).toBeVisible();
   await page.getByText("Ship the verified journey", { exact: true }).click();
-  await page.getByLabel("Internal note").fill("Follow up next week");
-  await page.getByRole("button", { name: "Save note" }).click();
-  await expect(page.getByText("Follow up next week")).toBeVisible();
+  await page.getByLabel("Request update").fill("Follow up next week");
+  await page.getByRole("button", { name: "Save internal note" }).click();
+  await expect(page.locator("details p").filter({ hasText: "Follow up next week" })).toBeVisible();
   const view = await progress();
   expect(view.status()).toBe(200);
   expect(await view.text()).not.toContain("Follow up next week");
 
   // Simulate a second writer after this editor has started a private note.
-  await page.getByLabel("Internal note").fill("Preserve this draft");
+  await page.getByLabel("Request update").fill("Preserve this draft");
   const { revision } = await (await page.request.get(item)).json();
-  const concurrent = await page.request.patch(item, {
-    headers: { "If-Match": `"${revision}"` },
-    data: { updateBody: "Another writer", published: false },
-  });
-  expect(concurrent.status()).toBe(200);
-  await page.getByRole("button", { name: "Save note" }).click();
+  // Interleave writes after the browser submits its revision. An earlier
+  // update can otherwise reach the UI first and correctly disable Save.
+  await page.route(item, async route => {
+    const concurrent = await page.request.patch(item, {
+      headers: { "If-Match": JSON.stringify(String(revision)) },
+      data: { updateBody: "Another writer", published: false },
+    });
+    expect(concurrent.status()).toBe(200);
+    await route.continue();
+  }, { times: 1 });
+  const conflict = page.waitForResponse(response =>
+    response.url() === item && response.request().method() === "PATCH");
+  await page.getByRole("button", { name: "Save internal note" }).click();
+  expect((await conflict).status()).toBe(409);
   await expect(page.getByText(/Another writer/)).toBeVisible();
-  await expect(page.getByLabel("Internal note")).toHaveValue("Preserve this draft");
+  await expect(page.getByLabel("Request update")).toHaveValue("Preserve this draft");
   await page.getByRole("button", { name: "Use latest revision after review" }).click();
-  await page.getByRole("button", { name: "Save note" }).click();
+  await page.getByRole("button", { name: "Save internal note" }).click();
   await expect(page.locator("details p").filter({ hasText: "Preserve this draft" })).toBeVisible();
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Archive request" }).click();

@@ -90,6 +90,21 @@ pub async fn authenticate_request(
     )))
 }
 
+/// Personal and organization administration must not inherit the human
+/// creator's authority from a scoped API, OAuth or service credential.
+pub async fn require_session(
+    services: &AppServices,
+    headers: &HeaderMap,
+) -> ApiResult<ResolvedAuth> {
+    let auth = authenticate_request(services, headers).await?;
+    if auth.principal.via != verk_domain::AuthVia::Session {
+        return Err(ApiError(DomainError::forbidden(
+            "A signed-in user session is required",
+        )));
+    }
+    Ok(auth)
+}
+
 /// Authenticates and resolves team membership + role cap + guest scoping.
 pub async fn authenticate_team(
     services: &AppServices,

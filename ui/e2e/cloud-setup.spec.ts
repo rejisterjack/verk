@@ -1,0 +1,204 @@
+import { expect, test, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+
+async function checkSetup(page: Page) {
+  const { violations } = await new AxeBuilder({page})
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(violations.filter(v => v.impact === "critical" || v.impact === "serious")
+    .map(v => [v.id, v.nodes.map(n => n.failureSummary)])).toEqual([]);
+}
+
+for (const fresh of [true, false]) {
+  test(fresh ? "authorize a new bucket once" : "reuse a bucket on a second device", async ({ page }) => {
+    const ticket = "a".repeat(64);
+    let google = false;
+    let connects = 0;
+    const errors: string[] = [];
+    page.on("pageerror", e => errors.push(e.message));
+    await page.addInitScript(theme => {
+      localStorage.setItem("verk.theme", theme);
+      window.open = () => null;
+    }, fresh ? "light" : "dark");
+    await page.route("**/api/setup/**", route => {
+      const request = route.request();
+      expect(request.headers()["x-verk-setup"]).toBe(ticket);
+      if (request.url().endsWith("/google")) {
+        google = true;
+        return route.fulfill({json: {url: "https://accounts.google.com/o/oauth2/v2/auth"}});
+      }
+      if (request.url().endsWith("/restore")) return route.fulfill({json:{manual:true}});
+      if (request.url().endsWith("/connect")) {
+        connects++;
+        const input = request.postDataJSON();
+        expect(input.remember).toBe(fresh);
+        expect(input.databaseUrl).toBe("postgresql://example.test/verk");
+        expect(input.storageUrl).toBe("s3://test-files");
+        if (connects === 1) expect(input.storage).toBeUndefined();
+        else expect(input.storage.bucket).toBe("test-files");
+        return route.fulfill({json: fresh && connects === 1 ? {authorizeStorage:true} : {ready:true}});
+      }
+      return route.fulfill({json: google ? {email:"owner@example.test"} : {saved:false}});
+    });
+    await page.route("**/api/auth/me", route => route.fulfill({ json: {
+      user:{id:"owner",name:"Owner",email:"owner@example.test"},
+      teams: fresh ? [] : [{id:"t1",name:"Demo",slug:"demo",role:"OWNER",key:"DM"}],
+      workspaces:[],
+    }}));
+    await page.goto("/#verk-setup=" + ticket);
+    const googleButton = page.getByRole("button",{name:"Continue with Google"});
+    await expect(googleButton).toBeVisible();
+    await checkSetup(page);
+    await googleButton.click();
+    expect(page.url()).not.toContain(ticket);
+    const remember = page.getByRole("checkbox", {name: "Remember my workspace across devices"});
+    await expect(remember).not.toBeChecked();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", fresh ? "light" : "dark");
+    await expect(remember).not.toHaveCSS("accent-color", "auto");
+    await expect(remember).toHaveAccessibleDescription(/retrieve both the connection and its key/);
+    await expect(page.locator("#drive-disclosure")).toHaveCSS("font-size", "12px");
+    await remember.focus();
+    await expect(remember).toBeFocused();
+    if (fresh) await remember.press("Space");
+    await page.getByLabel("PostgreSQL URL").fill("postgresql://example.test/verk");
+    await page.getByLabel("S3 storage URL").fill("s3://test-files");
+    await checkSetup(page);
+    await page.getByRole("button",{name:"Connect workspace"}).click();
+    if (fresh) {
+      await expect(page.getByLabel("Endpoint")).toBeVisible();
+      await expect(remember).toBeChecked();
+      await checkSetup(page);
+      await page.getByLabel("Endpoint").fill("https://files.example.test");
+      await page.getByLabel("Region").fill("auto");
+      await page.getByLabel("Access key ID").fill("fixture");
+      await page.getByLabel("Secret access key").fill("fixture");
+      await page.getByRole("button",{name:"Finish setup"}).click();
+      await expect(page.getByRole("heading",{name:"Create your first team"})).toBeVisible();
+    } else {
+      await expect(page).toHaveURL(/\/t\/demo\/issues$/);
+    }
+    expect(connects).toBe(fresh ? 2 : 1);
+    expect(errors).toEqual([]);
+  });
+}
+
+const owner = {
+  user: {id:"owner",name:"Owner",email:"owner@example.test"},
+  teams: [{id:"t1",name:"Demo",slug:"demo",role:"OWNER",key:"DM",workspaceId:"w1"}],
+  workspaces: [{id:"w1",name:"Demo"}],
+};
+
+test("a saved profile opens on Google sign-in without connection fields", async ({page}) => {
+  let signedIn = false;
+  let restores = 0;
+  await page.addInitScript(() => { window.open = () => null; });
+  await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+  await page.route("**/api/setup/**", route => {
+    const request = route.request();
+    if (request.url().endsWith("/google")) {
+      signedIn = true;
+      return route.fulfill({json:{url:"https://accounts.google.com/o/oauth2/v2/auth"}});
+    }
+    if (request.url().endsWith("/restore")) {
+      restores++;
+      expect(request.postDataJSON()).toEqual({});
+      return route.fulfill({json:{ready:true,saved:true}});
+    }
+    expect(request.url()).toContain("/status");
+    return route.fulfill({json:signedIn ? {email:owner.user.email} : {saved:false}});
+  });
+  await page.goto("/#verk-setup=" + "a".repeat(64));
+  await page.getByRole("button",{name:"Continue with Google"}).click();
+  await expect(page).toHaveURL(/\/t\/demo\/issues$/);
+  expect(restores).toBe(1);
+  await expect(page.getByLabel("PostgreSQL URL")).toHaveCount(0);
+});
+
+test("failed restore supports removal and manual recovery even if saving fails", async ({page}) => {
+  await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+  await page.route("**/api/setup/**", route => {
+    const request = route.request();
+    if (request.url().endsWith("/restore")) return route.fulfill({status:503,json:{error:"Could not restore the saved connection."}});
+    if (request.url().endsWith("/profile")) {
+      expect(request.postDataJSON()).toEqual({action:"removeDuringSetup"});
+      return route.fulfill({status:204});
+    }
+    if (request.url().endsWith("/connect")) {
+      expect(request.postDataJSON().remember).toBe(true);
+      return route.fulfill({json:{ready:true,saved:true,remembered:false}});
+    }
+    return route.fulfill({json:{email:owner.user.email}});
+  });
+  await page.goto("/#verk-setup=" + "a".repeat(64));
+  await expect(page.getByRole("alert")).toContainText("Could not restore");
+  await expect(page.getByLabel("PostgreSQL URL")).toHaveValue("");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button",{name:"Remove saved Drive connection"}).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByLabel("PostgreSQL URL").fill("postgresql://example.test/verk");
+  await page.getByLabel("S3 storage URL").fill("s3://test-files");
+  await page.getByLabel("Remember my workspace across devices").check();
+  await page.getByRole("button",{name:"Connect workspace"}).click();
+  await expect(page.getByText(/could not verify the saved Google Drive connection/)).toBeVisible();
+});
+
+test("Account requires a new Google confirmation for each save, update and removal", async ({page}) => {
+  const actions: unknown[] = [];
+  let starts = 0;
+  await page.addInitScript(() => { window.open = () => null; });
+  await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+  await page.route("**/api/account/sessions", route => route.fulfill({json:{sessions:[]}}));
+  await page.route("**/api/setup/**", route => {
+    const req = route.request();
+    if (req.url().endsWith("/infrastructure")) return route.fulfill({json:{bucket:"s3://files",bytes:0,version:"17",latency:8,saved:true}});
+    if (req.url().endsWith("/google")) return route.fulfill({json:{url:"https://accounts.google.com/",attempt:String(++starts)}});
+    if (req.url().endsWith("/profile")) {
+      actions.push(req.postDataJSON());
+      return route.fulfill({status:204});
+    }
+    return route.fulfill({json:{ready:true,verified:starts>0 && starts<5}});
+  });
+  await page.goto("/t/demo/account#verk-setup=" + "a".repeat(64));
+  page.on("dialog", dialog => dialog.accept());
+  await page.getByRole("button",{name:"Save connection to Drive"}).click();
+  await expect(page.getByText(/Connection saved\. Use this Google account/)).toBeVisible();
+  await page.getByText("Update a changed database URL").click();
+  await page.getByLabel("New PostgreSQL URL").fill("postgresql://example.test/updated");
+  await page.getByRole("button",{name:"Save updated connection"}).click();
+  await expect(page.getByText(/New connection saved to Drive/)).toBeVisible();
+  await expect(page.getByLabel("New PostgreSQL URL")).toHaveValue("");
+  await page.getByRole("button",{name:"Remove from Drive"}).click();
+  await expect(page.getByText(/Saved connection removed/)).toBeVisible();
+  await page.getByText("Replace S3 access keys").click();
+  await page.getByLabel("New access key ID").fill("fixture-access");
+  await page.getByLabel("New secret access key").fill("fixture-secret");
+  await page.getByRole("button",{name:"Test and replace S3 keys"}).click();
+  await expect(page.getByText(/S3 credentials updated/)).toBeVisible();
+  await expect(page.getByLabel("New secret access key")).toHaveValue("");
+  await page.getByRole("button",{name:"Remove from Drive"}).click();
+  await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  await expect.poll(() => actions.length).toBe(5);
+  expect(actions).toEqual([
+    {action:"save",attempt:"1"},
+    {action:"save",attempt:"2",databaseUrl:"postgresql://example.test/updated"},
+    {action:"remove",attempt:"3"},
+    {action:"rotateStorage",attempt:"4",accessKey:"fixture-access",secretKey:"fixture-secret"},
+    {action:"cancel",attempt:"5"},
+  ]);
+});
+
+test("manual sign-in bypasses a saved profile without replacing it", async ({page}) => {
+  let signedIn = false;
+  await page.addInitScript(() => { window.open = () => null; });
+  await page.route("**/api/setup/**", route => {
+    if (route.request().url().endsWith("/google")) {
+      signedIn = true;
+      return route.fulfill({json:{url:"https://accounts.google.com/"}});
+    }
+    expect(route.request().url()).toContain("/status");
+    return route.fulfill({json:signedIn ? {email:owner.user.email} : {saved:false}});
+  });
+  await page.goto("/#verk-setup=" + "a".repeat(64));
+  await page.getByRole("button",{name:/enter connection details manually/}).click();
+  await expect(page.getByLabel("PostgreSQL URL")).toHaveValue("");
+  await expect(page.getByLabel("Remember my workspace across devices")).not.toBeChecked();
+});

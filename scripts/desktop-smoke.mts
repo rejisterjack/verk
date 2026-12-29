@@ -1,4 +1,6 @@
+import { required } from "./installer-matrix.mts";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,11 +24,7 @@ if (args.includes("--help") || args.length === 0) {
 if (args.includes("--matrix")) {
   process.stdout.write(`${JSON.stringify({
     schemaVersion: 1,
-    required: [
-      { platform: "windows", packages: ["nsis", "msi"], journeys: ["fresh-install", "upgrade", "rollback", "deep-link", "uninstall"] },
-      { platform: "macos", packages: ["dmg"], journeys: ["fresh-install", "upgrade", "rollback", "deep-link", "uninstall"] },
-      { platform: "linux", packages: ["deb", "appimage"], journeys: ["fresh-install", "upgrade", "rollback", "deep-link", "uninstall"] },
-    ],
+    required,
   }, null, 2)}\n`);
   process.exit(0);
 }
@@ -40,8 +38,15 @@ const executable = value("--executable");
 if (!executable) throw new Error("--executable is required");
 const port = Number(value("--port") ?? "23817");
 const timeout = Number(value("--timeout") ?? "30000");
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
+if (port !== 23817) throw new Error("Packaged Verk uses port 23817");
 if (!Number.isFinite(timeout) || timeout < 1000) throw new Error("Invalid --timeout");
+
+// A running desktop could answer health checks for the wrong binary.
+await new Promise<void>((resolve, reject) => {
+  const probe = createServer();
+  probe.once("error", () => reject(new Error("Verk port is already occupied")));
+  probe.listen(port, "127.0.0.1", () => probe.close(error => error ? reject(error) : resolve()));
+});
 
 const dataDir = await mkdtemp(join(tmpdir(), "verk-desktop-smoke-"));
 
@@ -49,7 +54,9 @@ const child = Bun.spawn([executable], {
   env: {
     ...process.env,
     VERK_DATA_DIR: dataDir,
-    VERK_PORT: String(port),
+    VERK_MAIL_TOKEN: "",
+    VERK_MAIL_ENDPOINT: "",
+    VERK_DISABLE_RESUME: "1",
   },
   stdout: "pipe",
   stderr: "pipe",

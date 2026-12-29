@@ -12,52 +12,13 @@ Installing the skill does not connect a Verk workspace. Configure the MCP server
 
 ## Connect
 
-Verk exposes a stateless Streamable HTTP endpoint at:
+Start the desktop app or the local server. Use `http://localhost:23817/api/mcp` for Streamable HTTP. Use `http://localhost:23817/api/mcp/readonly` for a read-only client. Discovery metadata is at `/.well-known/verk-agent.json`.
 
-```text
-https://<your-verk-host>/api/mcp
-```
+Preview the host configuration with `verk setup-mcp --client codex`. The accepted profiles are cursor, claude, claude-code, codex, vscode, windsurf and postqode. The preview leaves the client configuration unchanged. The optional --write switch installs it and --rollback restores a saved backup.
 
-Give an interactive host the URL alone. Cline, Claude Code, Cursor, VS Code, Codex and Windsurf register themselves (OAuth 2.1 with dynamic client registration), open Verk for the person to sign in, and the person chooses the team and read-only or read-write access. Per-host steps: `docs/mcp.md`.
+Prefer interactive OAuth discovery. For an unattended agent use a team-scoped bearer key stored through the client's secret facility. Never commit credentials. Verify the intended team with whoami and check tools/list before using a tool.
 
-```json
-{
-  "mcpServers": {
-    "verk": {
-      "url": "https://<your-verk-host>/api/mcp"
-    }
-  }
-}
-```
-
-For an unattended agent, create a team-scoped key in **Settings → API keys** and send it as:
-
-```text
-Authorization: Bearer verk_...
-```
-
-A host that must never write uses `https://<your-verk-host>/api/mcp/readonly`.
-
-Use the client's secret or environment-variable facility instead of committing the key. Verk also publishes deployment-specific discovery at `/.well-known/verk-agent.json`.
-
-For Codex CLI, keep the key in an environment variable and register the deployment:
-
-```sh
-export VERK_API_KEY="verk_..."
-codex mcp add verk \
-  --url "https://<your-verk-host>/api/mcp" \
-  --bearer-token-env-var VERK_API_KEY
-```
-
-For Cursor, place the JSON configuration in `.cursor/mcp.json` for one project or `~/.cursor/mcp.json` for all local projects. Do not commit a file containing a real key.
-
-In this repository, a configured server can be checked with:
-
-```sh
-VERK_BASE_URL=https://<your-verk-host> VERK_API_KEY=verk_... bun run mcp:smoke
-```
-
-The endpoint has two request budgets: 240 requests per minute per key and 600 per client IP by default (tunable with `MCP_RATE_LIMIT_PER_KEY` / `MCP_RATE_LIMIT_PER_IP`). Over either budget is HTTP 429 with a `Retry-After` header. A `401` means the bearer header/key is missing or invalid. Do not retry mutations blindly after an ambiguous transport failure—read the target first because the write may have succeeded.
+On a 401, check the credential. Honor Retry-After for a 429 response. For writes supporting idempotencyKey, keep the same key and arguments on retry. On an uncertain result or a conflict, inspect the target before issuing another write.
 
 ## Roles and scope
 

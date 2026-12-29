@@ -228,6 +228,25 @@ export function McpHubPage() {
     }
   };
 
+  const rollbackClient = async (client: AgentClientCard) => {
+    try {
+      const path = await invokeTauri<string>("rollback_mcp_client", { client: client.id });
+      if (path) {
+        setInstallNotes((prev) => ({
+          ...prev,
+          [client.id]: `Restored previous backup at ${path}.`,
+        }));
+        toast({
+          title: `${client.name} config rolled back`,
+          description: `Restored backup for ${path}`,
+          tone: "warning",
+        });
+      }
+    } catch (err) {
+      reportError(err);
+    }
+  };
+
   const installSkill = async (targetId: string, label: string) => {
     try {
       const result = await invokeTauri<string>("install_verk_skill", { target: targetId });
@@ -371,6 +390,13 @@ export function McpHubPage() {
                       >
                         <IconLink size={11} />
                         Install & Connect
+                      </Button>
+                      <Button
+                        onClick={() => void rollbackClient(client)}
+                        size="xs"
+                        variant="ghost"
+                      >
+                        Rollback
                       </Button>
                       {client.skillTarget && (
                         <Button

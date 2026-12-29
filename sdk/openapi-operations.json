@@ -232,5 +232,185 @@
     "method": "GET",
     "path": "/api/teams/{teamId}/agent/context/{snapshotId}",
     "operationId": "get_api_teams_teamid_agent_context_snapshotid"
+  },
+  {
+    "sdkMethod": "getIsolatedRunPolicy",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/agents/isolated/policy",
+    "operationId": "get_api_teams_teamid_agents_isolated_policy"
+  },
+  {
+    "sdkMethod": "updateIsolatedRunPolicy",
+    "method": "PUT",
+    "path": "/api/teams/{teamId}/agents/isolated/policy",
+    "operationId": "put_api_teams_teamid_agents_isolated_policy"
+  },
+  {
+    "sdkMethod": "listIsolatedRuns",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/agents/isolated/runs",
+    "operationId": "get_api_teams_teamid_agents_isolated_runs"
+  },
+  {
+    "sdkMethod": "createIsolatedRun",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/agents/isolated/runs",
+    "operationId": "post_api_teams_teamid_agents_isolated_runs"
+  },
+  {
+    "sdkMethod": "submitIsolatedRunValidation",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/agents/isolated/runs/{runId}/validate",
+    "operationId": "post_api_teams_teamid_agents_isolated_runs_runid_validate"
+  },
+  {
+    "sdkMethod": "decideIsolatedRun",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/agents/isolated/runs/{runId}/decide",
+    "operationId": "post_api_teams_teamid_agents_isolated_runs_runid_decide"
+  },
+  {
+    "sdkMethod": "cancelIsolatedRun",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/agents/isolated/runs/{runId}/cancel",
+    "operationId": "post_api_teams_teamid_agents_isolated_runs_runid_cancel"
+  },
+  {
+    "sdkMethod": "updateDocumentLinks",
+    "method": "PATCH",
+    "path": "/api/teams/{teamId}/documents/{docId}/links",
+    "operationId": "patch_api_teams_teamid_documents_docid_links"
+  },
+  {
+    "sdkMethod": "listReleaseDeployments",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/releases/{releaseId}/deployments",
+    "operationId": "get_api_teams_teamid_releases_releaseid_deployments"
+  },
+  {
+    "sdkMethod": "recordReleaseDeployment",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/releases/{releaseId}/deployments",
+    "operationId": "post_api_teams_teamid_releases_releaseid_deployments"
+  },
+  {
+    "sdkMethod": "getTeamAccessPolicy",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/access-policy",
+    "operationId": "get_api_teams_teamid_access_policy"
+  },
+  {
+    "sdkMethod": "updateTeamAccessPolicy",
+    "method": "PUT",
+    "path": "/api/teams/{teamId}/access-policy",
+    "operationId": "put_api_teams_teamid_access_policy"
+  },
+  {
+    "sdkMethod": "getCustomerDemand",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/customer-demand",
+    "operationId": "get_api_teams_teamid_customer_demand"
+  },
+  {
+    "sdkMethod": "triage",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/triage",
+    "operationId": "get_api_teams_teamid_triage"
+  },
+  {
+    "sdkMethod": "decideTriage",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/triage/{issueId}",
+    "operationId": "post_api_teams_teamid_triage_issueid"
+  },
+  {
+    "sdkMethod": "triagePolicy",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/triage/policy",
+    "operationId": "get_api_teams_teamid_triage_policy"
+  },
+  {
+    "sdkMethod": "saveTriagePolicy",
+    "method": "PUT",
+    "path": "/api/teams/{teamId}/triage/policy",
+    "operationId": "put_api_teams_teamid_triage_policy"
+  },
+  {
+    "sdkMethod": "cycleCapacity",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/cycles/{cycleId}/capacity",
+    "operationId": "get_api_teams_teamid_cycles_cycleid_capacity"
+  },
+  {
+    "sdkMethod": "saveCycleCapacity",
+    "method": "PUT",
+    "path": "/api/teams/{teamId}/cycles/{cycleId}/capacity",
+    "operationId": "put_api_teams_teamid_cycles_cycleid_capacity"
+  },
+  {
+    "sdkMethod": "previewCleanup",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/issue-lifecycle",
+    "operationId": "get_api_teams_teamid_issue_lifecycle"
+  },
+  {
+    "sdkMethod": "saveCleanupPolicy",
+    "method": "PUT",
+    "path": "/api/teams/{teamId}/issue-lifecycle",
+    "operationId": "put_api_teams_teamid_issue_lifecycle"
+  },
+  {
+    "sdkMethod": "scanReview",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/reviews/{review}/scan",
+    "operationId": "post_api_teams_teamid_reviews_review_scan"
+  },
+  {
+    "sdkMethod": "delegatedWork",
+    "method": "GET",
+    "path": "/api/teams/{teamId}/agent/runs",
+    "operationId": "get_api_teams_teamid_agent_runs"
+  },
+  {
+    "sdkMethod": "setSkillGrant",
+    "method": "PUT",
+    "path": "/api/teams/{teamId}/agent/grant",
+    "operationId": "put_api_teams_teamid_agent_grant"
+  },
+  {
+    "sdkMethod": "queueDeliveryChecklist",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/agent/runs",
+    "operationId": "post_api_teams_teamid_agent_runs"
+  },
+  {
+    "sdkMethod": "updateRun",
+    "method": "PATCH",
+    "path": "/api/teams/{teamId}/agent/runs/{run}",
+    "operationId": "patch_api_teams_teamid_agent_runs_run"
+  },
+  {
+    "sdkMethod": "graphql",
+    "method": "POST",
+    "path": "/api/graphql/linear",
+    "operationId": "post_api_graphql_linear"
+  },
+  {
+    "sdkMethod": "restoreArchive",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/import/archive",
+    "operationId": "post_api_teams_teamid_import_archive"
+  },
+  {
+    "sdkMethod": "simulateAutomation",
+    "method": "POST",
+    "path": "/api/teams/{teamId}/automations/simulate",
+    "operationId": "post_api_teams_teamid_automations_simulate"
+  },
+  {
+    "sdkMethod": "orderAutomations",
+    "method": "PUT",
+    "path": "/api/teams/{teamId}/automations/order",
+    "operationId": "put_api_teams_teamid_automations_order"
   }
 ]

@@ -54,7 +54,7 @@ fn current_shared_schema_matches_the_checked_in_snapshot() {
 
 #[tokio::test]
 async fn graphql_roots_and_http_introspection_authorization_are_exact() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let introspection = json!({
         "query": "{ query: __type(name: \"QueryRoot\") { fields { name } } mutation: __type(name: \"MutationRoot\") { fields { name } } }"

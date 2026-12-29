@@ -28,18 +28,6 @@ For issue creation, check `find_similar_issues` first when the title is known. F
 
 Verk deliberately centralizes business logic in services shared by the UI, REST, GraphQL, and MCP. Keep those surfaces consistent instead of implementing a rule in only one route. Preserve authorization and guest scoping, validate at the service boundary, and extend MCP tests when the tool surface changes.
 
-Before writing Next.js code, read the relevant guide in `node_modules/next/dist/docs/`; this repository uses a version with breaking changes. Before styling, read the `VERK DESIGN SYSTEM` header in `styles/globals.css`. Preserve the offline outbox, optimistic-concurrency, workflow-column, and board drag-and-drop invariants described in the repository guide.
+Read the design system in `ui/src/styles/globals.css` before styling. Preserve optimistic concurrency, workflow status pairing and drag-and-drop behavior. Follow the current repository gates in `AGENTS.md` and [the development reference](references/development.md).
 
-Run the repository gates before declaring a source change complete:
-
-```sh
-bunx tsc --noEmit
-bunx eslint <changed files>
-bunx vitest run
-```
-
-For UI or accessibility changes, also live-verify computed styles and run an appropriate Lighthouse snapshot. If development changes alter MCP behavior, run the focused MCP tests and, when a configured local server and key are available, `bun run mcp:smoke`.
-
-## Completion
-
-State which Verk instance/team was affected when it is known, summarize the exact records changed, and identify anything not verified. Never echo bearer keys, OAuth tokens, webhook secrets, private customer data, or audit-log details unrelated to the request.
+For UI or accessibility changes, verify computed styles and run an appropriate Lighthouse snapshot. For MCP changes, run the focused Rust MCP contracts with a disposable test database.

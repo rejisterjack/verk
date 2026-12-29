@@ -53,7 +53,7 @@ async fn register(app: &axum::Router, email: &str) -> String {
 
 #[tokio::test]
 async fn workflow_reorder_and_delete_are_exact_team_scoped_migrations() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let owner = register(&app, "workflow-owner@test.dev").await;
 
@@ -209,7 +209,7 @@ async fn workflow_reorder_and_delete_are_exact_team_scoped_migrations() {
 
 #[tokio::test]
 async fn workflow_mutations_require_admin_and_reject_cross_team_ids() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let owner = register(&app, "workflow-owner2@test.dev").await;
     let member = register(&app, "workflow-member@test.dev").await;
@@ -262,7 +262,7 @@ async fn workflow_mutations_require_admin_and_reject_cross_team_ids() {
 
 #[tokio::test]
 async fn automation_crud_validates_definitions_and_missing_rows() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
     let owner = register(&app, "automation-owner@test.dev").await;
     let (_, _, created) = call(

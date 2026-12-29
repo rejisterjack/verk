@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{FromRow, QueryBuilder, Sqlite};
+use sqlx::{FromRow, Postgres, QueryBuilder};
 use verk_db::Database;
 use verk_domain::{
     DomainError, DomainResult, Role, TeamActor, assert_role, ms_to_iso, new_id, now_ms,
@@ -188,7 +188,7 @@ fn day_start(timestamp: i64) -> i64 {
     timestamp - timestamp.rem_euclid(DAY_MS)
 }
 
-fn estimate_points(estimate: &str) -> i64 {
+pub(crate) fn estimate_points(estimate: &str) -> i64 {
     match estimate {
         "XS" | "ONE" => 1,
         "S" | "TWO" => 2,
@@ -232,17 +232,17 @@ pub async fn get_team_analytics_for_window(
         SELECT i."status", i."priority", i."estimate", i."cycleId",
                i."createdAt", i."startedAt", i."completedAt", i."canceledAt"
         FROM "Issue" i
-        WHERE i."teamId" = ? AND i."archivedAt" IS NULL AND i."createdAt" <= ?
+        WHERE i."teamId" = $1 AND i."archivedAt" IS NULL AND i."createdAt" <= $2
           AND (
-              ? != 'GUEST'
-              OR json_array_length(?) = 0
-              OR i."projectId" IN (SELECT value FROM json_each(?))
+              $3 != 'GUEST'
+              OR jsonb_array_length($4::jsonb) = 0
+              OR i."projectId" IN (SELECT value FROM jsonb_array_elements_text($5::jsonb) AS elements(value))
           )
           AND (
               i."visibility" != 'RESTRICTED'
-              OR ? IN ('ADMIN', 'OWNER')
-              OR i."creatorId" = ?
-              OR i."assigneeId" = ?
+              OR $6 IN ('ADMIN', 'OWNER')
+              OR i."creatorId" = $7
+              OR i."assigneeId" = $8
           )
         ORDER BY i."id" ASC
         "#,
@@ -301,7 +301,7 @@ pub async fn get_team_analytics_for_window(
     };
 
     let (sla_json,): (Option<String>,) =
-        sqlx::query_as(r#"SELECT "slaHours" FROM "Team" WHERE "id" = ?"#)
+        sqlx::query_as(r#"SELECT "slaHours" FROM "Team" WHERE "id" = $1"#)
             .bind(&actor.team_id)
             .fetch_one(db.reader())
             .await
@@ -355,11 +355,11 @@ pub async fn get_team_analytics_for_window(
                    ORDER BY u."createdAt" DESC, u."id" DESC LIMIT 1
                ), 'ON_TRACK') AS "health"
         FROM "Project" p
-        WHERE p."teamId" = ? AND p."archivedAt" IS NULL
+        WHERE p."teamId" = $1 AND p."archivedAt" IS NULL
           AND (
-              ? != 'GUEST'
-              OR json_array_length(?) = 0
-              OR p."id" IN (SELECT value FROM json_each(?))
+              $2 != 'GUEST'
+              OR jsonb_array_length($3::jsonb) = 0
+              OR p."id" IN (SELECT value FROM jsonb_array_elements_text($4::jsonb) AS elements(value))
           )
         ORDER BY p."id" ASC
         "#,
@@ -396,14 +396,14 @@ pub async fn get_team_analytics_for_window(
         FROM "ProjectDependency" d
         JOIN "Project" project ON project."id" = d."projectId"
         JOIN "Project" blocker ON blocker."id" = d."dependsOnId"
-        WHERE d."teamId" = ?
+        WHERE d."teamId" = $1
           AND project."archivedAt" IS NULL AND blocker."archivedAt" IS NULL
           AND (
-              ? != 'GUEST'
-              OR json_array_length(?) = 0
+              $2 != 'GUEST'
+              OR jsonb_array_length($3::jsonb) = 0
               OR (
-                  project."id" IN (SELECT value FROM json_each(?))
-                  AND blocker."id" IN (SELECT value FROM json_each(?))
+                  project."id" IN (SELECT value FROM jsonb_array_elements_text($4::jsonb) AS elements(value))
+                  AND blocker."id" IN (SELECT value FROM jsonb_array_elements_text($5::jsonb) AS elements(value))
               )
           )
         "#,
@@ -420,8 +420,8 @@ pub async fn get_team_analytics_for_window(
     let active_cycle: Option<(String, Option<i64>)> = sqlx::query_as(
         r#"
         SELECT "id", "capacityPoints" FROM "Cycle"
-        WHERE "teamId" = ? AND "archivedAt" IS NULL
-          AND "startDate" <= ? AND "endDate" >= ?
+        WHERE "teamId" = $1 AND "archivedAt" IS NULL
+          AND "startDate" <= $2 AND "endDate" >= $3
         ORDER BY "isActive" DESC, "startDate" DESC, "id" ASC LIMIT 1
         "#,
     )
@@ -433,18 +433,14 @@ pub async fn get_team_analytics_for_window(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     let mut capacity = CapacityMetrics::default();
     if let Some((cycle_id, fallback_capacity)) = active_cycle {
-        let (allocated_capacity,): (i64,) = sqlx::query_as(
-            r#"SELECT COALESCE(sum("points"), 0) FROM "CycleCapacity" WHERE "cycleId" = ?"#,
+        let (allocated_capacity,): (Option<i64>,) = sqlx::query_as(
+            r#"SELECT sum(points)::bigint FROM "CycleCapacity" cc JOIN "Cycle" c ON c.id=cc."cycleId" JOIN "Membership" m ON m."teamId"=c."teamId" AND m."userId"=cc."userId" JOIN "User" u ON u.id=m."userId" WHERE cc."cycleId"=$1 AND u.disabled=0 AND m.role<>'GUEST'"#,
         )
         .bind(&cycle_id)
         .fetch_one(db.reader())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
-        capacity.available_points = if allocated_capacity > 0 {
-            allocated_capacity
-        } else {
-            fallback_capacity.unwrap_or(0)
-        };
+        capacity.available_points = allocated_capacity.or(fallback_capacity).unwrap_or(0);
         capacity.planned_points = issues
             .iter()
             .filter(|issue| issue.cycle_id.as_deref() == Some(cycle_id.as_str()))
@@ -466,17 +462,17 @@ pub async fn get_team_analytics_for_window(
         SELECT event."kind", event."at"
         FROM "CycleScopeEvent" event
         JOIN "Issue" issue ON issue."id" = event."issueId"
-        WHERE event."teamId" = ? AND event."at" BETWEEN ? AND ?
+        WHERE event."teamId" = $1 AND event."at" BETWEEN $2 AND $3
           AND (
-              ? != 'GUEST'
-              OR json_array_length(?) = 0
-              OR issue."projectId" IN (SELECT value FROM json_each(?))
+              $4 != 'GUEST'
+              OR jsonb_array_length($5::jsonb) = 0
+              OR issue."projectId" IN (SELECT value FROM jsonb_array_elements_text($6::jsonb) AS elements(value))
           )
           AND (
               issue."visibility" != 'RESTRICTED'
-              OR ? IN ('ADMIN', 'OWNER')
-              OR issue."creatorId" = ?
-              OR issue."assigneeId" = ?
+              OR $7 IN ('ADMIN', 'OWNER')
+              OR issue."creatorId" = $8
+              OR issue."assigneeId" = $9
           )
         ORDER BY event."at" ASC, event."id" ASC
         "#,
@@ -600,18 +596,18 @@ pub async fn get_flow_report_for_window(
         SELECT h."type", h."startedAt", h."endedAt"
         FROM "IssueStateHistory" h
         JOIN "Issue" i ON i."id" = h."issueId"
-        WHERE i."teamId" = ?
-          AND h."endedAt" BETWEEN ? AND ?
+        WHERE i."teamId" = $1
+          AND h."endedAt" BETWEEN $2 AND $3
           AND (
-              ? != 'GUEST'
-              OR json_array_length(?) = 0
-              OR i."projectId" IN (SELECT value FROM json_each(?))
+              $4 != 'GUEST'
+              OR jsonb_array_length($5::jsonb) = 0
+              OR i."projectId" IN (SELECT value FROM jsonb_array_elements_text($6::jsonb) AS elements(value))
           )
           AND (
               i."visibility" != 'RESTRICTED'
-              OR ? IN ('ADMIN', 'OWNER')
-              OR i."creatorId" = ?
-              OR i."assigneeId" = ?
+              OR $7 IN ('ADMIN', 'OWNER')
+              OR i."creatorId" = $8
+              OR i."assigneeId" = $9
           )
         ORDER BY h."startedAt" DESC
         LIMIT 1000
@@ -675,7 +671,7 @@ pub async fn snapshot_all_teams(db: &Database) -> DomainResult<usize> {
 
     for (tid, ws_id) in teams {
         let count: (i64,) = sqlx::query_as(
-            r#"SELECT count(*) FROM "Issue" WHERE "teamId" = ? AND "archivedAt" IS NULL"#,
+            r#"SELECT count(*) FROM "Issue" WHERE "teamId" = $1 AND "archivedAt" IS NULL"#,
         )
         .bind(&tid)
         .fetch_one(db.reader())
@@ -688,7 +684,7 @@ pub async fn snapshot_all_teams(db: &Database) -> DomainResult<usize> {
             r#"
             INSERT INTO "AnalyticsSnapshot"
                 ("id", "teamId", "workspaceId", "day", "data", "createdAt", "updatedAt")
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             ON CONFLICT ("teamId", "day") DO UPDATE SET
                 "workspaceId" = excluded."workspaceId",
                 "data" = excluded."data",
@@ -724,12 +720,61 @@ pub async fn record_audit(
     summary: &str,
 ) -> DomainResult<()> {
     let mut tx = db.begin_write().await?;
-    let _ = sqlx::query(
+    audit_tx(
+        &mut tx,
+        team_id,
+        workspace_id,
+        actor_id,
+        actor_label,
+        action,
+        target_type,
+        target_id,
+        summary,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(crate) async fn actor_audit_tx(
+    tx: &mut verk_db::WriteTx,
+    actor: &TeamActor,
+    action: &str,
+    target_type: &str,
+    target_id: &str,
+    summary: &str,
+) -> DomainResult<()> {
+    audit_tx(
+        tx,
+        &actor.team_id,
+        Some(&actor.workspace_id),
+        Some(&actor.principal.user_id),
+        actor.principal.name.as_deref().unwrap_or("Team member"),
+        action,
+        target_type,
+        Some(target_id),
+        summary,
+    )
+    .await
+}
+
+pub(crate) async fn audit_tx(
+    tx: &mut verk_db::WriteTx,
+    team_id: &str,
+    workspace_id: Option<&str>,
+    actor_id: Option<&str>,
+    actor_label: &str,
+    action: &str,
+    target_type: &str,
+    target_id: Option<&str>,
+    summary: &str,
+) -> DomainResult<()> {
+    sqlx::query(
         r#"
         INSERT INTO "AuditLog"
             ("id", "teamId", "workspaceId", "actorId", "actorLabel", "action",
              "targetType", "targetId", "summary", "createdAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(new_id())
@@ -743,8 +788,8 @@ pub async fn record_audit(
     .bind(summary)
     .bind(now_ms())
     .execute(tx.conn())
-    .await;
-    tx.commit().await?;
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
     Ok(())
 }
 
@@ -851,7 +896,7 @@ pub async fn list_audit_logs_filtered(
         .map(decode_audit_cursor)
         .transpose()?;
     let take = filter.take.unwrap_or(50).clamp(1, 500);
-    let mut query = QueryBuilder::<Sqlite>::new(
+    let mut query = QueryBuilder::<Postgres>::new(
         r#"SELECT "id", "actorId", "actorLabel", "action", "targetType", "targetId", "summary", "createdAt" FROM "AuditLog" WHERE "teamId" = "#,
     );
     query.push_bind(&actor.team_id);
@@ -938,7 +983,7 @@ pub(crate) fn csv_safe_cell(value: impl Into<String>) -> String {
 pub async fn export_issues_csv(db: &Database, actor: &TeamActor) -> DomainResult<String> {
     actor.principal.require_scope("issues:read")?;
     let count: i64 = sqlx::query_scalar(
-        r#"SELECT count(*) FROM "Issue" WHERE "teamId"=? AND "archivedAt" IS NULL"#,
+        r#"SELECT count(*) FROM "Issue" WHERE "teamId"=$1 AND "archivedAt" IS NULL"#,
     )
     .bind(&actor.team_id)
     .fetch_one(db.reader())

@@ -118,8 +118,8 @@ pub async fn list_phase_templates(
         r#"
         SELECT "id", "name", "description", "phases", "createdById", "createdAt", "updatedAt"
         FROM "PhaseTemplate"
-        WHERE "workspaceId" = ?
-        ORDER BY "name" COLLATE NOCASE ASC, "createdAt" ASC
+        WHERE "workspaceId" = $1
+        ORDER BY lower("name") ASC, "createdAt" ASC
         "#,
     )
     .bind(workspace_id)
@@ -171,7 +171,7 @@ pub async fn create_phase_template(
         r#"
         INSERT INTO "PhaseTemplate"
             ("id", "workspaceId", "name", "description", "phases", "createdById", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&id)
@@ -237,11 +237,11 @@ pub async fn update_phase_template(
     let result = sqlx::query(
         r#"
         UPDATE "PhaseTemplate"
-        SET "name" = COALESCE(?, "name"),
-            "description" = COALESCE(?, "description"),
-            "phases" = COALESCE(?, "phases"),
-            "updatedAt" = ?
-        WHERE "id" = ? AND "workspaceId" = ?
+        SET "name" = COALESCE($1, "name"),
+            "description" = COALESCE($2, "description"),
+            "phases" = COALESCE($3, "phases"),
+            "updatedAt" = $4
+        WHERE "id" = $5 AND "workspaceId" = $6
         "#,
     )
     .bind(name)
@@ -260,7 +260,7 @@ pub async fn update_phase_template(
     let row: (String, String, String, String, String, i64, i64) = sqlx::query_as(
         r#"
         SELECT "id", "name", "description", "phases", "createdById", "createdAt", "updatedAt"
-        FROM "PhaseTemplate" WHERE "id" = ? AND "workspaceId" = ?
+        FROM "PhaseTemplate" WHERE "id" = $1 AND "workspaceId" = $2
         "#,
     )
     .bind(template_id)
@@ -296,12 +296,13 @@ pub async fn delete_phase_template(
     let (workspace_id, _) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
     let mut tx = db.begin_write().await?;
-    let result = sqlx::query(r#"DELETE FROM "PhaseTemplate" WHERE "id" = ? AND "workspaceId" = ?"#)
-        .bind(template_id)
-        .bind(workspace_id)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let result =
+        sqlx::query(r#"DELETE FROM "PhaseTemplate" WHERE "id" = $1 AND "workspaceId" = $2"#)
+            .bind(template_id)
+            .bind(workspace_id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     if result.rows_affected() == 0 {
         return Err(DomainError::not_found("Phase template not found"));
     }
@@ -322,7 +323,7 @@ pub async fn instantiate_phase_template(
     let mut tx = db.begin_write().await?;
 
     let project: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "id" FROM "Project" WHERE "id" = ? AND "teamId" = ? AND "workspaceId" = ? AND "archivedAt" IS NULL"#,
+        r#"SELECT "id" FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "workspaceId" = $3 AND "archivedAt" IS NULL"#,
     )
     .bind(project_id)
     .bind(&actor.team_id)
@@ -335,7 +336,7 @@ pub async fn instantiate_phase_template(
     }
 
     let template: Option<(String, String)> = sqlx::query_as(
-        r#"SELECT "name", "phases" FROM "PhaseTemplate" WHERE "id" = ? AND "workspaceId" = ?"#,
+        r#"SELECT "name", "phases" FROM "PhaseTemplate" WHERE "id" = $1 AND "workspaceId" = $2"#,
     )
     .bind(template_id)
     .bind(&actor.workspace_id)
@@ -348,7 +349,7 @@ pub async fn instantiate_phase_template(
     let phases = decode_phases(&phases_json)?;
 
     let (max_position,): (Option<i64>,) = sqlx::query_as(
-        r#"SELECT max("position") FROM "ProjectPhase" WHERE "projectId" = ? AND "teamId" = ?"#,
+        r#"SELECT max("position") FROM "ProjectPhase" WHERE "projectId" = $1 AND "teamId" = $2"#,
     )
     .bind(project_id)
     .bind(&actor.team_id)
@@ -366,7 +367,7 @@ pub async fn instantiate_phase_template(
         let mut slug = base_slug.clone();
         let mut suffix = 2_i64;
         while sqlx::query_as::<_, (i64,)>(
-            r#"SELECT 1 FROM "ProjectPhase" WHERE "projectId" = ? AND "slug" = ? LIMIT 1"#,
+            r#"SELECT 1::bigint FROM "ProjectPhase" WHERE "projectId" = $1 AND "slug" = $2 LIMIT 1"#,
         )
         .bind(project_id)
         .bind(&slug)
@@ -384,7 +385,7 @@ pub async fn instantiate_phase_template(
             INSERT INTO "ProjectPhase"
                 ("id", "projectId", "teamId", "name", "slug", "goal", "status", "position",
                  "revision", "templateOrigin", "createdAt", "updatedAt")
-            VALUES (?, ?, ?, ?, ?, ?, 'PLANNED', ?, 0, ?, ?, ?)
+            VALUES ($1, $2, $3, $4, $5, $6, 'PLANNED', $7, 0, $8, $9, $10)
             "#,
         )
         .bind(&phase_id)

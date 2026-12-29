@@ -1,11 +1,11 @@
 use serde_json::{Value, json};
-use sqlx::SqliteConnection;
+use sqlx::PgConnection;
 use verk_db::Database;
 use verk_domain::{
     DomainError, DomainResult, Role, TeamActor, assert_role, ms_to_iso, new_id, now_ms,
 };
 
-use crate::issues::{UpdateIssueInput, get_issue, update_issue};
+use crate::issues::{UpdateIssueInput, get_issue};
 
 // --- Approval Policies & Change Proposals ---
 
@@ -84,17 +84,17 @@ pub async fn list_proposals(
         i64,
         i64,
         String,
-        i64,
+        i64,Option<String>,
     )> = sqlx::query_as(
         r#"
         SELECT p."id",p."kind",p."status",p."reason",p."payload",p."baseRevision",
-               p."lastError",p."createdAt",i."number",i."title",i."revision"
+               p."lastError",p."createdAt",i."number",i."title",i."revision",p."proposedById"
         FROM "ChangeProposal" p
         JOIN "Issue" i ON i."teamId"=p."teamId"
-            AND json_extract(p."payload",'$.issueId') IN (i."id", ? || '-' || i."number")
-        WHERE p."workspaceId"=? AND p."teamId"=? AND p."kind"='issue.update'
-          AND (? IS NULL OR p."status"=upper(?))
-          AND (i."visibility"='TEAM' OR ? OR i."creatorId"=? OR i."assigneeId"=?)
+            AND (p."payload"::jsonb->>'issueId') IN (i."id", $1 || '-' || i."number")
+        WHERE NOT EXISTS(SELECT 1 FROM "IssueDeletion" x WHERE x."issueId"=i.id AND x."purgedAt" IS NULL) AND p."workspaceId"=$2 AND p."teamId"=$3 AND p."kind"='issue.update'
+          AND ($4::text IS NULL OR p."status"=upper($5))
+          AND (i."visibility"='TEAM' OR $6 OR i."creatorId"=$7 OR i."assigneeId"=$8)
         ORDER BY p."createdAt" DESC, p."id" LIMIT 100
         "#,
     )
@@ -110,15 +110,144 @@ pub async fn list_proposals(
     .await
     .map_err(|_| DomainError::Internal("Could not load change proposals".into()))?;
 
-    Ok(rows.into_iter().map(
-        |(id, kind, status, reason, payload, base_revision, last_error, created, number, title, revision)| {
+    let solo_owner = is_solo_owner_session_db(db, actor).await?;
+    let mut proposals=rows.into_iter().map(
+        |(id, kind, status, reason, payload, base_revision, last_error, created, number, title, revision,author)| {
+            let own = author.as_ref() == Some(&actor.principal.user_id);
+            let can_approve = actor.role.satisfies(Role::Admin)
+                && actor.principal.via == verk_domain::AuthVia::Session
+                && (!own || solo_owner);
             json!({
-                "id": id, "kind": kind, "status": status, "reason": reason,
+                "id": id, "kind": kind, "own": own, "canApprove": can_approve, "status": status, "reason": reason,
                 "payload": serde_json::from_str::<Value>(&payload).unwrap_or(Value::Null),
                 "baseRevision": base_revision, "lastError": last_error, "createdAt": ms_to_iso(created),
                 "issue": { "identifier": format!("{}-{number}",actor.team_key), "title": title, "revision": revision }
             })
-        }).collect())
+        }).collect::<Vec<_>>();
+    if actor.principal.via == verk_domain::AuthVia::Session {
+        let additional:Vec<(String,String,String,Option<String>,String,i64,i64,String,i64,String,Option<String>)>=sqlx::query_as(r#"
+            SELECT p.id,p.kind,p.status,p.reason,p.payload,p."baseRevision",p."createdAt",
+              coalesce(d.title,j.name),coalesce(d.revision,j.revision),coalesce(d.id,j.id),p."proposedById"
+            FROM "ChangeProposal" p
+            LEFT JOIN "Document" d ON p.kind='document.update' AND d."teamId"=p."teamId" AND d."workspaceId"=p."workspaceId"
+              AND d.id=(p.payload::jsonb->>'documentId') AND d."archivedAt" IS NULL
+            LEFT JOIN "Project" j ON p.kind='project.update' AND j."teamId"=p."teamId"
+              AND j.id=(p.payload::jsonb->>'projectId') AND j."archivedAt" IS NULL
+            WHERE p."workspaceId"=$1 AND p."teamId"=$2 AND ($3::text IS NULL OR p.status=upper($4))
+              AND p."baseRevision" IS NOT NULL AND (d.id IS NOT NULL OR j.id IS NOT NULL)
+            ORDER BY p."createdAt" DESC,p.id LIMIT 100
+        "#).bind(&actor.workspace_id).bind(&actor.team_id).bind(status_filter).bind(status_filter)
+          .fetch_all(db.reader()).await.map_err(proposal_storage)?;
+        for (id, kind, status, reason, raw, base, created, title, revision, target, author) in
+            additional
+        {
+            if kind == "document.update"
+                && crate::knowledge::require_document_capability(
+                    db,
+                    actor,
+                    &target,
+                    crate::knowledge::KnowledgeCapability::Edit,
+                )
+                .await
+                .is_err()
+            {
+                continue;
+            }
+            let own = author.as_ref() == Some(&actor.principal.user_id);
+            let can_approve = actor.role.satisfies(Role::Admin)
+                && actor.principal.via == verk_domain::AuthVia::Session
+                && (!own || solo_owner);
+            proposals.push(json!({"id":id,"kind":kind,"own":own,"canApprove":can_approve,"status":status,"reason":reason,"baseRevision":base,"createdAt":ms_to_iso(created),
+                "payload":serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null),
+                "target":{"identifier":if kind=="document.update"{"Document"}else{"Project"},"title":title,"revision":revision}}));
+        }
+    }
+    proposals.sort_by(|a, b| b["createdAt"].as_str().cmp(&a["createdAt"].as_str()));
+    proposals.truncate(100);
+    Ok(proposals)
+}
+
+fn proposal_storage(_: sqlx::Error) -> DomainError {
+    DomainError::Internal("Could not persist proposal".into())
+}
+
+/// Returns true iff `actor` is an interactive human OWNER session and the team has no other active
+/// non-disabled ADMIN or OWNER who could serve as a second reviewer (solo-developer mode).
+/// API keys, OAuth bearers, and service accounts NEVER satisfy this check.
+pub(crate) async fn is_solo_owner_session_conn(
+    conn: &mut sqlx::PgConnection,
+    actor: &TeamActor,
+) -> DomainResult<bool> {
+    if actor.role != Role::Owner || actor.principal.via != verk_domain::AuthVia::Session {
+        return Ok(false);
+    }
+    let admin_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM "Membership" m
+        JOIN "User" u ON u."id" = m."userId"
+        WHERE m."teamId" = $1 AND m."role" IN ('OWNER', 'ADMIN') AND u."disabled" = 0
+        "#,
+    )
+    .bind(&actor.team_id)
+    .fetch_one(conn)
+    .await
+    .map_err(proposal_storage)?;
+    Ok(admin_count == 1)
+}
+
+pub(crate) async fn is_solo_owner_session_db(
+    db: &Database,
+    actor: &TeamActor,
+) -> DomainResult<bool> {
+    if actor.role != Role::Owner || actor.principal.via != verk_domain::AuthVia::Session {
+        return Ok(false);
+    }
+    let admin_count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM "Membership" m
+        JOIN "User" u ON u."id" = m."userId"
+        WHERE m."teamId" = $1 AND m."role" IN ('OWNER', 'ADMIN') AND u."disabled" = 0
+        "#,
+    )
+    .bind(&actor.team_id)
+    .fetch_one(db.reader())
+    .await
+    .map_err(proposal_storage)?;
+    Ok(admin_count == 1)
+}
+
+fn target_patch<'a>(kind: &str, payload: &'a Value) -> DomainResult<(&'a str, &'a Value)> {
+    let (key, allowed): (&str, &[&str]) = match kind {
+        "project.update" => (
+            "projectId",
+            &["name", "summary", "targetDate", "status", "statusId"],
+        ),
+        "document.update" => ("documentId", &["title", "body"]),
+        _ => return Err(DomainError::validation("Unsupported proposal kind")),
+    };
+    let id = payload[key]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| DomainError::validation("A target ID is required"))?;
+    let changes = &payload["changes"];
+    let fields = changes
+        .as_object()
+        .filter(|c| !c.is_empty())
+        .ok_or_else(|| DomainError::validation("Specify the proposed changes"))?;
+    for (field, value) in fields {
+        if !allowed.contains(&field.as_str())
+            || !(value.is_string() || (field == "targetDate" && value.is_null()))
+            || (matches!(field.as_str(), "name" | "title")
+                && value.as_str().is_none_or(|s| s.trim().is_empty()))
+        {
+            return Err(DomainError::validation(
+                "Unsupported change for this target",
+            ));
+        }
+    }
+    Ok((id, changes))
 }
 
 pub async fn create_proposal(
@@ -131,28 +260,58 @@ pub async fn create_proposal(
 ) -> DomainResult<Value> {
     actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
-    if kind != "issue.update" {
-        return Err(DomainError::validation(
-            "Only issue.update proposals are currently executable",
-        ));
-    }
     let base_revision = base_revision
-        .or_else(|| payload.get("baseRevision").and_then(Value::as_i64))
-        .ok_or_else(|| DomainError::validation("issue.update requires baseRevision"))?;
-    let (issue_id, _) = issue_update_from_proposal(&payload, base_revision)?;
-    let issue = get_issue(db, actor, &issue_id).await?;
-    if issue.revision != base_revision {
-        return Err(DomainError::conflict(
-            format!(
-                "Revision mismatch: expected {base_revision}, current is {}",
-                issue.revision
-            ),
-            Some(issue.revision),
-        ));
-    }
-    // Bind review to the resolved issue even if the human-readable key changes later.
+        .or_else(|| payload["baseRevision"].as_i64())
+        .ok_or_else(|| DomainError::validation("A base revision is required"))?;
     let mut payload = payload;
-    payload["issueId"] = json!(issue.id);
+    let actual = if kind == "issue.update" {
+        let (id, _) = issue_update_from_proposal(&payload, base_revision)?;
+        let issue = get_issue(db, actor, &id).await?;
+        if issue.archived_at.is_some() {
+            return Err(DomainError::validation(
+                "Restore the issue before proposing an update",
+            ));
+        }
+        payload["issueId"] = json!(issue.id);
+        issue.revision
+    } else {
+        if actor.principal.via != verk_domain::AuthVia::Session {
+            return Err(DomainError::forbidden(
+                "Sign in to propose project or document changes",
+            ));
+        }
+        let (target, changes) = target_patch(kind, &payload)?;
+        let (key, sql) = if kind == "document.update" {
+            crate::knowledge::require_document_capability(
+                db,
+                actor,
+                target,
+                crate::knowledge::KnowledgeCapability::Edit,
+            )
+            .await?;
+            (
+                "documentId",
+                r#"SELECT revision FROM "Document" WHERE id=$1 AND "teamId"=$2 AND "archivedAt" IS NULL"#,
+            )
+        } else {
+            (
+                "projectId",
+                r#"SELECT revision FROM "Project" WHERE id=$1 AND "teamId"=$2 AND "archivedAt" IS NULL"#,
+            )
+        };
+        let rev: i64 = sqlx::query_scalar(sql)
+            .bind(target)
+            .bind(&actor.team_id)
+            .fetch_optional(db.reader())
+            .await
+            .map_err(proposal_storage)?
+            .ok_or_else(|| DomainError::not_found("Target unavailable"))?;
+        payload = json!({(key):target,"changes":changes});
+        rev
+    };
+    if actual != base_revision {
+        return Err(DomainError::conflict("Target has changed", Some(actual)));
+    }
     let id = new_id();
     let now = now_ms();
     let mut tx = db.begin_write().await?;
@@ -161,7 +320,7 @@ pub async fn create_proposal(
         INSERT INTO "ChangeProposal"
             ("id", "workspaceId", "teamId", "proposedById", "kind", "payload", "status",
              "reason", "baseRevision", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8, $9, $10)
         "#,
     )
     .bind(&id)
@@ -177,6 +336,15 @@ pub async fn create_proposal(
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+    crate::reporting::actor_audit_tx(
+        &mut tx,
+        actor,
+        "proposal.created",
+        "ChangeProposal",
+        &id,
+        kind,
+    )
+    .await?;
     tx.commit().await?;
     Ok(json!({
         "id": id,
@@ -204,94 +372,107 @@ pub async fn review_proposal(
             ));
         }
     };
-    let proposal: Option<(String, String, Option<i64>, String)> = sqlx::query_as(
-        r#"
-        SELECT "kind", "payload", "baseRevision", "status"
-        FROM "ChangeProposal"
-        WHERE "id" = ? AND "workspaceId" = ? AND "teamId" = ?
-        "#,
-    )
-    .bind(proposal_id)
-    .bind(&actor.workspace_id)
-    .bind(&actor.team_id)
-    .fetch_optional(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let (kind, payload_json, base_revision, current_status) =
-        proposal.ok_or_else(|| DomainError::not_found("Proposal not found"))?;
-    if current_status != "PENDING" {
-        return Err(DomainError::conflict(
-            format!("Proposal is already {current_status}"),
-            None,
+    if actor.principal.via != verk_domain::AuthVia::Session {
+        return Err(DomainError::forbidden(
+            "A signed-in administrator must review changes",
         ));
     }
-
-    let now = now_ms();
     let mut tx = db.begin_write().await?;
-    let res = sqlx::query(
-        r#"
-        UPDATE "ChangeProposal"
-        SET "status" = ?, "reviewedById" = ?, "reviewedAt" = ?, "updatedAt" = ?
-        WHERE "id" = ? AND "workspaceId" = ? AND "teamId" = ? AND "status" = 'PENDING'
-        "#,
-    )
-    .bind(if approve { "APPROVED" } else { "REJECTED" })
-    .bind(&actor.principal.user_id)
-    .bind(now)
-    .bind(now)
-    .bind(proposal_id)
-    .bind(&actor.workspace_id)
-    .bind(&actor.team_id)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    if res.rows_affected() == 0 {
-        tx.rollback().await?;
-        return Err(DomainError::conflict("Proposal is no longer pending", None));
+    let (kind,raw,revision,status,author,reviewer):(String,String,Option<i64>,String,Option<String>,Option<String>)=sqlx::query_as(
+        r#"SELECT kind,payload,"baseRevision",status,"proposedById","reviewedById" FROM "ChangeProposal" WHERE id=$1 AND "workspaceId"=$2 AND "teamId"=$3"#)
+        .bind(proposal_id).bind(&actor.workspace_id).bind(&actor.team_id)
+        .fetch_optional(tx.conn()).await.map_err(proposal_storage)?.ok_or_else(||DomainError::not_found("Proposal not found"))?;
+    if approve
+        && author.as_ref() == Some(&actor.principal.user_id)
+        && !is_solo_owner_session_conn(tx.conn(), actor).await?
+    {
+        return Err(DomainError::forbidden(
+            "Another administrator must approve this change",
+        ));
     }
-    tx.commit().await?;
-    if !approve {
-        return Ok(json!({ "id": proposal_id, "status": "REJECTED" }));
+    let outcome = if approve { "APPLIED" } else { "REJECTED" };
+    if status == outcome && reviewer.as_ref() == Some(&actor.principal.user_id) {
+        tx.commit().await?;
+        return Ok(json!({"id":proposal_id,"status":status,"replayed":true}));
     }
-
-    let execution = async {
-        if kind != "issue.update" {
-            return Err(DomainError::validation("Unsupported proposal kind"));
+    if status != "PENDING" {
+        return Err(DomainError::conflict("Decision already recorded", None));
+    }
+    let mut event = None;
+    let mut target = String::new();
+    if approve {
+        let author = author.ok_or_else(|| DomainError::forbidden("Proposer unavailable"))?;
+        let (role,email,name):(String,String,Option<String>)=sqlx::query_as(
+            r#"SELECT m.role,u.email,u.name FROM "Membership" m JOIN "User" u ON m."userId"=u.id AND u.disabled=0 WHERE m."teamId"=$1 AND m."userId"=$2 AND m.role<>'GUEST'"#)
+            .bind(&actor.team_id).bind(&author).fetch_optional(tx.conn()).await.map_err(proposal_storage)?
+            .ok_or_else(||DomainError::forbidden("Proposer is no longer an active member"))?;
+        let mut proposer = actor.clone();
+        proposer.role = role.parse()?;
+        proposer.principal.user_id = author;
+        proposer.principal.email = email;
+        proposer.principal.name = name;
+        let payload: Value =
+            serde_json::from_str(&raw).map_err(|_| DomainError::validation("Invalid proposal"))?;
+        let base = revision.ok_or_else(|| DomainError::validation("Missing base revision"))?;
+        if kind == "issue.update" {
+            let (id, changes) = issue_update_from_proposal(&payload, base)?;
+            event = Some(
+                crate::issues::apply_proposal_tx(&mut tx, &proposer, actor, &id, changes).await?,
+            );
+            target = id;
+        } else {
+            let (id, changes) = target_patch(&kind, &payload)?;
+            target = id.to_owned();
+            if kind == "document.update" {
+                if crate::knowledge::document_capability_on(tx.conn(), &proposer, id).await?
+                    < crate::knowledge::KnowledgeCapability::Edit
+                {
+                    return Err(DomainError::forbidden("Proposer no longer has edit access"));
+                }
+                crate::knowledge::write_document_tx(
+                    &mut tx,
+                    actor,
+                    id,
+                    changes["title"].as_str(),
+                    changes["body"].as_str(),
+                    Some(base),
+                    None,
+                    None,
+                )
+                .await?;
+            } else {
+                crate::planning::update_project_tx(&mut tx, actor, id, changes.clone(), Some(base))
+                    .await?;
+            }
         }
-        let payload: Value = serde_json::from_str(&payload_json)
-            .map_err(|_| DomainError::validation("Invalid proposal payload"))?;
-        let base_revision = base_revision
-            .ok_or_else(|| DomainError::validation("issue.update requires baseRevision"))?;
-        let (issue_id, input) = issue_update_from_proposal(&payload, base_revision)?;
-        update_issue(db, actor, &issue_id, input, false).await
     }
-    .await;
-
-    let finished = now_ms();
-    let (status, error) = match execution {
-        Ok(_) => ("APPLIED", None),
-        Err(error) => ("FAILED", Some(error.to_string())),
-    };
-    let mut tx = db.begin_write().await?;
-    sqlx::query(
-        r#"
-        UPDATE "ChangeProposal"
-        SET "status" = ?, "appliedAt" = ?, "lastError" = ?, "updatedAt" = ?
-        WHERE "id" = ? AND "workspaceId" = ? AND "teamId" = ? AND "status" = 'APPROVED'
-        "#,
+    let now = now_ms();
+    let changed=sqlx::query(r#"UPDATE "ChangeProposal" SET status=$1,"reviewedById"=$2,"reviewedAt"=$3,"updatedAt"=$4,"appliedAt"=$5
+        WHERE id=$6 AND "teamId"=$7 AND "workspaceId"=$8 AND status='PENDING' AND EXISTS(
+          SELECT 1 FROM "Membership" m JOIN "User" u ON u.id=m."userId" AND u.disabled=0 WHERE m."teamId"="ChangeProposal"."teamId" AND m."userId"=$9 AND m.role IN ('ADMIN','OWNER'))"#)
+        .bind(outcome).bind(&actor.principal.user_id).bind(now).bind(now).bind(approve.then_some(now)).bind(proposal_id)
+        .bind(&actor.team_id).bind(&actor.workspace_id).bind(&actor.principal.user_id).execute(tx.conn()).await.map_err(proposal_storage)?;
+    if changed.rows_affected() != 1 {
+        return Err(DomainError::forbidden("Review permission no longer active"));
+    }
+    crate::reporting::actor_audit_tx(
+        &mut tx,
+        actor,
+        if approve {
+            "proposal.applied"
+        } else {
+            "proposal.rejected"
+        },
+        "ChangeProposal",
+        proposal_id,
+        &format!("{kind} {target}"),
     )
-    .bind(status)
-    .bind((status == "APPLIED").then_some(finished))
-    .bind(&error)
-    .bind(finished)
-    .bind(proposal_id)
-    .bind(&actor.workspace_id)
-    .bind(&actor.team_id)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    .await?;
     tx.commit().await?;
-    Ok(json!({ "id": proposal_id, "status": status, "error": error }))
+    if let Some(event) = event {
+        crate::events::dispatch_domain_event(db, false, &event).await;
+    }
+    Ok(json!({"id":proposal_id,"status":outcome}))
 }
 
 const DEFAULT_IMPORT_RUN_RETENTION_DAYS: i64 = 180;
@@ -306,7 +487,7 @@ fn import_run_retention_days(retention: Option<&str>) -> i64 {
 }
 
 async fn prune_finished_import_runs(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     workspace_id: Option<&str>,
     cutoff: i64,
 ) -> DomainResult<u64> {
@@ -318,22 +499,22 @@ async fn prune_finished_import_runs(
             FROM "ImportRun" r
             JOIN "Team" t ON t."id" = r."teamId"
             WHERE (
-                (? IS NOT NULL AND t."workspaceId" = ?)
+                ($1::text IS NOT NULL AND t."workspaceId" = $2)
                 OR
-                (? IS NULL AND NOT EXISTS (
+                ($3::text IS NULL AND NOT EXISTS (
                     SELECT 1 FROM "WorkspaceControl" c
                     WHERE c."workspaceId" = t."workspaceId"
                 ))
             )
               AND r."status" IN ('failed', 'partial', 'completed', 'cancelled')
-              AND COALESCE(r."finishedAt", r."updatedAt") < ?
-              AND r."updatedAt" < ?
+              AND COALESCE(r."finishedAt", r."updatedAt") < $4
+              AND r."updatedAt" < $5
               AND NOT EXISTS (SELECT 1 FROM "ImportCheckpoint" c WHERE c."runId" = r."id")
               AND NOT EXISTS (SELECT 1 FROM "ImportManifest" m WHERE m."runId" = r."id")
               AND NOT EXISTS (SELECT 1 FROM "DeferredEdge" d WHERE d."runId" = r."id")
               AND NOT EXISTS (SELECT 1 FROM "ReconciliationItem" i WHERE i."runId" = r."id")
             ORDER BY r."updatedAt" ASC
-            LIMIT ?
+            LIMIT $6
         )
         "#,
     )
@@ -389,7 +570,7 @@ pub async fn list_insight_reports(db: &Database, actor: &TeamActor) -> DomainRes
         r#"
         SELECT "id", "name", "measure", "dimension", "filter", "createdAt"
         FROM "InsightReport"
-        WHERE "teamId" = ? AND ("shared" = 1 OR "ownerId" = ?)
+        WHERE "teamId" = $1 AND ("shared" = 1 OR "ownerId" = $2)
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -419,6 +600,7 @@ pub async fn create_insight_report(
     filter: Option<&str>,
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
+    crate::dashboards::validate(name, measure, dimension, filter.unwrap_or_default())?;
     let id = new_id();
     let now = now_ms();
     let mut tx = db.begin_write().await?;
@@ -426,7 +608,7 @@ pub async fn create_insight_report(
         r#"
         INSERT INTO "InsightReport"
             ("id", "teamId", "ownerId", "name", "measure", "dimension", "filter", "shared", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9)
         "#,
     )
     .bind(&id)
@@ -450,7 +632,7 @@ pub async fn list_dashboards(db: &Database, actor: &TeamActor) -> DomainResult<V
         r#"
         SELECT "id", "name", "shared", "createdAt"
         FROM "Dashboard"
-        WHERE "teamId" = ? AND ("shared" = 1 OR "ownerId" = ?)
+        WHERE "teamId" = $1 AND ("shared" = 1 OR "ownerId" = $2)
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -470,13 +652,16 @@ pub async fn list_dashboards(db: &Database, actor: &TeamActor) -> DomainResult<V
 
 pub async fn create_dashboard(db: &Database, actor: &TeamActor, name: &str) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
+    if name.trim().is_empty() || name.len() > 160 {
+        return Err(DomainError::validation("Choose a dashboard name"));
+    }
     let id = new_id();
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     sqlx::query(
         r#"
         INSERT INTO "Dashboard" ("id", "teamId", "ownerId", "name", "shared", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, 1, ?, ?)
+        VALUES ($1, $2, $3, $4, 1, $5, $6)
         "#,
     )
     .bind(&id)

@@ -118,13 +118,11 @@ export function DesktopTitlebar() {
   }, [navigate]);
 
   const runBackup = useCallback(() => {
-    void invokeTauri<{ bytes?: number }>("trigger_local_backup", { preUpgrade: false })
+    void invokeTauri<{ path: string }>("trigger_local_backup", { preUpgrade: false })
       .then((res) => {
         toast({
-          title: "Database backup saved",
-          description: res?.bytes
-            ? `${Math.ceil(res.bytes / 1024).toLocaleString()} KB verified on this device.`
-            : undefined,
+          title: "Encrypted backup saved",
+          description: res?.path,
           tone: "success",
         });
       })

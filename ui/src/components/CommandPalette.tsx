@@ -1,18 +1,11 @@
+import { useKeyMap, changeLayout, navShortcut, editing } from "../lib/shortcuts";
 import { destinations, resultPath } from "./navigation";
 import { useModalFocus } from "./useModalFocus";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, type Team } from "../lib/api";
-import {
-  IconDocs,
-  IconIssues,
-  IconMoon,
-  IconPalette,
-  IconPlus,
-  IconProjects,
-  IconSearch,
-} from "./Icons";
+import { IconDocs, IconIssues, IconMoon, IconPalette, IconPlus, IconProjects, IconSearch } from "./Icons";
 import { Kbd } from "./UI";
 
 interface PaletteItem {
@@ -26,6 +19,7 @@ interface PaletteItem {
 }
 
 export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTheme: () => void }) {
+  const { name, keys } = useKeyMap();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -34,6 +28,7 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || (!open && editing(e.target))) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (open || !document.querySelector('[aria-modal="true"]')) setOpen(!open);
@@ -42,7 +37,9 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
       }
     };
     window.addEventListener("keydown", onKey);
-    const onNativeOpen = () => setOpen(true);
+    const onNativeOpen = () => {
+      if (!document.querySelector('[aria-modal="true"]')) setOpen(true);
+    };
     window.addEventListener("verk:command-palette", onNativeOpen);
     return () => {
       window.removeEventListener("keydown", onKey);
@@ -96,11 +93,26 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
       group: "Navigation",
       label: `Go to ${label}`,
       icon: <Icon size={15} />,
-      shortcut: shortcut ? shortcut.split(" ") : undefined,
+      shortcut: shortcut ? navShortcut(shortcut, keys).split(" ") : undefined,
       action: () => navigate(`${base}/${path}`),
     }));
 
     const actionCommands: PaletteItem[] = [
+      {
+        id: "act-keyboard",
+        group: "Actions",
+        label: "Show keyboard shortcuts",
+        icon: <IconPalette size={14} />,
+        shortcut: ["?"],
+        action: () => window.dispatchEvent(new Event("verk:shortcuts")),
+      },
+      {
+        id: "act-keymap",
+        group: "Actions",
+        label: name === "classic" ? "Use arrow key shortcuts" : "Use classic shortcuts",
+        icon: <IconPalette size={14} />,
+        action: () => changeLayout(name === "classic" ? "arrows" : "classic"),
+      },
       {
         id: "act-capture",
         group: "Actions",
@@ -124,12 +136,12 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
       },
     ];
 
-    const filtered = [...actionCommands, ...navCommands].filter((c) =>
-      term ? c.label.toLowerCase().includes(term) : true,
-    );
+    const filtered = [...actionCommands, ...navCommands]
+      .filter((c) => c.id !== "act-capture" || team.role !== "GUEST")
+      .filter((c) => (term ? c.label.toLowerCase().includes(term) : true));
 
     return [...hits, ...filtered];
-  }, [navigate, onToggleTheme, q, searchQuery.data?.results, team.slug]);
+  }, [navigate, onToggleTheme, q, searchQuery.data?.results, team.slug, team.role, keys, name]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -180,9 +192,7 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
                 setActiveIndex((prev) => (items.length ? (prev + 1) % items.length : 0));
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setActiveIndex((prev) =>
-                  items.length ? (prev - 1 + items.length) % items.length : 0,
-                );
+                setActiveIndex((prev) => (items.length ? (prev - 1 + items.length) % items.length : 0));
               } else if (e.key === "Enter" && items[activeIndex]) {
                 e.preventDefault();
                 runItem(items[activeIndex]);
@@ -195,14 +205,9 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
         </div>
 
         {/* Grouped Command List */}
-        <div
-          ref={listRef}
-          className="verk-scroll-thin max-h-[min(52dvh,400px)] overflow-y-auto p-2"
-        >
+        <div ref={listRef} className="verk-scroll-thin max-h-[min(52dvh,400px)] overflow-y-auto p-2">
           {items.length === 0 ? (
-            <div className="px-3 py-8 text-center text-[12px] text-muted">
-              No results for “{q}”.
-            </div>
+            <div className="px-3 py-8 text-center text-[12px] text-muted">No results for “{q}”.</div>
           ) : (
             groups.map((group) => {
               const groupItems = items.filter((item) => item.group === group);
@@ -220,9 +225,7 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
                       <button
                         key={item.id}
                         className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors ${
-                          selected
-                            ? "bg-default text-foreground"
-                            : "text-foreground/90 hover:bg-default/60"
+                          selected ? "bg-default text-foreground" : "text-foreground/90 hover:bg-default/60"
                         }`}
                         data-cmd-idx={idx}
                         onClick={() => runItem(item)}

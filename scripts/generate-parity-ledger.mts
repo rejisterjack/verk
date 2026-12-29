@@ -332,7 +332,13 @@ async function main() {
   const catalogPath = resolve(root, mapping.evidenceCatalog);
   if (!(await Bun.file(catalogPath).exists())) throw new Error(`Missing evidence catalog: ${mapping.evidenceCatalog}`);
   const catalog = (await Bun.file(catalogPath).json()) as EvidenceCatalog;
-  validateCatalog(catalog, rowIds, currentCommit());
+  // Contract drift compares the committed snapshot. Release mode additionally
+  // requires evidence for HEAD and must never use this structural check alone.
+  const snapshot = process.argv.includes("--snapshot");
+  if (snapshot && (!process.argv.includes("--check") || !mapping.catalogSnapshot))
+    throw new Error("Snapshot checks require --check and an explicitly pinned catalog");
+  validateCatalog(catalog, rowIds, snapshot ? mapping.catalogSnapshot! : currentCommit());
+  if (snapshot) console.log("Checking historical catalog structure only: " + mapping.catalogSnapshot);
   validateOverrides(mapping, catalog, rowIds);
 
   const rows = parsedRows.map((row) => {

@@ -48,7 +48,7 @@ async fn call(
 }
 
 async fn setup_owner_and_teams() -> (AppServices, axum::Router, String, String, String, String) {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services.clone());
     let (status, cookie, _) = call(
         &app,
@@ -136,7 +136,7 @@ async fn team_admin_diagnostics_are_path_free_and_team_scoped() {
     assert_eq!(diagnostics["jobs"]["queued"], 1);
     assert!(diagnostics["storage"].get("root").is_none());
     let serialized = diagnostics.to_string();
-    assert!(!serialized.contains(services.storage.root().to_string_lossy().as_ref()));
+    assert!(!serialized.contains("verk/test/"));
 
     let (status, _, bundle) = call(
         &app,
@@ -154,7 +154,7 @@ async fn team_admin_diagnostics_are_path_free_and_team_scoped() {
     entry.read_to_string(&mut content).unwrap();
     let bundle: Value = serde_json::from_str(&content).unwrap();
     assert_eq!(bundle["jobs"]["queued"], 1);
-    assert!(!content.contains(services.storage.root().to_string_lossy().as_ref()));
+    assert!(!content.contains("verk/test/"));
 
     let (status, _, _) = call(
         &app,
@@ -247,7 +247,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     let proposal_id = new_id();
     let mut tx = services.db.begin_write().await.unwrap();
     sqlx::query(
-        r#"INSERT INTO "Session" ("id","sessionToken","userId","expires") VALUES (?, 'session-secret-sentinel', ?, ?)"#,
+        r#"INSERT INTO "Session" ("id","sessionToken","userId","expires") VALUES ($1, 'session-secret-sentinel', $2, $3)"#,
     )
     .bind(new_id())
     .bind(&user_id)
@@ -256,7 +256,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "TrackedSession" ("id","userId","userAgent","browser","os","deviceType","ip","createdAt","lastSeenAt","expiresAt") VALUES (?, ?, 'agent', 'browser', 'os', 'desktop', '127.0.0.1', ?, ?, ?)"#,
+        r#"INSERT INTO "TrackedSession" ("id","userId","userAgent","browser","os","deviceType","ip","createdAt","lastSeenAt","expiresAt") VALUES ($1, $2, 'agent', 'browser', 'os', 'desktop', '127.0.0.1', $3, $4, $5)"#,
     )
     .bind(new_id())
     .bind(&user_id)
@@ -267,7 +267,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "Issue" ("id","teamId","number","title","description","creatorId","createdAt","updatedAt") VALUES (?, ?, 901, 'Exported issue', 'personal body', ?, ?, ?)"#,
+        r#"INSERT INTO "Issue" ("id","teamId","number","title","description","creatorId","createdAt","updatedAt") VALUES ($1, $2, 901, 'Exported issue', 'personal body', $3, $4, $5)"#,
     )
     .bind(&issue_id)
     .bind(&first_team)
@@ -278,7 +278,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "Comment" ("id","issueId","authorId","body","createdAt","updatedAt") VALUES (?, ?, ?, 'Exported comment', ?, ?)"#,
+        r#"INSERT INTO "Comment" ("id","issueId","authorId","body","createdAt","updatedAt") VALUES ($1, $2, $3, 'Exported comment', $4, $5)"#,
     )
     .bind(&comment_id)
     .bind(&issue_id)
@@ -289,7 +289,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "IssueDraft" ("id","teamId","userId","title","fields","createdAt","updatedAt") VALUES (?, ?, ?, 'Private draft', '{"apiToken":"draft-token-sentinel","priority":"HIGH"}', ?, ?)"#,
+        r#"INSERT INTO "IssueDraft" ("id","teamId","userId","title","fields","createdAt","updatedAt") VALUES ($1, $2, $3, 'Private draft', '{"apiToken":"draft-token-sentinel","priority":"HIGH"}', $4, $5)"#,
     )
     .bind(new_id())
     .bind(&first_team)
@@ -300,7 +300,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "Notification" ("id","userId","teamId","type","title","body","createdAt") VALUES (?, ?, ?, 'MENTIONED', 'Exported notice', 'notice body', ?)"#,
+        r#"INSERT INTO "Notification" ("id","userId","teamId","type","title","body","createdAt") VALUES ($1, $2, $3, 'MENTIONED', 'Exported notice', 'notice body', $4)"#,
     )
     .bind(new_id())
     .bind(&user_id)
@@ -310,7 +310,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "NotificationPreference" ("userId","mutedTypes","emailMuted","browserMuted","updatedAt") VALUES (?, '["REMINDER"]', '[]', '[]', ?)"#,
+        r#"INSERT INTO "NotificationPreference" ("userId","mutedTypes","emailMuted","browserMuted","updatedAt") VALUES ($1, '["REMINDER"]', '[]', '[]', $2)"#,
     )
     .bind(&user_id)
     .bind(now)
@@ -318,7 +318,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "WorkspaceMemberPreference" ("workspaceId","userId","values","updatedAt") VALUES (?, ?, '{"density":"compact"}', ?)"#,
+        r#"INSERT INTO "WorkspaceMemberPreference" ("workspaceId","userId","values","updatedAt") VALUES ($1, $2, '{"density":"compact"}', $3)"#,
     )
     .bind(&workspace)
     .bind(&user_id)
@@ -327,7 +327,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "ApiKey" ("id","teamId","name","keyHash","prefix","role","createdById","refreshTokenHash","createdAt") VALUES (?, ?, 'Export key', 'api-hash-sentinel', 'api-prefix-sentinel', 'MEMBER', ?, 'refresh-hash-sentinel', ?)"#,
+        r#"INSERT INTO "ApiKey" ("id","teamId","name","keyHash","prefix","role","createdById","refreshTokenHash","createdAt") VALUES ($1, $2, 'Export key', 'api-hash-sentinel', 'api-prefix-sentinel', 'MEMBER', $3, 'refresh-hash-sentinel', $4)"#,
     )
     .bind(new_id())
     .bind(&first_team)
@@ -337,7 +337,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "IntegrationCredential" ("id","workspaceId","teamId","provider","name","ciphertext","iv","authTag","createdById","createdAt","updatedAt") VALUES (?, ?, ?, 'github', 'Export credential', 'ciphertext-sentinel', 'iv-sentinel', 'auth-tag-sentinel', ?, ?, ?)"#,
+        r#"INSERT INTO "IntegrationCredential" ("id","workspaceId","teamId","provider","name","ciphertext","iv","authTag","createdById","createdAt","updatedAt") VALUES ($1, $2, $3, 'github', 'Export credential', 'ciphertext-sentinel', 'iv-sentinel', 'auth-tag-sentinel', $4, $5, $6)"#,
     )
     .bind(new_id())
     .bind(&workspace)
@@ -349,7 +349,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "ServiceAccount" ("id","workspaceId","name","role","scopes","allowedTeamIds","allowedSpaceIds","tokenHash","tokenPrefix","createdById","createdAt","updatedAt") VALUES (?, ?, 'Export service', 'MEMBER', '["read"]', '[]', '[]', 'service-token-hash-sentinel', 'service-prefix-sentinel', ?, ?, ?)"#,
+        r#"INSERT INTO "ServiceAccount" ("id","workspaceId","name","role","scopes","allowedTeamIds","allowedSpaceIds","tokenHash","tokenPrefix","createdById","createdAt","updatedAt") VALUES ($1, $2, 'Export service', 'MEMBER', '["read"]', '[]', '[]', 'service-token-hash-sentinel', 'service-prefix-sentinel', $3, $4, $5)"#,
     )
     .bind(new_id())
     .bind(&workspace)
@@ -360,7 +360,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "Passkey" ("id","userId","credentialId","publicKey","transports","deviceType","name","createdAt") VALUES (?, ?, 'passkey-credential-sentinel', 'passkey-public-key-sentinel', '["internal"]', 'platform', 'Laptop', ?)"#,
+        r#"INSERT INTO "Passkey" ("id","userId","credentialId","publicKey","transports","deviceType","name","createdAt") VALUES ($1, $2, 'passkey-credential-sentinel', 'passkey-public-key-sentinel', '["internal"]', 'platform', 'Laptop', $3)"#,
     )
     .bind(new_id())
     .bind(&user_id)
@@ -369,7 +369,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "TwoFactor" ("userId","secret","recoveryHashes","enabledAt","createdAt") VALUES (?, 'totp-secret-sentinel', '["recovery-hash-sentinel"]', ?, ?)"#,
+        r#"INSERT INTO "TwoFactor" ("userId","secret","recoveryHashes","enabledAt","createdAt") VALUES ($1, 'totp-secret-sentinel', '["recovery-hash-sentinel"]', $2, $3)"#,
     )
     .bind(&user_id)
     .bind(now)
@@ -378,7 +378,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "Account" ("id","userId","type","provider","providerAccountId","refresh_token","access_token","expires_at","id_token","session_state") VALUES (?, ?, 'oauth', 'github', 'provider-account', 'account-refresh-sentinel', 'account-access-sentinel', ?, 'account-id-token-sentinel', 'account-session-sentinel')"#,
+        r#"INSERT INTO "Account" ("id","userId","type","provider","providerAccountId","refresh_token","access_token","expires_at","id_token","session_state") VALUES ($1, $2, 'oauth', 'github', 'provider-account', 'account-refresh-sentinel', 'account-access-sentinel', $3, 'account-id-token-sentinel', 'account-session-sentinel')"#,
     )
     .bind(new_id())
     .bind(&user_id)
@@ -387,7 +387,7 @@ async fn personal_data_export_is_complete_and_never_contains_credential_values()
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "ChangeProposal" ("id","workspaceId","teamId","proposedById","kind","payload","status","reason","createdAt","updatedAt") VALUES (?, ?, ?, ?, 'issue.update', '{"issueId":"visible","accessToken":"proposal-token-sentinel"}', 'PENDING', 'export proposal', ?, ?)"#,
+        r#"INSERT INTO "ChangeProposal" ("id","workspaceId","teamId","proposedById","kind","payload","status","reason","createdAt","updatedAt") VALUES ($1, $2, $3, $4, 'issue.update', '{"issueId":"visible","accessToken":"proposal-token-sentinel"}', 'PENDING', 'export proposal', $5, $6)"#,
     )
     .bind(&proposal_id)
     .bind(&workspace)
@@ -500,7 +500,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     let successor_id = new_id();
     let now = now_ms();
     let workspace_member_id: String = sqlx::query_scalar(
-        r#"SELECT "id" FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "userId" = ?"#,
+        r#"SELECT "id" FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "userId" = $2"#,
     )
     .bind(&workspace)
     .bind(&user_id)
@@ -512,7 +512,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     let service_account_id = new_id();
     let mut tx = services.db.begin_write().await.unwrap();
     sqlx::query(
-        r#"INSERT INTO "User" ("id","name","email","disabled","createdAt","updatedAt") VALUES (?, 'Successor', 'successor@verk.local', 0, ?, ?)"#,
+        r#"INSERT INTO "User" ("id","name","email","disabled","createdAt","updatedAt") VALUES ($1, 'Successor', 'successor@verk.local', 0, $2, $3)"#,
     )
     .bind(&successor_id)
     .bind(now)
@@ -521,7 +521,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "WorkspaceMember" ("id","workspaceId","userId","role","createdAt") VALUES (?, ?, ?, 'OWNER', ?)"#,
+        r#"INSERT INTO "WorkspaceMember" ("id","workspaceId","userId","role","createdAt") VALUES ($1, $2, $3, 'OWNER', $4)"#,
     )
     .bind(new_id())
     .bind(&workspace)
@@ -532,7 +532,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .unwrap();
     for team_id in [&first_team, &second_team] {
         sqlx::query(
-            r#"INSERT INTO "Membership" ("id","userId","teamId","role","guestProjectIds","createdAt","updatedAt") VALUES (?, ?, ?, 'OWNER', '[]', ?, ?)"#,
+            r#"INSERT INTO "Membership" ("id","userId","teamId","role","guestProjectIds","createdAt","updatedAt") VALUES ($1, $2, $3, 'OWNER', '[]', $4, $5)"#,
         )
         .bind(new_id())
         .bind(&successor_id)
@@ -544,7 +544,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
         .unwrap();
     }
     sqlx::query(
-        r#"INSERT INTO "WorkspaceApiKey" ("id","membershipId","name","prefix","keyHash","createdAt") VALUES (?, ?, 'Erase key', 'erase-prefix', 'workspace-key-hash', ?)"#,
+        r#"INSERT INTO "WorkspaceApiKey" ("id","membershipId","name","prefix","keyHash","createdAt") VALUES ($1, $2, 'Erase key', 'erase-prefix', 'workspace-key-hash', $3)"#,
     )
     .bind(new_id())
     .bind(&workspace_member_id)
@@ -553,7 +553,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "ApiKey" ("id","teamId","name","keyHash","prefix","createdById","createdAt") VALUES (?, ?, 'Erase API key', 'erase-api-hash', 'erase-api-prefix', ?, ?)"#,
+        r#"INSERT INTO "ApiKey" ("id","teamId","name","keyHash","prefix","createdById","createdAt") VALUES ($1, $2, 'Erase API key', 'erase-api-hash', 'erase-api-prefix', $3, $4)"#,
     )
     .bind(new_id())
     .bind(&first_team)
@@ -563,7 +563,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "ServiceAccount" ("id","workspaceId","name","scopes","allowedTeamIds","allowedSpaceIds","tokenHash","tokenPrefix","createdById","createdAt","updatedAt") VALUES (?, ?, 'Erase service', '[]', '[]', '[]', 'erase-service-hash', 'erase-service-prefix', ?, ?, ?)"#,
+        r#"INSERT INTO "ServiceAccount" ("id","workspaceId","name","scopes","allowedTeamIds","allowedSpaceIds","tokenHash","tokenPrefix","createdById","createdAt","updatedAt") VALUES ($1, $2, 'Erase service', '[]', '[]', '[]', 'erase-service-hash', 'erase-service-prefix', $3, $4, $5)"#,
     )
     .bind(&service_account_id)
     .bind(&workspace)
@@ -574,7 +574,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "Account" ("id","userId","type","provider","providerAccountId","access_token") VALUES (?, ?, 'oauth', 'github', 'erase-provider', 'erase-account-token')"#,
+        r#"INSERT INTO "Account" ("id","userId","type","provider","providerAccountId","access_token") VALUES ($1, $2, 'oauth', 'github', 'erase-provider', 'erase-account-token')"#,
     )
     .bind(new_id())
     .bind(&user_id)
@@ -582,7 +582,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "Passkey" ("id","userId","credentialId","publicKey","transports","createdAt") VALUES (?, ?, 'erase-credential', 'erase-public-key', '[]', ?)"#,
+        r#"INSERT INTO "Passkey" ("id","userId","credentialId","publicKey","transports","createdAt") VALUES ($1, $2, 'erase-credential', 'erase-public-key', '[]', $3)"#,
     )
     .bind(new_id())
     .bind(&user_id)
@@ -591,7 +591,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "TwoFactor" ("userId","secret","recoveryHashes","createdAt") VALUES (?, 'erase-totp', '[]', ?)"#,
+        r#"INSERT INTO "TwoFactor" ("userId","secret","recoveryHashes","createdAt") VALUES ($1, 'erase-totp', '[]', $2)"#,
     )
     .bind(&user_id)
     .bind(now)
@@ -599,7 +599,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "NotificationPreference" ("userId","mutedTypes","updatedAt") VALUES (?, '[]', ?)"#,
+        r#"INSERT INTO "NotificationPreference" ("userId","mutedTypes","updatedAt") VALUES ($1, '[]', $2)"#,
     )
     .bind(&user_id)
     .bind(now)
@@ -607,7 +607,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "IssueDraft" ("id","teamId","userId","fields","createdAt","updatedAt") VALUES (?, ?, ?, '{}', ?, ?)"#,
+        r#"INSERT INTO "IssueDraft" ("id","teamId","userId","fields","createdAt","updatedAt") VALUES ($1, $2, $3, '{}', $4, $5)"#,
     )
     .bind(new_id())
     .bind(&first_team)
@@ -618,7 +618,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "Issue" ("id","teamId","number","title","creatorId","createdAt","updatedAt") VALUES (?, ?, 902, 'Retained issue', ?, ?, ?)"#,
+        r#"INSERT INTO "Issue" ("id","teamId","number","title","creatorId","createdAt","updatedAt") VALUES ($1, $2, 902, 'Retained issue', $3, $4, $5)"#,
     )
     .bind(&issue_id)
     .bind(&first_team)
@@ -629,7 +629,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "ChangeProposal" ("id","workspaceId","teamId","proposedById","reviewedById","kind","payload","status","createdAt","updatedAt") VALUES (?, ?, ?, ?, ?, 'issue.update', '{}', 'REJECTED', ?, ?)"#,
+        r#"INSERT INTO "ChangeProposal" ("id","workspaceId","teamId","proposedById","reviewedById","kind","payload","status","createdAt","updatedAt") VALUES ($1, $2, $3, $4, $5, 'issue.update', '{}', 'REJECTED', $6, $7)"#,
     )
     .bind(&proposal_id)
     .bind(&workspace)
@@ -642,7 +642,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .await
     .unwrap();
     sqlx::query(
-        r#"INSERT INTO "AuditLog" ("id","teamId","workspaceId","actorId","actorLabel","action","metadata","createdAt") VALUES (?, ?, ?, ?, 'Governance Owner', 'privacy.test', '{"email":"governance@verk.local"}', ?)"#,
+        r#"INSERT INTO "AuditLog" ("id","teamId","workspaceId","actorId","actorLabel","action","metadata","createdAt") VALUES ($1, $2, $3, $4, 'Governance Owner', 'privacy.test', '{"email":"governance@verk.local"}', $5)"#,
     )
     .bind(new_id())
     .bind(&first_team)
@@ -669,7 +669,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     assert_eq!(response["retainedRecords"].as_array().unwrap().len(), 3);
 
     let user: (String, String, Option<String>, Option<String>, Option<i64>, i64) = sqlx::query_as(
-        r#"SELECT "email","name","passwordHash","externalId","emailVerified","disabled" FROM "User" WHERE "id" = ?"#,
+        r#"SELECT "email","name","passwordHash","externalId","emailVerified","disabled" FROM "User" WHERE "id" = $1"#,
     )
     .bind(&user_id)
     .fetch_one(services.db.reader())
@@ -698,7 +698,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
             "userId"
         };
         let count: i64 = sqlx::query_scalar(&format!(
-            r#"SELECT count(*) FROM "{table}" WHERE "{column}" = ?"#
+            r#"SELECT count(*) FROM "{table}" WHERE "{column}" = $1"#
         ))
         .bind(&user_id)
         .fetch_one(services.db.reader())
@@ -707,28 +707,28 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
         assert_eq!(count, 0, "{table} retained personal rows");
     }
     let workspace_keys: i64 =
-        sqlx::query_scalar(r#"SELECT count(*) FROM "WorkspaceApiKey" WHERE "membershipId" = ?"#)
+        sqlx::query_scalar(r#"SELECT count(*) FROM "WorkspaceApiKey" WHERE "membershipId" = $1"#)
             .bind(&workspace_member_id)
             .fetch_one(services.db.reader())
             .await
             .unwrap();
     assert_eq!(workspace_keys, 0);
     let revoked: Option<i64> =
-        sqlx::query_scalar(r#"SELECT "revokedAt" FROM "ServiceAccount" WHERE "id" = ?"#)
+        sqlx::query_scalar(r#"SELECT "revokedAt" FROM "ServiceAccount" WHERE "id" = $1"#)
             .bind(&service_account_id)
             .fetch_one(services.db.reader())
             .await
             .unwrap();
     assert!(revoked.is_some());
     let retained_issue_creator: String =
-        sqlx::query_scalar(r#"SELECT "creatorId" FROM "Issue" WHERE "id" = ?"#)
+        sqlx::query_scalar(r#"SELECT "creatorId" FROM "Issue" WHERE "id" = $1"#)
             .bind(&issue_id)
             .fetch_one(services.db.reader())
             .await
             .unwrap();
     assert_eq!(retained_issue_creator, user_id);
     let proposal: (Option<String>, Option<String>) = sqlx::query_as(
-        r#"SELECT "proposedById","reviewedById" FROM "ChangeProposal" WHERE "id" = ?"#,
+        r#"SELECT "proposedById","reviewedById" FROM "ChangeProposal" WHERE "id" = $1"#,
     )
     .bind(&proposal_id)
     .fetch_one(services.db.reader())
@@ -736,7 +736,7 @@ async fn erasure_requires_successor_owners_then_revokes_and_anonymizes() {
     .unwrap();
     assert_eq!(proposal, (None, None));
     let audit: (String, Option<String>) =
-        sqlx::query_as(r#"SELECT "actorLabel","metadata" FROM "AuditLog" WHERE "actorId" = ?"#)
+        sqlx::query_as(r#"SELECT "actorLabel","metadata" FROM "AuditLog" WHERE "actorId" = $1"#)
             .bind(&user_id)
             .fetch_one(services.db.reader())
             .await
@@ -778,7 +778,7 @@ async fn import_retention_respects_recovery_hold_and_workspace_override() {
     let old = now - 2 * 86_400_000;
     let mut tx = services.db.begin_write().await.unwrap();
     sqlx::query(
-        r#"INSERT INTO "ImportRun" ("id","teamId","workspaceId","source","status","stage","requestedById","finishedAt","createdAt","updatedAt") VALUES (?, ?, ?, 'csv', 'completed', 'done', ?, ?, ?, ?)"#,
+        r#"INSERT INTO "ImportRun" ("id","teamId","workspaceId","source","status","stage","requestedById","finishedAt","createdAt","updatedAt") VALUES ($1, $2, $3, 'csv', 'completed', 'done', $4, $5, $6, $7)"#,
     )
     .bind(&import_run_id)
     .bind(&first_team)
@@ -796,7 +796,7 @@ async fn import_retention_respects_recovery_hold_and_workspace_override() {
     assert_eq!(held["heldWorkspaces"], 1);
     assert_eq!(held["prunedImportRuns"], 0);
     let still_present: i64 =
-        sqlx::query_scalar(r#"SELECT count(*) FROM "ImportRun" WHERE "id" = ?"#)
+        sqlx::query_scalar(r#"SELECT count(*) FROM "ImportRun" WHERE "id" = $1"#)
             .bind(&import_run_id)
             .fetch_one(services.db.reader())
             .await
@@ -820,7 +820,7 @@ async fn import_retention_respects_recovery_hold_and_workspace_override() {
     let swept = run_daily_maintenance(&services.db).await.unwrap();
     assert_eq!(swept["heldWorkspaces"], 0);
     assert_eq!(swept["prunedImportRuns"], 1);
-    let remaining: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "ImportRun" WHERE "id" = ?"#)
+    let remaining: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "ImportRun" WHERE "id" = $1"#)
         .bind(&import_run_id)
         .fetch_one(services.db.reader())
         .await

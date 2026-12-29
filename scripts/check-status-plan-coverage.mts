@@ -1,3 +1,4 @@
+import { checkLinks, readPlan } from "./read-plan.mts";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
@@ -19,21 +20,28 @@ const sameSet = (left: Iterable<string>, right: Iterable<string>) => {
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
 if (!Array.isArray(status) && status?.schemaVersion !== 1) throw new Error("Expected an audit array or versioned status report");
-if (!Array.isArray(plan?.tasks) || !plan.tasks.length || !plan.capabilityCatalog) throw new Error("Expected versioned implementation plan with tasks and capabilityCatalog");
-check(plan.schemaVersion === 1, "implementation-plan schemaVersion must be 1");
+const current = Array.isArray(plan);
+const tasks = readPlan(plan);
+const taskById = new Map(tasks.map(task => [task.id, task]));
+if (!current) {
+  check(!!plan.capabilityCatalog, "Missing legacy capability catalog");
+}
 check(scope.schemaVersion === 1, "audit-scope schemaVersion must be 1");
 check(ledger.schemaVersion === 1, "parity-ledger schemaVersion must be 1");
 check(scope.mobile?.included === false && scope.mobile?.decision === "accepted_gap", "mobile must be an explicit accepted out-of-scope decision");
+for (const capability of ["approved transport", "touch", "share", "push", "camera", "background sync"]) {
+  check(scope.mobile?.reopeningRequirements?.includes(capability), "Missing mobile reopening requirement " + capability);
+}
 check(/^[0-9a-f]{40}$/.test(scope.legacyBaseline?.resolvedCommit), "legacy baseline must record a full commit SHA");
 check(/^[0-9a-f]{64}$/.test(scope.legacyBaseline?.inventorySha256), "legacy baseline must record an inventory SHA-256");
 check(Array.isArray(scope.authoritativeInputs) && scope.authoritativeInputs.length === 4, "audit-scope must list four authoritative inputs");
 check(scope.authoritativeInputs.every((path: string) => typeof path === "string" && path.length > 0), "authoritative input paths must be non-empty strings");
-check(plan.authoritativeInputs.includes("docs/status/audit-scope.json") && plan.authoritativeInputs.includes("docs/status/parity-ledger.json"), "plan must cite the authoritative scope and parity ledger");
+if (!current) check(plan.authoritativeInputs.includes("docs/status/audit-scope.json") && plan.authoritativeInputs.includes("docs/status/parity-ledger.json"), "plan must cite the authoritative scope and parity ledger");
 
 const statusValues = new Set(["Done", "Partial", "Pending", "Broken", "Unknown"]);
 // The historical plan links to its original 23 capability IDs. The later
 // feature audit uses names and includes L0-L11. Validate each against its own baseline.
-const capabilityIds = Object.keys(plan.capabilityCatalog);
+const capabilityIds = Object.keys(plan.capabilityCatalog ?? {});
 check(capabilityIds.every(id => /^P\d+-(?:C|A)\d+$/.test(id)), "invalid plan capability ID");
 const audit = Array.isArray(status) ? status : status.capabilities;
 if (!Array.isArray(audit) || !audit.length) throw new Error("No audit rows found");
@@ -54,7 +62,7 @@ if (Array.isArray(status)) {
     "Expected 185 desktop and 44 historical audit rows");
   const linked = new Set<string>();
   for (const [target, names] of Object.entries(coverage)) {
-    check(plan.tasks.some(task => task.id === target) || (target === "G16" && scope.mobile.decision === "accepted_gap"),
+    check((current ? /^(?:FND|SUR|JOB|BE|CLI|QA|REL)-\d{3}$/.test(target) : taskById.has(target)) || (target === "G16" && scope.mobile.decision === "accepted_gap"),
       `Unknown audit coverage target: ${target}`);
     if (!Array.isArray(names) || !names.length) throw new Error(`Invalid coverage list: ${target}`);
     for (const name of names) {
@@ -93,58 +101,67 @@ if (Array.isArray(status)) {
   for (const value of ["Partial", "Pending", "Broken"]) check(plan.sourceStatusCounts[value] === computedStatusCounts[value], `source count mismatch: ${value}`);
 }
 
-const tasks = plan.tasks as Array<any>;
-for (const [index, task] of tasks.entries()) {
-  if (!task || typeof task.id !== "string" ||
-      ![task.dependsOn, task.sourceCapabilities, task.inferredGaps].every(
-        list => Array.isArray(list) && list.every(item => typeof item === "string"),
-      )) throw new Error(`Invalid task or links at plan index ${index}`);
-}
-const taskIds = tasks.map((task) => task.id);
-const taskById = new Map(tasks.map((task) => [task.id, task]));
-const taskStatuses = new Set(["Planned", "Completed"]);
-check(new Set(taskIds).size === taskIds.length, "task IDs must be unique");
-check(tasks.every((task) => /^(?:FND|SUR|JOB|BE|CLI|QA|REL)-\d{3}$/.test(task.id)), "task IDs must use a recognized prefix and three digits");
-check(tasks.every((task) => taskStatuses.has(task.status)), "task status must be Planned or Completed");
-check(tasks.filter((task) => task.phase === 1).every((task) => task.status === "Completed"), "all Phase 1 tasks must be Completed");
-check(tasks.every((task, index) => task.order === index + 1), "task order must be contiguous and match array order");
-for (const task of tasks) {
-  check(Array.isArray(task.dependsOn) && task.dependsOn.every((id: string) => taskById.has(id)), `${task.id} has an unknown dependency`);
-  check(task.dependsOn.every((id: string) => taskById.get(id)?.order < task.order), `${task.id} dependencies must precede it`);
-  check(task.sourceCapabilities.every((id: string) => capabilityIds.includes(id)), `${task.id} has an unknown capability`);
-}
-const visiting = new Set<string>();
-const visited = new Set<string>();
-const visit = (id: string) => {
-  if (visiting.has(id)) { failures.push(`dependency cycle includes ${id}`); return; }
-  if (visited.has(id) || !taskById.has(id)) return;
-  visiting.add(id);
-  for (const dependency of taskById.get(id).dependsOn) visit(dependency);
-  visiting.delete(id);
-  visited.add(id);
-};
-taskIds.forEach(visit);
-
-for (const phase of plan.phaseSummary as Array<any>) {
-  const members = tasks.filter((task) => task.phase === phase.phase);
-  check(phase.taskCount === members.length, `plan phase ${phase.phase} taskCount mismatch`);
-  check(Math.abs(phase.estimatePersonDays - sum(members.map((task) => task.estimatePersonDays))) < 1e-9, `plan phase ${phase.phase} estimate mismatch`);
-  check(members.every((task) => task.phaseName === phase.name), `plan phase ${phase.phase} name mismatch`);
-}
-
 const nonDone = audit.filter(row => row.status !== "Done");
-const counts = plan.sourceStatusCounts;
-check(counts.nonDone === capabilityIds.length && counts.Partial + counts.Pending + counts.Broken === counts.nonDone, "plan source counts do not match capability catalog");
-check(sameSet(capabilityIds, tasks.flatMap(task => task.sourceCapabilities)), "plan capability links must cover the original capability catalog");
-
-const expectedGapIds = Array.from({ length: 18 }, (_, index) => `G${String(index + 1).padStart(2, "0")}`);
+const expectedGapIds = Array.from({ length: 18 }, (_, index) => "G" + String(index + 1).padStart(2, "0"));
 const scopeGapIds = Object.keys(scope.inferredGaps);
-const planGapIds = Object.keys(plan.inferredGapCatalog);
-const linkedGapIds = tasks.flatMap((task) => task.inferredGaps);
-check(sameSet(scopeGapIds, expectedGapIds), "audit-scope must authoritatively define exactly G01-G18");
-check(sameSet(planGapIds, scopeGapIds), "plan gap catalog IDs must match audit-scope");
-check(sameSet(linkedGapIds, scopeGapIds), "plan task links must cover exactly G01-G18");
-for (const id of expectedGapIds) check(plan.inferredGapCatalog[id] === scope.inferredGaps[id], `${id} text differs from authoritative audit-scope`);
+if (current) {
+  check(sameSet(scopeGapIds, expectedGapIds), "Expected G01-G18");
+  checkLinks(plan, audit, coverage, scopeGapIds, ledger.rows.flatMap(row => row.taskIds));
+} else {
+  const tasks = plan.tasks as Array<any>;
+  for (const [index, task] of tasks.entries()) {
+    if (!task || typeof task.id !== "string" ||
+        ![task.dependsOn, task.sourceCapabilities, task.inferredGaps].every(
+          list => Array.isArray(list) && list.every(item => typeof item === "string"),
+        )) throw new Error(`Invalid task or links at plan index ${index}`);
+  }
+  const taskIds = tasks.map((task) => task.id);
+  const taskById = new Map(tasks.map((task) => [task.id, task]));
+  const taskStatuses = new Set(["Planned", "Completed"]);
+  check(new Set(taskIds).size === taskIds.length, "task IDs must be unique");
+  check(tasks.every((task) => /^(?:FND|SUR|JOB|BE|CLI|QA|REL)-\d{3}$/.test(task.id)), "task IDs must use a recognized prefix and three digits");
+  check(tasks.every((task) => taskStatuses.has(task.status)), "task status must be Planned or Completed");
+  check(tasks.filter((task) => task.phase === 1).every((task) => task.status === "Completed"), "all Phase 1 tasks must be Completed");
+  check(tasks.every((task, index) => task.order === index + 1), "task order must be contiguous and match array order");
+  for (const task of tasks) {
+    check(Array.isArray(task.dependsOn) && task.dependsOn.every((id: string) => taskById.has(id)), `${task.id} has an unknown dependency`);
+    check(task.dependsOn.every((id: string) => taskById.get(id)?.order < task.order), `${task.id} dependencies must precede it`);
+    check(task.sourceCapabilities.every((id: string) => capabilityIds.includes(id)), `${task.id} has an unknown capability`);
+  }
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const visit = (id: string) => {
+    if (visiting.has(id)) { failures.push(`dependency cycle includes ${id}`); return; }
+    if (visited.has(id) || !taskById.has(id)) return;
+    visiting.add(id);
+    for (const dependency of taskById.get(id).dependsOn) visit(dependency);
+    visiting.delete(id);
+    visited.add(id);
+  };
+  taskIds.forEach(visit);
+
+  for (const phase of plan.phaseSummary as Array<any>) {
+    const members = tasks.filter((task) => task.phase === phase.phase);
+    check(phase.taskCount === members.length, `plan phase ${phase.phase} taskCount mismatch`);
+    check(Math.abs(phase.estimatePersonDays - sum(members.map((task) => task.estimatePersonDays))) < 1e-9, `plan phase ${phase.phase} estimate mismatch`);
+    check(members.every((task) => task.phaseName === phase.name), `plan phase ${phase.phase} name mismatch`);
+  }
+
+
+  const counts = plan.sourceStatusCounts;
+  check(counts.nonDone === capabilityIds.length && counts.Partial + counts.Pending + counts.Broken === counts.nonDone, "plan source counts do not match capability catalog");
+  check(sameSet(capabilityIds, tasks.flatMap(task => task.sourceCapabilities)), "plan capability links must cover the original capability catalog");
+
+
+
+  const planGapIds = Object.keys(plan.inferredGapCatalog);
+  const linkedGapIds = tasks.flatMap((task) => task.inferredGaps);
+  check(sameSet(scopeGapIds, expectedGapIds), "audit-scope must authoritatively define exactly G01-G18");
+  check(sameSet(planGapIds, scopeGapIds), "plan gap catalog IDs must match audit-scope");
+  check(sameSet(linkedGapIds, scopeGapIds), "plan task links must cover exactly G01-G18");
+  for (const id of expectedGapIds) check(plan.inferredGapCatalog[id] === scope.inferredGaps[id], `${id} text differs from authoritative audit-scope`);
+
+}
 
 const parityRows = ledger.rows as Array<any>;
 const parityStatuses = new Set(["missing", "implemented_unverified", "verified", "replaced", "accepted_gap"]);
@@ -168,7 +185,7 @@ for (const row of parityRows) {
 check(parityRows.every((row) => parityStatuses.has(row.status)), "parity rows contain an invalid status");
 check(parityRows.every((row) => typeof row.area === "string" && typeof row.description === "string" && typeof row.access === "string" && Array.isArray(row.taskIds) && Array.isArray(row.evidence)), "parity rows must match the ledger row schema");
 check(parityRows.every((row) => row.status !== "implemented_unverified" || ledger.baseline.catalogSnapshot !== null), "implemented_unverified requires a reviewed catalog snapshot");
-check(parityRows.every((row) => row.taskIds.every((id: string) => taskById.has(id))), "parity rows contain unknown task IDs");
+if (!current) check(parityRows.every((row) => row.taskIds.every((id: string) => taskById.has(id))), "parity rows contain unknown task IDs");
 check(parityRows.every((row) => !["missing", "implemented_unverified"].includes(row.status) || row.taskIds.length > 0), "every unresolved parity row needs a plan task");
 check(parityRows.every((row) => row.status !== "accepted_gap" || (row.statusReason && row.taskIds.length === 0)), "accepted gaps require a decision reason and no implementation task");
 const ledgerStatusCounts = Object.fromEntries([...parityStatuses].map((value) => [value, parityRows.filter((row) => row.status === value).length]));

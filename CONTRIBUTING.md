@@ -1,14 +1,15 @@
 # Contributing to Verk
 
-Verk is a local-first desktop app: a Rust backend with SQLite, a Vite + React 19 UI, and a Tauri 2 shell. Read [AGENTS.md](AGENTS.md) for the architecture rules and invariants.
+Verk runs on the desktop with a Rust backend, PostgreSQL, S3, a Vite + React 19 UI, and a Tauri 2 shell. Read [AGENTS.md](AGENTS.md) for the architecture rules and invariants.
 
 ## Setup
 
-Requirements: stable Rust and Bun 1.4+. The native app also needs the platform prerequisites in [docs/desktop-user-guide.md](docs/desktop-user-guide.md).
+Use stable Rust and Bun 1.4+. Follow the [Google desktop and PostgreSQL setup guide](docs/cloud.md) for development and isolated test databases. The native app also needs the platform prerequisites in [docs/desktop-user-guide.md](docs/desktop-user-guide.md).
 
 ```sh
 bun --cwd ui install
 bun run build:ui
+cargo run -p verk-cli -- login
 bun run dev:server      # http://localhost:23817
 bun run build:desktop   # native app and installer
 ```

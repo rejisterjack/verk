@@ -1,3 +1,4 @@
+import {locale as regionalLocale} from "../lib/localization";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
@@ -75,7 +76,7 @@ export function IssueSchedule({ teamId, issueId }: { teamId: string; issueId: st
           {query.data.reminders.map((item) => (
             <div key={item.id} className="space-y-1 border-b border-separator pb-2">
               <p className="break-words font-medium">{item.note || "Private reminder"}</p>
-              <p className="text-muted">{new Date(item.remindAt).toLocaleString()}</p>
+              <p className="text-muted">{new Date(item.remindAt).toLocaleString(regionalLocale)}</p>
               <div className="flex flex-wrap gap-1.5">
                 <Button
                   disabled={mutate.isPending}
@@ -107,7 +108,7 @@ export function IssueSchedule({ teamId, issueId }: { teamId: string; issueId: st
               <p className="text-muted">
                 {repeat.paused
                   ? "Paused"
-                  : "Next issue on " + new Date(repeat.nextAt).toLocaleString()}
+                  : "Next issue on " + new Date(repeat.nextAt).toLocaleString(regionalLocale)}
               </p>
               {repeat.canManage && (
                 <div className="flex gap-1.5">

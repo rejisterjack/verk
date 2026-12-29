@@ -1,7 +1,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use serde_json::json;
+
 use tower::ServiceExt;
 use verk_domain::Role;
 use verk_server::build_router;
@@ -15,11 +15,11 @@ use verk_services::issues::{
 };
 use verk_services::jobs::{EnqueueJobInput, enqueue_job, run_due_jobs};
 use verk_services::knowledge::merge_crdt_text;
-use verk_services::operations::{create_backup, restore_backup};
+
+use verk_services::AppServices;
 use verk_services::planning::{create_cycle, get_cycle_history};
 use verk_services::planning_extra::advance_cycle;
 use verk_services::teams::{CreateTeamInput, create_team};
-use verk_services::{AppConfig, AppServices};
 
 /// Phase 2 Risk #1 & Phase 3 Concurrency Proof:
 /// Two concurrent writers each attempt 100 revisions against the same issue using optimistic
@@ -27,7 +27,7 @@ use verk_services::{AppConfig, AppServices};
 /// the final revision equals exact succeeded writes.
 #[tokio::test]
 async fn concurrent_writers_never_lose_updates_and_clash_returns_conflict() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let auth = register_user(&services.db, "Owner", "owner@verk.local", "password123")
         .await
         .unwrap();
@@ -145,7 +145,7 @@ async fn concurrent_writers_never_lose_updates_and_clash_returns_conflict() {
 /// - Single-statement SQLite background job claim + dedupe
 #[tokio::test]
 async fn triggers_security_crdt_and_jobs_hold_invariants() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services.clone());
 
     // Security: reject foreign Origin and non-loopback Host
@@ -319,69 +319,29 @@ async fn triggers_security_crdt_and_jobs_hold_invariants() {
     assert_eq!(report.completed, 1);
 }
 
-/// Phase 6 Hardening: Hot SQLite backup (`VACUUM INTO`) and verified restore round-trip.
 #[tokio::test]
-async fn backup_and_restore_round_trip() {
-    let dir = std::env::temp_dir().join(format!("verk-backup-test-{}", verk_domain::new_id()));
-    let mut cfg = AppConfig::from_env();
-    cfg.data_dir = dir.clone();
-    cfg.db_path = dir.join("verk.db");
-    cfg.files_dir = dir.join("files");
-    cfg.backups_dir = dir.join("backups");
-    cfg.logs_dir = dir.join("logs");
-
-    let services = AppServices::initialize(cfg.clone()).await.unwrap();
-    let _ = register_user(&services.db, "Backup User", "bk@verk.local", "password123")
+async fn spa_recovery_pages_get_loopback_and_referrer_protection() {
+    let mut services = verk_services::AppServices::initialize_test().await.unwrap();
+    let config = std::sync::Arc::make_mut(&mut services.config);
+    let dist = config.data_dir.join("dist");
+    std::fs::create_dir(&dist).unwrap();
+    std::fs::write(dist.join("index.html"), "fixture").unwrap();
+    config.ui_dist_dir = Some(dist);
+    let router = build_router(services);
+    let page = |host| {
+        Request::builder()
+            .uri("/reset/fixture")
+            .header(header::HOST, host)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let denied = router
+        .clone()
+        .oneshot(page("another.example"))
         .await
         .unwrap();
-
-    let rec: Value = create_backup(&services.db, &cfg.backups_dir, "test")
-        .await
-        .unwrap();
-    let backup_path = cfg
-        .backups_dir
-        .join(rec["filename"].as_str().expect("opaque backup filename"));
-    assert!(backup_path.exists());
-    let backup_bytes = std::fs::read(&backup_path).unwrap();
-    let expected_digest = Sha256::digest(&backup_bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    assert_eq!(
-        rec["sha256"].as_str().unwrap(),
-        expected_digest,
-        "backup digest must cover the complete file"
-    );
-    assert!(rec.get("path").is_none(), "backup metadata must be opaque");
-
-    let restored_target = dir.join("restored.db");
-    restore_backup(&backup_path, &restored_target)
-        .await
-        .unwrap();
-    let reopened = verk_db::Database::open(&restored_target).await.unwrap();
-    let report = reopened.verify_integrity().await.unwrap();
-    assert!(report.ok);
-    let login = verk_services::auth::login_with_password(
-        &reopened,
-        "bk@verk.local",
-        "password123",
-        None,
-        None,
-    )
-    .await
-    .unwrap();
-    assert_eq!(login.user.email, "bk@verk.local");
-
-    let live_contents = b"live database sentinel";
-    let live_target = dir.join("live.db");
-    std::fs::write(&live_target, live_contents).unwrap();
-    let err = restore_backup(&backup_path, &live_target)
-        .await
-        .expect_err("live database replacement must be refused");
-    assert_eq!(err.status_code(), 409);
-    assert_eq!(std::fs::read(&live_target).unwrap(), live_contents);
-
-    drop(reopened);
-    drop(services);
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let response = router.oneshot(page("127.0.0.1:23817")).await.unwrap();
+    assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+    assert_eq!(response.headers()[header::X_FRAME_OPTIONS], "DENY");
 }

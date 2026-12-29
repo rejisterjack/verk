@@ -12,6 +12,8 @@ pub const JOB_KINDS: &[&str] = &[
     "issue.remind",
     "issue.repeat",
     "maintenance.daily",
+    "dashboard.digest",
+    "triage.tick",
     "webhook.retry_due",
     "search.reindex_team",
     "search.repair_document",
@@ -225,7 +227,7 @@ pub(crate) async fn enqueue_job_tx(
     let ws_id = match (&input.workspace_id, &input.team_id) {
         (Some(w), _) => Some(w.clone()),
         (None, Some(tid)) => sqlx::query_scalar::<_, Option<String>>(
-            r#"SELECT "workspaceId" FROM "Team" WHERE "id" = ?"#,
+            r#"SELECT "workspaceId" FROM "Team" WHERE "id" = $1"#,
         )
         .bind(tid)
         .fetch_optional(tx.conn())
@@ -236,24 +238,13 @@ pub(crate) async fn enqueue_job_tx(
         _ => None,
     };
 
-    if let Some(dk) = &input.dedupe_key {
-        let existing: Option<(String,)> =
-            sqlx::query_as(r#"SELECT "id" FROM "BackgroundJob" WHERE "dedupeKey" = ?"#)
-                .bind(dk)
-                .fetch_optional(tx.conn())
-                .await
-                .map_err(|e| DomainError::Internal(e.to_string()))?;
-        if let Some((existing_id,)) = existing {
-            return Ok(existing_id);
-        }
-    }
-
-    sqlx::query(
+    let inserted = sqlx::query(
         r#"
         INSERT INTO "BackgroundJob"
             ("id", "kind", "teamId", "workspaceId", "payload", "status",
              "attempts", "maxAttempts", "runAt", "dedupeKey", "createdAt", "updatedAt")
-        VALUES (?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, 'queued', 0, $6, COALESCE($7, (extract(epoch FROM clock_timestamp())*1000)::bigint), $8, $9, $10)
+        ON CONFLICT ("dedupeKey") DO NOTHING
         "#,
     )
     .bind(&id)
@@ -262,7 +253,7 @@ pub(crate) async fn enqueue_job_tx(
     .bind(&ws_id)
     .bind(&payload_str)
     .bind(max_attempts)
-    .bind(run_at)
+    .bind((run_at > now).then_some(run_at))
     .bind(&input.dedupe_key)
     .bind(now)
     .bind(now)
@@ -270,6 +261,16 @@ pub(crate) async fn enqueue_job_tx(
     .await
     .map_err(|e| DomainError::Internal(format!("Failed to enqueue job: {e}")))?;
 
+    if inserted.rows_affected() == 0 {
+        return sqlx::query_scalar(r#"SELECT id FROM "BackgroundJob" WHERE "dedupeKey"=$1"#)
+            .bind(&input.dedupe_key)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()));
+    }
+    if run_at <= now {
+        tx.notify_jobs_on_commit();
+    }
     Ok(id)
 }
 
@@ -284,10 +285,12 @@ struct ClaimedJob {
     max_attempts: i64,
 }
 
-/// Claims the next due job atomically with a single `UPDATE ... RETURNING` statement
-/// inside a `BEGIN IMMEDIATE` transaction (replaces Postgres `FOR UPDATE SKIP LOCKED`).
+/// Concurrent devices skip rows already claimed by another worker.
 async fn claim_next_job(db: &Database, worker_id: &str) -> DomainResult<Option<ClaimedJob>> {
-    let now = now_ms();
+    let now: i64 = sqlx::query_scalar("SELECT (extract(epoch FROM now())*1000)::bigint")
+        .fetch_one(db.reader())
+        .await
+        .map_err(|_| DomainError::Unavailable("Cannot read database time".into()))?;
     let stale = now - DEFAULT_LEASE_MS;
     let mut tx = db.begin_write().await?;
 
@@ -303,17 +306,17 @@ async fn claim_next_job(db: &Database, worker_id: &str) -> DomainResult<Option<C
         r#"
         UPDATE "BackgroundJob"
         SET "status" = 'running',
-            "lockedAt" = ?,
-            "lockedBy" = ?,
+            "lockedAt" = $1,
+            "lockedBy" = $2,
             "attempts" = "attempts" + 1,
-            "updatedAt" = ?
+            "updatedAt" = $3
         WHERE "id" = (
             SELECT "id"
             FROM "BackgroundJob"
-            WHERE ("status" IN ('queued', 'deferred') AND "runAt" <= ?)
-               OR ("status" = 'running' AND "lockedAt" < ?)
+            WHERE ("status" IN ('queued', 'deferred') AND "runAt" <= $4)
+               OR ("status" = 'running' AND "lockedAt" < $5)
             ORDER BY "runAt" ASC, "createdAt" ASC
-            LIMIT 1
+            LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         RETURNING "id", "kind", "teamId", "workspaceId", "payload", "attempts", "maxAttempts"
         "#,
@@ -346,7 +349,7 @@ async fn is_job_held(db: &Database, job: &ClaimedJob) -> bool {
         return false;
     };
     let paused_json: Option<String> = sqlx::query_scalar(
-        r#"SELECT "pausedWorkers" FROM "WorkspaceControl" WHERE "workspaceId" = ?"#,
+        r#"SELECT "pausedWorkers" FROM "WorkspaceControl" WHERE "workspaceId" = $1"#,
     )
     .bind(ws_id)
     .fetch_optional(db.reader())
@@ -370,12 +373,12 @@ async fn release_held_job(db: &Database, job_id: &str, worker_id: &str) -> Domai
         r#"
         UPDATE "BackgroundJob"
         SET "status" = 'queued',
-            "runAt" = ?,
-            "attempts" = MAX(0, "attempts" - 1),
+            "runAt" = $1,
+            "attempts" = GREATEST(0, "attempts" - 1),
             "lockedAt" = NULL,
             "lockedBy" = NULL,
-            "updatedAt" = ?
-        WHERE "id" = ? AND "status" = 'running' AND "lockedBy" = ?
+            "updatedAt" = $2
+        WHERE "id" = $3 AND "status" = 'running' AND "lockedBy" = $4
         "#,
     )
     .bind(now + 60_000)
@@ -422,9 +425,9 @@ pub async fn run_due_jobs(
                 sqlx::query(
                     r#"
                     UPDATE "BackgroundJob"
-                    SET "status" = 'completed', "completedAt" = ?, "lockedAt" = NULL,
-                        "lockedBy" = NULL, "lastError" = NULL, "updatedAt" = ?
-                    WHERE "id" = ? AND "lockedBy" = ?
+                    SET "status" = 'completed', "completedAt" = $1, "lockedAt" = NULL,
+                        "lockedBy" = NULL, "lastError" = NULL, "updatedAt" = $2
+                    WHERE "id" = $3 AND "lockedBy" = $4
                     "#,
                 )
                 .bind(now)
@@ -442,9 +445,9 @@ pub async fn run_due_jobs(
                 sqlx::query(
                     r#"
                     UPDATE "BackgroundJob"
-                    SET "status" = 'skipped', "completedAt" = ?, "lockedAt" = NULL,
-                        "lockedBy" = NULL, "lastError" = NULL, "updatedAt" = ?
-                    WHERE "id" = ? AND "lockedBy" = ?
+                    SET "status" = 'skipped', "completedAt" = $1, "lockedAt" = NULL,
+                        "lockedBy" = NULL, "lastError" = NULL, "updatedAt" = $2
+                    WHERE "id" = $3 AND "lockedBy" = $4
                     "#,
                 )
                 .bind(now)
@@ -464,9 +467,9 @@ pub async fn run_due_jobs(
                 sqlx::query(
                     r#"
                     UPDATE "BackgroundJob"
-                    SET "status" = 'deferred', "runAt" = ?, "lockedAt" = NULL,
-                        "lockedBy" = NULL, "lastError" = NULL, "updatedAt" = ?
-                    WHERE "id" = ? AND "lockedBy" = ?
+                    SET "status" = 'deferred', "runAt" = $1, "lockedAt" = NULL,
+                        "lockedBy" = NULL, "lastError" = NULL, "updatedAt" = $2
+                    WHERE "id" = $3 AND "lockedBy" = $4
                     "#,
                 )
                 .bind(run_at_ms.max(now + 1))
@@ -486,19 +489,20 @@ pub async fn run_due_jobs(
                     (30_000i64 * (1i64 << (job.attempts - 1).clamp(0, 10))).min(6 * 60 * 60_000);
                 let next_status = if exhausted { "failed" } else { "queued" };
                 let next_run = if exhausted { now } else { now + backoff_ms };
-                let msg = err.error.to_string().chars().take(500).collect::<String>();
+                // Provider errors can contain credential-bearing URLs or message bodies.
+                let msg = err.error.code();
 
                 sqlx::query(
                     r#"
                     UPDATE "BackgroundJob"
-                    SET "status" = ?, "runAt" = ?, "lockedAt" = NULL,
-                        "lockedBy" = NULL, "lastError" = ?, "updatedAt" = ?
-                    WHERE "id" = ? AND "lockedBy" = ?
+                    SET "status" = $1, "runAt" = $2, "lockedAt" = NULL,
+                        "lockedBy" = NULL, "lastError" = $3, "updatedAt" = $4
+                    WHERE "id" = $5 AND "lockedBy" = $6
                     "#,
                 )
                 .bind(next_status)
                 .bind(next_run)
-                .bind(&msg)
+                .bind(msg)
                 .bind(now)
                 .bind(&job.id)
                 .bind(&worker_id)
@@ -538,6 +542,11 @@ async fn execute_job(
     match job.kind.as_str() {
         "maintenance.daily" => {
             crate::operations::run_daily_maintenance(db).await?;
+        }
+        "dashboard.digest" => crate::dashboards::deliver(db).await?,
+        "triage.tick" => {
+            crate::triage::tick(db).await?;
+            let _ = crate::isolated_runs::expire_stale_runs(db).await;
         }
         "webhook.retry_due" => {
             crate::integrations::retry_due_webhook_deliveries(
@@ -581,7 +590,7 @@ async fn execute_job(
         }
         "import.run" => {
             let run_id = required_string(&job.payload, "runId", &job.kind)?;
-            crate::import_export::run_import_step(db, run_id).await?;
+            crate::import_export::run_import_step(db, run_id, storage).await?;
         }
         "export.linear" => {
             let run_id = required_string(&job.payload, "runId", &job.kind)?;
@@ -592,7 +601,9 @@ async fn execute_job(
             crate::import_export::cleanup_linear_export(db, storage, run_id).await?;
         }
         "automation.schedule" => {
-            crate::workflow::run_scheduled_automations(db).await?;
+            let team_id = required_string(&job.payload, "teamId", &job.kind)?;
+            validate_job_team(job, team_id)?;
+            crate::workflow::run_scheduled_automations(db, team_id).await?;
         }
         "search.repair_document" => {
             let TypedJobPayload::SearchRepair(payload) = typed_payload(job)? else {
@@ -750,9 +761,9 @@ async fn fan_out_team_embeddings(
         r#"
         SELECT "id", "title", "body"
         FROM "SearchDocument"
-        WHERE "teamId" = ? AND (? IS NULL OR "id" > ?)
+        WHERE "teamId" = $1 AND ($2::text IS NULL OR "id" > $3)
         ORDER BY "id" ASC
-        LIMIT ?
+        LIMIT $4
         "#,
     )
     .bind(&payload.team_id)
@@ -787,7 +798,7 @@ async fn fan_out_team_embeddings(
             payload.team_id, document_id, source.source_hash, config.embedding.model
         );
         let exists: i64 =
-            sqlx::query_scalar(r#"SELECT count(*) FROM "BackgroundJob" WHERE "dedupeKey" = ?"#)
+            sqlx::query_scalar(r#"SELECT count(*) FROM "BackgroundJob" WHERE "dedupeKey" = $1"#)
                 .bind(&dedupe_key)
                 .fetch_one(db.reader())
                 .await
@@ -860,9 +871,9 @@ pub async fn list_jobs(db: &Database, team_id: &str, limit: i64) -> DomainResult
         SELECT "id", "kind", "status", "attempts", "maxAttempts", "runAt",
                "lastError", "completedAt", "createdAt"
         FROM "BackgroundJob"
-        WHERE "teamId" = ?
+        WHERE "teamId" = $1
         ORDER BY "createdAt" DESC
-        LIMIT ?
+        LIMIT $2
         "#,
     )
     .bind(team_id)
@@ -892,7 +903,18 @@ pub async fn list_jobs(db: &Database, team_id: &str, limit: i64) -> DomainResult
                     attempts,
                     max_attempts,
                     run_at: ms_to_iso(run_at),
-                    last_error,
+                    // Older profiles may still contain provider text.
+                    last_error: last_error.map(|value| match value.as_str() {
+                        "UNAUTHORIZED"
+                        | "FORBIDDEN"
+                        | "NOT_FOUND"
+                        | "VALIDATION_ERROR"
+                        | "CONFLICT"
+                        | "RATE_LIMITED"
+                        | "SERVICE_UNAVAILABLE"
+                        | "INTERNAL_ERROR" => value,
+                        _ => "JOB_FAILED".to_string(),
+                    }),
                     completed_at: completed_at.map(ms_to_iso),
                     created_at: ms_to_iso(created_at),
                 }
@@ -908,7 +930,7 @@ pub async fn job_health(db: &Database, team_id: Option<&str>) -> DomainResult<Va
         async move {
             let row: (i64,) = if let Some(t) = tid {
                 sqlx::query_as(
-                    r#"SELECT count(*) FROM "BackgroundJob" WHERE "teamId" = ? AND "status" = ?"#,
+                    r#"SELECT count(*) FROM "BackgroundJob" WHERE "teamId" = $1 AND "status" = $2"#,
                 )
                 .bind(t)
                 .bind(status)
@@ -916,7 +938,7 @@ pub async fn job_health(db: &Database, team_id: Option<&str>) -> DomainResult<Va
                 .await
                 .unwrap_or((0,))
             } else {
-                sqlx::query_as(r#"SELECT count(*) FROM "BackgroundJob" WHERE "status" = ?"#)
+                sqlx::query_as(r#"SELECT count(*) FROM "BackgroundJob" WHERE "status" = $1"#)
                     .bind(status)
                     .fetch_one(db.reader())
                     .await
@@ -934,7 +956,7 @@ pub async fn job_health(db: &Database, team_id: Option<&str>) -> DomainResult<Va
     let now = now_ms();
     let oldest_due_run_at: Option<i64> = if let Some(t) = team_id {
         sqlx::query_scalar(
-            r#"SELECT min("runAt") FROM "BackgroundJob" WHERE "teamId" = ? AND "status" = 'queued' AND "runAt" <= ?"#,
+            r#"SELECT min("runAt") FROM "BackgroundJob" WHERE "teamId" = $1 AND "status" = 'queued' AND "runAt" <= $2"#,
         )
         .bind(t)
         .bind(now)
@@ -944,7 +966,7 @@ pub async fn job_health(db: &Database, team_id: Option<&str>) -> DomainResult<Va
         .flatten()
     } else {
         sqlx::query_scalar(
-            r#"SELECT min("runAt") FROM "BackgroundJob" WHERE "status" = 'queued' AND "runAt" <= ?"#,
+            r#"SELECT min("runAt") FROM "BackgroundJob" WHERE "status" = 'queued' AND "runAt" <= $1"#,
         )
         .bind(now)
         .fetch_one(db.reader())
@@ -962,17 +984,26 @@ pub async fn job_health(db: &Database, team_id: Option<&str>) -> DomainResult<Va
 }
 
 /// Enqueues recurring maintenance, automation, analytics, webhook retry, and knowledge
-/// upkeep jobs using deterministic UTC day/hour dedupe keys so startup catch-up and
+/// upkeep jobs using deterministic UTC day/minute dedupe keys so startup catch-up and
 /// periodic ticks are strictly idempotent.
 pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
     let now = now_ms();
     let day_bucket = now / 86_400_000;
-    let hour_bucket = now / 3_600_000;
     let minute_bucket = now / 60_000;
     let mut scheduled = 0usize;
 
     // Daily global maintenance & analytics snapshot
     let global_jobs = [
+        (
+            "dashboard.digest",
+            format!("periodic:dashboard.digest:{minute_bucket}"),
+            json!({}),
+        ),
+        (
+            "triage.tick",
+            format!("periodic:triage.tick:{minute_bucket}"),
+            json!({}),
+        ),
         (
             "maintenance.daily",
             format!("periodic:maintenance.daily:{day_bucket}"),
@@ -1007,16 +1038,20 @@ pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
     }
 
     // Per-team periodic jobs (scheduled automations, knowledge reminders/staleness/compaction)
-    let team_ids: Vec<(String,)> = sqlx::query_as(r#"SELECT "id" FROM "Team""#)
-        .fetch_all(db.reader())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let team_ids: Vec<(String, bool)> = sqlx::query_as(
+        r#"SELECT t."id", EXISTS(SELECT 1 FROM "Automation" a
+            WHERE a."teamId"=t."id" AND a."enabled"=1 AND a."trigger"='scheduled')
+           FROM "Team" t"#,
+    )
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    for (team_id,) in team_ids {
+    for (team_id, has_schedules) in team_ids {
         let team_jobs = [
             (
                 "automation.schedule",
-                format!("periodic:automation.schedule:{team_id}:{hour_bucket}"),
+                format!("periodic:automation.schedule:{team_id}:{minute_bucket}"),
                 json!({ "teamId": team_id }),
             ),
             (
@@ -1036,6 +1071,9 @@ pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
             ),
         ];
         for (kind, dedupe_key, payload) in team_jobs {
+            if kind == "automation.schedule" && !has_schedules {
+                continue;
+            }
             enqueue_job(
                 db,
                 EnqueueJobInput {

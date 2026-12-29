@@ -179,7 +179,7 @@ async fn assert_all_readers_agree(
 
 #[tokio::test]
 async fn issue_read_create_update_and_stale_revision_have_cross_surface_parity() {
-    let services = AppServices::initialize_in_memory().await.unwrap();
+    let services = AppServices::initialize_test().await.unwrap();
     let app = build_router(services);
 
     let (status, cookie, _) = request(

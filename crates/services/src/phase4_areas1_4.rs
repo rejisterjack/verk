@@ -7,7 +7,7 @@ use verk_domain::{
 };
 
 use crate::auth::resolve_workspace_role;
-use crate::issues::{CreateIssueInput, create_issue, get_issue};
+use crate::issues::{CreateIssueInput, create_issue_tx, get_issue};
 
 use crate::reporting::record_audit;
 
@@ -29,7 +29,7 @@ pub async fn accept_team_invite(
         let principal_email = principal_email.clone();
         Box::pin(async move {
             let row: Option<(String, String, String, String, i64, Option<i64>)> = sqlx::query_as(
-                r#"SELECT "id","teamId","email","role","expiresAt","acceptedAt" FROM "Invite" WHERE "tokenHash" = ?"#,
+                r#"SELECT "id","teamId","email","role","expiresAt","acceptedAt" FROM "Invite" WHERE "tokenHash" = $1"#,
             )
             .bind(&hash)
             .fetch_optional(&mut *conn)
@@ -48,8 +48,11 @@ pub async fn accept_team_invite(
                 ));
             }
 
+            crate::team_access::admission(conn,&team_id,&principal_email).await?;
+            let inviter:Option<String>=sqlx::query_scalar(r#"SELECT "invitedById" FROM "Invite" WHERE id=$1 AND "teamId"=$2"#).bind(&inv_id).bind(&team_id).fetch_one(&mut *conn).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+            crate::team_access::authorize_inviter(conn,&team_id,inviter.as_deref().unwrap_or_default(),&role).await?;
             let ws_id: Option<String> =
-                sqlx::query_scalar(r#"SELECT "workspaceId" FROM "Team" WHERE "id" = ?"#)
+                sqlx::query_scalar(r#"SELECT "workspaceId" FROM "Team" WHERE "id" = $1"#)
                     .bind(&team_id)
                     .fetch_optional(&mut *conn)
                     .await
@@ -57,7 +60,7 @@ pub async fn accept_team_invite(
                     .flatten();
 
             let existing: Option<(String,)> = sqlx::query_as(
-                r#"SELECT "id" FROM "Membership" WHERE "teamId" = ? AND "userId" = ?"#,
+                r#"SELECT "id" FROM "Membership" WHERE "teamId" = $1 AND "userId" = $2"#,
             )
             .bind(&team_id)
             .bind(&uid)
@@ -69,7 +72,7 @@ pub async fn accept_team_invite(
                 sqlx::query(
                     r#"
                     INSERT INTO "Membership" ("id","userId","teamId","role","guestProjectIds","createdAt","updatedAt")
-                    VALUES (?, ?, ?, ?, '[]', ?, ?)
+                    VALUES ($1, $2, $3, $4, '[]', $5, $6)
                     "#,
                 )
                 .bind(new_id())
@@ -85,7 +88,7 @@ pub async fn accept_team_invite(
 
             if let Some(ws) = ws_id {
                 let ws_exists: Option<(String,)> = sqlx::query_as(
-                    r#"SELECT "id" FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "userId" = ?"#,
+                    r#"SELECT "id" FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "userId" = $2"#,
                 )
                 .bind(&ws)
                 .bind(&uid)
@@ -93,10 +96,12 @@ pub async fn accept_team_invite(
                 .await
                 .map_err(|e| DomainError::Internal(e.to_string()))?;
                 if ws_exists.is_none() {
+                    let membership_id = new_id();
+                    crate::entitlements::account(&mut *conn,&ws,crate::entitlements::Resource::Member,&membership_id).await?;
                     sqlx::query(
-                        r#"INSERT INTO "WorkspaceMember" ("id","workspaceId","userId","role","createdAt") VALUES (?,?,?,'MEMBER',?)"#,
+                        r#"INSERT INTO "WorkspaceMember" ("id","workspaceId","userId","role","createdAt") VALUES ($1,$2,$3,'MEMBER',$4)"#,
                     )
-                    .bind(new_id())
+                    .bind(&membership_id)
                     .bind(&ws)
                     .bind(&uid)
                     .bind(now)
@@ -107,7 +112,7 @@ pub async fn accept_team_invite(
             }
 
             let accepted = sqlx::query(
-                r#"UPDATE "Invite" SET "acceptedAt" = ? WHERE "id" = ? AND "acceptedAt" IS NULL"#,
+                r#"UPDATE "Invite" SET "acceptedAt" = $1 WHERE "id" = $2 AND "acceptedAt" IS NULL"#,
             )
                 .bind(now)
                 .bind(&inv_id)
@@ -136,7 +141,7 @@ pub async fn revoke_team_invite(
         let tid = actor.team_id.clone();
         Box::pin(async move {
             let role: Option<String> = sqlx::query_scalar(
-                r#"SELECT "role" FROM "Invite" WHERE "id" = ? AND "teamId" = ?"#,
+                r#"SELECT "role" FROM "Invite" WHERE "id" = $1 AND "teamId" = $2"#,
             )
             .bind(&iid)
             .bind(&tid)
@@ -151,7 +156,7 @@ pub async fn revoke_team_invite(
                     "Only owners may revoke an OWNER invite",
                 ));
             }
-            let res = sqlx::query(r#"DELETE FROM "Invite" WHERE "id" = ? AND "teamId" = ?"#)
+            let res = sqlx::query(r#"DELETE FROM "Invite" WHERE "id" = $1 AND "teamId" = $2"#)
                 .bind(&iid)
                 .bind(&tid)
                 .execute(&mut *conn)
@@ -193,7 +198,7 @@ pub async fn leave_team(db: &Database, actor: &TeamActor) -> DomainResult<()> {
         Box::pin(async move {
             if is_owner {
                 let owners: (i64,) = sqlx::query_as(
-                    r#"SELECT count(*) FROM "Membership" WHERE "teamId" = ? AND "role" = 'OWNER'"#,
+                    r#"SELECT count(*) FROM "Membership" WHERE "teamId" = $1 AND "role" = 'OWNER'"#,
                 )
                 .bind(&tid)
                 .fetch_one(&mut *conn)
@@ -206,7 +211,7 @@ pub async fn leave_team(db: &Database, actor: &TeamActor) -> DomainResult<()> {
                 }
             }
             let res =
-                sqlx::query(r#"DELETE FROM "Membership" WHERE "teamId" = ? AND "userId" = ?"#)
+                sqlx::query(r#"DELETE FROM "Membership" WHERE "teamId" = $1 AND "userId" = $2"#)
                     .bind(&tid)
                     .bind(&uid)
                     .execute(&mut *conn)
@@ -232,7 +237,7 @@ pub async fn delete_team(db: &Database, actor: &TeamActor, confirm_slug: &str) -
     db.with_write_tx(|conn| {
         let tid = actor.team_id.clone();
         Box::pin(async move {
-            let res = sqlx::query(r#"DELETE FROM "Team" WHERE "id" = ?"#)
+            let res = sqlx::query(r#"DELETE FROM "Team" WHERE "id" = $1"#)
                 .bind(&tid)
                 .execute(&mut *conn)
                 .await
@@ -253,12 +258,12 @@ pub async fn list_workspace_members(
 ) -> DomainResult<Vec<Value>> {
     let (ws_id, caller_role) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Guest).await?;
-    let rows: Vec<(String, String, String, Option<String>, String, i64)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, Option<String>, String, i64, i64)> = sqlx::query_as(
         r#"
-        SELECT wm."id", u."id", u."email", u."name", wm."role", wm."createdAt"
+        SELECT wm."id", u."id", u."email", u."name", wm."role", wm."createdAt",wm.revision
         FROM "WorkspaceMember" wm
         JOIN "User" u ON u."id" = wm."userId"
-        WHERE wm."workspaceId" = ?
+        WHERE wm."workspaceId" = $1
         ORDER BY wm."createdAt" ASC
         "#,
     )
@@ -269,14 +274,14 @@ pub async fn list_workspace_members(
 
     Ok(rows
         .into_iter()
-        .map(|(id, uid, email, name, role, created)| {
+        .map(|(id, uid, email, name, role, created, revision)| {
             let visible_email = if caller_role.satisfies(Role::Admin) || uid == principal.user_id {
                 Some(email)
             } else {
                 None
             };
             json!({
-                "id": id, "userId": uid, "email": visible_email, "name": name,
+                "id": id, "revision": revision, "userId": uid, "email": visible_email, "name": name,
                 "role": role, "createdAt": ms_to_iso(created),
             })
         })
@@ -291,7 +296,7 @@ pub async fn get_workspace(
     let (ws_id, workspace_role) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Guest).await?;
     let workspace: Option<(String, String, String, i64)> = sqlx::query_as(
-        r#"SELECT "id", "name", "slug", "createdAt" FROM "Workspace" WHERE "id" = ?"#,
+        r#"SELECT "id", "name", "slug", "createdAt" FROM "Workspace" WHERE "id" = $1"#,
     )
     .bind(&ws_id)
     .fetch_optional(db.reader())
@@ -313,8 +318,8 @@ pub async fn get_workspace(
         r#"
         SELECT t."id", t."name", t."slug", t."key", t."isPrivate", t."createdAt", m."role"
         FROM "Team" t
-        LEFT JOIN "Membership" m ON m."teamId" = t."id" AND m."userId" = ?
-        WHERE t."workspaceId" = ?
+        LEFT JOIN "Membership" m ON m."teamId" = t."id" AND m."userId" = $1
+        WHERE t."workspaceId" = $2
         ORDER BY t."createdAt" ASC
         "#,
     )
@@ -377,7 +382,7 @@ pub async fn list_workspace_invites(
                u."email", u."name"
         FROM "WorkspaceInvite" i
         JOIN "User" u ON u."id" = i."invitedById"
-        WHERE i."workspaceId" = ?
+        WHERE i."workspaceId" = $1
         ORDER BY i."createdAt" DESC
         "#,
     )
@@ -431,7 +436,7 @@ pub async fn invite_workspace_member(
         r#"
         SELECT wm."id" FROM "WorkspaceMember" wm
         JOIN "User" u ON u."id" = wm."userId"
-        WHERE wm."workspaceId" = ? AND lower(u."email") = ?
+        WHERE wm."workspaceId" = $1 AND lower(u."email") = $2
         "#,
     )
     .bind(&ws_id)
@@ -448,7 +453,7 @@ pub async fn invite_workspace_member(
     let pending: Option<(String,)> = sqlx::query_as(
         r#"
         SELECT "id" FROM "WorkspaceInvite"
-        WHERE "workspaceId" = ? AND lower("email") = ? AND "acceptedAt" IS NULL AND "expiresAt" > ?
+        WHERE "workspaceId" = $1 AND lower("email") = $2 AND "acceptedAt" IS NULL AND "expiresAt" > $3
         LIMIT 1
         "#,
     )
@@ -468,7 +473,7 @@ pub async fn invite_workspace_member(
         r#"
         INSERT INTO "WorkspaceInvite"
             ("id", "workspaceId", "email", "role", "tokenHash", "expiresAt", "invitedById", "createdAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&id)
@@ -506,7 +511,7 @@ pub async fn resend_workspace_invite(
     let expires_at = now + 7 * 86_400_000;
     let mut tx = db.begin_write().await?;
     let invite: Option<(String, String, Option<i64>)> = sqlx::query_as(
-        r#"SELECT "email", "role", "acceptedAt" FROM "WorkspaceInvite" WHERE "id" = ? AND "workspaceId" = ?"#,
+        r#"SELECT "email", "role", "acceptedAt" FROM "WorkspaceInvite" WHERE "id" = $1 AND "workspaceId" = $2"#,
     )
     .bind(invite_id)
     .bind(&ws_id)
@@ -527,8 +532,8 @@ pub async fn resend_workspace_invite(
     let result = sqlx::query(
         r#"
         UPDATE "WorkspaceInvite"
-        SET "tokenHash" = ?, "expiresAt" = ?, "invitedById" = ?, "createdAt" = ?
-        WHERE "id" = ? AND "workspaceId" = ? AND "acceptedAt" IS NULL
+        SET "tokenHash" = $1, "expiresAt" = $2, "invitedById" = $3, "createdAt" = $4
+        WHERE "id" = $5 AND "workspaceId" = $6 AND "acceptedAt" IS NULL
         "#,
     )
     .bind(&token_hash)
@@ -563,7 +568,7 @@ pub async fn revoke_workspace_invite(
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
     let mut tx = db.begin_write().await?;
     let invite_role: Option<String> = sqlx::query_scalar(
-        r#"SELECT "role" FROM "WorkspaceInvite" WHERE "id" = ? AND "workspaceId" = ?"#,
+        r#"SELECT "role" FROM "WorkspaceInvite" WHERE "id" = $1 AND "workspaceId" = $2"#,
     )
     .bind(invite_id)
     .bind(&ws_id)
@@ -579,7 +584,7 @@ pub async fn revoke_workspace_invite(
         ));
     }
     let result =
-        sqlx::query(r#"DELETE FROM "WorkspaceInvite" WHERE "id" = ? AND "workspaceId" = ?"#)
+        sqlx::query(r#"DELETE FROM "WorkspaceInvite" WHERE "id" = $1 AND "workspaceId" = $2"#)
             .bind(invite_id)
             .bind(&ws_id)
             .execute(tx.conn())
@@ -609,7 +614,7 @@ pub async fn accept_workspace_invite(
                 sqlx::query_as(
                     r#"
                     SELECT "id", "workspaceId", "email", "role", "expiresAt", "acceptedAt"
-                    FROM "WorkspaceInvite" WHERE "tokenHash" = ?
+                    FROM "WorkspaceInvite" WHERE "tokenHash" = $1
                     "#,
                 )
                 .bind(&token_hash)
@@ -631,7 +636,7 @@ pub async fn accept_workspace_invite(
                 ));
             }
             let existing: Option<(String,)> = sqlx::query_as(
-                r#"SELECT "id" FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "userId" = ?"#,
+                r#"SELECT "id" FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "userId" = $2"#,
             )
             .bind(&workspace_id)
             .bind(&user_id)
@@ -644,13 +649,15 @@ pub async fn accept_workspace_invite(
                     None,
                 ));
             }
+            let membership_id = new_id();
+            crate::entitlements::account(&mut *conn,&workspace_id,crate::entitlements::Resource::Member,&membership_id).await?;
             sqlx::query(
                 r#"
                 INSERT INTO "WorkspaceMember" ("id", "workspaceId", "userId", "role", "createdAt")
-                VALUES (?, ?, ?, ?, ?)
+                VALUES ($1, $2, $3, $4, $5)
                 "#,
             )
-            .bind(new_id())
+            .bind(&membership_id)
             .bind(&workspace_id)
             .bind(&user_id)
             .bind(&role)
@@ -659,7 +666,7 @@ pub async fn accept_workspace_invite(
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
             let result = sqlx::query(
-                r#"UPDATE "WorkspaceInvite" SET "acceptedAt" = ? WHERE "id" = ? AND "acceptedAt" IS NULL"#,
+                r#"UPDATE "WorkspaceInvite" SET "acceptedAt" = $1 WHERE "id" = $2 AND "acceptedAt" IS NULL"#,
             )
             .bind(now)
             .bind(&invite_id)
@@ -675,18 +682,53 @@ pub async fn accept_workspace_invite(
     .await
 }
 
+// Check both participants under the same writer lock as the mutation.
+async fn check_membership_write(
+    tx: &mut verk_db::WriteTx,
+    principal: &Principal,
+    workspace: &str,
+    membership: &str,
+    expected: Option<i64>,
+) -> DomainResult<Role> {
+    let caller: Option<String> = sqlx::query_scalar(
+        r#"SELECT role FROM "WorkspaceMember" WHERE "userId"=$1 AND "workspaceId"=$2"#,
+    )
+    .bind(&principal.user_id)
+    .bind(workspace)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let role = caller
+        .ok_or_else(|| DomainError::forbidden("Workspace membership required"))?
+        .parse::<Role>()?;
+    assert_role(role, Role::Admin)?;
+    let current:i64=sqlx::query_scalar(r#"SELECT m.revision FROM "WorkspaceMember" m JOIN "User" u ON u.id=m."userId" WHERE m.id=$1 AND m."workspaceId"=$2"#)
+        .bind(membership).bind(workspace).fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?.ok_or_else(||DomainError::not_found("Workspace membership not found"))?;
+    if expected.is_some_and(|v| v != current) {
+        return Err(DomainError::conflict(
+            "Workspace membership changed",
+            Some(current),
+        ));
+    }
+    Ok(role)
+}
+
 pub async fn update_workspace_member_role(
     db: &Database,
     principal: &Principal,
     workspace_id: &str,
     membership_id: &str,
+    expected: Option<i64>,
     new_role: Role,
+    transfer: bool,
 ) -> DomainResult<()> {
-    let (ws_id, caller_role) =
+    let (ws_id, _) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
     let mut tx = db.begin_write().await?;
+    let caller_role =
+        check_membership_write(&mut tx, principal, &ws_id, membership_id, expected).await?;
     let current_role: Option<String> = sqlx::query_scalar(
-        r#"SELECT "role" FROM "WorkspaceMember" WHERE "id" = ? AND "workspaceId" = ?"#,
+        r#"SELECT "role" FROM "WorkspaceMember" WHERE "id" = $1 AND "workspaceId" = $2"#,
     )
     .bind(membership_id)
     .bind(&ws_id)
@@ -708,7 +750,7 @@ pub async fn update_workspace_member_role(
     }
     if current_role == Role::Owner && new_role != Role::Owner {
         let owner_count: i64 = sqlx::query_scalar(
-            r#"SELECT count(*) FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "role" = 'OWNER'"#,
+            r#"SELECT count(*) FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "role" = 'OWNER'"#,
         )
         .bind(&ws_id)
         .fetch_one(tx.conn())
@@ -720,8 +762,42 @@ pub async fn update_workspace_member_role(
             ));
         }
     }
+    if new_role == Role::Owner {
+        let disabled: bool = sqlx::query_scalar(
+            r#"SELECT disabled <> 0 FROM "User" WHERE id=(SELECT "userId" FROM "WorkspaceMember" WHERE id=$1)"#,
+        )
+        .bind(membership_id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?;
+        if disabled {
+            return Err(DomainError::validation("Choose an active member"));
+        }
+    }
+    if transfer {
+        if caller_role != Role::Owner || new_role != Role::Owner || expected.is_none() {
+            return Err(DomainError::forbidden(
+                "Ownership transfer requires a current owner and target revision",
+            ));
+        }
+        let changed=sqlx::query(r#"UPDATE "WorkspaceMember" SET role='ADMIN' WHERE "workspaceId"=$1 AND "userId"=$2 AND role='OWNER'"#)
+            .bind(&ws_id).bind(&principal.user_id).execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+        if changed.rows_affected() != 1 {
+            return Err(DomainError::conflict("Ownership changed", None));
+        }
+        crate::scim::revoke_workspace_credentials(&mut tx, &principal.user_id, &ws_id).await?;
+    }
+    if new_role < current_role {
+        let target: String =
+            sqlx::query_scalar(r#"SELECT "userId" FROM "WorkspaceMember" WHERE id=$1"#)
+                .bind(membership_id)
+                .fetch_one(tx.conn())
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+        crate::scim::revoke_workspace_credentials(&mut tx, &target, &ws_id).await?;
+    }
     let result = sqlx::query(
-        r#"UPDATE "WorkspaceMember" SET "role" = ? WHERE "id" = ? AND "workspaceId" = ?"#,
+        r#"UPDATE "WorkspaceMember" SET "role" = $1 WHERE "id" = $2 AND "workspaceId" = $3"#,
     )
     .bind(new_role.as_str())
     .bind(membership_id)
@@ -741,13 +817,15 @@ pub async fn remove_workspace_member(
     principal: &Principal,
     workspace_id: &str,
     membership_id: &str,
+    expected: Option<i64>,
 ) -> DomainResult<()> {
-    let (ws_id, caller_role) =
+    let (ws_id, _) =
         resolve_workspace_role(db, &principal.user_id, workspace_id, Role::Admin).await?;
-    let now = now_ms();
     let mut tx = db.begin_write().await?;
+    let caller_role =
+        check_membership_write(&mut tx, principal, &ws_id, membership_id, expected).await?;
     let target: Option<(String, String)> = sqlx::query_as(
-        r#"SELECT "userId", "role" FROM "WorkspaceMember" WHERE "id" = ? AND "workspaceId" = ?"#,
+        r#"SELECT "userId", "role" FROM "WorkspaceMember" WHERE "id" = $1 AND "workspaceId" = $2"#,
     )
     .bind(membership_id)
     .bind(&ws_id)
@@ -765,7 +843,7 @@ pub async fn remove_workspace_member(
     }
     if role == Role::Owner {
         let owner_count: i64 = sqlx::query_scalar(
-            r#"SELECT count(*) FROM "WorkspaceMember" WHERE "workspaceId" = ? AND "role" = 'OWNER'"#,
+            r#"SELECT count(*) FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "role" = 'OWNER'"#,
         )
         .bind(&ws_id)
         .fetch_one(tx.conn())
@@ -777,25 +855,20 @@ pub async fn remove_workspace_member(
             ));
         }
     }
-    sqlx::query(
-        r#"
-        UPDATE "ApiKey" SET "revokedAt" = COALESCE("revokedAt", ?)
-        WHERE "createdById" = ? AND "teamId" IN (
-            SELECT "id" FROM "Team" WHERE "workspaceId" = ?
-        )
-        "#,
-    )
-    .bind(now)
-    .bind(&user_id)
-    .bind(&ws_id)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let orphan:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Membership" m JOIN "Team" t ON t.id=m."teamId" WHERE t."workspaceId"=$1 AND m."userId"=$2 AND m.role='OWNER' AND NOT EXISTS(SELECT 1 FROM "Membership" other WHERE other."teamId"=t.id AND other."userId"<>m."userId" AND other.role='OWNER'))"#)
+        .bind(&ws_id).bind(&user_id).fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    if orphan {
+        return Err(DomainError::conflict(
+            "Transfer team ownership before removing this member",
+            None,
+        ));
+    }
+    crate::scim::revoke_workspace_credentials(&mut tx, &user_id, &ws_id).await?;
     sqlx::query(
         r#"
         DELETE FROM "Membership"
-        WHERE "userId" = ? AND "teamId" IN (
-            SELECT "id" FROM "Team" WHERE "workspaceId" = ?
+        WHERE "userId" = $1 AND "teamId" IN (
+            SELECT "id" FROM "Team" WHERE "workspaceId" = $2
         )
         "#,
     )
@@ -805,7 +878,7 @@ pub async fn remove_workspace_member(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     let result =
-        sqlx::query(r#"DELETE FROM "WorkspaceMember" WHERE "id" = ? AND "workspaceId" = ?"#)
+        sqlx::query(r#"DELETE FROM "WorkspaceMember" WHERE "id" = $1 AND "workspaceId" = $2"#)
             .bind(membership_id)
             .bind(&ws_id)
             .execute(tx.conn())
@@ -832,7 +905,7 @@ pub async fn list_sub_issues(
         r#"
         SELECT "id","number","title","status","priority","revision"
         FROM "Issue"
-        WHERE "teamId" = ? AND "parentId" = ? AND "archivedAt" IS NULL
+        WHERE "teamId" = $1 AND "parentId" = $2 AND "archivedAt" IS NULL
         ORDER BY "order" ASC, "number" ASC
         "#,
     )
@@ -871,7 +944,7 @@ pub async fn delete_relation(
             let res = sqlx::query(
                 r#"
                 DELETE FROM "IssueRelation"
-                WHERE "id" = ? AND "fromIssueId" IN (SELECT "id" FROM "Issue" WHERE "teamId" = ?)
+                WHERE "id" = $1 AND "fromIssueId" IN (SELECT "id" FROM "Issue" WHERE "teamId" = $2)
                 "#,
             )
             .bind(&rid)
@@ -901,7 +974,7 @@ pub async fn delete_attachment(
             let res = sqlx::query(
                 r#"
                 DELETE FROM "Attachment"
-                WHERE "id" = ? AND "issueId" IN (SELECT "id" FROM "Issue" WHERE "teamId" = ?)
+                WHERE "id" = $1 AND "issueId" IN (SELECT "id" FROM "Issue" WHERE "teamId" = $2)
                 "#,
             )
             .bind(&aid)
@@ -919,25 +992,25 @@ pub async fn delete_attachment(
 }
 
 pub async fn delete_draft(db: &Database, actor: &TeamActor, draft_id: &str) -> DomainResult<()> {
+    delete_draft_checked(db, actor, draft_id, None).await
+}
+
+pub async fn delete_draft_checked(
+    db: &Database,
+    actor: &TeamActor,
+    draft_id: &str,
+    expected: Option<i64>,
+) -> DomainResult<()> {
+    actor.principal.require_scope("issues:write")?;
     assert_role(actor.role, Role::Member)?;
-    db.with_write_tx(|conn| {
-        let did = draft_id.to_string();
-        let tid = actor.team_id.clone();
-        let uid = actor.principal.user_id.clone();
-        Box::pin(async move {
-            sqlx::query(
-                r#"DELETE FROM "IssueDraft" WHERE "id" = ? AND "teamId" = ? AND "userId" = ?"#,
-            )
-            .bind(&did)
-            .bind(&tid)
-            .bind(&uid)
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-            Ok(())
-        })
-    })
-    .await
+    let mut tx = db.begin_write().await?;
+    let changed=sqlx::query(r#"DELETE FROM "IssueDraft" WHERE id=$1 AND "teamId"=$2 AND "userId"=$3 AND ($4::bigint IS NULL OR "updatedAt"=$5)"#)
+        .bind(draft_id).bind(&actor.team_id).bind(&actor.principal.user_id).bind(expected).bind(expected)
+        .execute(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+    if changed.rows_affected() == 0 && expected.is_some() {
+        return Err(DomainError::conflict("Draft changed", None));
+    }
+    tx.commit().await
 }
 
 pub async fn publish_draft(
@@ -946,46 +1019,50 @@ pub async fn publish_draft(
     draft_id: &str,
     webhook_allow_private: bool,
 ) -> DomainResult<Value> {
+    publish_draft_checked(db, actor, draft_id, webhook_allow_private, None).await
+}
+
+pub async fn publish_draft_checked(
+    db: &Database,
+    actor: &TeamActor,
+    draft_id: &str,
+    webhook_allow_private: bool,
+    expected: Option<i64>,
+) -> DomainResult<Value> {
     assert_role(actor.role, Role::Member)?;
-    let row: Option<(String, String)> = sqlx::query_as(
-        r#"SELECT "title","fields" FROM "IssueDraft" WHERE "id" = ? AND "teamId" = ? AND "userId" = ?"#,
-    )
-    .bind(draft_id)
-    .bind(&actor.team_id)
-    .bind(&actor.principal.user_id)
-    .fetch_optional(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    let Some((title, fields_json)) = row else {
-        return Err(DomainError::not_found("Draft not found"));
-    };
-    let fields: Value = serde_json::from_str(&fields_json).unwrap_or_else(|_| json!({}));
-    let created = create_issue(
-        db,
-        actor,
-        CreateIssueInput {
-            title,
-            description: fields
-                .get("description")
-                .and_then(|v| v.as_str())
-                .map(ToOwned::to_owned),
-            status: fields
-                .get("status")
-                .and_then(|v| v.as_str())
-                .map(ToOwned::to_owned),
-            priority: fields
-                .get("priority")
-                .and_then(|v| v.as_str())
-                .map(ToOwned::to_owned),
-            ..Default::default()
-        },
-        webhook_allow_private,
-    )
-    .await?;
-
-    delete_draft(db, actor, draft_id).await?;
-    Ok(serde_json::to_value(created).unwrap_or(Value::Null))
+    let mut tx = db.begin_write().await?;
+    let (title,raw,revision):(String,String,i64)=sqlx::query_as(r#"DELETE FROM "IssueDraft" WHERE id=$1 AND "teamId"=$2 AND "userId"=$3 RETURNING title,fields,"updatedAt""#)
+        .bind(draft_id).bind(&actor.team_id).bind(&actor.principal.user_id)
+        .fetch_optional(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?
+        .ok_or_else(||DomainError::not_found("Draft not found"))?;
+    if expected.is_some_and(|v| v != revision) {
+        return Err(DomainError::conflict("Draft changed", Some(revision)));
+    }
+    let mut fields: Value =
+        serde_json::from_str(&raw).map_err(|_| DomainError::validation("Invalid draft"))?;
+    let object = fields
+        .as_object_mut()
+        .ok_or_else(|| DomainError::validation("Invalid draft fields"))?;
+    object.retain(|key, _| {
+        matches!(
+            key.as_str(),
+            "description"
+                | "priority"
+                | "status"
+                | "workflowStatusId"
+                | "estimate"
+                | "dueDate"
+                | "startDate"
+                | "visibility"
+        )
+    });
+    object.insert("title".into(), Value::String(title));
+    let input: CreateIssueInput = serde_json::from_value(fields)
+        .map_err(|_| DomainError::validation("Invalid draft fields"))?;
+    let (id, event) = create_issue_tx(&mut tx, actor, input).await?;
+    tx.commit().await?;
+    crate::events::dispatch_domain_event(db, webhook_allow_private, &event).await;
+    Ok(json!(get_issue(db, actor, &id).await?))
 }
 
 // ============================================================================
@@ -1008,7 +1085,7 @@ pub async fn update_workflow_status(
         let color = color.map(ToOwned::to_owned);
         Box::pin(async move {
             let exists: Option<(String,)> = sqlx::query_as(
-                r#"SELECT "id" FROM "WorkflowStatus" WHERE "id" = ? AND "teamId" = ?"#,
+                r#"SELECT "id" FROM "WorkflowStatus" WHERE "id" = $1 AND "teamId" = $2"#,
             )
             .bind(&sid)
             .bind(&tid)
@@ -1023,7 +1100,7 @@ pub async fn update_workflow_status(
             }
             if let Some(n) = name {
                 sqlx::query(
-                    r#"UPDATE "WorkflowStatus" SET "name" = ? WHERE "id" = ? AND "teamId" = ?"#,
+                    r#"UPDATE "WorkflowStatus" SET "name" = $1 WHERE "id" = $2 AND "teamId" = $3"#,
                 )
                 .bind(&n)
                 .bind(&sid)
@@ -1034,7 +1111,7 @@ pub async fn update_workflow_status(
             }
             if let Some(c) = color {
                 sqlx::query(
-                    r#"UPDATE "WorkflowStatus" SET "color" = ? WHERE "id" = ? AND "teamId" = ?"#,
+                    r#"UPDATE "WorkflowStatus" SET "color" = $1 WHERE "id" = $2 AND "teamId" = $3"#,
                 )
                 .bind(&c)
                 .bind(&sid)
@@ -1044,13 +1121,13 @@ pub async fn update_workflow_status(
                 .map_err(|e| DomainError::Internal(e.to_string()))?;
             }
             if is_default == Some(true) {
-                sqlx::query(r#"UPDATE "WorkflowStatus" SET "isDefault" = 0 WHERE "teamId" = ?"#)
+                sqlx::query(r#"UPDATE "WorkflowStatus" SET "isDefault" = 0 WHERE "teamId" = $1"#)
                     .bind(&tid)
                     .execute(&mut *conn)
                     .await
                     .map_err(|e| DomainError::Internal(e.to_string()))?;
                 sqlx::query(
-                    r#"UPDATE "WorkflowStatus" SET "isDefault" = 1 WHERE "id" = ? AND "teamId" = ?"#,
+                    r#"UPDATE "WorkflowStatus" SET "isDefault" = 1 WHERE "id" = $1 AND "teamId" = $2"#,
                 )
                 .bind(&sid)
                 .bind(&tid)
@@ -1074,7 +1151,7 @@ pub async fn reorder_workflow_statuses(
         let tid = actor.team_id.clone();
         Box::pin(async move {
             let current_ids: Vec<String> =
-                sqlx::query_scalar(r#"SELECT "id" FROM "WorkflowStatus" WHERE "teamId" = ?"#)
+                sqlx::query_scalar(r#"SELECT "id" FROM "WorkflowStatus" WHERE "teamId" = $1"#)
                     .bind(&tid)
                     .fetch_all(&mut *conn)
                     .await
@@ -1091,7 +1168,7 @@ pub async fn reorder_workflow_statuses(
             }
             for (idx, sid) in ordered_ids.iter().enumerate() {
                 let result = sqlx::query(
-                    r#"UPDATE "WorkflowStatus" SET "position" = ? WHERE "id" = ? AND "teamId" = ?"#,
+                    r#"UPDATE "WorkflowStatus" SET "position" = $1 WHERE "id" = $2 AND "teamId" = $3"#,
                 )
                 .bind(idx as i64)
                 .bind(sid)
@@ -1120,7 +1197,7 @@ pub async fn list_triage_rules(db: &Database, actor: &TeamActor) -> DomainResult
     )> = sqlx::query_as(
         r#"
         SELECT "id","titleContains","priority","setAssigneeId","setStatus"
-        FROM "TriageRule" WHERE "teamId" = ? ORDER BY "position" ASC
+        FROM "TriageRule" WHERE "teamId" = $1 ORDER BY "position" ASC
         "#,
     )
     .bind(&actor.team_id)
@@ -1160,7 +1237,7 @@ pub async fn create_triage_rule(
                 r#"
                 INSERT INTO "TriageRule"
                     ("id","teamId","titleContains","setStatus","setAssigneeId","createdAt")
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES ($1, $2, $3, $4, $5, $6)
                 "#,
             )
             .bind(&id)
@@ -1192,7 +1269,7 @@ pub async fn list_my_issues(
             r#"
             SELECT "id","number","title","status","priority","revision","updatedAt"
             FROM "Issue"
-            WHERE "teamId" = ? AND "creatorId" = ? AND "archivedAt" IS NULL
+            WHERE "teamId" = $1 AND "creatorId" = $2 AND "archivedAt" IS NULL
             ORDER BY "updatedAt" DESC LIMIT 100
             "#
         }
@@ -1201,7 +1278,7 @@ pub async fn list_my_issues(
             SELECT i."id",i."number",i."title",i."status",i."priority",i."revision",i."updatedAt"
             FROM "Issue" i
             JOIN "IssueSubscription" s ON s."issueId" = i."id"
-            WHERE i."teamId" = ? AND s."userId" = ? AND i."archivedAt" IS NULL
+            WHERE i."teamId" = $1 AND s."userId" = $2 AND i."archivedAt" IS NULL
             ORDER BY i."updatedAt" DESC LIMIT 100
             "#
         }
@@ -1209,7 +1286,7 @@ pub async fn list_my_issues(
             r#"
             SELECT "id","number","title","status","priority","revision","updatedAt"
             FROM "Issue"
-            WHERE "teamId" = ? AND "assigneeId" = ? AND "archivedAt" IS NULL
+            WHERE "teamId" = $1 AND "assigneeId" = $2 AND "archivedAt" IS NULL
             ORDER BY "updatedAt" DESC LIMIT 100
             "#
         }
@@ -1257,21 +1334,21 @@ pub async fn update_view(
         Box::pin(async move {
             if let Some(n) = name.filter(|s| !s.is_empty()) {
                 sqlx::query(
-                    r#"UPDATE "SavedView" SET "name" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+                    r#"UPDATE "SavedView" SET "name" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
                 )
                 .bind(&n).bind(now).bind(&vid).bind(&tid)
                 .execute(&mut *conn).await.map_err(|e| DomainError::Internal(e.to_string()))?;
             }
             if let Some(f) = filter_str {
                 sqlx::query(
-                    r#"UPDATE "SavedView" SET "filterJson" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+                    r#"UPDATE "SavedView" SET "filterJson" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
                 )
                 .bind(&f).bind(now).bind(&vid).bind(&tid)
                 .execute(&mut *conn).await.map_err(|e| DomainError::Internal(e.to_string()))?;
             }
             if let Some(p) = pinned {
                 sqlx::query(
-                    r#"UPDATE "SavedView" SET "pinned" = ?, "updatedAt" = ? WHERE "id" = ? AND "teamId" = ?"#,
+                    r#"UPDATE "SavedView" SET "pinned" = $1, "updatedAt" = $2 WHERE "id" = $3 AND "teamId" = $4"#,
                 )
                 .bind(if p { 1 } else { 0 }).bind(now).bind(&vid).bind(&tid)
                 .execute(&mut *conn).await.map_err(|e| DomainError::Internal(e.to_string()))?;

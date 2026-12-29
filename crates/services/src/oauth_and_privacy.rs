@@ -56,7 +56,7 @@ pub async fn list_oauth_apps(db: &Database, actor: &TeamActor) -> DomainResult<V
         r#"
         SELECT "id", "name", "clientId", "redirectUris", "isDynamic", "lastUsedAt", "createdAt"
         FROM "OAuthApp"
-        WHERE "teamId" = ? OR "isDynamic" = 1
+        WHERE "teamId" = $1 OR "isDynamic" = 1
         ORDER BY "createdAt" DESC
         LIMIT 100
         "#,
@@ -87,7 +87,7 @@ pub async fn lookup_oauth_client(db: &Database, client_id: &str) -> DomainResult
         r#"
         SELECT "id", "name", "clientId", "redirectUris", "isDynamic", "createdAt"
         FROM "OAuthApp"
-        WHERE "clientId" = ?
+        WHERE "clientId" = $1
         "#,
     )
     .bind(client_id.trim())
@@ -123,7 +123,7 @@ pub async fn issue_oauth_code(
         return Err(DomainError::validation("PKCE code_challenge is required"));
     }
     let app_row: Option<(String, String)> =
-        sqlx::query_as(r#"SELECT "id", "redirectUris" FROM "OAuthApp" WHERE "clientId" = ?"#)
+        sqlx::query_as(r#"SELECT "id", "redirectUris" FROM "OAuthApp" WHERE "clientId" = $1"#)
             .bind(client_id)
             .fetch_optional(db.reader())
             .await
@@ -141,7 +141,7 @@ pub async fn issue_oauth_code(
 
     let resolved_team_id = if team_id.trim().is_empty() {
         let first_team: Option<(String,)> = sqlx::query_as(
-            r#"SELECT "teamId" FROM "Membership" WHERE "userId" = ? ORDER BY "createdAt" ASC LIMIT 1"#,
+            r#"SELECT "teamId" FROM "Membership" WHERE "userId" = $1 ORDER BY "createdAt" ASC LIMIT 1"#,
         )
         .bind(&principal.user_id)
         .fetch_optional(db.reader())
@@ -152,7 +152,7 @@ pub async fn issue_oauth_code(
         })?
     } else {
         let member: Option<(String,)> = sqlx::query_as(
-            r#"SELECT "teamId" FROM "Membership" WHERE "userId" = ? AND "teamId" = ?"#,
+            r#"SELECT "teamId" FROM "Membership" WHERE "userId" = $1 AND "teamId" = $2"#,
         )
         .bind(&principal.user_id)
         .bind(team_id.trim())
@@ -173,7 +173,7 @@ pub async fn issue_oauth_code(
         r#"
         INSERT INTO "OAuthCode"
             ("codeHash", "appId", "userId", "redirectUri", "codeChallenge", "scope", "teamId", "expiresAt")
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&hash)
@@ -208,7 +208,7 @@ pub async fn exchange_oauth_token(
             r#"
         SELECT "appId", "userId", "redirectUri", "codeChallenge", "scope", "teamId", "expiresAt"
         FROM "OAuthCode"
-        WHERE "codeHash" = ?
+        WHERE "codeHash" = $1
         "#,
         )
         .bind(&hash)
@@ -223,7 +223,7 @@ pub async fn exchange_oauth_token(
     };
 
     // Single-use code: delete immediately
-    let _ = sqlx::query(r#"DELETE FROM "OAuthCode" WHERE "codeHash" = ?"#)
+    let _ = sqlx::query(r#"DELETE FROM "OAuthCode" WHERE "codeHash" = $1"#)
         .bind(&hash)
         .execute(tx.conn())
         .await;
@@ -251,7 +251,7 @@ pub async fn exchange_oauth_token(
         ));
     };
 
-    let app_name: String = sqlx::query_scalar(r#"SELECT "name" FROM "OAuthApp" WHERE "id" = ?"#)
+    let app_name: String = sqlx::query_scalar(r#"SELECT "name" FROM "OAuthApp" WHERE "id" = $1"#)
         .bind(&app_id)
         .fetch_optional(tx.conn())
         .await
@@ -274,7 +274,7 @@ pub async fn exchange_oauth_token(
         INSERT INTO "ApiKey"
             ("id", "teamId", "name", "keyHash", "prefix", "role", "createdById",
              "oauthAppId", "expiresAt", "refreshTokenHash", "refreshExpiresAt", "scopes", "createdAt")
-        VALUES (?, ?, ?, ?, ?, 'MEMBER', ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, 'MEMBER', $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(new_id())
@@ -293,7 +293,7 @@ pub async fn exchange_oauth_token(
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    let _ = sqlx::query(r#"UPDATE "OAuthApp" SET "lastUsedAt" = ? WHERE "id" = ?"#)
+    let _ = sqlx::query(r#"UPDATE "OAuthApp" SET "lastUsedAt" = $1 WHERE "id" = $2"#)
         .bind(now)
         .bind(&app_id)
         .execute(tx.conn())
@@ -323,7 +323,7 @@ pub async fn refresh_oauth_token(db: &Database, raw_refresh_token: &str) -> Doma
         r#"
         SELECT "id", "oauthAppId", "revokedAt", "refreshExpiresAt", "scopes"
         FROM "ApiKey"
-        WHERE "refreshTokenHash" = ?
+        WHERE "refreshTokenHash" = $1
         "#,
     )
     .bind(&refresh_hash)
@@ -351,9 +351,9 @@ pub async fn refresh_oauth_token(db: &Database, raw_refresh_token: &str) -> Doma
     sqlx::query(
         r#"
         UPDATE "ApiKey"
-        SET "keyHash" = ?, "prefix" = ?, "expiresAt" = ?,
-            "refreshTokenHash" = ?, "refreshExpiresAt" = ?, "lastUsedAt" = ?
-        WHERE "id" = ?
+        SET "keyHash" = $1, "prefix" = $2, "expiresAt" = $3,
+            "refreshTokenHash" = $4, "refreshExpiresAt" = $5, "lastUsedAt" = $6
+        WHERE "id" = $7
         "#,
     )
     .bind(&next_access_hash)
@@ -368,7 +368,7 @@ pub async fn refresh_oauth_token(db: &Database, raw_refresh_token: &str) -> Doma
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     if let Some(app_id) = oauth_app_id {
-        let _ = sqlx::query(r#"UPDATE "OAuthApp" SET "lastUsedAt" = ? WHERE "id" = ?"#)
+        let _ = sqlx::query(r#"UPDATE "OAuthApp" SET "lastUsedAt" = $1 WHERE "id" = $2"#)
             .bind(now)
             .bind(&app_id)
             .execute(tx.conn())
@@ -405,7 +405,7 @@ pub async fn list_connected_apps(db: &Database, principal: &Principal) -> Domain
         FROM "ApiKey" k
         INNER JOIN "Team" t ON t."id" = k."teamId"
         LEFT JOIN "OAuthApp" a ON a."id" = k."oauthAppId"
-        WHERE k."createdById" = ? AND k."oauthAppId" IS NOT NULL AND k."revokedAt" IS NULL
+        WHERE k."createdById" = $1 AND k."oauthAppId" IS NOT NULL AND k."revokedAt" IS NULL
         ORDER BY k."createdAt" DESC
         "#,
     )
@@ -444,8 +444,8 @@ pub async fn revoke_connected_app(
     let res = sqlx::query(
         r#"
         UPDATE "ApiKey"
-        SET "revokedAt" = ?
-        WHERE "id" = ? AND "createdById" = ? AND "oauthAppId" IS NOT NULL AND "revokedAt" IS NULL
+        SET "revokedAt" = $1
+        WHERE "id" = $2 AND "createdById" = $3 AND "oauthAppId" IS NOT NULL AND "revokedAt" IS NULL
         "#,
     )
     .bind(now)
@@ -514,7 +514,7 @@ pub async fn revoke_oauth_token(db: &Database, token: &str) -> DomainResult<()> 
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     let _ = sqlx::query(
-        r#"UPDATE "ApiKey" SET "revokedAt" = ? WHERE "keyHash" = ? OR "refreshTokenHash" = ?"#,
+        r#"UPDATE "ApiKey" SET "revokedAt" = $1 WHERE "keyHash" = $2 OR "refreshTokenHash" = $3"#,
     )
     .bind(now)
     .bind(&hash)
@@ -527,46 +527,66 @@ pub async fn revoke_oauth_token(db: &Database, token: &str) -> DomainResult<()> 
 
 // --- Password Reset Tokens ---
 
-pub async fn request_password_reset(db: &Database, email: &str) -> DomainResult<Value> {
-    let _ = issue_password_reset_token(db, email).await?;
+pub async fn request_password_reset(app: &crate::AppServices, email: &str) -> DomainResult<Value> {
+    issue_reset(&app.db, email, Some((&app.secrets, &app.config.base_url))).await?;
     Ok(json!({ "ok": true }))
 }
 
-/// Creates the one-time token for a trusted delivery adapter. HTTP handlers must
-/// call `request_password_reset`, which deliberately discards this secret.
+/// Internal one-time issuance for a trusted caller. Never serialize this result publicly.
 pub async fn issue_password_reset_token(
     db: &Database,
     email: &str,
 ) -> DomainResult<Option<String>> {
+    issue_reset(db, email, None).await
+}
+
+async fn issue_reset(
+    db: &Database,
+    email: &str,
+    delivery: Option<(&crate::SecretStore, &str)>,
+) -> DomainResult<Option<String>> {
     let clean = email.trim().to_lowercase();
-    let user_exists: Option<(String,)> =
-        sqlx::query_as(r#"SELECT "id" FROM "User" WHERE lower("email") = ?"#)
-            .bind(&clean)
-            .fetch_optional(db.reader())
-            .await
-            .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    if user_exists.is_none() {
-        // Never reveal whether an email exists
-        return Ok(None);
-    }
-
     let token = random_token(24);
     let hash = sha256_hex(&token);
-    let expires = now_ms() + 60 * 60 * 1000;
+    let now = now_ms();
+    let payload = delivery
+        .map(|(store, base)| {
+            store.encrypt(
+                &json!({"to":clean,"template":"password-reset",
+            "resetUrl":format!("{base}/reset/{token}"),"expiresInMinutes":60})
+                .to_string(),
+            )
+        })
+        .transpose()?;
     let mut tx = db.begin_write().await?;
     sqlx::query(
-        r#"INSERT INTO "VerificationToken" ("identifier", "token", "expires") VALUES (?, ?, ?)"#,
+        r#"DELETE FROM "VerificationToken" WHERE "resetUserId" IS NOT NULL AND "expires"<=$1"#,
     )
-    .bind(format!("reset:{clean}"))
-    .bind(&hash)
-    .bind(expires)
+    .bind(now)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+    let inserted = sqlx::query(
+        r#"INSERT INTO "VerificationToken" ("identifier", "token", "expires", "resetUserId")
+           SELECT $1, $2, $3, "id" FROM "User" WHERE lower("email") = $4"#,
+    )
+    .bind(format!("reset:{clean}"))
+    .bind(&hash)
+    .bind(now + 3_600_000)
+    .bind(&clean)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?
+    .rows_affected();
+    if inserted == 1
+        && let Some(payload) = payload
+    {
+        sqlx::query(r#"INSERT INTO "ResetDelivery" ("id","tokenHash","payload","nextAttempt") VALUES ($1,$2,$3,$4)"#)
+            .bind(new_id()).bind(&hash).bind(payload).bind(now).execute(tx.conn()).await
+            .map_err(|e|DomainError::Internal(e.to_string()))?;
+    }
     tx.commit().await?;
-
-    Ok(Some(token))
+    Ok((inserted == 1).then_some(token))
 }
 
 pub async fn complete_password_reset(
@@ -579,47 +599,34 @@ pub async fn complete_password_reset(
     let next_pw = hash_password(new_password)?;
 
     let mut tx = db.begin_write().await?;
-    let row: Option<(String, i64)> = sqlx::query_as(
-        r#"SELECT "identifier", "expires" FROM "VerificationToken" WHERE "token" = ?"#,
+    let user_id: Option<String> = sqlx::query_scalar(
+        r#"SELECT u."id" FROM "VerificationToken" v JOIN "User" u ON u."id"=v."resetUserId"
+           WHERE v."token"=$1 AND v."expires">$2 AND v."identifier"='reset:' || lower(u."email")"#,
     )
-    .bind(&hash)
+    .bind(hash)
+    .bind(now)
     .fetch_optional(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    let Some((ident, expires)) = row else {
-        return Err(DomainError::validation("Invalid or expired reset token"));
-    };
-    let _ = sqlx::query(r#"DELETE FROM "VerificationToken" WHERE "token" = ?"#)
-        .bind(&hash)
+    let user_id =
+        user_id.ok_or_else(|| DomainError::validation("Invalid or expired reset token"))?;
+    sqlx::query(r#"DELETE FROM "VerificationToken" WHERE "resetUserId"=$1"#)
+        .bind(&user_id)
         .execute(tx.conn())
-        .await;
-
-    if expires <= now {
-        tx.commit().await?;
-        return Err(DomainError::validation("Reset token expired"));
-    }
-    let Some(email) = ident.strip_prefix("reset:") else {
-        tx.commit().await?;
-        return Err(DomainError::validation("Invalid reset token"));
-    };
-    let user_id: String = sqlx::query_scalar(r#"SELECT "id" FROM "User" WHERE lower("email") = ?"#)
-        .bind(email)
-        .fetch_one(tx.conn())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
 
     sqlx::query(
-        r#"UPDATE "User" SET "passwordHash" = ?, "passwordChangedAt" = ?, "updatedAt" = ? WHERE lower("email") = ?"#,
+        r#"UPDATE "User" SET "passwordHash" = $1, "passwordChangedAt" = $2, "updatedAt" = $3 WHERE "id" = $4"#,
     )
     .bind(&next_pw)
     .bind(now)
     .bind(now)
-    .bind(email)
+    .bind(&user_id)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-    sqlx::query(r#"DELETE FROM "Session" WHERE "userId" = ?"#)
+    sqlx::query(r#"DELETE FROM "Session" WHERE "userId" = $1"#)
         .bind(&user_id)
         .execute(tx.conn())
         .await
@@ -650,7 +657,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         SELECT "id", "email", "name", "image", "emailVerified", "passwordChangedAt",
                "disabled", "externalId", "createdAt", "updatedAt"
         FROM "User"
-        WHERE "id" = ?
+        WHERE "id" = $1
         "#,
     )
     .bind(user_id)
@@ -674,7 +681,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
     };
 
     let sessions: Vec<(String, i64)> = sqlx::query_as(
-        r#"SELECT "id", "expires" FROM "Session" WHERE "userId" = ? ORDER BY "expires" DESC"#,
+        r#"SELECT "id", "expires" FROM "Session" WHERE "userId" = $1 ORDER BY "expires" DESC"#,
     )
     .bind(user_id)
     .fetch_all(db.reader())
@@ -701,7 +708,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         SELECT "id", "userAgent", "browser", "os", "deviceType", "ip", "createdAt",
                "lastSeenAt", "expiresAt", "revokedAt"
         FROM "TrackedSession"
-        WHERE "userId" = ?
+        WHERE "userId" = $1
         ORDER BY "lastSeenAt" DESC
         "#,
     )
@@ -756,7 +763,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
                m."guestProjectIds", m."createdAt", m."updatedAt"
         FROM "Membership" m
         JOIN "Team" t ON t."id" = m."teamId"
-        WHERE m."userId" = ?
+        WHERE m."userId" = $1
         ORDER BY m."createdAt" ASC
         "#,
     )
@@ -797,7 +804,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
             SELECT wm."id", wm."workspaceId", w."name", w."slug", wm."role", wm."createdAt"
             FROM "WorkspaceMember" wm
             JOIN "Workspace" w ON w."id" = wm."workspaceId"
-            WHERE wm."userId" = ?
+            WHERE wm."userId" = $1
             ORDER BY wm."createdAt" ASC
             "#,
     )
@@ -836,7 +843,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
                i."status", i."priority", i."createdAt", i."updatedAt"
         FROM "Issue" i
         JOIN "Team" t ON t."id" = i."teamId"
-        WHERE i."creatorId" = ?
+        WHERE i."creatorId" = $1
         ORDER BY i."createdAt" DESC
         LIMIT 20000
         "#,
@@ -890,7 +897,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
             FROM "Comment" c
             JOIN "Issue" i ON i."id" = c."issueId"
             JOIN "Team" t ON t."id" = i."teamId"
-            WHERE c."authorId" = ?
+            WHERE c."authorId" = $1
             ORDER BY c."createdAt" DESC
             LIMIT 20000
             "#,
@@ -919,7 +926,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         r#"
         SELECT "id", "teamId", "title", "fields", "createdAt", "updatedAt"
         FROM "IssueDraft"
-        WHERE "userId" = ?
+        WHERE "userId" = $1
         ORDER BY "updatedAt" DESC
         "#,
     )
@@ -955,7 +962,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         SELECT "id", "documentId", "title", "body", "revisionNumber", "kind",
                "changeSource", "changeSummary", "createdAt"
         FROM "DocumentRevision"
-        WHERE "authorId" = ?
+        WHERE "authorId" = $1
         ORDER BY "createdAt" DESC
         LIMIT 20000
         "#,
@@ -987,7 +994,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
             r#"
             SELECT "id", "documentId", "body", "createdAt", "resolvedAt", "anchor"
             FROM "DocumentComment"
-            WHERE "authorId" = ?
+            WHERE "authorId" = $1
             ORDER BY "createdAt" DESC
             LIMIT 20000
             "#,
@@ -1023,7 +1030,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
             SELECT "id", "initiativeId", "body", "health", "editedAt", "archivedAt",
                    "createdAt", "updatedAt"
             FROM "InitiativeUpdate"
-            WHERE "authorId" = ?
+            WHERE "authorId" = $1
             ORDER BY "createdAt" DESC
             LIMIT 20000
             "#,
@@ -1063,7 +1070,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
             SELECT "id", "projectId", "body", "health", "editedAt", "archivedAt",
                    "createdAt", "updatedAt"
             FROM "ProjectUpdate"
-            WHERE "authorId" = ?
+            WHERE "authorId" = $1
             ORDER BY "createdAt" DESC
             LIMIT 20000
             "#,
@@ -1107,7 +1114,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         SELECT "id", "teamId", "issueId", "type", "title", "body", "readAt",
                "snoozedUntil", "archivedAt", "createdAt", "updatedAt"
         FROM "Notification"
-        WHERE "userId" = ?
+        WHERE "userId" = $1
         ORDER BY "createdAt" DESC
         LIMIT 20000
         "#,
@@ -1152,7 +1159,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         r#"
         SELECT "mutedTypes", "emailMuted", "browserMuted", "updatedAt"
         FROM "NotificationPreference"
-        WHERE "userId" = ?
+        WHERE "userId" = $1
         "#,
     )
     .bind(user_id)
@@ -1172,7 +1179,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         r#"
         SELECT "workspaceId", "values", "updatedAt"
         FROM "WorkspaceMemberPreference"
-        WHERE "userId" = ?
+        WHERE "userId" = $1
         ORDER BY "workspaceId" ASC
         "#,
     )
@@ -1207,7 +1214,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         SELECT "id", "teamId", "name", "role", "lastUsedAt", "revokedAt", "oauthAppId",
                "expiresAt", "scopes", "createdAt"
         FROM "ApiKey"
-        WHERE "createdById" = ?
+        WHERE "createdById" = $1
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -1261,7 +1268,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         SELECT "id", "workspaceId", "teamId", "provider", "name", "keyVersion",
                "lastUsedAt", "rotatedAt", "createdAt", "updatedAt"
         FROM "IntegrationCredential"
-        WHERE "createdById" = ?
+        WHERE "createdById" = $1
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -1317,7 +1324,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         SELECT "id", "workspaceId", "name", "role", "scopes", "allowedTeamIds",
                "allowedSpaceIds", "expiresAt", "lastUsedAt", "revokedAt", "createdAt", "updatedAt"
         FROM "ServiceAccount"
-        WHERE "createdById" = ?
+        WHERE "createdById" = $1
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -1376,7 +1383,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         SELECT "id", "teamId", "isDynamic", "name", "clientId", "redirectUris",
                "grantTypes", "responseTypes", "tokenEndpointAuthMethod", "lastUsedAt", "createdAt"
         FROM "OAuthApp"
-        WHERE "createdById" = ?
+        WHERE "createdById" = $1
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -1417,7 +1424,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         )
         .collect::<Vec<_>>();
     let two_factor: Option<(Option<i64>, i64)> =
-        sqlx::query_as(r#"SELECT "enabledAt", "createdAt" FROM "TwoFactor" WHERE "userId" = ?"#)
+        sqlx::query_as(r#"SELECT "enabledAt", "createdAt" FROM "TwoFactor" WHERE "userId" = $1"#)
             .bind(user_id)
             .fetch_optional(db.reader())
             .await
@@ -1434,7 +1441,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
         r#"
         SELECT "id", "name", "transports", "deviceType", "backedUp", "createdAt", "lastUsedAt"
         FROM "Passkey"
-        WHERE "userId" = ?
+        WHERE "userId" = $1
         ORDER BY "createdAt" DESC
         "#,
     )
@@ -1463,7 +1470,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
             r#"
             SELECT "id", "type", "provider", "providerAccountId", "expires_at", "scope"
             FROM "Account"
-            WHERE "userId" = ?
+            WHERE "userId" = $1
             ORDER BY "provider" ASC
             "#,
         )
@@ -1508,7 +1515,7 @@ pub async fn export_account_data(db: &Database, user_id: &str) -> DomainResult<V
                "payload", "status", "reason", "baseRevision", "reviewedAt", "appliedAt",
                "createdAt", "updatedAt"
         FROM "ChangeProposal"
-        WHERE "proposedById" = ? OR "reviewedById" = ?
+        WHERE "proposedById" = $1 OR "reviewedById" = $2
         ORDER BY "createdAt" DESC
         LIMIT 20000
         "#,
@@ -1617,7 +1624,7 @@ pub async fn update_profile(
     let now = now_ms();
     let mut tx = db.begin_write().await?;
     if let Some(n) = name.map(str::trim).filter(|s| !s.is_empty()) {
-        sqlx::query(r#"UPDATE "User" SET "name" = ?, "updatedAt" = ? WHERE "id" = ?"#)
+        sqlx::query(r#"UPDATE "User" SET "name" = $1, "updatedAt" = $2 WHERE "id" = $3"#)
             .bind(n)
             .bind(now)
             .bind(user_id)
@@ -1626,7 +1633,7 @@ pub async fn update_profile(
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
     if let Some(img) = image {
-        sqlx::query(r#"UPDATE "User" SET "image" = ?, "updatedAt" = ? WHERE "id" = ?"#)
+        sqlx::query(r#"UPDATE "User" SET "image" = $1, "updatedAt" = $2 WHERE "id" = $3"#)
             .bind(img)
             .bind(now)
             .bind(user_id)
@@ -1650,7 +1657,7 @@ pub async fn erase_account(
         ));
     }
     let identity: Option<(String, Option<String>)> =
-        sqlx::query_as(r#"SELECT "email", "passwordHash" FROM "User" WHERE "id" = ?"#)
+        sqlx::query_as(r#"SELECT "email", "passwordHash" FROM "User" WHERE "id" = $1"#)
             .bind(user_id)
             .fetch_optional(db.reader())
             .await
@@ -1676,7 +1683,7 @@ pub async fn erase_account(
         SELECT t."name"
         FROM "Membership" m
         JOIN "Team" t ON t."id" = m."teamId"
-        WHERE m."userId" = ? AND m."role" = 'OWNER'
+        WHERE m."userId" = $1 AND m."role" = 'OWNER'
           AND NOT EXISTS (
             SELECT 1 FROM "Membership" other JOIN "User" u ON u."id" = other."userId" AND u."disabled" = 0
             WHERE other."teamId" = m."teamId"
@@ -1695,7 +1702,7 @@ pub async fn erase_account(
         SELECT w."name"
         FROM "WorkspaceMember" wm
         JOIN "Workspace" w ON w."id" = wm."workspaceId"
-        WHERE wm."userId" = ? AND wm."role" = 'OWNER'
+        WHERE wm."userId" = $1 AND wm."role" = 'OWNER'
           AND NOT EXISTS (
             SELECT 1 FROM "WorkspaceMember" other JOIN "User" u ON u."id" = other."userId" AND u."disabled" = 0
             WHERE other."workspaceId" = wm."workspaceId"
@@ -1727,14 +1734,14 @@ pub async fn erase_account(
         "Passkey",
         "TwoFactor",
     ] {
-        let statement = format!(r#"DELETE FROM "{table}" WHERE "userId" = ?"#);
+        let statement = format!(r#"DELETE FROM "{table}" WHERE "userId" = $1"#);
         sqlx::query(&statement)
             .bind(user_id)
             .execute(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
-    sqlx::query(r#"DELETE FROM "ApiKey" WHERE "createdById" = ?"#)
+    sqlx::query(r#"DELETE FROM "ApiKey" WHERE "createdById" = $1"#)
         .bind(user_id)
         .execute(tx.conn())
         .await
@@ -1742,14 +1749,14 @@ pub async fn erase_account(
     sqlx::query(
         r#"
         DELETE FROM "WorkspaceApiKey"
-        WHERE "membershipId" IN (SELECT "id" FROM "WorkspaceMember" WHERE "userId" = ?)
+        WHERE "membershipId" IN (SELECT "id" FROM "WorkspaceMember" WHERE "userId" = $1)
         "#,
     )
     .bind(user_id)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-    sqlx::query(r#"UPDATE "ServiceAccount" SET "revokedAt" = ?, "updatedAt" = ? WHERE "createdById" = ? AND "revokedAt" IS NULL"#)
+    sqlx::query(r#"UPDATE "ServiceAccount" SET "revokedAt" = $1, "updatedAt" = $2 WHERE "createdById" = $3 AND "revokedAt" IS NULL"#)
         .bind(now)
         .bind(now)
         .bind(user_id)
@@ -1775,33 +1782,33 @@ pub async fn erase_account(
         "RecurringIssue",
         "LinearExportRun",
     ] {
-        let statement = format!(r#"DELETE FROM "{table}" WHERE "userId" = ?"#);
+        let statement = format!(r#"DELETE FROM "{table}" WHERE "userId" = $1"#);
         sqlx::query(&statement)
             .bind(user_id)
             .execute(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
-    sqlx::query(r#"DELETE FROM "AgentClaim" WHERE "agentUserId" = ?"#)
+    sqlx::query(r#"DELETE FROM "AgentClaim" WHERE "agentUserId" = $1"#)
         .bind(user_id)
         .execute(tx.conn())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
     for table in ["KnowledgeSpaceGrant", "DocumentGrant"] {
         let statement =
-            format!(r#"DELETE FROM "{table}" WHERE "subjectType" = 'USER' AND "subjectId" = ?"#);
+            format!(r#"DELETE FROM "{table}" WHERE "subjectType" = 'USER' AND "subjectId" = $1"#);
         sqlx::query(&statement)
             .bind(user_id)
             .execute(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
-    sqlx::query(r#"DELETE FROM "Membership" WHERE "userId" = ?"#)
+    sqlx::query(r#"DELETE FROM "Membership" WHERE "userId" = $1"#)
         .bind(user_id)
         .execute(tx.conn())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
-    sqlx::query(r#"DELETE FROM "WorkspaceMember" WHERE "userId" = ?"#)
+    sqlx::query(r#"DELETE FROM "WorkspaceMember" WHERE "userId" = $1"#)
         .bind(user_id)
         .execute(tx.conn())
         .await
@@ -1809,10 +1816,10 @@ pub async fn erase_account(
     sqlx::query(
         r#"
         UPDATE "ChangeProposal"
-        SET "proposedById" = CASE WHEN "proposedById" = ? THEN NULL ELSE "proposedById" END,
-            "reviewedById" = CASE WHEN "reviewedById" = ? THEN NULL ELSE "reviewedById" END,
-            "updatedAt" = ?
-        WHERE "proposedById" = ? OR "reviewedById" = ?
+        SET "proposedById" = CASE WHEN "proposedById" = $1 THEN NULL ELSE "proposedById" END,
+            "reviewedById" = CASE WHEN "reviewedById" = $2 THEN NULL ELSE "reviewedById" END,
+            "updatedAt" = $3
+        WHERE "proposedById" = $4 OR "reviewedById" = $5
         "#,
     )
     .bind(user_id)
@@ -1826,10 +1833,10 @@ pub async fn erase_account(
     sqlx::query(
         r#"
         UPDATE "ExternalIdentity"
-        SET "userId" = CASE WHEN "userId" = ? THEN NULL ELSE "userId" END,
-            "matchedById" = CASE WHEN "matchedById" = ? THEN NULL ELSE "matchedById" END,
-            "updatedAt" = ?
-        WHERE "userId" = ? OR "matchedById" = ?
+        SET "userId" = CASE WHEN "userId" = $1 THEN NULL ELSE "userId" END,
+            "matchedById" = CASE WHEN "matchedById" = $2 THEN NULL ELSE "matchedById" END,
+            "updatedAt" = $3
+        WHERE "userId" = $4 OR "matchedById" = $5
         "#,
     )
     .bind(user_id)
@@ -1840,13 +1847,13 @@ pub async fn erase_account(
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-    sqlx::query(r#"UPDATE "OAuthApp" SET "createdById" = NULL WHERE "createdById" = ?"#)
+    sqlx::query(r#"UPDATE "OAuthApp" SET "createdById" = NULL WHERE "createdById" = $1"#)
         .bind(user_id)
         .execute(tx.conn())
         .await
         .map_err(|e| DomainError::Internal(e.to_string()))?;
     sqlx::query(
-        r#"UPDATE "AuditLog" SET "actorLabel" = 'Deleted User', "metadata" = NULL WHERE "actorId" = ?"#,
+        r#"UPDATE "AuditLog" SET "actorLabel" = 'Deleted User', "metadata" = NULL WHERE "actorId" = $1"#,
     )
     .bind(user_id)
     .execute(tx.conn())
@@ -1854,21 +1861,21 @@ pub async fn erase_account(
     .map_err(|e| DomainError::Internal(e.to_string()))?;
     for table in ["SavedView", "InsightReport", "Dashboard"] {
         let delete_statement =
-            format!(r#"DELETE FROM "{table}" WHERE "ownerId" = ? AND "shared" = 0"#);
+            format!(r#"DELETE FROM "{table}" WHERE "ownerId" = $1 AND "shared" = 0"#);
         sqlx::query(&delete_statement)
             .bind(user_id)
             .execute(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
         let anonymize_statement =
-            format!(r#"UPDATE "{table}" SET "ownerId" = NULL WHERE "ownerId" = ?"#);
+            format!(r#"UPDATE "{table}" SET "ownerId" = NULL WHERE "ownerId" = $1"#);
         sqlx::query(&anonymize_statement)
             .bind(user_id)
             .execute(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
-    sqlx::query(r#"DELETE FROM "VerificationToken" WHERE "identifier" IN (?, ?)"#)
+    sqlx::query(r#"DELETE FROM "VerificationToken" WHERE "identifier" IN ($1, $2)"#)
         .bind(&email)
         .bind(format!("reset:{}", email.to_lowercase()))
         .execute(tx.conn())
@@ -1877,10 +1884,10 @@ pub async fn erase_account(
     sqlx::query(
         r#"
         UPDATE "User"
-        SET "email" = ?, "name" = 'Deleted User', "image" = NULL,
+        SET "email" = $1, "name" = 'Deleted User', "image" = NULL,
             "emailVerified" = NULL, "passwordHash" = NULL, "passwordChangedAt" = NULL,
-            "externalId" = NULL, "disabled" = 1, "updatedAt" = ?
-        WHERE "id" = ?
+            "externalId" = NULL, "disabled" = 1, "updatedAt" = $2
+        WHERE "id" = $3
         "#,
     )
     .bind(format!("deleted-{user_id}@invalid"))

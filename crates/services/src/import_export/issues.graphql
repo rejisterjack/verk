@@ -1,8 +1,15 @@
 query ImportIssues($teamId: String!, $after: String) {
+  organization { id }
   team(id: $teamId) {
     id
-    issues(first: 50, after: $after) {
-      nodes { id title description priority state { type } }
+    issues(first: 50, after: $after, includeArchived: true) {
+      nodes {
+        id identifier title description priority updatedAt archivedAt trashed
+        state { type }
+        parent { id }
+        creator { id displayName }
+        assignee { id displayName }
+      }
       pageInfo { hasNextPage endCursor }
     }
   }

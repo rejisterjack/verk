@@ -1,3 +1,7 @@
+import {locale as regionalLocale} from "../lib/localization";
+import { CycleCapacity } from "../components/CycleCapacity";
+import { DocInspector, type KnowledgeDoc } from "../components/DocInspector";
+import { openDocument } from "../lib/collaboration";
 import { CreateDialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
@@ -33,13 +37,60 @@ import {
   SkeletonRows,
 } from "../components/UI";
 
-interface DocItem {
-  id: string;
-  title: string;
-  body: string;
-  lifecycle: string;
-  revision: number;
-  updatedAt: string;
+type DocItem = KnowledgeDoc;
+
+const DOC_TEMPLATES: Record<string, { label: string; body: (title: string) => string }> = {
+  blank: { label: "Blank", body: (t) => `# ${t}\n\n` },
+  spec: {
+    label: "Design Spec",
+    body: (t) =>
+      `# ${t}\n\n## Context\n\n## Goals & Non-goals\n\n## Proposed Design\n\n## Rollout & Verification\n`,
+  },
+  meeting: {
+    label: "Meeting Notes",
+    body: (t) => `# ${t}\n\n## Attendees\n\n## Agenda\n\n## Decisions\n\n## Action Items\n- [ ] \n`,
+  },
+  postmortem: {
+    label: "Incident Review",
+    body: (t) =>
+      `# ${t}\n\n## Summary\n\n## Timeline\n\n## Root Cause\n\n## Follow-up Actions\n- [ ] \n`,
+  },
+  runbook: {
+    label: "Runbook",
+    body: (t) => `# ${t}\n\n## Prerequisites\n\n## Procedure\n\n## Verification\n\n## Rollback\n`,
+  },
+};
+
+interface TreeRow {
+  doc: DocItem;
+  depth: number;
+  hasChildren: boolean;
+}
+
+function buildDocTree(docs: DocItem[], collapsed: Record<string, boolean>): TreeRow[] {
+  const byParent = new Map<string | null, DocItem[]>();
+  const ids = new Set(docs.map((d) => d.id));
+  for (const d of docs) {
+    const parent = d.parentId && ids.has(d.parentId) ? d.parentId : null;
+    const list = byParent.get(parent) ?? [];
+    list.push(d);
+    byParent.set(parent, list);
+  }
+  const rows: TreeRow[] = [];
+  const visited = new Set<string>();
+  const walk = (parentId: string | null, depth: number) => {
+    for (const d of byParent.get(parentId) ?? []) {
+      if (visited.has(d.id)) continue;
+      visited.add(d.id);
+      const children = byParent.get(d.id) ?? [];
+      rows.push({ doc: d, depth, hasChildren: children.length > 0 });
+      if (!collapsed[d.id]) {
+        walk(d.id, depth + 1);
+      }
+    }
+  };
+  walk(null, 0);
+  return rows;
 }
 
 export function DocsPage() {
@@ -48,16 +99,22 @@ export function DocsPage() {
   const { toast } = useToast();
   const reportError = useReportError();
   const [newTitle, setNewTitle] = useState("");
+  const [templateKey, setTemplateKey] = useState<string>("blank");
   const [docSearch, setDocSearch] = useState("");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<DocItem | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editBody, setEditBody] = useState("");
   const [baseBody, setBaseBody] = useState("");
   const [editorMode, setEditorMode] = useState<"write" | "split" | "preview">("split");
   const [showHistory, setShowHistory] = useState(false);
+  const [showInspector, setShowInspector] = useState(false);
   const [shareToken, setShareToken] = useState<string | null>(null);
-  const [collabConnected, setCollabConnected] = useState(false);
-  const collabSocketRef = useRef<WebSocket | null>(null);
+  const [syncStatus, setSyncStatus] = useState<
+    "connecting" | "pending" | "live" | "offline" | "conflict" | "revoked"
+  >("connecting");
+  const session = useRef<ReturnType<typeof openDocument> | null>(null);
+  const [generation, setGeneration] = useState(0);
 
   const docsQuery = useQuery({
     queryKey: ["documents", team.id],
@@ -80,6 +137,9 @@ export function DocsPage() {
   });
 
   const selectDoc = (d: DocItem) => {
+    session.current?.stop();
+    setGeneration((g) => g + 1);
+    setSyncStatus("connecting");
     setSelected(d);
     setEditTitle(d.title);
     setEditBody(d.body);
@@ -94,61 +154,70 @@ export function DocsPage() {
     if (!params.has("document") && selected) setSelected(null);
   }, [params, docsQuery.data, selected?.id]);
 
-  // Live collaborative WebSocket sync across multiple desktop windows.
+  const documentId = selected?.id;
   useEffect(() => {
-    if (!selected?.id) {
-      setCollabConnected(false);
-      return;
-    }
+    if (!documentId) return;
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${proto}//${window.location.host}/api/teams/${team.id}/documents/${selected.id}/collab`;
-    let socket: WebSocket | null = null;
-    try {
-      socket = new WebSocket(wsUrl);
-      collabSocketRef.current = socket;
-      socket.onopen = () => setCollabConnected(true);
-      socket.onclose = () => setCollabConnected(false);
-      socket.onerror = () => setCollabConnected(false);
-      socket.onmessage = (event) => {
-        if (typeof event.data !== "string") return;
-        try {
-          const msg = JSON.parse(event.data) as { type?: string; content?: string };
-          if ((msg.type === "update" || msg.type === "state") && typeof msg.content === "string") {
-            const incoming = msg.content;
-            setEditBody((current) => (current === incoming ? current : incoming));
-          }
-        } catch {
-          // Ignore non-JSON binary frames handled by Yjs peers.
+    const url = `${proto}//${window.location.host}/api/teams/${team.id}/documents/${documentId}/collab`;
+    let previousTitle: string | undefined;
+    const live = openDocument(
+      url,
+      (frame, visible) => {
+        setSelected((current) =>
+          current?.id === documentId
+            ? {
+                ...current,
+                revision: frame.revision,
+                title: frame.title,
+                body: frame.content,
+              }
+            : current,
+        );
+        const oldTitle = previousTitle;
+        setEditTitle((current) => (oldTitle === undefined || current === oldTitle ? frame.title : current));
+        previousTitle = frame.title;
+        setBaseBody(frame.content);
+        setEditBody(visible);
+        if (frame.type === "ack") {
+          void qc.invalidateQueries({ queryKey: ["doc-revs", team.id, documentId] });
         }
-      };
-    } catch {
-      setCollabConnected(false);
-    }
+      },
+      setSyncStatus,
+    );
+    session.current = live;
     return () => {
-      if (collabSocketRef.current === socket) collabSocketRef.current = null;
-      socket?.close();
-      setCollabConnected(false);
+      live.stop();
+      session.current = null;
     };
-  }, [team.id, selected?.id]);
+  }, [team.id, documentId, generation, qc]);
 
   const createMut = useMutation({
-    mutationFn: () =>
-      apiFetch<{ document: DocItem }>(`/api/teams/${team.id}/documents`, {
+    mutationFn: () => {
+      const title = newTitle.trim();
+      const tmpl = DOC_TEMPLATES[templateKey] ?? DOC_TEMPLATES.blank;
+      return apiFetch<{ document: DocItem }>(`/api/teams/${team.id}/documents`, {
         method: "POST",
-        body: JSON.stringify({ title: newTitle.trim(), body: `# ${newTitle.trim()}\n\n` }),
-      }),
-    onSuccess: (res) => {
+        body: JSON.stringify({ title, body: tmpl.body(title) }),
+      });
+    },
+    onSuccess: async (res) => {
+      // The initial list can still be in flight when the create request finishes.
+      const queryKey = ["documents", team.id];
+      await qc.cancelQueries({ queryKey, exact: true });
+      qc.setQueryData<{ documents: DocItem[] }>(queryKey, (old) => ({
+        documents: [res.document, ...(old?.documents ?? []).filter(d => d.id !== res.document.id)],
+      }));
       setNewTitle("");
       setParams({ document: res.document.id });
-      selectDoc(res.document);
-      void qc.invalidateQueries({ queryKey: ["documents", team.id] });
+      void qc.invalidateQueries({ queryKey });
       toast({ title: "Document created", description: res.document.title, tone: "success" });
     },
   });
 
   const saveMut = useMutation({
-    mutationFn: () =>
-      apiFetch<{ document: DocItem }>(`/api/teams/${team.id}/documents/${selected!.id}`, {
+    mutationFn: async () => {
+      if (!isDirty && syncStatus === "live") return { document: selected! };
+      return apiFetch<{ document: DocItem }>(`/api/teams/${team.id}/documents/${selected!.id}`, {
         method: "PATCH",
         ifMatchRevision: selected!.revision,
         body: JSON.stringify({
@@ -156,9 +225,10 @@ export function DocsPage() {
           body: editBody,
           baseBody,
         }),
-      }),
+      });
+    },
     onSuccess: (res) => {
-      selectDoc(res.document);
+      if (res.document !== selected) selectDoc(res.document);
       void qc.invalidateQueries({ queryKey: ["documents", team.id] });
       void qc.invalidateQueries({ queryKey: ["doc-revs", team.id, res.document.id] });
       toast({ title: "Document saved", tone: "success" });
@@ -196,9 +266,13 @@ export function DocsPage() {
     toast({ title: "Public share link created", tone: "success" });
   };
 
-  const docs = (docsQuery.data?.documents ?? []).filter((d) =>
+  const allDocs = docsQuery.data?.documents ?? [];
+  const docs = allDocs.filter((d) =>
     docSearch.trim() ? d.title.toLowerCase().includes(docSearch.trim().toLowerCase()) : true,
   );
+  const treeRows = docSearch.trim()
+    ? docs.map((doc) => ({ doc, depth: 0, hasChildren: false }))
+    : buildDocTree(docs, collapsed);
   const isDirty = Boolean(selected && (editTitle !== selected.title || editBody !== selected.body));
   const shareUrl = shareToken ? `${window.location.origin}/share/${shareToken}` : "";
 
@@ -212,23 +286,37 @@ export function DocsPage() {
             <h1 className="text-[13px] font-semibold text-foreground">Documents</h1>
           </div>
           <form
-            className="mt-2.5 flex gap-1.5"
+            className="mt-2.5 space-y-1.5"
             onSubmit={(e: FormEvent) => {
               e.preventDefault();
               if (newTitle.trim()) createMut.mutate();
             }}
           >
-            <input
-              aria-label="New document title"
-              className="h-7 flex-1 rounded-md border border-separator bg-field-background px-2.5 text-[12px] text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="New document title…"
-              value={newTitle}
-            />
-            <Button loading={createMut.isPending} size="sm" type="submit" variant="primary">
-              <IconPlus size={12} />
-              New
-            </Button>
+            <div className="flex gap-1.5">
+              <input
+                aria-label="New document title"
+                className="h-7 flex-1 rounded-md border border-separator bg-field-background px-2.5 text-[12px] text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder="New document title…"
+                value={newTitle}
+              />
+              <Button loading={createMut.isPending} size="sm" type="submit" variant="primary">
+                <IconPlus size={12} />
+                New
+              </Button>
+            </div>
+            <select
+              aria-label="Document template"
+              className="h-7 w-full rounded-md border border-separator bg-field-background px-2 text-[11px] text-foreground focus:border-accent focus:outline-none"
+              value={templateKey}
+              onChange={(e) => setTemplateKey(e.target.value)}
+            >
+              {Object.entries(DOC_TEMPLATES).map(([k, v]) => (
+                <option key={k} value={k}>
+                  Template: {v.label}
+                </option>
+              ))}
+            </select>
           </form>
           <div className="relative mt-2 flex items-center">
             <IconSearch className="pointer-events-none absolute left-2 text-muted" size={12} />
@@ -243,24 +331,45 @@ export function DocsPage() {
         </div>
 
         <div className="verk-scroll-thin flex-1 space-y-0.5 overflow-y-auto p-2">
-          {docs.map((d) => {
+          {treeRows.map(({ doc: d, depth, hasChildren }) => {
             const active = selected?.id === d.id;
+            const isCollapsed = Boolean(collapsed[d.id]);
             return (
-              <button
+              <div
                 key={d.id}
-                className={`block w-full rounded-lg px-2.5 py-2 text-left transition-colors ${
-                  active
-                    ? "bg-overlay font-medium text-foreground shadow-card border border-separator"
-                    : "border border-transparent text-muted hover:bg-default/60 hover:text-foreground"
-                }`}
-                onClick={() => setParams({ document: d.id })}
-                type="button"
+                className="flex items-center gap-0.5"
+                style={{ paddingLeft: `${Math.min(depth, 5) * 12}px` }}
               >
-                <div className="truncate text-[12px]">{d.title}</div>
-                <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-muted">
-                  <span>{formatRelativeTime(d.updatedAt)}</span>
-                </div>
-              </button>
+                {hasChildren ? (
+                  <button
+                    type="button"
+                    aria-label={isCollapsed ? `Expand ${d.title}` : `Collapse ${d.title}`}
+                    className="flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-[11px] text-muted hover:bg-default hover:text-foreground"
+                    onClick={() =>
+                      setCollapsed((prev) => ({ ...prev, [d.id]: !prev[d.id] }))
+                    }
+                  >
+                    {isCollapsed ? "▸" : "▾"}
+                  </button>
+                ) : (
+                  <span className="inline-block w-5 shrink-0" />
+                )}
+                <button
+                  className={`block min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                    active
+                      ? "bg-overlay font-medium text-foreground shadow-card border border-separator"
+                      : "border border-transparent text-muted hover:bg-default/60 hover:text-foreground"
+                  }`}
+                  onClick={() => setParams({ document: d.id })}
+                  type="button"
+                >
+                  <div className="truncate text-[12px]">{d.title}</div>
+                  <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-muted">
+                    <span>{formatRelativeTime(d.updatedAt)}</span>
+                    {(d.embeds?.length ?? 0) > 0 && <span>{d.embeds!.length} embeds</span>}
+                  </div>
+                </button>
+              </div>
             );
           })}
           {docsQuery.isError ? (
@@ -316,26 +425,44 @@ export function DocsPage() {
                 </div>
 
                 <Button
-                  onClick={() => setShowHistory((h) => !h)}
+                  onClick={() => {
+                    setShowInspector((v) => !v);
+                    setShowHistory(false);
+                  }}
+                  size="sm"
+                  variant={showInspector ? "secondary" : "ghost"}
+                >
+                  Links & Access
+                </Button>
+                <Button
+                  onClick={() => {
+                    setShowHistory((h) => !h);
+                    setShowInspector(false);
+                  }}
                   size="sm"
                   variant={showHistory ? "secondary" : "ghost"}
                 >
                   <IconClock size={12} />
                   History
                 </Button>
-                <Button
-                  onClick={() => void createShare().catch(reportError)}
-                  size="sm"
-                  variant="secondary"
-                >
+                <Button onClick={() => void createShare().catch(reportError)} size="sm" variant="secondary">
                   <IconLink size={12} />
                   Share
                 </Button>
-                {collabConnected && (
-                  <Badge tone="success">Live sync</Badge>
-                )}
+                <Badge tone={syncStatus === "live" ? "success" : "warning"}>
+                  {
+                    {
+                      live: "Live sync",
+                      pending: "Saving edits",
+                      connecting: "Connecting",
+                      offline: "Offline - retrying",
+                      conflict: "Conflict - copy edits before reloading",
+                      revoked: "Access revoked",
+                    }[syncStatus]
+                  }
+                </Badge>
                 <Button
-                  disabled={!isDirty}
+                  disabled={syncStatus !== "live"}
                   loading={saveMut.isPending}
                   onClick={() => saveMut.mutate()}
                   size="sm"
@@ -372,25 +499,73 @@ export function DocsPage() {
                 {editorMode !== "preview" && (
                   <textarea
                     aria-label="Markdown editor"
+                    readOnly={
+                      syncStatus === "connecting" ||
+                      syncStatus === "conflict" ||
+                      syncStatus === "revoked" ||
+                      syncStatus === "offline" ||
+                      saveMut.isPending
+                    }
                     className="verk-scroll-thin min-w-0 flex-1 resize-none rounded-md bg-background p-3 text-[14px] leading-7 text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
                     onChange={(e) => {
                       const next = e.target.value;
                       setEditBody(next);
-                      const ws = collabSocketRef.current;
-                      if (ws && ws.readyState === WebSocket.OPEN) {
-                        ws.send(JSON.stringify({ type: "sync", content: next }));
-                      }
+                      session.current?.edit(next);
                     }}
                     placeholder="Write Markdown…"
                     value={editBody}
                   />
                 )}
                 {editorMode !== "write" && (
-                  <div className="verk-scroll-thin min-w-0 flex-1 overflow-y-auto p-3">
+                  <div className="verk-scroll-thin min-w-0 flex-1 space-y-4 overflow-y-auto p-3">
                     <MarkdownView content={editBody} emptyLabel="Nothing to preview yet." />
+                    {(selected.embeds?.length ?? 0) > 0 && (
+                      <section className="space-y-3 border-t border-separator pt-4">
+                        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                          Embedded pages
+                        </h3>
+                        {selected.embeds!.map((tid) => {
+                          const target = allDocs.find((d) => d.id === tid);
+                          if (!target) return null;
+                          return (
+                            <article
+                              key={tid}
+                              className="rounded-lg border border-separator bg-surface p-3"
+                            >
+                              <div className="mb-2 flex items-center justify-between">
+                                <button
+                                  type="button"
+                                  className="text-[13px] font-semibold text-accent hover:underline"
+                                  onClick={() => setParams({ document: tid })}
+                                >
+                                  {target.title}
+                                </button>
+                                <span className="font-mono text-[10px] text-muted">
+                                  Embedded
+                                </span>
+                              </div>
+                              <MarkdownView content={target.body} emptyLabel="Empty page." />
+                            </article>
+                          );
+                        })}
+                      </section>
+                    )}
                   </div>
                 )}
               </div>
+
+              {showInspector && (
+                <DocInspector
+                  team={team}
+                  doc={selected}
+                  allDocs={allDocs}
+                  onSelectDoc={(id) => setParams({ document: id })}
+                  onDocUpdated={(updated) => {
+                    setSelected(updated);
+                    void qc.invalidateQueries({ queryKey: ["documents", team.id] });
+                  }}
+                />
+              )}
 
               {showHistory && (
                 <aside className="verk-scroll-thin animate-verk-slide-in w-64 shrink-0 overflow-y-auto border-l border-separator bg-surface p-3">
@@ -409,9 +584,7 @@ export function DocsPage() {
                         className="rounded-lg border border-separator bg-overlay p-2.5 shadow-card"
                       >
                         <div className="flex items-center justify-between font-mono text-[11px]">
-                          <span className="font-semibold text-foreground">
-                            Version {r.revisionNumber}
-                          </span>
+                          <span className="font-semibold text-foreground">Version {r.revisionNumber}</span>
                           <span className="text-muted">{r.kind}</span>
                         </div>
                         <div className="mt-0.5 text-[11px] text-muted">
@@ -467,7 +640,13 @@ export function CyclesPage() {
   const { toast } = useToast();
   const reportError = useReportError();
   const [name, setName] = useState("");
-  const [historyCycleId, setHistoryCycleId] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const setHistoryCycleId = (id: string | null) =>
+    setParams((previous) => {
+      if (id) previous.set("cycle", id);
+      else previous.delete("cycle");
+      return previous;
+    });
 
   const cyclesQuery = useQuery({
     queryKey: ["cycles", team.id],
@@ -485,6 +664,7 @@ export function CyclesPage() {
       }>(`/api/teams/${team.id}/cycles`),
   });
 
+  const historyCycleId = cyclesQuery.data?.cycles.find((c) => c.id === params.get("cycle"))?.id;
   const historyQuery = useQuery({
     queryKey: ["cycle-history", team.id, historyCycleId],
     enabled: Boolean(historyCycleId),
@@ -517,14 +697,10 @@ export function CyclesPage() {
     },
   });
 
-  const lifecycleAction = async (
-    id: string,
-    action: "activate" | "pause" | "resume" | "advance",
-  ) => {
-    const res = await apiFetch<{ carried?: number }>(
-      `/api/teams/${team.id}/cycles/${id}/${action}`,
-      { method: "POST" },
-    );
+  const lifecycleAction = async (id: string, action: "activate" | "pause" | "resume" | "advance") => {
+    const res = await apiFetch<{ carried?: number }>(`/api/teams/${team.id}/cycles/${id}/${action}`, {
+      method: "POST",
+    });
     if (action === "advance") {
       toast({
         title: "Cycle advanced",
@@ -613,9 +789,7 @@ export function CyclesPage() {
                         </span>
                       </div>
                     </div>
-                    <span className="font-mono text-[11px] font-medium text-muted">
-                      {prog.label}
-                    </span>
+                    <span className="font-mono text-[11px] font-medium text-muted">{prog.label}</span>
                   </div>
 
                   {/* Progress Track */}
@@ -642,9 +816,7 @@ export function CyclesPage() {
                     )}
                     <Button
                       onClick={() =>
-                        void lifecycleAction(c.id, c.pausedAt ? "resume" : "pause").catch(
-                          reportError,
-                        )
+                        void lifecycleAction(c.id, c.pausedAt ? "resume" : "pause").catch(reportError)
                       }
                       size="xs"
                       variant="secondary"
@@ -666,7 +838,7 @@ export function CyclesPage() {
                       variant="ghost"
                     >
                       <IconClock size={11} />
-                      Scope History
+                      Capacity and history
                     </Button>
                   </div>
                 </div>
@@ -683,6 +855,7 @@ export function CyclesPage() {
                 Close
               </Button>
             </div>
+            <CycleCapacity key={historyCycleId} team={team} id={historyCycleId} />
             <div className="relative mt-3 space-y-2 pl-4 before:absolute before:top-2 before:bottom-2 before:left-[5px] before:w-px before:bg-separator">
               {(historyQuery.data?.events ?? []).map((ev) => (
                 <div
@@ -698,7 +871,7 @@ export function CyclesPage() {
                     {ev.status?.replaceAll("_", " ").toLowerCase()}{" "}
                     {ev.reason?.replaceAll("_", " ").toLowerCase()}
                   </span>
-                  <span className="text-muted">{new Date(ev.at).toLocaleString()}</span>
+                  <span className="text-muted">{new Date(ev.at).toLocaleString(regionalLocale)}</span>
                 </div>
               ))}
               {(historyQuery.data?.events ?? []).length === 0 && (

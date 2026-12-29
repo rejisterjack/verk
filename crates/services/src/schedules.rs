@@ -101,9 +101,9 @@ pub async fn list(db: &Database, actor: &TeamActor, issue_ref: &str) -> DomainRe
     if issue.archived_at.is_some() {
         return Err(DomainError::not_found("Issue unavailable"));
     }
-    let reminders:Vec<(String,String,i64,i64)>=sqlx::query_as(r#"SELECT "id","note","remindAt","revision" FROM "Reminder" WHERE "userId"=? AND "issueId"=? ORDER BY "remindAt""#)
+    let reminders:Vec<(String,String,i64,i64)>=sqlx::query_as(r#"SELECT "id","note","remindAt","revision" FROM "Reminder" WHERE "userId"=$1 AND "issueId"=$2 ORDER BY "remindAt""#)
         .bind(&actor.principal.user_id).bind(&issue.id).fetch_all(db.reader()).await.map_err(sql)?;
-    let repeat = sqlx::query_as::<_, Rule>(r#"SELECT * FROM "RecurringIssue" WHERE "issueId"=?"#)
+    let repeat = sqlx::query_as::<_, Rule>(r#"SELECT * FROM "RecurringIssue" WHERE "issueId"=$1"#)
         .bind(&issue.id)
         .fetch_optional(db.reader())
         .await
@@ -174,7 +174,7 @@ pub async fn change(
             .ok_or_else(invalid)
     };
     let mut tx = db.begin_write().await?;
-    let current:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Issue" WHERE "id"=? AND "teamId"=? AND "archivedAt" IS NULL AND "revision"=?)"#)
+    let current:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Issue" WHERE "id"=$1 AND "teamId"=$2 AND "archivedAt" IS NULL AND "revision"=$3)"#)
         .bind(&issue.id).bind(&actor.team_id).bind(issue.revision).fetch_one(tx.conn()).await.map_err(sql)?;
     if !current {
         return Err(stale());
@@ -190,7 +190,7 @@ pub async fn change(
                 ));
             }
             let rid = new_id();
-            let added=sqlx::query(r#"INSERT INTO "Reminder" ("id","userId","issueId","note","remindAt") SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM "Reminder" WHERE "issueId"=? AND "userId"=?)<20"#)
+            let added=sqlx::query(r#"INSERT INTO "Reminder" ("id","userId","issueId","note","remindAt") SELECT $1,$2,$3,$4,$5 WHERE (SELECT count(*) FROM "Reminder" WHERE "issueId"=$6 AND "userId"=$7)<20"#)
                 .bind(&rid).bind(user).bind(&issue.id).bind(note).bind(at).bind(&issue.id).bind(user).execute(tx.conn()).await.map_err(sql)?;
             if added.rows_affected() != 1 {
                 return Err(DomainError::validation("Remove an existing reminder first"));
@@ -198,7 +198,7 @@ pub async fn change(
             job = Some(queue(&mut tx, actor, "issue.remind", &rid, 0, at).await?);
         }
         "cancel" => {
-            sqlx::query(r#"DELETE FROM "Reminder" WHERE "id"=? AND "userId"=? AND "issueId"=?"#)
+            sqlx::query(r#"DELETE FROM "Reminder" WHERE "id"=$1 AND "userId"=$2 AND "issueId"=$3"#)
                 .bind(id)
                 .bind(user)
                 .bind(&issue.id)
@@ -208,7 +208,7 @@ pub async fn change(
         }
         "reschedule" => {
             let (at, rev) = (at()?, revision()?);
-            let updated=sqlx::query(r#"UPDATE "Reminder" SET "revision"="revision"+1,"remindAt"=? WHERE "id"=? AND "userId"=? AND "issueId"=? AND "revision"=?"#)
+            let updated=sqlx::query(r#"UPDATE "Reminder" SET "revision"="revision"+1,"remindAt"=$1 WHERE "id"=$2 AND "userId"=$3 AND "issueId"=$4 AND "revision"=$5"#)
                 .bind(at).bind(id).bind(user).bind(&issue.id).bind(rev).execute(tx.conn()).await.map_err(sql)?;
             if updated.rows_affected() != 1 {
                 return Err(stale());
@@ -247,7 +247,7 @@ pub async fn change(
             };
             let rid = new_id();
             let result=sqlx::query(r#"INSERT INTO "RecurringIssue" ("id","issueId","userId","frequency","every","anchor","timeZone","nextAt","endsAt","updatedAt")
-                VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT("issueId") DO NOTHING"#)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT("issueId") DO NOTHING"#)
                 .bind(&rid).bind(&issue.id).bind(user).bind(frequency).bind(every).bind(at).bind(tz).bind(at).bind(end).bind(now).execute(tx.conn()).await.map_err(sql)?;
             if result.rows_affected() != 1 {
                 return Err(stale());
@@ -256,7 +256,7 @@ pub async fn change(
         }
         "stop" | "pause" | "resume" => {
             let rule = sqlx::query_as::<_, Rule>(
-                r#"SELECT * FROM "RecurringIssue" WHERE "id"=? AND "issueId"=? AND "revision"=?"#,
+                r#"SELECT * FROM "RecurringIssue" WHERE "id"=$1 AND "issueId"=$2 AND "revision"=$3"#,
             )
             .bind(id)
             .bind(&issue.id)
@@ -271,7 +271,7 @@ pub async fn change(
                 ));
             }
             if action == "stop" {
-                sqlx::query(r#"DELETE FROM "RecurringIssue" WHERE "id"=?"#)
+                sqlx::query(r#"DELETE FROM "RecurringIssue" WHERE "id"=$1"#)
                     .bind(id)
                     .execute(tx.conn())
                     .await
@@ -292,7 +292,7 @@ pub async fn change(
                     );
                     at
                 };
-                sqlx::query(r#"UPDATE "RecurringIssue" SET "paused"=?,"revision"="revision"+1,"nextAt"=?,"updatedAt"=? WHERE "id"=?"#)
+                sqlx::query(r#"UPDATE "RecurringIssue" SET "paused"=$1,"revision"="revision"+1,"nextAt"=$2,"updatedAt"=$3 WHERE "id"=$4"#)
                     .bind(paused).bind(next).bind(now).bind(id).execute(tx.conn()).await.map_err(sql)?;
             }
         }
@@ -310,12 +310,12 @@ pub async fn change(
 }
 
 pub(crate) async fn archive_tx(tx: &mut WriteTx, issue_id: &str) -> DomainResult<()> {
-    sqlx::query(r#"DELETE FROM "Reminder" WHERE "issueId"=?"#)
+    sqlx::query(r#"DELETE FROM "Reminder" WHERE "issueId"=$1"#)
         .bind(issue_id)
         .execute(tx.conn())
         .await
         .map_err(sql)?;
-    sqlx::query(r#"UPDATE "RecurringIssue" SET "revision"="revision"+1,"paused"=1,"updatedAt"=? WHERE "issueId"=?"#)
+    sqlx::query(r#"UPDATE "RecurringIssue" SET "revision"="revision"+1,"paused"=true,"updatedAt"=$1 WHERE "issueId"=$2"#)
         .bind(now_ms()).bind(issue_id).execute(tx.conn()).await.map_err(sql)?;
     Ok(())
 }
@@ -324,7 +324,7 @@ async fn worker_actor(tx: &mut WriteTx, team: &str, user: &str) -> DomainResult<
     let row: Option<(String, String, String, String)> = sqlx::query_as(
         r#"SELECT m."role",t."workspaceId",t."key",t."slug" FROM "Membership" m
         JOIN "User" u ON m."userId"=u."id" JOIN "Team" t ON t."id"=m."teamId"
-        WHERE m."teamId"=? AND u."id"=? AND u."disabled"=0 AND m."role"!='GUEST'"#,
+        WHERE m."teamId"=$1 AND u."id"=$2 AND u."disabled"=0 AND m."role"!='GUEST'"#,
     )
     .bind(team)
     .bind(user)
@@ -366,8 +366,8 @@ pub(crate) async fn execute(
     let rev = payload["revision"].as_i64().unwrap_or(-1);
     if kind == "issue.remind" {
         let (issue, user, note) = if let Some(id) = id {
-            let row:Option<(String,String,String)>=sqlx::query_as(r#"DELETE FROM "Reminder" WHERE "id"=? AND "revision"=? AND "remindAt"<=?
-                AND "issueId" IN (SELECT "id" FROM "Issue" WHERE "teamId"=?) RETURNING "issueId","userId","note""#)
+            let row:Option<(String,String,String)>=sqlx::query_as(r#"DELETE FROM "Reminder" WHERE "id"=$1 AND "revision"=$2 AND "remindAt"<=$3
+                AND "issueId" IN (SELECT "id" FROM "Issue" WHERE "teamId"=$4) RETURNING "issueId","userId","note""#)
                 .bind(id).bind(rev).bind(now).bind(team).fetch_optional(tx.conn()).await.map_err(sql)?;
             let Some(row) = row else { return Ok(()) };
             row
@@ -381,7 +381,7 @@ pub(crate) async fn execute(
         };
         let source: Option<(String, String, String, Option<String>)> = sqlx::query_as(
             r#"SELECT "title","visibility","creatorId","assigneeId" FROM "Issue"
-            WHERE "teamId"=? AND "id"=? AND "archivedAt" IS NULL"#,
+            WHERE "teamId"=$1 AND "id"=$2 AND "archivedAt" IS NULL"#,
         )
         .bind(team)
         .bind(&issue)
@@ -416,7 +416,7 @@ pub(crate) async fn execute(
     let id = id.ok_or_else(invalid)?;
     let rule = sqlx::query_as::<_, Rule>(
         r#"SELECT r.* FROM "RecurringIssue" r JOIN "Issue" i ON i."id"=r."issueId"
-        WHERE r."id"=? AND r."revision"=? AND r."paused"=0 AND r."nextAt"<=? AND i."teamId"=?"#,
+        WHERE r."id"=$1 AND r."revision"=$2 AND r."paused"=false AND r."nextAt"<=$3 AND i."teamId"=$4"#,
     )
     .bind(id)
     .bind(rev)
@@ -431,18 +431,18 @@ pub(crate) async fn execute(
         SELECT i."id",i."title",i."description",i."priority",i."projectId",
         (SELECT m."userId" FROM "Membership" m JOIN "User" u ON u."id"=m."userId" WHERE m."userId"=i."assigneeId" AND m."teamId"=i."teamId" AND u."disabled"=0)
         FROM "Issue" i JOIN "RecurringIssue" r ON r."issueId"=i."id"
-        WHERE r."id"=? AND i."teamId"=? AND i."archivedAt" IS NULL AND i."visibility"='TEAM'
+        WHERE r."id"=$1 AND i."teamId"=$2 AND i."archivedAt" IS NULL AND i."visibility"='TEAM'
         AND (i."projectId" IS NULL OR EXISTS (SELECT 1 FROM "Project" p WHERE p."id"=i."projectId" AND p."teamId"=i."teamId" AND p."archivedAt" IS NULL))"#)
         .bind(id).bind(team).fetch_optional(tx.conn()).await.map_err(sql)?;
     let (Some(actor), Some((source_id, title, description, priority, project_id, assignee_id))) =
         (actor, source)
     else {
-        sqlx::query(r#"UPDATE "RecurringIssue" SET "paused"=1,"revision"="revision"+1,"updatedAt"=? WHERE "id"=?"#)
+        sqlx::query(r#"UPDATE "RecurringIssue" SET "paused"=true,"revision"="revision"+1,"updatedAt"=$1 WHERE "id"=$2"#)
             .bind(now).bind(id).execute(tx.conn()).await.map_err(sql)?;
         return tx.commit().await;
     };
     let labels: Vec<String> =
-        sqlx::query_scalar(r#"SELECT "labelId" FROM "IssueLabel" WHERE "issueId"=?"#)
+        sqlx::query_scalar(r#"SELECT "labelId" FROM "IssueLabel" WHERE "issueId"=$1"#)
             .bind(source_id)
             .fetch_all(tx.conn())
             .await
@@ -463,7 +463,7 @@ pub(crate) async fn execute(
         },
     )
     .await?;
-    sqlx::query(r#"UPDATE "RecurringIssue" SET "lastIssueId"=?,"revision"="revision"+1,"paused"=?,"nextAt"=?,"updatedAt"=? WHERE "id"=?"#)
+    sqlx::query(r#"UPDATE "RecurringIssue" SET "lastIssueId"=$1,"revision"="revision"+1,"paused"=$2,"nextAt"=$3,"updatedAt"=$4 WHERE "id"=$5"#)
         .bind(created).bind(next.is_none()).bind(next.unwrap_or(rule.next_at)).bind(now).bind(id).execute(tx.conn()).await.map_err(sql)?;
     if let Some(next) = next {
         queue(&mut tx, &actor, "issue.repeat", id, rev + 1, next).await?;
@@ -505,7 +505,7 @@ mod tests {
             auth::{authenticate_session, register_user, resolve_team_actor},
             teams::{CreateTeamInput, create_team},
         };
-        let app = crate::AppServices::initialize_in_memory().await.unwrap();
+        let app = crate::AppServices::initialize_test().await.unwrap();
         let db = &app.db;
         let user = register_user(db, "Test", "scheduler@test.dev", "test-password")
             .await
@@ -558,7 +558,7 @@ mod tests {
         .unwrap();
         let id = &schedule["repeat"]["id"];
         let mut tx = db.begin_write().await.unwrap();
-        sqlx::query(r#"UPDATE "RecurringIssue" SET "anchor"=?,"nextAt"=?"#)
+        sqlx::query(r#"UPDATE "RecurringIssue" SET "anchor"=$1,"nextAt"=$2"#)
             .bind(now_ms() - 15 * 86400000)
             .bind(now_ms() - 15 * 86400000)
             .execute(tx.conn())
@@ -592,7 +592,7 @@ mod tests {
         let counts:(i64,i64,i64,i64)=sqlx::query_as(r#"SELECT
             (SELECT count(*) FROM "Issue" WHERE "priority"='HIGH'),
             (SELECT count(*) FROM "Notification" WHERE "type"='REMINDER' AND "body"='Prep'),
-            (SELECT count(*) FROM "BackgroundJob" WHERE "kind"='issue.repeat' AND json_extract("payload",'$.revision')=1),
+            (SELECT count(*) FROM "BackgroundJob" WHERE "kind"='issue.repeat' AND ("payload"::jsonb->>'revision')::bigint=1),
             (SELECT count(*) FROM "IssueActivity" WHERE "field"='created')"#).fetch_one(db.reader()).await.unwrap();
         assert_eq!(counts, (2, 1, 1, 2));
         let current = list(db, &actor, &issue.id).await.unwrap();
