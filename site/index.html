@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Verk — Local-first issue tracking for teams and coding agents</title>
+    <title>Verk — Desktop issue tracking for teams and coding agents</title>
     <meta
       name="description"
-      content="Download Verk Desktop for Windows, macOS, and Linux. Local-first Rust + SQLite issue tracker with built-in MCP server, OAuth 2.1, GraphQL, Yjs docs, and in-app updates."
+      content="Download Verk Desktop for Windows, macOS, and Linux. Track issues, plan cycles and work with coding agents. Learn how Verk uses Google sign-in for personal workspaces."
     />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
@@ -98,13 +98,17 @@
           </a>
 
           <h1 class="hero-title">
-            Local-first issue tracking for teams and coding agents.
+            Desktop issue tracking for teams and coding agents.
           </h1>
           <p class="hero-lead">
-            Powered by Rust, SQLite (WAL + FTS5), and Tauri 2. Every issue, board, cycle,
-            document, and customer request stays fast and private on your machine — with a
-            built-in MCP + OAuth 2.1 server on <code>127.0.0.1:23817</code> and automatic
-            in-app updates.
+            Plan cycles, track issues and share project context with coding agents.
+            Verk runs on your computer and includes a local MCP server.
+          </p>
+          <p class="hero-lead">
+            In builds with Google sign-in, personal workspaces use your PostgreSQL database
+            and private S3 bucket. Verk stores a workspace key in its hidden Google Drive
+            folder. You can also save an encrypted connection there to sign in on another device.
+            <a href="./privacy.html" style="color:var(--accent);text-decoration:underline">Privacy policy</a>
           </p>
 
           <div class="hero-cta">
@@ -124,7 +128,7 @@
             <a class="btn btn-secondary btn-lg" href="#download">All platforms</a>
           </div>
           <p class="hero-meta" id="hero-download-meta">
-            Free & MIT open source · No Docker or cloud account required · Direct from GitHub Releases
+            Free &amp; MIT open source · Direct from GitHub Releases
           </p>
 
           <!-- Product Showcase -->
@@ -169,7 +173,7 @@
           <div class="feature-grid">
             <article class="card">
               <div class="card-badge">Rust + SQLite</div>
-              <h3>Instant local-first storage</h3>
+              <h3>Local storage in v0.2.0</h3>
               <p>
                 Serialized WAL SQLite with sub-millisecond FTS5 full-text search, optimistic
                 concurrency, hot <code>VACUUM INTO</code> backups, and one-click upgrade rollback.
@@ -371,6 +375,7 @@
           <span>Verk · MIT License</span>
         </div>
         <div class="footer-links">
+          <a href="./privacy.html">Privacy policy</a>
           <a href="https://github.com/rejisterjack/verk" rel="noopener noreferrer" target="_blank">Repository</a>
           <a href="https://github.com/rejisterjack/verk/releases" rel="noopener noreferrer" target="_blank">All Releases</a>
           <a href="https://github.com/rejisterjack/verk/blob/main/docs/desktop-user-guide.md" rel="noopener noreferrer" target="_blank">User Guide</a>
