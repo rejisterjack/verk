@@ -39,6 +39,32 @@ test("a lost edit is replayed once after reconnect and converges with a peer", a
   await expect(editor).toHaveValue("Recovered " + original + " reviewed");
 });
 
+test("creating a document during a slow initial list keeps the editor open", async ({ page }) => {
+  const slug = await bootstrapTeam(page, "slowdocs");
+  let releaseList!: () => void;
+  const hold = new Promise<void>(resolve => { releaseList = resolve; });
+  let listStarted!: () => void;
+  const started = new Promise<void>(resolve => { listStarted = resolve; });
+  await page.route("**/api/teams/*/documents", async route => {
+    const response = await route.fetch();
+    listStarted();
+    await hold;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await page.goto(`/t/${slug}/docs`);
+    await started;
+    await page.getByLabel("New document title").fill("First notes");
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await expect(page.getByLabel("Document title", { exact: true })).toHaveValue("First notes");
+  } finally {
+    releaseList();
+  }
+  await page.unrouteAll({ behavior: "wait" });
+  await expect(page.getByText("Live sync")).toBeVisible();
+  await expect(page.getByRole("button", { name: /First notes/ })).toBeVisible();
+});
+
 test("document editor creates and updates a knowledge page", async ({ page }) => {
   const slug = await bootstrapTeam(page, "knowledge");
   await page.goto(`/t/${slug}/docs`);

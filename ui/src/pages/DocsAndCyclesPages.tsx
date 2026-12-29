@@ -200,11 +200,16 @@ export function DocsPage() {
         body: JSON.stringify({ title, body: tmpl.body(title) }),
       });
     },
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
+      // The initial list can still be in flight when the create request finishes.
+      const queryKey = ["documents", team.id];
+      await qc.cancelQueries({ queryKey, exact: true });
+      qc.setQueryData<{ documents: DocItem[] }>(queryKey, (old) => ({
+        documents: [res.document, ...(old?.documents ?? []).filter(d => d.id !== res.document.id)],
+      }));
       setNewTitle("");
       setParams({ document: res.document.id });
-      selectDoc(res.document);
-      void qc.invalidateQueries({ queryKey: ["documents", team.id] });
+      void qc.invalidateQueries({ queryKey });
       toast({ title: "Document created", description: res.document.title, tone: "success" });
     },
   });
