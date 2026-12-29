@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy policy — Verk Desktop</title>
+    <meta name="description" content="How Verk uses Google sign-in, stores workspace data and lets you remove saved connections." />
+    <link rel="icon" href="./assets/icon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+    <style>
+      .container { max-width: 700px; }
+      main { padding-block: 3.5rem 5rem; font-size: 16px; line-height: 1.7; }
+      h1 { font-size: clamp(2rem, 6vw, 3rem); line-height: 1.1; letter-spacing: -.04em; margin: .4rem 0 1.5rem; }
+      h2 { margin: 2rem 0 .5rem; font-size: 1.25rem; letter-spacing: -.02em; }
+      p, ul { margin: .65rem 0; }
+      li { margin-bottom: .6rem; }
+      main a, .topbar-inner > a:last-child { color: var(--accent); text-decoration: underline; text-underline-offset: .2em; }
+      aside { margin-top: 1rem; padding: 1rem; border-radius: 8px; background: var(--accent-soft); color: var(--accent-soft-foreground); }
+    </style>
+    <script>
+      if (matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark");
+    </script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="./"><img src="./assets/icon.svg" width="24" height="24" alt="" />Verk</a>
+        <a href="./">Back to Verk</a>
+      </div>
+    </header>
+    <main class="container">
+      <span class="eyebrow">Verk Desktop · 29 December 2026</span>
+      <h1>Privacy policy</h1>
+      <p>This policy covers Google sign-in and personal workspaces in Verk Desktop and its command-line client. Older, local-only builds do not use this Google connection.</p>
+      <h2>What Verk receives from Google</h2>
+      <p>Verk requests your Google account identifier, verified email address and basic profile. It uses your identifier to check that you own the workspace and uses your name and email for your workspace account. Verk stores those details in your PostgreSQL database. The Google access token stays in memory during setup or account changes.</p>
+      <h2>What Verk keeps in Google Drive</h2>
+      <p>The Drive permission covers only Verk’s hidden app-data folder. It gives Verk no access to your other Drive files. Verk reads and writes a workspace key, installation identifier and key version so your trusted devices can unlock encrypted storage settings and backups.</p>
+      <p>If you choose <strong>Remember my workspace across devices</strong>, Verk also saves an encrypted copy of your database URL, including its password, and your bucket name. On another device, Verk reads this connection after Google sign-in. You can replace or delete it.</p>
+      <aside><strong>Protect your Google account.</strong> The encrypted connection and the key needed to unlock it are in the same app-data folder. Anyone who obtains both could access your database and storage credentials. Leave this option off if you prefer to enter the connection details yourself.</aside>
+      <h2>Who processes your data</h2>
+      <p>Your desktop connects directly to Google, your PostgreSQL provider and your S3 provider. PostgreSQL holds workspace records and encrypted S3 credentials. Your bucket holds attachments. The operating system’s credential manager can remember the connection, workspace key and session on your device.</p>
+      <p>Verk does not sell Google user data or use it for advertising. Workspace members, agents and integrations you authorize may see account details and workspace content according to their permissions. Each provider applies its own retention and security practices to the data it processes.</p>
+      <h2>Retention and deletion</h2>
+      <ul>
+        <li>Sessions last up to 30 days. Revoke sessions under <strong>Account</strong>. Use <strong>Account → Infrastructure → Disconnect device</strong> to clear the saved login on that computer.</li>
+        <li>Use <strong>Account → Infrastructure → Remove from Drive</strong> to delete the saved connection. The workspace key remains available for recovery.</li>
+        <li>To stop Google access, revoke Verk in <a href="https://myaccount.google.com/connections">Google Account connections</a>. To erase the key and remaining app data, delete Verk’s hidden data in Google Drive settings. Export a recovery key first if you need future access to encrypted data.</li>
+        <li>Workspace records, account details, files and backups remain until you delete them or your provider’s retention rules remove them. Manage these copies through your database, bucket and backup locations. Removing Google access does not revoke database passwords or S3 keys. Rotate them with your providers if a device is lost.</li>
+      </ul>
+      <h2>Questions about your data</h2>
+      <p>Contact the developer at the support email shown on Verk’s Google consent screen. For security concerns, <a href="https://github.com/rejisterjack/verk/security/advisories/new">submit a private security report</a>. Keep passwords and recovery keys private.</p>
+    </main>
+  </body>
+</html>
