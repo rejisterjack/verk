@@ -368,3 +368,213 @@ async fn discovery_toolsets_resources_and_prompts_match_the_current_contract() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+#[test]
+fn shipped_skill_uses_live_mcp_tools_and_agent_parameters() {
+    let contract = mcp::tool_contract_snapshot();
+    let tools = contract["tools"].as_array().unwrap();
+    for doc in [
+        verk_services::skill_bundle::VERK_SKILL_MD,
+        verk_services::skill_bundle::VERK_SKILL_MCP_OPS,
+        verk_services::skill_bundle::VERK_SKILL_DOMAIN_MODEL,
+    ] {
+        for text in doc.split('`').skip(1).step_by(2) {
+            if text.contains('_') && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                assert!(
+                    tools.iter().any(|tool| tool["name"] == text),
+                    "Unknown skill tool {text}"
+                );
+            }
+            if let Some(profile) = text.strip_prefix("?tools=") {
+                assert!(
+                    mcp::toolset_counts()[profile].is_number(),
+                    "Unknown skill profile {profile}"
+                );
+            }
+        }
+    }
+    for name in ["heartbeat_claim", "release_claim", "submit_result"] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert!(
+            tool["inputSchema"]["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("claimToken"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn ambiguous_session_must_select_a_team_before_mcp_access() {
+    let (app, cookie, first) = authenticated_app().await;
+    let (status, _, body) = request(
+        &app,
+        "POST",
+        "/api/teams",
+        Some(&cookie),
+        Some(json!({"name":"Second product", "key":"SEC"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let second = serde_json::from_str::<Value>(&body).unwrap()["team"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for path in ["/api/mcp", "/api/mcp/readonly"] {
+        let (status, _, message) = request(
+            &app,
+            "POST",
+            path,
+            Some(&cookie),
+            Some(json!({"jsonrpc":"2.0","method":"tools/list","id":2})),
+        )
+        .await;
+        assert!(status.is_client_error());
+        assert!(message.contains("Choose a team"));
+    }
+    for team in [first, second] {
+        let endpoint = format!("/api/mcp/teams/{team}");
+        let response = rpc(
+            &app,
+            &endpoint,
+            &cookie,
+            1,
+            "tools/call",
+            Some(json!({"name":"whoami","arguments":{}})),
+        )
+        .await;
+        assert_eq!(response["result"]["structuredContent"]["teamId"], team);
+        let response = rpc(
+            &app,
+            &format!("{endpoint}?tools=readonly"),
+            &cookie,
+            1,
+            "tools/list",
+            None,
+        )
+        .await;
+        let tools = response["result"]["tools"].as_array().unwrap();
+        assert!(!tools.is_empty());
+        assert!(
+            tools
+                .iter()
+                .all(|t| t["annotations"]["readOnlyHint"] == true)
+        );
+    }
+}
+
+#[tokio::test]
+async fn lease_receipts_are_private_and_mcp_work_requires_interactive_review() {
+    let services = AppServices::initialize_test().await.unwrap();
+    let db = services.db.clone();
+    let app = build_router(services);
+    let (_, cookie, _) = request(
+        &app,
+        "POST",
+        "/api/auth/register",
+        None,
+        Some(json!({
+            "name":"Reviewer","email":"reviewer@verk.local","password":"password123"
+        })),
+    )
+    .await;
+    let cookie = cookie.unwrap();
+    let (_, _, body) = request(
+        &app,
+        "POST",
+        "/api/teams",
+        Some(&cookie),
+        Some(json!({"name":"Review","key":"REV"})),
+    )
+    .await;
+    let team = serde_json::from_str::<Value>(&body).unwrap()["team"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let endpoint = format!("/api/mcp/teams/{team}");
+    let run = |name: &str, arguments: Value| {
+        rpc(
+            &app,
+            &endpoint,
+            &cookie,
+            1,
+            "tools/call",
+            Some(json!({"name":name,"arguments":arguments})),
+        )
+    };
+    let issue = run(
+        "create_issue",
+        json!({"title":"Test webhook retries","status":"TODO"}),
+    )
+    .await;
+    let id = &issue["result"]["structuredContent"]["id"];
+    let args = json!({"issue":id,"agentName":"Test runner","idempotencyKey":"unique-execution-id"});
+    let claim = run("claim_issue", args.clone()).await;
+    let token = claim["result"]["structuredContent"]["claimToken"]
+        .as_str()
+        .unwrap();
+    let retry = run("claim_issue", args).await;
+    assert!(retry["result"]["structuredContent"]["claimToken"] == token);
+    let receipt: String = sqlx::query_scalar(
+        r#"SELECT result FROM "ToolIdempotencyKey" WHERE "teamId"=$1 AND tool='claim_issue'"#,
+    )
+    .bind(&team)
+    .fetch_one(db.reader())
+    .await
+    .unwrap();
+    assert!(!receipt.contains(token));
+    assert!(
+        !run("list_claims", json!({}))
+            .await
+            .to_string()
+            .contains(token)
+    );
+    let duplicate = run("claim_issue", json!({"issue":id})).await;
+    assert_eq!(duplicate["result"]["isError"], true);
+    let missing = run(
+        "submit_result",
+        json!({"issue":id,"summary":"Missing proof"}),
+    )
+    .await;
+    assert_eq!(missing["result"]["isError"], true);
+    let submitted=run("submit_result",json!({
+        "issue":id,"summary":"Implemented backoff","claimToken":token,"complete":true,"tests":"3 passed",
+        "testStatus":"passed","typecheckStatus":"passed","commit":"c".repeat(40),"branch":"fix/backoff",
+        "resultUrl":"https://example.invalid/pull/42","idempotencyKey":"one-result"
+    })).await;
+    let result = &submitted["result"]["structuredContent"];
+    assert_eq!(result["status"], "pending");
+    let result_id = result["resultId"].as_str().unwrap();
+    let history = run("list_results", json!({"issue":id})).await;
+    assert_eq!(
+        history["result"]["structuredContent"]["results"][0]["tests"],
+        "3 passed"
+    );
+    let path = format!("/api/teams/{team}/agent/results");
+    let (status, _, body) = request(
+        &app,
+        "GET",
+        &format!("{path}?issueId={}", id.as_str().unwrap()),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["results"][0]["status"],
+        "pending"
+    );
+    let (status, _, _) = request(
+        &app,
+        "POST",
+        &format!("{path}/{result_id}/review"),
+        Some(&cookie),
+        Some(json!({"decision":"accept"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        run("get_issue", json!({"issue":id})).await["result"]["structuredContent"]["status"],
+        "DONE"
+    );
+}

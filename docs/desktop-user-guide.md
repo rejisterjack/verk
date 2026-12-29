@@ -2,7 +2,9 @@
 
 Use the [PostgreSQL setup and recovery guide](cloud.md) for the Google sign-in, Drive key, private S3 bucket and database. Start the desktop app or use `verk login` followed by `verk serve`. The local API listens on 127.0.0.1 port 23817. Use `verk doctor` to check infrastructure and `verk diagnostics --output verk-diagnostics.zip` to export a redacted summary. Changes require connectivity.
 
-Use `verk setup-mcp --client cursor` to preview a client configuration. Supported profiles include cursor, claude, claude-code, codex, vscode, windsurf and postqode. Review the preview before using the optional `--write` switch. Prefer interactive OAuth. Protect any team key in the client's secret store. Use the [SDK guide](../sdk/README.md) for service calls.
+Open **Today** to review submitted work across products. Follow the [handoff guide](agent-quickstart.md) to connect a trusted repository, attach decisions and resume tasks.
+
+Use `verk setup-mcp --client cursor --team TEAM_ID` to preview a client configuration. Supported profiles include cursor, claude, claude-code, codex, vscode, windsurf and postqode. Review the preview before using the optional `--write` switch. Prefer interactive OAuth. Protect any team key in the client's secret store. Use the [SDK guide](../sdk/README.md) for service calls.
 
 For infrastructure recovery, create an encrypted archive with `verk backup --output workspace.verkbackup`. Restore only to a fresh database and an unused bucket following [the restore procedure](cloud.md#recovery-and-backups). For portable team content see [desktop workflows](desktop-workflows.md).
 

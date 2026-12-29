@@ -1,9 +1,11 @@
+import { statesByIssue, statusLocked, WorkState, type StatusData } from "../components/WorkState";
 import { IssueWindow } from "../components/IssueWindow";
 import { useKeyMap, keyLabel, editing } from "../lib/shortcuts";
 import { IssueHierarchy, DescriptionEditor } from "../components/IssueHierarchy";
 import { IssueCollaboration } from "../components/IssueCollaboration";
 import { IssueComposer } from "../components/IssueComposer";
 import { IssueDevelopmentPanel } from "../components/IssueDevelopmentPanel";
+import { DecisionControl, IssueHandoff } from "../components/IssueHandoff";
 import { IssueSchedule } from "../components/IssueSchedule";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
@@ -54,6 +56,21 @@ import {
 } from "../components/UI";
 
 const GROUP_ORDER = ["IN_PROGRESS", "TODO", "BACKLOG", "DONE", "CANCELLED"] as const;
+
+function activitySummary(field: string, value: string) {
+  switch (field) {
+    case "agentClaim": return `${value} claimed this issue`;
+    case "agentReleased": return `Released the claim for ${value}`;
+    case "agentProgress": return `Agent progress · ${value}`;
+    case "agentResult": return `Submitted for review · ${value}`;
+    case "agentReview": return `Reviewed submission · ${value}`;
+    case "decision": return `${value} a decision`;
+    case "status": return `Updated status to ${statusLabel(value)}`;
+    case "priority": return `Updated priority to ${priorityLabel(value)}`;
+    case "created": return "Created this issue";
+    default: return `Updated ${field.endsWith("Id") ? field.slice(0, -2) : field.replaceAll("_", " ")}`;
+  }
+}
 
 export function IssuesPage({ mode }: { mode: "list" | "board" }) {
   const { keys } = useKeyMap();
@@ -181,6 +198,16 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     };
   };
   const issuesQuery = useQuery(pageOptions(page));
+  // One team read for both views. Never infer review state from the coarse workflow status.
+  const overview = useQuery({
+    queryKey: ["today", team.id],
+    queryFn: ({ signal }) => apiFetch<StatusData>(`/api/teams/${team.id}/today`, { signal }),
+    refetchInterval: 30_000,
+    staleTime: 0,
+    retry: false,
+  });
+  const work = useMemo(() => statesByIssue(overview.isError ? undefined : overview.data), [overview.data, overview.isError]);
+  const locked = (id: string) => statusLocked(work.get(id));
 
   const more = (issuesQuery.data?.issues.length ?? 0) > 100;
   const issues = useMemo(() => issuesQuery.data?.issues.slice(0, 100) ?? [], [issuesQuery.data?.issues]);
@@ -209,6 +236,16 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
 
   const target = match ?? detailQuery.data?.issue;
   useEffect(() => {
+    // A review or agent claim can change status while the inspector stays open.
+    // Refresh clean records without resetting its tab or rebasing an unsaved draft.
+    if (selected && target?.id === selected.id && (issueId === selected.id || issueId === selected.identifier)) {
+      if (target.revision > selected.revision && !drafts.current.has(selected.id)) {
+        setSelected(target);
+        setEditTitle(target.title);
+        setEditDesc(target.description);
+      }
+      return;
+    }
     if (issueId === selected?.id) return;
     if (!issueId) {
       setSelected(null);
@@ -232,7 +269,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     setDescMode("write");
     setConflictBanner(null);
     setStatusMenuIssueId(null);
-  }, [issueId, target, selected?.id]);
+  }, [issueId, target, selected]);
   useEffect(() => {
     if (selected) inspector.current?.focus({ preventScroll: true });
   }, [selected?.id]);
@@ -356,6 +393,8 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         comments: Array<{
           id: string;
           body: string;
+          isDecision: boolean;
+          updatedAt: string;
           resolvedAt: string | null;
           createdAt: string;
           author: { name: string | null; email: string };
@@ -406,6 +445,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       setConflictBanner(null);
       setSelected((current) => (current?.id === res.issue.id ? res.issue : current));
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+      void qc.invalidateQueries({ queryKey: ["today", team.id] });
       toast({
         title: `${res.issue.identifier} moved to ${statusLabel(res.issue.status)}`,
         tone: "default",
@@ -416,6 +456,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       const msg = userMessage(err);
       toast({ title: "Couldn’t move issue", description: msg, tone: "warning" });
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+      void qc.invalidateQueries({ queryKey: ["today", team.id] });
     },
   });
 
@@ -429,6 +470,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     onSuccess: (res) => {
       setSelected((current) => (current?.id === res.issue.id ? res.issue : current));
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+      void qc.invalidateQueries({ queryKey: ["today", team.id] });
     },
     onError: (err) => {
       toast({
@@ -437,6 +479,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         tone: "warning",
       });
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+      void qc.invalidateQueries({ queryKey: ["today", team.id] });
     },
   });
 
@@ -452,12 +495,14 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       drafts.current.delete(res.issue.id);
       setSelected((current) => (current?.id === res.issue.id ? res.issue : current));
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+      void qc.invalidateQueries({ queryKey: ["today", team.id] });
       toast({ title: `Saved ${res.issue.identifier}`, tone: "success", durationMs: 2000 });
     },
     onError: (err) => {
       const msg = userMessage(err);
       setConflictBanner(msg);
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+      void qc.invalidateQueries({ queryKey: ["today", team.id] });
     },
   });
 
@@ -471,6 +516,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       const count = checkedIds.length;
       setCheckedIds([]);
       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+      void qc.invalidateQueries({ queryKey: ["today", team.id] });
       toast({
         title: `Updated ${count} issue${count === 1 ? "" : "s"}`,
         description: vars.action === "delete" ? "Moved to Recently deleted" : "Your changes were saved.",
@@ -559,7 +605,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     setDropStatus(null);
     if (!id || id !== dragIssueId || team.role === "GUEST") return;
     const issue = issues.find((i) => i.id === id);
-    if (!issue || issue.archivedAt || issue.status === targetStatus || (lane && issue.priority !== lane))
+    if (!issue || locked(issue.id) || issue.archivedAt || issue.status === targetStatus || (lane && issue.priority !== lane))
       return;
     moveMut.mutate({ issue, status: targetStatus });
   };
@@ -818,6 +864,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
               }
               setConflictBanner(null);
               void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+              void qc.invalidateQueries({ queryKey: ["today", team.id] });
             }}
             size="xs"
             variant="secondary"
@@ -828,6 +875,12 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         </div>
       )}
 
+      {overview.isError && (
+        <div className="flex flex-wrap items-center gap-2 bg-warning-soft px-4 py-2 text-[12px] text-warning-soft-foreground" role="alert">
+          Agent and dependency status is unavailable.
+          <Button size="xs" onClick={() => void overview.refetch()}>Retry status</Button>
+        </div>
+      )}
       {/* Main Content + Inspector Split */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
@@ -980,6 +1033,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                 <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
                                   <button
                                     aria-label={`Change status for ${issue.identifier}`}
+                                    disabled={locked(issue.id)}
                                     className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-default"
                                     onClick={() => setStatusMenuIssueId(menuOpen ? null : issue.id)}
                                     title={`Status: ${statusLabel(issue.status)}`}
@@ -1029,6 +1083,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                   >
                                     {issue.title}
                                   </button>
+                                  <WorkState compact state={work.get(issue.id)} />
                                   {issue.archivedAt && (
                                     <Badge mono tone="neutral">
                                       Archived
@@ -1144,7 +1199,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                           ? "border-accent ring-1 ring-accent/30"
                                           : "border-separator hover:border-foreground/25 hover:shadow-popover"
                                     }`}
-                                    draggable={team.role !== "GUEST" && !issue.archivedAt}
+                                    draggable={team.role !== "GUEST" && !issue.archivedAt && !locked(issue.id)}
                                     onClick={() => openDetail(issue)}
                                     onDragEnd={() => {
                                       setDragIssueId(null);
@@ -1164,6 +1219,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                     >
                                       {issue.title}
                                     </button>
+                                    <WorkState state={work.get(issue.id)} />
                                     {issue.labels?.length > 0 && (
                                       <div className="mt-2 flex flex-wrap gap-1">
                                         {issue.labels.slice(0, 3).map((lbl) => (
@@ -1182,7 +1238,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                     )}
                                     <div className="mt-2.5 flex items-center justify-between text-[11px] text-muted">
                                       <select
-                                        disabled={team.role === "GUEST" || !!issue.archivedAt}
+                                        disabled={team.role === "GUEST" || !!issue.archivedAt || locked(issue.id)}
                                         aria-label={`Move ${issue.identifier}`}
                                         className="max-w-32 rounded-md bg-surface px-1 py-1"
                                         value={issue.status}
@@ -1249,6 +1305,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                       });
                       closeDetail();
                       void qc.invalidateQueries({ queryKey: ["issues", team.id] });
+                      void qc.invalidateQueries({ queryKey: ["today", team.id] });
                     } catch (error) {
                       reportError(error);
                     }
@@ -1320,6 +1377,18 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                 value={editTitle}
               />
 
+              <WorkState state={work.get(selected.id)} />
+              {locked(selected.id) && <p className="mt-1 text-[12px] text-muted">Release the active claim or review the submission to change this status.</p>}
+              {team.role !== "GUEST" && (
+                <IssueHandoff
+                  key={"handoff-" + selected.id}
+                  team={team}
+                  issue={selected}
+                  dirty={editTitle !== selected.title || editDesc !== selected.description || Boolean(commentText.trim())}
+                  decisions={commentsQuery.data?.comments.filter(c => c.isDecision).length ?? 0}
+                />
+              )}
+
               {/* Properties Grid */}
               <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-separator bg-overlay p-3 text-[12px]">
                 <label className="flex flex-col gap-1">
@@ -1328,6 +1397,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                     <StatusIcon size={13} status={selected.status} />
                     <select
                       className="h-6 flex-1 rounded-md border border-separator bg-field-background px-1.5 text-[12px] text-foreground focus:border-accent focus:outline-none"
+                      disabled={locked(selected.id) || team.role === "GUEST"}
                       onChange={(e) => moveMut.mutate({ issue: selected, status: e.target.value })}
                       value={selected.status}
                     >
@@ -1517,7 +1587,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                               >
                                 {c.resolvedAt ? "Unresolve" : "Resolve"}
                               </button>
-                              <button
+                              {!c.isDecision && <button
                                 className="text-muted hover:text-danger"
                                 onClick={async () => {
                                   try {
@@ -1534,7 +1604,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                 type="button"
                               >
                                 Delete
-                              </button>
+                              </button>}
                             </div>
                           </div>
                           <div
@@ -1543,6 +1613,16 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                             }`}
                           >
                             {c.body}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1">
+                            {c.isDecision && (
+                              <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent-soft-foreground">
+                                Pinned decision
+                              </span>
+                            )}
+                            {team.role !== "GUEST" && !selected.archivedAt && (
+                              <DecisionControl teamId={team.id} issueId={selected.id} comment={c} />
+                            )}
                           </div>
                         </div>
                       );
@@ -1634,11 +1714,8 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                               {formatRelativeTime(a.createdAt)}
                             </span>
                           </div>
-                          <div className="mt-0.5 text-[11px] text-muted">
-                            Updated{" "}
-                            {a.field.endsWith("Id") ? a.field.slice(0, -2) : a.field.replaceAll("_", " ")}
-                            {a.field === "status" && a.toValue && ` to ${statusLabel(a.toValue)}`}
-                            {a.field === "priority" && a.toValue && ` to ${priorityLabel(a.toValue)}`}
+                          <div className="mt-0.5 whitespace-pre-wrap text-[12px] text-muted [overflow-wrap:anywhere]">
+                            {activitySummary(a.field, a.toValue)}
                           </div>
                         </div>
                       </div>

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -68,9 +68,29 @@ test("the actual installer preflight refuses incomplete credentials before stamp
     expect(configAfter.bundle.createUpdaterArtifacts).toBe(true);
     expect(configAfter.plugins.updater.pubkey).toBe("fixture");
     expect(configAfter.bundle.targets).toContain("msi");
+    expect(configAfter.bundle.targets).toContain("app");
     expect(run({ RELEASE_VERSION: "0.3.0-beta.1" }).exitCode).toBe(0);
     const beta = JSON.parse(readFileSync(join(dir, "crates/desktop/tauri.conf.json"), "utf8"));
-    expect(beta.bundle.targets).toEqual(["nsis", "dmg", "appimage", "deb"]);
+    expect(beta.bundle.targets).toEqual(["nsis", "dmg", "appimage", "deb", "app"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("collect only Verk packages and their signatures from Tauri bundle directories", () => {
+  const dir = mkdtempSync(join(tmpdir(), "verk-bundle-"));
+  try {
+    const root = join(dir, "target/release/bundle");
+    mkdirSync(root, { recursive: true });
+    const packages = ["Verk_0.3.0-beta.1_amd64.AppImage", "Verk_0.3.0-beta.1_amd64.deb",
+      "Verk_0.3.0-beta.1_x64-setup.exe", "Verk_0.3.0_universal.dmg", "Verk.app.tar.gz",
+      "Verk_0.3.0_x64_en-US.msi"];
+    const expected = packages.flatMap(name => [name, name + ".sig"]);
+    for (const file of [...expected, "linuxdeploy-07333c6-x86_64.AppImage",
+      "linuxdeploy-plugin-appimage.AppImage", "data.tar.gz", "control.tar.gz", "orphan.sig"])
+      writeFileSync(join(root, file), "fixture");
+    expect(execute(build, "Collect release artifacts", dir, {}).exitCode).toBe(0);
+    expect(readdirSync(join(dir, "release-stage")).sort()).toEqual(expected.sort());
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

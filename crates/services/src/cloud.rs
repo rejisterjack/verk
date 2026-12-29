@@ -345,15 +345,22 @@ mod tests {
             .put("teams/sample/example.bin", b"preserved")
             .await
             .unwrap();
-        // Recreate the first schema to exercise the automatic pre-migration backup.
-        sqlx::query("DROP FUNCTION invalidate() CASCADE")
-            .execute(first.db.reader())
-            .await
-            .unwrap();
-        sqlx::query("DELETE FROM _verk_migrations WHERE version=2")
-            .execute(first.db.reader())
-            .await
-            .unwrap();
+        // Reconstruct the previous release inside this empty fixture. A gap in
+        // migration history is corruption, not a valid upgrade starting point.
+        sqlx::raw_sql(
+            r#"
+            DROP TABLE "ProductDecision", "TaskPlan", "AgentSession";
+            DROP TABLE "AgentAcceptancePolicy";
+            ALTER TABLE "AgentClaim" DROP COLUMN "issueRevision", DROP COLUMN "contextHash", DROP COLUMN "overrideReason";
+            DROP TABLE "AgentResultReview", "AgentResult";
+            ALTER TABLE "AgentClaim" DROP COLUMN "claimId", DROP COLUMN "tokenHash", DROP COLUMN "agentName";
+            ALTER TABLE "Comment" DROP COLUMN "isDecision";
+            DELETE FROM _verk_migrations WHERE version >= 6;
+            "#,
+        )
+        .execute(first.db.reader())
+        .await
+        .unwrap();
         assert!(first.db.upgrade_pending().await.unwrap());
         assert!(first.db.initialize_schema().await.is_err());
         let mut wrong = req(None);

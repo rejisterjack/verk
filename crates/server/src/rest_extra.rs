@@ -118,6 +118,32 @@ pub async fn comment_patch(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
+    if let Some(flag) = body.get("isDecision") {
+        let pinned = flag
+            .as_bool()
+            .filter(|_| body.get("body").is_none())
+            .ok_or_else(|| {
+                verk_domain::DomainError::validation(
+                    "Set isDecision to true or false separately from editing a comment",
+                )
+            })?;
+        let updated_at = body["updatedAt"]
+            .as_str()
+            .and_then(verk_domain::parse_iso_to_ms)
+            .ok_or_else(|| {
+                verk_domain::DomainError::validation("The original comment updatedAt is required")
+            })?;
+        return Ok(Json(
+            verk_services::issues_extra::set_comment_decision(
+                &services.db,
+                &actor,
+                &comment_id,
+                pinned,
+                updated_at,
+            )
+            .await?,
+        ));
+    }
     Ok(Json(
         update_comment(
             &services.db,
@@ -757,4 +783,72 @@ pub async fn document_markdown(
         content,
     )
         .into_response())
+}
+
+#[derive(Deserialize)]
+pub struct MemoryQuery {
+    issue: Option<String>,
+}
+
+pub async fn memory_list(
+    State(s): State<AppServices>,
+    Path(team): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<MemoryQuery>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&s, &headers, &team, Role::Member).await?;
+    Ok(Json(
+        verk_services::memory::list(&s.db, &actor, q.issue.as_deref()).await?,
+    ))
+}
+pub async fn memory_propose(
+    State(s): State<AppServices>,
+    Path(team): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<verk_services::memory::Proposal>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&s, &headers, &team, Role::Member).await?;
+    Ok(Json(
+        verk_services::memory::propose(&s.db, &actor, body).await?,
+    ))
+}
+pub async fn memory_review(
+    State(s): State<AppServices>,
+    Path((team, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<verk_services::memory::Review>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&s, &headers, &team, Role::Admin).await?;
+    Ok(Json(
+        verk_services::memory::review(&s.db, &actor, &id, body).await?,
+    ))
+}
+pub async fn memory_plan(
+    State(s): State<AppServices>,
+    Path(team): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<verk_services::memory::Plan>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&s, &headers, &team, Role::Member).await?;
+    Ok(Json(
+        verk_services::memory::plan(&s.db, &actor, body).await?,
+    ))
+}
+pub async fn memory_apply(
+    State(s): State<AppServices>,
+    Path((team, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<verk_services::memory::Review>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&s, &headers, &team, Role::Admin).await?;
+    Ok(Json(
+        verk_services::memory::apply_plan(
+            &s.db,
+            &actor,
+            &id,
+            &body.action,
+            s.config.webhook_allow_private,
+        )
+        .await?,
+    ))
 }

@@ -74,7 +74,7 @@ for (const fresh of [true, false]) {
       await page.getByRole("button",{name:"Finish setup"}).click();
       await expect(page.getByRole("heading",{name:"Create your first team"})).toBeVisible();
     } else {
-      await expect(page).toHaveURL(/\/t\/demo\/issues$/);
+      await expect(page).toHaveURL(/\/t\/demo\/today$/);
     }
     expect(connects).toBe(fresh ? 2 : 1);
     expect(errors).toEqual([]);
@@ -108,7 +108,7 @@ test("a saved profile opens on Google sign-in without connection fields", async 
   });
   await page.goto("/#verk-setup=" + "a".repeat(64));
   await page.getByRole("button",{name:"Continue with Google"}).click();
-  await expect(page).toHaveURL(/\/t\/demo\/issues$/);
+  await expect(page).toHaveURL(/\/t\/demo\/today$/);
   expect(restores).toBe(1);
   await expect(page.getByLabel("PostgreSQL URL")).toHaveCount(0);
 });
@@ -201,4 +201,68 @@ test("manual sign-in bypasses a saved profile without replacing it", async ({pag
   await page.getByRole("button",{name:/enter connection details manually/}).click();
   await expect(page.getByLabel("PostgreSQL URL")).toHaveValue("");
   await expect(page.getByLabel("Remember my workspace across devices")).not.toBeChecked();
+});
+
+test("disposable preview hands work off between agents without a workspace", async ({ page }) => {
+  const calls: string[] = [];
+  await page.route("**/api/setup/**", route => {
+    calls.push(route.request().method());
+    return route.fulfill({ json: { saved: false } });
+  });
+  await page.goto("/#verk-setup=" + "d".repeat(64));
+  const preview = page.getByRole("button", {name: /Try a sample workspace/});
+  await preview.click();
+  await checkSetup(page);
+  const handoff = page.getByRole("button", {name: "Simulate handoff"});
+  await handoff.click();
+  const submit = page.getByRole("button", {name: "Simulate submission"});
+  await submit.click();
+  await page.getByLabel("Feedback for the next run").fill("Cover 4xx responses");
+  await page.getByRole("button", {name: "Request changes"}).click();
+  await page.getByRole("combobox", {name: "Agent"}).selectOption("Claude Code");
+  await handoff.click();
+  await expect(page.getByText(/Cover 4xx responses/)).toBeVisible();
+  await submit.click();
+  await expect(page.getByText(/Claude Code · Example report/)).toBeVisible();
+  await page.getByRole("button", {name: "Accept result"}).click();
+  await page.getByRole("button", {name: "Exit to setup"}).click();
+  await preview.click();
+  await expect(handoff).toBeVisible();
+  expect(calls.every(method => method === "GET")).toBe(true);
+});
+
+test("device tasks survive reopening and a conflicting save preserves the draft", async ({page})=>{
+  const ticket="b".repeat(64);
+  await page.route("**/api/setup/**",route=>route.fulfill({json:{saved:false}}));
+  await page.addInitScript(()=>{
+    let board={revision:0,items:[]};
+    Object.defineProperty(window,"__TAURI_INTERNALS__",{value:{
+      transformCallback:()=>1,unregisterCallback:()=>{},metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},
+      invoke:async (command:string,args?:{update?:typeof board})=>{
+        if(command!=="device_board")return null;
+        if(args?.update){
+          if(board.revision) throw Error("Device work changed in another window.");
+          board={...args.update,revision:1};
+        }
+        return {board,keyring:true};
+      },
+    }});
+  });
+  await page.goto("/#verk-setup="+ticket);
+  const open=page.getByRole("button",{name:/Start on this device/});
+  await expect(open).toBeVisible();
+  await open.click();
+  await page.getByLabel("Product",{exact:true}).fill("Payments");
+  await page.getByLabel("Task title").fill("Retry webhook");
+  await page.getByLabel("Decisions").fill("Use idempotency keys");
+  await page.getByRole("button",{name:"Save task"}).click();
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  await checkSetup(page);
+  await page.getByRole("button",{name:"Connect a workspace"}).click();
+  await open.click();
+  await expect(page.getByLabel("Decisions")).toHaveValue("Use idempotency keys");
+  await page.getByLabel("Task title").fill("New unsaved version");
+  await page.getByRole("button",{name:"Save task"}).click();
+  await expect(page.getByRole("alert")).toContainText("another window");
+  await expect(page.getByLabel("Task title")).toHaveValue("New unsaved version");
 });

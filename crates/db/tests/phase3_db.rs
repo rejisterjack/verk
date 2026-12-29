@@ -28,11 +28,47 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
         .collect();
     assert_eq!(
         core_tables.len(),
-        197,
-        "Expected 139 reference tables, 39 desktop additions through migration 0023, 11 GitHub desktop tables, 7 multi-provider SCM tables and workspace entitlement history"
+        203,
+        "Expected 139 reference tables, 39 desktop additions through migration 0023, 11 GitHub desktop tables, 7 multi-provider SCM tables, workspace entitlement history, 2 agent handoff tables, acceptance policy, sessions, product decisions and task plans"
     );
 
     let required_columns: &[(&str, &[&str])] = &[
+        (
+            "AgentAcceptancePolicy",
+            &["teamId", "revision", "settings", "reason"],
+        ),
+        (
+            "AgentSession",
+            &["resultId", "issueId", "teamId", "progress"],
+        ),
+        (
+            "ProductDecision",
+            &["teamId", "issueId", "sourceRevision", "replacesId"],
+        ),
+        ("TaskPlan", &["teamId", "issueId"]),
+        (
+            "AgentClaim",
+            &["claimId", "agentName", "tokenHash", "leaseExpiresAt"],
+        ),
+        (
+            "AgentResult",
+            &[
+                "id",
+                "teamId",
+                "issueId",
+                "agentUserId",
+                "summary",
+                "tests",
+                "resultUrl",
+                "issueRevision",
+                "submittedAt",
+            ],
+        ),
+        (
+            "AgentResultReview",
+            &["resultId", "reviewerId", "decision", "note", "reviewedAt"],
+        ),
+        ("Comment", &["isDecision"]),
         (
             "WorkspaceEntitlementChange",
             &["sequence", "workspaceId", "actorId", "limits", "createdAt"],

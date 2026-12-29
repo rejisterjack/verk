@@ -110,6 +110,15 @@ pub async fn register_oauth_client(
     name: &str,
     redirect_uris: Vec<String>,
 ) -> DomainResult<Value> {
+    if redirect_uris.len() > 32
+        || redirect_uris
+            .iter()
+            .any(|uri| !crate::oauth_and_privacy::valid_callback(uri))
+    {
+        return Err(DomainError::validation(
+            "Use an HTTPS callback or a loopback HTTP listener with a port.",
+        ));
+    }
     if redirect_uris.is_empty() {
         return Err(DomainError::validation(
             "At least one redirect_uri is required",

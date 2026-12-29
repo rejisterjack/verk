@@ -262,6 +262,112 @@ pub async fn recover_deleted_issue(
 
 // --- Comment edit / delete / resolve ---
 
+async fn comment_issue(
+    db: &Database,
+    actor: &TeamActor,
+    comment_id: &str,
+) -> DomainResult<crate::issues::IssueDto> {
+    actor.principal.require_scope("issues:write")?;
+    let issue_id: String = sqlx::query_scalar(r#"SELECT "issueId" FROM "Comment" WHERE id=$1"#)
+        .bind(comment_id)
+        .fetch_optional(db.reader())
+        .await
+        .map_err(|e| DomainError::Internal(e.to_string()))?
+        .ok_or_else(|| DomainError::not_found("Comment not found"))?;
+    get_issue(db, actor, &issue_id).await
+}
+
+/// Only an interactive member can promote discussion into a pinned decision.
+/// Require the exact version they saw, even if the comment author is an agent.
+pub async fn set_comment_decision(
+    db: &Database,
+    actor: &TeamActor,
+    comment_id: &str,
+    pinned: bool,
+    updated_at: i64,
+) -> DomainResult<Value> {
+    assert_role(actor.role, Role::Member)?;
+    if actor.principal.via != verk_domain::AuthVia::Session {
+        return Err(DomainError::forbidden("Sign in to mark a decision"));
+    }
+    let issue = comment_issue(db, actor, comment_id).await?;
+    let mut tx = db.begin_write().await?;
+    // A changed requirement invalidates a pending submission. Lock the issue
+    // first, in the same order as claim and review transactions.
+    let revision: i64 = sqlx::query_scalar(
+        r#"UPDATE "Issue" SET revision=revision+1,"updatedAt"=$1
+            WHERE id=$2 AND "teamId"=$3 AND revision=$4 AND "archivedAt" IS NULL
+              AND NOT EXISTS (SELECT 1 FROM "IssueDeletion" WHERE "issueId"=$2 AND "purgedAt" IS NULL)
+            RETURNING revision"#,
+    )
+    .bind(now_ms())
+    .bind(&issue.id)
+    .bind(&actor.team_id)
+    .bind(issue.revision)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?
+    .ok_or_else(|| DomainError::conflict("Issue changed. Refresh and check the latest requirements.", None))?;
+    let changed: i64 = sqlx::query_scalar(
+        r#"UPDATE "Comment" SET "isDecision"=$1, "updatedAt"=GREATEST($2,"updatedAt"+1)
+           WHERE "id"=$3 AND "issueId"=$4 AND "updatedAt"=$5 AND "isDecision"<>$1
+           RETURNING "updatedAt""#,
+    )
+    .bind(i64::from(pinned))
+    .bind(now_ms())
+    .bind(comment_id)
+    .bind(&issue.id)
+    .bind(updated_at)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?
+    .ok_or_else(|| {
+        DomainError::conflict(
+            "Comment changed. Check the latest text and try again.",
+            None,
+        )
+    })?;
+    sqlx::query(
+        r#"INSERT INTO "IssueActivity" (id,"issueId","actorId",field,"toValue","createdAt")
+           VALUES ($1,$2,$3,'decision',$4,$5)"#,
+    )
+    .bind(new_id())
+    .bind(&issue.id)
+    .bind(&actor.principal.user_id)
+    .bind(if pinned { "Pinned" } else { "Unpinned" })
+    .bind(changed)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    tx.commit().await?;
+    Ok(
+        json!({"id":comment_id, "issueId":issue.id, "revision":revision,"isDecision":pinned,"updatedAt":ms_to_iso(changed)}),
+    )
+}
+
+pub async fn recent_decisions(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
+    actor.principal.require_scope("issues:read")?;
+    assert_role(actor.role, Role::Member)?;
+    let rows: Vec<(String,String,i64,String,String,i64)> = sqlx::query_as(
+        r#"SELECT c.id,i.id,i.number,i.title,left(c.body,1200),c."updatedAt"
+           FROM "Comment" c JOIN "Issue" i ON i.id=c."issueId"
+           WHERE c."isDecision"=1 AND i."teamId"=$1 AND i."archivedAt" IS NULL
+             AND (i.visibility <> 'RESTRICTED' OR $2 OR i."creatorId"=$3 OR i."assigneeId"=$3)
+             AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL)
+           ORDER BY c."updatedAt" DESC,c.id LIMIT 25"#,
+    )
+    .bind(&actor.team_id)
+    .bind(actor.role >= Role::Admin)
+    .bind(&actor.principal.user_id)
+    .fetch_all(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    Ok(rows.into_iter().map(|(id,issue_id,number,title,body,updated)| json!({
+        "id":id, "issueId":issue_id, "identifier":verk_domain::format_issue_key(&actor.team_key, number),
+        "title":title,"body":body,"updatedAt":ms_to_iso(updated)
+    })).collect())
+}
+
 pub async fn update_comment(
     db: &Database,
     actor: &TeamActor,
@@ -272,13 +378,15 @@ pub async fn update_comment(
     if clean.is_empty() {
         return Err(DomainError::validation("Comment body cannot be empty"));
     }
+    let issue = comment_issue(db, actor, comment_id).await?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;
+    crate::issues::guard_issue_tx(&mut tx, &issue.id, &actor.team_id, issue.revision).await?;
     let res = sqlx::query(
         r#"
         UPDATE "Comment"
-        SET "body" = $1, "editedAt" = $2, "updatedAt" = $3
-        WHERE "id" = $4 AND ("authorId" = $5 OR $6 >= 2)
+        SET "body" = $1, "editedAt" = $2, "updatedAt" = GREATEST($3,"updatedAt"+1)
+        WHERE "id" = $4 AND ("authorId" = $5 OR $6 >= 2) AND "isDecision"=0 AND "issueId"=$7
         "#,
     )
     .bind(clean)
@@ -287,6 +395,7 @@ pub async fn update_comment(
     .bind(comment_id)
     .bind(&actor.principal.user_id)
     .bind(actor.role.rank() as i64)
+    .bind(&issue.id)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -302,12 +411,15 @@ pub async fn delete_comment(
     actor: &TeamActor,
     comment_id: &str,
 ) -> DomainResult<()> {
+    let issue = comment_issue(db, actor, comment_id).await?;
     let mut tx = db.begin_write().await?;
+    crate::issues::guard_issue_tx(&mut tx, &issue.id, &actor.team_id, issue.revision).await?;
     let res =
-        sqlx::query(r#"DELETE FROM "Comment" WHERE "id" = $1 AND ("authorId" = $2 OR $3 >= 2)"#)
+        sqlx::query(r#"DELETE FROM "Comment" WHERE "id" = $1 AND ("authorId" = $2 OR $3 >= 2) AND "isDecision"=0 AND "issueId"=$4"#)
             .bind(comment_id)
             .bind(&actor.principal.user_id)
             .bind(actor.role.rank() as i64)
+            .bind(&issue.id)
             .execute(tx.conn())
             .await
             .map_err(|e| DomainError::Internal(e.to_string()))?;
@@ -324,15 +436,18 @@ pub async fn resolve_comment(
     comment_id: &str,
     resolved: bool,
 ) -> DomainResult<Value> {
+    let issue = comment_issue(db, actor, comment_id).await?;
     let now = now_ms();
     let mut tx = db.begin_write().await?;
+    crate::issues::guard_issue_tx(&mut tx, &issue.id, &actor.team_id, issue.revision).await?;
     sqlx::query(
-        r#"UPDATE "Comment" SET "resolvedAt" = $1, "resolvingUserId" = $2, "updatedAt" = $3 WHERE "id" = $4"#,
+        r#"UPDATE "Comment" SET "resolvedAt" = $1, "resolvingUserId" = $2, "updatedAt" = GREATEST($3,"updatedAt"+1) WHERE "id" = $4 AND "issueId"=$5"#,
     )
     .bind(resolved.then_some(now))
     .bind(resolved.then_some(actor.principal.user_id.as_str()))
     .bind(now)
     .bind(comment_id)
+    .bind(&issue.id)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;

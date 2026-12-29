@@ -20,6 +20,16 @@
     "updater:allow-check",
     "updater:allow-download",
     "updater:allow-install",
-    "allow-install-verk-skill"
+    "allow-install-verk-skill",
+    "allow-device-board",
+    "allow-rollback-mcp-client",
+    "allow-deliver-mcp-callback",
+    "allow-repository-select",
+    "allow-repository-list",
+    "allow-repository-bind",
+    "allow-start-native-run",
+    "allow-native-runs",
+    "allow-submit-native-run",
+    "allow-cancel-native-run"
   ]
 }

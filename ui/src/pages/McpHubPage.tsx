@@ -1,3 +1,5 @@
+import { DeviceBoard } from "../components/DeviceBoard";
+import { RepositoryPanel } from "../components/NativeLaunch";
 import { useMemo, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -71,7 +73,7 @@ const AGENT_CLIENTS: AgentClientCard[] = [
     id: "codex",
     name: "Codex",
     tagline: "OpenAI Codex CLI & IDE agent with automatic OAuth discovery",
-    configPath: "~/.codex/mcp.json",
+    configPath: "~/.codex/config.toml",
     skillTarget: "codex",
   },
   {
@@ -111,6 +113,7 @@ export function McpHubPage() {
   const { toast } = useToast();
   const reportError = useReportError();
 
+  const [repositoryClient, setRepositoryClient] = useState("codex");
   const [profile, setProfile] = useState<McpProfile>("full");
   const [toolFilter, setToolFilter] = useState("");
   const [probeState, setProbeState] = useState<{
@@ -118,14 +121,16 @@ export function McpHubPage() {
     toolCount: number;
     latencyMs: number;
   } | null>(null);
+  const [device, setDevice] = useState(false);
   const [probing, setProbing] = useState(false);
   const [installNotes, setInstallNotes] = useState<Record<string, string>>({});
   const [skillNote, setSkillNote] = useState<string | null>(null);
 
   const origin = window.location.origin;
-  const mcpUrl = `${origin}/api/mcp`;
-  const mcpReadonlyUrl = `${origin}/api/mcp/readonly`;
-  const mcpLinearUrl = `${origin}/api/mcp?tools=linear`;
+  const teamPath = `/api/mcp/teams/${team.id}`;
+  const mcpUrl = origin + teamPath;
+  const mcpReadonlyUrl = `${mcpUrl}?tools=readonly`;
+  const mcpLinearUrl = `${mcpUrl}?tools=linear`;
 
   const mcpSnippet = useMemo(
     () =>
@@ -145,15 +150,13 @@ export function McpHubPage() {
 
   const connectedAppsQ = useQuery({
     queryKey: ["connected-apps"],
+    refetchInterval: 30000,
     queryFn: () => apiFetch<{ apps: ConnectedApp[] }>("/api/account/connected-apps"),
   });
 
-  const toolsEndpoint =
-    profile === "readonly"
-      ? "/api/mcp/readonly"
-      : profile === "linear"
-        ? "/api/mcp?tools=linear"
-        : "/api/mcp";
+  const lastUsed = connectedAppsQ.data?.apps.filter(a=>a.teamSlug===team.slug && a.lastUsedAt)
+    .sort((a,b)=>Date.parse(b.lastUsedAt!)-Date.parse(a.lastUsedAt!))[0];
+  const toolsEndpoint = profile === "full" ? teamPath : `${teamPath}?tools=${profile}`;
 
   const toolsQ = useQuery({
     queryKey: ["mcp-tools-catalog", toolsEndpoint],
@@ -181,11 +184,16 @@ export function McpHubPage() {
     setProbing(true);
     const start = performance.now();
     try {
-      const res = await apiFetch<{ result?: { tools?: McpTool[] } }>("/api/mcp", {
+      const res = await apiFetch<{ result?: { tools?: McpTool[] } }>(toolsEndpoint, {
         method: "POST",
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       });
       const tools = res.result?.tools ?? [];
+      const identity = await apiFetch<{result?: {structuredContent?: {teamId: string}}}>(toolsEndpoint, {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: {name: "whoami", arguments: {}} }),
+      });
+      if (!tools.length || identity.result?.structuredContent?.teamId !== team.id) throw Error("Verk could not verify MCP access to this team.");
       setProbeState({
         ok: tools.length > 0,
         toolCount: tools.length,
@@ -197,7 +205,7 @@ export function McpHubPage() {
         tone: "success",
       });
     } catch (err) {
-      setProbeState(null);
+      setProbeState({ok: false, toolCount: 0, latencyMs: Math.round(performance.now() - start)});
       reportError(err);
     } finally {
       setProbing(false);
@@ -206,7 +214,7 @@ export function McpHubPage() {
 
   const connectClient = async (client: AgentClientCard) => {
     try {
-      const path = await invokeTauri<string>("setup_mcp_client", { client: client.id });
+      const path = await invokeTauri<string>("setup_mcp_client", { client: client.id, teamId: team.id });
       if (path) {
         setInstallNotes((prev) => ({
           ...prev,
@@ -220,7 +228,7 @@ export function McpHubPage() {
       } else {
         setInstallNotes((prev) => ({
           ...prev,
-          [client.id]: `Copy the JSON snippet below into ${client.configPath} (or run Verk desktop for 1-click install).`,
+          [client.id]: `Use verk setup-mcp --client ${client.id} --team ${team.id} to preview your configuration.`,
         }));
       }
     } catch (err) {
@@ -267,11 +275,13 @@ export function McpHubPage() {
     }
   };
 
+  if (device) return <main className="h-full overflow-y-auto"><DeviceBoard team={team} onExit={() => setDevice(false)} /></main>;
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <PageHeader
         actions={
           <div className="flex items-center gap-2">
+            {"__TAURI_INTERNALS__" in window && <Button size="sm" variant="secondary" onClick={() => setDevice(true)}>Device tasks</Button>}
             <Button
               loading={probing}
               onClick={() => void runSelfTest()}
@@ -298,6 +308,7 @@ export function McpHubPage() {
 
       <div className="verk-scroll-thin flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-5xl space-y-6">
+          <RepositoryPanel team={team} />
           {/* 1. Live Server Status & Endpoints */}
           <section className="rounded-xl border border-separator bg-surface p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -309,6 +320,7 @@ export function McpHubPage() {
                   <Badge tone="success">OAuth 2.1 + PKCE</Badge>
                   <Badge tone="accent">Zero API keys</Badge>
                 </div>
+                {connectedAppsQ.data && <p className="mt-2 text-[12px]">{lastUsed?.lastUsedAt ? "Last OAuth activity · " + lastUsed.appName + " · " + formatRelativeTime(lastUsed.lastUsedAt) : "No editor OAuth activity recorded for this team."}</p>}
                 <p className="mt-1 text-[12px] text-muted">
                   AI agents on this machine connect directly to your local Verk workspace for{" "}
                   <span className="font-medium text-foreground">{team.name}</span>. When an agent
@@ -317,7 +329,7 @@ export function McpHubPage() {
               </div>
               {probeState && (
                 <div className="flex items-center gap-2 rounded-lg border border-separator bg-background px-3 py-1.5 text-[12px]">
-                  <IconCheck className="text-success" size={13} />
+                  {probeState.ok ? <IconCheck className="text-success" size={13} /> : <span className="text-danger">Team check failed</span>}
                   <span className="font-medium text-foreground">{probeState.toolCount} tools</span>
                   <span className="font-mono text-muted">{probeState.latencyMs} ms</span>
                 </div>
@@ -343,6 +355,19 @@ export function McpHubPage() {
                 </div>
               ))}
             </div>
+          </section>
+
+          <section className="rounded-xl border border-separator bg-background p-5">
+            <h2 className="text-[15px] font-semibold">Connect a repository to {team.name}</h2>
+            <p className="mt-1 text-[13px] text-muted">Run in a trusted repository root with the Verk CLI. The project configuration uses this team’s URL and contains no API key. Omit <code>--write</code> to preview.</p>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <select aria-label="Repository client" className="rounded-md border border-separator bg-field-background px-3 py-2 text-[13px]" value={repositoryClient} onChange={e => setRepositoryClient(e.target.value)}>
+                {AGENT_CLIENTS.filter(c => ["codex", "cursor", "claude-code", "vscode"].includes(c.id)).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <code className="min-w-0 flex-1 break-all text-[12px]">verk setup-mcp --client {repositoryClient} --team {team.id} --repo . --write</code>
+              <CopyButton label="Copy command" value={`verk setup-mcp --client ${repositoryClient} --team ${team.id} --repo . --write`} />
+            </div>
+            <p className="mt-2 text-[12px] text-muted">Restart your editor, approve access to {team.name} and check <code>whoami</code> before editing issues. The installation below changes your user-wide configuration.</p>
           </section>
 
           {/* 2. One-Click Connect AI Agents Grid */}
@@ -577,7 +602,7 @@ export function McpHubPage() {
                 {
                   step: "4",
                   title: "Delegate & Review",
-                  body: "Agents claim Todo issues, send heartbeats, post proposals/results, and you review in Coding Agents.",
+                  body: "Agents reserve work and submit evidence. Review their results in Today.",
                 },
               ].map((item) => (
                 <div

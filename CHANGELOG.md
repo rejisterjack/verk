@@ -5,7 +5,22 @@ All notable changes to Verk are documented here. The format follows
 to follow [Semantic Versioning](https://semver.org/). Until the first tagged
 release, versions are anchored to `package.json`.
 
-## Unreleased
+## [0.3.0-beta.2] — Agent workflows and product memory
+
+- Start on this device to keep encrypted tasks locally without a cloud account. Copy selected tasks into a connected team from MCP Hub.
+- Run Codex CLI in a dedicated Git worktree and inspect changes before sending the report for review. The local provider may bill for usage.
+- Review proposed decisions and task plans, track changing requirements and blockers, and configure evidence requirements per team.
+- See release readiness, usage and recent changes across products in Today.
+- **Before upgrading**, finish any active claims and verify a backup. Migrations 0007 and 0008 add review policies, sessions, product decisions and task plans. Older results without a verified context may need a fresh submission.
+- Windows and macOS platform signing and Apple notarization remain unavailable. This opt-in beta leaves the stable updater unchanged.
+
+- Open Today to review submissions, see active work and blockers, and pick the next task across teams.
+- Pin decisions, save product memory and prepare a handoff or review prompt from the issue drawer.
+- Keep evidence and feedback across agent sessions. Accept a current submission or return it with requested changes.
+- Try a disposable sample workspace before connecting infrastructure.
+- Bind a repository to a team with `verk setup-mcp --team TEAM_ID --repo . --client codex --write`. Cursor, Claude Code and VS Code also support repository setup.
+- **Client upgrade required.** Each run must retain its private `claimToken` for heartbeats, release and submission. Update installed Verk skills. Unscoped MCP sessions must explicitly select a team when more than one is available.
+- **Database upgrade.** Migration 0006 preserves the last stored result of each earlier claim. Check the [upgrade guide](docs/agent-quickstart.md#upgrade-from-older-clients) before migrating.
 
 ## [0.3.0-beta.1] — Public desktop beta
 

@@ -356,7 +356,6 @@ export function Layout() {
       label: name,
       items: groupItems(name),
     }));
-  const utilityItems = groupItems("More").filter((item) => item.to.endsWith("/deleted"));
 
   const cycleTheme = () => {
     const order = ["light", "dark", "system"] as const;
@@ -488,7 +487,9 @@ export function Layout() {
         className="workspace-nav verk-scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-2.5 py-2"
       >
         {groups.map((group) => {
-          const isCollapsed = Boolean(collapsedGroups[group.id]);
+          const isActiveGroup = group.items.some((item) => item.to === location.pathname);
+          const isCollapsed = collapsedGroups[group.id] ??
+            (!isActiveGroup && (group.id === "Planning" || group.id === "Resources"));
           return (
             <div key={group.id}>
               <button
@@ -497,13 +498,18 @@ export function Layout() {
                 onClick={() =>
                   setCollapsedGroups((prev) => ({
                     ...prev,
-                    [group.id]: !prev[group.id],
+                    [group.id]: !isCollapsed,
                   }))
                 }
                 type="button"
               >
                 {isCollapsed ? <IconChevronRight size={11} /> : <IconChevronDown size={11} />}
                 <span>{group.label}</span>
+                {isCollapsed && group.id === "Planning" && triageCount > 0 && (
+                  <span className="ml-auto rounded-full bg-warning-soft px-1.5 text-warning-soft-foreground">
+                    {triageCount} in triage
+                  </span>
+                )}
               </button>
               {!isCollapsed && (
                 <div className="mt-0.5 space-y-px">
@@ -551,26 +557,6 @@ export function Layout() {
           );
         })}
 
-        <div className="border-t border-separator/70 pt-1.5">
-          <div className="space-y-px">
-            {utilityItems.map((item) => (
-              <NavLink
-                key={item.to}
-                className={({ isActive }) =>
-                  `group flex h-[26px] items-center gap-2 rounded-md px-2 text-[12px] transition-colors ${
-                    isActive
-                      ? "bg-default font-medium text-foreground shadow-card"
-                      : "text-foreground hover:bg-default/60"
-                  }`
-                }
-                to={item.to}
-              >
-                <span className="text-muted group-hover:text-foreground">{item.icon}</span>
-                <span className="min-w-0 flex-1 truncate">{item.label}</span>
-              </NavLink>
-            ))}
-          </div>
-        </div>
       </nav>
 
       {/* Bottom Profile & Theme Dock */}
@@ -720,7 +706,7 @@ export function Layout() {
         </div>
 
         <main className="workspace flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none bg-background">
-          <Outlet key={activeTeam.id} context={{ team: activeTeam, user: meQuery.data?.user }} />
+          <Outlet key={activeTeam.id} context={{ team: activeTeam, teams, user: meQuery.data?.user }} />
         </main>
       </div>
 

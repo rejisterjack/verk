@@ -9,9 +9,10 @@ use verk_domain::{
     random_token, sha256_hex,
 };
 
-use crate::events::{DomainEventRecord, dispatch_domain_event, record_domain_event_tx};
+use crate::events::{DomainEventRecord, record_domain_event_tx};
 
-const DEFAULT_LEASE_MINUTES: i64 = 30;
+mod handoffs;
+pub use handoffs::*;
 
 #[derive(sqlx::FromRow)]
 struct ClaimIssueRow {
@@ -207,309 +208,6 @@ async fn transition_claimed_issue_tx(
     Ok(Some(event))
 }
 
-/// Lists all active coding-agent claims in the team.
-pub async fn list_claims(db: &Database, actor: &TeamActor) -> DomainResult<Vec<Value>> {
-    actor.principal.require_scope("issues:read")?;
-    assert_role(actor.role, Role::Member)?;
-    let now = now_ms();
-    let rows: Vec<(String, String, String, i64, String, String, i64)> = sqlx::query_as(
-        r#"
-        SELECT "issueId", "agentUserId", "state", "leaseExpiresAt", "note", "resultUrl", "claimedAt"
-        FROM "AgentClaim"
-        WHERE "teamId" = $1 AND "state" = 'active' AND "leaseExpiresAt" > $2
-        ORDER BY "claimedAt" DESC
-        "#,
-    )
-    .bind(&actor.team_id)
-    .bind(now)
-    .fetch_all(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    Ok(rows
-        .into_iter()
-        .map(
-            |(issue_id, agent_id, state, expires, note, result_url, claimed)| {
-                serde_json::json!({
-                    "issueId": issue_id,
-                    "agentUserId": agent_id,
-                    "state": state,
-                    "leaseExpiresAt": ms_to_iso(expires),
-                    "note": note,
-                    "resultUrl": result_url,
-                    "claimedAt": ms_to_iso(claimed),
-                })
-            },
-        )
-        .collect())
-}
-
-/// Claims an issue for a coding agent (transitions to IN_PROGRESS and holds a lease).
-pub async fn claim_issue(
-    db: &Database,
-    actor: &TeamActor,
-    issue_ref: &str,
-    lease_minutes: Option<i64>,
-    note: Option<&str>,
-) -> DomainResult<Value> {
-    actor.principal.require_scope("issues:write")?;
-    assert_role(actor.role, Role::Member)?;
-    let issue = crate::issues::get_issue(db, actor, issue_ref).await?;
-    let now = now_ms();
-    let lease_ms = lease_minutes.unwrap_or(DEFAULT_LEASE_MINUTES).clamp(5, 240) * 60_000;
-    let expires = now + lease_ms;
-
-    let mut tx = db.begin_write().await?;
-    let existing: Option<(String, String, i64)> = sqlx::query_as(
-        r#"SELECT "agentUserId", "state", "leaseExpiresAt" FROM "AgentClaim" WHERE "issueId" = $1"#,
-    )
-    .bind(&issue.id)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    if let Some((owner, state, exp)) = existing
-        && state == "active"
-        && exp > now
-        && owner != actor.principal.user_id
-    {
-        let error = DomainError::conflict(
-            "Issue is already claimed by another agent",
-            Some(issue.revision),
-        );
-        tx.rollback().await?;
-        return Err(error);
-    }
-
-    sqlx::query(
-        r#"
-        INSERT INTO "AgentClaim"
-            ("issueId", "teamId", "agentUserId", "state", "leaseExpiresAt", "note", "resultUrl", "claimedAt", "updatedAt")
-        VALUES ($1, $2, $3, 'active', $4, $5, '', $6, $7)
-        ON CONFLICT ("issueId") DO UPDATE SET
-            "agentUserId" = excluded."agentUserId",
-            "state" = 'active',
-            "leaseExpiresAt" = excluded."leaseExpiresAt",
-            "note" = excluded."note",
-            "resultUrl" = '',
-            "result" = NULL,
-            "contextSnapshotId" = NULL,
-            "claimedAt" = excluded."claimedAt",
-            "updatedAt" = excluded."updatedAt"
-        "#,
-    )
-    .bind(&issue.id)
-    .bind(&actor.team_id)
-    .bind(&actor.principal.user_id)
-    .bind(expires)
-    .bind(note.unwrap_or(""))
-    .bind(now)
-    .bind(now)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-
-    let event =
-        match transition_claimed_issue_tx(tx.conn(), actor, &issue.id, "IN_PROGRESS", now).await {
-            Ok(event) => event,
-            Err(error) => {
-                tx.rollback().await?;
-                return Err(error);
-            }
-        };
-    tx.commit().await?;
-    if let Some(event) = event {
-        dispatch_domain_event(db, false, &event).await;
-    }
-
-    Ok(serde_json::json!({
-        "issueId": issue.id,
-        "identifier": issue.identifier,
-        "agentUserId": actor.principal.user_id,
-        "state": "active",
-        "leaseExpiresAt": ms_to_iso(expires),
-    }))
-}
-
-pub async fn heartbeat_claim(
-    db: &Database,
-    actor: &TeamActor,
-    issue_ref: &str,
-    lease_minutes: Option<i64>,
-    note: Option<&str>,
-) -> DomainResult<Value> {
-    actor.principal.require_scope("issues:write")?;
-    assert_role(actor.role, Role::Member)?;
-    let issue = crate::issues::get_issue(db, actor, issue_ref).await?;
-    let now = now_ms();
-    let expires = now + lease_minutes.unwrap_or(DEFAULT_LEASE_MINUTES).clamp(5, 240) * 60_000;
-    let mut tx = db.begin_write().await?;
-    let res = sqlx::query(
-        r#"
-        UPDATE "AgentClaim"
-        SET "leaseExpiresAt" = $1, "note" = COALESCE($2, "note"), "updatedAt" = $3
-        WHERE "issueId" = $4 AND "teamId" = $5 AND "agentUserId" = $6
-          AND "state" = 'active' AND "leaseExpiresAt" > $7
-        "#,
-    )
-    .bind(expires)
-    .bind(note)
-    .bind(now)
-    .bind(&issue.id)
-    .bind(&actor.team_id)
-    .bind(&actor.principal.user_id)
-    .bind(now)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    if res.rows_affected() == 0 {
-        tx.rollback().await?;
-        return Err(DomainError::not_found(
-            "Active claim not found for this agent",
-        ));
-    }
-    let event =
-        match transition_claimed_issue_tx(tx.conn(), actor, &issue.id, "IN_PROGRESS", now).await {
-            Ok(event) => event,
-            Err(error) => {
-                tx.rollback().await?;
-                return Err(error);
-            }
-        };
-    tx.commit().await?;
-    if let Some(event) = event {
-        dispatch_domain_event(db, false, &event).await;
-    }
-    Ok(serde_json::json!({
-        "issueId": issue.id,
-        "leaseExpiresAt": ms_to_iso(expires),
-    }))
-}
-
-pub async fn release_claim(
-    db: &Database,
-    actor: &TeamActor,
-    issue_ref: &str,
-    force: bool,
-) -> DomainResult<()> {
-    actor.principal.require_scope("issues:write")?;
-    assert_role(actor.role, Role::Member)?;
-    if force {
-        assert_role(actor.role, Role::Admin)?;
-    }
-    let issue = crate::issues::get_issue(db, actor, issue_ref).await?;
-    let now = now_ms();
-    let mut tx = db.begin_write().await?;
-    let sql = if force {
-        r#"UPDATE "AgentClaim" SET "state" = 'released', "updatedAt" = $1 WHERE "issueId" = $2 AND "teamId" = $3 AND "state" = 'active' AND "leaseExpiresAt" > $4"#
-    } else {
-        r#"UPDATE "AgentClaim" SET "state" = 'released', "updatedAt" = $1 WHERE "issueId" = $2 AND "teamId" = $3 AND "agentUserId" = $4 AND "state" = 'active' AND "leaseExpiresAt" > $5"#
-    };
-    let mut q = sqlx::query(sql)
-        .bind(now)
-        .bind(&issue.id)
-        .bind(&actor.team_id);
-    if !force {
-        q = q.bind(&actor.principal.user_id);
-    }
-    let res = q
-        .bind(now)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-    if res.rows_affected() == 0 {
-        tx.rollback().await?;
-        return Err(DomainError::not_found(
-            "Active claim not found for this agent",
-        ));
-    }
-
-    let event = match transition_claimed_issue_tx(tx.conn(), actor, &issue.id, "TODO", now).await {
-        Ok(event) => event,
-        Err(error) => {
-            tx.rollback().await?;
-            return Err(error);
-        }
-    };
-    tx.commit().await?;
-    if let Some(event) = event {
-        dispatch_domain_event(db, false, &event).await;
-    }
-    Ok(())
-}
-
-pub async fn submit_claim_result(
-    db: &Database,
-    actor: &TeamActor,
-    issue_ref: &str,
-    result_url: Option<&str>,
-    summary: &str,
-    complete: bool,
-    force: bool,
-) -> DomainResult<Value> {
-    actor.principal.require_scope("issues:write")?;
-    assert_role(actor.role, Role::Member)?;
-    if force {
-        assert_role(actor.role, Role::Admin)?;
-    }
-    let issue = crate::issues::get_issue(db, actor, issue_ref).await?;
-    let now = now_ms();
-    let mut tx = db.begin_write().await?;
-    let claim_state = if complete { "completed" } else { "released" };
-    let sql = if force {
-        r#"
-        UPDATE "AgentClaim"
-        SET "state" = $1, "resultUrl" = $2, "note" = $3, "result" = $4, "updatedAt" = $5
-        WHERE "issueId" = $6 AND "teamId" = $7
-          AND "state" = 'active' AND "leaseExpiresAt" > $8
-        "#
-    } else {
-        r#"
-        UPDATE "AgentClaim"
-        SET "state" = $1, "resultUrl" = $2, "note" = $3, "result" = $4, "updatedAt" = $5
-        WHERE "issueId" = $6 AND "teamId" = $7 AND "agentUserId" = $8
-          AND "state" = 'active' AND "leaseExpiresAt" > $9
-        "#
-    };
-    let result = json!({ "summary": summary, "resultUrl": result_url, "complete": complete });
-    let mut q = sqlx::query(sql)
-        .bind(claim_state)
-        .bind(result_url.unwrap_or(""))
-        .bind(summary)
-        .bind(result.to_string())
-        .bind(now)
-        .bind(&issue.id)
-        .bind(&actor.team_id);
-    if !force {
-        q = q.bind(&actor.principal.user_id);
-    }
-    let res = q
-        .bind(now)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-    if res.rows_affected() == 0 {
-        tx.rollback().await?;
-        return Err(DomainError::not_found(
-            "Active claim not found for this agent",
-        ));
-    }
-    let target_status = if complete { "DONE" } else { "TODO" };
-    let event =
-        match transition_claimed_issue_tx(tx.conn(), actor, &issue.id, target_status, now).await {
-            Ok(event) => event,
-            Err(error) => {
-                tx.rollback().await?;
-                return Err(error);
-            }
-        };
-    tx.commit().await?;
-    if let Some(event) = event {
-        dispatch_domain_event(db, false, &event).await;
-    }
-    Ok(serde_json::json!({ "ok": true, "issueId": issue.id, "completed": complete }))
-}
-
 /// A transaction owns the reservation until the caller commits. Expired
 /// reservations get a new id so a delayed worker cannot complete a newer call.
 pub enum ToolReceipt {
@@ -585,6 +283,11 @@ fn receipt_error(_: sqlx::Error) -> DomainError {
 
 pub async fn complete_tool(db: &Database, id: &str, result: &Value) -> DomainResult<()> {
     let mut tx = db.begin_write().await?;
+    complete_tool_tx(&mut tx, id, result).await?;
+    tx.commit().await
+}
+
+async fn complete_tool_tx(tx: &mut verk_db::WriteTx, id: &str, result: &Value) -> DomainResult<()> {
     let saved = sqlx::query(
         r#"UPDATE "ToolIdempotencyKey" SET result=$2,status='completed'
         WHERE id=$1 AND status IN ('pending','issue_committed')"#,
@@ -602,7 +305,7 @@ pub async fn complete_tool(db: &Database, id: &str, result: &Value) -> DomainRes
             return Err(DomainError::conflict("Tool reservation expired", None));
         }
     }
-    tx.commit().await
+    Ok(())
 }
 
 /// Keep the issue and the replay pointer in the same transaction. A crash
@@ -898,6 +601,8 @@ pub async fn revoke_service_account(
     tx.commit().await
 }
 
+mod brief;
+
 fn token_estimate(value: &str) -> i64 {
     ((value.chars().count() as i64) + 3) / 4
 }
@@ -958,40 +663,18 @@ pub async fn create_context_snapshot(
             }
         }
         "issue" => {
-            let issue = crate::issues::get_issue(db, actor, target_id).await?;
-            let mut md = format!("# Context Snapshot (issue: {})\n\n", issue.id);
-            let content = format!(
-                "## {}: {}\n\nStatus: {}\nPriority: {}\nRevision: {}\n\n{}\n",
-                issue.identifier,
-                issue.title,
-                issue.status,
-                issue.priority,
-                issue.revision,
-                issue.description
-            );
-            let remaining = token_budget - token_estimate(&md);
-            let included = truncate_to_tokens(&content, remaining);
-            md.push_str(&included);
-            let item_hash = sha256_hex(&content);
-            return persist_context_snapshot(
-                db,
-                actor,
-                kind,
-                &issue.id,
-                token_budget,
-                md,
-                vec![SnapshotItem {
-                    source_type: "issue".into(),
-                    source_id: issue.id.clone(),
-                    revision: Some(issue.revision.to_string()),
-                    content_hash: item_hash,
-                    reason: "requested issue".into(),
-                    token_estimate: token_estimate(&included),
-                    elided: included.chars().count() < content.chars().count(),
-                    content: included,
-                }],
-            )
-            .await;
+            let guard = context_state(db, actor, target_id).await?;
+            let mut brief = brief::create(db, actor, target_id, token_budget).await?;
+            if guard != context_state(db, actor, target_id).await? {
+                return Err(DomainError::conflict(
+                    "The task changed while the brief was being prepared. Refresh the brief.",
+                    None,
+                ));
+            }
+            for field in ["revision", "contextHash", "blocked"] {
+                brief[field] = guard[field].clone();
+            }
+            return Ok(brief);
         }
         "team" => {
             return Err(DomainError::validation(
@@ -1013,8 +696,10 @@ pub async fn create_context_snapshot(
         },
     )
     .await?;
-    let mut md = format!("# Context Snapshot ({kind}: {target_id})\n\n");
-    let mut items = Vec::with_capacity(issues.len());
+    let md = format!("# Context Snapshot ({kind}: {target_id})\n\n");
+    let project = (kind == "project").then_some(target_id);
+    let mut items = brief::memory(db, actor, None, project).await?;
+    items.extend(brief::documents(db, actor, None, project).await?);
     for issue in issues {
         let content = format!(
             "- **{}** [{} / {} / r{}]: {}\n  {}\n",
@@ -1025,20 +710,19 @@ pub async fn create_context_snapshot(
             issue.title,
             issue.description.replace('\n', " ")
         );
-        let remaining = token_budget - token_estimate(&md);
-        let included = truncate_to_tokens(&content, remaining);
-        md.push_str(&included);
+        let content = crate::isolated_runs::redact_credentials(&content);
         items.push(SnapshotItem {
             source_type: "issue".into(),
             source_id: issue.id,
             revision: Some(issue.revision.to_string()),
             content_hash: sha256_hex(&content),
             reason: format!("included by {kind} target"),
-            token_estimate: token_estimate(&included),
-            elided: included.chars().count() < content.chars().count(),
-            content: included,
+            token_estimate: token_estimate(&content),
+            elided: false,
+            content,
         });
     }
+    let md = brief::fit(md, &mut items, token_budget);
     persist_context_snapshot(db, actor, kind, target_id, token_budget, md, items).await
 }
 
@@ -1072,6 +756,7 @@ async fn persist_context_snapshot(
         .map(|(rank, item)| {
             json!({
                 "rank": rank,
+                "reason": item.reason,
                 "sourceType": item.source_type,
                 "sourceId": item.source_id,
                 "revision": item.revision,
@@ -1107,29 +792,30 @@ async fn persist_context_snapshot(
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
-    for (rank, item) in items.iter().enumerate() {
-        sqlx::query(
-            r#"
-            INSERT INTO "ContextSnapshotItem"
+    if !items.is_empty() {
+        let mut insert = sqlx::QueryBuilder::new(
+            r#"INSERT INTO "ContextSnapshotItem"
                 ("id", "snapshotId", "rank", "sourceType", "sourceId", "revisionId",
-                 "contentHash", "reason", "tokenEstimate", "elided", "content")
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-            "#,
-        )
-        .bind(new_id())
-        .bind(&id)
-        .bind(rank as i64)
-        .bind(&item.source_type)
-        .bind(&item.source_id)
-        .bind(&item.revision)
-        .bind(&item.content_hash)
-        .bind(&item.reason)
-        .bind(item.token_estimate)
-        .bind(i64::from(item.elided))
-        .bind(&item.content)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
+                 "contentHash", "reason", "tokenEstimate", "elided", "content") "#,
+        );
+        insert.push_values(items.iter().enumerate(), |mut b, (rank, item)| {
+            b.push_bind(new_id())
+                .push_bind(&id)
+                .push_bind(rank as i64)
+                .push_bind(&item.source_type)
+                .push_bind(&item.source_id)
+                .push_bind(&item.revision)
+                .push_bind(&item.content_hash)
+                .push_bind(&item.reason)
+                .push_bind(item.token_estimate)
+                .push_bind(i64::from(item.elided))
+                .push_bind(&item.content);
+        });
+        insert
+            .build()
+            .execute(tx.conn())
+            .await
+            .map_err(|e| DomainError::Internal(e.to_string()))?;
     }
     tx.commit().await?;
 
@@ -1169,10 +855,26 @@ pub async fn get_context_snapshot(
                    "manifest", COALESCE("markdown", ''), "createdAt"
             FROM "ContextSnapshot" s WHERE s."id" = $1 AND s."teamId" = $2
             AND NOT EXISTS (
+              SELECT 1 FROM "ContextSnapshotItem" item WHERE item."snapshotId"=s.id
+                AND item."sourceType"='memory' AND NOT EXISTS (
+                   SELECT 1 FROM "ProductDecision" d JOIN "Issue" i ON i.id=d."issueId"
+                   WHERE d.id=item."sourceId" AND d."teamId"=s."teamId" AND i."teamId"=s."teamId"
+                    AND d.status='accepted' AND d.revision::text=item."revisionId"
+                    AND (d."expiresAt" IS NULL OR d."expiresAt" > s."createdAt" AND
+                         d."expiresAt" > (extract(epoch FROM statement_timestamp())*1000)::bigint
+                         OR d."expiresAt" <= s."createdAt")
+                    AND i."archivedAt" IS NULL AND d."projectId" IS NOT DISTINCT FROM i."projectId"
+                    AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" x WHERE x."issueId"=i.id AND x."purgedAt" IS NULL)
+                    AND (i."visibility"<>'RESTRICTED' OR $3 OR i."creatorId"=$4 OR i."assigneeId"=$5)
+                )
+            )
+            AND NOT EXISTS (
                 SELECT 1 FROM "ContextSnapshotItem" item
                 LEFT JOIN "Issue" i ON i."id"=item."sourceId" AND i."teamId"=s."teamId"
                 WHERE item."snapshotId"=s."id" AND item."sourceType"='issue'
-                  AND (i."id" IS NULL OR (i."visibility"='RESTRICTED' AND NOT $3
+                  AND (i."id" IS NULL OR EXISTS (
+                    SELECT 1 FROM "IssueDeletion" d WHERE d."issueId"=i.id AND d."purgedAt" IS NULL
+                  ) OR (i."visibility"='RESTRICTED' AND NOT $3
                     AND i."creatorId" != $4 AND coalesce(i."assigneeId", '') != $5))
             )
             "#,
@@ -1208,6 +910,18 @@ pub async fn get_context_snapshot(
     .fetch_all(db.reader())
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
+    for (_, source_type, source_id, ..) in &item_rows {
+        if source_type == "document" {
+            crate::knowledge::require_document_capability(
+                db,
+                actor,
+                source_id,
+                crate::knowledge::KnowledgeCapability::View,
+            )
+            .await
+            .map_err(|_| DomainError::not_found("Context snapshot not found"))?;
+        }
+    }
     let items: Vec<Value> = item_rows
         .into_iter()
         .map(

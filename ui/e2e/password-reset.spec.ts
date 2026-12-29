@@ -57,6 +57,6 @@ test.describe("password recovery", () => {
     await login("test-password-123");
     await expect(page.getByRole("alert")).toBeVisible();
     await login("replacement-password");
-    await expect(page).toHaveURL(new RegExp("/t/" + slug + "/issues$"));
+    await expect(page).toHaveURL(new RegExp("/t/" + slug + "/today$"));
   });
 });

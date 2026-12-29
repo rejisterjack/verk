@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+toml_edit = "0.25"
 object_store = { version = "0.12", features = ["aws"] }
 tempfile = "3"
 percent-encoding = "2"

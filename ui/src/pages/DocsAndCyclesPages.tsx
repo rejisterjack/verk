@@ -1,6 +1,7 @@
 import {locale as regionalLocale} from "../lib/localization";
 import { CycleCapacity } from "../components/CycleCapacity";
 import { DocInspector, type KnowledgeDoc } from "../components/DocInspector";
+import { ProductMemory } from "../components/ProductMemory";
 import { openDocument } from "../lib/collaboration";
 import { CreateDialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
@@ -41,6 +42,10 @@ type DocItem = KnowledgeDoc;
 
 const DOC_TEMPLATES: Record<string, { label: string; body: (title: string) => string }> = {
   blank: { label: "Blank", body: (t) => `# ${t}\n\n` },
+  memory: {
+    label: "Product memory",
+    body: (t) => `<!-- verk:product-memory -->\n# ${t}\n\n## Product and audience\n\n## Repositories and architecture\n\n## Decisions and alternatives considered\n\n## Coding conventions\n\n## Build and test commands\n\n## Current release and known limitations\n`,
+  },
   spec: {
     label: "Design Spec",
     body: (t) =>
@@ -95,11 +100,13 @@ function buildDocTree(docs: DocItem[], collapsed: Record<string, boolean>): Tree
 
 export function DocsPage() {
   const { team } = useOutletContext<{ team: Team }>();
+  const [params, setParams] = useSearchParams();
+  const memoryTemplate = params.get("template") === "memory";
   const qc = useQueryClient();
   const { toast } = useToast();
   const reportError = useReportError();
-  const [newTitle, setNewTitle] = useState("");
-  const [templateKey, setTemplateKey] = useState<string>("blank");
+  const [newTitle, setNewTitle] = useState(memoryTemplate ? "Product memory" : "");
+  const [templateKey, setTemplateKey] = useState<string>(memoryTemplate ? "memory" : "blank");
   const [docSearch, setDocSearch] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<DocItem | null>(null);
@@ -147,7 +154,6 @@ export function DocsPage() {
     setShareToken(null);
   };
 
-  const [params, setParams] = useSearchParams();
   useEffect(() => {
     const doc = docsQuery.data?.documents.find((d) => d.id === params.get("document"));
     if (doc && doc.id !== selected?.id) selectDoc(doc);
@@ -278,6 +284,9 @@ export function DocsPage() {
 
   return (
     <div className="doc-layout flex h-full overflow-hidden">
+      {team.role !== "GUEST" && params.get("memory") === "1" && (
+        <ProductMemory team={team} onClose={() => setParams(prev => { prev.delete("memory"); return prev; }, { replace: true })} />
+      )}
       {/* Sidebar Document List */}
       <aside className="flex w-64 shrink-0 flex-col border-r border-separator bg-surface/60">
         <div className="border-b border-separator p-3">
@@ -285,6 +294,11 @@ export function DocsPage() {
             <IconDocs className="text-muted" size={14} />
             <h1 className="text-[13px] font-semibold text-foreground">Documents</h1>
           </div>
+          {team.role !== "GUEST" && (
+            <Button className="mt-2 w-full" onClick={() => setParams(prev => { prev.set("memory", "1"); return prev; })}>
+              Product memory
+            </Button>
+          )}
           <form
             className="mt-2.5 space-y-1.5"
             onSubmit={(e: FormEvent) => {
@@ -317,6 +331,12 @@ export function DocsPage() {
                 </option>
               ))}
             </select>
+            {templateKey === "memory" && (
+              <p className="text-[12px] leading-relaxed text-muted">
+                Include this document in team and issue briefs for agents with access.
+                Keep secrets out. Remove the first line to stop including it in future briefs.
+              </p>
+            )}
           </form>
           <div className="relative mt-2 flex items-center">
             <IconSearch className="pointer-events-none absolute left-2 text-muted" size={12} />

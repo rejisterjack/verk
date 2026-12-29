@@ -1,3 +1,4 @@
+mod launch;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,20 @@ use tokio::sync::oneshot;
 use tracing::{info, warn};
 use verk_services::backup::create_backup;
 use verk_services::{AppConfig, AppServices};
+
+#[tauri::command]
+async fn device_board(
+    state: State<'_, DesktopState>,
+    update: Option<verk_services::personal::Board>,
+) -> Result<serde_json::Value, String> {
+    let dir = state.config.data_dir.clone();
+    let (board, keyring) =
+        tokio::task::spawn_blocking(move || verk_services::personal::personal_board(&dir, update))
+            .await
+            .map_err(|_| "Unable to access device work")?
+            .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"board":board,"keyring":keyring}))
+}
 
 pub struct DesktopState {
     pub services: Arc<std::sync::OnceLock<AppServices>>,
@@ -178,7 +193,12 @@ pub fn route_from_deep_link(url: &str) -> String {
         return "/".into();
     };
     if let Some(query) = trimmed.strip_prefix("oauth/authorize?") {
-        if !query.is_empty() && !query.contains(['#', '\\', '\r', '\n']) && !query.contains("..") {
+        if !query.is_empty()
+            && query.len() <= 8192
+            && !query.chars().any(char::is_control)
+            && !query.contains(['#', '\\', '\r', '\n'])
+            && !query.contains("..")
+        {
             return format!("/oauth/authorize?{query}");
         }
         return "/".into();
@@ -664,6 +684,45 @@ async fn open_passkey_browser(token: String) -> Result<bool, String> {
         .map_err(|_| "Could not launch the passkey browser".into())
 }
 
+/// Deliver only loopback OAuth callbacks here. Navigating the primary WebView
+/// would replace the running workspace with the editor's callback page.
+fn local_callback(raw: &str) -> Result<reqwest::Url, String> {
+    let uri = reqwest::Url::parse(raw).map_err(|_| "Invalid callback URL")?;
+    if uri.scheme() != "http"
+        || !matches!(uri.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        || !uri.port().is_some_and(|p| p > 0 && p != 23817)
+        || !uri.username().is_empty()
+        || uri.password().is_some()
+        || uri.fragment().is_some()
+        || !uri
+            .query_pairs()
+            .any(|(k, v)| (k == "code" && !v.is_empty()) || (k == "error" && v == "access_denied"))
+    {
+        return Err("Expected a local OAuth callback".into());
+    }
+    Ok(uri)
+}
+
+#[tauri::command]
+async fn deliver_mcp_callback(url: String) -> Result<bool, String> {
+    let callback = local_callback(&url)?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|_| "Could not start the callback")?;
+    let response = client
+        .get(callback)
+        .send()
+        .await
+        .map_err(|_| "The editor did not receive the callback. Reconnect from the editor.")?;
+    if !response.status().is_success() && !response.status().is_redirection() {
+        return Err("The editor rejected the callback. Reconnect from the editor.".into());
+    }
+    Ok(true)
+}
+
 #[tauri::command]
 async fn open_external_link(url: String) -> Result<(), String> {
     let trimmed = url.trim();
@@ -842,6 +901,7 @@ async fn rollback_last_upgrade() -> Result<String, String> {
 async fn setup_mcp_client(
     state: State<'_, DesktopState>,
     client: String,
+    team_id: String,
     api_key: Option<String>,
 ) -> Result<String, String> {
     let home = directories::BaseDirs::new()
@@ -849,13 +909,15 @@ async fn setup_mcp_client(
         .ok_or("Could not locate the user home directory")?;
     let host = verk_services::mcp_hosts::McpHost::parse(&client).map_err(|e| e.to_string())?;
     let target = host.config_path(&home);
-    let outcome = verk_services::mcp_hosts::install_host_config_at(
+    let entry = verk_services::mcp_hosts::team_entry(
         host,
-        &target,
         &state.server_url,
+        Some(&team_id),
         api_key.as_deref(),
     )
     .map_err(|e| e.to_string())?;
+    let outcome =
+        verk_services::mcp_hosts::install_entry(host, &target, entry).map_err(|e| e.to_string())?;
     Ok(outcome.target.display().to_string())
 }
 
@@ -994,6 +1056,7 @@ pub fn run() {
 
     let app_res = tauri::Builder::default()
         .manage(desktop_state)
+        .manage(launch::Runner::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let deep = args.iter().find(|a| a.starts_with("verk://"));
             let route = deep
@@ -1168,6 +1231,14 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            device_board,
+            launch::repository::repository_select,
+            launch::repository::repository_list,
+            launch::repository::repository_bind,
+            launch::start_native_run,
+            launch::native_runs,
+            launch::submit_native_run,
+            launch::cancel_native_run,
             get_desktop_status,
             set_background_mode,
             set_autostart,
@@ -1184,6 +1255,7 @@ pub fn run() {
             install_verk_skill,
             open_passkey_browser,
             open_external_link,
+            deliver_mcp_callback,
         ])
         .run(tauri::generate_context!());
 
@@ -1196,6 +1268,23 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{menu_section, route_from_deep_link};
+
+    #[test]
+    fn only_local_oauth_listeners_receive_desktop_callbacks() {
+        assert!(super::local_callback("http://127.0.0.1:54123/oauth/callback?code=test").is_ok());
+        for invalid in [
+            "http://127.0.0.1:23817/api?code=t",
+            "http://localhost:1234/",
+            "http://external.test:1234/?code=t",
+            "http://localhost@example.test:1111/?code=t",
+        ] {
+            assert!(super::local_callback(invalid).is_err());
+        }
+        assert_eq!(
+            route_from_deep_link("verk://oauth/authorize?client_id=editor&state=abc"),
+            "/oauth/authorize?client_id=editor&state=abc"
+        );
+    }
 
     #[test]
     fn deep_links_map_to_application_routes() {

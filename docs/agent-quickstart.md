@@ -1,39 +1,101 @@
 # Agent quickstart
 
-Verk exposes its current local-first automation surface over Streamable HTTP MCP.
+Verk runs a local Streamable HTTP MCP server for your connected workspace.
 The unauthenticated server card at `/.well-known/mcp/server-card.json` reports the
 protocol version, endpoints, capabilities, and registry-derived tool counts.
 `/llms.txt` provides the same connection facts in plain text. The authenticated
 `tools/list` response is authoritative for exact schemas and safety annotations.
 
-## Connect
+## Try the workflow
 
-| Setting | Value |
+On a new installation choose **Try a sample workspace**. The walkthrough uses simulated reports and local component state. Exit to discard it. For persistent local planning, use **Start on this device**. This encrypted board belongs to the current OS profile. The badge shows whether Verk could use the OS credential vault or fell back to local key storage. Back up work separately. Workspace backups, Drive restore and sign-out do not move or erase these tasks. Anyone using that OS profile can open them.
+
+For agent connections, [connect a workspace](cloud.md) and create a team for each product. **MCP Hub → Device tasks** lets you explicitly copy a saved task into the selected team. The action creates an issue with its requirements, decisions and checks in the description. Repeating the same request reuses its creation receipt. Later edits are separate.
+
+## Connect a repository
+
+Open **MCP Hub** for the intended team. The standard URL is `http://127.0.0.1:23817/api/mcp/teams/TEAM_ID`. Replace TEAM_ID with the ID from the Hub. An API key or OAuth grant is bound to its own team. The root endpoints refuse to choose between multiple teams for an unscoped session.
+
+On the desktop, a team administrator can choose a trusted Git root with an existing commit. Verk remembers the path for this user and team on this device. **Review guide** drafts a document from known manifest names and standard task names. Verify commands and add project boundaries before sharing it. The discovery step does not run scripts. **Install here** changes the selected editor's project settings after confirmation. **Forget** only removes the saved path.
+
+From a trusted Git root with the Verk CLI available, preview the entry and then install it.
+
+```sh
+verk setup-mcp --client codex --team TEAM_ID --repo .
+verk setup-mcp --client codex --team TEAM_ID --repo . --write
+```
+
+| Client | Project configuration |
 | --- | --- |
-| URL | `http://127.0.0.1:23817/api/mcp` |
-| Transport | Streamable HTTP |
-| Protocol | `2025-06-18` |
-| Authentication | Session, OAuth token, or `Authorization: Bearer verk_...` |
+| codex | `.codex/config.toml` |
+| claude-code | `.mcp.json` |
+| cursor | `.cursor/mcp.json` |
+| vscode | `.vscode/mcp.json` |
 
-An API key is scoped to one team. A session or OAuth identity without a fixed
-team uses its first accessible team at `/api/mcp`; use
-`/api/mcp/teams/{teamId}` when the team must be explicit.
+Restart the client and approve access for the same team. If the browser has no Verk session, use **Review in Verk** to finish in the signed-in desktop window. Check the client's name, callback, team and permissions before approval. Codex loads project settings in trusted projects. For a user-wide installation omit `--repo .`. Verk stores backups of changed repository files in its private data directory under `mcp-backups`. User-wide configurations use a sibling `.bak` file. Replace `--write` with `--rollback` to restore a prior copy. Repository setup refuses static credentials. Use client secret storage for unattended API keys.
+
+Confirm the team with `whoami` and inspect `tools/list` before writing. Append `?tools=readonly` to the team URL for a read-only tool catalog. For access control use a restricted credential. Selecting a catalog alone does not restrict a credential on other endpoints.
+
+## Run a local task from the desktop
+
+1. Install Git and a recent Codex CLI supporting ephemeral JSON execution, then sign in locally. In **MCP Hub**, select a repository and refresh detection. Check that Verk can find the executable in its application environment.
+2. Save the issue. Choose **Send to agent → Run with local Codex**, select the checkout, and read the native confirmation. Approve only code and source material you trust and are allowed to share. The CLI can read files and run commands. The model provider may receive repository content and the bounded brief. A worktree shares repository metadata with the original checkout.
+3. Verk checks administrator access, the workspace emergency switch, configured repository allowlist, branch rules, duration and current issue context. It creates a branch under `verk/` at committed HEAD in a separate worktree. Uncommitted changes in your original checkout stay there. The local CLI uses workspace-write with built-in search and subagents disabled. Local provider billing and connectivity are separate from hosted runner controls. A local run cannot enforce a provider spending cap.
+4. Follow the issue or Agents page. The native host holds the claim token, renews the lease and checks for context changes. It shows files changed by overlapping runs in this session. **Stop run** requests cancellation and keeps the worktree. An interrupted app may leave a lease until expiry. Use `git worktree list` in the original repository to locate retained work.
+5. After execution, inspect the report and diff, run checks and commit the intended changes in the generated worktree. Verk waits up to 30 minutes. Use **Send to review** to share the summary, reported checks, risks, branch, available commit and token totals. Include an optional pull request link. The commit is recorded only for a clean worktree ahead of the original commit. No automatic commit, push, merge or deployment occurs. Use your normal Git workflow to integrate and remove worktrees after preserving required changes.
+
+## Work across sessions
+
+1. In Documents, record product constraints. In an issue, mark important comments as decisions. Include acceptance criteria and the commands that verify them.
+2. Open the issue handoff and share the brief with your coding client. An agent can retrieve it with `request_context` using kind `issue` and the internal issue ID. Check the manifest for omitted or truncated content. Read previous feedback with `list_results`.
+3. Claim one task with `claim_issue`. Pass `agentName` to identify the run and use the brief’s `revision` and `contextHash` as `expectedRevision` and `expectedContextHash`. Stop and refresh if a heartbeat reports changed context. Keep the returned `claimToken` private to that execution. Use the same credential and token for `heartbeat_claim`, `release_claim` and `submit_result`. A separate session needs a new claim. If the token is lost, let the lease expire or have an administrator release the active claim after checking with the original agent.
+4. Submit the summary and available evidence using `resultUrl`, `branch`, `commit`, `tests` and `risks`. Use an HTTPS link without credentials or query parameters. Test descriptions are statements from the agent. Check the diff and actual CI run before accepting.
+5. Review in **Today**. Accept a current result or request changes with a note. After changes are requested, a fresh session can pick up the issue, read the previous review and submit another result. Acceptance updates Verk. It never merges or deploys code.
+
+### Check the evidence
+
+Team administrators set requirements on the Agents page. Use `get_acceptance_policy` to discover them. Code submissions default to a branch, full commit SHA, passing tests and passing type checks. Record `testStatus`, `typecheckStatus` and `docsStatus` as `passed`, `failed`, `skipped` or `unverified`. Supply usage only when known. Missing prices remain unknown.
+
+Provider verification checks a confirmed, accessible pull or merge request against its current branch, commit and check head. The provider connection must be healthy and its last sync within one hour. An agent's narrative alone cannot establish provider verification. Refresh the integration if the evidence has expired. Reviewers must resolve changed requirements before acceptance. Administrative exceptions to eligible checks require a reason and leave an audit record.
+
+### Carry decisions between sessions
+
+Use **Pin decision** on a comment to highlight a requirement on that issue. For project guidance, open **Session & decisions → Decisions** and propose a named decision with its rationale and affected components. An issue without a project contributes team-wide guidance. A decision remains subject to access to its source issue. An archived, deleted or moved source can make the decision unavailable. A project document or a team document created with the **Product memory** template can supply additional background.
+
+Each submitted result contributes a session recap. Verk collects the submitted evidence and up to eight progress notes from the claim. It does not read the agent's private chat. To draft a decision automatically, include these four labelled lines once in the submission summary. Add the optional expiration line for a temporary constraint and replace the example date with the agreed date.
+
+```text
+Topic: Export deduplication
+Component: CSV worker
+Decision: Deduplicate retries by export ID
+Rationale: Retried requests must produce a single file
+Expires: 2030-01-01
+```
+
+Read `list_memory` with the issue reference to check the saved proposal. For additional decisions call `propose_decision` with `issue`, `topic`, `component`, `statement`, `rationale` and optionally `resultId` and `expiresAt`. Use ISO dates. Date-only expirations take effect at midnight UTC. The source submission must pass review before its linked decision can be confirmed.
+
+An administrator reviews drafts in **Documents → Product memory**. Reuse the existing topic to flag a replacement in the same scope. Matching ignores capitalization and repeated whitespace. Review differently worded topics manually for contradictions. Confirming a replacement supersedes the prior entry. Expired constraints appear as warnings in new briefs. Treat previous session summaries as historical evidence. Check the latest accepted decisions before acting.
+
+### Review dependent work
+
+Use **Session & decisions → Task plans** to draft from unchecked Markdown tasks in the saved issue description, or call `propose_plan`. The following example creates a draft with two independent tasks and one dependent task.
 
 ```json
 {
-  "mcpServers": {
-    "verk": {
-      "type": "http",
-      "url": "http://127.0.0.1:23817/api/mcp",
-      "headers": { "Authorization": "Bearer verk_..." }
-    }
-  }
+  "issue": "ENG-42",
+  "steps": [
+    { "title": "Build the endpoint", "description": "Reject invalid requests." },
+    { "title": "Prepare fixtures", "description": "Cover duplicate IDs." },
+    { "title": "Verify retries", "description": "Prove one file per export.", "dependsOn": [1, 2] }
+  ]
 }
 ```
 
-The read-only endpoint is `/api/mcp/readonly`. It exposes only tools annotated
-with `readOnlyHint: true` and refuses write-tool calls even if a client bypasses
-discovery.
+Each plan contains up to 12 steps. Dependencies use one-based numbers of earlier tasks to prevent cycles. An administrator reviews the draft, then creates all subtasks and blocking relationships in a single transaction or rejects it. A changed source revision requires a new draft. Check the new issue identifiers and current blockers before claiming any task.
+
+### Upgrade from older clients
+
+Verify a fresh [backup](cloud.md#recovery-and-backups) before migrating an existing database. Update the client skill in MCP Hub before delegating work. Finish existing runs before upgrading. Older clients without claim tokens cannot renew or submit. Legacy submissions with unknown issue revisions require another review cycle. A pending result needs interactive review even if an older client supplies `complete: true`. Reconnect clients that previously relied on the first team at the root URL.
 
 ## Toolsets
 

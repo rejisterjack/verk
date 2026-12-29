@@ -191,6 +191,9 @@ jobs:
             tauri.version = ver;
             // WiX requires numeric version fields. Ship NSIS for opt-in Windows betas.
             if (ver.includes("-beta.")) tauri.bundle.targets = tauri.bundle.targets.filter(t => t !== "msi");
+            // A DMG alone does not emit the macOS .app.tar.gz updater payload.
+            if (tauri.bundle.targets.includes("dmg") && !tauri.bundle.targets.includes("app"))
+              tauri.bundle.targets.push("app");
             tauri.bundle.createUpdaterArtifacts = true;
             tauri.plugins = tauri.plugins || {};
             tauri.plugins.updater = {
@@ -226,7 +229,8 @@ jobs:
             import { copyFileSync, existsSync, readdirSync, lstatSync } from "node:fs";
             import { basename, join } from "node:path";
 
-            const allowed = /\.(?:exe|msi|dmg|AppImage|deb|tar\.gz|sig)$/i;
+            // Tauri also stages linuxdeploy AppImages and unpacked Debian archives here.
+            const allowed = /^(?:Verk[_-][\w.+-]+\.(?:exe|msi|dmg|AppImage|deb)|Verk(?:[_-][\w.+-]+)?\.app\.tar\.gz)(?:\.sig)?$/i;
             const walk = (dir) => {
               if (!existsSync(dir)) return;
               for (const entry of readdirSync(dir)) {

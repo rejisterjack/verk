@@ -4,10 +4,14 @@ import { IsolatedRunsPanel } from "../components/IsolatedRunsPanel";
 import { LocalAssistance } from "../components/WorkspaceControls";
 import { ProposalReview } from "../components/ProposalReview";
 import { ProjectPhases } from "../components/ProjectPhases";
-import { CreateDialog } from "../components/Dialog";
+import { NativeRuns } from "../components/NativeLaunch";
+import { ReviewPolicy } from "../components/ReviewPolicy";
+import { AgentResultCard, ClaimRow } from "../components/AgentWork";
+import { type AgentClaim, agentResultsQuery, invalidateAgentWork } from "../lib/agentResults";
+import { CreateDialog, Dialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -341,6 +345,8 @@ export function AgentsPage() {
   const { toast } = useToast();
   const reportError = useReportError();
   const [issueRef, setIssueRef] = useState("");
+  const [blocked, setBlocked] = useState<{ revision: number; contextHash: string } | null>(null);
+  const [override, setOverride] = useState("");
   const [snapshot, setSnapshot] = useState<{
     teamId: string;
     markdown: string;
@@ -353,43 +359,76 @@ export function AgentsPage() {
   const [snapView, setSnapView] = useState<"rendered" | "raw">("rendered");
   const [generating, setGenerating] = useState(false);
 
+  const [release, setRelease] = useState<AgentClaim | null>(null);
+  const [leaseTokens, setLeaseTokens] = useState(new Map<string, string>());
+  const [limit, setLimit] = useState(8);
+  const member = team.role !== "GUEST";
+  const admin = team.role === "OWNER" || team.role === "ADMIN";
   const claimsQuery = useQuery({
     queryKey: ["agent-claims", team.id],
-    queryFn: () =>
-      apiFetch<{
-        claims: Array<{
-          issueId: string;
-          agentUserId: string;
-          state: string;
-          leaseExpiresAt: string;
-          note: string;
-        }>;
-      }>(`/api/teams/${team.id}/agent/claims`),
+    queryFn: () => apiFetch<{ claims: AgentClaim[] }>(`/api/teams/${team.id}/agent/claims`),
+    enabled: member,
+    refetchInterval: 30_000,
   });
+  const results = useQuery({ ...agentResultsQuery(team.id), enabled: member });
+  const pending = results.data?.results.filter(r => r.status === "pending") ?? [];
+  const history = results.data?.results.filter(r => r.status !== "pending") ?? [];
 
   const claimMut = useMutation({
-    mutationFn: () =>
-      apiFetch(`/api/teams/${team.id}/agent/claims`, {
+    mutationFn: async () => {
+      const issue = issueRef.trim();
+      const baseline = blocked ?? await apiFetch<{ revision: number; contextHash: string; blocked: boolean }>(
+        `/api/teams/${team.id}/agent/context-state/${encodeURIComponent(issue)}`,
+      );
+      if ("blocked" in baseline && baseline.blocked && !blocked) {
+        setBlocked(baseline);
+        return false;
+      }
+      const lease = await apiFetch<{ claimToken: string; claimId: string }>(`/api/teams/${team.id}/agent/claims`, {
         method: "POST",
-        body: JSON.stringify({ issue: issueRef.trim(), note: "Work in progress" }),
-      }),
-    onSuccess: () => {
+        body: JSON.stringify({
+          issue, agentName: "Manual reservation", expectedRevision: baseline.revision,
+          expectedContextHash: baseline.contextHash,
+          ...(blocked ? { overrideReason: override.trim() } : {}),
+        }),
+      });
+      // Kept only for the lifetime of this screen, outside query and mutation caches.
+      setLeaseTokens(current => new Map(current).set(lease.claimId, lease.claimToken));
+      return true;
+    },
+    onError: error => {
+      setBlocked(null);
+      setOverride("");
+      reportError(error);
+    },
+    onSuccess: claimed => {
+      if (!claimed) return;
+      setBlocked(null);
+      setOverride("");
       setIssueRef("");
-      void qc.invalidateQueries({ queryKey: ["agent-claims", team.id] });
       toast({ title: "Issue claimed", tone: "success" });
     },
+    onSettled: () => invalidateAgentWork(qc, team.id),
   });
 
   const releaseMut = useMutation({
-    mutationFn: (issueId: string) =>
-      apiFetch(`/api/teams/${team.id}/agent/claims/${issueId}/release`, {
+    mutationFn: (claim: AgentClaim) => {
+      const claimToken = leaseTokens.get(claim.claimId);
+      return apiFetch(`/api/teams/${team.id}/agent/claims/${claim.issueId}/release`, {
         method: "POST",
-        body: JSON.stringify({ force: true }),
-      }),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["agent-claims", team.id] });
+        body: JSON.stringify(claimToken ? { claimToken } : { force: true, claimId: claim.claimId }),
+      });
+    },
+    onSuccess: (_, claim) => {
+      setLeaseTokens(current => {
+        const next = new Map(current);
+        next.delete(claim.claimId);
+        return next;
+      });
+      setRelease(null);
       toast({ title: "Claim released", tone: "default" });
     },
+    onSettled: () => invalidateAgentWork(qc, team.id),
   });
 
   const generateSnapshot = async () => {
@@ -410,16 +449,14 @@ export function AgentsPage() {
   };
 
   const claims = claimsQuery.data?.claims ?? [];
-  const issueNames = useQuery({
-    queryKey: ["claim-issues", team.id],
-    enabled: claims.length > 0,
-    queryFn: () =>
-      apiFetch<{ issues: Array<{ id: string; identifier: string; title: string }> }>(
-        `/api/teams/${team.id}/issues`,
-      ),
-    select: (result) =>
-      new Map(result.issues.map((item) => [item.id, `${item.identifier} · ${item.title}`])),
-  });
+  if (!member) {
+    return (
+      <div className="flex h-full flex-col">
+        <PageHeader title="Coding agents" icon={<IconAgents />} />
+        <p className="p-5 text-[13px] text-muted">Team membership is required to manage coding agents.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full flex-col">
@@ -456,77 +493,96 @@ export function AgentsPage() {
       />
 
       <div className="verk-scroll-thin flex-1 space-y-5 overflow-auto p-5">
-        {team.role !== "GUEST" && <LocalAssistance key={team.id} team={team} />}
-        {team.role !== "GUEST" && <DelegatedWork key={"runs-" + team.id} team={team} />}
-        {team.role !== "GUEST" && <IsolatedRunsPanel key={"iso-" + team.id} team={team} />}
-        {team.role !== "GUEST" && <ProposalReview key={team.id} team={team} />}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Link className="text-[13px] font-medium text-accent hover:underline" to={`/t/${team.slug}/mcp`}>
+            Connect an agent to {team.name}
+          </Link>
+          <Button disabled={claimsQuery.isFetching || results.isFetching} onClick={() => {
+            void claimsQuery.refetch();
+            void results.refetch();
+          }}>Refresh agent work</Button>
+        </div>
+        <NativeRuns team={team} />
+        <section className="space-y-2">
+          <h2 className="text-[14px] font-semibold">Needs review ({pending.length})</h2>
+          {results.isError ? <LoadError query={results} /> : results.isPending ? <SkeletonRows count={1} /> :
+            pending.length ? pending.map(result => (
+              <AgentResultCard key={result.id} team={team} result={result} />
+            )) : <p className="text-[12px] text-muted">Submissions appear here when an agent returns work for review.</p>}
+        </section>
+        <section>
+          <h2 className="mb-2 text-[14px] font-semibold">Active claims ({claims.length})</h2>
+          {claimsQuery.isError ? <LoadError query={claimsQuery} /> : claimsQuery.isPending ? <SkeletonRows count={1} /> :
+            claims.length ? (
+              <div className="divide-y divide-separator rounded-lg border border-separator bg-overlay px-4">
+                {claims.map(claim => (
+                  <ClaimRow key={claim.claimId} team={team} claim={claim}
+                    actions={(admin || leaseTokens.has(claim.claimId)) && (
+                      <Button onClick={() => setRelease(claim)} variant="danger">
+                        {leaseTokens.has(claim.claimId) ? "Release claim" : "Force release"}
+                      </Button>
+                    )} />
+                ))}
+              </div>
+            ) : <p className="text-[12px] text-muted">When an agent reserves work, its issue and claim expiry will appear here.</p>}
+        </section>
+        {release && (
+          <Dialog title={`Release ${release.identifier}?`} onClose={() => setRelease(null)}>
+            <p className="text-[13px]">
+              This ends the reservation by {release.agentName}. Another agent can claim the issue immediately.
+              A running agent may still be editing its files.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <Button onClick={() => setRelease(null)}>Cancel</Button>
+              <Button variant="danger" loading={releaseMut.isPending} onClick={() => releaseMut.mutate(release)}>Release claim</Button>
+            </div>
+          </Dialog>
+        )}
+        {!results.isError && history.length > 0 && (
+          <section className="space-y-2">
+            <h2 className="text-[14px] font-semibold">Submission history</h2>
+            {history.slice(0, limit).map(result => <AgentResultCard key={result.id} team={team} result={result} />)}
+            {history.length > limit && <Button onClick={() => setLimit(limit + 8)}>Show older submissions</Button>}
+          </section>
+        )}
         {/* Claim Form */}
         <section className="rounded-lg border border-separator bg-background p-4">
           <h2 className="text-[13px] font-semibold text-foreground">Claim an issue</h2>
           <p className="mt-0.5 text-[12px] text-muted">
-            Reserve an issue so other agents know it’s being worked on.
+            Reserve an issue manually for 30 minutes. Release it from this screen or let it expire. Connected agents should claim work themselves.
           </p>
           <form
             className="mt-3 flex flex-wrap gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (issueRef.trim()) claimMut.mutate();
+              if (issueRef.trim() && (!blocked || (admin && override.trim()))) claimMut.mutate();
             }}
           >
             <input
               aria-label="Issue key"
-              className="h-8 w-64 rounded-md border border-separator bg-field-background px-3 font-mono text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
-              onChange={(e) => setIssueRef(e.target.value)}
+              className="h-8 w-64 max-w-full rounded-md border border-separator bg-field-background px-3 font-mono text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
+              disabled={claimMut.isPending}
+              onChange={(e) => { setIssueRef(e.target.value); setBlocked(null); setOverride(""); }}
               placeholder="Issue key (e.g. ENG-1)…"
               value={issueRef}
             />
-            <Button loading={claimMut.isPending} size="md" type="submit" variant="primary">
-              Claim issue
+            {blocked && (
+              <div className="w-full rounded-md bg-warning-soft p-3 text-[13px] text-warning-soft-foreground">
+                <p>An unresolved dependency blocks this issue. Resolve it before starting work.</p>
+                {admin && (
+                  <label className="mt-2 block">
+                    Why is it safe to work on this blocked issue?
+                    <textarea rows={2} className="mt-1 block w-full rounded-md border border-separator bg-field-background p-2 text-foreground"
+                      maxLength={1000} required value={override} onChange={e => setOverride(e.target.value)} />
+                  </label>
+                )}
+              </div>
+            )}
+            <Button loading={claimMut.isPending} size="md" type="submit" variant={blocked ? "danger" : "primary"}
+              disabled={!issueRef.trim() || (!!blocked && (!admin || !override.trim()))}>
+              {blocked && admin ? "Override and reserve" : "Claim issue"}
             </Button>
           </form>
-        </section>
-
-        {/* Active Claims */}
-        <section>
-          <h2 className="mb-2.5 text-[12px] font-semibold uppercase tracking-wider text-muted">
-            Active claims ({claims.length})
-          </h2>
-          {claimsQuery.isError ? (
-            <LoadError query={claimsQuery} />
-          ) : claims.length === 0 ? (
-            <EmptyState
-              description="When an agent starts work, its issue and claim expiry will appear here."
-              icon={<IconAgents size={18} />}
-              title="No active agent claims"
-            />
-          ) : (
-            <div className="space-y-2">
-              {claims.map((c) => (
-                <div
-                  key={issueNames.data?.get(c.issueId) ?? "Claimed issue"}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-separator bg-overlay px-4 py-3 shadow-card"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[13px] font-semibold text-foreground">
-                        {issueNames.data?.get(c.issueId) ?? "Claimed issue"}
-                      </span>
-                      <Badge dot mono tone="accent">
-                        {c.state}
-                      </Badge>
-                    </div>
-                    <div className="mt-0.5 text-[12px] text-muted">
-                      {c.note || "In progress"} · expires{" "}
-                      <span className="font-mono">{new Date(c.leaseExpiresAt).toLocaleString(regionalLocale)}</span>
-                    </div>
-                  </div>
-                  <Button onClick={() => releaseMut.mutate(c.issueId)} size="sm" variant="danger">
-                    Force release
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
         </section>
 
         {/* Generated Brief Snapshot */}
@@ -566,6 +622,15 @@ export function AgentsPage() {
             </div>
           </section>
         )}
+        <ProposalReview key={team.id} team={team} />
+        <h2 className="border-t border-separator pt-5 text-[14px] font-semibold">Agent settings</h2>
+        <ReviewPolicy team={team} />
+        <details className="space-y-4 rounded-lg border border-separator bg-overlay p-4">
+          <summary className="text-[13px] font-semibold">Advanced tools and isolated jobs</summary>
+          <LocalAssistance team={team} />
+          <DelegatedWork team={team} />
+          <IsolatedRunsPanel team={team} />
+        </details>
       </div>
     </div>
   );

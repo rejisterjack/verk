@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Verk — Local-first issue tracking for teams and coding agents</title>
+    <title>Verk — Build products with AI agents. Keep the context</title>
     <meta
       name="description"
-      content="Download Verk Desktop for Windows, macOS, and Linux. Local-first Rust + SQLite issue tracker with built-in MCP server, OAuth 2.1, GraphQL, Yjs docs, and in-app updates."
+      content="Download Verk Desktop for Windows, macOS, and Linux. Connect your coding agents to a personal workspace backed by your PostgreSQL database and private S3 storage."
     />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
@@ -98,13 +98,11 @@
           </a>
 
           <h1 class="hero-title">
-            Local-first issue tracking for teams and coding agents.
+            Build products with AI agents. Keep the context.
           </h1>
           <p class="hero-lead">
-            Powered by Rust, SQLite (WAL + FTS5), and Tauri 2. Every issue, board, cycle,
-            document, and customer request stays fast and private on your machine — with a
-            built-in MCP + OAuth 2.1 server on <code>127.0.0.1:23817</code> and automatic
-            in-app updates.
+            Give coding agents the decisions behind each task. Keep issues, product notes and implementation updates together as you switch between editors.
+            Verk runs on your desktop and connects to your PostgreSQL database and private S3 storage.
           </p>
 
           <div class="hero-cta">
@@ -124,13 +122,16 @@
             <a class="btn btn-secondary btn-lg" href="#download">All platforms</a>
           </div>
           <p class="hero-meta" id="hero-download-meta">
-            Free & MIT open source · No Docker or cloud account required · Direct from GitHub Releases
+            MIT open source · Google sign-in · Bring your own PostgreSQL and S3 storage
           </p>
 
           <!-- Product Showcase -->
           <div class="showcase">
             <div class="showcase-tabs" role="tablist" aria-label="Product views">
-              <button class="tab-btn is-active" role="tab" aria-selected="true" data-shot="board" type="button">
+              <button class="tab-btn is-active" role="tab" aria-selected="true" data-shot="today" type="button">
+                Today
+              </button>
+              <button class="tab-btn" role="tab" aria-selected="false" data-shot="board" type="button">
                 Board
               </button>
               <button class="tab-btn" role="tab" aria-selected="false" data-shot="issues" type="button">
@@ -149,8 +150,8 @@
             <div class="showcase-frame">
               <img
                 id="showcase-img"
-                src="./assets/screenshots/board-dark.png"
-                alt="Verk Desktop Kanban board view"
+                src="./assets/screenshots/today.png"
+                alt="Today with a pending review, an active claim and work across two sample products"
                 loading="eager"
               />
             </div>
@@ -163,22 +164,21 @@
         <div class="container">
           <div class="section-head">
             <span class="eyebrow">Built for speed & ownership</span>
-            <h2>Everything a modern tracker needs — running natively on your machine</h2>
+            <h2>A workspace for your products and coding agents</h2>
           </div>
 
           <div class="feature-grid">
             <article class="card">
-              <div class="card-badge">Rust + SQLite</div>
-              <h3>Instant local-first storage</h3>
+              <div class="card-badge">PostgreSQL + S3</div>
+              <h3>Your data, across devices</h3>
               <p>
-                Serialized WAL SQLite with sub-millisecond FTS5 full-text search, optimistic
-                concurrency, hot <code>VACUUM INTO</code> backups, and one-click upgrade rollback.
+                Connect a dedicated database and private bucket. Optionally remember the connection in Google Drive to resume on another trusted computer.
               </p>
             </article>
 
             <article class="card">
               <div class="card-badge">Keyboard-first</div>
-              <h3>Linear-grade workflows</h3>
+              <h3>From idea to issue</h3>
               <p>
                 List & Kanban boards, triage queue, cycles, roadmap timelines, saved views,
                 bulk actions, <code>⌘K</code> command palette, and global Quick Capture.
@@ -195,11 +195,10 @@
             </article>
 
             <article class="card">
-              <div class="card-badge">In-app updates</div>
-              <h3>VS Code–style self-updating</h3>
+              <div class="card-badge">Developer workflow</div>
+              <h3>Hand work to an agent</h3>
               <p>
-                Verk checks GitHub Releases automatically, creates a verified pre-upgrade database
-                backup, downloads in the background, and updates with one click to restart.
+                Use the local MCP server to share issue context, reserve tasks and report progress from your editor. Check the release notes for the features in each build.
               </p>
             </article>
           </div>
@@ -214,13 +213,12 @@
             <h2>Built-in MCP server with zero-key OAuth 2.1</h2>
             <p class="section-copy">
               Connect Cursor, Claude Code, Codex, VS Code, or Windsurf directly to your local Verk
-              workspace. Agents claim issues, heartbeat progress, submit reviewable proposals, and
-              query GraphQL or Streamable HTTP MCP on <code>http://127.0.0.1:23817/api/mcp</code>.
+              workspace. Use the team ID from MCP Hub in place of <code>TEAM_ID</code> and verify the connected team before updating issues.
             </p>
             <ul class="check-list">
               <li>One-click desktop MCP client setup from Settings or MCP Hub</li>
               <li>OAuth 2.1 + PKCE deep-link approval — zero static keys on disk</li>
-              <li>Scoped roles, idempotency keys, and full audit trail</li>
+              <li>Team permissions and retry protection for supported writes</li>
             </ul>
           </div>
           <div class="code-panel" aria-label="MCP configuration example">
@@ -231,7 +229,7 @@
             <pre><code>{
   "mcpServers": {
     "verk": {
-      "url": "http://127.0.0.1:23817/api/mcp"
+      "url": "http://127.0.0.1:23817/api/mcp/teams/TEAM_ID"
     }
   }
 }</code></pre>
@@ -246,8 +244,7 @@
             <span class="eyebrow">Direct from GitHub Releases</span>
             <h2>Download Verk Desktop</h2>
             <p class="section-copy" id="release-summary">
-              Installers are built automatically by GitHub Actions on <code>main</code> and hosted
-              directly on GitHub Releases.
+              Download the latest stable release below. See <a href="https://github.com/rejisterjack/verk/releases">all releases</a> for preview builds and setup requirements.
             </p>
           </div>
 

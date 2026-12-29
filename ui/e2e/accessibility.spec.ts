@@ -4,6 +4,7 @@ import { bootstrapTeam } from "./helpers";
 
 const themes = ["light", "dark"] as const;
 const phaseFiveRoutes = [
+  "today",
   "issues",
   "board",
   "inbox",

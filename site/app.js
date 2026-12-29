@@ -28,6 +28,7 @@
   }
 
   const SHOTS = {
+    today: () => "./assets/screenshots/today.png",
     board: () =>
       document.documentElement.classList.contains("dark")
         ? "./assets/screenshots/board-dark.png"
@@ -38,13 +39,15 @@
     insights: () => "./assets/screenshots/insights.png",
   };
 
-  let activeShot = "board";
+  let activeShot = "today";
 
   function syncShowcaseImage() {
     const img = document.getElementById("showcase-img");
     if (!img) return;
     const resolver = SHOTS[activeShot] || SHOTS.board;
     img.src = resolver();
+    const label = document.querySelector(".tab-btn.is-active")?.textContent.trim();
+    img.alt = activeShot === "today" ? "Today with a pending review, an active claim and work across two sample products" : "Verk desktop · " + label;
   }
 
   document.getElementById("theme-toggle")?.addEventListener("click", () => {
@@ -199,7 +202,7 @@
 
       const heroMeta = document.getElementById("hero-download-meta");
       if (heroMeta && primaryAsset) {
-        heroMeta.textContent = `${primaryAsset.name} (${formatBytes(primaryAsset.size)}) · Direct download · Automatic in-app updates`;
+        heroMeta.textContent = `${primaryAsset.name} (${formatBytes(primaryAsset.size)}) · Direct download · GitHub Releases`;
       }
       hydrated = true;
     } catch {
