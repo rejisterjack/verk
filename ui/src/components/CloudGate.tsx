@@ -200,7 +200,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
           <p className="mb-4 mt-2 text-[14px] leading-relaxed text-muted">Give coding agents the decisions behind a task and review their work when you return.</p>
           {"__TAURI_INTERNALS__" in window && step !== "waiting" && <button type="button" className="mb-3 w-full rounded-lg border border-separator bg-background p-3 text-left text-[13px] hover:bg-default focus-visible:outline-accent" onClick={() => setDevice(true)}>
             <span className="flex justify-between font-semibold">Start on this device <span aria-hidden>→</span></span>
-            <span className="text-muted">Save tasks, decisions and agent briefs locally. No account required.</span>
+            <span className="text-muted">Start from a Git repository or plan offline. No workspace account required.</span>
           </button>}
           {step === "google" && <button type="button" className="mb-4 w-full rounded-lg border border-separator bg-background p-3 text-left text-[13px] hover:bg-default focus-visible:outline-accent" onClick={() => setPreview(true)}>
             <span className="flex justify-between font-semibold">Try a sample workspace <span aria-hidden>→</span></span>

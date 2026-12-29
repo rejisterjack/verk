@@ -154,3 +154,19 @@ fn detailed_operations_and_component_schemas_are_retained() {
     assert!(document["paths"]["/api/files/{*key}"].is_null());
     assert!(document["paths"]["/api/files/{key}"]["get"].is_object());
 }
+
+#[test]
+fn claiming_requires_both_values_from_the_task_preview() {
+    let document = build_openapi_document("http://127.0.0.1:23817");
+    let operation = &document["paths"]["/api/teams/{teamId}/agent/claims"]["post"];
+    let schema = &operation["requestBody"]["content"]["application/json"]["schema"];
+    assert_eq!(
+        schema["required"],
+        serde_json::json!(["expectedRevision", "expectedContextHash"])
+    );
+    assert_eq!(
+        schema["properties"]["expectedContextHash"]["pattern"],
+        "^[a-f0-9]{64}$"
+    );
+    assert!(operation["responses"]["409"].is_object());
+}

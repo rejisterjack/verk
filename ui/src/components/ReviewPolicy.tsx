@@ -6,7 +6,7 @@ import { useToast } from "./Toast";
 import { Button, LoadError } from "./UI";
 
 const requirements = {
-  requireCommit: "Commit SHA",
+  requireCommit: "Provider-verified commit and branch",
   requireBranch: "Branch",
   requireResultUrl: "Result URL",
   requireTests: "Passing tests",
@@ -16,14 +16,16 @@ const requirements = {
 };
 type Flags = Record<keyof typeof requirements, boolean>;
 type Policy = Flags & { revision: number; reason: string };
+type PolicyResponse = { policy: Policy; presets: Record<string, Flags> };
 
-function Settings({ team, policy }: { team: Team; policy: Policy }) {
+function Settings({ team, policy, presets }: PolicyResponse & { team: Team }) {
   const [draft, setDraft] = useState(policy);
   const [reason, setReason] = useState("");
   const { toast } = useToast();
   const qc = useQueryClient();
   const editable = ["OWNER", "ADMIN"].includes(team.role);
   const keys = Object.keys(requirements) as (keyof Flags)[];
+  const preset = Object.keys(presets).find(name => keys.every(key => presets[name][key] === draft[key]));
   const dirty = keys.some((key) => draft[key] !== policy[key]);
   const save = useMutation({
     mutationFn: () =>
@@ -36,7 +38,7 @@ function Settings({ team, policy }: { team: Team; policy: Policy }) {
         }),
       }),
     onSuccess: (data) => {
-      qc.setQueryData(["agent-policy", team.id], data);
+      qc.setQueryData(["agent-policy", team.id], { presets, ...data });
       invalidateAgentWork(qc, team.id);
       toast({ title: "Review requirements updated", tone: "success" });
     },
@@ -56,6 +58,25 @@ function Settings({ team, policy }: { team: Team; policy: Policy }) {
         Apply these checks to code submissions for {team.name}. Non-code work skips code checks. Reviewers must
         explain any exception. Changed requirements always need fresh work.
       </p>
+      <label className="flex flex-wrap items-center gap-3 font-medium">
+        Review preset
+        <select value={preset ?? ""} disabled={!editable || save.isPending}
+          className="rounded-md border border-separator bg-field-background px-2 py-1.5"
+          onChange={e => setDraft({ ...draft, ...presets[e.target.value] })}>
+          <option value="" disabled>Custom</option>
+          {["Personal", "Professional", "Strict"].filter(name => presets[name]).map(name =>
+            <option key={name} value={name}>{name}</option>)}
+        </select>
+      </label>
+      <p className="text-[12px] text-muted">
+        {preset === "Personal" ? "Personal requires test results and trusts local reports."
+          : preset === "Professional" ? "Professional requires a matching commit and branch from a connected provider, passing tests and a type check."
+          : preset === "Strict" ? "Strict also requires a linked result, passing provider CI and a documentation check."
+          : "Choose a preset or customize the checks below."}
+      </p>
+      {!draft.requireCommit && !draft.requireCI && <p className="text-[12px] text-warning">
+        Reviewers can accept code without independent commit verification. Record why you trust local builds before saving.
+      </p>}
       <fieldset disabled={!editable || save.isPending} className="grid gap-2 sm:grid-cols-2">
         <legend className="sr-only">Required evidence</legend>
         {keys.map((key) => (
@@ -122,7 +143,7 @@ function Settings({ team, policy }: { team: Team; policy: Policy }) {
 export function ReviewPolicy({ team }: { team: Team }) {
   const query = useQuery({
     queryKey: ["agent-policy", team.id],
-    queryFn: () => apiFetch<{ policy: Policy }>(`/api/teams/${team.id}/agent/policy`),
+    queryFn: () => apiFetch<PolicyResponse>(`/api/teams/${team.id}/agent/policy`),
     refetchOnWindowFocus: false,
   });
   return (
@@ -131,7 +152,7 @@ export function ReviewPolicy({ team }: { team: Team }) {
       {query.isError ? (
         <LoadError query={query} />
       ) : query.data ? (
-        <Settings key={query.data.policy.revision} policy={query.data.policy} team={team} />
+        <Settings key={query.data.policy.revision} {...query.data} team={team} />
       ) : (
         <p>Loading…</p>
       )}

@@ -4,10 +4,12 @@ import { AppUpdaterProvider } from "./components/AppUpdater";
 import { DesktopTitlebar } from "./components/DesktopTitlebar";
 import { Layout } from "./components/Layout";
 import { NativeMenuBridge } from "./components/NativeMenuBridge";
-import { LoginPage, OnboardingPage, RegisterPage } from "./pages/AuthPages";
-import { IssuesPage } from "./pages/IssuesPage";
-import { QuickCapturePage } from "./pages/QuickCapturePage";
-import { PublicSharePage } from "./pages/PublicSharePage";
+const LoginPage = lazy(() => import("./pages/AuthPages").then(m => ({ default: m.LoginPage })));
+const RegisterPage = lazy(() => import("./pages/AuthPages").then(m => ({ default: m.RegisterPage })));
+const OnboardingPage = lazy(() => import("./pages/AuthPages").then(m => ({ default: m.OnboardingPage })));
+const IssuesPage = lazy(() => import("./pages/IssuesPage").then(m => ({ default: m.IssuesPage })));
+const QuickCapturePage = lazy(() => import("./pages/QuickCapturePage").then(m => ({ default: m.QuickCapturePage })));
+const PublicSharePage = lazy(() => import("./pages/PublicSharePage").then(m => ({ default: m.PublicSharePage })));
 
 const CyclesPage = lazy(() =>
   import("./pages/DocsAndCyclesPages").then((m) => ({ default: m.CyclesPage })),

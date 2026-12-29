@@ -3,6 +3,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { apiFetch, invokeTauri, type Team } from "../lib/api";
 import { Badge, Button, CopyButton } from "./UI";
 
+import { NativeRuns } from "./NativeLaunch";
+import { ModelField } from "./RunInspector";
+
+type Checkout = { id: string; root: string; name: string; brief: string; codex: boolean };
 type Task = {
   id: string;
   title: string;
@@ -54,6 +58,44 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const qc = useQueryClient();
+  const [repo, setRepo] = useState<Checkout>();
+  const [model, setModel] = useState("");
+  const [history, setHistory] = useState(false);
+  const [runError, setRunError] = useState("");
+  async function launch(resumeId?: string) {
+    if (!data || busy || dirty || !draft.updatedAt || draft.status === "DONE") return;
+    setRunError("");
+    setBusy(true);
+    try {
+      const id = await invokeTauri<string>("device_run", {
+        issueId: draft.id,
+        revision: data.board.revision,
+        repoId: repo?.id,
+        resumeId,
+        model,
+      });
+      if (!id) throw Error("Desktop unavailable.");
+      await qc.invalidateQueries({ queryKey: ["native-runs", "device"] });
+    } catch (e) {
+      setRunError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function choose() {
+    setBusy(true);
+    setRunError("");
+    try {
+      const picked = await invokeTauri<Checkout>("device_repository", {});
+      if (!picked) throw Error("Choose a repository in the desktop app.");
+      setRepo(picked);
+      if (!draft.product) change({ product: picked.name.slice(0, 100) });
+    } catch (e) {
+      setRunError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const items = data?.board.items ?? [];
   const products = [...new Set(items.map((t) => t.product))].sort();
   const rows = items.filter(
@@ -81,6 +123,7 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
   function select(item: Task) {
     if (busy || !discard()) return;
     setDraft(item);
+    setRunError("");
     setDirty(false);
     setNotice("");
     setError("");
@@ -91,7 +134,12 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
     setNotice("");
   }
   async function save(remove = false) {
-    if (!data || busy || (remove && !window.confirm("Delete this device-only task?"))) return;
+    if (
+      !data ||
+      busy ||
+      (remove && !window.confirm("Delete this device-only task? Local run history and worktrees will remain."))
+    )
+      return;
     setError("");
     setBusy(true);
     const other = items.filter((t) => t.id !== draft.id);
@@ -163,6 +211,11 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
     <div className="mx-auto w-full max-w-5xl px-4 py-6 text-[13px]">
       <header className="mb-4 flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-[20px] font-semibold">On this device</h1>
+        {data && (
+          <Button disabled={busy} onClick={() => setHistory(!history)}>
+            {history ? "Back to tasks" : "Run history"}
+          </Button>
+        )}
         <Button
           disabled={busy}
           onClick={() => {
@@ -173,8 +226,8 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
         </Button>
       </header>
       <p className="mb-5 leading-relaxed text-muted">
-        Your tasks stay in this OS profile. No sign-in or network required. Connect a workspace for sync, team
-        reviews and MCP. Copy saved tasks individually from MCP Hub.
+        Plan offline in this OS profile. Running Codex shares the saved task and relevant code with your
+        provider after approval. Connect a workspace for sync, team reviews and MCP.
       </p>
       {error && (
         <div role="alert" className="mb-3 rounded-lg bg-danger-soft p-3 text-danger-soft-foreground">
@@ -199,7 +252,8 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
           </Button>
         </div>
       )}
-      {data && (
+      {data && history && <NativeRuns />}
+      {data && !history && (
         <div className="grid items-start gap-5 md:grid-cols-[minmax(220px,1fr)_2fr]">
           <section aria-label="Saved tasks" className="space-y-2">
             <div className="flex items-center justify-between">
@@ -247,137 +301,196 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
               </button>
             ))}
           </section>
-          <form
-            className="min-w-0 rounded-xl border border-separator bg-surface p-5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save();
-            }}
-          >
-            <fieldset disabled={busy} className="min-w-0 space-y-3">
-              <div className="flex flex-wrap justify-between gap-2">
-                <h2 className="text-[15px] font-semibold">{draft.updatedAt ? "Task details" : "New task"}</h2>
-                <Badge tone={dirty ? "warning" : "neutral"}>
-                  {dirty ? "Unsaved edits" : data.keyring ? "OS keychain" : "Local key file"}
-                </Badge>
-              </div>
-              <label className="block">
-                Product
-                <input
-                  className={field}
-                  value={draft.product}
-                  placeholder="Your product"
-                  maxLength={100}
-                  required
-                  list="product-names"
-                  onChange={(e) => change({ product: e.target.value })}
-                />
-              </label>
-              <datalist id="product-names">
-                {products.map((p) => (
-                  <option key={p} value={p} />
-                ))}
-              </datalist>
-              <label className="block">
-                Task title
-                <input
-                  className={field}
-                  value={draft.title}
-                  required
-                  maxLength={250}
-                  onChange={(e) => change({ title: e.target.value })}
-                />
-              </label>
-              <div className="grid grid-cols-2 gap-3">
-                <label>
-                  Status
-                  <select
-                    className={field}
-                    value={draft.status}
-                    onChange={(e) => change({ status: e.target.value as Task["status"] })}
-                  >
-                    {Object.entries(states).map(([v, l]) => (
-                      <option key={v} value={v}>
-                        {l}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Priority
-                  <select
-                    className={field}
-                    value={draft.priority}
-                    onChange={(e) => change({ priority: e.target.value })}
-                  >
-                    {["LOW", "MEDIUM", "HIGH", "URGENT"].map((p) => (
-                      <option key={p} value={p}>
-                        {p[0] + p.slice(1).toLowerCase()}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {(
-                [
-                  ["details", "Requirements"],
-                  ["decisions", "Decisions"],
-                  ["checks", "Acceptance checks"],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="block">
-                  {label}
-                  <textarea
-                    className={field}
-                    rows={key === "details" ? 4 : 2}
-                    value={draft[key]}
-                    onChange={(e) => change({ [key]: e.target.value })}
-                  />
-                </label>
-              ))}
+          <div className="min-w-0 space-y-3">
+            <section className="space-y-2 rounded-xl border border-separator bg-surface p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="primary"
-                  loading={busy}
-                  type="submit"
-                  disabled={!dirty || !draft.title.trim() || !draft.product.trim()}
-                >
-                  Save task
+                <Button disabled={busy} onClick={() => void choose()}>
+                  {repo ? "Change repository" : "Start from Git"}
                 </Button>
-                {draft.title.trim() && (
-                  <CopyButton
-                    size="sm"
-                    label="Copy brief"
-                    value={draft.product + " · " + draft.title + "\n\n" + describe(draft)}
-                  />
-                )}
-                {team && draft.updatedAt > 0 && (
-                  <Button disabled={dirty} onClick={() => void send()}>
-                    Copy to {team.name}
-                  </Button>
-                )}
-                {!!items.length && (
-                  <CopyButton
-                    size="sm"
-                    label="Copy all saved tasks"
-                    value={items
-                      .map((t) => t.product + " · " + t.title + " (" + states[t.status] + ")\n" + describe(t))
-                      .join("\n\n---\n\n")}
-                  />
-                )}
-                {!!draft.updatedAt && (
-                  <Button className="ml-auto text-danger" onClick={() => void save(true)}>
-                    Delete
-                  </Button>
-                )}
+                <span className="break-all text-muted">
+                  {repo?.root ?? "Optional · choose a trusted checkout to detect tools and checks."}
+                </span>
               </div>
-              {notice && (
-                <p role="status" className="text-success">
-                  {notice}
+              {repo && (
+                <details>
+                  <summary className="cursor-pointer">Preview repository guide</summary>
+                  <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words p-2">{repo.brief}</pre>
+                  <Button
+                    size="sm"
+                    disabled={busy || draft.details.includes(repo.brief)}
+                    onClick={() =>
+                      change({ details: [draft.details, repo.brief].filter(Boolean).join("\n\n") })
+                    }
+                  >
+                    Add guide to requirements
+                  </Button>
+                </details>
+              )}
+              {repo && !repo.codex && (
+                <p className="text-muted">
+                  Install Codex CLI and sign in to run tasks directly. You can still copy the brief.
                 </p>
               )}
-            </fieldset>
-          </form>
+            </section>
+            <form
+              className="min-w-0 rounded-xl border border-separator bg-surface p-5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void save();
+              }}
+            >
+              <fieldset disabled={busy} className="min-w-0 space-y-3">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <h2 className="text-[15px] font-semibold">{draft.updatedAt ? "Task details" : "New task"}</h2>
+                  <Badge tone={dirty ? "warning" : "neutral"}>
+                    {dirty ? "Unsaved edits" : data.keyring ? "OS keychain" : "Local key file"}
+                  </Badge>
+                </div>
+                <label className="block">
+                  Product
+                  <input
+                    className={field}
+                    value={draft.product}
+                    placeholder="Your product"
+                    maxLength={100}
+                    required
+                    list="product-names"
+                    onChange={(e) => change({ product: e.target.value })}
+                  />
+                </label>
+                <datalist id="product-names">
+                  {products.map((p) => (
+                    <option key={p} value={p} />
+                  ))}
+                </datalist>
+                <label className="block">
+                  Task title
+                  <input
+                    className={field}
+                    value={draft.title}
+                    required
+                    maxLength={250}
+                    onChange={(e) => change({ title: e.target.value })}
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label>
+                    Status
+                    <select
+                      className={field}
+                      value={draft.status}
+                      onChange={(e) => change({ status: e.target.value as Task["status"] })}
+                    >
+                      {Object.entries(states).map(([v, l]) => (
+                        <option key={v} value={v}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Priority
+                    <select
+                      className={field}
+                      value={draft.priority}
+                      onChange={(e) => change({ priority: e.target.value })}
+                    >
+                      {["LOW", "MEDIUM", "HIGH", "URGENT"].map((p) => (
+                        <option key={p} value={p}>
+                          {p[0] + p.slice(1).toLowerCase()}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {(
+                  [
+                    ["details", "Requirements"],
+                    ["decisions", "Decisions"],
+                    ["checks", "Acceptance checks"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="block">
+                    {label}
+                    <textarea
+                      className={field}
+                      rows={key === "details" ? 4 : 2}
+                      value={draft[key]}
+                      onChange={(e) => change({ [key]: e.target.value })}
+                    />
+                  </label>
+                ))}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="primary"
+                    loading={busy}
+                    type="submit"
+                    disabled={!dirty || !draft.title.trim() || !draft.product.trim()}
+                  >
+                    Save task
+                  </Button>
+                  {draft.title.trim() && (
+                    <CopyButton
+                      size="sm"
+                      label="Copy brief"
+                      value={draft.product + " · " + draft.title + "\n\n" + describe(draft)}
+                    />
+                  )}
+                  {team && draft.updatedAt > 0 && (
+                    <Button disabled={dirty} onClick={() => void send()}>
+                      Copy to {team.name}
+                    </Button>
+                  )}
+                  {!!items.length && (
+                    <CopyButton
+                      size="sm"
+                      label="Copy all saved tasks"
+                      value={items
+                        .map((t) => t.product + " · " + t.title + " (" + states[t.status] + ")\n" + describe(t))
+                        .join("\n\n---\n\n")}
+                    />
+                  )}
+                  {!!draft.updatedAt && (
+                    <Button className="ml-auto text-danger" onClick={() => void save(true)}>
+                      Delete
+                    </Button>
+                  )}
+                </div>
+                {notice && (
+                  <p role="status" className="text-success">
+                    {notice}
+                  </p>
+                )}
+              </fieldset>
+            </form>
+            {draft.updatedAt > 0 && (
+              <>
+                {draft.status !== "DONE" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ModelField value={model} change={setModel} />
+                    <Button disabled={busy || dirty || repo?.codex === false} onClick={() => void launch()}>
+                      Run on this device
+                    </Button>
+                    <span className="text-[12px] text-muted">
+                      {dirty
+                        ? "Save edits before running."
+                        : "Local Codex CLI · new worktree · provider charges may apply"}
+                    </span>
+                  </div>
+                )}
+                <NativeRuns
+                  key={draft.id}
+                  deviceId={draft.id}
+                  onResume={!dirty && !busy && draft.status !== "DONE" ? (id) => void launch(id) : undefined}
+                />
+              </>
+            )}
+            {runError && (
+              <p role="alert" className="text-danger">
+                {runError}
+              </p>
+            )}
+          </div>
         </div>
       )}
     </div>

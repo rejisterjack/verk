@@ -1545,7 +1545,7 @@
         "readOnlyHint": false,
         "title": "Claim issue"
       },
-      "description": "Exclusively reserve an issue. Keep the returned claimToken private for heartbeat_claim, release_claim and submit_result. Never post it to an issue.",
+      "description": "Reserve an issue using revision and contextHash from a fresh issue request_context. On conflict refresh the brief and check blockers. Keep claimToken private for heartbeat_claim, release_claim and submit_result.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1553,9 +1553,11 @@
             "type": "string"
           },
           "expectedContextHash": {
+            "pattern": "^[a-f0-9]{64}$",
             "type": "string"
           },
           "expectedRevision": {
+            "minimum": 0,
             "type": "integer"
           },
           "idempotencyKey": {
@@ -1573,7 +1575,9 @@
           }
         },
         "required": [
-          "issue"
+          "issue",
+          "expectedRevision",
+          "expectedContextHash"
         ],
         "type": "object"
       },
@@ -1676,7 +1680,7 @@
         "readOnlyHint": false,
         "title": "Submit result"
       },
-      "description": "Submit evidence for human review. Include branch, commit, test outcomes and risks. Use an HTTPS resultUrl without credentials or query parameters.",
+      "description": "Submit evidence for human review. Include branch, full commit SHA, test command and passing count or outcome, and risks. Use a clean HTTPS resultUrl. Only confirmed provider data can verify commits and CI.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

@@ -29,6 +29,9 @@
     "allow-repository-bind",
     "allow-start-native-run",
     "allow-native-runs",
+    "allow-inspect-run",
+    "allow-device-repository",
+    "allow-device-run",
     "allow-submit-native-run",
     "allow-cancel-native-run"
   ]

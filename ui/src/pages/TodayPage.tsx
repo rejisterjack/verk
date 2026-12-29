@@ -1,7 +1,7 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
-import { AgentResultCard, ClaimRow, IssueLink } from "../components/AgentWork";
+import { ReviewRow, ClaimRow, IssueLink } from "../components/AgentWork";
 import {
   NewProduct, ProductLinks, type ProductSummary, ReleaseReadiness, SinceLastVisit, UsageReport,
 } from "../components/ProductOverview";
@@ -31,6 +31,12 @@ type Overview = {
 
 function teamIssue(team: Team, item: Work) {
   return { identifier: `${team.key}-${item.number}`, title: item.title };
+}
+
+function urgency(result: AgentResult) {
+  if (changedRequirements(result)) return 0;
+  if (failedChecks(result)) return 1;
+  return result.gateFailures.length ? 2 : 3;
 }
 
 function Section({
@@ -168,13 +174,11 @@ export default function TodayPage() {
   );
   const pending = rows.flatMap(({ team, data }) =>
     data.results.filter(r => r.status === "pending").map(result => ({ team, result })),
-  ).sort((a, b) => Date.parse(a.result.submittedAt) - Date.parse(b.result.submittedAt));
+  ).sort((a, b) => Number(b.result.canReview) - Number(a.result.canReview)
+    || urgency(a.result) - urgency(b.result) || Date.parse(a.result.submittedAt) - Date.parse(b.result.submittedAt));
   const active = rows.flatMap(({ team, data }) => data.claims.map(claim => ({ team, claim })));
   const concerns = rows.filter(({ data }) => data.memory?.pending || data.memory?.stale);
   const staleClaims = active.filter(({ claim }) => claim.contextChanged);
-  const attention = rows.flatMap(({ team, data }) => data.results
-    .filter(result => result.status === "pending" && (failedChecks(result) || changedRequirements(result) || result.gateFailures?.length))
-    .map(result => ({ team, result })));
   const blocked = rows.flatMap(({ team, data }) => data.issues.blocked.map(item => ({ team, item })));
   const blockedCount = rows.reduce((sum, row) => sum + row.data.issues.blockedCount, 0);
   const ready = rows.flatMap(({ team, data }) => data.issues.ready.map(item => ({ team, item })))
@@ -198,6 +202,28 @@ export default function TodayPage() {
       })),
     ];
   }).sort((a, b) => b.time - a.time).slice(0, 8);
+  const review = pending.find(p => p.result.canReview);
+  const stale = staleClaims[0];
+  const memory = concerns[0];
+  const next = ready[0];
+  const unblock = blocked[0];
+  const priority = stale ? {
+    label: `Restart ${stale.claim.identifier}`, context: `${stale.claim.agentName} is working from an outdated brief.`,
+    path: `/t/${stale.team.slug}/agents`,
+  } : review ? {
+    label: `Review ${review.result.identifier}`,
+    context: [ "Requirements changed. Ask for a fresh result.", "Resolve failing checks.", "Ask for missing evidence.", "Check the changes before accepting." ][urgency(review.result)],
+    path: `/t/${review.team.slug}/issues?issue=${review.result.identifier}`,
+  } : memory ? {
+    label: `Review ${memory.team.name} decisions`, context: "Resolve open questions before the next handoff.",
+    path: `/t/${memory.team.slug}/docs?memory=1`,
+  } : next ? {
+    label: `Open ${next.team.key}-${next.item.number}`, context: `${priorityLabel(next.item.priority)} · ${next.item.title}`,
+    path: `/t/${next.team.slug}/issues?issue=${next.item.id}`,
+  } : unblock ? {
+    label: `Open ${unblock.team.key}-${unblock.item.blockedBy}`, context: `Resolve this dependency to unblock ${unblock.item.title}.`,
+    path: `/t/${unblock.team.slug}/issues?issue=${unblock.team.key}-${unblock.item.blockedBy}`,
+  } : null;
   const totalOpen = rows.reduce((sum, row) => sum + row.data.issues.open, 0);
   const busy = queries.some(query => query.isFetching);
   const members = rows.some(row => row.team.role !== "GUEST");
@@ -225,7 +251,7 @@ export default function TodayPage() {
         </>
       } />
       <div className="verk-scroll-thin min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-6xl space-y-6 px-4 py-5 sm:px-6 sm:py-7">
+        <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
           <div>
             <p className="text-[12px] font-medium text-muted">{date}</p>
             <h2 className="mt-1 text-xl font-semibold tracking-tight">
@@ -242,35 +268,18 @@ export default function TodayPage() {
           {queries.some(q => q.isPending) && <SkeletonRows count={3} />}
           {rows.length > 0 && (
             <>
-              <OverviewTable rows={rows} />
-              <SinceLastVisit rows={rows} teams={teams} userId={user.id} />
-              {(concerns.length > 0 || staleClaims.length > 0 || attention.length > 0) && (
-                <section aria-label="Needs attention" className="space-y-2 rounded-lg border border-warning/30 bg-warning-soft p-4 text-[13px] text-warning-soft-foreground">
-                  <h2 className="text-[14px] font-semibold">Needs attention</h2>
-                  {concerns.map(({ team, data }) => (
-                    <div key={team.id}>
-                      <Link className="font-medium underline" to={`/t/${team.slug}/docs?memory=1`}>
-                        {team.name} · {data.memory?.pending} proposed decisions · {data.memory?.stale} need a refresh
-                      </Link>
-                      {data.memory?.proposals.slice(0, 2).map(item => (
-                        <p key={item.id} className="mt-1 line-clamp-2">{item.identifier} · {item.statement}</p>
-                      ))}
-                    </div>
-                  ))}
-                  {staleClaims.map(({ team, claim }) => (
-                    <p key={claim.claimId}>
-                      <Link className="underline" to={`/t/${team.slug}/agents`}>{claim.identifier} · {claim.agentName}</Link>
-                      {" "}· Requirements changed during work. Release and restart with the latest brief.
-                    </p>
-                  ))}
-                  {attention.map(({ team, result }) => (
-                    <p key={result.id}>
-                      <Link className="underline" to={`/t/${team.slug}/issues?issue=${result.identifier}`}>{result.identifier} · {result.title}</Link>
-                      {" "}· {changedRequirements(result) ? "Requirements changed" : failedChecks(result) ? "Checks failed" : "Missing required evidence"}
-                    </p>
-                  ))}
+              {priority && (
+                <section aria-label="Recommended next step" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-accent/30 bg-overlay px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+                  <h2 className="font-semibold">Start here</h2>
+                  <Link className="font-medium text-accent underline" to={priority.path}>{priority.label}</Link>
+                  <p className="line-clamp-2 text-muted">{priority.context}</p>
                 </section>
               )}
+              <SinceLastVisit rows={rows} teams={teams} userId={user.id} />
+              {rows.length > 1 && <details className="space-y-2 text-[13px]">
+                <summary className="font-semibold">All products · {totalOpen} open · {pending.length} for review · {blockedCount} blocked</summary>
+                <OverviewTable rows={rows} />
+              </details>}
               {firstRun ? (
                 <section className="rounded-xl border border-separator bg-overlay p-6">
                   <h2 className="mb-2 text-[16px] font-semibold">Start with one issue</h2>
@@ -288,9 +297,9 @@ export default function TodayPage() {
                   <div className="min-w-0 space-y-6">
                     {members && (
                       <Section title="Needs your review" icon={<IconCheck />} count={pending.length}>
-                        {pending.length ? pending.map(({ team, result }) => (
-                          <AgentResultCard key={result.id} team={team} result={result} />
-                        )) : <p className={muted}>No agent submissions waiting for review.</p>}
+                        {pending.length ? <div className={panel}>{pending.map(({ team, result }) => (
+                          <ReviewRow key={result.id} team={team} result={result} />
+                        ))}</div> : <p className={muted}>No agent submissions waiting for review.</p>}
                       </Section>
                     )}
                     {blockedCount > 0 && (
@@ -339,6 +348,20 @@ export default function TodayPage() {
                         ) : <p className={muted}>No active claims. Work appears here when an agent reserves an issue.</p>}
                       </Section>
                     )}
+                    {concerns.length > 0 && <Section title="Decisions to review" icon={<IconDocs />}>
+                      <div className={panel}>
+                        {concerns.map(({ team, data }) => (
+                          <div key={team.id} className="py-3">
+                            <Link className={link} to={`/t/${team.slug}/docs?memory=1`}>
+                              {team.name} · {data.memory?.pending} proposed · {data.memory?.stale} need a refresh
+                            </Link>
+                            {data.memory?.proposals.slice(0, 2).map(item => (
+                              <p key={item.id} className="mt-1 line-clamp-2">{item.identifier} · {item.statement}</p>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    </Section>}
                     {members && <Section title="Release readiness" icon={<IconReleases />}>
                       <ReleaseReadiness rows={rows} />
                     </Section>}

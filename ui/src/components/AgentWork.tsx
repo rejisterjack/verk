@@ -42,7 +42,7 @@ export function ClaimRow({ team, claim, actions }: { team: Team; claim: AgentCla
           </time>
         </div>
         {claim.contextChanged && <p className="mt-1 text-[12px] text-warning">
-          Requirements changed. Release the claim and read the latest brief before resuming.
+          {claim.contextChangeReason || "Requirements changed."} Release the claim and read the latest brief before resuming.
         </p>}
         {claim.blocked && <p className="mt-1 text-[12px] text-warning">Blocked by a dependency.</p>}
         {claim.overrideReason && <p className="mt-1 text-[12px]">Claim exception · {claim.overrideReason}</p>}
@@ -85,6 +85,10 @@ function Evidence({ result }: { result: AgentResult }) {
       </dl>
       <div className="flex flex-wrap items-center gap-2 border-t border-separator pt-2">
         <span className="font-medium">Provider checks</span>
+        {result.workKind === "code" &&
+          <Badge tone={result.commitVerified ? "success" : "neutral"}>
+            {result.commitVerified ? "Commit verified" : "Commit unverified"}
+          </Badge>}
         <Badge tone={result.ciStatus === "passed" ? "success" : result.ciStatus === "failed" ? "danger" : "neutral"}>
           CI {result.ciStatus || "unverified"}
         </Badge>
@@ -155,7 +159,7 @@ function ReviewActions({ team, result }: { team: Team; result: AgentResult }) {
         </div>
       )}
       {stale && (
-        <p className="text-warning">Requirements changed after submission. Request a fresh result before accepting.</p>
+        <p className="text-warning">{result.contextChangeReason || "Requirements changed after submission."} Request a fresh result before accepting.</p>
       )}
       {!result.canReview ? <p className="text-muted">An administrator must review this submission.</p> :
        !action || (accepting && preventAcceptance) ? (
@@ -198,6 +202,49 @@ function ReviewActions({ team, result }: { team: Team; result: AgentResult }) {
         </form>
       )}
     </div>
+  );
+}
+
+export function ReviewRow({ team, result }: { team: Team; result: AgentResult }) {
+  // Mount large evidence blocks on demand and keep unsent feedback when collapsed.
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const stale = changedRequirements(result);
+  const failed = failedChecks(result);
+  const missing = !!result.gateFailures?.length;
+  return (
+    <article className="space-y-1.5 py-3 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <IssueLink team={team} issue={result} />
+        <span className="text-[12px] text-muted">
+          {team.name} · {result.agentName} ·{" "}
+          <time dateTime={result.submittedAt} title={new Date(result.submittedAt).toLocaleString(locale)}>
+            {formatRelativeTime(result.submittedAt)}
+          </time>
+        </span>
+      </div>
+      <p className={expanded ? "whitespace-pre-wrap" : "line-clamp-1"}>{result.summary}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        {stale && <Badge tone="warning">Requirements changed</Badge>}
+        {failed && <Badge tone="danger">Checks failed</Badge>}
+        {!stale && !failed && <Badge tone={missing ? "warning" : "accent"}>
+          {missing ? "Missing evidence" : "Ready to review"}
+        </Badge>}
+        <span className="text-[12px] text-muted">{result.workKind === "code"
+          ? `Tests ${result.testStatus} · CI ${result.ciStatus}` : "Non-code"}</span>
+        <button type="button" aria-expanded={!!expanded} aria-controls={`review-${result.id}`}
+          aria-label={`${expanded ? "Hide" : "Review"} evidence for ${result.identifier}`}
+          className="ml-auto min-h-7 text-[12px] font-medium text-accent hover:underline"
+          onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Hide evidence" : "Review evidence"}
+        </button>
+      </div>
+      <div id={`review-${result.id}`} hidden={!expanded} className="space-y-3 border-t border-separator pt-3">
+        {expanded !== null && <>
+          <Evidence result={result} />
+          <ReviewActions key={result.id} team={team} result={result} />
+        </>}
+      </div>
+    </article>
   );
 }
 

@@ -52,6 +52,22 @@ fn storage(_: sqlx::Error) -> DomainError {
     DomainError::Internal("Unable to access coding-agent handoffs".into())
 }
 
+fn change_reason(revision_changed: bool, context_changed: bool, blocked: bool) -> &'static str {
+    if context_changed && blocked {
+        "The issue has unresolved dependencies and its requirements changed."
+    } else if revision_changed && context_changed {
+        "The issue details or a pinned requirement changed."
+    } else if revision_changed {
+        "The issue revision or status changed."
+    } else if context_changed {
+        "A dependency, linked requirement or applicable decision changed."
+    } else {
+        ""
+    }
+}
+
+pub const CLAIM_PREVIEW_REQUIRED: &str = "Read request_context for this issue or GET /api/teams/{teamId}/agent/context-state/{issueId}. Pass revision as expectedRevision and contextHash as expectedContextHash.";
+
 fn reviewer(actor: &TeamActor) -> bool {
     actor.principal.via == AuthVia::Session && actor.role.satisfies(Role::Admin)
 }
@@ -202,7 +218,15 @@ impl LockedIssue {
             || (guard.blocked && lease.override_reason.is_empty())
         {
             return Err(DomainError::conflict(
-                "Requirements or dependencies changed during this run. Release the lease, read a fresh brief and claim again.",
+                format!(
+                    "{} Release the stale claim and read a fresh issue brief before claiming again.",
+                    change_reason(
+                        self.issue.status != "IN_PROGRESS"
+                            || guard.revision != lease.issue_revision,
+                        guard.fingerprint != lease.context_hash || guard.blocked,
+                        guard.blocked
+                    )
+                ),
                 Some(guard.revision),
             ));
         }
@@ -256,7 +280,7 @@ pub enum ClaimProof<'a> {
 struct Lease {
     issue_revision: i64,
     current_revision: i64,
-    context_changed: bool,
+    fingerprint_changed: bool,
     blocked: bool,
     override_reason: String,
     issue_id: String,
@@ -276,7 +300,7 @@ pub async fn list_claims(db: &Database, actor: &TeamActor) -> DomainResult<Vec<V
     let rows: Vec<Lease> = sqlx::query_as(&format!(r#"
         SELECT c."issueId",i.number,i.title,c."agentUserId",c."agentName",c."claimId",
                c."leaseExpiresAt",c."claimedAt",c.note,c."issueRevision",i.revision AS "currentRevision",
-               c."overrideReason",ctx.blocked,(i.revision<>c."issueRevision" OR ctx.fingerprint<>c."contextHash") AS "contextChanged"
+               c."overrideReason",ctx.blocked,ctx.fingerprint<>c."contextHash" AS "fingerprintChanged"
         FROM "AgentClaim" c JOIN "Issue" i ON i.id=c."issueId" AND i."teamId"=c."teamId"
         {CONTEXT_JOIN}
         WHERE c."teamId"=$1 AND c.state='active'
@@ -295,7 +319,8 @@ pub async fn list_claims(db: &Database, actor: &TeamActor) -> DomainResult<Vec<V
         .map(|lease| {
             json!({
                 "issueId": lease.issue_id,
-                "contextChanged":lease.context_changed,
+                "contextChanged":lease.current_revision != lease.issue_revision || lease.fingerprint_changed,
+                "contextChangeReason":change_reason(lease.current_revision != lease.issue_revision,lease.fingerprint_changed,lease.blocked),
                 "issueRevision":lease.issue_revision,
                 "currentRevision":lease.current_revision,
                 "blocked":lease.blocked,
@@ -331,11 +356,16 @@ pub async fn claim_issue(
     note: Option<&str>,
     agent_name: Option<&str>,
 ) -> DomainResult<Value> {
+    // Convenience for internal callers only. External clients must present
+    // the exact preview they read, even on an idempotent retry.
+    let preview = context_state(db, actor, issue_ref).await?;
     claim_checked(
         db,
         actor,
         issue_ref,
         ClaimOptions {
+            expected_revision: preview["revision"].as_i64(),
+            expected_context_hash: preview["contextHash"].as_str(),
             lease_minutes,
             note,
             agent_name,
@@ -371,6 +401,17 @@ pub async fn claim_checked(
         expected_context_hash,
         override_reason,
     } = options;
+    let (Some(expected_revision), Some(expected_context_hash)) =
+        (expected_revision, expected_context_hash)
+    else {
+        return Err(DomainError::validation(CLAIM_PREVIEW_REQUIRED));
+    };
+    if expected_revision < 0
+        || expected_context_hash.len() != 64
+        || !expected_context_hash.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err(DomainError::validation(CLAIM_PREVIEW_REQUIRED));
+    }
     let note = text(note.unwrap_or_default(), 4096)?;
     let name = text(
         agent_name
@@ -411,11 +452,16 @@ pub async fn claim_checked(
         None
     };
     let baseline = state(work.tx.conn(), &work.issue.id, &actor.team_id).await?;
-    if expected_revision.is_some_and(|r| r != baseline.revision)
-        || expected_context_hash.is_some_and(|h| h != baseline.fingerprint)
-    {
+    if expected_revision != baseline.revision || expected_context_hash != baseline.fingerprint {
         return Err(DomainError::conflict(
-            "The task brief changed. Read it again before starting.",
+            format!(
+                "{} Refresh your preview. {CLAIM_PREVIEW_REQUIRED}",
+                change_reason(
+                    expected_revision != baseline.revision,
+                    expected_context_hash != baseline.fingerprint,
+                    baseline.blocked
+                )
+            ),
             Some(baseline.revision),
         ));
     }
@@ -744,7 +790,6 @@ struct Handoff {
     override_reason: Option<String>,
     context_changed: bool,
     gate_snapshot: Option<Value>,
-    tests: String,
     risks: String,
     submitted_at: i64,
     stale: bool,
@@ -798,6 +843,7 @@ async fn results(
                 "resultUrl": e.result_url,
                 "branch": e.branch,
                 "commit": e.commit,
+                "commitVerified": e.commit_verified,
                 "workKind":e.work_kind,
                 "testStatus":e.test_status,
                 "typecheckStatus":e.typecheck_status,
@@ -813,8 +859,9 @@ async fn results(
                 "canOverride":!stale && r.status=="pending" && reviewer(actor) && !failures.is_empty(),
                 "overrideReason":r.override_reason.unwrap_or_default(),
                 "gateSnapshot":r.gate_snapshot,
-                "contextChanged":r.context_changed,
-                "tests": r.tests,
+                "contextChanged":stale,
+                "contextChangeReason":if stale { change_reason(r.stale,r.context_changed,e.blocked) } else { "" },
+                "tests": e.tests,
                 "risks": r.risks,
                 "submittedAt": ms_to_iso(r.submitted_at),
                 "status": r.status,
@@ -843,7 +890,7 @@ async fn handoffs(
             SELECT r.*,i.number,i.title,v.note AS "reviewNote",v."reviewedAt",u.name AS "reviewerName",
                    v."overrideReason",v."gateSnapshot",ctx.blocked,ctx.fingerprint<>r."contextHash" AS "contextChanged",
                    COALESCE(ci.provider,'') AS "ciProvider",ci."lastSyncedAt" AS "ciCheckedAt",
-                   COALESCE(ci.verification,'unverified') AS "ciStatus",
+                   COALESCE(ci.verification,'unverified') AS "ciStatus",COALESCE(ci.commit_verified,false) AS "commitVerified",
                    (r."issueRevision"<>i.revision OR i.status<>'IN_PROGRESS' OR i."archivedAt" IS NOT NULL) AS stale,
                    CASE WHEN r.completed=1 THEN 'completed'
                         WHEN v.decision='accept' THEN 'accepted'
@@ -926,14 +973,21 @@ pub async fn review_checked(
     }
     if accept && (!in_progress || revision != work.issue.revision || result.context_changed) {
         return Err(DomainError::conflict(
-            "The issue changed after submission. Request changes and review a fresh result.",
+            format!(
+                "{} Request changes and review a fresh result.",
+                change_reason(
+                    result.stale,
+                    result.context_changed,
+                    result.evidence.blocked
+                )
+            ),
             Some(work.issue.revision),
         ));
     }
     let e = &result.evidence;
     let failures = e.failures(&policy);
     let snapshot = json!({"policy":policy,"gateFailures":failures,"blocked":e.blocked,
-        "ciProvider":e.ci_provider,"ciStatus":e.ci_status,"ciCheckedAt":e.ci_checked_at.map(ms_to_iso)});
+        "commitVerified":e.commit_verified,"ciProvider":e.ci_provider,"ciStatus":e.ci_status,"ciCheckedAt":e.ci_checked_at.map(ms_to_iso)});
     if accept && !failures.is_empty() {
         if override_reason.is_empty() {
             return Err(DomainError::conflict(

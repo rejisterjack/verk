@@ -420,3 +420,231 @@ async fn session_capture_records_progress_and_proposes_explicit_decisions() {
     );
     assert!(!data.to_string().contains(token));
 }
+
+#[tokio::test]
+async fn relevance_and_coverage_disclose_truncation_and_replay_the_same_manifest() {
+    use verk_services::memory::{Proposal, Review, propose, review};
+    let (s, owner) = setup().await;
+    let db = &s.db;
+    let issue = create_issue(
+        db,
+        &owner,
+        CreateIssueInput {
+            title: "Billing webhook".into(),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let source = create_issue(
+        db,
+        &owner,
+        CreateIssueInput {
+            title: "Architecture".into(),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    for n in 0..18 {
+        let title = if n == 0 {
+            "Billing guide".to_owned()
+        } else {
+            format!("Reference {n}")
+        };
+        create_document(
+            db,
+            &owner,
+            &title,
+            &format!("<!-- verk:product-memory -->\nReference note {n}"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    let decision = propose(
+        db,
+        &owner,
+        Proposal {
+            issue: source.id.clone(),
+            topic: "Retry policy".into(),
+            component: "Billing".into(),
+            statement: "Use deliveryId".into(),
+            rationale: "Avoid duplicates".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    review(
+        db,
+        &owner,
+        decision["id"].as_str().unwrap(),
+        Review {
+            action: "accept".into(),
+            critical: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let full = create_context_snapshot(db, &owner, "issue", &issue.id, 12000)
+        .await
+        .unwrap();
+    let coverage = &full["manifest"]["coverage"];
+    assert_eq!(coverage["byType"]["document"]["included"], 18);
+    assert_eq!(coverage["required"], 2);
+    assert_eq!(coverage["requiredMissing"], 0);
+    assert_eq!(coverage["omitted"], 0);
+    let md = full["markdown"].as_str().unwrap();
+    assert!(md.find("Billing guide").unwrap() < md.find("Reference 17").unwrap());
+    assert!(md.contains("Use deliveryId"));
+    let partial = create_context_snapshot(db, &owner, "issue", &issue.id, 256)
+        .await
+        .unwrap();
+    let coverage = &partial["manifest"]["coverage"];
+    assert!(partial["tokenEstimate"].as_i64().unwrap() <= 256);
+    assert!(
+        partial["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Use deliveryId")
+    );
+    assert!(coverage["partial"].as_u64().unwrap() + coverage["omitted"].as_u64().unwrap() > 0);
+    assert!(
+        partial["manifest"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["elisionReason"].is_string())
+    );
+    let replay = get_context_snapshot(db, &owner, partial["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(replay["manifest"]["coverage"], *coverage);
+    sqlx::query(
+        r#"INSERT INTO "Comment" ("id","issueId","authorId",body,"updatedAt")
+        SELECT 'test-' || n::text,$1,$2,'note ' || n::text,n::bigint FROM generate_series(1,50) n"#,
+    )
+    .bind(&issue.id)
+    .bind(&owner.principal.user_id)
+    .execute(db.writer())
+    .await
+    .unwrap();
+    let capped = create_context_snapshot(db, &owner, "issue", &issue.id, 12000)
+        .await
+        .unwrap();
+    let coverage = &capped["manifest"]["coverage"];
+    assert_eq!(coverage["byType"]["comment"]["considered"], 48);
+    assert!(
+        coverage["queryLimits"][0]
+            .as_str()
+            .unwrap()
+            .contains("48 recent comments")
+    );
+    assert!(
+        capped["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Incomplete coverage")
+    );
+}
+
+#[tokio::test]
+async fn unfinished_sessions_survive_release_expiry_and_reclaim_without_claim_tokens() {
+    use verk_services::{
+        agents::{ClaimProof, heartbeat_claim, release_claim},
+        memory,
+    };
+    let (s, owner) = setup().await;
+    let db = &s.db;
+    let issue = create_issue(
+        db,
+        &owner,
+        CreateIssueInput {
+            title: "Save worker progress".into(),
+            status: Some("TODO".into()),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let first = claim_issue(db, &owner, &issue.id, None, None, Some("Worker A"))
+        .await
+        .unwrap();
+    let token = first["claimToken"].as_str().unwrap();
+    heartbeat_claim(
+        db,
+        &owner,
+        &issue.id,
+        None,
+        Some("Completed first half"),
+        token,
+    )
+    .await
+    .unwrap();
+    release_claim(db, &owner, &issue.id, ClaimProof::Token(token))
+        .await
+        .unwrap();
+    let second = claim_issue(
+        db,
+        &owner,
+        &issue.id,
+        None,
+        Some("Finishing tests"),
+        Some("Worker B"),
+    )
+    .await
+    .unwrap();
+    sqlx::query(r#"UPDATE "AgentClaim" SET "leaseExpiresAt"="claimedAt" WHERE "issueId"=$1"#)
+        .bind(&issue.id)
+        .execute(db.writer())
+        .await
+        .unwrap();
+    let third = claim_issue(
+        db,
+        &owner,
+        &issue.id,
+        None,
+        Some("Reviewing progress"),
+        Some("Worker C"),
+    )
+    .await
+    .unwrap();
+    let data = memory::list(db, &owner, Some(&issue.id)).await.unwrap();
+    let sessions = data["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 3);
+    for state in ["active", "released", "expired"] {
+        assert!(
+            sessions
+                .iter()
+                .any(|s| s["state"] == state && s["resultId"].is_null())
+        );
+    }
+    assert!(
+        data.to_string().contains("Completed first half")
+            && data.to_string().contains("Finishing tests")
+    );
+    let resumed = create_context_snapshot(db, &owner, "issue", &issue.id, 12000)
+        .await
+        .unwrap();
+    let markdown = resumed["markdown"].as_str().unwrap();
+    assert!(markdown.contains("Unsubmitted work · expired · Worker B"));
+    assert!(markdown.contains("Finishing tests"));
+    for claim in [first, second, third] {
+        assert!(
+            !resumed
+                .to_string()
+                .contains(claim["claimToken"].as_str().unwrap())
+        );
+        assert!(
+            !data
+                .to_string()
+                .contains(claim["claimToken"].as_str().unwrap())
+        );
+    }
+}

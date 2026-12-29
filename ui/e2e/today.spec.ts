@@ -24,7 +24,13 @@ test("Today separates teams, excludes blocked work and preserves agent review de
   });
   expect(pin.ok()).toBeTruthy();
 
-  const claim = () => post(api + "/agent/claims", { issue: issue.id, agentName: "Worker A" });
+  const claim = async () => {
+    const state = await (await page.request.get(`${api}/agent/context-state/${issue.id}`)).json();
+    return post(api + "/agent/claims", {
+      issue: issue.id, agentName: "Worker A",
+      expectedRevision: state.revision, expectedContextHash: state.contextHash,
+    });
+  };
   const submit = (claimToken: string, summary: string) =>
     post(`${api}/agent/claims/${issue.id}/result`, {
       claimToken, summary, workKind: "code", commit: "a".repeat(40),
@@ -53,6 +59,10 @@ test("Today separates teams, excludes blocked work and preserves agent review de
   await page.getByRole("button", { name: "Refresh today" }).click();
   const review = page.getByRole("region", { name: "Needs your review" });
   await expect(review).toContainText("Worker ready");
+  await expect(page.getByRole("region", { name: "Recommended next step" })).toContainText("Review TOD-1");
+  await expect(review.getByRole("button", { name: "Request changes" })).toHaveCount(0);
+  await review.getByRole("button", { name: "Review evidence for TOD-1" }).click();
+  await expect(review.getByText("Commit unverified", { exact: true })).toBeVisible();
   await expect(review).toContainText("12 passed");
   await expect(page.getByRole("region", { name: "Agent usage" })).toContainText("132 input tokens");
   await expect(review).toContainText("CI unverified");
@@ -71,12 +81,20 @@ test("Today separates teams, excludes blocked work and preserves agent review de
   await page.reload();
   await page.getByText("Since your last visit", { exact: false }).first().click();
   await expect(page.getByText(/Submitted for review ·/).first()).toBeVisible();
-  await review.getByRole("button", { name: "Accept", exact: true }).click();
-  await review.getByRole("button", { name: "Accept and mark done" }).click();
+  await review.getByRole("button", { name: "Review evidence for TOD-1" }).click();
+  await review.getByRole("button", { name: "Review exception" }).click();
+  await expect(review.getByRole("button", { name: "Override and mark done" })).toBeDisabled();
+  await review.getByLabel(/safe to override/).fill("Verified the commit and tests locally.");
+  await review.getByRole("button", { name: "Override and mark done" }).click();
   await expect(next).toContainText("Ship webhook worker");
+  const stats = page.getByRole("region", { name: "Agent usage" });
+  await expect(stats).toContainText("1/2 reviews accepted");
+  await expect(stats).toContainText("Median time to approval");
+  await expect(stats).toContainText("1 exception");
   await expect(page.getByRole("region", { name: "Blocked" })).toHaveCount(0);
   await page.goto(`/t/${slug}/agents`);
   await expect(page.getByText("Retry tests added", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Review exception · Verified the commit/)).toBeVisible();
   await expect(page.getByText("Add tests for retries", { exact: true })).toBeVisible();
 });
 
@@ -103,7 +121,12 @@ test("one product can tighten evidence checks without changing another team", as
   await page.getByText("Review requirements", { exact: true }).click();
   const ci = page.getByRole("checkbox", { name: /Passing CI/ });
   await expect(ci).not.toBeChecked();
-  await ci.check();
+  const preset = page.getByLabel("Review preset");
+  await expect(preset).toHaveValue("Professional");
+  await preset.selectOption("Personal");
+  await expect(page.getByText(/without independent commit verification/)).toBeVisible();
+  await preset.selectOption("Strict");
+  await expect(ci).toBeChecked();
   await expect(page.getByRole("button", { name: "Save requirements" })).toBeDisabled();
   await page.getByLabel("Reason for changing the policy").fill("Delivery builds must pass provider CI");
   await page.getByRole("button", { name: "Save requirements" }).click();
@@ -111,6 +134,7 @@ test("one product can tighten evidence checks without changing another team", as
   await page.reload();
   await page.getByText("Review requirements", { exact: true }).click();
   await expect(ci).toBeChecked();
+  await expect(preset).toHaveValue("Strict");
   await page.goto(`/t/${slug}/agents`);
   await page.getByText("Review requirements", { exact: true }).click();
   await expect(ci).not.toBeChecked();

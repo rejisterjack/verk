@@ -36,6 +36,26 @@ impl Default for AcceptancePolicy {
     }
 }
 
+impl AcceptancePolicy {
+    /// Keep presets on the same path as ordinary policy edits so revisions,
+    /// interactive administrator checks and the reason audit always apply.
+    pub fn presets() -> Value {
+        let flags = |policy: Self| {
+            let mut value = json!(policy);
+            if let Some(map) = value.as_object_mut() {
+                map.remove("revision");
+                map.remove("reason");
+            }
+            value
+        };
+        json!({
+            "Personal": flags(Self{require_commit:false, require_branch:false,require_typecheck:false,..Self::default()}),
+            "Professional": flags(Self::default()),
+            "Strict": flags(Self{require_result_url:true,require_ci:true,require_docs:true,..Self::default()}),
+        })
+    }
+}
+
 async fn lock_policy(
     conn: &mut PgConnection,
     actor: &TeamActor,
@@ -127,6 +147,8 @@ pub async fn save_acceptance_policy(
 pub(super) struct Evidence {
     pub work_kind: String,
     pub test_status: String,
+    pub tests: String,
+    pub commit_verified: bool,
     pub typecheck_status: String,
     pub docs_status: String,
     pub branch: String,
@@ -136,6 +158,126 @@ pub(super) struct Evidence {
     pub ci_provider: String,
     pub ci_checked_at: Option<i64>,
     pub blocked: bool,
+}
+
+// These are plausibility checks on an agent's own report. Independent
+// verification comes only from the connector, never from parsing this text.
+fn has_test_report(report: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static NEGATIVE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?ix)\b(
+                 no\s+structured\s+check\s+report | no\s+tests?
+               | not\s+(run|tested|executed|passed|passing|ok)
+               | did\s+not\s+(run|pass) | unverified
+               | [1-9][0-9]*\s+(tests?\s+)?(failed|failures?|errors?)
+               | (failed|failures?|errors?)\s*:\s*[1-9][0-9]*
+               | pass(ed|ing)?\s*:\s*0
+            )\b",
+        )
+        .expect("constant test report expression")
+    });
+    static PROOF: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?ix)\b(
+                 [1-9][0-9]*\s+(tests?\s+)?(pass(ed|ing)?|successful|succeeded|ok)
+               | pass(ed|ing)?\s*:\s*[1-9][0-9]*
+            )\b",
+        )
+        .expect("constant test count expression")
+    });
+    static ZERO: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b0\s+(tests?\s+)?pass(ed|ing)?\b")
+            .expect("constant zero test count expression")
+    });
+    static FRACTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b([0-9]+)\s*/\s*([0-9]+)\b").expect("constant test ratio expression")
+    });
+    static OUTCOME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)\b(passed|passing|successful|succeeded|ok|exit(ed)?( with)?( code)?[ :=]+0)\b",
+        )
+        .expect("constant test outcome expression")
+    });
+    let text = report.trim();
+    if NEGATIVE.is_match(text) {
+        return false;
+    }
+    let mut complete = false;
+    for captures in FRACTION.captures_iter(text) {
+        if captures[1] != captures[2] || captures[1].trim_matches('0').is_empty() {
+            return false;
+        }
+        complete = true;
+    }
+    if PROOF.is_match(text) || (complete && OUTCOME.is_match(text)) {
+        return true;
+    }
+    // Accept a named check or command plus its outcome when no count is supplied.
+    if ZERO.is_match(text) || !OUTCOME.is_match(text) {
+        return false;
+    }
+    let description = OUTCOME.replace_all(text, " ");
+    let mut words = 0;
+    let mut named = false;
+    for word in description.split_whitespace() {
+        let word = word
+            .trim_matches(|ch: char| !ch.is_alphanumeric())
+            .to_ascii_lowercase();
+        if !word.chars().any(char::is_alphabetic) {
+            continue;
+        }
+        if matches!(
+            word.as_str(),
+            "pytest" | "vitest" | "jest" | "phpunit" | "rspec"
+        ) {
+            return true;
+        }
+        words += 1;
+        named |= !matches!(
+            word.as_str(),
+            "all"
+                | "the"
+                | "automated"
+                | "run"
+                | "ran"
+                | "tests"
+                | "test"
+                | "checks"
+                | "check"
+                | "suite"
+        );
+    }
+    words >= 2 && named
+}
+
+#[test]
+fn passing_evidence_requires_a_count_or_identifiable_check() {
+    for report in [
+        "",
+        "No structured check report.",
+        "All tests passed",
+        "0 tests passed",
+        "cargo test: 0 passed",
+        "pytest passed: 0",
+        "cargo test failed",
+        "2/3 passed",
+        "3 passed, 1 failed",
+        "Not run, 1 passed",
+    ] {
+        assert!(!has_test_report(report), "{report}");
+    }
+    for report in [
+        "2/2 passed",
+        "3 passed, 0 failed",
+        "cargo test: 2 passed 0 failed",
+        "cargo test: 2 passed; doctests: 0 passed",
+        "cargo test passed",
+        "pytest exited with code 0",
+    ] {
+        assert!(has_test_report(report), "{report}");
+    }
 }
 
 impl Evidence {
@@ -162,6 +304,8 @@ impl Evidence {
                 || self.commit.bytes().all(|b| b == b'0'))
         {
             failures.push("Supply a full Git commit SHA.");
+        } else if code && policy.require_commit && !self.commit_verified {
+            failures.push("Link this issue to a fresh pull request matching the exact branch and commit, then sync the provider. For local-only work record a review exception or explicitly select Personal in review settings.");
         }
         if code && policy.require_result_url && self.result_url.is_empty() {
             failures.push("Link the pull request or change request.");
@@ -170,6 +314,8 @@ impl Evidence {
             || (code && policy.require_tests && self.test_status != "passed")
         {
             failures.push("Report passing automated tests.");
+        } else if code && self.test_status == "passed" && !has_test_report(&self.tests) {
+            failures.push("Supply test evidence with a passing count or a named command and its successful outcome.");
         }
         if self.typecheck_status == "failed"
             || (code && policy.require_typecheck && self.typecheck_status != "passed")
@@ -181,9 +327,7 @@ impl Evidence {
         }
         if self.ci_status == "failed"
             || self.ci_status == "pending"
-            || (code
-                && (policy.require_ci || !self.ci_provider.is_empty())
-                && self.ci_status != "passed")
+            || (code && policy.require_ci && self.ci_status != "passed")
         {
             failures.push("Verify passing CI on the submitted branch and commit through a connected provider.");
         }

@@ -308,6 +308,27 @@ fn workflow_contract(op: &mut Value, method: &str, path: &str) {
     let Some(route) = path.strip_prefix("/api/teams/{teamId}/") else {
         return;
     };
+    if route == "agent/claims" && method == "post" {
+        op["description"] = json!(verk_services::agents::CLAIM_PREVIEW_REQUIRED);
+        op["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{
+            "type":"object","additionalProperties":false,
+            "oneOf":[{"required":["issue"]},{"required":["issueId"]}],
+            "required":["expectedRevision","expectedContextHash"],
+            "properties":{
+                "issue":{"type":"string"},"issueId":{"type":"string"},
+                "expectedRevision":{"type":"integer","minimum":0},
+                "expectedContextHash":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+                "agentName":{"type":"string"},"note":{"type":"string"},"leaseMinutes":{"type":"integer"},
+                "overrideReason":{"type":"string","description":"Signed-in administrator explanation for a blocked assignment."}
+            }
+        }}}});
+        op["responses"]["201"] =
+            json!({"description":"Exclusive assignment with a private claim token."});
+        op["responses"]["400"] =
+            json!({"description":"Read the current issue context and supply both preview fields."});
+        op["responses"]["409"] = json!({"description":"Stale issue preview, outstanding review, blocker or active claim. Refresh the task before retrying."});
+        return;
+    }
     if route == "issues" && method == "get" {
         op["parameters"] = Value::Array(
             [

@@ -72,7 +72,7 @@ async fn overview_scopes_both_sides_of_dependencies_and_recovers_expired_claims(
     let theirs = overview(db, &member).await.unwrap();
     assert_eq!(theirs["issues"]["open"], 1);
     assert_eq!(theirs["issues"]["blockedCount"], 0);
-    assert_eq!(theirs["issues"]["ready"][0]["id"], visible.id);
+    assert_eq!(theirs["issues"]["ready"], serde_json::json!([]));
     assert!(!theirs.to_string().contains("Private"));
     let mut guest = member.clone();
     guest.role = Role::Guest;
@@ -81,7 +81,7 @@ async fn overview_scopes_both_sides_of_dependencies_and_recovers_expired_claims(
     assert_eq!(restricted["issues"]["open"], 0);
     assert!(restricted["claims"].as_array().unwrap().is_empty());
 
-    sqlx::query(r#"UPDATE "AgentClaim" SET "leaseExpiresAt"=0 WHERE "issueId"=$1"#)
+    sqlx::query(r#"UPDATE "AgentClaim" SET "leaseExpiresAt"="claimedAt" WHERE "issueId"=$1"#)
         .bind(&private.id)
         .execute(db.writer())
         .await
@@ -90,6 +90,21 @@ async fn overview_scopes_both_sides_of_dependencies_and_recovers_expired_claims(
     assert_eq!(refreshed["issues"]["ready"][0]["id"], private.id);
     assert_eq!(refreshed["issues"]["ready"][0]["claimExpired"], true);
     assert!(refreshed["claims"].as_array().unwrap().is_empty());
+    let agent = &refreshed["issues"]["usage"]["agents"][0];
+    assert_eq!(agent["expired"], 1);
+    assert_eq!(agent["submissions"], 0);
+    assert!(agent["costMicros"].is_null());
+    assert_eq!(
+        overview(db, &member).await.unwrap()["issues"]["usage"]["agentCount"],
+        0
+    );
+    claim_issue(db, &owner, &private.id, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        overview(db, &owner).await.unwrap()["issues"]["usage"]["agents"][0]["expired"],
+        1
+    );
 }
 
 #[tokio::test]
@@ -140,6 +155,12 @@ async fn readiness_checks_the_whole_release_and_its_current_requirements() {
     .unwrap();
     let pending = overview(db, &owner).await.unwrap();
     assert_eq!(pending["issues"]["releases"][0]["unfinished"], 1);
+    assert_eq!(
+        pending["issues"]["releases"][0]["holds"][0]["reason"],
+        "Review submission"
+    );
+    assert_eq!(pending["issues"]["usage"]["agents"][0]["pending"], 1);
+    assert!(pending["issues"]["usage"]["agents"][0]["medianApprovalMs"].is_null());
     assert_eq!(pending["issues"]["usage"]["costMicros"], 2500);
     assert_eq!(pending["issues"]["usage"]["inputTokens"], 123);
     assert!(pending["issues"]["usage"]["outputTokens"].is_null());
@@ -154,6 +175,12 @@ async fn readiness_checks_the_whole_release_and_its_current_requirements() {
     .unwrap();
     let accepted = overview(db, &owner).await.unwrap();
     assert_eq!(accepted["issues"]["releases"][0]["verified"], 1);
+    assert_eq!(accepted["issues"]["releases"][0]["holdCount"], 0);
+    let agent = &accepted["issues"]["usage"]["agents"][0];
+    assert_eq!(agent["pricedCount"], 1);
+    assert_eq!(agent["costMicros"], 2500);
+    assert_eq!(agent["accepted"], 1);
+    assert!(agent["medianApprovalMs"].is_number());
     let mut member = owner.clone();
     member.role = Role::Member;
     member.principal.user_id = "another-person".into();
@@ -178,10 +205,22 @@ async fn readiness_checks_the_whole_release_and_its_current_requirements() {
     let partial = overview(db, &member).await.unwrap();
     assert_eq!(partial["issues"]["releases"][0]["total"], 1);
     assert_eq!(partial["issues"]["releases"][0]["verified"], 0);
+    assert_eq!(partial["issues"]["releases"][0]["partial"], true);
     assert!(!partial.to_string().contains("Hidden task"));
     verk_services::issues::add_comment(db, &owner, &task.id, "New requirements", None, false)
         .await
         .unwrap();
+    let discussion = overview(db, &owner).await.unwrap();
+    assert_eq!(discussion["issues"]["releases"][0]["verified"], 1);
+    sqlx::query(r#"UPDATE "Comment" SET "isDecision"=1 WHERE "issueId"=$1"#)
+        .bind(&task.id)
+        .execute(db.writer())
+        .await
+        .unwrap();
     let stale = overview(db, &owner).await.unwrap();
     assert_eq!(stale["issues"]["releases"][0]["verified"], 0);
+    assert_eq!(
+        stale["issues"]["releases"][0]["holds"][0]["reason"],
+        "Refresh stale evidence"
+    );
 }

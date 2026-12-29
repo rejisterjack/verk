@@ -205,9 +205,27 @@ async fn simultaneous_same_user_clients_cannot_replace_claim_or_cross_submit() {
     assert_eq!(history[0]["tests"], "3 passed (agent report)");
     assert_eq!(history[0]["canReview"], true);
     assert_eq!(history[0]["stale"], false);
-    review_result(db, &owner, claim_id, "accept", "Reviewed")
-        .await
-        .unwrap();
+    assert_eq!(history[0]["commitVerified"], false);
+    assert!(
+        history[0]["gateFailures"]
+            .to_string()
+            .contains("exact branch and commit")
+    );
+    assert!(
+        review_result(db, &owner, claim_id, "accept", "Reviewed")
+            .await
+            .is_err()
+    );
+    review_checked(
+        db,
+        &owner,
+        claim_id,
+        "accept",
+        "Reviewed",
+        "Checked the local commit and branch manually",
+    )
+    .await
+    .unwrap();
     assert!(
         review_result(db, &owner, claim_id, "request_changes", "Duplicate")
             .await
@@ -707,10 +725,23 @@ async fn new_requirements_pin_and_outdated_preview_cannot_silently_advance_a_run
         verk_services::issues::add_comment(db, &owner, &id, "Only retry timeouts.", None, false)
             .await
             .unwrap();
+    // Discussion and progress notes do not supersede an approved brief.
     assert_eq!(
         list_claims(db, &owner).await.unwrap()[0]["contextChanged"],
-        true
+        false
     );
+    heartbeat_claim(db, &owner, &id, None, None, token)
+        .await
+        .unwrap();
+    let after = context_state(db, &owner, &id).await.unwrap();
+    assert_eq!(initial["contextHash"], after["contextHash"]);
+    sqlx::query(
+        r#"UPDATE "Issue" SET description='Revised scope',revision=revision+1 WHERE id=$1"#,
+    )
+    .bind(&id)
+    .execute(db.writer())
+    .await
+    .unwrap();
     assert!(matches!(
         heartbeat_claim(db, &owner, &id, None, None, token).await,
         Err(DomainError::Conflict { .. })
@@ -722,12 +753,15 @@ async fn new_requirements_pin_and_outdated_preview_cannot_silently_advance_a_run
     release_claim(db, &owner, &id, ClaimProof::Token(token))
         .await
         .unwrap();
+    let current = context_state(db, &owner, &id).await.unwrap();
     for expected in [
         ClaimOptions {
             expected_revision: initial["revision"].as_i64(),
+            expected_context_hash: current["contextHash"].as_str(),
             ..Default::default()
         },
         ClaimOptions {
+            expected_revision: current["revision"].as_i64(),
             expected_context_hash: initial["contextHash"].as_str(),
             ..Default::default()
         },
@@ -764,12 +798,36 @@ async fn new_requirements_pin_and_outdated_preview_cannot_silently_advance_a_run
     let result = submit_claim_result(db, &owner, &id, submission(token))
         .await
         .unwrap();
-    verk_services::issues::add_comment(db, &owner, &id, "Update acceptance criteria.", None, false)
-        .await
-        .unwrap();
+    let clarification = verk_services::issues::add_comment(
+        db,
+        &owner,
+        &id,
+        "Update acceptance criteria.",
+        None,
+        false,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         list_results(db, &owner, None).await.unwrap()[0]["stale"],
-        true
+        false
+    );
+    verk_services::issues_extra::set_comment_decision(
+        db,
+        &owner,
+        clarification["id"].as_str().unwrap(),
+        true,
+        verk_domain::parse_iso_to_ms(clarification["updatedAt"].as_str().unwrap()).unwrap(),
+    )
+    .await
+    .unwrap();
+    let rows = list_results(db, &owner, None).await.unwrap();
+    assert_eq!(rows[0]["stale"], true);
+    assert!(
+        rows[0]["contextChangeReason"]
+            .as_str()
+            .unwrap()
+            .contains("pinned")
     );
     assert!(matches!(
         review_checked(
@@ -798,7 +856,10 @@ async fn blockers_and_failed_checks_require_explicit_audited_exceptions() {
         claim_issue(db, &owner, &id, None, None, None).await,
         Err(DomainError::Conflict { .. })
     ));
+    let guard = context_state(db, &owner, &id).await.unwrap();
     let opts = || ClaimOptions {
+        expected_revision: guard["revision"].as_i64(),
+        expected_context_hash: guard["contextHash"].as_str(),
         override_reason: Some("Implement against a disposable stub"),
         ..Default::default()
     };
@@ -823,7 +884,7 @@ async fn blockers_and_failed_checks_require_explicit_audited_exceptions() {
     let result = submit_claim_result(db, &owner, &id, input).await.unwrap();
     let rid = result["resultId"].as_str().unwrap();
     let row = &list_results(db, &owner, None).await.unwrap()[0];
-    assert_eq!(row["gateFailures"].as_array().unwrap().len(), 3);
+    assert_eq!(row["gateFailures"].as_array().unwrap().len(), 4);
     assert_eq!(row["costMicros"], 42000);
     assert_eq!(row["canOverride"], true);
     assert!(review_result(db, &owner, rid, "accept", "").await.is_err());
@@ -849,7 +910,7 @@ async fn blockers_and_failed_checks_require_explicit_audited_exceptions() {
             .as_array()
             .unwrap()
             .len(),
-        3
+        4
     );
     let count:i64=sqlx::query_scalar(r#"SELECT count(*) FROM "AuditLog" WHERE action IN ('agent.blocker.override','agent.acceptance.override')"#)
         .fetch_one(db.reader()).await.unwrap();
@@ -927,6 +988,7 @@ async fn policy_is_versioned_and_only_fresh_confirmed_head_checks_count() {
         .unwrap();
     let row = &list_results(db, &owner, None).await.unwrap()[0];
     assert_eq!(row["ciProvider"], "github");
+    assert_eq!(row["commitVerified"], true);
     assert_eq!(row["ciStatus"], "passed");
     for mutation in [
         r#"UPDATE "GitHubPullRequest" SET "checkHeadSha"=repeat('c',40)"#,
@@ -949,4 +1011,124 @@ async fn policy_is_versioned_and_only_fresh_confirmed_head_checks_count() {
         .unwrap();
     let row = &list_results(db, &owner, None).await.unwrap()[0];
     assert_eq!(row["gateSnapshot"]["ciStatus"], "passed");
+}
+
+#[tokio::test]
+async fn optional_memory_only_invalidates_after_linking_or_marking_critical() {
+    let (services, owner, _) = setup().await;
+    let db = &services.db;
+    let id = task(&services, &owner).await;
+    let other = task(&services, &owner).await;
+    let claim = claim_issue(db, &owner, &id, None, None, None)
+        .await
+        .unwrap();
+    let token = claim["claimToken"].as_str().unwrap();
+    sqlx::query(
+        r#"INSERT INTO "Document" (id,"teamId",title,body,"updatedById","updatedAt")
+        VALUES ('optional',$1,'Notes','<!-- verk:product-memory --> optional',$2,1)"#,
+    )
+    .bind(&owner.team_id)
+    .bind(&owner.principal.user_id)
+    .execute(db.writer())
+    .await
+    .unwrap();
+    sqlx::query(r#"INSERT INTO "ProductDecision" (id,"teamId","issueId","authorId","sourceRevision",topic,component,statement,rationale,status,"createdAt")
+        VALUES ('other',$1,$2,$3,0,'Networking','Retries','slow down','limit','accepted',1)"#)
+        .bind(&owner.team_id).bind(other).bind(&owner.principal.user_id).execute(db.writer()).await.unwrap();
+    heartbeat_claim(db, &owner, &id, None, None, token)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"INSERT INTO "DocumentLink" (id,"documentId",kind,"issueId","createdById")
+        VALUES ('link','optional','ISSUE',$1,$2)"#,
+    )
+    .bind(&id)
+    .bind(&owner.principal.user_id)
+    .execute(db.writer())
+    .await
+    .unwrap();
+    assert!(matches!(
+        heartbeat_claim(db, &owner, &id, None, None, token).await,
+        Err(DomainError::Conflict { .. })
+    ));
+    release_claim(db, &owner, &id, ClaimProof::Token(token))
+        .await
+        .unwrap();
+    let claim = claim_issue(db, &owner, &id, None, None, None)
+        .await
+        .unwrap();
+    let token = claim["claimToken"].as_str().unwrap();
+    heartbeat_claim(db, &owner, &id, None, None, token)
+        .await
+        .unwrap();
+    sqlx::query(r#"UPDATE "ProductDecision" SET critical=1 WHERE id='other'"#)
+        .execute(db.writer())
+        .await
+        .unwrap();
+    assert!(matches!(
+        submit_claim_result(db, &owner, &id, submission(token)).await,
+        Err(DomainError::Conflict { .. })
+    ));
+}
+
+#[tokio::test]
+async fn personal_policy_is_an_audited_choice_and_still_requires_test_evidence() {
+    let (services, owner, _) = setup().await;
+    let db = &services.db;
+    let presets = AcceptancePolicy::presets();
+    assert_eq!(presets["Professional"]["requireCommit"], true);
+    assert_eq!(presets["Strict"]["requireCI"], true);
+    assert_eq!(presets["Personal"]["requireCommit"], false);
+    let mut settings = presets["Personal"].clone();
+    settings["revision"] = serde_json::json!(0);
+    settings["reason"] = serde_json::json!("");
+    assert!(
+        save_acceptance_policy(
+            db,
+            &owner,
+            serde_json::from_value(settings.clone()).unwrap()
+        )
+        .await
+        .is_err()
+    );
+    settings["reason"] = serde_json::json!("I verify offline commits locally.");
+    save_acceptance_policy(db, &owner, serde_json::from_value(settings).unwrap())
+        .await
+        .unwrap();
+    let audit_count: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM "AuditLog" WHERE action='agent.policy.updated'"#,
+    )
+    .fetch_one(db.reader())
+    .await
+    .unwrap();
+    assert_eq!(audit_count, 1);
+    let id = task(&services, &owner).await;
+    for report in ["", "No structured check report.", "cargo test passed"] {
+        let claim = claim_issue(db, &owner, &id, None, None, None)
+            .await
+            .unwrap();
+        let mut input = submission(claim["claimToken"].as_str().unwrap());
+        input.tests = report.into();
+        input.branch.clear();
+        input.commit.clear();
+        input.result_url = None;
+        input.typecheck_status = "skipped".into();
+        let result = submit_claim_result(db, &owner, &id, input).await.unwrap();
+        let rid = result["resultId"].as_str().unwrap();
+        let review = review_result(db, &owner, rid, "accept", "Reviewed manually").await;
+        if report == "cargo test passed" {
+            review.unwrap();
+        } else {
+            assert!(matches!(review, Err(DomainError::Conflict { .. })));
+            review_result(
+                db,
+                &owner,
+                rid,
+                "request_changes",
+                "Report test command and results",
+            )
+            .await
+            .unwrap();
+        }
+    }
 }

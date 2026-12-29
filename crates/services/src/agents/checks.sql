@@ -1,7 +1,12 @@
 -- Only provider-owned, confirmed, visible records tied to this issue, team,
 -- workspace, enabled repository and exact head can supply verification.
 LEFT JOIN LATERAL (
-  SELECT checks.provider, checks."lastSyncedAt", CASE
+  SELECT checks.provider, checks."lastSyncedAt",
+    (checks."headSha"=lower(r."commit") AND checks."headRef"=r.branch AND
+     checks."lastSyncedAt" BETWEEN (extract(epoch FROM statement_timestamp())*1000)::bigint-3600000
+                              AND (extract(epoch FROM statement_timestamp())*1000)::bigint+60000
+    ) AS commit_verified,
+    CASE
     WHEN checks."lastSyncedAt" NOT BETWEEN (extract(epoch FROM statement_timestamp())*1000)::bigint-3600000
                                         AND (extract(epoch FROM statement_timestamp())*1000)::bigint+60000 THEN 'unverified'
     WHEN checks."headSha" <> lower(r."commit") OR checks."headRef" <> r.branch THEN 'unverified'

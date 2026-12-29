@@ -687,19 +687,21 @@ pub async fn create_context_snapshot(
             ));
         }
     };
-    let issues = crate::issues::list_issues(
+    let mut issues = crate::issues::list_issues(
         db,
         actor,
         crate::issues::ListIssuesFilter {
-            limit: Some(50),
+            limit: Some(201),
             ..filter
         },
     )
     .await?;
     let md = format!("# Context Snapshot ({kind}: {target_id})\n\n");
     let project = (kind == "project").then_some(target_id);
-    let mut items = brief::memory(db, actor, None, project).await?;
-    items.extend(brief::documents(db, actor, None, project).await?);
+    let mut info = brief::Coverage::default();
+    info.limit(&mut issues, 200, "issues");
+    let mut items = brief::memory(db, actor, None, project, &mut info).await?;
+    items.extend(brief::documents(db, actor, None, project, &mut info).await?);
     for issue in issues {
         let content = format!(
             "- **{}** [{} / {} / r{}]: {}\n  {}\n",
@@ -719,11 +721,14 @@ pub async fn create_context_snapshot(
             reason: format!("included by {kind} target"),
             token_estimate: token_estimate(&content),
             elided: false,
+            elision_reason: None,
+            required: false,
+            priority: 4,
             content,
         });
     }
-    let md = brief::fit(md, &mut items, token_budget);
-    persist_context_snapshot(db, actor, kind, target_id, token_budget, md, items).await
+    let packed = brief::fit(md, items, token_budget, info);
+    persist_context_snapshot(db, actor, kind, target_id, token_budget, packed).await
 }
 
 struct SnapshotItem {
@@ -734,6 +739,9 @@ struct SnapshotItem {
     reason: String,
     token_estimate: i64,
     elided: bool,
+    elision_reason: Option<&'static str>,
+    required: bool,
+    priority: u8,
     content: String,
 }
 
@@ -743,9 +751,13 @@ async fn persist_context_snapshot(
     kind: &str,
     target_id: &str,
     token_budget: i64,
-    md: String,
-    items: Vec<SnapshotItem>,
+    packed: brief::Packed,
 ) -> DomainResult<Value> {
+    let brief::Packed {
+        markdown: md,
+        items,
+        coverage,
+    } = packed;
     let id = new_id();
     let now = now_ms();
     let content_hash = sha256_hex(&md);
@@ -762,11 +774,12 @@ async fn persist_context_snapshot(
                 "revision": item.revision,
                 "contentHash": item.content_hash,
                 "tokenEstimate": item.token_estimate,
-                "elided": item.elided,
+                "elided": item.elided,"required":item.required,"elisionReason":item.elision_reason,
             })
         })
         .collect();
-    let manifest = json!({ "kind": kind, "targetId": target_id, "items": manifest_items });
+    let manifest =
+        json!({ "kind": kind, "targetId": target_id, "items": manifest_items,"coverage":coverage });
 
     let mut tx = db.begin_write().await?;
     sqlx::query(
