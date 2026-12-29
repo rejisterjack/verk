@@ -3,6 +3,39 @@ import { bootstrapTeam } from "./helpers";
 
 const implementation = /\b(?:SQLite|Rust|Tauri|FTS5|localhost|127\.0\.0\.1|RFC 6238)\b/i;
 
+test("sidebar keeps account and settings easy to reach in both layouts", async ({ page }) => {
+  await bootstrapTeam(page, "footer");
+  const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+  await expect(sidebar.getByRole("button", { name: /^(Theme:|Keyboard shortcuts|Sign out)/ })).toHaveCount(0);
+  await sidebar.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: /Dark Soft charcoal/ }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+  const shortcuts = page.getByRole("button", { name: "Keyboard shortcuts", exact: true });
+  const guide = page.getByRole("dialog", { name: /keyboard shortcuts/i });
+  await shortcuts.click();
+  await expect(guide).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(shortcuts).toBeFocused();
+  await page.keyboard.press("?");
+  await expect(guide).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await page.getByLabel("Search or run a command").fill("keyboard shortcuts");
+  await page.getByRole("button", { name: /Show keyboard shortcuts/ }).click();
+  await expect(guide).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.getByRole("button", { name: "Open menu" }).click();
+  const drawer = page.getByRole("dialog", { name: "Navigation" });
+  await expect(drawer.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+  await drawer.getByRole("link", { name: /Account/ }).click();
+  await expect(drawer).toBeHidden();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to Verk" })).toBeVisible();
+});
+
 test("sign-in progressively requests a code and keeps service errors private", async ({ page }) => {
   await page.route("**/api/auth/login", (route) =>
     route.fulfill({

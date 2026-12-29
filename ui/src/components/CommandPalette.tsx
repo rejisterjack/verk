@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, type Team } from "../lib/api";
-import { IconDocs, IconIssues, IconMoon, IconPalette, IconPlus, IconProjects, IconSearch } from "./Icons";
+import { IconDocs, IconIssues, IconKeyboard, IconMoon, IconPalette, IconPlus, IconProjects, IconSearch } from "./Icons";
 import { Kbd } from "./UI";
 
 interface PaletteItem {
@@ -102,7 +102,7 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
         id: "act-keyboard",
         group: "Actions",
         label: "Show keyboard shortcuts",
-        icon: <IconPalette size={14} />,
+        icon: <IconKeyboard size={14} />,
         shortcut: ["?"],
         action: () => window.dispatchEvent(new Event("verk:shortcuts")),
       },
@@ -110,7 +110,7 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
         id: "act-keymap",
         group: "Actions",
         label: name === "classic" ? "Use arrow key shortcuts" : "Use classic shortcuts",
-        icon: <IconPalette size={14} />,
+        icon: <IconKeyboard size={14} />,
         action: () => changeLayout(name === "classic" ? "arrows" : "classic"),
       },
       {

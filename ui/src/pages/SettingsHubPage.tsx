@@ -21,6 +21,7 @@ import {
   IconDatabase,
   IconDownload,
   IconKey,
+  IconKeyboard,
   IconMonitor,
   IconMoon,
   IconPalette,
@@ -32,7 +33,7 @@ import {
   StatusIcon,
 } from "../components/Icons";
 import { useToast } from "../components/Toast";
-import { Avatar, Badge, Button, CopyButton, PageHeader, Switch } from "../components/UI";
+import { Avatar, Badge, Button, CopyButton, Kbd, PageHeader, Switch } from "../components/UI";
 
 function hookHost(url: string) {
   try {
@@ -237,7 +238,21 @@ export function SettingsHubPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <PageHeader icon={<IconSettings size={15} />} title="Settings" />
+      <PageHeader
+        icon={<IconSettings size={15} />}
+        title="Settings"
+        actions={
+          <Button
+            variant="ghost"
+            aria-haspopup="dialog"
+            onClick={() => window.dispatchEvent(new Event("verk:shortcuts"))}
+          >
+            <IconKeyboard size={14} />
+            Keyboard shortcuts
+            <span aria-hidden="true"><Kbd>?</Kbd></span>
+          </Button>
+        }
+      />
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         {/* Side Tab Rail */}

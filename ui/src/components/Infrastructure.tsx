@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, invokeTauri } from "../lib/api";
 import { Button } from "./UI";
-import { launchingWindow, disconnect, driveDisclosure, openGoogle, removalPrompt, setup } from "./CloudGate";
+import { launchingWindow, driveDisclosure, openGoogle, removalPrompt, setup } from "./CloudGate";
 
 export function Infrastructure() {
   const [message, setMessage] = useState("");
@@ -41,9 +41,6 @@ export function Infrastructure() {
       <Button variant="secondary" onClick={() => void query.refetch()}>Check connection</Button>
       <Button variant="secondary" onClick={() => void backup()}>Create backup</Button>
       <Button variant="secondary" disabled={!data?.saved} onClick={() => void recovery()}>Export recovery key</Button>
-      <Button variant="secondary" onClick={() => {
-        if (window.confirm("Remove this computer’s saved connection and sign out? Your remote data will be preserved.")) void disconnect();
-      }}>Disconnect device</Button>
     </div>
     <DriveConnection />
     {message && <p role="status" className="break-all">{message}</p>}

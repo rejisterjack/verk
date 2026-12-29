@@ -187,6 +187,13 @@ test("Account requires a new Google confirmation for each save, update and remov
     return route.fulfill({json:{ready:true,verified:starts>0 && starts<5}});
   });
   await page.goto("/t/demo/account#verk-setup=" + "a".repeat(64));
+  const confirmation = page.waitForEvent("dialog");
+  const signOut = page.getByRole("button", { name: "Sign out" }).click();
+  const prompt = await confirmation;
+  await prompt.dismiss();
+  await signOut;
+  expect(prompt.message()).toContain("remove this computer’s saved connection");
+  await expect(page.getByRole("heading", { name: "Account & privacy" })).toBeVisible();
   page.on("dialog", dialog => dialog.accept());
   await page.getByRole("button",{name:"Save connection to Drive"}).click();
   await expect(page.getByText(/Connection saved\. Use this Google account/)).toBeVisible();
