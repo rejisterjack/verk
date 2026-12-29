@@ -60,7 +60,7 @@ fn encrypted_connection_is_bound_to_account_installation_and_version() {
 fn old_clients_do_not_opt_in() {
     let input: Connect =
         serde_json::from_value(json!({"databaseUrl":"url","storageUrl":"s3://files"})).unwrap();
-    assert!(!input.remember);
+    assert!(!input.remember && !input.restore_drive_key);
 }
 
 #[derive(Default)]
@@ -215,9 +215,14 @@ async fn two_devices_restore_existing_installation_without_reentering_credential
             path_style: true,
         }),
         recovery_key: None,
-        remember: true,
+        remember: false,
+        restore_drive_key: false,
     };
-    let (first, session) = connect_db(config.clone(), &owner, input, db.clone(), None)
+    let super::super::Connected {
+        app: first,
+        token: session,
+        ..
+    } = connect_db(config.clone(), &owner, input, db.clone(), None)
         .await
         .unwrap()
         .unwrap();
@@ -261,11 +266,14 @@ async fn two_devices_restore_existing_installation_without_reentering_credential
         .is_err()
     );
     let (request, _, _) = lookup(&second).await.unwrap().unwrap();
-    let (reopened, new_session) =
-        connect_db(config, &second, request, db.clone(), Some((&id, version)))
-            .await
-            .unwrap()
-            .unwrap();
+    let super::super::Connected {
+        app: reopened,
+        token: new_session,
+        ..
+    } = connect_db(config, &second, request, db.clone(), Some((&id, version)))
+        .await
+        .unwrap()
+        .unwrap();
     assert_ne!(session, new_session);
     use crate::auth::{authenticate_bearer, authenticate_session};
     assert!(authenticate_session(&first.db, &new_session).await.is_err());
@@ -307,5 +315,67 @@ async fn two_devices_restore_existing_installation_without_reentering_credential
         .await
         .unwrap();
     assert!(lookup(&second).await.unwrap().is_none());
-    assert!(second.key(&id, version, false).await.is_ok());
+    let key = second.key(&id, version, false).await.unwrap();
+    let (new_origin, drive) = self::remote().await;
+    let new_client = Identity::fixture_at(new_origin);
+    let recover = |secret: &str, remember, restore_drive_key| Connect {
+        database_url: db.connection_url().into(),
+        storage_url: "s3://fixture-bucket".into(),
+        storage: None,
+        recovery_key: Some(secret.into()),
+        remember,
+        restore_drive_key,
+    };
+    let login = |request| {
+        connect_db(
+            AppConfig::from_env(),
+            &new_client,
+            request,
+            db.clone(),
+            None,
+        )
+    };
+    assert!(login(recover(&key, false, true)).await.is_err());
+    assert!(login(recover(&"b".repeat(64), true, true)).await.is_err());
+    assert_eq!(
+        login(recover(&key, true, false))
+            .await
+            .unwrap()
+            .unwrap()
+            .remembered,
+        Some(false)
+    );
+    assert!(drive.lock().unwrap().files.is_empty());
+    assert_eq!(
+        login(recover(&key, true, true))
+            .await
+            .unwrap()
+            .unwrap()
+            .remembered,
+        Some(true)
+    );
+    let (saved, saved_id, saved_version) = lookup(&new_client).await.unwrap().unwrap();
+    assert_eq!(saved_id, id);
+    assert_eq!(saved_version, version);
+    assert!(login(saved).await.unwrap().is_some());
+    assert_eq!(drive.lock().unwrap().files.len(), 2);
+    let previous = new_client.profile::<Value>().await.unwrap();
+    for (_, value) in drive.lock().unwrap().files.values_mut() {
+        if value.get("workspaceKey").is_some() {
+            value["workspaceKey"] = json!("c".repeat(64));
+        }
+    }
+    assert_eq!(
+        login(recover(&key, true, true))
+            .await
+            .unwrap()
+            .unwrap()
+            .remembered,
+        Some(false)
+    );
+    assert_eq!(new_client.profile::<Value>().await.unwrap(), previous);
+    assert_eq!(
+        new_client.key(&id, version, false).await.unwrap(),
+        "c".repeat(64)
+    );
 }

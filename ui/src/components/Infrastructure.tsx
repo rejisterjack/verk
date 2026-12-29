@@ -108,7 +108,11 @@ function DriveConnection({refresh}: {refresh: () => unknown}) {
             : "Connection saved. Use this Google account to open Verk on another device.");
       } catch (e) {
         if (cancelled) return;
-        setMessage(e instanceof Error ? e.message : "Could not update the connection.");
+        setMessage(request.action === "export" && e === "Choose a new private file"
+          ? "Choose a new filename in a writable private folder. Verk will not overwrite a recovery key."
+          : e instanceof Error ? e.message : request.action === "export"
+            ? "Recovery export failed. Check Google Drive access and try again."
+            : "Could not update the connection.");
       }
       void refresh();
       setPending(null);

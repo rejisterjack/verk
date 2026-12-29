@@ -410,3 +410,39 @@ test("recovery export passes only a freshly verified attempt to native code", as
   await expect(page.getByText(/Recovery key exported/)).toBeVisible();
   expect(exports).toEqual([{attempt:"verified-export"}]);
 });
+
+test("offline file recovery requires explicit consent before repairing Drive", async ({page}) => {
+  let connections = 0;
+  await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+  await page.route("**/api/setup/**", route => {
+    const req = route.request();
+    if (req.url().endsWith("/restore")) return route.fulfill({json:{email:owner.user.email}});
+    if (req.url().endsWith("/connect")) {
+      connections++;
+      expect(req.postDataJSON()).toMatchObject({
+        recoveryKey:"a".repeat(64), remember:true, restoreDriveKey:true,
+      });
+      return route.fulfill({json:{ready:true,remembered:true}});
+    }
+    return route.fulfill({json:{email:owner.user.email}});
+  });
+  await launch(page, "/#verk-setup=" + "a".repeat(64));
+  await page.getByLabel("PostgreSQL URL").fill("postgresql://example.test/verk");
+  await page.getByLabel("S3 storage URL").fill("s3://test-files");
+  await page.getByText("Recover with an offline key").click();
+  const file = page.getByLabel("Open an exported key file");
+  await file.setInputFiles({name:"bad.txt",mimeType:"text/plain",buffer:Buffer.from("wrong")});
+  await expect(page.getByRole("alert")).toContainText("original text file");
+  await file.setInputFiles({name:"key.txt",mimeType:"text/plain",buffer:Buffer.from("a".repeat(64)+"\n")});
+  await expect(page.getByLabel("Recovery key",{exact:true})).toHaveValue("a".repeat(64));
+  const consent = page.getByLabel(/Save the verified recovery key/);
+  await expect(consent).toHaveCount(0);
+  await page.getByLabel("Remember my workspace across devices").check();
+  await expect(consent).not.toBeChecked();
+  await page.getByRole("button",{name:"Connect workspace"}).click();
+  expect(connections).toBe(0);
+  await consent.check();
+  await page.getByRole("button",{name:"Connect workspace"}).click();
+  await expect(page).toHaveURL(/\/t\/demo\/today$/);
+  expect(connections).toBe(1);
+});

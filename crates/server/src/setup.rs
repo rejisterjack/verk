@@ -404,16 +404,13 @@ async fn connect(
         .identity
         .as_ref()
         .ok_or_else(|| DomainError::unauthorized("Sign in with Google first."))?;
-    let remember = input.remember;
     match cloud::connect(s.config.clone(), who, input).await? {
         None => Ok(Json(json!({"authorizeStorage":true})).into_response()),
-        Some((app, token)) => {
-            // Saving is optional. A Drive failure must not strand a working installation.
-            let remembered = if remember {
-                Some(cloud::remember(&app.db, who).await.is_ok())
-            } else {
-                None
-            };
+        Some(cloud::Connected {
+            app,
+            token,
+            remembered,
+        }) => {
             *login = Login::default();
             s.activate(app, token, remembered)
         }
