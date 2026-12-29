@@ -16,6 +16,9 @@ export const launchingWindow = Boolean(ticket);
 
 type Result = {
   ready?: boolean;
+  verified?: boolean;
+  remembered?: boolean | null;
+  attempt?: string;
   email?: string;
   saved?: boolean;
   failed?: boolean;
@@ -24,7 +27,7 @@ type Result = {
   needsDesktop?: boolean;
   error?: string;
 };
-async function setup(path: string, data?: unknown): Promise<Result> {
+export async function setup(path: string, data?: unknown): Promise<Result> {
   const response = await fetch("/api/setup/" + path, {
     method: data === undefined ? "GET" : "POST",
     cache: "no-store",
@@ -36,6 +39,18 @@ async function setup(path: string, data?: unknown): Promise<Result> {
   if (!response.ok) throw new Error(result.error ?? "Connection failed. Check your settings.");
   return result;
 }
+
+export async function openGoogle() {
+  const { url, attempt } = await setup("google", {});
+  if (!url || new URL(url).origin !== "https://accounts.google.com") throw new Error("Invalid Google sign-in address.");
+  if (await invokeTauri("open_external_link", { url }) === null && !("__TAURI_INTERNALS__" in window)) {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+  return attempt;
+}
+
+export const driveDisclosure = "Verk saves your encrypted database URL and bucket name in Google Drive. Anyone with access to Verk’s hidden app data can retrieve both the connection and its key.";
+export const removalPrompt = "Remove the saved connection for this Google account? Your workspace, recovery key and signed-in devices will stay intact.";
 
 export async function disconnect() {
   await setup("disconnect", {});
@@ -55,9 +70,16 @@ export function CloudGate({ children }: { children: ReactNode }) {
   const [storageUrl, setStorageUrl] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [remember, setRemember] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [notice, setNotice] = useState("");
   const open = useCallback((result: Result) => {
-    if (result.saved === false) setNotice("This session is temporary. Unlock your system keychain to remember this device.");
+    setNotice([
+      result.saved === false && "This session is temporary. Unlock your system keychain to remember this device.",
+      result.remembered === false && "Connected, but Verk could not verify the saved Google Drive connection. Retry in Account → Infrastructure.",
+    ].filter(Boolean).join(" "));
     setDb("");
     setStorageUrl("");
     setStep("ready");
@@ -66,14 +88,31 @@ export function CloudGate({ children }: { children: ReactNode }) {
     if (!ticket || location.search === "?disconnected" || (step !== "loading" && step !== "waiting")) return;
     let cancelled = false;
     let timer: number;
+    const expires = Date.now() + 600_000;
     const poll = async () => {
       try {
         const r = await setup("status");
         if (cancelled) return;
         if (r.ready) return open(r);
         if (r.needsDesktop) throw new Error("Reopen Verk from the desktop to connect.");
-        if (r.email) { setEmail(r.email); setStep("urls"); return; }
-        if (r.failed && step === "waiting") throw new Error("Google sign-in was cancelled or expired.");
+        if (r.email) {
+          setEmail(r.email);
+          if (manual) { setStep("urls"); return; }
+          setRestoring(true);
+          try {
+            const profile = await setup("restore", {});
+            if (cancelled) return;
+            if (profile.ready) return open(profile);
+          } catch (e) {
+            if (cancelled) return;
+            setRestoreFailed(true);
+            setError(e instanceof Error ? e.message : "Could not restore the saved connection.");
+          }
+          setRestoring(false);
+          setStep("urls");
+          return;
+        }
+        if ((r.failed || Date.now() >= expires) && step === "waiting") throw new Error("Google sign-in was cancelled or expired.");
         if (step === "waiting") {
           timer = window.setTimeout(poll, 1200);
           return;
@@ -90,18 +129,26 @@ export function CloudGate({ children }: { children: ReactNode }) {
     };
     void poll();
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [step, open]);
+  }, [step, open, manual]);
 
-  async function signIn() {
+  async function signIn(skipRestore = false) {
     setError(""); setBusy(true);
     try {
-      const { url } = await setup("google", {});
-      if (!url || new URL(url).origin !== "https://accounts.google.com") throw new Error("Invalid Google sign-in address.");
-      if (await invokeTauri("open_external_link", { url }) === null && !("__TAURI_INTERNALS__" in window)) {
-        window.open(url, "_blank", "noopener,noreferrer");
-      }
+      await openGoogle();
+      setManual(skipRestore);
+      setDb(""); setStorageUrl(""); setRemember(false); setRestoreFailed(false);
       setStep("waiting");
     } catch (e) { setError(e instanceof Error ? e.message : "Could not open Google."); }
+    finally { setBusy(false); }
+  }
+
+  async function removeProfile() {
+    if (!window.confirm(removalPrompt)) return;
+    setBusy(true);
+    try {
+      await setup("profile", {action: "removeDuringSetup"});
+      setRestoreFailed(false); setError(""); setRemember(false);
+    } catch { setError("Could not verify removal. Check Google Drive access and try again."); }
     finally { setBusy(false); }
   }
 
@@ -113,7 +160,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
       const parsed = new URL(storageUrl.trim());
       const bucket = parsed.protocol === "s3:" ? parsed.hostname : parsed.pathname.split("/").filter(Boolean)[0] ?? parsed.hostname.split(".s3.")[0];
       const result = await setup("connect", {
-        databaseUrl: db.trim(), storageUrl: storageUrl.trim(),
+        databaseUrl: db.trim(), storageUrl: storageUrl.trim(), remember,
         recoveryKey: form.get("recovery"),
         storage: step === "storage" ? {
           bucket, endpoint: form.get("endpoint"), region: form.get("region"),
@@ -134,17 +181,20 @@ export function CloudGate({ children }: { children: ReactNode }) {
     <main className="grid flex-1 place-items-center overflow-auto p-6">
       <section className="w-full max-w-md rounded-xl border border-separator bg-surface p-8 shadow-sm">
         <div className="mb-6 flex items-center gap-2 text-[16px] font-semibold"><span aria-hidden className="grid size-7 place-items-center rounded-lg bg-accent text-accent-foreground">V</span> Verk</div>
-        {step === "loading" && <p role="status">Connecting your workspace…</p>}
-        {(step === "google" || step === "waiting" || step === "resume") && <>
+        {restoring ? <p role="status">Checking Google Drive for your workspace…</p>
+          : step === "loading" && <p role="status">Connecting your workspace…</p>}
+        {!restoring && (step === "google" || step === "waiting" || step === "resume") && <>
           <h1 className="text-xl font-semibold">{step === "resume" ? "Reconnect your workspace" : "Welcome to Verk"}</h1>
-          <p className="mb-6 mt-2 text-[13px] leading-relaxed text-muted">Your issues live in PostgreSQL and your files in private S3 storage. Google Drive stores a recovery key in Verk’s hidden app folder.</p>
+          <p className="mb-6 mt-2 text-[13px] leading-relaxed text-muted">Your issues live in PostgreSQL and your files in private S3 storage. Google Drive holds your workspace key and, if you choose, your saved connection.</p>
           {step === "resume" && <button className={primary + " mb-3"} onClick={() => { setError(""); setStep("loading"); }}>Retry connection</button>}
           {step === "waiting" && <p role="status" className="mb-3 text-[13px]">Complete sign-in in your browser, then return here.</p>}
-          <button className={secondary + " w-full font-medium"} disabled={busy} onClick={() => void signIn()}>{step === "waiting" ? "Open Google again" : "Continue with Google"}</button>
+          <button className={primary} disabled={busy} onClick={() => void signIn()}>{step === "waiting" ? "Open Google again" : "Continue with Google"}</button>
+          {step !== "waiting" && <button className="mt-3 w-full rounded-md py-1 text-[13px] text-accent" disabled={busy} onClick={() => void signIn(true)}>Sign in and enter connection details manually</button>}
         </>}
         {(step === "urls" || step === "storage") && <form onSubmit={submit} autoComplete="off" className="space-y-4 text-[13px]">
           <h1 className="text-xl font-semibold">{step === "urls" ? "Connect your workspace" : "Authorize storage"}</h1>
-          <p className="flex justify-between gap-2 text-muted"><span className="truncate">{email}</span><button type="button" className="shrink-0 text-accent" onClick={() => void signIn()}>Switch account</button></p>
+          <p className="flex justify-between gap-2 text-muted"><span className="truncate">{email}</span><button type="button" disabled={busy} className="shrink-0 text-accent" onClick={() => void signIn(manual)}>Switch account</button></p>
+          {step === "urls" && restoreFailed && <button type="button" disabled={busy} className="text-danger" onClick={() => void removeProfile()}>Remove saved Drive connection</button>}
           {step === "urls" ? <>
             <label className="block">PostgreSQL URL<input className={inputStyle} type="password" autoComplete="new-password" placeholder="postgresql://…" value={db} onChange={e=>setDb(e.target.value)} required /></label>
             <p className="text-[12px] text-muted">Use a direct connection. Keep this URL private because it grants database access.</p>
@@ -157,8 +207,18 @@ export function CloudGate({ children }: { children: ReactNode }) {
             <label className="block">Access key ID<input className={inputStyle} name="access" type="password" required /></label>
             <label className="block">Secret access key<input className={inputStyle} name="secret" type="password" autoComplete="new-password" required /></label>
             <label className="flex gap-2"><input name="pathStyle" type="checkbox" defaultChecked />Use path-style addressing</label>
-            <button type="button" className="text-accent" onClick={()=>setStep("urls")}>Back to connection details</button>
+            <button type="button" disabled={busy} className="text-accent" onClick={()=>setStep("urls")}>Back to connection details</button>
           </>}
+          <div className="border-t border-separator pt-4">
+            <label className="flex items-center gap-2 font-medium">
+              <input type="checkbox" className="accent-accent" checked={remember} disabled={busy}
+                aria-describedby="drive-disclosure" onChange={event => setRemember(event.target.checked)} />
+              Remember my workspace across devices
+            </label>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-muted" id="drive-disclosure">
+              {driveDisclosure} This replaces any previously saved connection.
+            </p>
+          </div>
           <button disabled={busy} className={primary}>{busy ? "Connecting…" : step === "urls" ? "Connect workspace" : "Finish setup"}</button>
         </form>}
         {error && <p role="alert" className="mt-4 text-[13px] text-danger">{error}</p>}

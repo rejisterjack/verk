@@ -4,6 +4,7 @@ use openidconnect::{
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, TokenResponse,
     core::{CoreClient, CoreProviderMetadata},
 };
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 use std::time::Duration;
 use verk_domain::{DomainError, DomainResult, now_ms, random_token};
@@ -42,6 +43,8 @@ pub struct Identity {
     access: String,
     expires: i64,
     client: reqwest::Client,
+    #[cfg(test)]
+    test_origin: Option<String>,
 }
 impl Pending {
     pub fn start() -> DomainResult<(Self, String)> {
@@ -133,6 +136,8 @@ impl Pending {
             access: tokens.access_token().secret().clone(),
             expires: now_ms() + 900_000,
             client: http,
+            #[cfg(test)]
+            test_origin: None,
         })
     }
 }
@@ -144,64 +149,160 @@ impl Identity {
             email: "owner@example.test".into(),
             name: "Owner".into(),
             client: reqwest::Client::new(),
+            test_origin: None,
             access: String::new(),
             expires: now_ms() + 300_000,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_at(origin: String) -> Self {
+        Self {
+            test_origin: Some(origin),
+            access: "fixture".into(),
+            ..Self::fixture()
         }
     }
 
     pub fn valid(&self) -> bool {
         now_ms() < self.expires
     }
+    fn endpoint(&self, path: &str) -> String {
+        #[cfg(test)]
+        if let Some(origin) = &self.test_origin {
+            return format!("{origin}{path}");
+        }
+        format!("https://www.googleapis.com{path}")
+    }
+
+    async fn send(&self, request: reqwest::RequestBuilder) -> DomainResult<reqwest::Response> {
+        if !self.valid() {
+            return Err(oauth_error(()));
+        }
+        let response = request
+            .bearer_auth(&self.access)
+            .send()
+            .await
+            .map_err(drive_error)?;
+        if !response.status().is_success() {
+            return Err(drive_error(()));
+        }
+        Ok(response)
+    }
+
+    // Only small Verk JSON documents belong here. Never include Google error bodies in errors.
+    async fn json<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> DomainResult<T> {
+        let mut response = self.send(request).await?;
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(drive_error)? {
+            if data.len() + chunk.len() > 64 * 1024 {
+                return Err(drive_error(()));
+            }
+            data.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&data).map_err(drive_error)
+    }
+
+    async fn files(&self, name: &str) -> DomainResult<Vec<String>> {
+        #[derive(Deserialize)]
+        struct File {
+            id: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Page {
+            files: Vec<File>,
+            next_page_token: Option<String>,
+            #[serde(default)]
+            incomplete_search: bool,
+        }
+        let mut ids = Vec::new();
+        let mut token = None;
+        for _ in 0..8 {
+            let mut request = self.client.get(self.endpoint("/drive/v3/files")).query(&[
+                ("q", format!("name = '{name}' and trashed = false").as_str()),
+                ("spaces", "appDataFolder"),
+                ("fields", "nextPageToken,incompleteSearch,files(id)"),
+                ("pageSize", "100"),
+            ]);
+            if let Some(page) = token {
+                request = request.query(&[("pageToken", page)]);
+            }
+            let page: Page = self.json(request).await?;
+            if page.incomplete_search
+                || page.files.iter().any(|file| {
+                    file.id.is_empty()
+                        || !file
+                            .id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                })
+            {
+                return Err(drive_error(()));
+            }
+            ids.extend(page.files.into_iter().map(|file| file.id));
+            token = page.next_page_token;
+            if token.is_none() {
+                return Ok(ids);
+            }
+        }
+        Err(drive_error(()))
+    }
+
+    async fn unique_file(&self, name: &str) -> DomainResult<Option<String>> {
+        let mut ids = self.files(name).await?;
+        if ids.len() > 1 {
+            return Err(drive_error(()));
+        }
+        Ok(ids.pop())
+    }
+
+    async fn download<T: DeserializeOwned>(&self, id: &str) -> DomainResult<T> {
+        self.json(
+            self.client
+                .get(self.endpoint(&format!("/drive/v3/files/{id}?alt=media"))),
+        )
+        .await
+    }
+
+    async fn create_file(&self, name: &str, data: &str) -> DomainResult<()> {
+        let boundary = random_token(24);
+        let metadata = json!({"name":name,"parents":["appDataFolder"]});
+        let body = format!(
+            "--{boundary}\r\nContent-Type: application/json\r\n\r\n{metadata}\r\n--{boundary}\r\nContent-Type: application/json\r\n\r\n{data}\r\n--{boundary}--\r\n"
+        );
+        self.send(
+            self.client
+                .post(self.endpoint("/upload/drive/v3/files?uploadType=multipart"))
+                .header(
+                    "Content-Type",
+                    format!("multipart/related; boundary={boundary}"),
+                )
+                .body(body),
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn key(&self, id: &str, version: i32, create: bool) -> DomainResult<String> {
+        if id.is_empty()
+            || id.len() > 128
+            || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            || version < 1
+        {
+            return Err(drive_error(()));
+        }
         #[cfg(test)]
         if self.access.is_empty() {
             return Ok("a".repeat(64));
         }
-        if !self.valid() {
-            return Err(oauth_error(()));
-        }
-        if !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
-            return Err(drive_error(()));
-        }
         let name = format!("verk-{id}-{version}.json");
-        let url = "https://www.googleapis.com/drive/v3/files";
-        let query = format!("name = '{name}' and trashed = false");
-        let list = self
-            .client
-            .get(url)
-            .bearer_auth(&self.access)
-            .query(&[
-                ("q", query.as_str()),
-                ("spaces", "appDataFolder"),
-                ("fields", "files(id)"),
-            ])
-            .send()
-            .await
-            .map_err(drive_error)?
-            .error_for_status()
-            .map_err(drive_error)?
-            .json::<serde_json::Value>()
-            .await
-            .map_err(drive_error)?;
-        let files = list["files"].as_array().ok_or_else(|| drive_error(()))?;
-        if files.len() > 1 {
-            return Err(drive_error(()));
-        }
-        if let Some(file) = files.first() {
-            let file_id = file["id"].as_str().ok_or_else(|| drive_error(()))?;
-            let body = self
-                .client
-                .get(format!("{url}/{file_id}?alt=media"))
-                .bearer_auth(&self.access)
-                .send()
-                .await
-                .map_err(drive_error)?
-                .error_for_status()
-                .map_err(drive_error)?
-                .json::<serde_json::Value>()
-                .await
-                .map_err(drive_error)?;
-            if body["installationId"] != id || body["keyVersion"] != version {
+        if let Some(file_id) = self.unique_file(&name).await? {
+            let body: serde_json::Value = self.download(&file_id).await?;
+            if body["installationId"] != id
+                || body["keyVersion"] != version
+                || body["formatVersion"] != 1
+            {
                 return Err(drive_error(()));
             }
             return body["workspaceKey"]
@@ -216,25 +317,55 @@ impl Identity {
             ));
         }
         let key = random_token(32);
-        let boundary = random_token(24);
-        let metadata = json!({"name":name,"parents":["appDataFolder"]});
         let data = json!({"formatVersion":1,"keyVersion":version,"workspaceKey":key,"installationId":id,"createdAt":now_ms()});
-        let body = format!(
-            "--{boundary}\r\nContent-Type: application/json\r\n\r\n{metadata}\r\n--{boundary}\r\nContent-Type: application/json\r\n\r\n{data}\r\n--{boundary}--\r\n"
-        );
-        self.client
-            .post("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
-            .bearer_auth(&self.access)
-            .header(
-                "Content-Type",
-                format!("multipart/related; boundary={boundary}"),
-            )
-            .body(body)
-            .send()
-            .await
-            .map_err(drive_error)?
-            .error_for_status()
-            .map_err(drive_error)?;
+        self.create_file(&name, &data.to_string()).await?;
         Ok(key)
     }
+
+    pub(crate) async fn profile<T: DeserializeOwned>(&self) -> DomainResult<Option<T>> {
+        match self.unique_file(PROFILE).await? {
+            Some(id) => Ok(Some(self.download(&id).await?)),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) async fn put_profile(&self, data: &str) -> DomainResult<()> {
+        if data.len() > 64 * 1024 {
+            return Err(drive_error(()));
+        }
+        if let Some(id) = self.unique_file(PROFILE).await? {
+            self.send(
+                self.client
+                    .patch(self.endpoint(&format!("/upload/drive/v3/files/{id}?uploadType=media")))
+                    .header("Content-Type", "application/json")
+                    .body(data.to_owned()),
+            )
+            .await?;
+        } else {
+            self.create_file(PROFILE, data).await?;
+        }
+        // Concurrent creates can leave duplicate names. Never select one arbitrarily.
+        let written: serde_json::Value = self.profile().await?.ok_or_else(|| drive_error(()))?;
+        if written != serde_json::from_str::<serde_json::Value>(data).map_err(drive_error)? {
+            return Err(drive_error(()));
+        }
+        Ok(())
+    }
+
+    pub async fn remove_profile(&self) -> DomainResult<()> {
+        // Explicit removal also repairs duplicate or damaged profiles. Never touch the key files.
+        for id in self.files(PROFILE).await? {
+            self.send(
+                self.client
+                    .delete(self.endpoint(&format!("/drive/v3/files/{id}"))),
+            )
+            .await?;
+        }
+        if !self.files(PROFILE).await?.is_empty() {
+            return Err(drive_error(()));
+        }
+        Ok(())
+    }
 }
+
+const PROFILE: &str = "verk-connection.json";

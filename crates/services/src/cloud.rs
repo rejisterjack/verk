@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use verk_db::Database;
 use verk_domain::{DomainError, DomainResult, new_id, now_ms};
 
+mod profile;
+pub use profile::{ProfileChange, manage_profile, remember, restore};
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Connect {
@@ -12,6 +15,8 @@ pub struct Connect {
     pub storage_url: String,
     pub storage: Option<Bucket>,
     pub recovery_key: Option<String>,
+    #[serde(default)]
+    pub remember: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -146,14 +151,32 @@ pub async fn connect(
     if !who.valid() {
         return Err(DomainError::unauthorized("Google sign-in expired."));
     }
+    Bucket::parse_url(&request.storage_url)?;
+    let db = Database::open(request.database_url.trim()).await?;
+    connect_db(config, who, request, db, None).await
+}
+
+async fn connect_db(
+    config: AppConfig,
+    who: &Identity,
+    request: Connect,
+    db: Database,
+    expected: Option<(&str, i32)>,
+) -> DomainResult<Option<(AppServices, String, bool)>> {
     let bucket = Bucket::parse_url(&request.storage_url)?;
     let url = request.database_url.trim();
-    let db = Database::open(url).await?;
     let mut install = if db.check_schema().await? {
         installation(&db).await?
     } else {
         None
     };
+    if let Some((id, version)) = expected
+        && !install
+            .as_ref()
+            .is_some_and(|row| row.4 && row.0 == id && row.3 == version)
+    {
+        return Err(invalid(()));
+    }
     if let Some(row) = &install {
         verify_owner(row, &who.sub, &bucket)?
     }
@@ -187,7 +210,7 @@ pub async fn connect(
     }
     let row = install.ok_or_else(|| invalid(()))?;
     verify_owner(&row, &who.sub, &bucket)?;
-    let (id, _, _, version, ready) = row;
+    let (ref id, _, _, version, ready) = row;
     // Session lock spans Drive requests, but never holds a write transaction open.
     let mut guard = db.reader().acquire().await.map_err(invalid)?;
     guard.close_on_drop();
@@ -200,15 +223,12 @@ pub async fn connect(
             "Setup is in progress on another device. Retry shortly.".into(),
         ));
     }
-    if installation(&db)
-        .await?
-        .is_none_or(|current| current.4 != ready || current.0 != id)
-    {
+    if installation(&db).await?.as_ref() != Some(&row) {
         return Err(invalid(()));
     }
     let key = match request.recovery_key.filter(|key| !key.is_empty()) {
         Some(key) if ready => key.trim().to_owned(),
-        _ => who.key(&id, version, !ready).await?,
+        _ => who.key(id, version, !ready).await?,
     };
     let user = if !ready {
         let settings = request.storage.ok_or_else(|| invalid(()))?;
@@ -224,7 +244,7 @@ pub async fn connect(
             "UPDATE installation SET storage=$1,ready=true WHERE id=$2 AND NOT ready RETURNING id",
         )
         .bind(encrypted)
-        .bind(&id)
+        .bind(id)
         .fetch_one(tx.conn())
         .await
         .map_err(invalid)?;
@@ -247,12 +267,15 @@ pub async fn connect(
     let bucket: Bucket =
         serde_json::from_str(&app.secrets.decrypt(&encrypted)?).map_err(invalid)?;
     bucket.matches_url(&request.storage_url)?;
+    if !who.valid() {
+        return Err(DomainError::unauthorized("Google sign-in expired."));
+    }
     let token = auth::create_session_for_user(&app.db, &user)
         .await?
         .session_token;
     let device = Device {
         url: url.into(),
-        id,
+        id: id.clone(),
         sub: who.sub.clone(),
         key: key.clone(),
         session: token.clone(),
@@ -298,6 +321,7 @@ mod tests {
             storage_url: "s3://verk-test".into(),
             storage,
             recovery_key: None,
+            remember: false,
         };
         let owner = Identity::fixture();
         let dir = tempfile::tempdir().unwrap();

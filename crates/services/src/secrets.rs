@@ -21,6 +21,21 @@ pub struct SecretStore {
 }
 
 impl SecretStore {
+    pub(crate) fn connection_store(&self, subject: &str, id: &str, version: i32) -> Self {
+        use hmac::{Hmac, Mac};
+        let mut mac =
+            <Hmac<Sha256> as Mac>::new_from_slice(&self.master_key).expect("fixed size key");
+        mac.update(b"verk/drive-connection/v1");
+        mac.update(&(subject.len() as u64).to_be_bytes());
+        mac.update(subject.as_bytes());
+        mac.update(id.as_bytes());
+        mac.update(&version.to_be_bytes());
+        Self {
+            master_key: mac.finalize().into_bytes().into(),
+            keyring_available: false,
+        }
+    }
+
     pub(crate) fn archive_cipher(&self) -> Aes256Gcm {
         use hmac::{Hmac, Mac};
         let mut mac =

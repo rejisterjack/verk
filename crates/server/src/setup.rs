@@ -62,6 +62,7 @@ pub async fn events(
 #[derive(Default)]
 struct Login {
     pending: Option<Pending>,
+    attempt: String,
     identity: Option<Identity>,
     failed: bool,
 }
@@ -102,7 +103,13 @@ impl Setup {
         }
         Ok(())
     }
-    fn activate(&self, app: AppServices, token: String, saved: bool) -> ApiResult<Response> {
+    fn activate(
+        &self,
+        app: AppServices,
+        token: String,
+        saved: bool,
+        remembered: Option<bool>,
+    ) -> ApiResult<Response> {
         if self.app.set(app.clone()).is_err() {
             return Err(DomainError::conflict("Already connected", None).into());
         }
@@ -112,7 +119,8 @@ impl Setup {
             router: ready,
             workers: Mutex::new(Some(crate::start_workers(app))),
         });
-        let mut response = Json(json!({"ready":true,"saved":saved})).into_response();
+        let mut response =
+            Json(json!({"ready":true,"saved":saved,"remembered":remembered})).into_response();
         response
             .headers_mut()
             .insert(header::SET_COOKIE, build_session_cookie(&token, 30 * 86400));
@@ -132,6 +140,8 @@ impl Setup {
             .route("/api/setup/google", post(start))
             .route("/api/setup/callback", get(callback))
             .route("/api/setup/connect", post(connect))
+            .route("/api/setup/restore", post(restore))
+            .route("/api/setup/profile", post(profile))
             .route("/api/setup/resume", post(resume))
             .route("/api/setup/disconnect", post(disconnect))
             .route("/api/setup/infrastructure", get(infrastructure))
@@ -176,7 +186,13 @@ async fn forward(State(s): State<Setup>, req: Request) -> Response {
 }
 async fn status(State(s): State<Setup>, h: HeaderMap) -> Json<Value> {
     if s.active.get().is_some() {
-        return Json(json!({"ready":true}));
+        if s.authorize(&h).is_err() {
+            return Json(json!({"ready":true}));
+        }
+        let login = s.login.lock().await;
+        return Json(
+            json!({"ready":true,"verified":login.identity.as_ref().is_some_and(Identity::valid),"failed":login.failed}),
+        );
     }
     if s.authorize(&h).is_err() {
         return Json(json!({"needsDesktop":true}));
@@ -189,12 +205,29 @@ async fn status(State(s): State<Setup>, h: HeaderMap) -> Json<Value> {
 }
 async fn start(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Json<Value>> {
     s.authorize(&h)?;
+    if let Some(app) = s.app.get() {
+        require_session(app, &h).await?;
+    }
     let (pending, url) = Pending::start()?;
+    let attempt = random_token(16);
     *s.login.lock().await = Login {
         pending: Some(pending),
+        attempt: attempt.clone(),
         ..Default::default()
     };
-    Ok(Json(json!({"url":url})))
+    // Discard abandoned attempts and short-lived Drive tokens even on an idle desktop.
+    let login = Arc::downgrade(&s.login);
+    let current = attempt.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(26 * 60)).await;
+        if let Some(login) = login.upgrade() {
+            let mut login = login.lock().await;
+            if login.attempt == current {
+                *login = Login::default();
+            }
+        }
+    });
+    Ok(Json(json!({"url":url,"attempt":attempt})))
 }
 #[derive(Deserialize)]
 struct Callback {
@@ -223,7 +256,8 @@ async fn resume(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
         return Ok(Json(json!({"ready":true})).into_response());
     }
     let (app, token) = cloud::reopen(s.config.clone()).await?;
-    s.activate(app, token, true)
+    *s.login.lock().await = Login::default();
+    s.activate(app, token, true, None)
 }
 async fn connect(
     State(s): State<Setup>,
@@ -240,17 +274,131 @@ async fn connect(
         .identity
         .as_ref()
         .ok_or_else(|| DomainError::unauthorized("Sign in with Google first."))?;
+    let remember = input.remember;
     match cloud::connect(s.config.clone(), who, input).await? {
         None => Ok(Json(json!({"authorizeStorage":true})).into_response()),
         Some((app, token, saved)) => {
+            // Saving is optional. A Drive failure must not strand a working installation.
+            let remembered = if remember {
+                Some(cloud::remember(&app.db, who).await.is_ok())
+            } else {
+                None
+            };
             *login = Login::default();
-            s.activate(app, token, saved)
+            s.activate(app, token, saved, remembered)
         }
     }
 }
+async fn restore(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
+    s.authorize(&h)?;
+    let _guard = s.gate.lock().await;
+    if s.active.get().is_some() {
+        return Ok(Json(json!({"ready":true})).into_response());
+    }
+    let mut login = s.login.lock().await;
+    let who = login
+        .identity
+        .as_ref()
+        .filter(|who| who.valid())
+        .ok_or_else(|| DomainError::unauthorized("Sign in with Google first."))?;
+    match cloud::restore(s.config.clone(), who).await {
+        Ok(Some((app, token, saved))) => {
+            *login = Login::default();
+            s.activate(app, token, saved, None)
+        }
+        Ok(None) => Ok(Json(json!({"manual":true})).into_response()),
+        Err(_) => Err(DomainError::Unavailable(
+            "Could not restore the saved connection. Retry Google sign-in or enter the connection details manually.".into()).into()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+enum ProfileAction {
+    Save {
+        attempt: String,
+        #[serde(rename = "databaseUrl")]
+        database_url: Option<String>,
+    },
+    Remove {
+        attempt: String,
+    },
+    RotateStorage {
+        attempt: String,
+        #[serde(rename = "accessKey")]
+        access_key: String,
+        #[serde(rename = "secretKey")]
+        secret_key: String,
+    },
+    Cancel {
+        attempt: String,
+    },
+    RemoveDuringSetup,
+}
+
+async fn profile(
+    State(s): State<Setup>,
+    h: HeaderMap,
+    Json(action): Json<ProfileAction>,
+) -> ApiResult<StatusCode> {
+    s.authorize(&h)?;
+    let _guard = s.gate.lock().await;
+    let mut login = s.login.lock().await;
+    let expired = || DomainError::unauthorized("Sign in with Google again.");
+    if let ProfileAction::Cancel { ref attempt } = action {
+        if *attempt == login.attempt {
+            *login = Login::default();
+        }
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    if matches!(action, ProfileAction::RemoveDuringSetup) && s.app.get().is_none() {
+        let who = login
+            .identity
+            .as_ref()
+            .filter(|who| who.valid())
+            .ok_or_else(expired)?;
+        who.remove_profile().await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let app = s.app.get().ok_or_else(expired)?;
+    let user = require_session(app, &h).await?.principal.user_id;
+    let (attempt, change) = match action {
+        ProfileAction::Save {
+            attempt,
+            database_url,
+        } => (attempt, cloud::ProfileChange::Save(database_url)),
+        ProfileAction::Remove { attempt } => (attempt, cloud::ProfileChange::Remove),
+        ProfileAction::RotateStorage {
+            attempt,
+            access_key,
+            secret_key,
+        } => (
+            attempt,
+            cloud::ProfileChange::RotateStorage {
+                access_key,
+                secret_key,
+            },
+        ),
+        ProfileAction::RemoveDuringSetup | ProfileAction::Cancel { .. } => {
+            return Err(expired().into());
+        }
+    };
+    if attempt != login.attempt {
+        return Err(expired().into());
+    }
+    let who = login
+        .identity
+        .take()
+        .filter(|who| who.valid())
+        .ok_or_else(expired)?;
+    cloud::manage_profile(app, &user, &who, change).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn disconnect(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
     s.authorize(&h)?;
     let _guard = s.gate.lock().await;
+    *s.login.lock().await = Login::default();
     cloud::forget()?;
     if let Some(active) = s.active.get() {
         active.workers.lock().await.take();
@@ -283,4 +431,54 @@ async fn infrastructure(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Json<
     Ok(Json(
         json!({"version":version,"bucket":format!("s3://{bucket}"),"latency":start.elapsed().as_millis(),"bytes":app.storage.total_bytes().await?,"saved":app.secrets.keyring_available()}),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn drive_actions_need_the_launch_ticket_and_google_identity() {
+        let setup = Setup::new(AppConfig::from_env());
+        let mut headers = HeaderMap::new();
+        for status in [StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED] {
+            assert_eq!(
+                restore(State(setup.clone()), headers.clone())
+                    .await
+                    .into_response()
+                    .status(),
+                status
+            );
+            for action in [
+                ProfileAction::RemoveDuringSetup,
+                ProfileAction::Save {
+                    attempt: "stale".into(),
+                    database_url: None,
+                },
+                ProfileAction::Remove {
+                    attempt: "stale".into(),
+                },
+            ] {
+                assert_eq!(
+                    profile(State(setup.clone()), headers.clone(), Json(action))
+                        .await
+                        .into_response()
+                        .status(),
+                    status
+                );
+            }
+            headers.insert("x-verk-setup", setup.ticket.parse().unwrap());
+        }
+    }
+
+    #[test]
+    fn profile_actions_do_not_accept_unrelated_fields() {
+        for body in [
+            json!({"action":"remove","attempt":"ok","databaseUrl":"unrelated"}),
+            json!({"action":"save","attempt":"ok","recoveryKey":"unexpected"}),
+            json!({"action":"rotateStorage","attempt":"ok","endpoint":"https://example.test","accessKey":"a","secretKey":"b"}),
+        ] {
+            assert!(serde_json::from_value::<ProfileAction>(body).is_err());
+        }
+    }
 }

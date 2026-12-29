@@ -46,4 +46,5 @@ saml-rs = { version = "0.12.0", default-features = false, features = ["crypto-ru
 keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust", "vendored"] }
 
 [dev-dependencies]
+axum.workspace = true
 async-graphql-parser = "7.0"

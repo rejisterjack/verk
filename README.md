@@ -7,7 +7,7 @@
 
 **Personal issue tracking across trusted computers, with PostgreSQL, S3 and Google sign-in.**
 
-Verk runs the desktop UI and API on your computer. Sign in with Google, paste a direct PostgreSQL URL and an S3 bucket URL, and authorize the bucket once. Connect another computer with the same Google account and both URLs. Changes go straight to the same database. A working connection is required.
+Verk runs the desktop UI and API on your computer. Sign in with Google, paste a direct PostgreSQL URL and an S3 bucket URL, and authorize the bucket once. Choose **Remember my workspace across devices** to open it on another trusted computer with just the same Google account. Otherwise, enter both URLs on each new computer. Changes go straight to the same database. A working connection is required.
 
 [Setup, privacy, recovery and developer instructions](docs/cloud.md) · [Storage decision](docs/decisions/0029-personal-postgres.md)
 
