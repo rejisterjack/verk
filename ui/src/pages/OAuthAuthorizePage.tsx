@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { apiFetch, type Team, userMessage, VerkApiError } from "../lib/api";
+import { personal } from "../components/CloudGate";
+import { apiFetch, invokeTauri, type Team, userMessage, VerkApiError } from "../lib/api";
 import { Badge, Button } from "../components/UI";
 
 interface OAuthClientInfo {
@@ -24,7 +25,15 @@ export function OAuthAuthorizePage() {
   const scope = params.get("scope") ?? "read write mcp";
   const state = params.get("state") ?? "";
 
-  const [selectedTeamId, setSelectedTeamId] = useState("");
+  const [choice, setSelectedTeamId] = useState("");
+  const resource = params.get("resource");
+  const resourceUrl = resource && URL.canParse(resource) ? new URL(resource) : null;
+  const localResource = resourceUrl && resourceUrl.protocol === window.location.protocol
+    && ["localhost", "127.0.0.1", "[::1]"].includes(resourceUrl.hostname)
+    && resourceUrl.port === window.location.port && !resourceUrl.username && !resourceUrl.password;
+  const requested = localResource && resourceUrl.pathname.startsWith("/api/mcp/teams/")
+    ? resourceUrl.pathname.slice("/api/mcp/teams/".length) : "";
+  const invalidResource = Boolean(resource && (!localResource || !/^\/api\/mcp(?:\/readonly|\/teams\/[A-Za-z0-9_-]+)?\/?$/.test(resourceUrl.pathname)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,7 +57,7 @@ export function OAuthAuthorizePage() {
   });
 
   useEffect(() => {
-    if (meQuery.isError && meQuery.error instanceof VerkApiError && meQuery.error.status === 401) {
+    if (!personal && meQuery.isError && meQuery.error instanceof VerkApiError && meQuery.error.status === 401) {
       navigate("/login", {
         replace: true,
         state: { returnTo: `${location.pathname}${location.search}` },
@@ -56,12 +65,10 @@ export function OAuthAuthorizePage() {
     }
   }, [meQuery.isError, meQuery.error, navigate, location.pathname, location.search]);
 
-  useEffect(() => {
-    const firstTeam = meQuery.data?.teams?.[0];
-    if (firstTeam && !selectedTeamId) {
-      setSelectedTeamId(firstTeam.id);
-    }
-  }, [meQuery.data, selectedTeamId]);
+  const teams = meQuery.data?.teams ?? [];
+  const selectedTeamId = requested
+    ? teams.find(t => t.id === requested)?.id ?? ""
+    : teams.find(t => t.id === choice)?.id ?? (teams.length === 1 ? teams[0].id : "");
 
   const scopes = scope
     .split(/\s+/)
@@ -69,15 +76,24 @@ export function OAuthAuthorizePage() {
     .filter(Boolean);
 
   const client = clientQuery.data?.client;
-  const redirectUriValid = Boolean(client && client.redirectUris.includes(redirectUri));
+  const callback = URL.canParse(redirectUri) ? new URL(redirectUri) : null;
+  const redirectUriValid = Boolean(client && client.redirectUris.includes(redirectUri)
+    && callback && !callback.username && !callback.password && !callback.hash
+    && (callback.protocol === "https:" || (callback.protocol === "http:" && callback.port
+      && callback.port !== "23817" && ["127.0.0.1", "localhost", "[::1]"].includes(callback.hostname))));
   const missingParams = !clientId || !redirectUri || !codeChallenge || codeChallengeMethod !== "S256";
 
-  const redirectWithParams = (nextParams: Record<string, string>) => {
+  const redirectWithParams = async (nextParams: Record<string, string>) => {
     const target = new URL(redirectUri);
     for (const [key, value] of Object.entries(nextParams)) {
       if (value) target.searchParams.set(key, value);
     }
-    window.location.assign(target.toString());
+    if ("__TAURI_INTERNALS__" in window) {
+      await invokeTauri(target.protocol === "http:" ? "deliver_mcp_callback" : "open_external_link", { url: target.href });
+      navigate("/", { replace: true });
+    } else {
+      window.location.assign(target.href);
+    }
   };
 
   const approve = async () => {
@@ -94,16 +110,20 @@ export function OAuthAuthorizePage() {
           teamId: selectedTeamId,
         }),
       });
-      redirectWithParams({ code: res.code, state });
+      await redirectWithParams({ code: res.code, state });
     } catch (err) {
       setError(userMessage(err, "Could not authorize client."));
       setBusy(false);
     }
   };
 
-  const deny = () => {
+  const deny = async () => {
     if (redirectUriValid) {
-      redirectWithParams({ error: "access_denied", state });
+      try {
+        await redirectWithParams({ error: "access_denied", state });
+      } catch {
+        navigate("/", { replace: true });
+      }
     } else {
       navigate("/", { replace: true });
     }
@@ -159,16 +179,26 @@ export function OAuthAuthorizePage() {
           </div>
         )}
 
-        {client && redirectUriValid && meQuery.data && (
+        {invalidResource && <p className="mt-4 text-danger" role="alert">The requested resource does not match this Verk server. Copy the URL from MCP Hub.</p>}
+        {meQuery.isError && personal && !missingParams && !invalidResource && redirectUriValid && (
+          <div className="mt-5 space-y-3 text-[13px]">
+            <p>Use the signed-in Verk window to review this request from {client?.name}. Only continue if you started the connection in your editor.</p>
+            <a className="inline-block rounded-md bg-accent px-4 py-2 font-medium text-accent-foreground" href={`verk://oauth/authorize?${params.toString()}`}>Review in Verk</a>
+            <p className="text-muted">Keep the desktop app running. If the link does not open, sign in to the app and start the connection again.</p>
+          </div>
+        )}
+        {client && redirectUriValid && !missingParams && !invalidResource && meQuery.data && (
           <div className="mt-5 space-y-4">
             <div className="rounded-lg border border-separator bg-background p-4">
               <div className="text-[13px] font-medium text-foreground">
                 <span className="font-semibold text-accent">{client.name}</span> wants to connect to
                 your local Verk workspace via MCP.
               </div>
-              <div className="mt-2 truncate font-mono text-[11px] text-muted">
+              <div className="mt-2 break-all font-mono text-[11px] text-muted">
                 Callback: {redirectUri}
               </div>
+              {scopes.includes("mcp") && !scopes.includes("read") && !scopes.includes("write") &&
+                <p className="mt-2 text-[12px]">MCP access includes reading and writing team data.</p>}
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {scopes.map((s) => (
                   <Badge key={s} mono tone="accent">
@@ -186,9 +216,11 @@ export function OAuthAuthorizePage() {
                 <select
                   className="mt-1 h-9 w-full rounded-md border border-separator bg-field-background px-3 text-[13px] text-foreground focus:border-accent focus:outline-none"
                   id="oauth-team"
+                  disabled={Boolean(requested)}
                   onChange={(e) => setSelectedTeamId(e.target.value)}
                   value={selectedTeamId}
                 >
+                  {!selectedTeamId && <option value="">{requested ? "Requested team unavailable" : "Choose a team"}</option>}
                   {meQuery.data.teams.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name} ({t.key})

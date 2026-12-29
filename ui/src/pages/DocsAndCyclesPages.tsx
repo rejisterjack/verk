@@ -41,6 +41,10 @@ type DocItem = KnowledgeDoc;
 
 const DOC_TEMPLATES: Record<string, { label: string; body: (title: string) => string }> = {
   blank: { label: "Blank", body: (t) => `# ${t}\n\n` },
+  memory: {
+    label: "Product memory",
+    body: (t) => `<!-- verk:product-memory -->\n# ${t}\n\n## Product and audience\n\n## Repositories and architecture\n\n## Decisions and alternatives considered\n\n## Coding conventions\n\n## Build and test commands\n\n## Current release and known limitations\n`,
+  },
   spec: {
     label: "Design Spec",
     body: (t) =>
@@ -95,11 +99,13 @@ function buildDocTree(docs: DocItem[], collapsed: Record<string, boolean>): Tree
 
 export function DocsPage() {
   const { team } = useOutletContext<{ team: Team }>();
+  const [params, setParams] = useSearchParams();
+  const memoryTemplate = params.get("template") === "memory";
   const qc = useQueryClient();
   const { toast } = useToast();
   const reportError = useReportError();
-  const [newTitle, setNewTitle] = useState("");
-  const [templateKey, setTemplateKey] = useState<string>("blank");
+  const [newTitle, setNewTitle] = useState(memoryTemplate ? "Product memory" : "");
+  const [templateKey, setTemplateKey] = useState<string>(memoryTemplate ? "memory" : "blank");
   const [docSearch, setDocSearch] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<DocItem | null>(null);
@@ -147,7 +153,6 @@ export function DocsPage() {
     setShareToken(null);
   };
 
-  const [params, setParams] = useSearchParams();
   useEffect(() => {
     const doc = docsQuery.data?.documents.find((d) => d.id === params.get("document"));
     if (doc && doc.id !== selected?.id) selectDoc(doc);
@@ -317,6 +322,12 @@ export function DocsPage() {
                 </option>
               ))}
             </select>
+            {templateKey === "memory" && (
+              <p className="text-[12px] leading-relaxed text-muted">
+                Include this document in team and issue briefs for agents with access.
+                Keep secrets out. Remove the first line to stop including it in future briefs.
+              </p>
+            )}
           </form>
           <div className="relative mt-2 flex items-center">
             <IconSearch className="pointer-events-none absolute left-2 text-muted" size={12} />

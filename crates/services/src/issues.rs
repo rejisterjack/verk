@@ -1214,6 +1214,26 @@ async fn apply_update_tx(
         (old.status.clone(), old.workflow_status_id.clone())
     };
 
+    // A generic status edit, reorder or automation must not skip the lease
+    // and review workflow. The issue lock above serializes this with handoffs.
+    if new_status != old.status {
+        let held: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS (SELECT 1 FROM "AgentClaim" c WHERE c."issueId"=$1
+                    AND c.state='active' AND c."leaseExpiresAt" > (extract(epoch FROM clock_timestamp()) * 1000)::bigint)
+                OR EXISTS (SELECT 1 FROM "AgentResult" r WHERE r."issueId"=$1 AND r.completed=0
+                    AND NOT EXISTS (SELECT 1 FROM "AgentResultReview" v WHERE v."resultId"=r.id))"#,
+        )
+        .bind(&old.id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|_|DomainError::Internal("Could not verify agent status".into()))?;
+        if held {
+            return Err(DomainError::conflict(
+                "Release the active claim or review the pending submission before changing status.",
+                Some(current_rev),
+            ));
+        }
+    }
     let new_priority = if let Some(pv) = input.priority_value {
         Priority::from_linear_value(pv)?.as_str().to_string()
     } else if let Some(p) = &input.priority {
@@ -1778,10 +1798,11 @@ pub async fn list_comments(
         Option<i64>,
         i64,
         i64,
+        bool,
     )> = sqlx::query_as(
         r#"
         SELECT c."id", c."body", u."id", u."name", u."email", c."parentId",
-               c."resolvedAt", c."createdAt", c."updatedAt"
+               c."resolvedAt", c."createdAt", c."updatedAt", c."isDecision"=1
         FROM "Comment" c
         JOIN "User" u ON u."id" = c."authorId"
         WHERE c."issueId" = $1
@@ -1796,11 +1817,23 @@ pub async fn list_comments(
     Ok(rows
         .into_iter()
         .map(
-            |(id, body, uid, uname, uemail, parent_id, resolved_at, created, updated)| {
+            |(
+                id,
+                body,
+                uid,
+                uname,
+                uemail,
+                parent_id,
+                resolved_at,
+                created,
+                updated,
+                is_decision,
+            )| {
                 serde_json::json!({
                     "id": id,
                     "issueId": issue.id,
                     "body": body,
+                    "isDecision": is_decision,
                     "parentId": parent_id,
                     "resolvedAt": resolved_at.map(ms_to_iso),
                     "author": { "id": uid, "name": uname, "email": uemail },
@@ -1886,6 +1919,7 @@ pub async fn add_comment(
         "issueId": issue.id,
         "body": clean,
         "parentId": parent_id,
+        "isDecision": false,
         "author": {
             "id": actor.principal.user_id,
             "name": actor.principal.name,

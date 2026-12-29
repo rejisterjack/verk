@@ -140,7 +140,7 @@ test("workspace sections fit narrow windows and use product language", async ({ 
       ).toHaveAttribute("href", accountFallback.href);
     }
     if (section === "settings?tab=integrations") {
-      await expect(page.getByLabel("MCP server address")).toHaveValue(new URL("/api/mcp", page.url()).href);
+      await expect(page.getByLabel("MCP server address")).toHaveValue(new URL("/api/mcp/teams/" + (await (await page.request.get("/api/auth/me")).json()).teams[0].id, page.url()).href);
     }
     const overflow = await page.locator("main").evaluate((el) => el.scrollWidth - el.clientWidth);
     expect(overflow, section).toBeLessThanOrEqual(1);

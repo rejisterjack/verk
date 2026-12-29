@@ -118,6 +118,32 @@ pub async fn comment_patch(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
+    if let Some(flag) = body.get("isDecision") {
+        let pinned = flag
+            .as_bool()
+            .filter(|_| body.get("body").is_none())
+            .ok_or_else(|| {
+                verk_domain::DomainError::validation(
+                    "Set isDecision to true or false separately from editing a comment",
+                )
+            })?;
+        let updated_at = body["updatedAt"]
+            .as_str()
+            .and_then(verk_domain::parse_iso_to_ms)
+            .ok_or_else(|| {
+                verk_domain::DomainError::validation("The original comment updatedAt is required")
+            })?;
+        return Ok(Json(
+            verk_services::issues_extra::set_comment_decision(
+                &services.db,
+                &actor,
+                &comment_id,
+                pinned,
+                updated_at,
+            )
+            .await?,
+        ));
+    }
     Ok(Json(
         update_comment(
             &services.db,

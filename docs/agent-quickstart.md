@@ -1,39 +1,48 @@
 # Agent quickstart
 
-Verk exposes its current local-first automation surface over Streamable HTTP MCP.
+Verk runs a local Streamable HTTP MCP server for your connected workspace.
 The unauthenticated server card at `/.well-known/mcp/server-card.json` reports the
 protocol version, endpoints, capabilities, and registry-derived tool counts.
 `/llms.txt` provides the same connection facts in plain text. The authenticated
 `tools/list` response is authoritative for exact schemas and safety annotations.
 
-## Connect
+## Try the workflow
 
-| Setting | Value |
-| --- | --- |
-| URL | `http://127.0.0.1:23817/api/mcp` |
-| Transport | Streamable HTTP |
-| Protocol | `2025-06-18` |
-| Authentication | Session, OAuth token, or `Authorization: Bearer verk_...` |
+On a new installation choose **Try a sample workspace**. The walkthrough uses simulated reports and local component state. Exit to discard it. For real work [connect a workspace](cloud.md) and create a team for each product you want to keep separate.
 
-An API key is scoped to one team. A session or OAuth identity without a fixed
-team uses its first accessible team at `/api/mcp`; use
-`/api/mcp/teams/{teamId}` when the team must be explicit.
+## Connect a repository
 
-```json
-{
-  "mcpServers": {
-    "verk": {
-      "type": "http",
-      "url": "http://127.0.0.1:23817/api/mcp",
-      "headers": { "Authorization": "Bearer verk_..." }
-    }
-  }
-}
+Open **MCP Hub** for the intended team. The standard URL is `http://127.0.0.1:23817/api/mcp/teams/TEAM_ID`. Replace TEAM_ID with the ID from the Hub. An API key or OAuth grant is bound to its own team. The root endpoints refuse to choose between multiple teams for an unscoped session.
+
+From a trusted Git root with the Verk CLI available, preview the entry and then install it.
+
+```sh
+verk setup-mcp --client codex --team TEAM_ID --repo .
+verk setup-mcp --client codex --team TEAM_ID --repo . --write
 ```
 
-The read-only endpoint is `/api/mcp/readonly`. It exposes only tools annotated
-with `readOnlyHint: true` and refuses write-tool calls even if a client bypasses
-discovery.
+| Client | Project configuration |
+| --- | --- |
+| codex | `.codex/config.toml` |
+| claude-code | `.mcp.json` |
+| cursor | `.cursor/mcp.json` |
+| vscode | `.vscode/mcp.json` |
+
+Restart the client and approve access for the same team. If the browser has no Verk session, use **Review in Verk** to finish in the signed-in desktop window. Check the client's name, callback, team and permissions before approval. Codex loads project settings in trusted projects. For a user-wide installation omit `--repo .`. Verk stores backups of changed repository files in its private data directory under `mcp-backups`. User-wide configurations use a sibling `.bak` file. Replace `--write` with `--rollback` to restore a prior copy. Repository setup refuses static credentials. Use client secret storage for unattended API keys.
+
+Confirm the team with `whoami` and inspect `tools/list` before writing. Append `?tools=readonly` to the team URL for a read-only tool catalog. For access control use a restricted credential. Selecting a catalog alone does not restrict a credential on other endpoints.
+
+## Work across sessions
+
+1. In Documents, record product constraints. In an issue, mark important comments as decisions. Include acceptance criteria and the commands that verify them.
+2. Open the issue handoff and share the brief with your coding client. An agent can retrieve it with `request_context` using kind `issue` and the internal issue ID. Check the manifest for omitted or truncated content. Read previous feedback with `list_results`.
+3. Claim one task with `claim_issue`. Pass `agentName` to identify the run. Keep the returned `claimToken` private to that execution. Use the same credential and token for `heartbeat_claim`, `release_claim` and `submit_result`. A separate session needs a new claim. If the token is lost, let the lease expire or have an administrator release the active claim after checking with the original agent.
+4. Submit the summary and available evidence using `resultUrl`, `branch`, `commit`, `tests` and `risks`. Use an HTTPS link without credentials or query parameters. Test descriptions are statements from the agent. Check the diff and actual CI run before accepting.
+5. Review in **Today**. Accept a current result or request changes with a note. After changes are requested, a fresh session can pick up the issue, read the previous review and submit another result. Acceptance updates Verk. It never merges or deploys code.
+
+### Upgrade from older clients
+
+Verify a fresh [backup](cloud.md#recovery-and-backups) before migrating an existing database. Update the client skill in MCP Hub before delegating work. Finish existing runs before upgrading. Older clients without claim tokens cannot renew or submit. Legacy submissions with unknown issue revisions require another review cycle. A pending result needs interactive review even if an older client supplies `complete: true`. Reconnect clients that previously relied on the first team at the root URL.
 
 ## Toolsets
 

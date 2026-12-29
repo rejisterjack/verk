@@ -391,9 +391,9 @@ export function SettingsHubPage() {
                       className="min-w-0 flex-1 truncate rounded-md bg-surface text-foreground"
                       onFocus={(event) => event.currentTarget.select()}
                       readOnly
-                      value={window.location.origin + "/api/mcp"}
+                      value={`${window.location.origin}/api/mcp/teams/${team.id}`}
                     />
-                    <CopyButton label="Copy MCP URL" value={`${window.location.origin}/api/mcp`} />
+                    <CopyButton label="Copy MCP URL" value={`${window.location.origin}/api/mcp/teams/${team.id}`} />
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5">
                     {["cursor", "claude", "codex", "vscode", "windsurf"].map((c) => (
@@ -402,7 +402,7 @@ export function SettingsHubPage() {
                         onClick={async () => {
                           try {
                             const path = await invokeTauri<string>("setup_mcp_client", {
-                              client: c,
+                              client: c, teamId: team.id,
                             });
                             setMcpStatus(
                               path
@@ -523,7 +523,7 @@ export function SettingsHubPage() {
                             onClick={async () => {
                               try {
                                 const path = await invokeTauri<string>("setup_mcp_client", {
-                                  client: c,
+                                  client: c, teamId: team.id,
                                   apiKey: createdKey,
                                 });
                                 setMcpStatus(

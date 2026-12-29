@@ -109,6 +109,25 @@ pub async fn lookup_oauth_client(db: &Database, client_id: &str) -> DomainResult
     }))
 }
 
+/// Dynamic clients may receive codes on HTTPS or an HTTP loopback listener.
+/// Never send a code into a script URL, embedded credentials or fragment.
+pub(crate) fn valid_callback(raw: &str) -> bool {
+    let Ok(uri) = url::Url::parse(raw) else {
+        return false;
+    };
+    raw.len() <= 2048
+        && raw.trim() == raw
+        && !raw.chars().any(char::is_control)
+        && !raw.contains('\\')
+        && uri.username().is_empty()
+        && uri.password().is_none()
+        && uri.fragment().is_none()
+        && (uri.scheme() == "https"
+            || (uri.scheme() == "http"
+                && matches!(uri.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+                && uri.port().is_some_and(|port| port > 0 && port != 23817)))
+}
+
 pub async fn issue_oauth_code(
     db: &Database,
     principal: &Principal,
@@ -133,23 +152,32 @@ pub async fn issue_oauth_code(
         return Err(DomainError::not_found("Unknown OAuth client_id"));
     };
     let allowed: Vec<String> = serde_json::from_str(&uris_json).unwrap_or_default();
-    if !allowed.iter().any(|u| u == redirect_uri) {
+    if !valid_callback(redirect_uri) || !allowed.iter().any(|u| u == redirect_uri) {
         return Err(DomainError::validation(
             "redirect_uri does not match registered URIs",
         ));
     }
 
     let resolved_team_id = if team_id.trim().is_empty() {
-        let first_team: Option<(String,)> = sqlx::query_as(
-            r#"SELECT "teamId" FROM "Membership" WHERE "userId" = $1 ORDER BY "createdAt" ASC LIMIT 1"#,
-        )
-        .bind(&principal.user_id)
-        .fetch_optional(db.reader())
-        .await
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-        first_team.map(|(tid,)| tid).ok_or_else(|| {
-            DomainError::validation("Create a team before authorizing an MCP client")
-        })?
+        let teams: Vec<String> =
+            sqlx::query_scalar(r#"SELECT "teamId" FROM "Membership" WHERE "userId" = $1 LIMIT 2"#)
+                .bind(&principal.user_id)
+                .fetch_all(db.reader())
+                .await
+                .map_err(|e| DomainError::Internal(e.to_string()))?;
+        match teams.as_slice() {
+            [team] => team.clone(),
+            [] => {
+                return Err(DomainError::validation(
+                    "Create a team before authorizing an MCP client",
+                ));
+            }
+            _ => {
+                return Err(DomainError::validation(
+                    "Choose a team before authorizing an MCP client",
+                ));
+            }
+        }
     } else {
         let member: Option<(String,)> = sqlx::query_as(
             r#"SELECT "teamId" FROM "Membership" WHERE "userId" = $1 AND "teamId" = $2"#,

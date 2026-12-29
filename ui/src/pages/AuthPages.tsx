@@ -191,7 +191,7 @@ export function LoginPage() {
       } else if (typeof identifier === "string" && /^[a-z0-9_]+-[1-9]\d*$/i.test(identifier)) {
         navigate(`/resolve/issue/${identifier}`, { replace: true });
       } else if (me.teams[0]) {
-        navigate(`/t/${me.teams[0].slug}/issues`);
+        navigate(`/t/${me.teams[0].slug}/today`);
       } else {
         navigate(me.workspaces[0] ? "/w/" + me.workspaces[0].id + "/directory" : "/onboarding");
       }
@@ -292,7 +292,7 @@ export function LoginPage() {
               await qc.invalidateQueries({ queryKey: ["me"] });
               const me = await apiFetch<{ teams: Team[]; workspaces: { id: string }[] }>("/api/auth/me");
               if (returnTo) navigate(returnTo, { replace: true });
-              else if (me.teams[0]) navigate(`/t/${me.teams[0].slug}/issues`);
+              else if (me.teams[0]) navigate(`/t/${me.teams[0].slug}/today`);
               else navigate(me.workspaces[0] ? "/w/" + me.workspaces[0].id + "/directory" : "/onboarding");
             } catch (err) {
               setError(

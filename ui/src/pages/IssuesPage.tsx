@@ -4,6 +4,7 @@ import { IssueHierarchy, DescriptionEditor } from "../components/IssueHierarchy"
 import { IssueCollaboration } from "../components/IssueCollaboration";
 import { IssueComposer } from "../components/IssueComposer";
 import { IssueDevelopmentPanel } from "../components/IssueDevelopmentPanel";
+import { DecisionControl, IssueHandoff } from "../components/IssueHandoff";
 import { IssueSchedule } from "../components/IssueSchedule";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
@@ -54,6 +55,21 @@ import {
 } from "../components/UI";
 
 const GROUP_ORDER = ["IN_PROGRESS", "TODO", "BACKLOG", "DONE", "CANCELLED"] as const;
+
+function activitySummary(field: string, value: string) {
+  switch (field) {
+    case "agentClaim": return `${value} claimed this issue`;
+    case "agentReleased": return `Released the claim for ${value}`;
+    case "agentProgress": return `Agent progress · ${value}`;
+    case "agentResult": return `Submitted for review · ${value}`;
+    case "agentReview": return `Reviewed submission · ${value}`;
+    case "decision": return `${value} a decision`;
+    case "status": return `Updated status to ${statusLabel(value)}`;
+    case "priority": return `Updated priority to ${priorityLabel(value)}`;
+    case "created": return "Created this issue";
+    default: return `Updated ${field.endsWith("Id") ? field.slice(0, -2) : field.replaceAll("_", " ")}`;
+  }
+}
 
 export function IssuesPage({ mode }: { mode: "list" | "board" }) {
   const { keys } = useKeyMap();
@@ -209,6 +225,16 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
 
   const target = match ?? detailQuery.data?.issue;
   useEffect(() => {
+    // A review or agent claim can change status while the inspector stays open.
+    // Refresh clean records without resetting its tab or rebasing an unsaved draft.
+    if (selected && target?.id === selected.id && (issueId === selected.id || issueId === selected.identifier)) {
+      if (target.revision > selected.revision && !drafts.current.has(selected.id)) {
+        setSelected(target);
+        setEditTitle(target.title);
+        setEditDesc(target.description);
+      }
+      return;
+    }
     if (issueId === selected?.id) return;
     if (!issueId) {
       setSelected(null);
@@ -232,7 +258,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     setDescMode("write");
     setConflictBanner(null);
     setStatusMenuIssueId(null);
-  }, [issueId, target, selected?.id]);
+  }, [issueId, target, selected]);
   useEffect(() => {
     if (selected) inspector.current?.focus({ preventScroll: true });
   }, [selected?.id]);
@@ -356,6 +382,8 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         comments: Array<{
           id: string;
           body: string;
+          isDecision: boolean;
+          updatedAt: string;
           resolvedAt: string | null;
           createdAt: string;
           author: { name: string | null; email: string };
@@ -1320,6 +1348,16 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                 value={editTitle}
               />
 
+              {team.role !== "GUEST" && (
+                <IssueHandoff
+                  key={"handoff-" + selected.id}
+                  team={team}
+                  issue={selected}
+                  dirty={editTitle !== selected.title || editDesc !== selected.description || Boolean(commentText.trim())}
+                  decisions={commentsQuery.data?.comments.filter(c => c.isDecision).length ?? 0}
+                />
+              )}
+
               {/* Properties Grid */}
               <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-separator bg-overlay p-3 text-[12px]">
                 <label className="flex flex-col gap-1">
@@ -1517,7 +1555,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                               >
                                 {c.resolvedAt ? "Unresolve" : "Resolve"}
                               </button>
-                              <button
+                              {!c.isDecision && <button
                                 className="text-muted hover:text-danger"
                                 onClick={async () => {
                                   try {
@@ -1534,7 +1572,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                 type="button"
                               >
                                 Delete
-                              </button>
+                              </button>}
                             </div>
                           </div>
                           <div
@@ -1543,6 +1581,16 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                             }`}
                           >
                             {c.body}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1">
+                            {c.isDecision && (
+                              <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent-soft-foreground">
+                                Pinned decision
+                              </span>
+                            )}
+                            {team.role !== "GUEST" && !selected.archivedAt && (
+                              <DecisionControl teamId={team.id} issueId={selected.id} comment={c} />
+                            )}
                           </div>
                         </div>
                       );
@@ -1634,11 +1682,8 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                               {formatRelativeTime(a.createdAt)}
                             </span>
                           </div>
-                          <div className="mt-0.5 text-[11px] text-muted">
-                            Updated{" "}
-                            {a.field.endsWith("Id") ? a.field.slice(0, -2) : a.field.replaceAll("_", " ")}
-                            {a.field === "status" && a.toValue && ` to ${statusLabel(a.toValue)}`}
-                            {a.field === "priority" && a.toValue && ` to ${priorityLabel(a.toValue)}`}
+                          <div className="mt-0.5 whitespace-pre-wrap text-[12px] text-muted [overflow-wrap:anywhere]">
+                            {activitySummary(a.field, a.toValue)}
                           </div>
                         </div>
                       </div>

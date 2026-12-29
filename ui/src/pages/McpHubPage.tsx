@@ -71,7 +71,7 @@ const AGENT_CLIENTS: AgentClientCard[] = [
     id: "codex",
     name: "Codex",
     tagline: "OpenAI Codex CLI & IDE agent with automatic OAuth discovery",
-    configPath: "~/.codex/mcp.json",
+    configPath: "~/.codex/config.toml",
     skillTarget: "codex",
   },
   {
@@ -111,6 +111,7 @@ export function McpHubPage() {
   const { toast } = useToast();
   const reportError = useReportError();
 
+  const [repositoryClient, setRepositoryClient] = useState("codex");
   const [profile, setProfile] = useState<McpProfile>("full");
   const [toolFilter, setToolFilter] = useState("");
   const [probeState, setProbeState] = useState<{
@@ -123,9 +124,10 @@ export function McpHubPage() {
   const [skillNote, setSkillNote] = useState<string | null>(null);
 
   const origin = window.location.origin;
-  const mcpUrl = `${origin}/api/mcp`;
-  const mcpReadonlyUrl = `${origin}/api/mcp/readonly`;
-  const mcpLinearUrl = `${origin}/api/mcp?tools=linear`;
+  const teamPath = `/api/mcp/teams/${team.id}`;
+  const mcpUrl = origin + teamPath;
+  const mcpReadonlyUrl = `${mcpUrl}?tools=readonly`;
+  const mcpLinearUrl = `${mcpUrl}?tools=linear`;
 
   const mcpSnippet = useMemo(
     () =>
@@ -148,12 +150,7 @@ export function McpHubPage() {
     queryFn: () => apiFetch<{ apps: ConnectedApp[] }>("/api/account/connected-apps"),
   });
 
-  const toolsEndpoint =
-    profile === "readonly"
-      ? "/api/mcp/readonly"
-      : profile === "linear"
-        ? "/api/mcp?tools=linear"
-        : "/api/mcp";
+  const toolsEndpoint = profile === "full" ? teamPath : `${teamPath}?tools=${profile}`;
 
   const toolsQ = useQuery({
     queryKey: ["mcp-tools-catalog", toolsEndpoint],
@@ -181,7 +178,7 @@ export function McpHubPage() {
     setProbing(true);
     const start = performance.now();
     try {
-      const res = await apiFetch<{ result?: { tools?: McpTool[] } }>("/api/mcp", {
+      const res = await apiFetch<{ result?: { tools?: McpTool[] } }>(toolsEndpoint, {
         method: "POST",
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       });
@@ -206,7 +203,7 @@ export function McpHubPage() {
 
   const connectClient = async (client: AgentClientCard) => {
     try {
-      const path = await invokeTauri<string>("setup_mcp_client", { client: client.id });
+      const path = await invokeTauri<string>("setup_mcp_client", { client: client.id, teamId: team.id });
       if (path) {
         setInstallNotes((prev) => ({
           ...prev,
@@ -220,7 +217,7 @@ export function McpHubPage() {
       } else {
         setInstallNotes((prev) => ({
           ...prev,
-          [client.id]: `Copy the JSON snippet below into ${client.configPath} (or run Verk desktop for 1-click install).`,
+          [client.id]: `Use verk setup-mcp --client ${client.id} --team ${team.id} to preview your configuration.`,
         }));
       }
     } catch (err) {
@@ -343,6 +340,19 @@ export function McpHubPage() {
                 </div>
               ))}
             </div>
+          </section>
+
+          <section className="rounded-xl border border-separator bg-background p-5">
+            <h2 className="text-[15px] font-semibold">Connect a repository to {team.name}</h2>
+            <p className="mt-1 text-[13px] text-muted">Run in a trusted repository root with the Verk CLI. The project configuration uses this team’s URL and contains no API key. Omit <code>--write</code> to preview.</p>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <select aria-label="Repository client" className="rounded-md border border-separator bg-field-background px-3 py-2 text-[13px]" value={repositoryClient} onChange={e => setRepositoryClient(e.target.value)}>
+                {AGENT_CLIENTS.filter(c => ["codex", "cursor", "claude-code", "vscode"].includes(c.id)).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <code className="min-w-0 flex-1 break-all text-[12px]">verk setup-mcp --client {repositoryClient} --team {team.id} --repo . --write</code>
+              <CopyButton label="Copy command" value={`verk setup-mcp --client ${repositoryClient} --team ${team.id} --repo . --write`} />
+            </div>
+            <p className="mt-2 text-[12px] text-muted">Restart your editor, approve access to {team.name} and check <code>whoami</code> before editing issues. The installation below changes your user-wide configuration.</p>
           </section>
 
           {/* 2. One-Click Connect AI Agents Grid */}
@@ -577,7 +587,7 @@ export function McpHubPage() {
                 {
                   step: "4",
                   title: "Delegate & Review",
-                  body: "Agents claim Todo issues, send heartbeats, post proposals/results, and you review in Coding Agents.",
+                  body: "Agents reserve work and submit evidence. Review their results in Today.",
                 },
               ].map((item) => (
                 <div

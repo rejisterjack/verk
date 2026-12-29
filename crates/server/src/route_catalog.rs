@@ -176,6 +176,7 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/invites", GET => rest::team_invites_list, POST => rest::team_invites_create);
     route!(builder, "/api/teams/{teamId}/members/{membershipId}", PATCH => rest::team_member_patch, DELETE => rest::team_member_delete);
     route!(builder, "/api/teams/{teamId}/preferences", GET => rest::team_preferences_get, PUT => rest::team_preferences_put);
+    route!(builder, "/api/teams/{teamId}/today", GET => rest::today);
     route!(builder, "/api/teams/{teamId}/issues", GET => rest::issues_list, POST => rest::issues_create);
     route!(builder, "/api/teams/{teamId}/issues/{issueId}", GET => rest::issue_get, PATCH => rest::issue_patch, DELETE => rest::issue_delete);
     route!(builder, "/api/teams/{teamId}/issues/{issueId}/archive", POST => rest::issue_archive, DELETE => rest::issue_restore);
@@ -241,6 +242,8 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/agent/grant", PUT => rest_workspace::delegation_grant);
     route!(builder, "/api/teams/{teamId}/agent/runs", GET => rest_workspace::delegation_overview, POST => rest_workspace::delegation_start);
     route!(builder, "/api/teams/{teamId}/agent/runs/{run}", PATCH => rest_workspace::delegation_transition);
+    route!(builder, "/api/teams/{teamId}/agent/results", GET => rest::agent_results);
+    route!(builder, "/api/teams/{teamId}/agent/results/{resultId}/review", POST => rest::agent_review);
     route!(builder, "/api/teams/{teamId}/agent/claims", GET => rest::agent_claims_list, POST => rest::agent_claims_create);
     route!(builder, "/api/teams/{teamId}/agent/claims/{issueId}/heartbeat", POST => rest::agent_claim_heartbeat);
     route!(builder, "/api/teams/{teamId}/agent/claims/{issueId}/release", POST => rest::agent_claim_release);

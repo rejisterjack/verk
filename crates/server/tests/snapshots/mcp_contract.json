@@ -1488,15 +1488,46 @@
     {
       "annotations": {
         "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List results"
+      },
+      "description": "Read agent-reported evidence, review decisions and change requests, optionally for one issue.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_results",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List results",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
         "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": false,
         "title": "Claim issue"
       },
-      "description": "Claim an issue for coding-agent work.",
+      "description": "Exclusively reserve an issue. Keep the returned claimToken private for heartbeat_claim, release_claim and submit_result. Never post it to an issue.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "agentName": {
+            "type": "string"
+          },
           "idempotencyKey": {
             "description": "Deduplicates retries of this write with the same arguments.",
             "type": "string"
@@ -1533,10 +1564,13 @@
         "readOnlyHint": false,
         "title": "Heartbeat claim"
       },
-      "description": "Extend lease on a claimed issue.",
+      "description": "Extend the current execution's active lease.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "claimToken": {
+            "type": "string"
+          },
           "idempotencyKey": {
             "description": "Deduplicates retries of this write with the same arguments.",
             "type": "string"
@@ -1552,7 +1586,8 @@
           }
         },
         "required": [
-          "issue"
+          "issue",
+          "claimToken"
         ],
         "type": "object"
       },
@@ -1573,10 +1608,13 @@
         "readOnlyHint": false,
         "title": "Release claim"
       },
-      "description": "Release a claimed issue back to Todo.",
+      "description": "Return your active assignment to Todo without submitting work.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "claimToken": {
+            "type": "string"
+          },
           "idempotencyKey": {
             "description": "Deduplicates retries of this write with the same arguments.",
             "type": "string"
@@ -1586,7 +1624,8 @@
           }
         },
         "required": [
-          "issue"
+          "issue",
+          "claimToken"
         ],
         "type": "object"
       },
@@ -1607,11 +1646,21 @@
         "readOnlyHint": false,
         "title": "Submit result"
       },
-      "description": "Record coding-agent completion result on a claimed issue.",
+      "description": "Submit evidence for human review. Include branch, commit, test outcomes and risks. Use an HTTPS resultUrl without credentials or query parameters.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "claimToken": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
           "complete": {
+            "description": "Deprecated and ignored. All submissions require human review.",
             "type": "boolean"
           },
           "idempotencyKey": {
@@ -1624,13 +1673,20 @@
           "resultUrl": {
             "type": "string"
           },
+          "risks": {
+            "type": "string"
+          },
           "summary": {
+            "type": "string"
+          },
+          "tests": {
             "type": "string"
           }
         },
         "required": [
           "issue",
-          "summary"
+          "summary",
+          "claimToken"
         ],
         "type": "object"
       },
@@ -2058,8 +2114,8 @@
   ],
   "toolsetCounts": {
     "core": 10,
-    "full": 58,
+    "full": 59,
     "linear": 18,
-    "readonly": 32
+    "readonly": 33
   }
 }

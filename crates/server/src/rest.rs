@@ -7,9 +7,10 @@ use serde_json::{Value, json};
 use verk_domain::{DomainError, Role, new_id, now_ms, parse_iso_to_ms};
 use verk_services::AppServices;
 use verk_services::agents::{
-    claim_issue, create_context_snapshot, create_service_account, get_context_snapshot,
-    heartbeat_claim, list_claims, list_service_accounts, release_claim, revoke_service_account,
-    submit_claim_result, update_service_account,
+    ClaimProof, Submission, claim_issue, create_context_snapshot, create_service_account,
+    get_context_snapshot, heartbeat_claim, list_claims, list_results, list_service_accounts,
+    release_claim, review_result, revoke_service_account, submit_claim_result,
+    update_service_account,
 };
 use verk_services::auth::{
     change_password, create_api_key, list_api_keys, list_user_sessions, login_with_password,
@@ -459,6 +460,17 @@ pub async fn team_preferences_put(
 }
 
 // --- Issues, Comments, Labels, Relations, Attachments, Drafts ---
+
+pub async fn today(
+    State(services): State<AppServices>,
+    Path(team_id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
+    Ok(Json(
+        verk_services::today::overview(&services.db, &actor).await?,
+    ))
+}
 
 pub async fn issues_list(
     State(services): State<AppServices>,
@@ -1670,6 +1682,7 @@ pub async fn agent_claims_create(
             .unwrap_or(""),
         body.get("leaseMinutes").and_then(|v| v.as_i64()),
         body.get("note").and_then(|v| v.as_str()),
+        body.get("agentName").and_then(Value::as_str),
     )
     .await?;
     Ok((StatusCode::CREATED, Json(claim)))
@@ -1689,6 +1702,7 @@ pub async fn agent_claim_heartbeat(
             &issue_id,
             body.get("leaseMinutes").and_then(|v| v.as_i64()),
             body.get("note").and_then(|v| v.as_str()),
+            body["claimToken"].as_str().unwrap_or_default(),
         )
         .await?,
     ))
@@ -1702,7 +1716,12 @@ pub async fn agent_claim_release(
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
     let force = body.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
-    release_claim(&services.db, &actor, &issue_id, force).await?;
+    let proof = if force {
+        ClaimProof::ForceRelease(body["claimId"].as_str().unwrap_or_default())
+    } else {
+        ClaimProof::Token(body["claimToken"].as_str().unwrap_or_default())
+    };
+    release_claim(&services.db, &actor, &issue_id, proof).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1710,20 +1729,45 @@ pub async fn agent_claim_result(
     State(services): State<AppServices>,
     Path((team_id, issue_id)): Path<(String, String)>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    Json(body): Json<Submission>,
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
     Ok(Json(
-        submit_claim_result(
+        submit_claim_result(&services.db, &actor, &issue_id, body).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResultQuery {
+    issue_id: Option<String>,
+}
+
+pub async fn agent_results(
+    State(services): State<AppServices>,
+    Path(team_id): Path<String>,
+    headers: HeaderMap,
+    Query(query): Query<ResultQuery>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    let results = list_results(&services.db, &actor, query.issue_id.as_deref()).await?;
+    Ok(Json(json!({"results":results})))
+}
+
+pub async fn agent_review(
+    State(services): State<AppServices>,
+    Path((team_id, result_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    Ok(Json(
+        review_result(
             &services.db,
             &actor,
-            &issue_id,
-            body.get("resultUrl").and_then(|v| v.as_str()),
-            body["summary"].as_str().unwrap_or(""),
-            body.get("complete")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            body.get("force").and_then(|v| v.as_bool()).unwrap_or(false),
+            &result_id,
+            body["decision"].as_str().unwrap_or_default(),
+            body["note"].as_str().unwrap_or_default(),
         )
         .await?,
     ))

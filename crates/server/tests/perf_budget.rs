@@ -222,10 +222,21 @@ async fn postgres_target_scale_ranked_search_and_board_queries() {
             }
         }
     }
+    // Include the default landing page in the same high-volume fixture.
+    // Its bounded suggestions must not affect the exact open-work count.
+    let mut today = Vec::new();
+    for _ in 0..20 {
+        let start = Instant::now();
+        let page = verk_services::today::overview(db, &actor).await.unwrap();
+        today.push(start.elapsed().as_millis());
+        assert_eq!(page["issues"]["open"], 100_000);
+        assert_eq!(page["issues"]["ready"].as_array().unwrap().len(), 8);
+    }
     for (name, mut samples, budget) in [
         ("search", search, 100),
         ("list", list, 250),
         ("board query", board, 250),
+        ("today", today, 500),
     ] {
         let p95 = percentile_ms(&mut samples, 95);
         println!(

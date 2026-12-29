@@ -30,6 +30,7 @@ const SearchPage = lazy(() =>
 const SimpleResourcePage = lazy(() =>
   import("./pages/PlanningAndOpsPages").then((m) => ({ default: m.SimpleResourcePage })),
 );
+const TodayPage = lazy(() => import("./pages/TodayPage"));
 const ReviewsPage = lazy(() => import("./pages/ReviewsPage"));
 const AgentsPage = lazy(() =>
   import("./pages/ProjectsAndAgentsPages").then((m) => ({ default: m.AgentsPage })),
@@ -147,6 +148,7 @@ export function App() {
 
           <Route element={<Layout />} path="/resolve/issue/:identifier" />
           <Route element={<Layout />} path="/t/:teamSlug">
+            <Route element={<TodayPage />} path="today" />
             <Route element={<IssuesPage mode="list" />} path="issues" />
             <Route element={<IssuesPage mode="board" />} path="board" />
             <Route element={<TriagePage />} path="triage" />
@@ -189,7 +191,7 @@ export function App() {
             <Route element={<DeletedIssuesPage />} path="deleted" />
             <Route element={<AccountPage />} path="account" />
             <Route element={<SettingsHubPage />} path="settings" />
-            <Route element={<Navigate replace to="issues" />} index />
+            <Route element={<Navigate replace to="today" />} index />
           </Route>
 
           <Route element={<Navigate replace to="/login" />} path="*" />

@@ -1,3 +1,4 @@
+import { TrialWorkspace } from "./TrialWorkspace";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useLocation } from "react-router-dom";
@@ -64,6 +65,7 @@ const secondary = "rounded-md border border-separator bg-surface px-3 py-2 text-
 type Step = "loading" | "google" | "waiting" | "urls" | "storage" | "resume" | "ready";
 
 export function CloudGate({ children }: { children: ReactNode }) {
+  const [preview, setPreview] = useState(false);
   const [step, setStep] = useState<Step>(ticket ? "loading" : "ready");
   const [email, setEmail] = useState("");
   const [db, setDb] = useState("");
@@ -175,6 +177,10 @@ export function CloudGate({ children }: { children: ReactNode }) {
   }
 
   if (location.search === "?disconnected") return <><DesktopTitlebar /><main className="grid h-full place-items-center">Disconnected. Restart Verk to sign in.</main></>;
+  if (preview && step === "google") return <div className="flex h-dvh flex-col bg-background text-foreground">
+    <DesktopTitlebar />
+    <TrialWorkspace onExit={() => setPreview(false)} />
+  </div>;
   if (step === "ready") return <>{notice && <div role="status" className="bg-warning-soft p-2 text-warning-soft-foreground">{notice}</div>}{personal && <LiveUpdates />}{children}</>;
   return <div className="flex h-dvh flex-col bg-background text-foreground">
     <DesktopTitlebar />
@@ -185,7 +191,20 @@ export function CloudGate({ children }: { children: ReactNode }) {
           : step === "loading" && <p role="status">Connecting your workspace…</p>}
         {!restoring && (step === "google" || step === "waiting" || step === "resume") && <>
           <h1 className="text-xl font-semibold">{step === "resume" ? "Reconnect your workspace" : "Welcome to Verk"}</h1>
-          <p className="mb-6 mt-2 text-[13px] leading-relaxed text-muted">Your issues live in PostgreSQL and your files in private S3 storage. Google Drive holds your workspace key and, if you choose, your saved connection.</p>
+          <p className="mb-4 mt-2 text-[14px] leading-relaxed text-muted">Give coding agents the decisions behind a task and review their work when you return.</p>
+          {step === "google" && <button type="button" className="mb-4 w-full rounded-lg border border-separator bg-background p-3 text-left text-[13px] hover:bg-default focus-visible:outline-accent" onClick={() => setPreview(true)}>
+            <span className="flex justify-between font-semibold">Try a sample workspace <span aria-hidden>→</span></span>
+            <span className="mt-1 block text-[12px] text-muted">Explore a handoff without signing in or connecting storage.</span>
+          </button>}
+          <details className="mb-5 text-[13px] leading-relaxed text-muted">
+            <summary className="cursor-pointer font-medium text-foreground">What do I need for my own workspace?</summary>
+            <ol className="mt-2 list-decimal space-y-1 pl-4">
+              <li>A Google account for sign-in and your workspace key in Drive.</li>
+              <li>A dedicated PostgreSQL 16+ database and direct connection URL.</li>
+              <li>A private S3 bucket with an endpoint, region and access keys.</li>
+            </ol>
+            <p className="mt-2">Already saved a connection to Drive? Continue with the same Google account.</p>
+          </details>
           {step === "resume" && <button className={primary + " mb-3"} onClick={() => { setError(""); setStep("loading"); }}>Retry connection</button>}
           {step === "waiting" && <p role="status" className="mb-3 text-[13px]">Complete sign-in in your browser, then return here.</p>}
           <button className={primary} disabled={busy} onClick={() => void signIn()}>{step === "waiting" ? "Open Google again" : "Continue with Google"}</button>
@@ -241,7 +260,7 @@ export function WorkspaceHome() {
       : <p>Sign in from the main Verk window on this computer.</p>}
   </main>;
   if (!data) return <p role="status" className="m-auto">Opening workspace…</p>;
-  const target = data.teams[0] ? "/t/" + data.teams[0].slug + "/issues"
+  const target = data.teams[0] ? "/t/" + data.teams[0].slug + "/today"
     : data.workspaces[0] ? "/w/" + data.workspaces[0].id + "/directory" : "/onboarding";
   const identifier = state?.identifier;
   return <Navigate replace to={typeof identifier === "string" && /^[a-z0-9_]+-[1-9]\d*$/i.test(identifier)

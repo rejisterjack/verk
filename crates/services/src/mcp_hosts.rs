@@ -2,12 +2,14 @@
 //! Supports Cursor, Claude Desktop, Claude Code, Codex, VS Code, Windsurf, and PostQode with
 //! strict validation, symlink protection, pre-write backup, preservation of unrelated settings,
 //! and rollback on validation failure.
-use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use toml_edit::{DocumentMut, Item, Table, value};
 
 use serde_json::{Value, json};
-use verk_domain::{DomainError, DomainResult, new_id};
+#[cfg(test)]
+use verk_domain::new_id;
+use verk_domain::{DomainError, DomainResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpHost {
@@ -41,7 +43,7 @@ impl McpHost {
             Self::Cursor => home.join(".cursor").join("mcp.json"),
             Self::Claude => home.join(".claude").join("mcp.json"),
             Self::ClaudeCode => home.join(".claude.json"),
-            Self::Codex => home.join(".codex").join("mcp.json"),
+            Self::Codex => home.join(".codex").join("config.toml"),
             Self::VsCode => home.join(".vscode").join("mcp.json"),
             Self::Windsurf => home
                 .join(".codeium")
@@ -49,6 +51,25 @@ impl McpHost {
                 .join("mcp_config.json"),
             Self::PostQode => home.join(".postqode").join("mcp.json"),
         }
+    }
+
+    pub fn repository_config(self, root: &Path) -> DomainResult<PathBuf> {
+        if !root.is_dir() || !root.join(".git").exists() {
+            return Err(DomainError::validation(
+                "Choose the root of a Git repository.",
+            ));
+        }
+        let target = match self {
+            Self::Cursor | Self::VsCode | Self::Codex => self.config_path(root),
+            Self::ClaudeCode => root.join(".mcp.json"),
+            _ => {
+                return Err(DomainError::validation(
+                    "Choose codex, cursor, claude-code or vscode for repository setup.",
+                ));
+            }
+        };
+        reject_symlinks(&target)?;
+        Ok(target)
     }
 
     /// Root JSON key holding server definitions for this host.
@@ -73,7 +94,7 @@ pub fn build_server_entry(host: McpHost, server_base_url: &str, api_key: Option<
     let url = format!("{}/api/mcp", server_base_url.trim_end_matches('/'));
     let key = api_key.map(str::trim).filter(|s| !s.is_empty());
     let mut entry = match host {
-        McpHost::VsCode => json!({ "type": "http", "url": url }),
+        McpHost::VsCode | McpHost::ClaudeCode => json!({ "type": "http", "url": url }),
         McpHost::Windsurf => json!({ "serverUrl": url, "url": url }),
         _ => json!({ "url": url }),
     };
@@ -116,158 +137,195 @@ fn reject_symlinks(path: &Path) -> DomainResult<()> {
     Ok(())
 }
 
-/// Installs or updates the Verk MCP server entry at `target` safely:
-/// 1. Validates existing JSON strictly (never overwrites malformed user files).
-/// 2. Preserves all unrelated keys and other MCP servers.
-/// 3. Backs up an existing file to `<target>.bak` before atomic replacement.
-/// 4. Re-validates the written file and restores the backup if validation fails.
-pub fn install_host_config_at(
+/// Team IDs come from the selected workspace. Never accept a path, query or URL here.
+pub fn team_entry(
     host: McpHost,
-    target: &Path,
-    server_base_url: &str,
-    api_key: Option<&str>,
-) -> DomainResult<InstallOutcome> {
-    reject_symlinks(target)?;
-
-    let mut existing = if target.exists() {
-        let raw = std::fs::read_to_string(target)
-            .map_err(|e| DomainError::Internal(format!("Could not read MCP config: {e}")))?;
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            json!({})
-        } else {
-            let parsed: Value = serde_json::from_str(trimmed).map_err(|e| {
-                DomainError::validation(format!(
-                    "Existing MCP config at {} contains malformed JSON ({e}); fix or remove it before installing",
-                    target.display()
-                ))
-            })?;
-            if !parsed.is_object() {
-                return Err(DomainError::validation(format!(
-                    "Existing MCP config at {} must be a JSON object",
-                    target.display()
-                )));
-            }
-            parsed
+    base: &str,
+    team: Option<&str>,
+    key: Option<&str>,
+) -> DomainResult<Value> {
+    let mut entry = build_server_entry(host, base, key);
+    if let Some(id) = team {
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return Err(DomainError::validation("Invalid team ID"));
         }
-    } else {
-        json!({})
-    };
+        let endpoint = format!("{}/api/mcp/teams/{id}", base.trim_end_matches('/'));
+        entry["url"] = json!(endpoint);
+        if host == McpHost::Windsurf {
+            entry["serverUrl"] = entry["url"].clone();
+        }
+    }
+    Ok(entry)
+}
 
+fn parse_toml(raw: &str) -> DomainResult<DocumentMut> {
+    raw.parse().map_err(|_| {
+        DomainError::validation("Existing config.toml is malformed. No changes were made.")
+    })
+}
+
+fn parse_json(raw: &str) -> DomainResult<Value> {
+    if raw.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .filter(Value::is_object)
+        .ok_or_else(|| {
+            DomainError::validation(
+                "Existing MCP config must be a JSON object. No changes were made.",
+            )
+        })
+}
+
+pub fn merge_entry(host: McpHost, raw: &str, entry: &Value) -> DomainResult<String> {
+    if host == McpHost::Codex {
+        let mut doc = parse_toml(raw)?;
+        let servers = doc
+            .entry("mcp_servers")
+            .or_insert(Item::Table(Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| DomainError::validation("Expected [mcp_servers] to be a TOML table"))?;
+        let mut server = Table::new();
+        server.insert(
+            "url",
+            value(
+                entry["url"]
+                    .as_str()
+                    .ok_or_else(|| DomainError::validation("Missing MCP URL"))?,
+            ),
+        );
+        if let Some(auth) = entry["headers"]["Authorization"].as_str() {
+            let mut headers = Table::new();
+            headers.insert("Authorization", value(auth));
+            server.insert("http_headers", Item::Table(headers));
+        }
+        servers.insert("verk", Item::Table(server));
+        let result = doc.to_string();
+        parse_toml(&result)?;
+        return Ok(result);
+    }
+    let mut root = parse_json(raw)?;
     let container = if host == McpHost::VsCode
-        && existing.get("servers").is_none()
-        && existing
-            .get("mcpServers")
-            .and_then(Value::as_object)
-            .is_some()
+        && root.get("servers").is_none()
+        && root["mcpServers"].is_object()
     {
         "mcpServers"
     } else {
         host.container_key()
     };
-
-    let entry = build_server_entry(host, server_base_url, api_key);
-    {
-        let root_obj = existing
-            .as_object_mut()
-            .ok_or_else(|| DomainError::validation("MCP config root must be an object"))?;
-        let servers = root_obj
-            .entry(container.to_string())
-            .or_insert_with(|| json!({}));
-        let servers_obj = servers.as_object_mut().ok_or_else(|| {
-            DomainError::validation(format!(
-                "Field '{container}' in {} must be a JSON object",
-                target.display()
-            ))
-        })?;
-        servers_obj.insert("verk".to_string(), entry.clone());
+    if root.get(container).is_none() {
+        root[container] = json!({});
     }
+    root[container]
+        .as_object_mut()
+        .ok_or_else(|| DomainError::validation("Expected an MCP server map"))?
+        .insert("verk".into(), entry.clone());
+    serde_json::to_string_pretty(&root).map_err(|e| DomainError::Internal(e.to_string()))
+}
 
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            DomainError::Internal(format!("Could not create config directory: {e}"))
-        })?;
+fn config_io(e: std::io::Error) -> DomainError {
+    DomainError::Internal(format!("Could not update MCP config: {e}"))
+}
+
+fn atomic_write(path: &Path, content: &str) -> DomainResult<()> {
+    reject_symlinks(path)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| DomainError::validation("Missing configuration directory"))?;
+    std::fs::create_dir_all(parent).map_err(config_io)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(config_io)?;
+    tmp.write_all(content.as_bytes()).map_err(config_io)?;
+    tmp.as_file().sync_all().map_err(config_io)?;
+    tmp.persist(path).map_err(|e| config_io(e.error))?;
+    Ok(())
+}
+
+pub fn backup_path(target: &Path, private_dir: Option<&Path>) -> PathBuf {
+    if let Some(dir) = private_dir {
+        // Project settings can also contain other applications' secrets. Their
+        // backup must not appear in a working tree or be staged accidentally.
+        let key = verk_domain::sha256_hex(&format!("{target:?}"));
+        return dir.join("mcp-backups").join(format!("{key}.bak"));
     }
+    let mut path = target.as_os_str().to_os_string();
+    path.push(".bak");
+    PathBuf::from(path)
+}
 
-    let backup = if target.exists() {
-        let bak = PathBuf::from(format!("{}.bak", target.display()));
-        std::fs::copy(target, &bak).map_err(|e| {
-            DomainError::Internal(format!("Could not back up existing MCP config: {e}"))
-        })?;
-        Some(bak)
-    } else {
-        None
+pub fn install_entry(host: McpHost, target: &Path, entry: Value) -> DomainResult<InstallOutcome> {
+    install_with_backup(host, target, entry, None)
+}
+
+pub fn install_with_backup(
+    host: McpHost,
+    target: &Path,
+    entry: Value,
+    private_dir: Option<&Path>,
+) -> DomainResult<InstallOutcome> {
+    reject_symlinks(target)?;
+    let previous = match std::fs::read_to_string(target) {
+        Ok(raw) => Some(raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(config_io(e)),
     };
-
-    let serialized = serde_json::to_string_pretty(&existing)
-        .map_err(|e| DomainError::Internal(e.to_string()))?;
-    let temp = target.with_extension(format!("tmp-{}", new_id()));
-
-    let write_res = (|| -> DomainResult<()> {
-        let mut opts = OpenOptions::new();
-        opts.create_new(true).write(true);
-        let mut file = opts
-            .open(&temp)
-            .map_err(|e| DomainError::Internal(format!("Could not create temp config: {e}")))?;
-        file.write_all(serialized.as_bytes())
-            .map_err(|e| DomainError::Internal(format!("Could not write MCP config: {e}")))?;
-        file.sync_all()
-            .map_err(|e| DomainError::Internal(format!("Could not sync MCP config: {e}")))?;
-        drop(file);
-        std::fs::rename(&temp, target)
-            .map_err(|e| DomainError::Internal(format!("Could not replace MCP config: {e}")))?;
-
-        // Re-validate written config.
-        let check_raw = std::fs::read_to_string(target)
-            .map_err(|e| DomainError::Internal(format!("Post-write verification failed: {e}")))?;
-        let check: Value = serde_json::from_str(&check_raw).map_err(|e| {
-            DomainError::Internal(format!("Post-write JSON verification failed: {e}"))
-        })?;
-        if check
-            .get(container)
-            .and_then(|v| v.get("verk"))
-            .and_then(|v| v.get("url"))
-            .and_then(Value::as_str)
-            .is_none()
-        {
+    let serialized = merge_entry(host, previous.as_deref().unwrap_or(""), &entry)?;
+    let mut backup = None;
+    if previous.as_deref() != Some(&serialized) {
+        if let Some(raw) = previous {
+            let bak = backup_path(target, private_dir);
+            atomic_write(&bak, &raw)?;
+            backup = Some(bak);
+        }
+        atomic_write(target, &serialized)?;
+        if std::fs::read_to_string(target).ok().as_deref() != Some(&serialized) {
+            if backup.is_some() {
+                rollback_with_backup(target, private_dir)?;
+            }
             return Err(DomainError::Internal(
-                "Post-write verification could not find the verk MCP server entry".into(),
+                "MCP configuration verification failed".into(),
             ));
         }
-        Ok(())
-    })();
-
-    if let Err(err) = write_res {
-        let _ = std::fs::remove_file(&temp);
-        if let Some(ref bak) = backup {
-            let _ = std::fs::copy(bak, target);
-        }
-        return Err(err);
     }
-
     Ok(InstallOutcome {
-        target: target.to_path_buf(),
+        target: target.into(),
         backup,
         entry,
     })
 }
 
-/// Restores the `.bak` file created prior to the last MCP config update.
+pub fn install_host_config_at(
+    host: McpHost,
+    target: &Path,
+    base: &str,
+    key: Option<&str>,
+) -> DomainResult<InstallOutcome> {
+    install_entry(host, target, team_entry(host, base, None, key)?)
+}
+
 pub fn rollback_host_config_at(target: &Path) -> DomainResult<PathBuf> {
+    rollback_with_backup(target, None)
+}
+
+pub fn rollback_with_backup(target: &Path, private_dir: Option<&Path>) -> DomainResult<PathBuf> {
     reject_symlinks(target)?;
-    let bak = PathBuf::from(format!("{}.bak", target.display()));
+    let bak = backup_path(target, private_dir);
+    reject_symlinks(&bak)?;
     if !bak.exists() {
-        return Err(DomainError::not_found(format!(
-            "No backup found at {}",
-            bak.display()
-        )));
+        return Err(DomainError::not_found("No MCP configuration backup found"));
     }
-    let raw = std::fs::read_to_string(&bak)
-        .map_err(|e| DomainError::Internal(format!("Could not read backup: {e}")))?;
-    let _: Value = serde_json::from_str(&raw)
-        .map_err(|e| DomainError::validation(format!("Backup file is not valid JSON: {e}")))?;
-    std::fs::copy(&bak, target)
-        .map_err(|e| DomainError::Internal(format!("Could not restore backup: {e}")))?;
+    let raw = std::fs::read_to_string(&bak).map_err(config_io)?;
+    if target.extension().is_some_and(|ext| ext == "toml") {
+        parse_toml(&raw)?;
+    } else {
+        parse_json(&raw)?;
+    }
+    atomic_write(target, &raw)?;
     Ok(target.to_path_buf())
 }
 
@@ -277,13 +335,15 @@ mod tests {
 
     #[test]
     fn preserves_unrelated_settings_and_is_idempotent_for_all_hosts() {
-        let dir = std::env::temp_dir().join(format!("verk-mcp-hosts-{}", new_id()));
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("verk-mcp-hosts-{}", new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let hosts = [
             "cursor",
             "claude",
             "claude-code",
-            "codex",
             "vscode",
             "windsurf",
             "postqode",
@@ -327,8 +387,45 @@ mod tests {
     }
 
     #[test]
+    fn repository_scope_preserves_toml_and_rollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let host = McpHost::Codex;
+        assert!(host.repository_config(&root).is_err());
+        std::fs::create_dir(root.join(".git")).unwrap();
+        let path = host.repository_config(&root).unwrap();
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+        let original = "# keep this\n[mcp_servers.other]\nurl='http://localhost'\n";
+        std::fs::write(&path, original).unwrap();
+        let entry = team_entry(host, "http://127.0.0.1:23817", Some("team-2"), None).unwrap();
+        let backups = tempfile::tempdir().unwrap();
+        let private = backups.path().canonicalize().unwrap();
+        let installed = install_with_backup(host, &path, entry.clone(), Some(&private)).unwrap();
+        assert!(installed.backup.unwrap().starts_with(&private));
+        assert!(!backup_path(&path, None).exists());
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.starts_with(original));
+        assert_eq!(
+            parse_toml(&raw).unwrap()["mcp_servers"]["verk"]["url"].as_str(),
+            Some("http://127.0.0.1:23817/api/mcp/teams/team-2")
+        );
+        assert!(
+            install_with_backup(host, &path, entry, Some(&private))
+                .unwrap()
+                .backup
+                .is_none()
+        );
+        rollback_with_backup(&path, Some(&private)).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+        assert!(team_entry(host, "http://localhost", Some("a/../b"), None).is_err());
+    }
+
+    #[test]
     fn rejects_malformed_json_without_overwriting() {
-        let dir = std::env::temp_dir().join(format!("verk-mcp-bad-{}", new_id()));
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("verk-mcp-bad-{}", new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("mcp.json");
         std::fs::write(&target, "{ broken json").unwrap();

@@ -7,6 +7,14 @@ release, versions are anchored to `package.json`.
 
 ## Unreleased
 
+- Open Today to review submissions, see active work and blockers, and pick the next task across teams.
+- Pin decisions, save product memory and prepare a handoff or review prompt from the issue drawer.
+- Keep evidence and feedback across agent sessions. Accept a current submission or return it with requested changes.
+- Try a disposable sample workspace before connecting infrastructure.
+- Bind a repository to a team with `verk setup-mcp --team TEAM_ID --repo . --client codex --write`. Cursor, Claude Code and VS Code also support repository setup.
+- **Client upgrade required.** Each run must retain its private `claimToken` for heartbeats, release and submission. Update installed Verk skills. Unscoped MCP sessions must explicitly select a team when more than one is available.
+- **Database upgrade.** Migration 0006 preserves the last stored result of each earlier claim. Check the [upgrade guide](docs/agent-quickstart.md#upgrade-from-older-clients) before migrating.
+
 ## [0.3.0-beta.1] — Public desktop beta
 
 - Opt in to save an encrypted connection in Google Drive and restore it on another computer with the same Google account.

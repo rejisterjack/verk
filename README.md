@@ -5,7 +5,17 @@
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-0d9488.svg)](https://v2.tauri.app)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%2B-0d9488.svg)](https://www.postgresql.org/)
 
-**Personal issue tracking across trusted computers, with PostgreSQL, S3 and Google sign-in.**
+**Build products with AI agents. Keep the context.**
+
+Give each repository a team, save decisions with the work, and review results from your coding agents in one place. Start with **Try a sample workspace** on the welcome screen to rehearse a handoff without credentials. The demo runs entirely in memory. The features described here follow the source tree. Check the release notes for your installer.
+
+- **Today** brings together pending reviews, active claims, blockers and suggested work across teams.
+- **Issue briefs** carry decisions, product documents, dependencies and earlier results into a new session.
+- **MCP Hub** connects a trusted repository to the intended team. Run agents in your preferred editor and review the evidence they submit.
+
+![Today with two sample teams, a submitted result and an active claim](site/assets/screenshots/today.png)
+
+Read the [agent quickstart](docs/agent-quickstart.md) for the complete handoff and upgrade procedure.
 
 Verk runs the desktop UI and API on your computer. Sign in with Google, paste a direct PostgreSQL URL and an S3 bucket URL, and authorize the bucket once. Choose **Remember my workspace across devices** to open it on another trusted computer with just the same Google account. Otherwise, enter both URLs on each new computer. Changes go straight to the same database. A working connection is required.
 
@@ -61,7 +71,7 @@ cargo run -p verk-cli -- doctor                          # Integrity, FK & stora
 cargo run -p verk-cli -- backup --output ./verk.verkbackup   # Encrypted database and files
 cargo run -p verk-cli -- restore ./verk.verkbackup        # Requires new targets, see docs/cloud.md
 cargo run -p verk-cli -- diagnostics --output ./diag.zip    # Redacted zero-secret diagnostics ZIP
-cargo run -p verk-cli -- setup-mcp --client cursor --api-key verk_... --write# One-click MCP configuration
+cargo run -p verk-cli -- setup-mcp --client cursor --team TEAM_ID --repo . # Preview a repository connection
 cargo run -p verk-cli -- export-types --output ui/src/lib/generated-types.ts
 ```
 

@@ -23,24 +23,39 @@ fn storage(e: sqlx::Error) -> DomainError {
 
 /// Redacts credentials, tokens, private keys, and URL basic-auth segments before persisting logs.
 pub fn redact_log(raw: &str) -> String {
-    let mut out = if raw.len() > MAX_LOG_BYTES {
+    // Legacy log scrubbing also hides hyphenated prefixes. In project text
+    // these are usually crate names and branch labels (e.g. verk-services).
+    static LEGACY: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"\b(?:verk|vwk|vksa|vkt)-[A-Za-z0-9_\-]{6,}\b")
+            .expect("legacy credential pattern")
+    });
+    let clean = redact_credentials(&LEGACY.replace_all(raw, "[REDACTED]"));
+    if clean.len() > MAX_LOG_BYTES {
         format!(
             "{}…\n[truncated {} bytes]",
-            &raw[..raw.floor_char_boundary(MAX_LOG_BYTES)],
-            raw.len() - MAX_LOG_BYTES
+            &clean[..clean.floor_char_boundary(MAX_LOG_BYTES)],
+            clean.len() - MAX_LOG_BYTES
         )
     } else {
-        raw.to_string()
-    };
-    let patterns = [
-        r"(?i)bearer\s+[A-Za-z0-9._\-+/=]{8,}",
-        r"\b(?:verk|vwk|vksa|vkt|ghp|gho|ghu|ghs|glpat|xoxb|xoxp|sk)[-_][A-Za-z0-9_\-]{6,}\b",
-        r"https?://[^/\s:@]+:[^/\s@]+@",
-        r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
-    ];
-    for pat in patterns {
-        if let Ok(re) = Regex::new(pat) {
-            out = re.replace_all(&out, "[REDACTED]").into_owned();
+        clean
+    }
+}
+
+/// Apply the same safeguards to handoff text before truncating. A token or
+/// private key that crosses a source or output boundary must stay redacted.
+pub(crate) fn redact_credentials(raw: &str) -> String {
+    static PATTERNS: std::sync::LazyLock<Vec<Regex>> = std::sync::LazyLock::new(|| {
+        [
+            r"(?i)bearer\s+[A-Za-z0-9._\-+/=]{8,}",
+            r"\b(?:verk_|vwk_|vksa_|vkt_|(?:ghp|gho|ghu|ghs|glpat|xoxb|xoxp|sk)[-_])[A-Za-z0-9_\-]{6,}",
+            r"(?i)\b(?:https?|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^/\s:@]+:[^/\s@]+@",
+            r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)",
+        ].into_iter().map(|pattern| Regex::new(pattern).expect("constant credential expression")).collect()
+    });
+    let mut out = raw.to_string();
+    for re in PATTERNS.iter() {
+        if let std::borrow::Cow::Owned(redacted) = re.replace_all(&out, "[REDACTED]") {
+            out = redacted;
         }
     }
     out

@@ -24,11 +24,22 @@ async fn policy_history_upgrade_requires_backup_and_preserves_workspace_limits()
         r#"
         DROP TABLE "WorkspaceEntitlementChange";
         DROP INDEX "WorkspaceUsageEvent_period_idx";
-        DELETE FROM _verk_migrations WHERE version = 5;
+        DROP TABLE "AgentResultReview", "AgentResult";
+        ALTER TABLE "AgentClaim" DROP COLUMN "claimId", DROP COLUMN "tokenHash", DROP COLUMN "agentName";
+        ALTER TABLE "Comment" DROP COLUMN "isDecision";
+        DELETE FROM _verk_migrations WHERE version >= 5;
         INSERT INTO "Workspace"(id,name,slug,"updatedAt")
             VALUES ('upgrade-fixture','Migration fixture','upgrade-fixture',1);
         INSERT INTO "WorkspaceEntitlement"("workspaceId","maxIssues","updatedAt")
             VALUES ('upgrade-fixture', 41, 1);
+        INSERT INTO "User" (id,email,"updatedAt") VALUES ('owner','owner@verk.test',1);
+        INSERT INTO "Team" (id,name,slug,"workspaceId","updatedAt")
+            VALUES ('team','Team','team','upgrade-fixture',1);
+        INSERT INTO "Issue" (id,"teamId",number,title,"creatorId","updatedAt")
+            VALUES ('pending','team',1,'Pending','owner',1), ('completed','team',2,'Completed','owner',1);
+        INSERT INTO "AgentClaim" ("issueId","teamId","agentUserId",state,"leaseExpiresAt",note,result,"updatedAt")
+            VALUES ('pending','team','owner','released',1,'Review me','{}',2),
+                   ('completed','team','owner','completed',1,'Done','{}',3);
     "#,
     )
     .execute(db.reader())
@@ -46,6 +57,16 @@ async fn policy_history_upgrade_requires_backup_and_preserves_workspace_limits()
     .await
     .unwrap();
     assert_eq!(state, (41, 0));
+    let history: Vec<(String, i64, i64)> = sqlx::query_as(
+        r#"SELECT summary,completed,"issueRevision" FROM "AgentResult" ORDER BY "submittedAt""#,
+    )
+    .fetch_all(db.reader())
+    .await
+    .unwrap();
+    assert_eq!(
+        history,
+        vec![("Review me".into(), 0, -1), ("Done".into(), 1, -1)]
+    );
 }
 
 #[tokio::test]

@@ -51,6 +51,7 @@ pub mod skill_bundle;
 pub mod storage;
 pub mod team_access;
 pub mod teams;
+pub mod today;
 pub mod triage;
 pub mod views_search;
 pub mod webhooks_inbound;

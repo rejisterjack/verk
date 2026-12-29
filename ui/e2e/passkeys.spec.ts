@@ -43,7 +43,7 @@ test("register, sign in twice, reject replay and altered assertions, then remove
   for (let i = 0; i < 2; i++) {
     const result = await start();
     expect(result.status()).toBe(200);
-    await expect(page).toHaveURL(new RegExp("/t/" + slug + "/issues$"));
+    await expect(page).toHaveURL(new RegExp("/t/" + slug + "/today$"));
     expect((await page.request.post(finish, { data: result.request().postDataJSON() })).status()).toBe(401);
   }
   await page.goto(account);
@@ -64,5 +64,5 @@ test("passkey cancellation keeps password login available", async ({ page, conte
   await expect(page.getByRole("alert")).toContainText("cancelled");
   await page.getByLabel("Password", { exact: true }).fill("test-password-123");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp("/t/" + slug + "/issues$"));
+  await expect(page).toHaveURL(new RegExp("/t/" + slug + "/today$"));
 });

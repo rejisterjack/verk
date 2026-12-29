@@ -61,11 +61,17 @@ enum Commands {
         /// Target client: cursor, claude, claude-code, codex, vscode, windsurf, postqode
         #[arg(long, default_value = "cursor")]
         client: String,
+        /// Team ID from MCP Hub. Required for repository configurations.
+        #[arg(long)]
+        team: Option<String>,
+        /// Use this Git repository root instead of the user-wide configuration (OAuth only)
+        #[arg(long, requires = "team", conflicts_with = "api_key")]
+        repo: Option<PathBuf>,
         /// Optional team API key (`verk_...`); omit for zero-key OAuth 2.1 discovery
         #[arg(long)]
         api_key: Option<String>,
         /// Write directly into the client's local MCP config file (with automatic backup & validation)
-        #[arg(long)]
+        #[arg(long, conflicts_with = "rollback")]
         write: bool,
         /// Restore the previous `.bak` MCP configuration file for this client
         #[arg(long)]
@@ -213,26 +219,36 @@ async fn main() -> anyhow::Result<()> {
         }
         Commands::SetupMcp {
             client,
+            team,
+            repo,
             api_key,
             write,
             rollback,
         } => {
             use verk_services::mcp_hosts::{
-                McpHost, install_host_config_at, render_snippet, rollback_host_config_at,
+                McpHost, install_with_backup, merge_entry, rollback_with_backup, team_entry,
             };
             let host = McpHost::parse(&client).map_err(anyhow::Error::msg)?;
             let home = directories::BaseDirs::new()
                 .map(|b| b.home_dir().to_path_buf())
                 .unwrap_or_else(|| PathBuf::from("."));
-            let target = host.config_path(&home);
+            let private_dir = repo.as_ref().map(|_| config.data_dir.as_path());
+            let target = match repo {
+                Some(root) => host
+                    .repository_config(&root.canonicalize()?)
+                    .map_err(anyhow::Error::msg)?,
+                None => host.config_path(&home),
+            };
+            let entry = team_entry(host, &config.base_url, team.as_deref(), api_key.as_deref())
+                .map_err(anyhow::Error::msg)?;
 
             if rollback {
-                let restored = rollback_host_config_at(&target).map_err(anyhow::Error::msg)?;
+                let restored =
+                    rollback_with_backup(&target, private_dir).map_err(anyhow::Error::msg)?;
                 println!("Restored previous MCP config at {}", restored.display());
             } else if write {
-                let outcome =
-                    install_host_config_at(host, &target, &config.base_url, api_key.as_deref())
-                        .map_err(anyhow::Error::msg)?;
+                let outcome = install_with_backup(host, &target, entry, private_dir)
+                    .map_err(anyhow::Error::msg)?;
                 if let Some(bak) = outcome.backup {
                     println!(
                         "Updated MCP config at {} (backup saved to {})",
@@ -243,8 +259,12 @@ async fn main() -> anyhow::Result<()> {
                     println!("Updated MCP config at {}", outcome.target.display());
                 }
             } else {
-                let snippet = render_snippet(host, &config.base_url, api_key.as_deref());
-                println!("{}", serde_json::to_string_pretty(&snippet)?);
+                let preview = team_entry(host, &config.base_url, team.as_deref(), None)
+                    .map_err(anyhow::Error::msg)?;
+                println!(
+                    "{}",
+                    merge_entry(host, "", &preview).map_err(anyhow::Error::msg)?
+                );
             }
         }
     }
