@@ -5,6 +5,15 @@ All notable changes to Verk are documented here. The format follows
 to follow [Semantic Versioning](https://semver.org/). Until the first tagged
 release, versions are anchored to `package.json`.
 
+## [0.3.0-beta.3] — Resumable agent work and verified reviews
+
+- Start from a Git checkout on this device, choose a Codex model and resume an interrupted run in its retained worktree after approval. Provider usage can incur charges.
+- Inspect file patches, save local line notes, open a worktree in your editor or request a separate read-only review.
+- Choose the brief budget, see missing sources and mark critical decisions. Ordinary discussion no longer interrupts work.
+- Review release blockers and agent usage in Today. The Professional policy now checks the branch and commit against a linked provider record.
+- **Before upgrading**, finish active runs, verify a backup and update agent clients. Migration 0009 adds recovery history and dashboard indexes. Claims now require both the preview revision and context hash.
+- This opt-in beta has no Windows Authenticode signature, Apple Developer ID signature or Apple notarization. Stable automatic updates remain unchanged.
+
 ## [0.3.0-beta.2] — Agent workflows and product memory
 
 - Start on this device to keep encrypted tasks locally without a cloud account. Copy selected tasks into a connected team from MCP Hub.

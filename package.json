@@ -1,6 +1,6 @@
 {
   "name": "verk",
-  "version": "0.3.0-beta.2",
+  "version": "0.3.0-beta.3",
   "packageManager": "bun@1.4.5",
   "type": "module",
   "private": true,
