@@ -2,8 +2,7 @@ name: Verk Desktop (Rust + Tauri + Vite)
 
 on:
   push:
-    branches: [main, dev]
-  pull_request:
+    branches: [main]
 
 jobs:
   contracts:

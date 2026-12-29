@@ -29,7 +29,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: desktop-release-main
+  group: desktop-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
