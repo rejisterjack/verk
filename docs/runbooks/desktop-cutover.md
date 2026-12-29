@@ -1,5 +1,28 @@
 # Desktop Cutover and Rollback
 
+## GitHub Actions configuration
+
+The installer build and promotion jobs use the `desktop-release` environment.
+Restrict deployments to the `main` branch and require a release owner to review the workflow and commit before approving each deployment.
+
+| Location | Names | Purpose |
+| --- | --- | --- |
+| Repository secrets | `VERK_GOOGLE_DESKTOP_ID`, `VERK_GOOGLE_DESKTOP_SECRET` | Production Google Desktop OAuth client embedded in the installer |
+| Environment secrets | `TAURI_SIGNING_PUBLIC_KEY`, `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Tauri updater public key, encrypted private key and its password |
+| Environment variables | `VERK_EVIDENCE_PUBLIC_KEY`, `VERK_EVIDENCE_RUN` | Independent verifier's Ed25519 SPKI public PEM and qualification run ID |
+
+Keep an offline backup of the updater key and store its password separately.
+Any approved job that receives both can sign updates. Review dependency and workflow changes before approval.
+Keep the independent qualification private key outside this repository and its build and promotion jobs.
+
+Build the candidate on `main` with `candidate_run` empty. Record the resolved version and build run ID.
+Qualify the exact candidate bytes in a separate run following the [evidence requirements](../status/RELEASE_READINESS.md#qualification-package).
+For promotion, select the same commit on `main`, set `candidate_run` to the build ID and supply its resolved `version`.
+The qualification run ID belongs in `VERK_EVIDENCE_RUN`. Build, qualification and promotion each have their own run ID.
+
+Tauri signatures cover the updater. Public distribution also requires
+[macOS signing and notarization](macos-signing.md) and [Windows Authenticode](windows-signing.md).
+
 ## Preconditions
 
 - `bun run release:check` passes on the exact release commit.

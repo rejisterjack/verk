@@ -109,6 +109,8 @@ jobs:
   build-installers:
     needs: resolve-version
     if: github.ref == 'refs/heads/main' && !inputs.candidate_run
+    # The updater key is available only after a main deployment is approved.
+    environment: desktop-release
     strategy:
       fail-fast: false
       matrix:
@@ -125,6 +127,8 @@ jobs:
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
@@ -143,22 +147,22 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
           REPO: ${{ github.repository }}
-          VERK_GOOGLE_DESKTOP_ID: ${{ secrets.VERK_GOOGLE_DESKTOP_ID }}
-          VERK_GOOGLE_DESKTOP_SECRET: ${{ secrets.VERK_GOOGLE_DESKTOP_SECRET }}
+          HAS_GOOGLE_CLIENT: ${{ secrets.VERK_GOOGLE_DESKTOP_ID != '' && secrets.VERK_GOOGLE_DESKTOP_SECRET != '' }}
           UPDATER_PUBKEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
           HAS_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
         run: |
           bun -e '
             import { readFileSync, writeFileSync } from "node:fs";
 
             const ver = process.env.RELEASE_VERSION;
             const repo = process.env.REPO;
-            if (!process.env.VERK_GOOGLE_DESKTOP_ID || !process.env.VERK_GOOGLE_DESKTOP_SECRET) {
+            if (process.env.HAS_GOOGLE_CLIENT !== "true") {
               throw new Error("Google desktop OAuth client configuration is required");
             }
             const pubkey = (process.env.UPDATER_PUBKEY || "").trim();
-            if (process.env.HAS_PRIVATE_KEY !== "true" || !pubkey.length) {
-              throw new Error("Release signing keys are required");
+            if (process.env.HAS_PRIVATE_KEY !== "true" || process.env.HAS_KEY_PASSWORD !== "true" || !pubkey.length) {
+              throw new Error("Configure the updater key pair and password in desktop-release");
             }
 
             const cargo = readFileSync("Cargo.toml", "utf8").replace(
@@ -201,7 +205,7 @@ jobs:
           VERK_GOOGLE_DESKTOP_SECRET: ${{ secrets.VERK_GOOGLE_DESKTOP_SECRET }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bunx @tauri-apps/cli@2 build ${{ matrix.tauri_args }}
+        run: bunx @tauri-apps/cli@2.13.1 build ${{ matrix.tauri_args }}
 
       - name: Collect release artifacts
         shell: bash
@@ -236,7 +240,7 @@ jobs:
           ls -la release-stage
 
       - name: Upload platform installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.artifact_name }}
           path: release-stage/*
@@ -251,7 +255,7 @@ jobs:
         with:
           bun-version: 1.4.5
       - name: Download all platform artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist-release
           merge-multiple: true
@@ -313,7 +317,7 @@ jobs:
         run: |
           bun scripts/verify-desktop-artifacts.mts --directory dist-release --version "$RELEASE_VERSION" --require-updater --require-platforms windows-x86_64,darwin-aarch64,darwin-x86_64,linux-x86_64 --write-checksums
       - name: Preserve the exact candidate for qualification
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: verk-candidate-${{ github.sha }}
           path: dist-release/*
@@ -340,8 +344,23 @@ jobs:
         run: |
           bun scripts/check-reference-inventory.mts
           bun scripts/compare-schema.mts
+      - name: Require independent qualification before downloading artifacts
+        env:
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          EVIDENCE_RUN: ${{ vars.VERK_EVIDENCE_RUN }}
+          EVIDENCE_KEY: ${{ vars.VERK_EVIDENCE_PUBLIC_KEY }}
+        run: |
+          bun -e '
+            import { createPublicKey } from "node:crypto";
+            const runs = [process.env.CANDIDATE_RUN, process.env.EVIDENCE_RUN, process.env.GITHUB_RUN_ID];
+            if (runs.some(id => !/^[1-9][0-9]*$/.test(id ?? "")) || new Set(runs).size !== 3)
+              throw new Error("Build, qualification and promotion require three distinct run IDs");
+            const key = process.env.EVIDENCE_KEY?.trim();
+            if (!key?.startsWith("-----BEGIN PUBLIC KEY-----") || createPublicKey(key).asymmetricKeyType !== "ed25519")
+              throw new Error("Set VERK_EVIDENCE_PUBLIC_KEY to the independent Ed25519 public key");
+          '
       - name: Download independent qualification evidence
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: verk-evidence-${{ github.sha }}
           path: ${{ runner.temp }}/verk-evidence
@@ -355,7 +374,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
         run: bun run release:check
       - name: Download the tested installers without rebuilding
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: verk-candidate-${{ github.sha }}
           path: dist-release
