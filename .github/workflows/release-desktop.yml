@@ -33,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-release-main
+  group: desktop-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -262,6 +262,7 @@ jobs:
           if-no-files-found: error
 
   prepare-candidate:
+    if: github.ref == 'refs/heads/main'
     needs: [resolve-version, build-installers]
     runs-on: ubuntu-latest
     steps:
