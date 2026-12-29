@@ -6,7 +6,7 @@
     <title>Verk — Build products with AI agents. Keep the context</title>
     <meta
       name="description"
-      content="Download Verk Desktop for Windows, macOS, and Linux. Connect your coding agents to a personal workspace backed by your PostgreSQL database and private S3 storage."
+      content="Download the Verk Desktop public beta for Windows, macOS, and Linux. Connect your coding agents to a personal workspace backed by your PostgreSQL database and private S3 storage."
     />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
@@ -18,7 +18,7 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?beta.5" />
     <script>
       (function () {
         try {
@@ -38,7 +38,7 @@
         <a class="brand" href="#top" aria-label="Verk home">
           <img src="./assets/icon.svg" alt="" width="24" height="24" />
           <span>Verk</span>
-          <span class="version-pill" data-release-version>v0.2.0</span>
+          <span class="version-pill" data-release-version>v0.3.0-beta.5</span>
         </a>
 
         <nav class="nav" aria-label="Primary navigation">
@@ -72,10 +72,9 @@
           </button>
           <a
             class="btn btn-primary btn-sm"
-            data-primary-download
-            href="https://github.com/rejisterjack/verk/releases/latest"
+            href="#download"
           >
-            Download
+            Get beta
           </a>
         </div>
       </div>
@@ -88,12 +87,12 @@
           <a
             class="release-chip"
             data-release-link
-            href="https://github.com/rejisterjack/verk/releases/latest"
+            href="https://github.com/rejisterjack/verk/releases/tag/v0.3.0-beta.5"
             rel="noopener noreferrer"
             target="_blank"
           >
             <span class="dot" aria-hidden="true"></span>
-            <span data-release-chip-text>Latest release on GitHub · Direct installer download</span>
+            <span data-release-chip-text>Public beta · v0.3.0-beta.5 · Release notes</span>
             <span class="arrow" aria-hidden="true">→</span>
           </a>
 
@@ -102,27 +101,26 @@
           </h1>
           <p class="hero-lead">
             Give coding agents the decisions behind each task. Keep issues, product notes and implementation updates together as you switch between editors.
-            Verk runs on your desktop and connects to your PostgreSQL database and private S3 storage.
+            Try a sample workspace, or sign in with Google to connect your own PostgreSQL database and private S3 storage.
           </p>
 
           <div class="hero-cta">
             <a
               class="btn btn-primary btn-lg"
               id="hero-download-btn"
-              data-primary-download
-              href="https://github.com/rejisterjack/verk/releases/latest"
+              href="#download"
             >
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
-              <span id="hero-download-label">Download Verk Desktop</span>
+              <span id="hero-download-label">Download the beta</span>
             </a>
             <a class="btn btn-secondary btn-lg" href="#download">All platforms</a>
           </div>
           <p class="hero-meta" id="hero-download-meta">
-            MIT open source · Google sign-in · Bring your own PostgreSQL and S3 storage
+            Manual beta install · macOS and Windows may block unsigned apps. <a href="#download">Read before installing</a>
           </p>
 
           <!-- Product Showcase -->
@@ -172,7 +170,7 @@
               <div class="card-badge">PostgreSQL + S3</div>
               <h3>Your data, across devices</h3>
               <p>
-                Connect a dedicated database and private bucket. Optionally remember the connection in Google Drive to resume on another trusted computer.
+                Sign in with Google after each full quit. Save an encrypted connection in Google Drive to reopen your workspace on another trusted computer.
               </p>
             </article>
 
@@ -209,15 +207,15 @@
       <section class="section section-muted" id="agents">
         <div class="container split">
           <div>
-            <span class="eyebrow">First-class agent surface</span>
-            <h2>Built-in MCP server with zero-key OAuth 2.1</h2>
+            <span class="eyebrow">Local MCP server</span>
+            <h2>Connect your editor to Verk</h2>
             <p class="section-copy">
               Connect Cursor, Claude Code, Codex, VS Code, or Windsurf directly to your local Verk
               workspace. Use the team ID from MCP Hub in place of <code>TEAM_ID</code> and verify the connected team before updating issues.
             </p>
             <ul class="check-list">
               <li>One-click desktop MCP client setup from Settings or MCP Hub</li>
-              <li>OAuth 2.1 + PKCE deep-link approval — zero static keys on disk</li>
+              <li>Approve OAuth access in Verk without copying an API key</li>
               <li>Team permissions and retry protection for supported writes</li>
             </ul>
           </div>
@@ -241,10 +239,12 @@
       <section class="section" id="download">
         <div class="container">
           <div class="section-head">
-            <span class="eyebrow">Direct from GitHub Releases</span>
-            <h2>Download Verk Desktop</h2>
+            <span class="eyebrow">Public beta · v0.3.0-beta.5</span>
+            <h2>Choose your installer</h2>
             <p class="section-copy" id="release-summary">
-              Download the latest stable release below. See <a href="https://github.com/rejisterjack/verk/releases">all releases</a> for preview builds and setup requirements.
+              Install manually on a trusted computer. Before upgrading, back up your workspace and keep your connection details and offline recovery key.
+              Verk cannot import a login saved only in your old operating system credential store.
+              <a href="https://github.com/rejisterjack/verk/blob/v0.3.0-beta.5/docs/cloud.md#upgrading-from-a-saved-device-login">Setup and upgrade guide</a>
             </p>
           </div>
 
@@ -262,20 +262,13 @@
                 <a
                   class="btn btn-primary btn-full"
                   data-asset="win-exe"
-                  href="https://github.com/rejisterjack/verk/releases/latest"
+                  href="https://github.com/rejisterjack/verk/releases/download/v0.3.0-beta.5/Verk_0.3.0-beta.5_x64-setup.exe"
                 >
-                  <span>Windows Setup (.exe)</span>
-                  <span class="asset-size" data-size="win-exe">Recommended</span>
-                </a>
-                <a
-                  class="btn btn-secondary btn-full"
-                  data-asset="win-msi"
-                  href="https://github.com/rejisterjack/verk/releases/latest"
-                >
-                  <span>Windows Installer (.msi)</span>
-                  <span class="asset-size" data-size="win-msi">MSI</span>
+                  <span>Windows Setup</span>
+                  <span class="asset-size" data-size="win-exe">x64</span>
                 </a>
               </div>
+              <p class="card-note">This beta has no Authenticode signature. Windows may warn or block installation.</p>
             </article>
 
             <!-- macOS -->
@@ -291,14 +284,14 @@
                 <a
                   class="btn btn-primary btn-full"
                   data-asset="mac-dmg"
-                  href="https://github.com/rejisterjack/verk/releases/latest"
+                  href="https://github.com/rejisterjack/verk/releases/download/v0.3.0-beta.5/Verk_0.3.0-beta.5_universal.dmg"
                 >
-                  <span>macOS Universal (.dmg)</span>
-                  <span class="asset-size" data-size="mac-dmg">Universal</span>
+                  <span>macOS Universal</span>
+                  <span class="asset-size" data-size="mac-dmg">DMG</span>
                 </a>
               </div>
               <p class="card-note">
-                Works natively on M1–M4 Macs and Intel Macs in a single package.
+                This beta lacks Apple Developer ID signing and notarization. macOS may block installation.
               </p>
             </article>
 
@@ -307,7 +300,7 @@
               <div class="os-head">
                 <div class="os-title">
                   <h3>Linux</h3>
-                  <span class="os-sub">Ubuntu, Debian & universal · x64</span>
+                  <span class="os-sub">AppImage or Debian package · x64</span>
                 </div>
                 <span class="detected-badge" hidden>Your OS</span>
               </div>
@@ -315,7 +308,7 @@
                 <a
                   class="btn btn-primary btn-full"
                   data-asset="linux-appimage"
-                  href="https://github.com/rejisterjack/verk/releases/latest"
+                  href="https://github.com/rejisterjack/verk/releases/download/v0.3.0-beta.5/Verk_0.3.0-beta.5_amd64.AppImage"
                 >
                   <span>Linux AppImage</span>
                   <span class="asset-size" data-size="linux-appimage">Portable</span>
@@ -323,9 +316,9 @@
                 <a
                   class="btn btn-secondary btn-full"
                   data-asset="linux-deb"
-                  href="https://github.com/rejisterjack/verk/releases/latest"
+                  href="https://github.com/rejisterjack/verk/releases/download/v0.3.0-beta.5/Verk_0.3.0-beta.5_amd64.deb"
                 >
-                  <span>Debian / Ubuntu (.deb)</span>
+                  <span>Debian / Ubuntu</span>
                   <span class="asset-size" data-size="linux-deb">DEB</span>
                 </a>
               </div>
@@ -334,14 +327,14 @@
 
           <div class="release-bar">
             <div class="release-bar-info">
-              <strong data-release-title>Verk Desktop</strong>
+              <strong data-release-title>Verk v0.3.0-beta.5</strong>
               <span class="sep">·</span>
-              <span data-release-date>Latest GitHub Release</span>
+              <a href="https://github.com/rejisterjack/verk/releases/latest">Stable release</a>
             </div>
             <div class="release-bar-links">
               <a
                 data-asset="checksums"
-                href="https://github.com/rejisterjack/verk/releases/latest"
+                href="https://github.com/rejisterjack/verk/releases/download/v0.3.0-beta.5/SHA256SUMS"
                 rel="noopener noreferrer"
                 target="_blank"
               >
@@ -349,7 +342,7 @@
               </a>
               <a
                 data-release-link
-                href="https://github.com/rejisterjack/verk/releases/latest"
+                href="https://github.com/rejisterjack/verk/releases/tag/v0.3.0-beta.5"
                 rel="noopener noreferrer"
                 target="_blank"
               >
@@ -370,12 +363,13 @@
         <div class="footer-links">
           <a href="https://github.com/rejisterjack/verk" rel="noopener noreferrer" target="_blank">Repository</a>
           <a href="https://github.com/rejisterjack/verk/releases" rel="noopener noreferrer" target="_blank">All Releases</a>
-          <a href="https://github.com/rejisterjack/verk/blob/main/docs/desktop-user-guide.md" rel="noopener noreferrer" target="_blank">User Guide</a>
+          <a href="https://github.com/rejisterjack/verk/blob/v0.3.0-beta.5/docs/cloud.md" rel="noopener noreferrer" target="_blank">Setup guide</a>
+          <a href="https://rejisterjack.github.io/verk-signin/privacy.html">Privacy</a>
           <a href="https://github.com/rejisterjack/verk/issues/new" rel="noopener noreferrer" target="_blank">Report Issue</a>
         </div>
       </div>
     </footer>
 
-    <script src="./app.js" defer></script>
+    <script src="./app.js?beta.5" defer></script>
   </body>
 </html>

@@ -706,3 +706,25 @@ button:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+#download {
+  scroll-margin-top: 56px;
+}
+
+.hero-meta a,
+#release-summary a,
+.release-bar-info a {
+  color: var(--accent-soft-foreground);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.release-bar-links,
+.release-bar-info {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 420px) {
+  .version-pill {
+    display: none;
+  }
+}
