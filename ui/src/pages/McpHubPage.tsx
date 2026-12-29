@@ -1,3 +1,5 @@
+import { DeviceBoard } from "../components/DeviceBoard";
+import { RepositoryPanel } from "../components/NativeLaunch";
 import { useMemo, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -119,6 +121,7 @@ export function McpHubPage() {
     toolCount: number;
     latencyMs: number;
   } | null>(null);
+  const [device, setDevice] = useState(false);
   const [probing, setProbing] = useState(false);
   const [installNotes, setInstallNotes] = useState<Record<string, string>>({});
   const [skillNote, setSkillNote] = useState<string | null>(null);
@@ -147,9 +150,12 @@ export function McpHubPage() {
 
   const connectedAppsQ = useQuery({
     queryKey: ["connected-apps"],
+    refetchInterval: 30000,
     queryFn: () => apiFetch<{ apps: ConnectedApp[] }>("/api/account/connected-apps"),
   });
 
+  const lastUsed = connectedAppsQ.data?.apps.filter(a=>a.teamSlug===team.slug && a.lastUsedAt)
+    .sort((a,b)=>Date.parse(b.lastUsedAt!)-Date.parse(a.lastUsedAt!))[0];
   const toolsEndpoint = profile === "full" ? teamPath : `${teamPath}?tools=${profile}`;
 
   const toolsQ = useQuery({
@@ -183,6 +189,11 @@ export function McpHubPage() {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       });
       const tools = res.result?.tools ?? [];
+      const identity = await apiFetch<{result?: {structuredContent?: {teamId: string}}}>(toolsEndpoint, {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: {name: "whoami", arguments: {}} }),
+      });
+      if (!tools.length || identity.result?.structuredContent?.teamId !== team.id) throw Error("Verk could not verify MCP access to this team.");
       setProbeState({
         ok: tools.length > 0,
         toolCount: tools.length,
@@ -194,7 +205,7 @@ export function McpHubPage() {
         tone: "success",
       });
     } catch (err) {
-      setProbeState(null);
+      setProbeState({ok: false, toolCount: 0, latencyMs: Math.round(performance.now() - start)});
       reportError(err);
     } finally {
       setProbing(false);
@@ -264,11 +275,13 @@ export function McpHubPage() {
     }
   };
 
+  if (device) return <main className="h-full overflow-y-auto"><DeviceBoard team={team} onExit={() => setDevice(false)} /></main>;
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <PageHeader
         actions={
           <div className="flex items-center gap-2">
+            {"__TAURI_INTERNALS__" in window && <Button size="sm" variant="secondary" onClick={() => setDevice(true)}>Device tasks</Button>}
             <Button
               loading={probing}
               onClick={() => void runSelfTest()}
@@ -295,6 +308,7 @@ export function McpHubPage() {
 
       <div className="verk-scroll-thin flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-5xl space-y-6">
+          <RepositoryPanel team={team} />
           {/* 1. Live Server Status & Endpoints */}
           <section className="rounded-xl border border-separator bg-surface p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -306,6 +320,7 @@ export function McpHubPage() {
                   <Badge tone="success">OAuth 2.1 + PKCE</Badge>
                   <Badge tone="accent">Zero API keys</Badge>
                 </div>
+                {connectedAppsQ.data && <p className="mt-2 text-[12px]">{lastUsed?.lastUsedAt ? "Last OAuth activity · " + lastUsed.appName + " · " + formatRelativeTime(lastUsed.lastUsedAt) : "No editor OAuth activity recorded for this team."}</p>}
                 <p className="mt-1 text-[12px] text-muted">
                   AI agents on this machine connect directly to your local Verk workspace for{" "}
                   <span className="font-medium text-foreground">{team.name}</span>. When an agent
@@ -314,7 +329,7 @@ export function McpHubPage() {
               </div>
               {probeState && (
                 <div className="flex items-center gap-2 rounded-lg border border-separator bg-background px-3 py-1.5 text-[12px]">
-                  <IconCheck className="text-success" size={13} />
+                  {probeState.ok ? <IconCheck className="text-success" size={13} /> : <span className="text-danger">Team check failed</span>}
                   <span className="font-medium text-foreground">{probeState.toolCount} tools</span>
                   <span className="font-mono text-muted">{probeState.latencyMs} ms</span>
                 </div>

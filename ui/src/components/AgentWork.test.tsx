@@ -15,7 +15,11 @@ const submission: AgentResult = {
   agentName: "Worker", summary: "Added tests", resultUrl: "https://example.test/pull/1",
   branch: "feature", commit: "a12b456", tests: "12 passed", risks: "Retry cap",
   submittedAt: "2026-12-29T08:00:00Z", status: "pending", reviewNote: "", reviewedAt: null,
-  reviewerName: null, canReview: true, stale: false,
+  reviewerName: null, canReview: true, stale: false, contextChanged: false,
+  canOverride: false, overrideReason: "", gateFailures: [], workKind: "code",
+  testStatus: "passed", typecheckStatus: "passed", docsStatus: "unverified",
+  ciStatus: "unverified", ciProvider: "", ciCheckedAt: null,
+  inputTokens: null, outputTokens: null, costMicros: null,
 };
 
 function resultView(result: AgentResult) {
@@ -59,4 +63,28 @@ it("rejects insecure or credential-bearing legacy evidence links", () => {
     "javascript:alert(1)", "/untrusted", "http://example.test/diff", "https://user:pass@example.test",
     "https://example.test/diff?key=private",
   ]) expect(resultLink(url)).toBeNull();
+});
+
+it("shows failed checks, protects stale work and requires a reason for exceptions", () => {
+  const flagged = {
+    ...submission, ciStatus: "failed" as const, ciProvider: "github",
+    gateFailures: ["Resolve a failing build"], canOverride: true,
+  };
+  const view = render(resultView(flagged));
+  expect(screen.getByText("CI failed")).toBeVisible();
+  expect(screen.getByText("Resolve a failing build")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Review exception" }));
+  const confirm = screen.getByRole("button", { name: "Override and mark done" });
+  expect(confirm).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/safe to override/), { target: { value: "Verified independently" } });
+  expect(confirm).toBeEnabled();
+  view.rerender(resultView({ ...flagged, contextChanged: true }));
+  expect(screen.queryByRole("button", { name: "Override and mark done" })).not.toBeInTheDocument();
+  expect(screen.getByText(/Requirements changed/)).toBeVisible();
+});
+
+it("distinguishes missing evidence from zero cost", () => {
+  render(resultView({ ...submission, costMicros: 0, inputTokens: 201 }));
+  expect(screen.getByText(/201 input tokens/)).toHaveTextContent("0.00");
+  expect(screen.getByText("CI unverified")).toBeVisible();
 });

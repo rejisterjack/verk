@@ -230,3 +230,39 @@ test("disposable preview hands work off between agents without a workspace", asy
   await expect(handoff).toBeVisible();
   expect(calls.every(method => method === "GET")).toBe(true);
 });
+
+test("device tasks survive reopening and a conflicting save preserves the draft", async ({page})=>{
+  const ticket="b".repeat(64);
+  await page.route("**/api/setup/**",route=>route.fulfill({json:{saved:false}}));
+  await page.addInitScript(()=>{
+    let board={revision:0,items:[]};
+    Object.defineProperty(window,"__TAURI_INTERNALS__",{value:{
+      transformCallback:()=>1,unregisterCallback:()=>{},metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},
+      invoke:async (command:string,args?:{update?:typeof board})=>{
+        if(command!=="device_board")return null;
+        if(args?.update){
+          if(board.revision) throw Error("Device work changed in another window.");
+          board={...args.update,revision:1};
+        }
+        return {board,keyring:true};
+      },
+    }});
+  });
+  await page.goto("/#verk-setup="+ticket);
+  const open=page.getByRole("button",{name:/Start on this device/});
+  await expect(open).toBeVisible();
+  await open.click();
+  await page.getByLabel("Product",{exact:true}).fill("Payments");
+  await page.getByLabel("Task title").fill("Retry webhook");
+  await page.getByLabel("Decisions").fill("Use idempotency keys");
+  await page.getByRole("button",{name:"Save task"}).click();
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  await checkSetup(page);
+  await page.getByRole("button",{name:"Connect a workspace"}).click();
+  await open.click();
+  await expect(page.getByLabel("Decisions")).toHaveValue("Use idempotency keys");
+  await page.getByLabel("Task title").fill("New unsaved version");
+  await page.getByRole("button",{name:"Save task"}).click();
+  await expect(page.getByRole("alert")).toContainText("another window");
+  await expect(page.getByLabel("Task title")).toHaveValue("New unsaved version");
+});

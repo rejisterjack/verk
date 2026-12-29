@@ -27,10 +27,18 @@ test("Today separates teams, excludes blocked work and preserves agent review de
   const claim = () => post(api + "/agent/claims", { issue: issue.id, agentName: "Worker A" });
   const submit = (claimToken: string, summary: string) =>
     post(`${api}/agent/claims/${issue.id}/result`, {
-      claimToken, summary, tests: "12 passed", resultUrl: "https://example.test/pull/1",
+      claimToken, summary, workKind: "code", commit: "a".repeat(40),
+      testStatus: "passed", typecheckStatus: "passed", inputTokens: 132, outputTokens: 53, costMicros: 5000,
+      tests: "12 passed", resultUrl: "https://example.test/pull/1",
       branch: "feature/timeouts", risks: "Verify the retry cap",
     });
   const run = await claim();
+  for (const view of ["board", "issues"]) {
+    await page.goto(`/t/${slug}/${view}`);
+    await expect(page.getByText("Active · Worker A", { exact: true })).toBeVisible();
+    await expect(page.getByText("Blocked", { exact: true })).toBeVisible();
+    if (view === "board") await expect(page.getByLabel("Move TOD-1")).toBeDisabled();
+  }
   await page.goto(`/t/${slug}/today`);
   const next = page.getByRole("region", { name: "Up next" });
   await expect(next).toContainText("Update pricing");
@@ -46,6 +54,8 @@ test("Today separates teams, excludes blocked work and preserves agent review de
   const review = page.getByRole("region", { name: "Needs your review" });
   await expect(review).toContainText("Worker ready");
   await expect(review).toContainText("12 passed");
+  await expect(page.getByRole("region", { name: "Agent usage" })).toContainText("132 input tokens");
+  await expect(review).toContainText("CI unverified");
   await expect(review.getByRole("link", { name: /View result/ })).toHaveAttribute("href", "https://example.test/pull/1");
   await page.setViewportSize({ width: 390, height: 850 });
   expect(await page.locator("main").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -59,6 +69,8 @@ test("Today separates teams, excludes blocked work and preserves agent review de
   const retry = await claim();
   await submit(retry.claimToken, "Retry tests added");
   await page.reload();
+  await page.getByText("Since your last visit", { exact: false }).first().click();
+  await expect(page.getByText(/Submitted for review ·/).first()).toBeVisible();
   await review.getByRole("button", { name: "Accept", exact: true }).click();
   await review.getByRole("button", { name: "Accept and mark done" }).click();
   await expect(next).toContainText("Ship webhook worker");
@@ -76,4 +88,30 @@ test("Today welcomes an empty team and opens the created issue", async ({ page }
   await page.getByLabel("Issue title for morning Engineering").fill("Ship beta");
   await page.getByRole("button", { name: "Create and open" }).click();
   await expect(page.getByLabel("Issue title", { exact: true })).toHaveValue("Ship beta");
+});
+
+test("one product can tighten evidence checks without changing another team", async ({ page }) => {
+  const slug = await bootstrapTeam(page, "productsetup");
+  await page.goto(`/t/${slug}/today`);
+  await page.getByRole("button", { name: "Add product" }).click();
+  await page.getByLabel("Product name").fill("Test delivery");
+  await page.getByLabel("Issue prefix").fill("DLV");
+  await page.getByRole("button", { name: "Create product" }).click();
+  await expect(page).toHaveURL(/\/t\/test-delivery\/today\?scope=product$/);
+  await expect(page.getByRole("navigation", { name: "Product links for Test delivery" })).toBeVisible();
+  await page.getByRole("link", { name: "Coding agents" }).click();
+  await page.getByText("Review requirements", { exact: true }).click();
+  const ci = page.getByRole("checkbox", { name: /Passing CI/ });
+  await expect(ci).not.toBeChecked();
+  await ci.check();
+  await expect(page.getByRole("button", { name: "Save requirements" })).toBeDisabled();
+  await page.getByLabel("Reason for changing the policy").fill("Delivery builds must pass provider CI");
+  await page.getByRole("button", { name: "Save requirements" }).click();
+  await expect(page.getByText(/Last update · Delivery builds/)).toBeVisible();
+  await page.reload();
+  await page.getByText("Review requirements", { exact: true }).click();
+  await expect(ci).toBeChecked();
+  await page.goto(`/t/${slug}/agents`);
+  await page.getByText("Review requirements", { exact: true }).click();
+  await expect(ci).not.toBeChecked();
 });

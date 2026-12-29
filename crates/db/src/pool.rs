@@ -15,6 +15,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../postgres/0004_scm_providers.sql"),
     include_str!("../postgres/0005_entitlement_history.sql"),
     include_str!("../postgres/0006_agent_handoffs.sql"),
+    include_str!("../postgres/0007_agent_safety.sql"),
+    include_str!("../postgres/0008_product_memory.sql"),
 ];
 
 #[derive(Clone)]

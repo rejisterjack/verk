@@ -91,3 +91,97 @@ async fn overview_scopes_both_sides_of_dependencies_and_recovers_expired_claims(
     assert_eq!(refreshed["issues"]["ready"][0]["claimExpired"], true);
     assert!(refreshed["claims"].as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn readiness_checks_the_whole_release_and_its_current_requirements() {
+    use verk_services::agents::{Submission, review_result, submit_claim_result};
+    let (services, owner) = setup().await;
+    let db = &services.db;
+    let release = verk_services::planning::create_release(db, &owner, "Beta", None, None)
+        .await
+        .unwrap();
+    let release_id = release["id"].as_str().unwrap();
+    let task = create_issue(
+        db,
+        &owner,
+        CreateIssueInput {
+            title: "Review docs".into(),
+            status: Some("TODO".into()),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let link = r#"INSERT INTO "IssueRelease" ("releaseId","issueId") VALUES ($1,$2)"#;
+    sqlx::query(link)
+        .bind(release_id)
+        .bind(&task.id)
+        .execute(db.writer())
+        .await
+        .unwrap();
+    let lease = claim_issue(db, &owner, &task.id, None, None, None)
+        .await
+        .unwrap();
+    let handoff = submit_claim_result(
+        db,
+        &owner,
+        &task.id,
+        Submission {
+            claim_token: lease["claimToken"].as_str().unwrap().into(),
+            summary: "Documentation checked".into(),
+            work_kind: "non_code".into(),
+            cost_micros: Some(2500),
+            input_tokens: Some(123),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let pending = overview(db, &owner).await.unwrap();
+    assert_eq!(pending["issues"]["releases"][0]["unfinished"], 1);
+    assert_eq!(pending["issues"]["usage"]["costMicros"], 2500);
+    assert_eq!(pending["issues"]["usage"]["inputTokens"], 123);
+    assert!(pending["issues"]["usage"]["outputTokens"].is_null());
+    review_result(
+        db,
+        &owner,
+        handoff["resultId"].as_str().unwrap(),
+        "accept",
+        "",
+    )
+    .await
+    .unwrap();
+    let accepted = overview(db, &owner).await.unwrap();
+    assert_eq!(accepted["issues"]["releases"][0]["verified"], 1);
+    let mut member = owner.clone();
+    member.role = Role::Member;
+    member.principal.user_id = "another-person".into();
+    let private = create_issue(
+        db,
+        &owner,
+        CreateIssueInput {
+            title: "Hidden task".into(),
+            visibility: Some("RESTRICTED".into()),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    sqlx::query(link)
+        .bind(release_id)
+        .bind(&private.id)
+        .execute(db.writer())
+        .await
+        .unwrap();
+    let partial = overview(db, &member).await.unwrap();
+    assert_eq!(partial["issues"]["releases"][0]["total"], 1);
+    assert_eq!(partial["issues"]["releases"][0]["verified"], 0);
+    assert!(!partial.to_string().contains("Hidden task"));
+    verk_services::issues::add_comment(db, &owner, &task.id, "New requirements", None, false)
+        .await
+        .unwrap();
+    let stale = overview(db, &owner).await.unwrap();
+    assert_eq!(stale["issues"]["releases"][0]["verified"], 0);
+}

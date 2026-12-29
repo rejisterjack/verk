@@ -1,3 +1,4 @@
+import { DeviceBoard } from "./DeviceBoard";
 import { TrialWorkspace } from "./TrialWorkspace";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -65,6 +66,7 @@ const secondary = "rounded-md border border-separator bg-surface px-3 py-2 text-
 type Step = "loading" | "google" | "waiting" | "urls" | "storage" | "resume" | "ready";
 
 export function CloudGate({ children }: { children: ReactNode }) {
+  const [device, setDevice] = useState(false);
   const [preview, setPreview] = useState(false);
   const [step, setStep] = useState<Step>(ticket ? "loading" : "ready");
   const [email, setEmail] = useState("");
@@ -177,6 +179,10 @@ export function CloudGate({ children }: { children: ReactNode }) {
   }
 
   if (location.search === "?disconnected") return <><DesktopTitlebar /><main className="grid h-full place-items-center">Disconnected. Restart Verk to sign in.</main></>;
+  if (device && (step === "google" || step === "resume")) return <div className="flex h-dvh flex-col bg-background text-foreground">
+    <DesktopTitlebar />
+    <main className="flex-1 overflow-y-auto"><DeviceBoard onExit={() => setDevice(false)} /></main>
+  </div>;
   if (preview && step === "google") return <div className="flex h-dvh flex-col bg-background text-foreground">
     <DesktopTitlebar />
     <TrialWorkspace onExit={() => setPreview(false)} />
@@ -192,6 +198,10 @@ export function CloudGate({ children }: { children: ReactNode }) {
         {!restoring && (step === "google" || step === "waiting" || step === "resume") && <>
           <h1 className="text-xl font-semibold">{step === "resume" ? "Reconnect your workspace" : "Welcome to Verk"}</h1>
           <p className="mb-4 mt-2 text-[14px] leading-relaxed text-muted">Give coding agents the decisions behind a task and review their work when you return.</p>
+          {"__TAURI_INTERNALS__" in window && step !== "waiting" && <button type="button" className="mb-3 w-full rounded-lg border border-separator bg-background p-3 text-left text-[13px] hover:bg-default focus-visible:outline-accent" onClick={() => setDevice(true)}>
+            <span className="flex justify-between font-semibold">Start on this device <span aria-hidden>→</span></span>
+            <span className="text-muted">Save tasks, decisions and agent briefs locally. No account required.</span>
+          </button>}
           {step === "google" && <button type="button" className="mb-4 w-full rounded-lg border border-separator bg-background p-3 text-left text-[13px] hover:bg-default focus-visible:outline-accent" onClick={() => setPreview(true)}>
             <span className="flex justify-between font-semibold">Try a sample workspace <span aria-hidden>→</span></span>
             <span className="mt-1 block text-[12px] text-muted">Explore a handoff without signing in or connecting storage.</span>

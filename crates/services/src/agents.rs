@@ -662,7 +662,20 @@ pub async fn create_context_snapshot(
                 ..Default::default()
             }
         }
-        "issue" => return brief::create(db, actor, target_id, token_budget).await,
+        "issue" => {
+            let guard = context_state(db, actor, target_id).await?;
+            let mut brief = brief::create(db, actor, target_id, token_budget).await?;
+            if guard != context_state(db, actor, target_id).await? {
+                return Err(DomainError::conflict(
+                    "The task changed while the brief was being prepared. Refresh the brief.",
+                    None,
+                ));
+            }
+            for field in ["revision", "contextHash", "blocked"] {
+                brief[field] = guard[field].clone();
+            }
+            return Ok(brief);
+        }
         "team" => {
             return Err(DomainError::validation(
                 "A team snapshot targetId must match the authenticated team",
@@ -684,8 +697,9 @@ pub async fn create_context_snapshot(
     )
     .await?;
     let md = format!("# Context Snapshot ({kind}: {target_id})\n\n");
-    let mut items =
-        brief::documents(db, actor, None, (kind == "project").then_some(target_id)).await?;
+    let project = (kind == "project").then_some(target_id);
+    let mut items = brief::memory(db, actor, None, project).await?;
+    items.extend(brief::documents(db, actor, None, project).await?);
     for issue in issues {
         let content = format!(
             "- **{}** [{} / {} / r{}]: {}\n  {}\n",
@@ -840,6 +854,20 @@ pub async fn get_context_snapshot(
             SELECT "id", "kind", "targetId", "tokenBudget", "tokenEstimate", "contentHash",
                    "manifest", COALESCE("markdown", ''), "createdAt"
             FROM "ContextSnapshot" s WHERE s."id" = $1 AND s."teamId" = $2
+            AND NOT EXISTS (
+              SELECT 1 FROM "ContextSnapshotItem" item WHERE item."snapshotId"=s.id
+                AND item."sourceType"='memory' AND NOT EXISTS (
+                   SELECT 1 FROM "ProductDecision" d JOIN "Issue" i ON i.id=d."issueId"
+                   WHERE d.id=item."sourceId" AND d."teamId"=s."teamId" AND i."teamId"=s."teamId"
+                    AND d.status='accepted' AND d.revision::text=item."revisionId"
+                    AND (d."expiresAt" IS NULL OR d."expiresAt" > s."createdAt" AND
+                         d."expiresAt" > (extract(epoch FROM statement_timestamp())*1000)::bigint
+                         OR d."expiresAt" <= s."createdAt")
+                    AND i."archivedAt" IS NULL AND d."projectId" IS NOT DISTINCT FROM i."projectId"
+                    AND NOT EXISTS(SELECT 1 FROM "IssueDeletion" x WHERE x."issueId"=i.id AND x."purgedAt" IS NULL)
+                    AND (i."visibility"<>'RESTRICTED' OR $3 OR i."creatorId"=$4 OR i."assigneeId"=$5)
+                )
+            )
             AND NOT EXISTS (
                 SELECT 1 FROM "ContextSnapshotItem" item
                 LEFT JOIN "Issue" i ON i."id"=item."sourceId" AND i."teamId"=s."teamId"

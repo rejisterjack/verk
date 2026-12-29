@@ -8434,6 +8434,7 @@ version = "0.3.0-beta.1"
 dependencies = [
  "anyhow",
  "directories",
+ "libc",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -8447,6 +8448,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

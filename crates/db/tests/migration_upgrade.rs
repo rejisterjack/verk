@@ -24,6 +24,9 @@ async fn policy_history_upgrade_requires_backup_and_preserves_workspace_limits()
         r#"
         DROP TABLE "WorkspaceEntitlementChange";
         DROP INDEX "WorkspaceUsageEvent_period_idx";
+        DROP TABLE "ProductDecision", "TaskPlan", "AgentSession";
+        DROP TABLE "AgentAcceptancePolicy";
+        ALTER TABLE "AgentClaim" DROP COLUMN "issueRevision", DROP COLUMN "contextHash", DROP COLUMN "overrideReason";
         DROP TABLE "AgentResultReview", "AgentResult";
         ALTER TABLE "AgentClaim" DROP COLUMN "claimId", DROP COLUMN "tokenHash", DROP COLUMN "agentName";
         ALTER TABLE "Comment" DROP COLUMN "isDecision";

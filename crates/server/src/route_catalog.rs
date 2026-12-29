@@ -242,6 +242,12 @@ pub(crate) fn build_catalog_router() -> CatalogRouter {
     route!(builder, "/api/teams/{teamId}/agent/grant", PUT => rest_workspace::delegation_grant);
     route!(builder, "/api/teams/{teamId}/agent/runs", GET => rest_workspace::delegation_overview, POST => rest_workspace::delegation_start);
     route!(builder, "/api/teams/{teamId}/agent/runs/{run}", PATCH => rest_workspace::delegation_transition);
+    route!(builder, "/api/teams/{teamId}/memory", GET => rest_extra::memory_list, POST => rest_extra::memory_propose);
+    route!(builder, "/api/teams/{teamId}/memory/decisions/{decisionId}", POST => rest_extra::memory_review);
+    route!(builder, "/api/teams/{teamId}/memory/plans", POST => rest_extra::memory_plan);
+    route!(builder, "/api/teams/{teamId}/memory/plans/{planId}", POST => rest_extra::memory_apply);
+    route!(builder, "/api/teams/{teamId}/agent/policy", GET => rest::agent_policy, PUT => rest::save_agent_policy);
+    route!(builder, "/api/teams/{teamId}/agent/context-state/{issueId}", GET => rest::agent_context_state);
     route!(builder, "/api/teams/{teamId}/agent/results", GET => rest::agent_results);
     route!(builder, "/api/teams/{teamId}/agent/results/{resultId}/review", POST => rest::agent_review);
     route!(builder, "/api/teams/{teamId}/agent/claims", GET => rest::agent_claims_list, POST => rest::agent_claims_create);

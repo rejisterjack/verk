@@ -254,3 +254,169 @@ async fn context_checks_dependency_and_document_access_on_creation_and_replay() 
         .unwrap();
     assert!(!scoped_snap.to_string().contains("Use integration tests"));
 }
+
+#[tokio::test]
+async fn only_confirmed_current_decisions_enter_briefs() {
+    use verk_services::memory::*;
+    let (s, owner) = setup().await;
+    let db = &s.db;
+    let issue = create_issue(
+        db,
+        &owner,
+        CreateIssueInput {
+            title: "Offer exports".into(),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let mut agent = owner.clone();
+    agent.principal.via = AuthVia::ApiKey;
+    let draft = |statement: &str| Proposal {
+        issue: issue.id.clone(),
+        topic: "Receipt format".into(),
+        component: "checkout".into(),
+        statement: statement.into(),
+        rationale: "Accessible to all browsers".into(),
+        ..Default::default()
+    };
+    let first = propose(db, &agent, draft("Choose HTML")).await.unwrap();
+    let approve = |replacement: Option<&str>| Review {
+        action: "accept".into(),
+        replaces_id: replacement.map(str::to_owned),
+        ..Default::default()
+    };
+    let id = first["id"].as_str().unwrap();
+    assert!(review(db, &agent, id, approve(None)).await.is_err());
+    assert_eq!(overview(db, &owner).await.unwrap()["pending"], 1);
+    let before = create_context_snapshot(db, &agent, "issue", &issue.id, 4096)
+        .await
+        .unwrap();
+    assert!(!before.to_string().contains("Choose HTML"));
+    review(db, &owner, id, approve(None)).await.unwrap();
+    let snap = create_context_snapshot(db, &agent, "issue", &issue.id, 4096)
+        .await
+        .unwrap();
+    assert!(snap.to_string().contains("Choose HTML"));
+    get_context_snapshot(db, &agent, snap["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    let second = propose(db, &agent, draft("Choose PDF")).await.unwrap();
+    let next = second["id"].as_str().unwrap();
+    assert_eq!(
+        list(db, &owner, Some(&issue.id)).await.unwrap()["decisions"][0]["conflictId"],
+        id
+    );
+    assert!(review(db, &owner, next, approve(None)).await.is_err());
+    review(db, &owner, next, approve(Some(id))).await.unwrap();
+    assert!(
+        get_context_snapshot(db, &agent, snap["id"].as_str().unwrap())
+            .await
+            .is_err()
+    );
+    let new = create_context_snapshot(db, &agent, "issue", &issue.id, 4096)
+        .await
+        .unwrap();
+    assert!(new.to_string().contains("Choose PDF"));
+    assert!(!new.to_string().contains("Choose HTML"));
+    sqlx::query(r#"UPDATE "ProductDecision" SET "expiresAt"=1 WHERE id=$1"#)
+        .bind(next)
+        .execute(db.writer())
+        .await
+        .unwrap();
+    let expired = create_context_snapshot(db, &agent, "issue", &issue.id, 4096)
+        .await
+        .unwrap();
+    assert!(expired.to_string().contains("Expired constraint"));
+    assert!(!expired.to_string().contains("Choose PDF"));
+}
+
+#[tokio::test]
+async fn task_plans_are_acyclic_atomic_and_require_human_review() {
+    use verk_services::memory::*;
+    let (s, owner) = setup().await;
+    let db = &s.db;
+    let issue = create_issue(
+        db,
+        &owner,
+        CreateIssueInput {
+            title: "Design webhooks".into(),
+            status: Some("TODO".into()),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let mut agent = owner.clone();
+    agent.principal.via = AuthVia::OAuth;
+    let input = |dep| Plan {
+        issue: issue.id.clone(),
+        steps: vec![
+            Step {
+                title: "Draft".into(),
+                description: "Acceptance checks".into(),
+                depends_on: vec![],
+            },
+            Step {
+                title: "Implement".into(),
+                description: "Pass checks".into(),
+                depends_on: vec![dep],
+            },
+        ],
+    };
+    assert!(plan(db, &agent, input(2)).await.is_err());
+    let proposal = plan(db, &agent, input(1)).await.unwrap();
+    let id = proposal["id"].as_str().unwrap();
+    assert!(apply_plan(db, &agent, id, "apply", false).await.is_err());
+    let result = apply_plan(db, &owner, id, "apply", false).await.unwrap();
+    let children = result["createdIssues"].as_array().unwrap();
+    assert_eq!(children.len(), 2);
+    let relations =
+        verk_services::issues::list_relations(db, &owner, children[0].as_str().unwrap())
+            .await
+            .unwrap();
+    assert_eq!(relations[0]["type"], "BLOCKS");
+    assert_eq!(relations[0]["toIssueId"], children[1]);
+    assert!(apply_plan(db, &owner, id, "apply", false).await.is_err());
+    assert_eq!(
+        list(db, &owner, None).await.unwrap()["plans"][0]["status"],
+        "applied"
+    );
+}
+
+#[tokio::test]
+async fn session_capture_records_progress_and_proposes_explicit_decisions() {
+    use verk_services::{agents::heartbeat_claim, memory};
+    let (s, owner) = setup().await;
+    let db = &s.db;
+    let issue = create_issue(
+        db,
+        &owner,
+        CreateIssueInput {
+            title: "Save summary".into(),
+            status: Some("TODO".into()),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let claim = claim_issue(db, &owner, &issue.id, None, None, Some("Worker"))
+        .await
+        .unwrap();
+    let token = claim["claimToken"].as_str().unwrap();
+    heartbeat_claim(db, &owner, &issue.id, None, Some("Checking format"), token)
+        .await
+        .unwrap();
+    submit_claim_result(db,&owner,&issue.id,Submission{claim_token:token.into(),summary:"Topic: CSV export\nComponent: Analytics\nDecision: Use UTF-8\nRationale: Required by importer".into(),..Default::default()}).await.unwrap();
+    let data = memory::list(db, &owner, None).await.unwrap();
+    assert_eq!(data["decisions"][0]["status"], "proposed");
+    assert!(
+        data["sessions"][0]["progress"]
+            .to_string()
+            .contains("Checking format")
+    );
+    assert!(!data.to_string().contains(token));
+}

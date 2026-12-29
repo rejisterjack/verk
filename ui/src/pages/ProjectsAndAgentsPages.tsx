@@ -4,6 +4,8 @@ import { IsolatedRunsPanel } from "../components/IsolatedRunsPanel";
 import { LocalAssistance } from "../components/WorkspaceControls";
 import { ProposalReview } from "../components/ProposalReview";
 import { ProjectPhases } from "../components/ProjectPhases";
+import { NativeRuns } from "../components/NativeLaunch";
+import { ReviewPolicy } from "../components/ReviewPolicy";
 import { AgentResultCard, ClaimRow } from "../components/AgentWork";
 import { type AgentClaim, agentResultsQuery, invalidateAgentWork } from "../lib/agentResults";
 import { CreateDialog, Dialog } from "../components/Dialog";
@@ -343,6 +345,8 @@ export function AgentsPage() {
   const { toast } = useToast();
   const reportError = useReportError();
   const [issueRef, setIssueRef] = useState("");
+  const [blocked, setBlocked] = useState<{ revision: number; contextHash: string } | null>(null);
+  const [override, setOverride] = useState("");
   const [snapshot, setSnapshot] = useState<{
     teamId: string;
     markdown: string;
@@ -372,14 +376,35 @@ export function AgentsPage() {
 
   const claimMut = useMutation({
     mutationFn: async () => {
+      const issue = issueRef.trim();
+      const baseline = blocked ?? await apiFetch<{ revision: number; contextHash: string; blocked: boolean }>(
+        `/api/teams/${team.id}/agent/context-state/${encodeURIComponent(issue)}`,
+      );
+      if ("blocked" in baseline && baseline.blocked && !blocked) {
+        setBlocked(baseline);
+        return false;
+      }
       const lease = await apiFetch<{ claimToken: string; claimId: string }>(`/api/teams/${team.id}/agent/claims`, {
         method: "POST",
-        body: JSON.stringify({ issue: issueRef.trim(), agentName: "Manual reservation" }),
+        body: JSON.stringify({
+          issue, agentName: "Manual reservation", expectedRevision: baseline.revision,
+          expectedContextHash: baseline.contextHash,
+          ...(blocked ? { overrideReason: override.trim() } : {}),
+        }),
       });
       // Kept only for the lifetime of this screen, outside query and mutation caches.
       setLeaseTokens(current => new Map(current).set(lease.claimId, lease.claimToken));
+      return true;
     },
-    onSuccess: () => {
+    onError: error => {
+      setBlocked(null);
+      setOverride("");
+      reportError(error);
+    },
+    onSuccess: claimed => {
+      if (!claimed) return;
+      setBlocked(null);
+      setOverride("");
       setIssueRef("");
       toast({ title: "Issue claimed", tone: "success" });
     },
@@ -477,6 +502,7 @@ export function AgentsPage() {
             void results.refetch();
           }}>Refresh agent work</Button>
         </div>
+        <NativeRuns team={team} />
         <section className="space-y-2">
           <h2 className="text-[14px] font-semibold">Needs review ({pending.length})</h2>
           {results.isError ? <LoadError query={results} /> : results.isPending ? <SkeletonRows count={1} /> :
@@ -529,18 +555,32 @@ export function AgentsPage() {
             className="mt-3 flex flex-wrap gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (issueRef.trim()) claimMut.mutate();
+              if (issueRef.trim() && (!blocked || (admin && override.trim()))) claimMut.mutate();
             }}
           >
             <input
               aria-label="Issue key"
               className="h-8 w-64 max-w-full rounded-md border border-separator bg-field-background px-3 font-mono text-[12px] placeholder:text-muted focus:border-accent focus:outline-none"
-              onChange={(e) => setIssueRef(e.target.value)}
+              disabled={claimMut.isPending}
+              onChange={(e) => { setIssueRef(e.target.value); setBlocked(null); setOverride(""); }}
               placeholder="Issue key (e.g. ENG-1)…"
               value={issueRef}
             />
-            <Button loading={claimMut.isPending} size="md" type="submit" variant="primary">
-              Claim issue
+            {blocked && (
+              <div className="w-full rounded-md bg-warning-soft p-3 text-[13px] text-warning-soft-foreground">
+                <p>An unresolved dependency blocks this issue. Resolve it before starting work.</p>
+                {admin && (
+                  <label className="mt-2 block">
+                    Why is it safe to work on this blocked issue?
+                    <textarea rows={2} className="mt-1 block w-full rounded-md border border-separator bg-field-background p-2 text-foreground"
+                      maxLength={1000} required value={override} onChange={e => setOverride(e.target.value)} />
+                  </label>
+                )}
+              </div>
+            )}
+            <Button loading={claimMut.isPending} size="md" type="submit" variant={blocked ? "danger" : "primary"}
+              disabled={!issueRef.trim() || (!!blocked && (!admin || !override.trim()))}>
+              {blocked && admin ? "Override and reserve" : "Claim issue"}
             </Button>
           </form>
         </section>
@@ -582,10 +622,15 @@ export function AgentsPage() {
             </div>
           </section>
         )}
-        {team.role !== "GUEST" && <LocalAssistance key={team.id} team={team} />}
-        {team.role !== "GUEST" && <DelegatedWork key={"runs-" + team.id} team={team} />}
-        {team.role !== "GUEST" && <IsolatedRunsPanel key={"iso-" + team.id} team={team} />}
-        {team.role !== "GUEST" && <ProposalReview key={team.id} team={team} />}
+        <ProposalReview key={team.id} team={team} />
+        <h2 className="border-t border-separator pt-5 text-[14px] font-semibold">Agent settings</h2>
+        <ReviewPolicy team={team} />
+        <details className="space-y-4 rounded-lg border border-separator bg-overlay p-4">
+          <summary className="text-[13px] font-semibold">Advanced tools and isolated jobs</summary>
+          <LocalAssistance team={team} />
+          <DelegatedWork team={team} />
+          <IsolatedRunsPanel team={team} />
+        </details>
       </div>
     </div>
   );

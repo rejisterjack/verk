@@ -7,17 +7,27 @@
 
 **Build products with AI agents. Keep the context.**
 
-Give each repository a team, save decisions with the work, and review results from your coding agents in one place. Start with **Try a sample workspace** on the welcome screen to rehearse a handoff without credentials. The demo runs entirely in memory. The features described here follow the source tree. Check the release notes for your installer.
+Use one team per product, connect its repositories, and review results from your coding agents. On the desktop welcome screen, choose **Start on this device** to save tasks, decisions and acceptance checks locally without an account. **Try a sample workspace** provides a disposable walkthrough. The features described here follow the source tree. Check the release notes for your installer.
 
 - **Today** brings together pending reviews, active claims, blockers and suggested work across teams.
 - **Issue briefs** carry decisions, product documents, dependencies and earlier results into a new session.
-- **MCP Hub** connects a trusted repository to the intended team. Run agents in your preferred editor and review the evidence they submit.
+- **Product memory** keeps the source, rationale, affected components and review history of decisions. Temporary constraints expire and replacements require confirmation.
+- **Task plans** turn a checklist or agent proposal into linked subtasks after approval. Choose which steps can run in parallel and which must wait for another issue.
+- **MCP Hub** connects trusted repositories, drafts guides from local manifests and checks which team the server serves.
+- **Local Codex runs** use a dedicated Git worktree. Inspect changes before sharing the report. Other editors connect through MCP.
+- **Review requirements** control evidence for each product. Changed requirements invalidate handoffs, unresolved dependencies block new work and administrator exceptions require a recorded reason.
 
 ![Today with two sample teams, a submitted result and an active claim](site/assets/screenshots/today.png)
 
 Read the [agent quickstart](docs/agent-quickstart.md) for the complete handoff and upgrade procedure.
 
-Verk runs the desktop UI and API on your computer. Sign in with Google, paste a direct PostgreSQL URL and an S3 bucket URL, and authorize the bucket once. Choose **Remember my workspace across devices** to open it on another trusted computer with just the same Google account. Otherwise, enter both URLs on each new computer. Changes go straight to the same database. A working connection is required.
+### Try a feature from plan to review
+
+In a connected workspace, create an issue with unchecked Markdown tasks such as “Add the export endpoint” and “Test duplicate exports.” Open **Session & decisions → Task plans → Draft task plan**. Edit the acceptance criteria and dependencies, then save the draft. A signed-in administrator can review the proposed work and create the subtasks together.
+
+After an agent submits work, **Session & decisions → Sessions** shows the reported outcome, progress, checks, risks and review feedback. Promote a finding to a decision and explain why it matters. **Documents → Product memory** shows the team's decisions and proposed changes. A future session can read the current guidance through MCP.
+
+Verk runs the desktop UI and API on your computer. For a connected workspace, sign in with Google, paste a direct PostgreSQL URL and an S3 bucket URL, and authorize the bucket once. Choose **Remember my workspace across devices** to open it on another trusted computer with just the same Google account. Otherwise, enter both URLs on each new computer. Changes go straight to the same database. The connected workspace needs a working connection. Device tasks stay separate until you choose to copy one into a team.
 
 [Setup, privacy, recovery and developer instructions](docs/cloud.md) · [Storage decision](docs/decisions/0029-personal-postgres.md)
 

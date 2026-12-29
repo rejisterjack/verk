@@ -1,6 +1,7 @@
 import {locale as regionalLocale} from "../lib/localization";
 import { CycleCapacity } from "../components/CycleCapacity";
 import { DocInspector, type KnowledgeDoc } from "../components/DocInspector";
+import { ProductMemory } from "../components/ProductMemory";
 import { openDocument } from "../lib/collaboration";
 import { CreateDialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
@@ -283,6 +284,9 @@ export function DocsPage() {
 
   return (
     <div className="doc-layout flex h-full overflow-hidden">
+      {team.role !== "GUEST" && params.get("memory") === "1" && (
+        <ProductMemory team={team} onClose={() => setParams(prev => { prev.delete("memory"); return prev; }, { replace: true })} />
+      )}
       {/* Sidebar Document List */}
       <aside className="flex w-64 shrink-0 flex-col border-r border-separator bg-surface/60">
         <div className="border-b border-separator p-3">
@@ -290,6 +294,11 @@ export function DocsPage() {
             <IconDocs className="text-muted" size={14} />
             <h1 className="text-[13px] font-semibold text-foreground">Documents</h1>
           </div>
+          {team.role !== "GUEST" && (
+            <Button className="mt-2 w-full" onClick={() => setParams(prev => { prev.set("memory", "1"); return prev; })}>
+              Product memory
+            </Button>
+          )}
           <form
             className="mt-2.5 space-y-1.5"
             onSubmit={(e: FormEvent) => {

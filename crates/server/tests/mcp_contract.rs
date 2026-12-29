@@ -539,6 +539,7 @@ async fn lease_receipts_are_private_and_mcp_work_requires_interactive_review() {
     assert_eq!(missing["result"]["isError"], true);
     let submitted=run("submit_result",json!({
         "issue":id,"summary":"Implemented backoff","claimToken":token,"complete":true,"tests":"3 passed",
+        "testStatus":"passed","typecheckStatus":"passed","commit":"c".repeat(40),"branch":"fix/backoff",
         "resultUrl":"https://example.invalid/pull/42","idempotencyKey":"one-result"
     })).await;
     let result = &submitted["result"]["structuredContent"];

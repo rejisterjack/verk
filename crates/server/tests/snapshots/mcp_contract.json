@@ -1516,6 +1516,30 @@
     {
       "annotations": {
         "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get acceptance policy"
+      },
+      "description": "Read team acceptance gates. Agent-reported status and connector-verified CI are distinct.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_acceptance_policy",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Get acceptance policy",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
         "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": false,
@@ -1527,6 +1551,12 @@
         "properties": {
           "agentName": {
             "type": "string"
+          },
+          "expectedContextHash": {
+            "type": "string"
+          },
+          "expectedRevision": {
+            "type": "integer"
           },
           "idempotencyKey": {
             "description": "Deduplicates retries of this write with the same arguments.",
@@ -1663,12 +1693,34 @@
             "description": "Deprecated and ignored. All submissions require human review.",
             "type": "boolean"
           },
+          "costMicros": {
+            "description": "Reported cost in millionths of a US dollar.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "docsStatus": {
+            "enum": [
+              "passed",
+              "failed",
+              "skipped",
+              "unverified"
+            ],
+            "type": "string"
+          },
           "idempotencyKey": {
             "description": "Deduplicates retries of this write with the same arguments.",
             "type": "string"
           },
+          "inputTokens": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "issue": {
             "type": "string"
+          },
+          "outputTokens": {
+            "minimum": 0,
+            "type": "integer"
           },
           "resultUrl": {
             "type": "string"
@@ -1679,7 +1731,32 @@
           "summary": {
             "type": "string"
           },
+          "testStatus": {
+            "enum": [
+              "passed",
+              "failed",
+              "skipped",
+              "unverified"
+            ],
+            "type": "string"
+          },
           "tests": {
+            "type": "string"
+          },
+          "typecheckStatus": {
+            "enum": [
+              "passed",
+              "failed",
+              "skipped",
+              "unverified"
+            ],
+            "type": "string"
+          },
+          "workKind": {
+            "enum": [
+              "code",
+              "non_code"
+            ],
             "type": "string"
           }
         },
@@ -1695,6 +1772,149 @@
         "type": "object"
       },
       "title": "Submit result",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List memory"
+      },
+      "description": "Read product decisions, conflicting proposals, session recaps and plans. Pass issue for the applicable workspace and project memory and this issue's sessions.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_memory",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "List memory",
+      "toolsets": [
+        "full",
+        "readonly"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Propose decision"
+      },
+      "description": "Propose a product decision for human review. Use the same topic for replacements. Optional resultId identifies source evidence and expiresAt sets an ISO date for temporary constraints.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "component": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": "string"
+          },
+          "resultId": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue",
+          "topic",
+          "statement",
+          "rationale",
+          "component"
+        ],
+        "type": "object"
+      },
+      "name": "propose_decision",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Propose decision",
+      "toolsets": [
+        "full"
+      ]
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Propose plan"
+      },
+      "description": "Propose up to 12 subtasks for human review. Each dependsOn entry is the one-based number of an earlier step. No tasks are created until approval.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Deduplicates retries of this write with the same arguments.",
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "properties": {
+                "dependsOn": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "title",
+                "description"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "issue",
+          "steps"
+        ],
+        "type": "object"
+      },
+      "name": "propose_plan",
+      "outputSchema": {
+        "type": "object"
+      },
+      "title": "Propose plan",
       "toolsets": [
         "full"
       ]
@@ -2114,8 +2334,8 @@
   ],
   "toolsetCounts": {
     "core": 10,
-    "full": 59,
+    "full": 63,
     "linear": 18,
-    "readonly": 33
+    "readonly": 35
   }
 }

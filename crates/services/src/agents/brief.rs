@@ -42,7 +42,7 @@ pub(super) fn fit(mut md: String, items: &mut [SnapshotItem], budget: i64) -> St
     for (i, source) in items.iter().enumerate() {
         let share = match source.source_type.as_str() {
             "issue" if i == 0 => budget / 3,
-            "decision" | "result" | "claim" => budget / 6,
+            "decision" | "memory" | "result" | "claim" => budget / 6,
             _ => budget / 12,
         };
         let take = remaining.min(source.token_estimate).min(share);
@@ -120,6 +120,64 @@ pub(super) async fn documents(
         entry.elided = shortened;
         items.push(entry);
         if items.len() == 4 {
+            break;
+        }
+    }
+    Ok(items)
+}
+
+pub(super) async fn memory(
+    db: &Database,
+    actor: &TeamActor,
+    issue: Option<&IssueDto>,
+    project: Option<&str>,
+) -> DomainResult<Vec<SnapshotItem>> {
+    let rows = crate::memory::decisions(db, actor, issue).await?;
+    let mut items = Vec::new();
+    for d in rows.iter().filter(|d| d["status"] == "accepted") {
+        if issue.is_none() && d["projectId"].as_str().is_some_and(|p| Some(p) != project) {
+            continue;
+        }
+        let value = |key: &str| d[key].as_str().unwrap_or_default();
+        let expiry = d["expiresAt"]
+            .as_i64()
+            .map(|ms| format!(" · expires {}", ms_to_iso(ms)))
+            .unwrap_or_default();
+        let conflicting = rows
+            .iter()
+            .any(|other| other["conflictId"] == d["id"] && other["stale"] == false);
+        let status = if d["stale"] == true {
+            format!(
+                "Expired constraint · {}. Ask the developer to reconfirm. Do not use this as a requirement.",
+                value("topic")
+            )
+        } else {
+            let warning = if conflicting {
+                "\nAn alternative is pending review. Resolve the conflict with the developer before changing this behavior."
+            } else {
+                ""
+            };
+            format!(
+                "Accepted decision · {}\n{}\nRationale: {}{warning}",
+                value("topic"),
+                value("statement"),
+                value("rationale")
+            )
+        };
+        let body = format!(
+            "### {status}\nComponent: {} · source {} · reviewed {}{expiry}",
+            value("component"),
+            value("identifier"),
+            ms_to_iso(d["reviewedAt"].as_i64().unwrap_or_default())
+        );
+        items.push(item(
+            "memory",
+            value("id"),
+            Some(d["revision"].to_string()),
+            "product decision",
+            body,
+        ));
+        if items.len() == 24 {
             break;
         }
     }
@@ -328,6 +386,7 @@ pub(super) async fn create(
             }
         }
     }
+    items.extend(memory(db, actor, Some(&issue), None).await?);
     let mut previous = handoffs(db, actor, &issue).await?;
     let split = previous
         .iter()

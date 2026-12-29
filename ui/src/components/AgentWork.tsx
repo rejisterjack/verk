@@ -5,7 +5,10 @@ import { apiFetch, invokeTauri, type Team, userMessage } from "../lib/api";
 import {
   type AgentClaim,
   type AgentResult,
+  changedRequirements,
+  failedChecks,
   invalidateAgentWork,
+  usageSummary,
   resultLink,
   resultStatus,
 } from "../lib/agentResults";
@@ -38,6 +41,11 @@ export function ClaimRow({ team, claim, actions }: { team: Team; claim: AgentCla
             · Expires {formatRelativeTime(claim.leaseExpiresAt)}
           </time>
         </div>
+        {claim.contextChanged && <p className="mt-1 text-[12px] text-warning">
+          Requirements changed. Release the claim and read the latest brief before resuming.
+        </p>}
+        {claim.blocked && <p className="mt-1 text-[12px] text-warning">Blocked by a dependency.</p>}
+        {claim.overrideReason && <p className="mt-1 text-[12px]">Claim exception · {claim.overrideReason}</p>}
         {claim.note && <p className="mt-1 whitespace-pre-wrap text-[12px]">{claim.note}</p>}
       </div>
       {actions}
@@ -49,9 +57,13 @@ function Evidence({ result }: { result: AgentResult }) {
   const url = resultLink(result.resultUrl);
   const reportError = useReportError();
   const rows = [
+    ["Work", result.workKind === "non_code" ? "Non-code" : "Code"],
     ["Branch", result.branch],
     ["Commit", result.commit],
-    ["Tests", result.tests],
+    ["Tests", [result.testStatus, result.tests].filter(Boolean).join(" · ")],
+    ["Type check", result.typecheckStatus],
+    ["Documentation", result.docsStatus],
+    ["Usage", usageSummary(result)],
     ["Risks", result.risks],
   ];
   return (
@@ -71,6 +83,16 @@ function Evidence({ result }: { result: AgentResult }) {
           </div>
         ))}
       </dl>
+      <div className="flex flex-wrap items-center gap-2 border-t border-separator pt-2">
+        <span className="font-medium">Provider checks</span>
+        <Badge tone={result.ciStatus === "passed" ? "success" : result.ciStatus === "failed" ? "danger" : "neutral"}>
+          CI {result.ciStatus || "unverified"}
+        </Badge>
+        <span className="text-muted">
+          {result.ciProvider || "No matching provider evidence"}
+          {result.ciCheckedAt && " · " + new Date(result.ciCheckedAt).toLocaleString(locale)}
+        </span>
+      </div>
       {url && (
         <a
           className="inline-flex items-center gap-1 text-accent underline [overflow-wrap:anywhere]"
@@ -96,6 +118,11 @@ type ReviewDecision = "accept" | "request_changes";
 
 function ReviewActions({ team, result }: { team: Team; result: AgentResult }) {
   const [note, setNote] = useState("");
+  const [exception, setException] = useState("");
+  const stale = changedRequirements(result);
+  const failures = result.gateFailures ?? [];
+  const override = failures.length > 0;
+  const preventAcceptance = stale || (override && !result.canOverride);
   const [action, setAction] = useState<ReviewDecision | null>(null);
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -103,7 +130,9 @@ function ReviewActions({ team, result }: { team: Team; result: AgentResult }) {
     mutationFn: (decision: ReviewDecision) =>
       apiFetch(`/api/teams/${team.id}/agent/results/${result.id}/review`, {
         method: "POST",
-        body: JSON.stringify({ decision, note: note.trim() }),
+        body: JSON.stringify({ decision, note: note.trim(),
+          ...(decision === "accept" && override ? { overrideReason: exception.trim() } : {}),
+        }),
       }),
     onSuccess: (_, decision) => {
       toast({
@@ -114,23 +143,40 @@ function ReviewActions({ team, result }: { team: Team; result: AgentResult }) {
     onSettled: () => invalidateAgentWork(qc, team.id),
     onError: () => { /* Preserve the review text and display the error in context. */ },
   });
-  if (!result.canReview) return <p className="text-muted">An administrator must review this submission.</p>;
+
   const accepting = action === "accept";
+  const ready = accepting ? !preventAcceptance && (!override || !!exception.trim()) : !!note.trim();
   return (
     <div className="space-y-2 text-[12px]">
-      {result.stale && (
-        <p className="text-warning">The issue changed after submission. Request a fresh result before accepting.</p>
+      {override && (
+        <div className="rounded-md bg-warning-soft p-2 text-warning-soft-foreground">
+          <p className="font-medium">Review requirements unmet</p>
+          <ul className="ml-4 list-disc">{failures.map(failure => <li key={failure}>{failure}</li>)}</ul>
+        </div>
       )}
-      {!action || (accepting && result.stale) ? (
+      {stale && (
+        <p className="text-warning">Requirements changed after submission. Request a fresh result before accepting.</p>
+      )}
+      {!result.canReview ? <p className="text-muted">An administrator must review this submission.</p> :
+       !action || (accepting && preventAcceptance) ? (
         <div className="flex flex-wrap gap-2">
-          <Button variant="primary" disabled={result.stale} onClick={() => setAction("accept")}>Accept</Button>
+          <Button variant={override ? "secondary" : "primary"} disabled={preventAcceptance} onClick={() => setAction("accept")}>
+            {override && result.canOverride ? "Review exception" : "Accept"}
+          </Button>
           <Button onClick={() => setAction("request_changes")}>Request changes</Button>
         </div>
       ) : (
         <form className="space-y-2" onSubmit={(event) => {
           event.preventDefault();
-          if (!review.isPending && (accepting || note.trim())) review.mutate(action);
+          if (!review.isPending && !review.isSuccess && ready) review.mutate(action);
         }}>
+          {accepting && override && (
+            <label className="block space-y-1">
+              <span className="font-medium">Why is it safe to override these checks?</span>
+              <textarea required rows={3} maxLength={1000} value={exception} onChange={e => setException(e.target.value)}
+                className="block w-full rounded-md border border-separator bg-field-background p-2 text-[13px]" />
+            </label>
+          )}
           <label className="block space-y-1">
             <span className="font-medium">{accepting ? "Review note (optional)" : "What should the agent change?"}</span>
             <textarea
@@ -144,10 +190,10 @@ function ReviewActions({ team, result }: { team: Team; result: AgentResult }) {
           </label>
           {review.isError && <p role="alert" className="text-danger">{userMessage(review.error)}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" variant="primary" loading={review.isPending} disabled={!accepting && !note.trim()}>
-              {accepting ? "Accept and mark done" : "Send feedback"}
+            <Button type="submit" variant="primary" loading={review.isPending} disabled={!ready || review.isSuccess}>
+              {accepting ? (override ? "Override and mark done" : "Accept and mark done") : "Send feedback"}
             </Button>
-            <Button disabled={review.isPending} onClick={() => { review.reset(); setAction(null); }}>Cancel</Button>
+            <Button disabled={review.isPending} onClick={() => { review.reset(); setAction(null); setException(""); }}>Cancel</Button>
           </div>
         </form>
       )}
@@ -175,6 +221,8 @@ export function AgentResultCard({
           {resultStatus[result.status]}
         </Badge>
       </div>
+      {failedChecks(result) && <Badge tone="danger">Checks failed</Badge>}
+      {result.overrideReason && <p className="text-[12px] text-warning">Review exception · {result.overrideReason}</p>}
       <p className="whitespace-pre-wrap">{result.summary}</p>
       {pending ? (
         <>

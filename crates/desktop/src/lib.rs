@@ -1,3 +1,4 @@
+mod launch;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,20 @@ use tokio::sync::oneshot;
 use tracing::{info, warn};
 use verk_services::backup::create_backup;
 use verk_services::{AppConfig, AppServices};
+
+#[tauri::command]
+async fn device_board(
+    state: State<'_, DesktopState>,
+    update: Option<verk_services::personal::Board>,
+) -> Result<serde_json::Value, String> {
+    let dir = state.config.data_dir.clone();
+    let (board, keyring) =
+        tokio::task::spawn_blocking(move || verk_services::personal::personal_board(&dir, update))
+            .await
+            .map_err(|_| "Unable to access device work")?
+            .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"board":board,"keyring":keyring}))
+}
 
 pub struct DesktopState {
     pub services: Arc<std::sync::OnceLock<AppServices>>,
@@ -1041,6 +1056,7 @@ pub fn run() {
 
     let app_res = tauri::Builder::default()
         .manage(desktop_state)
+        .manage(launch::Runner::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let deep = args.iter().find(|a| a.starts_with("verk://"));
             let route = deep
@@ -1215,6 +1231,14 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            device_board,
+            launch::repository::repository_select,
+            launch::repository::repository_list,
+            launch::repository::repository_bind,
+            launch::start_native_run,
+            launch::native_runs,
+            launch::submit_native_run,
+            launch::cancel_native_run,
             get_desktop_status,
             set_background_mode,
             set_autostart,

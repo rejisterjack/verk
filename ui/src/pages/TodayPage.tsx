@@ -1,16 +1,19 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { Link, useNavigate, useOutletContext } from "react-router-dom";
+import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { AgentResultCard, ClaimRow, IssueLink } from "../components/AgentWork";
+import {
+  NewProduct, ProductLinks, type ProductSummary, ReleaseReadiness, SinceLastVisit, UsageReport,
+} from "../components/ProductOverview";
 import { CreateDialog } from "../components/Dialog";
 import {
   IconActivity, IconAgents, IconCalendar, IconCheck, IconDocs, IconIssues,
-  IconRefresh, IconTriage, PRIORITIES, priorityLabel,
+  IconRefresh, IconTriage, IconReleases, IconInsights, PRIORITIES, priorityLabel,
 } from "../components/Icons";
 import { useReportError } from "../components/Toast";
 import { Badge, Button, PageHeader, SkeletonRows, formatRelativeTime } from "../components/UI";
-import { type AgentClaim, type AgentResult, resultStatus } from "../lib/agentResults";
-import { apiFetch, type Team } from "../lib/api";
+import { type AgentClaim, type AgentResult, changedRequirements, failedChecks, resultStatus } from "../lib/agentResults";
+import { apiFetch, type Team, type User } from "../lib/api";
 import { locale } from "../lib/localization";
 
 type Work = { id: string; number: number; title: string };
@@ -19,10 +22,11 @@ type Blocked = Work & { blockedBy: number; blockerTitle: string };
 type Finished = Work & { finishedAt: number };
 type Decision = { id: string; identifier: string; title: string; body: string; updatedAt: string };
 type Overview = {
-  issues: { open: number; blockedCount: number; ready: Ready[]; blocked: Blocked[]; done: Finished[] };
+  issues: ProductSummary & { open: number; blockedCount: number; ready: Ready[]; blocked: Blocked[]; done: Finished[] };
   claims: AgentClaim[];
   results: AgentResult[];
   decisions: Decision[];
+  memory: { pending: number; stale: number; proposals: { id: string; statement: string; identifier: string }[] } | null;
 };
 
 function teamIssue(team: Team, item: Work) {
@@ -94,7 +98,7 @@ function OverviewTable({ rows }: { rows: { team: Team; data: Overview }[] }) {
         <caption className="sr-only">Work by team</caption>
         <thead className="sticky top-0 bg-surface text-muted @max-xl:sr-only">
           <tr>
-            <th className="px-3 py-2 text-left font-medium" scope="col">Team</th>
+            <th className="px-3 py-2 text-left font-medium" scope="col">Product</th>
             {["Open issues", "Active claims", "Needs review", "Blocked"].map(label =>
               <th key={label} scope="col" className="whitespace-nowrap px-3 py-2 font-medium">{label}</th>,
             )}
@@ -142,9 +146,10 @@ const muted = "text-[12px] leading-relaxed text-muted";
 const link = "text-[12px] font-medium text-accent hover:underline";
 
 export default function TodayPage() {
-  const { team, teams } = useOutletContext<{ team: Team; teams: Team[] }>();
-  const [scope, setScope] = useState("");
-  const selectedTeam = teams.find(t => t.id === scope);
+  const { team, teams, user } = useOutletContext<{ team: Team; teams: Team[]; user: User }>();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const selectedTeam = params.get("scope") === "product" ? team : undefined;
   const target = selectedTeam ?? team;
   const selected = selectedTeam ? [selectedTeam] : teams;
   const queries = useQueries({
@@ -165,6 +170,11 @@ export default function TodayPage() {
     data.results.filter(r => r.status === "pending").map(result => ({ team, result })),
   ).sort((a, b) => Date.parse(a.result.submittedAt) - Date.parse(b.result.submittedAt));
   const active = rows.flatMap(({ team, data }) => data.claims.map(claim => ({ team, claim })));
+  const concerns = rows.filter(({ data }) => data.memory?.pending || data.memory?.stale);
+  const staleClaims = active.filter(({ claim }) => claim.contextChanged);
+  const attention = rows.flatMap(({ team, data }) => data.results
+    .filter(result => result.status === "pending" && (failedChecks(result) || changedRequirements(result) || result.gateFailures?.length))
+    .map(result => ({ team, result })));
   const blocked = rows.flatMap(({ team, data }) => data.issues.blocked.map(item => ({ team, item })));
   const blockedCount = rows.reduce((sum, row) => sum + row.data.issues.blockedCount, 0);
   const ready = rows.flatMap(({ team, data }) => data.issues.ready.map(item => ({ team, item })))
@@ -192,7 +202,7 @@ export default function TodayPage() {
   const busy = queries.some(query => query.isFetching);
   const members = rows.some(row => row.team.role !== "GUEST");
   const date = new Date().toLocaleDateString(locale, { weekday: "long", month: "long", day: "numeric" });
-  const firstRun = !totalOpen && !progress.length && !pending.length && !active.length && !decisions.length;
+  const firstRun = !concerns.length && !rows.some(row => row.data.issues.releases.length) && !totalOpen && !progress.length && !pending.length && !active.length && !decisions.length;
 
   return (
     <div className="flex h-full flex-col">
@@ -200,13 +210,17 @@ export default function TodayPage() {
         <>
           {teams.length > 1 && (
             <select className="h-7 max-w-44 rounded-md border border-separator bg-overlay px-2 text-[12px]"
-              aria-label="Show work for" value={selectedTeam?.id ?? ""} onChange={e => setScope(e.target.value)}>
-              <option value="">All teams</option>
+              aria-label="Show work for" value={selectedTeam?.id ?? ""} onChange={e => {
+                const product = teams.find(t => t.id === e.target.value);
+                navigate(product ? `/t/${product.slug}/today?scope=product` : `/t/${team.slug}/today`);
+              }}>
+              <option value="">All products</option>
               {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           )}
           <Button aria-label="Refresh today" title="Refresh today" disabled={busy}
             onClick={() => queries.forEach(query => void query.refetch())}><IconRefresh size={13} /></Button>
+          {["OWNER", "ADMIN"].includes(team.role) && <NewProduct teams={teams} />}
           {target.role !== "GUEST" && <NewIssue key={target.id} team={target} />}
         </>
       } />
@@ -215,8 +229,9 @@ export default function TodayPage() {
           <div>
             <p className="text-[12px] font-medium text-muted">{date}</p>
             <h2 className="mt-1 text-xl font-semibold tracking-tight">
-              {selectedTeam?.name ?? (teams.length > 1 ? "Across your teams" : team.name)}
+              {selectedTeam?.name ?? (teams.length > 1 ? "Across your products" : team.name)}
             </h2>
+            {target.role !== "GUEST" && <ProductLinks team={target} />}
           </div>
           {queries.map((query, i) => query.isError && (
             <div key={selected[i].id} role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-warning-soft p-3 text-[13px] text-warning-soft-foreground">
@@ -228,6 +243,34 @@ export default function TodayPage() {
           {rows.length > 0 && (
             <>
               <OverviewTable rows={rows} />
+              <SinceLastVisit rows={rows} teams={teams} userId={user.id} />
+              {(concerns.length > 0 || staleClaims.length > 0 || attention.length > 0) && (
+                <section aria-label="Needs attention" className="space-y-2 rounded-lg border border-warning/30 bg-warning-soft p-4 text-[13px] text-warning-soft-foreground">
+                  <h2 className="text-[14px] font-semibold">Needs attention</h2>
+                  {concerns.map(({ team, data }) => (
+                    <div key={team.id}>
+                      <Link className="font-medium underline" to={`/t/${team.slug}/docs?memory=1`}>
+                        {team.name} · {data.memory?.pending} proposed decisions · {data.memory?.stale} need a refresh
+                      </Link>
+                      {data.memory?.proposals.slice(0, 2).map(item => (
+                        <p key={item.id} className="mt-1 line-clamp-2">{item.identifier} · {item.statement}</p>
+                      ))}
+                    </div>
+                  ))}
+                  {staleClaims.map(({ team, claim }) => (
+                    <p key={claim.claimId}>
+                      <Link className="underline" to={`/t/${team.slug}/agents`}>{claim.identifier} · {claim.agentName}</Link>
+                      {" "}· Requirements changed during work. Release and restart with the latest brief.
+                    </p>
+                  ))}
+                  {attention.map(({ team, result }) => (
+                    <p key={result.id}>
+                      <Link className="underline" to={`/t/${team.slug}/issues?issue=${result.identifier}`}>{result.identifier} · {result.title}</Link>
+                      {" "}· {changedRequirements(result) ? "Requirements changed" : failedChecks(result) ? "Checks failed" : "Missing required evidence"}
+                    </p>
+                  ))}
+                </section>
+              )}
               {firstRun ? (
                 <section className="rounded-xl border border-separator bg-overlay p-6">
                   <h2 className="mb-2 text-[16px] font-semibold">Start with one issue</h2>
@@ -296,6 +339,9 @@ export default function TodayPage() {
                         ) : <p className={muted}>No active claims. Work appears here when an agent reserves an issue.</p>}
                       </Section>
                     )}
+                    {members && <Section title="Release readiness" icon={<IconReleases />}>
+                      <ReleaseReadiness rows={rows} />
+                    </Section>}
                     <Section title="Recent progress" icon={<IconActivity />}>
                       {progress.length ? (
                         <div className={panel}>
@@ -309,6 +355,9 @@ export default function TodayPage() {
                         </div>
                       ) : <p className={muted}>Completed issues and reviewed submissions will appear here.</p>}
                     </Section>
+                    {members && <Section title="Agent usage" icon={<IconInsights />}>
+                      <UsageReport rows={rows} />
+                    </Section>}
                     {members && (
                       <Section title="Recent decisions" icon={<IconDocs />}>
                         {decisions.length ? (

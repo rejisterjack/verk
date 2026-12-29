@@ -7,9 +7,10 @@ use serde_json::{Value, json};
 use verk_domain::{DomainError, Role, new_id, now_ms, parse_iso_to_ms};
 use verk_services::AppServices;
 use verk_services::agents::{
-    ClaimProof, Submission, claim_issue, create_context_snapshot, create_service_account,
-    get_context_snapshot, heartbeat_claim, list_claims, list_results, list_service_accounts,
-    release_claim, review_result, revoke_service_account, submit_claim_result,
+    AcceptancePolicy, ClaimOptions, ClaimProof, Submission, acceptance_policy, claim_checked,
+    context_state, create_context_snapshot, create_service_account, get_context_snapshot,
+    heartbeat_claim, list_claims, list_results, list_service_accounts, release_claim,
+    review_checked, revoke_service_account, save_acceptance_policy, submit_claim_result,
     update_service_account,
 };
 use verk_services::auth::{
@@ -1666,25 +1667,67 @@ pub async fn agent_claims_list(
     ))
 }
 
+pub async fn agent_policy(
+    State(services): State<AppServices>,
+    Path(team_id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    Ok(Json(
+        json!({"policy":acceptance_policy(&services.db,&actor).await?}),
+    ))
+}
+
+pub async fn save_agent_policy(
+    State(services): State<AppServices>,
+    Path(team_id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<AcceptancePolicy>,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
+    Ok(Json(
+        json!({"policy":save_acceptance_policy(&services.db,&actor,body).await?}),
+    ))
+}
+
+pub async fn agent_context_state(
+    State(services): State<AppServices>,
+    Path((team_id, issue_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
+    Ok(Json(context_state(&services.db, &actor, &issue_id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClaimRequest {
+    #[serde(alias = "issueId")]
+    issue: String,
+    lease_minutes: Option<i64>,
+    note: Option<String>,
+    agent_name: Option<String>,
+    expected_revision: Option<i64>,
+    expected_context_hash: Option<String>,
+    override_reason: Option<String>,
+}
+
 pub async fn agent_claims_create(
     State(services): State<AppServices>,
     Path(team_id): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    Json(body): Json<ClaimRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
-    let claim = claim_issue(
-        &services.db,
-        &actor,
-        body["issueId"]
-            .as_str()
-            .or_else(|| body["issue"].as_str())
-            .unwrap_or(""),
-        body.get("leaseMinutes").and_then(|v| v.as_i64()),
-        body.get("note").and_then(|v| v.as_str()),
-        body.get("agentName").and_then(Value::as_str),
-    )
-    .await?;
+    let options = ClaimOptions {
+        lease_minutes: body.lease_minutes,
+        note: body.note.as_deref(),
+        agent_name: body.agent_name.as_deref(),
+        expected_revision: body.expected_revision,
+        expected_context_hash: body.expected_context_hash.as_deref(),
+        override_reason: body.override_reason.as_deref(),
+    };
+    let claim = claim_checked(&services.db, &actor, &body.issue, options, None).await?;
     Ok((StatusCode::CREATED, Json(claim)))
 }
 
@@ -1762,12 +1805,13 @@ pub async fn agent_review(
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
     Ok(Json(
-        review_result(
+        review_checked(
             &services.db,
             &actor,
             &result_id,
             body["decision"].as_str().unwrap_or_default(),
             body["note"].as_str().unwrap_or_default(),
+            body["overrideReason"].as_str().unwrap_or_default(),
         )
         .await?,
     ))
