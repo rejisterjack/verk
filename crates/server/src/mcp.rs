@@ -514,10 +514,10 @@ fn all_tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "claim_issue",
-            description: "Exclusively reserve an issue. Keep the returned claimToken private for heartbeat_claim, release_claim and submit_result. Never post it to an issue.",
+            description: "Reserve an issue using revision and contextHash from a fresh issue request_context. On conflict refresh the brief and check blockers. Keep claimToken private for heartbeat_claim, release_claim and submit_result.",
             read_only: false,
             destructive: false,
-            schema: json!({"type":"object","required":["issue"],"properties":{"issue":{"type":"string"},"leaseMinutes":{"type":"integer"},"note":{"type":"string"},"agentName":{"type":"string"},"expectedRevision":{"type":"integer"},"expectedContextHash":{"type":"string"}}}),
+            schema: json!({"type":"object","required":["issue","expectedRevision","expectedContextHash"],"properties":{"issue":{"type":"string"},"leaseMinutes":{"type":"integer"},"note":{"type":"string"},"agentName":{"type":"string"},"expectedRevision":{"type":"integer","minimum":0},"expectedContextHash":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}),
         },
         ToolDef {
             name: "heartbeat_claim",
@@ -535,7 +535,7 @@ fn all_tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "submit_result",
-            description: "Submit evidence for human review. Include branch, commit, test outcomes and risks. Use an HTTPS resultUrl without credentials or query parameters.",
+            description: "Submit evidence for human review. Include branch, full commit SHA, test command and passing count or outcome, and risks. Use a clean HTTPS resultUrl. Only confirmed provider data can verify commits and CI.",
             read_only: false,
             destructive: false,
             schema: json!({"type":"object","required":["issue","summary","claimToken"],"properties":{
@@ -717,6 +717,13 @@ fn validate_tool_arguments(def: &ToolDef, args: &Value) -> Result<(), DomainErro
     if let Some(required) = schema.get("required").and_then(Value::as_array) {
         for field in required.iter().filter_map(Value::as_str) {
             if !arguments.contains_key(field) || arguments[field].is_null() {
+                if def.name == "claim_issue"
+                    && matches!(field, "expectedRevision" | "expectedContextHash")
+                {
+                    return Err(DomainError::validation(
+                        verk_services::agents::CLAIM_PREVIEW_REQUIRED,
+                    ));
+                }
                 return Err(DomainError::validation(format!(
                     "Missing required argument: {field}"
                 )));

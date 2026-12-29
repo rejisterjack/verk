@@ -191,6 +191,15 @@ pub(crate) async fn decisions(
     actor: &TeamActor,
     issue: Option<&IssueDto>,
 ) -> DomainResult<Vec<Value>> {
+    decision_rows(db, actor, issue, false).await
+}
+
+pub(crate) async fn decision_rows(
+    db: &Database,
+    actor: &TeamActor,
+    issue: Option<&IssueDto>,
+    brief: bool,
+) -> DomainResult<Vec<Value>> {
     member(actor, "issues:read")?;
     let filter = ListIssuesFilter::default();
     let mut q = issue_query(
@@ -210,6 +219,12 @@ pub(crate) async fn decisions(
             .push(")");
     }
     q.push(r#") SELECT to_jsonb(d) || jsonb_build_object(
+         'critical', d.critical=1,
+         'conflicting',EXISTS(SELECT 1 FROM available n WHERE n.id<>d.id AND lower(n.topic)=lower(d.topic)
+           AND n.status IN ('accepted','proposed') AND NOT n.expired AND n.statement<>d.statement
+           AND (n."projectId" IS NULL OR d."projectId" IS NULL OR n."projectId"=d."projectId")
+           AND n.verdict IS DISTINCT FROM 'request_changes'
+           AND (n.status='accepted' OR n."resultId" IS NOT NULL OR n.current_revision=n."sourceRevision")),
          'identifier',"#).push_bind(&actor.team_key).push(r#"::text || '-' || d.number,
          'stale', (d.status IN ('accepted','proposed') AND d.expired)
           OR (d.status='proposed' AND (d.verdict IS NOT DISTINCT FROM 'request_changes'
@@ -221,7 +236,16 @@ pub(crate) async fn decisions(
          AND d.status='proposed' AND lower(d.topic)=lower(old.topic)
          AND d."projectId" IS NOT DISTINCT FROM old."projectId"
        LEFT JOIN available previous ON previous.id=d."replacesId"
-       ORDER BY CASE d.status WHEN 'proposed' THEN 0 WHEN 'accepted' THEN 1 ELSE 2 END, d."createdAt" DESC,d.id LIMIT 500"#);
+       "#);
+    if brief {
+        q.push(
+            r#" WHERE d.status='accepted' ORDER BY d.expired, (d."issueId" IS NOT DISTINCT FROM "#,
+        )
+        .push_bind(issue.map(|i| &i.id))
+        .push(r#") DESC, d.critical DESC,d."reviewedAt" DESC,d.id LIMIT 501"#);
+    } else {
+        q.push(r#" ORDER BY CASE d.status WHEN 'proposed' THEN 0 WHEN 'accepted' THEN 1 ELSE 2 END, d."createdAt" DESC,d.id LIMIT 500"#);
+    }
     q.build_query_scalar()
         .fetch_all(db.reader())
         .await
@@ -248,12 +272,32 @@ pub async fn list(
     if let Some(issue) = &issue {
         q.push(" AND id=").push_bind(&issue.id);
     }
-    q.push(r#"), sessions AS (
+    q.push(r#"), unfinished AS (
+      SELECT h."claimId",h."teamId",h."issueId",h."agentName",h."claimedAt",h."endedAt",h.state,h.note
+      FROM "AgentClaimHistory" h JOIN visible i ON h."issueId"=i.id WHERE h."teamId"="#)
+      .push_bind(&actor.team_id).push(r#"
+      UNION ALL
+      SELECT c."claimId",c."teamId",c."issueId",c."agentName",c."claimedAt",
+          CASE WHEN c.state='active' AND c."leaseExpiresAt"<=(extract(epoch FROM statement_timestamp())*1000)::bigint
+               THEN c."leaseExpiresAt" ELSE c."updatedAt" END,
+          CASE WHEN c.state='released' THEN 'released' WHEN c."leaseExpiresAt"<=(extract(epoch FROM statement_timestamp())*1000)::bigint THEN 'expired' ELSE 'active' END,
+          c.note FROM "AgentClaim" c JOIN visible i ON i.id=c."issueId" WHERE c.state IN ('active','released') AND c.result IS NULL AND c."teamId"="#)
+      .push_bind(&actor.team_id).push(r#" ORDER BY "endedAt" DESC,"claimId" LIMIT 25
+    ), sessions AS (
       SELECT s."resultId",s."createdAt",s.progress,r."agentName",r."issueId",r.summary,r.tests,r.risks,
-           r.branch,r."commit",r."resultUrl",i.title,i.number,v.decision,v.note
+           r.branch,r."commit",r."resultUrl",i.title,i.number,v.decision,v.note,
+           r."inputTokens",r."outputTokens",r."costMicros",'submitted'::text AS state,s."resultId" AS "sessionId"
       FROM "AgentSession" s JOIN "AgentResult" r ON s."resultId"=r.id AND r."teamId"=s."teamId"
       JOIN visible i ON i.id=s."issueId" LEFT JOIN "AgentResultReview" v ON v."resultId"=s."resultId"
-      WHERE s."teamId"="#).push_bind(&actor.team_id).push(r#" ORDER BY s."createdAt" DESC LIMIT 25
+      WHERE s."teamId"="#).push_bind(&actor.team_id).push(r#"
+      UNION ALL
+      SELECT NULL,u."endedAt",coalesce((SELECT jsonb_agg(p.note ORDER BY p.at) FROM
+          (SELECT a."toValue" AS note,a."createdAt" AS at FROM "IssueActivity" a
+           WHERE a."issueId"=u."issueId" AND a.field='agentProgress' AND a."createdAt" BETWEEN u."claimedAt" AND u."endedAt"
+           ORDER BY a."createdAt" DESC LIMIT 8) p),'[]'),
+           u."agentName",u."issueId",u.note,'','','','','',i.title,i.number,NULL,NULL,NULL,NULL,NULL,u.state,u."claimId"
+      FROM unfinished u JOIN visible i ON i.id=u."issueId"
+      ORDER BY "createdAt" DESC,"sessionId" LIMIT 25
     ), plans AS (
        SELECT p.*,i.title,i.number,p."sourceRevision"<>i.revision AS stale
        FROM "TaskPlan" p JOIN visible i ON i.id=p."issueId" WHERE p."teamId"="#)
@@ -265,6 +309,30 @@ pub async fn list(
         .fetch_one(db.reader())
         .await
         .map_err(storage)?;
+    if let Some(sessions) = data["sessions"].as_array_mut() {
+        for session in sessions {
+            for field in [
+                "summary",
+                "tests",
+                "risks",
+                "note",
+                "agentName",
+                "branch",
+                "commit",
+            ] {
+                if let Some(value) = session[field].as_str() {
+                    session[field] = Value::String(redact_credentials(value));
+                }
+            }
+            if let Some(notes) = session["progress"].as_array_mut() {
+                for note in notes {
+                    if let Some(value) = note.as_str() {
+                        *note = Value::String(redact_credentials(value));
+                    }
+                }
+            }
+        }
+    }
     data["decisions"] = Value::Array(decisions);
     Ok(data)
 }
@@ -273,6 +341,8 @@ pub async fn list(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Review {
     pub action: String,
+    #[serde(default)]
+    pub critical: bool,
     pub replaces_id: Option<String>,
     #[serde(default)]
     pub note: String,
@@ -358,7 +428,7 @@ pub async fn review(
     let status = if accept { "accepted" } else { "rejected" };
     let changed = sqlx::query(
         r#"UPDATE "ProductDecision" SET status=$1,revision=revision+1,
-       "reviewedAt"=$2,"reviewerId"=$3,"reviewNote"=$4,"replacesId"=$5
+       "reviewedAt"=$2,"reviewerId"=$3,"reviewNote"=$4,"replacesId"=$5, critical=$8
        WHERE id=$6 AND "teamId"=$7 AND status='proposed' AND
        ($1='rejected' OR "expiresAt" IS NULL OR "expiresAt">$2)"#,
     )
@@ -369,6 +439,7 @@ pub async fn review(
     .bind(input.replaces_id.filter(|_| accept))
     .bind(id)
     .bind(&actor.team_id)
+    .bind(i64::from(accept && input.critical))
     .execute(tx.conn())
     .await
     .map_err(storage)?;

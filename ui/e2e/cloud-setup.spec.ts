@@ -239,6 +239,7 @@ test("device tasks survive reopening and a conflicting save preserves the draft"
     Object.defineProperty(window,"__TAURI_INTERNALS__",{value:{
       transformCallback:()=>1,unregisterCallback:()=>{},metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},
       invoke:async (command:string,args?:{update?:typeof board})=>{
+        if(command==="native_runs")return [];
         if(command!=="device_board")return null;
         if(args?.update){
           if(board.revision) throw Error("Device work changed in another window.");

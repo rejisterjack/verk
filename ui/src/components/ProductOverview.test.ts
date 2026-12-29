@@ -10,6 +10,9 @@ const candidate = {
   failed: 0,
   exceptions: 0,
   targetDate: null,
+  partial: false,
+  holdCount: 0,
+  holds: [],
 };
 
 it("requires approved evidence on every completed task before release review", () => {
@@ -20,6 +23,8 @@ it("requires approved evidence on every completed task before release review", (
     { verified: 4 },
     { failed: 1 },
     { exceptions: 1 },
+    { partial: true },
+    { holdCount: 1 },
   ]) {
     expect(releaseReadiness({ ...candidate, ...incomplete }).tone).not.toBe("success");
   }

@@ -460,7 +460,7 @@ export function OnboardingPage() {
       } catch {
         // Never block workspace onboarding for a GitHub check failure.
       }
-      navigate(`/t/${res.team.slug}/issues`);
+      navigate(`/t/${res.team.slug}/${"__TAURI_INTERNALS__" in window ? "today" : "issues"}`);
     } catch (err) {
       setError(userMessage(err, "Failed to create team"));
     } finally {
@@ -481,8 +481,8 @@ export function OnboardingPage() {
         <GitHubIntegrationPanel
           team={createdTeam}
           compactOnboarding
-          onSkipOnboarding={() => navigate(`/t/${createdTeam.slug}/issues`)}
-          onFinishOnboarding={() => navigate(`/t/${createdTeam.slug}/issues`)}
+          onSkipOnboarding={() => navigate(`/t/${createdTeam.slug}/${"__TAURI_INTERNALS__" in window ? "today" : "issues"}`)}
+          onFinishOnboarding={() => navigate(`/t/${createdTeam.slug}/${"__TAURI_INTERNALS__" in window ? "today" : "issues"}`)}
         />
       </AuthShell>
     );

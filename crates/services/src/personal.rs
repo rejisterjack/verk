@@ -16,18 +16,18 @@ pub struct Board {
     pub revision: i64,
     pub items: Vec<Task>,
 }
-#[derive(Deserialize, Serialize, Clone)]
+#[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Task {
-    id: String,
-    product: String,
-    title: String,
-    details: String,
-    checks: String,
-    decisions: String,
-    priority: String,
-    status: String,
-    updated_at: i64,
+    pub id: String,
+    pub product: String,
+    pub title: String,
+    pub details: String,
+    pub checks: String,
+    pub decisions: String,
+    pub priority: String,
+    pub status: String,
+    pub updated_at: i64,
 }
 
 impl Board {

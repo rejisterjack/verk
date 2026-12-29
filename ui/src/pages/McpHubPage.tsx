@@ -308,6 +308,19 @@ export function McpHubPage() {
 
       <div className="verk-scroll-thin flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-5xl space-y-6">
+          <section aria-label="Agent setup" className="space-y-2">
+            <h2 className="text-[16px] font-semibold">Work with an agent in {team.name}</h2>
+            <p className="text-[13px] text-muted">
+              {"__TAURI_INTERNALS__" in window && ["ADMIN","OWNER"].includes(team.role)
+                ? "Choose a repository below to run Codex directly from an issue. To use an editor instead, install its configuration and approve access in Verk."
+                : "Choose your editor, install the configuration and approve access in Verk."}
+            </p>
+            <p className="text-[13px]">
+              {lastUsed?.lastUsedAt ? "Last editor activity · " + lastUsed.appName + " · " + formatRelativeTime(lastUsed.lastUsedAt)
+                : "Run Test MCP to check this workspace. Ask your editor to call whoami and verify the team."}
+              {" "}<Link className="font-medium text-accent underline" to={`/t/${team.slug}/today`}>Choose a task in Today</Link>
+            </p>
+          </section>
           <RepositoryPanel team={team} />
           {/* 1. Live Server Status & Endpoints */}
           <section className="rounded-xl border border-separator bg-surface p-5">
@@ -315,16 +328,15 @@ export function McpHubPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-[15px] font-semibold text-foreground">
-                    Local Streamable HTTP MCP Server
+                    Team connection
                   </h2>
                   <Badge tone="success">OAuth 2.1 + PKCE</Badge>
                   <Badge tone="accent">Zero API keys</Badge>
                 </div>
                 {connectedAppsQ.data && <p className="mt-2 text-[12px]">{lastUsed?.lastUsedAt ? "Last OAuth activity · " + lastUsed.appName + " · " + formatRelativeTime(lastUsed.lastUsedAt) : "No editor OAuth activity recorded for this team."}</p>}
                 <p className="mt-1 text-[12px] text-muted">
-                  AI agents on this machine connect directly to your local Verk workspace for{" "}
-                  <span className="font-medium text-foreground">{team.name}</span>. When an agent
-                  clicks Connect, Verk opens an approval prompt — no manual API keys required.
+                  Use this local endpoint for{" "}
+                  <span className="font-medium text-foreground">{team.name}</span>. Keep Verk open while your editor works.
                 </p>
               </div>
               {probeState && (
@@ -577,50 +589,9 @@ export function McpHubPage() {
             </div>
           </section>
 
-          {/* 5. Solo Developer + AI Agent Quickstart Guide */}
-          <section className="rounded-xl border border-separator bg-surface p-5">
-            <h2 className="text-[15px] font-semibold text-foreground">
-              Solo Developer + AI Agent Workflow Guide
-            </h2>
-            <div className="mt-3 grid gap-3 md:grid-cols-4">
-              {[
-                {
-                  step: "1",
-                  title: "Install MCP Config",
-                  body: "Click Install & Connect above for Cursor, Claude, Codex, VS Code, Windsurf, or PostQode.",
-                },
-                {
-                  step: "2",
-                  title: "Approve in Verk",
-                  body: "Click Authenticate in your IDE. Verk opens its local OAuth consent screen — click Approve once.",
-                },
-                {
-                  step: "3",
-                  title: "Install Verk Skill",
-                  body: "Click Install Skill (or download verk-skill.zip) so agents follow your custom board & doc rules.",
-                },
-                {
-                  step: "4",
-                  title: "Delegate & Review",
-                  body: "Agents reserve work and submit evidence. Review their results in Today.",
-                },
-              ].map((item) => (
-                <div
-                  className="rounded-lg border border-separator bg-background p-3.5"
-                  key={item.step}
-                >
-                  <div className="inline-flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-semibold text-accent-foreground">
-                    {item.step}
-                  </div>
-                  <div className="mt-2 text-[13px] font-semibold text-foreground">{item.title}</div>
-                  <p className="mt-1 text-[12px] text-muted">{item.body}</p>
-                </div>
-              ))}
-            </div>
-          </section>
-
           {/* 6. Searchable Live MCP Tool Catalog */}
-          <section className="rounded-xl border border-separator bg-surface p-5">
+          <details className="rounded-xl border border-separator bg-surface p-5">
+            <summary className="mb-2 cursor-pointer text-[14px] font-medium">Browse MCP tools and permissions</summary>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-[15px] font-semibold text-foreground">
@@ -690,7 +661,7 @@ export function McpHubPage() {
                 </div>
               ))}
             </div>
-          </section>
+          </details>
         </div>
       </div>
     </div>

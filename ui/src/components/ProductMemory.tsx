@@ -2,12 +2,14 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Team, type Issue, userMessage } from "../lib/api";
-import { invalidateAgentWork } from "../lib/agentResults";
+import { invalidateAgentWork, usageSummary, type Usage } from "../lib/agentResults";
 import { Badge, Button, CopyButton, LoadError } from "./UI";
 import { Dialog } from "./Dialog";
 
 type Decision = {
   id: string;
+  critical: boolean;
+  conflicting: boolean;
   topic: string;
   component: string;
   statement: string;
@@ -28,8 +30,10 @@ type Decision = {
   replacesId: string | null;
   replacedById: string | null;
 };
-type Session = {
-  resultId: string;
+type Session = Usage & {
+  sessionId: string;
+  state: "submitted" | "active" | "released" | "expired";
+  resultId: string | null;
   issueId: string;
   number: number;
   title: string;
@@ -83,19 +87,23 @@ function suggestedSteps(issue: Issue): Step[] {
   }));
 }
 
-function SessionCapture({ session, propose }: { session: Session; propose: (entry: Entry) => void }) {
+function SessionCapture({ session, propose, team, onClose }: {
+  session: Session; propose: (entry: Entry) => void; team: Team; onClose: () => void;
+}) {
   const state =
+    session.state !== "submitted" ? { active: "In progress", released: "Released", expired: "Lease expired" }[session.state] :
     session.decision === "accept"
       ? "Accepted"
       : session.decision === "request_changes"
         ? "Changes requested"
         : "Awaiting review";
   const notes = [
-    ["Outcome", session.summary],
+    [session.resultId ? "Outcome" : "Last update", session.summary],
     ["Progress", session.progress.join("\n")],
     ["Branch", session.branch],
     ["Commit", session.commit],
     ["Reported checks", session.tests],
+    ["Reported usage", usageSummary(session)],
     ["Risks", session.risks],
     ["Review", session.note],
   ].filter(([, value]) => value);
@@ -104,7 +112,15 @@ function SessionCapture({ session, propose }: { session: Session; propose: (entr
       <p className={caption}>
         {session.agentName} · {date(session.createdAt)} · {state}
       </p>
-      <h3 className="font-semibold">{session.title}</h3>
+      <h3 className="font-semibold">
+        <Link to={`/t/${team.slug}/issues?issue=${encodeURIComponent(session.issueId)}`} className="text-accent hover:underline" onClick={onClose}>
+          {team.key}-{session.number} · {session.title}
+        </Link>
+      </h3>
+      {session.state !== "submitted" && <p className={caption}>
+        {session.state === "active" ? "This run still holds its lease." :
+          "No submission. Review progress and check for a newer claim before resuming."}
+      </p>}
       {notes.map(([label, text]) => (
         <div key={label}>
           <p className={caption}>{label}</p>
@@ -116,13 +132,13 @@ function SessionCapture({ session, propose }: { session: Session; propose: (entr
           label="Copy recap"
           value={[session.title, state, ...notes.map(([name, text]) => `${name} · ${text}`)].join("\n")}
         />
-        {session.decision !== "request_changes" && (
+        {session.resultId && session.decision !== "request_changes" && (
           <Button
             size="xs"
             onClick={() =>
               propose({
                 issueId: session.issueId,
-                resultId: session.resultId,
+                resultId: session.resultId ?? undefined,
                 statement: session.summary.slice(0, 2400),
                 topic: "",
                 component: "",
@@ -221,6 +237,8 @@ export function ProductMemory({ team, issue, onClose }: { team: Team; issue?: Is
   const [tab, setTab] = useState<Tab>(issue ? "Sessions" : "Decisions");
   const [draft, setDraft] = useState<Entry | null>(null);
   const [planning, setPlanning] = useState(false);
+  const [component, setComponent] = useState("");
+  const [attentionOnly, setAttentionOnly] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
   const admin = team.role === "OWNER" || team.role === "ADMIN";
   const base = `/api/teams/${team.id}/memory`;
@@ -246,6 +264,11 @@ export function ProductMemory({ team, issue, onClose }: { team: Team; issue?: Is
     },
   });
   const data = query.data;
+  const needsAttention = (d: Decision) =>
+    d.status === "proposed" || (d.status === "accepted" && (d.conflicting || d.stale));
+  const decisions = (data?.decisions ?? []).filter(d =>
+    (!attentionOnly || needsAttention(d)) && d.component.toLowerCase().includes(component.trim().toLowerCase())
+  );
   const busy = mutation.isPending;
   const propose = (entry: Entry) => {
     setTab("Decisions");
@@ -281,12 +304,12 @@ export function ProductMemory({ team, issue, onClose }: { team: Team; issue?: Is
         {data && tab === "Sessions" && (
           <>
             <p className={caption}>
-              Verk collects the latest 25 submissions with their recorded progress, checks, risks and review
-              feedback.
+              The latest 25 sessions include work in progress, expired and released claims, and submitted results.
+              Usage appears when the agent reports it.
             </p>
-            {!data.sessions.length && <p>No submissions yet. Each agent submission creates a recap here.</p>}
+            {!data.sessions.length && <p>No sessions yet. A new claim starts a recap here.</p>}
             {data.sessions.map((s) => (
-              <SessionCapture key={s.resultId} session={s} propose={propose} />
+              <SessionCapture key={s.sessionId} session={s} propose={propose} team={team} onClose={onClose} />
             ))}
           </>
         )}
@@ -296,6 +319,16 @@ export function ProductMemory({ team, issue, onClose }: { team: Team; issue?: Is
               Decisions apply to the source project or the team if no project is set. Use the same topic to
               propose a replacement. Only accepted, unexpired decisions guide agents.
             </p>
+            {data.decisions.length > 0 && (
+              <div className="space-y-2 rounded-lg bg-surface p-3 text-[12px]">
+                <p>{data.decisions.filter(needsAttention).length} need review · {data.decisions.filter(d => d.stale).length} stale · {data.decisions.filter(d => d.critical && d.status === "accepted" && !d.stale).length} critical</p>
+                <input className={field} aria-label="Filter decisions by component" placeholder="Filter by component" value={component} onChange={e => setComponent(e.target.value)} />
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={attentionOnly} onChange={e => setAttentionOnly(e.target.checked)} />
+                  Only proposals, stale guidance and conflicts
+                </label>
+              </div>
+            )}
             {issue && !draft && (
               <Button
                 onClick={() =>
@@ -367,10 +400,12 @@ export function ProductMemory({ team, issue, onClose }: { team: Team; issue?: Is
               </form>
             )}
             {!data.decisions.length && !draft && <p>No decisions yet. Open an issue to propose one.</p>}
-            {data.decisions.map((d) => (
+            {Boolean(data.decisions.length) && !decisions.length && <p>No decisions match the filters.</p>}
+            {decisions.map((d) => (
               <article key={d.id} className={card}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-semibold">{d.topic}</h3>
+                  {d.critical && d.status === "accepted" && <Badge tone="accent">Critical</Badge>}
                   <Badge tone={d.stale ? "warning" : d.status === "accepted" ? "success" : "neutral"}>
                     {d.stale ? "Needs refresh" : d.status}
                   </Badge>
@@ -403,6 +438,11 @@ export function ProductMemory({ team, issue, onClose }: { team: Team; issue?: Is
                     Existing decision on this topic · {d.conflictStatement}
                   </p>
                 )}
+                {!d.conflictId && d.conflicting && !d.stale && (d.status === "accepted" || d.status === "proposed") && (
+                  <p className="rounded-md bg-warning-soft p-2 text-warning-soft-foreground">
+                    Another proposal or decision differs on this topic. Check the source and scope before relying on it.
+                  </p>
+                )}
                 {d.stale && (
                   <p className={caption}>
                     The source changed or this constraint expired. It is excluded from active guidance.
@@ -423,11 +463,16 @@ export function ProductMemory({ team, issue, onClose }: { team: Team; issue?: Is
                           body: {
                             action: "accept",
                             replacesId: d.conflictId,
+                            critical: new FormData(e.currentTarget).has("critical"),
                             note: new FormData(e.currentTarget).get("note"),
                           },
                         });
                       }}
                     >
+                      <label className="flex items-start gap-2">
+                        <input name="critical" type="checkbox" />
+                        Critical requirement for all applicable issues. Changes require agents to refresh their context.
+                      </label>
                       <label>
                         Review note
                         <input className={field} name="note" maxLength={1200} />

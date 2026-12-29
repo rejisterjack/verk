@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { expect, it } from "vitest";
 import type { Team } from "../lib/api";
 import { type AgentResult, resultLink } from "../lib/agentResults";
-import { AgentResultCard } from "./AgentWork";
+import { AgentResultCard, ReviewRow } from "./AgentWork";
 
 const team: Team = {
   id: "team", name: "Delivery", slug: "delivery", key: "WEB", role: "OWNER", workspaceId: "space",
@@ -87,4 +87,25 @@ it("distinguishes missing evidence from zero cost", () => {
   render(resultView({ ...submission, costMicros: 0, inputTokens: 201 }));
   expect(screen.getByText(/201 input tokens/)).toHaveTextContent("0.00");
   expect(screen.getByText("CI unverified")).toBeVisible();
+});
+
+it("loads the evidence on demand and retains a collapsed reviewer's draft", () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <ReviewRow team={team} result={{ ...submission, commitVerified: true }} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const toggle = screen.getByRole("button", { name: "Review evidence for WEB-1" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Commit verified")).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(screen.getByText("Commit verified")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Retry redeliveries" } });
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(screen.getByRole("textbox")).toHaveValue("Retry redeliveries");
 });

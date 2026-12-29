@@ -508,7 +508,27 @@ async fn lease_receipts_are_private_and_mcp_work_requires_interactive_review() {
     )
     .await;
     let id = &issue["result"]["structuredContent"]["id"];
-    let args = json!({"issue":id,"agentName":"Test runner","idempotencyKey":"unique-execution-id"});
+    let brief = run("request_context", json!({"kind":"issue","targetId":id})).await;
+    let preview = &brief["result"]["structuredContent"];
+    let path = format!("/api/teams/{team}/agent/claims");
+    for invalid in [
+        json!({"issue":id}),
+        json!({"issue":id,"expectedRevision":preview["revision"]}),
+        json!({"issue":id,"expectedContextHash":preview["contextHash"]}),
+    ] {
+        let missing = run("claim_issue", invalid.clone()).await;
+        assert_eq!(missing["result"]["isError"], true);
+        assert!(missing.to_string().contains("request_context"));
+        let (status, _, error) = request(&app, "POST", &path, Some(&cookie), Some(invalid)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(error.contains("expectedContextHash"));
+    }
+    let stale = json!({"issue":id,"expectedRevision":preview["revision"],"expectedContextHash":"a".repeat(64)});
+    let (status, _, error) = request(&app, "POST", &path, Some(&cookie), Some(stale.clone())).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(error.contains("Refresh your preview"));
+    assert_eq!(run("claim_issue", stale).await["result"]["isError"], true);
+    let args = json!({"issue":id,"agentName":"Test runner","idempotencyKey":"unique-execution-id","expectedRevision":preview["revision"],"expectedContextHash":preview["contextHash"]});
     let claim = run("claim_issue", args.clone()).await;
     let token = claim["result"]["structuredContent"]["claimToken"]
         .as_str()
@@ -529,7 +549,9 @@ async fn lease_receipts_are_private_and_mcp_work_requires_interactive_review() {
             .to_string()
             .contains(token)
     );
-    let duplicate = run("claim_issue", json!({"issue":id})).await;
+    let active = run("request_context", json!({"kind":"issue","targetId":id})).await;
+    let active = &active["result"]["structuredContent"];
+    let duplicate = run("claim_issue", json!({"issue":id,"expectedRevision":active["revision"],"expectedContextHash":active["contextHash"]})).await;
     assert_eq!(duplicate["result"]["isError"], true);
     let missing = run(
         "submit_result",
@@ -570,6 +592,15 @@ async fn lease_receipts_are_private_and_mcp_work_requires_interactive_review() {
         &format!("{path}/{result_id}/review"),
         Some(&cookie),
         Some(json!({"decision":"accept"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _, _) = request(
+        &app,
+        "POST",
+        &format!("{path}/{result_id}/review"),
+        Some(&cookie),
+        Some(json!({"decision":"accept","overrideReason":"I verified the branch locally."})),
     )
     .await;
     assert_eq!(status, StatusCode::OK);

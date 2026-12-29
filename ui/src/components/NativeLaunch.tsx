@@ -5,23 +5,18 @@ import { invalidateAgentWork } from "../lib/agentResults";
 import { Button, CopyButton } from "./UI";
 
 type Repo = { id: string; root: string; name: string; head: string; brief: string };
-type Run = {
-  id: string;
-  issue: string;
-  branch: string;
-  path: string;
-  status: string;
-  detail: string;
-  report?: string;
-  overlaps: string[];
-  files: string[];
-};
-const canRun = (team: Team) => "__TAURI_INTERNALS__" in window && ["OWNER", "ADMIN"].includes(team.role);
+import { ModelField, RunInspector, type Run } from "./RunInspector";
+const canRun = (team?: Team) =>
+  "__TAURI_INTERNALS__" in window && (!team || ["OWNER", "ADMIN"].includes(team.role));
+const recoverable = (run: Run) =>
+  !!run.path &&
+  !run.trace?.reviewing &&
+  ["Stopped", "Failed", "Interrupted", "Local review", "In review"].includes(run.status);
 const field =
   "min-w-0 max-w-full rounded-md border border-separator bg-background p-1.5 text-[12px] text-foreground";
 const problem = (e: unknown) => (e instanceof Error ? e.message : String(e));
-async function native<T>(command: string, team: Team, args: Record<string, unknown> = {}) {
-  const data = await invokeTauri<T>(command, { teamId: team.id, ...args });
+async function native<T>(command: string, team: Team | undefined, args: Record<string, unknown> = {}) {
+  const data = await invokeTauri<T>(command, { teamId: team?.id, ...args });
   if (data == null) throw Error("Desktop action unavailable.");
   return data;
 }
@@ -166,20 +161,38 @@ export function RepositoryPanel({ team }: { team: Team }) {
   );
 }
 
-export function NativeRuns({ team, issue }: { team: Team; issue?: Issue }) {
-  const qc = useQueryClient();
-  const runs = useQuery({
-    queryKey: ["native-runs", team.id],
+function useRuns(team?: Team) {
+  return useQuery({
+    queryKey: ["native-runs", team?.id ?? "device"],
     queryFn: () => native<Run[]>("native_runs", team),
     enabled: canRun(team),
     retry: false,
     refetchInterval: (q) =>
-      q.state.data?.some((r) => ["Running", "Inspect changes", "Submitting"].includes(r.status)) ? 2500 : 15000,
+      q.state.data?.some(
+        (r) => r.trace?.reviewing || ["Running", "Inspect changes", "Submitting"].includes(r.status),
+      )
+        ? 2500
+        : 15000,
   });
+}
+export function NativeRuns({
+  team,
+  issue,
+  deviceId,
+  onResume,
+}: {
+  team?: Team;
+  issue?: Issue;
+  deviceId?: string;
+  onResume?: (id: string) => void;
+}) {
+  const qc = useQueryClient();
+  const runs = useRuns(team);
+  const [expanded, setExpanded] = useState(false);
   const states = runs.data?.map((r) => r.id + r.status).join(",");
   useEffect(() => {
-    if (states) invalidateAgentWork(qc, team.id);
-  }, [states, qc, team.id]);
+    if (states && team) invalidateAgentWork(qc, team.id);
+  }, [states, qc, team?.id]);
   const [links, setLinks] = useState<Record<string, string>>({});
   const send = useMutation({
     mutationFn: (runId: string) =>
@@ -191,30 +204,34 @@ export function NativeRuns({ team, issue }: { team: Team; issue?: Issue }) {
     onSuccess: () => void runs.refetch(),
   });
   if (!canRun(team)) return null;
-  const visible = runs.data?.filter((r) => !issue || r.issue === issue.id);
-  if (!visible?.length && !runs.error) return null;
+  const visible = runs.data?.filter((r) => (deviceId ? r.issue === deviceId : !issue || r.issue === issue.id));
+  if (!visible?.length && !runs.error)
+    return !team && !deviceId ? (
+      <p role="status">{runs.isPending ? "Loading history…" : "No local runs yet."}</p>
+    ) : null;
   return (
     <section className="space-y-2 text-[12px]">
-      {!issue && <h2 className="font-semibold">Local Codex runs · this session</h2>}
+      {!issue && <h2 className="font-semibold">Local Codex runs · this device</h2>}
       {(runs.error || cancel.error || send.error) && (
         <p role="alert" className="text-danger">
           {problem(runs.error || cancel.error || send.error)}
         </p>
       )}
-      {visible?.map((run) => (
+      {visible?.slice(0, expanded ? undefined : 5).map((run) => (
         <div key={run.id} className="space-y-1 rounded-lg border border-separator bg-surface p-3">
           <div className="flex flex-wrap items-center gap-2">
+            {run.trace?.label && <span className="break-all">{run.trace.label}</span>}
             <strong>{run.status}</strong>
             <code className="mr-auto break-all">{run.branch}</code>
-            {["Running", "Inspect changes"].includes(run.status) && (
+            {(run.trace?.reviewing || ["Running", "Inspect changes"].includes(run.status)) && (
               <Button size="sm" loading={cancel.isPending} onClick={() => cancel.mutate(run.id)}>
-                Stop run
+                {run.trace?.reviewing ? "Stop review" : "Stop run"}
               </Button>
             )}
             {run.path && <CopyButton size="sm" value={run.path} label="Copy worktree path" />}
           </div>
           <p>{run.detail}</p>
-          {run.report && run.status === "Inspect changes" && (
+          {team && run.report && run.status === "Inspect changes" && (
             <>
               <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-background p-2">
                 {run.report}
@@ -230,6 +247,7 @@ export function NativeRuns({ team, issue }: { team: Team; issue?: Issue }) {
                 />
                 <Button
                   size="sm"
+                  disabled={run.trace?.reviewing}
                   loading={send.isPending}
                   onClick={() => {
                     if (
@@ -252,22 +270,51 @@ export function NativeRuns({ team, issue }: { team: Team; issue?: Issue }) {
               Also changed in another worktree · {run.overlaps.join(", ")}
             </p>
           )}
-          {!!run.files.length && (
-            <details>
-              <summary className="cursor-pointer">{run.files.length} changed files</summary>
-              <pre className="whitespace-pre-wrap break-all">{run.files.join("\n")}</pre>
-            </details>
+          {run.trace && (
+            <RunInspector
+              key={run.trace.startedAt}
+              run={run}
+              teamId={team?.id}
+              refresh={() => void runs.refetch()}
+            />
+          )}
+          {onResume && recoverable(run) && (
+            <Button size="sm" onClick={() => onResume(run.id)}>
+              Resume worktree
+            </Button>
           )}
         </div>
       ))}
+      {visible && visible.length > 5 && (
+        <Button size="sm" onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Show latest" : "All " + visible.length + " runs"}
+        </Button>
+      )}
     </section>
   );
 }
 
-export function NativeLaunch({ team, issue, onStart }: { team: Team; issue: Issue; onStart: () => void }) {
+export function NativeLaunch({
+  team,
+  issue,
+  onStart,
+  contextHash,
+  tokenBudget,
+  contentHash,
+}: {
+  tokenBudget: number;
+  contentHash?: string;
+  contextHash: string;
+  team: Team;
+  issue: Issue;
+  onStart: () => void;
+}) {
   const repos = useRepos(team);
   const qc = useQueryClient();
   const [selected, setSelected] = useState("");
+  const [model, setModel] = useState("");
+  const [resume, setResume] = useState("");
+  const previous = useRuns(team).data?.filter((r) => r.issue === issue.id && recoverable(r)) ?? [];
   const options = repos.data?.repos.filter((r) => r.head) ?? [];
   const repo = options.find((r) => r.id === selected) ?? options[0];
   const run = useMutation({
@@ -276,6 +323,11 @@ export function NativeLaunch({ team, issue, onStart }: { team: Team; issue: Issu
         repoId: repo?.id,
         issueId: issue.id,
         revision: issue.revision,
+        contextHash,
+        tokenBudget,
+        contentHash,
+        model,
+        resumeId: resume || undefined,
       }),
     onSuccess: () => {
       onStart();
@@ -291,9 +343,9 @@ export function NativeLaunch({ team, issue, onStart }: { team: Team; issue: Issu
         {repo && repos.data?.codex ? (
           <>
             <p className="my-2 text-muted">
-              Starts from committed HEAD in a new worktree. Your signed-in Codex CLI receives the task brief and
-              can read repository files, edit and run checks. Provider usage may incur charges. Inspect the
-              worktree and report before sharing.
+              Start from committed HEAD or continue in a retained worktree with a fresh claim. Your signed-in
+              Codex CLI receives the task brief and can read repository files, edit and run checks. Provider
+              usage may incur charges. Inspect the worktree and report before sharing.
             </p>
             <div className="flex flex-wrap gap-2">
               <select
@@ -308,8 +360,29 @@ export function NativeLaunch({ team, issue, onStart }: { team: Team; issue: Issu
                   </option>
                 ))}
               </select>
-              <Button size="sm" loading={run.isPending} onClick={() => run.mutate()}>
-                Review and start
+              {!!previous.length && (
+                <select
+                  aria-label="Worktree"
+                  className={field}
+                  value={resume}
+                  onChange={(e) => setResume(e.target.value)}
+                >
+                  <option value="">New worktree</option>
+                  {previous.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      Resume {r.branch} · {r.status}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <ModelField value={model} change={setModel} />
+              <Button
+                size="sm"
+                disabled={!!resume && !previous.some((r) => r.id === resume)}
+                loading={run.isPending}
+                onClick={() => run.mutate()}
+              >
+                {resume ? "Review and resume" : "Review and start"}
               </Button>
             </div>
           </>

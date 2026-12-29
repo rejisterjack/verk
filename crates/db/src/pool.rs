@@ -17,6 +17,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../postgres/0006_agent_handoffs.sql"),
     include_str!("../postgres/0007_agent_safety.sql"),
     include_str!("../postgres/0008_product_memory.sql"),
+    include_str!("../postgres/0009_context_recovery.sql"),
 ];
 
 #[derive(Clone)]
@@ -273,6 +274,11 @@ impl Database {
             return Err(DomainError::validation("Tests require localhost/verk_test"));
         }
         let schema = format!("test_{}", new_id().replace('-', "")).to_ascii_lowercase();
+        // A full schema migration holds hundreds of relation locks until it
+        // commits. Bound only concurrent fixture creation so the stock local
+        // PostgreSQL lock table can accommodate a parallel cargo test run.
+        static SCHEMAS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        let _permit = SCHEMAS.acquire().await.expect("test semaphore stays open");
         let db = Self::connect(&raw, schema).await?;
         db.initialize_schema().await?;
         Ok(db)

@@ -349,6 +349,10 @@ mod tests {
         // migration history is corruption, not a valid upgrade starting point.
         sqlx::raw_sql(
             r#"
+            DROP INDEX "IssueActivity_today_recent", "Issue_today_ready", "Issue_today_done";
+            DROP TRIGGER preserve_unfinished_claim ON "AgentClaim";
+            DROP FUNCTION preserve_unfinished_claim();
+            DROP TABLE "AgentClaimHistory";
             DROP TABLE "ProductDecision", "TaskPlan", "AgentSession";
             DROP TABLE "AgentAcceptancePolicy";
             ALTER TABLE "AgentClaim" DROP COLUMN "issueRevision", DROP COLUMN "contextHash", DROP COLUMN "overrideReason";

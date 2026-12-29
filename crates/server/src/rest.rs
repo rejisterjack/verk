@@ -1674,7 +1674,7 @@ pub async fn agent_policy(
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Member).await?;
     Ok(Json(
-        json!({"policy":acceptance_policy(&services.db,&actor).await?}),
+        json!({"policy":acceptance_policy(&services.db,&actor).await?,"presets":AcceptancePolicy::presets()}),
     ))
 }
 
@@ -1686,7 +1686,7 @@ pub async fn save_agent_policy(
 ) -> ApiResult<Json<Value>> {
     let actor = authenticate_team(&services, &headers, &team_id, Role::Admin).await?;
     Ok(Json(
-        json!({"policy":save_acceptance_policy(&services.db,&actor,body).await?}),
+        json!({"policy":save_acceptance_policy(&services.db,&actor,body).await?,"presets":AcceptancePolicy::presets()}),
     ))
 }
 

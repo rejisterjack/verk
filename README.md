@@ -14,7 +14,7 @@ Use one team per product, connect its repositories, and review results from your
 - **Product memory** keeps the source, rationale, affected components and review history of decisions. Temporary constraints expire and replacements require confirmation.
 - **Task plans** turn a checklist or agent proposal into linked subtasks after approval. Choose which steps can run in parallel and which must wait for another issue.
 - **MCP Hub** connects trusted repositories, drafts guides from local manifests and checks which team the server serves.
-- **Local Codex runs** use a dedicated Git worktree. Inspect changes before sharing the report. Other editors connect through MCP.
+- **Local Codex runs** start from a device task or a connected issue in a dedicated Git worktree. Review patches, annotate lines, open your editor or request a separate read-only review. An interrupted run can resume with retained files and fresh approval. Other editors connect through MCP.
 - **Review requirements** control evidence for each product. Changed requirements invalidate handoffs, unresolved dependencies block new work and administrator exceptions require a recorded reason.
 
 ![Today with two sample teams, a submitted result and an active claim](site/assets/screenshots/today.png)

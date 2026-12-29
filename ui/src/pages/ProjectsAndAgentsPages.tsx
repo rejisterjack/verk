@@ -6,7 +6,7 @@ import { ProposalReview } from "../components/ProposalReview";
 import { ProjectPhases } from "../components/ProjectPhases";
 import { NativeRuns } from "../components/NativeLaunch";
 import { ReviewPolicy } from "../components/ReviewPolicy";
-import { AgentResultCard, ClaimRow } from "../components/AgentWork";
+import { AgentResultCard, ClaimRow, ReviewRow } from "../components/AgentWork";
 import { type AgentClaim, agentResultsQuery, invalidateAgentWork } from "../lib/agentResults";
 import { CreateDialog, Dialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
@@ -506,9 +506,11 @@ export function AgentsPage() {
         <section className="space-y-2">
           <h2 className="text-[14px] font-semibold">Needs review ({pending.length})</h2>
           {results.isError ? <LoadError query={results} /> : results.isPending ? <SkeletonRows count={1} /> :
-            pending.length ? pending.map(result => (
-              <AgentResultCard key={result.id} team={team} result={result} />
-            )) : <p className="text-[12px] text-muted">Submissions appear here when an agent returns work for review.</p>}
+            pending.length ? (
+              <div className="divide-y divide-separator rounded-lg border border-separator bg-overlay px-4 text-[13px]">
+                {pending.map(result => <ReviewRow key={result.id} team={team} result={result} />)}
+              </div>
+            ) : <p className="text-[12px] text-muted">Submissions appear here when an agent returns work for review.</p>}
         </section>
         <section>
           <h2 className="mb-2 text-[14px] font-semibold">Active claims ({claims.length})</h2>

@@ -12,6 +12,7 @@ export type AgentClaim = {
   claimedAt: string;
   note: string;
   contextChanged: boolean;
+  contextChangeReason?: string;
   issueRevision: number;
   currentRevision: number;
   blocked: boolean;
@@ -45,6 +46,7 @@ export type AgentResult = Usage & {
   canReview: boolean;
   stale: boolean;
   contextChanged: boolean;
+  contextChangeReason?: string;
   workKind: "code" | "non_code";
   testStatus: CheckStatus;
   typecheckStatus: CheckStatus;
@@ -52,6 +54,7 @@ export type AgentResult = Usage & {
   gateFailures: string[];
   canOverride: boolean;
   overrideReason: string;
+  commitVerified?: boolean;
   ciStatus: "passed" | "failed" | "pending" | "unverified";
   ciProvider: string;
   ciCheckedAt: string | null;
@@ -93,7 +96,7 @@ export const agentResultsQuery = (teamId: string, issueId?: string) => ({
 });
 
 export function invalidateAgentWork(qc: QueryClient, teamId: string) {
-  for (const key of ["today", "work-states", "agent-results", "agent-claims", "issues", "issue-detail", "activity", "my-issues"]) {
+  for (const key of ["today", "work-states", "agent-context-state", "agent-results", "agent-claims", "issues", "issue-detail", "activity", "my-issues"]) {
     void qc.invalidateQueries({ queryKey: [key, teamId] });
   }
 }

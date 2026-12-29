@@ -26,12 +26,31 @@ type Release = {
   failed: number;
   exceptions: number;
   verified: number;
+  partial: boolean;
+  holdCount: number;
+  holds: { number: number; title: string; reason: string }[];
+};
+type AgentTotals = {
+  agentName: string;
+  submissions: number;
+  pricedCount: number;
+  costMicros: number | null;
+  accepted: number;
+  changesRequested: number;
+  exceptions: number;
+  pending: number;
+  medianApprovalMs: number | null;
+  expired: number;
+  released: number;
 };
 export type ProductSummary = {
   capturedAt: number;
   recent: Change[];
   releases: Release[];
-  usage: Usage & { submissions: number; inputCount: number; outputCount: number; pricedCount: number };
+  usage: Usage & {
+    submissions: number; inputCount: number; outputCount: number; pricedCount: number;
+    agentCount: number; agents: AgentTotals[];
+  };
 };
 
 type ProductRow = { team: Team; data: { issues: ProductSummary } };
@@ -227,11 +246,12 @@ export function SinceLastVisit({ rows, teams, userId }: { rows: ProductRow[]; te
 }
 
 export function releaseReadiness(item: Release) {
+  if (item.partial) return { tone: "warning", label: "Limited visibility" } as const;
   if (!item.total) return { tone: "neutral", label: "No linked issues" } as const;
   if (item.failed) return { tone: "danger", label: `${item.failed} failed` } as const;
   if (item.unfinished) return { tone: "warning", label: `${item.unfinished} unfinished` } as const;
   if (item.exceptions) return { tone: "warning", label: "Review exceptions" } as const;
-  if (item.verified !== item.total) return { tone: "warning", label: "Evidence incomplete" } as const;
+  if (item.holdCount || item.verified !== item.total) return { tone: "warning", label: "Evidence incomplete" } as const;
   return { tone: "success", label: "Ready for release review" } as const;
 }
 
@@ -256,10 +276,24 @@ export function ReleaseReadiness({ rows }: { rows: ProductRow[] }) {
                     <Badge tone={state.tone}>{state.label}</Badge>
                   </div>
                   <p className={muted}>
-                    {team.name} · {release.verified}/{release.total} reviewed with evidence
+                    {team.name} · {release.partial ? "A full assessment is unavailable" :
+                      `${release.verified}/${release.total} reviewed with evidence`}
                     {release.targetDate != null &&
                       " · Due " + new Date(release.targetDate).toLocaleDateString(locale)}
                   </p>
+                  {release.holdCount > 0 && (
+                    <details className="space-y-2 text-[12px]">
+                      <summary className="font-medium text-accent">
+                        Investigate {release.holdCount} {release.holdCount === 1 ? "issue" : "issues"}
+                      </summary>
+                      {release.holds.map(item => <div key={item.number}>
+                        <IssueLink team={team} issue={{ identifier: `${team.key}-${item.number}`, title: item.title }} />
+                        <p className={muted}>{item.reason}</p>
+                      </div>)}
+                      {release.holdCount > release.holds.length &&
+                        <Link className={link} to={`/t/${team.slug}/releases`}>See the full release</Link>}
+                    </details>
+                  )}
                 </div>
               );
             })}
@@ -278,10 +312,37 @@ export function ReleaseReadiness({ rows }: { rows: ProductRow[] }) {
   );
 }
 
+function approvalTime(ms: number) {
+  if (ms < 60_000) return "under 1 min";
+  if (ms < 3_600_000) return Math.floor(ms / 60_000) + " min";
+  if (ms < 86_400_000) return (ms / 3_600_000).toFixed(1) + " hr";
+  return (ms / 86_400_000).toFixed(1) + " days";
+}
+
+function AgentStats({ item }: { item: AgentTotals }) {
+  const reviews = item.accepted + item.changesRequested;
+  const cost = usageSummary({ inputTokens: null, outputTokens: null, costMicros: item.costMicros });
+  return <div className="space-y-1 border-t border-separator py-2 text-[12px] tabular-nums [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-baseline justify-between gap-1">
+      <p className="font-medium">{item.agentName}</p>
+      <p>{reviews ? `${item.accepted}/${reviews} reviews accepted` : "No decisions"}</p>
+    </div>
+    <p className={muted}>
+      {item.changesRequested} {item.changesRequested === 1 ? "change" : "changes"} requested · {item.pending} pending
+      {" · "}{item.exceptions} {item.exceptions === 1 ? "exception" : "exceptions"}
+    </p>
+    {item.medianApprovalMs != null &&
+      <p className={muted}>Median time to approval · {approvalTime(item.medianApprovalMs)}</p>}
+    {(item.expired > 0 || item.released > 0) &&
+      <p className={muted}>{item.expired} expired · {item.released} released without a result</p>}
+    <p>{cost || "Cost unknown"} · {item.pricedCount}/{item.submissions} submissions priced</p>
+  </div>;
+}
+
 export function UsageReport({ rows }: { rows: ProductRow[] }) {
-  const usage = rows.filter((row) => row.data.issues.usage.submissions > 0);
+  const usage = rows.filter((row) => row.data.issues.usage.agentCount > 0);
   if (!usage.length)
-    return <p className={muted}>Usage appears when an agent reports tokens or cost with a submission.</p>;
+    return <p className={muted}>No submissions or unfinished runs in the last 30 days.</p>;
   return (
     <div className="space-y-2">
       <div className="divide-y divide-separator rounded-lg border border-separator bg-overlay px-4 text-[13px]">
@@ -291,16 +352,20 @@ export function UsageReport({ rows }: { rows: ProductRow[] }) {
           return (
             <div className="space-y-1 py-3" key={team.id}>
               <p className="font-medium">{team.name}</p>
-              <p className="tabular-nums">{usageSummary(item) || "Usage not supplied"}</p>
-              <p className={muted}>
+              {item.submissions > 0 && <p className="tabular-nums">{usageSummary(item) || "Usage not supplied"}</p>}
+              {item.submissions > 0 && <p className={muted}>
                 {item.pricedCount}/{item.submissions} submissions include costs
                 {partial && " · Token counts incomplete"}
-              </p>
+              </p>}
+              {item.agents.map(agent => <AgentStats key={agent.agentName} item={agent} />)}
+              {item.agentCount > item.agents.length &&
+                <p className={muted}>Showing the {item.agents.length} most active of {item.agentCount} agent names.</p>}
             </div>
           );
         })}
       </div>
-      <p className={muted}>Agent-reported totals for visible issues over 30 days. Missing usage is excluded.</p>
+      <p className={muted}>Visible submissions and unfinished runs over 30 days, grouped by reported name.
+        Approval time starts at submission. Costs and tokens are agent-reported and exclude missing data.</p>
     </div>
   );
 }

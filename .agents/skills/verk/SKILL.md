@@ -22,7 +22,7 @@ Verk is a team-scoped, Linear-style project tracker whose first-class automation
 5. After a mutation, inspect the returned object or make one focused read to verify the requested state. Report partial bulk failures explicitly.
 6. Avoid unnecessary polling and broad repeated reads; the MCP endpoint is rate-limited.
 
-For issue creation, check `find_similar_issues` first when the title is known. For custom board columns, call `list_statuses` and use `workflowStatusId`; do not guess a coarse status. For document updates, preserve the body originally read and pass it as `baseBody`. For delegated coding work, use the claim/heartbeat/result lifecycle rather than ordinary status edits.
+For issue creation, check `find_similar_issues` first when the title is known. For custom board columns, call `list_statuses` and use `workflowStatusId`; do not guess a coarse status. For document updates, preserve the body originally read and pass it as `baseBody`. For delegated coding work, read a fresh issue brief with `request_context`. Pass its revision and contextHash as expectedRevision and expectedContextHash to `claim_issue`. Use heartbeats and submit evidence for human review.
 
 ## Development rules
 
