@@ -105,7 +105,7 @@ export function SettingsHubPage() {
     dataDir: string;
     runInBackground: boolean;
     autostartEnabled: boolean;
-    keyringAvailable: boolean;
+    credentialPersistence: "memory";
   } | null>(null);
 
   useEffect(() => {

@@ -46,6 +46,11 @@ pub struct Identity {
     #[cfg(test)]
     test_origin: Option<String>,
 }
+impl Drop for Identity {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.access);
+    }
+}
 impl Pending {
     pub fn start() -> DomainResult<(Self, String)> {
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
@@ -157,11 +162,10 @@ impl Identity {
 
     #[cfg(test)]
     pub(crate) fn fixture_at(origin: String) -> Self {
-        Self {
-            test_origin: Some(origin),
-            access: "fixture".into(),
-            ..Self::fixture()
-        }
+        let mut user = Self::fixture();
+        user.test_origin = Some(origin);
+        user.access = "fixture".into();
+        user
     }
 
     pub fn valid(&self) -> bool {
@@ -319,6 +323,13 @@ impl Identity {
         let key = random_token(32);
         let data = json!({"formatVersion":1,"keyVersion":version,"workspaceKey":key,"installationId":id,"createdAt":now_ms()});
         self.create_file(&name, &data.to_string()).await?;
+        let written = self
+            .unique_file(&name)
+            .await?
+            .ok_or_else(|| drive_error(()))?;
+        if self.download::<serde_json::Value>(&written).await? != data {
+            return Err(drive_error(()));
+        }
         Ok(key)
     }
 

@@ -3,6 +3,7 @@ fn main() {
     // localhost-served UI needs in order to call them.
     let manifest = tauri_build::AppManifest::new().commands(&[
         "get_desktop_status",
+        "setup_code",
         "set_background_mode",
         "set_autostart",
         "send_native_notification",

@@ -92,23 +92,38 @@ async fn run(tool: &str, url: &str, dir: &Path, args: &[&str]) -> DomainResult<(
     if password.contains(['\n', '\r']) {
         return Err(tools(()));
     }
-    let mut pass = tempfile::NamedTempFile::new_in(dir).map_err(tools)?;
-    writeln!(
-        pass,
-        "*:*:*:*:{}",
-        password.replace('\\', "\\\\").replace(':', "\\:")
-    )
-    .map_err(tools)?;
+    // Force libpq's prompt to use a private anonymous pipe. Detach the
+    // controlling terminal so it cannot open /dev/tty or a Windows console.
+    let needs_secret = !args.contains(&"--list") && !password.is_empty();
     let mut cmd = Command::new(tool);
+    cmd.env_clear();
+    for name in [
+        "PATH",
+        "SystemRoot",
+        "WINDIR",
+        "TMP",
+        "TEMP",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
     cmd.current_dir(dir)
+        .arg(if needs_secret {
+            "--password"
+        } else {
+            "--no-password"
+        })
         .env("PGHOST", opts.get_host())
         .env("PGPORT", opts.get_port().to_string())
         .env("PGUSER", opts.get_username())
         .env("PGDATABASE", opts.get_database().ok_or_else(|| tools(()))?)
-        .env("PGPASSFILE", pass.path())
-        .env_remove("PGPASSWORD")
-        .env_remove("PGSERVICE")
-        .env_remove("PGHOSTADDR")
+        .env("PGPASSFILE", dir.join("no-credentials"))
         .env(
             "PGSSLMODE",
             if matches!(opts.get_host(), "127.0.0.1" | "localhost" | "::1") {
@@ -120,7 +135,11 @@ async fn run(tool: &str, url: &str, dir: &Path, args: &[&str]) -> DomainResult<(
         .env("PGSSLROOTCERT", "system")
         .env("PGCONNECT_TIMEOUT", "15")
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if needs_secret {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
@@ -128,8 +147,26 @@ async fn run(tool: &str, url: &str, dir: &Path, args: &[&str]) -> DomainResult<(
         cmd.env_remove("PGSSLROOTCERT");
     }
     #[cfg(windows)]
-    cmd.creation_flags(0x08000000);
-    if !cmd.status().await.map_err(tools)?.success() {
+    cmd.creation_flags(0x00000008); // DETACHED_PROCESS
+    #[cfg(unix)]
+    // SAFETY: setsid is async-signal-safe and no parent state is modified.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+    let mut child = cmd.spawn().map_err(tools)?;
+    if needs_secret {
+        use tokio::io::AsyncWriteExt;
+        let mut pipe = child.stdin.take().ok_or_else(|| tools(()))?;
+        pipe.write_all(password.as_bytes()).await.map_err(tools)?;
+        pipe.write_all(b"\n").await.map_err(tools)?;
+    }
+    if !child.wait().await.map_err(tools)?.success() {
         return Err(tools(()));
     }
     Ok(())
@@ -294,8 +331,8 @@ pub async fn restore(path: &Path) -> DomainResult<()> {
             DomainError::validation("Set VERK_RESTORE_STORAGE to the new bucket configuration.")
         })?)
         .map_err(bad)?;
-    let key = std::env::var("CREDENTIAL_ENCRYPTION_KEY").or_else(|_| crate::cloud::export_key())?;
-    let secrets = SecretStore::from_secret(key, false);
+    let key = std::env::var("CREDENTIAL_ENCRYPTION_KEY").map_err(bad)?;
+    let secrets = SecretStore::from_secret(key);
     let cipher = secrets.archive_cipher();
     let mut zip = ZipArchive::new(std::fs::File::open(path).map_err(bad)?).map_err(bad)?;
     let dir = tempfile::tempdir().map_err(bad)?;
@@ -378,7 +415,7 @@ pub async fn restore(path: &Path) -> DomainResult<()> {
     crate::scm::reset_restored_scm_credentials(&mut tx).await?;
     sqlx::query("UPDATE installation SET storage=$1,bucket=$2 WHERE id=$3 RETURNING id")
         .bind(encrypted)
-        .bind(settings.bucket)
+        .bind(&settings.bucket)
         .bind(manifest.installation)
         .fetch_one(tx.conn())
         .await

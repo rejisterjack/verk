@@ -1,5 +1,5 @@
 import { required } from "./installer-matrix.mts";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,7 +56,6 @@ const child = Bun.spawn([executable], {
     VERK_DATA_DIR: dataDir,
     VERK_MAIL_TOKEN: "",
     VERK_MAIL_ENDPOINT: "",
-    VERK_DISABLE_RESUME: "1",
   },
   stdout: "pipe",
   stderr: "pipe",
@@ -79,6 +78,16 @@ try {
     await Bun.sleep(100);
   }
   if (!health) throw new Error(`Desktop health endpoint did not become ready within ${timeout}ms`);
+  if ((health as {state?:string}).state !== "setup") throw new Error("Cold launch must require Google sign-in");
+  const base = "http://127.0.0.1:23817";
+  for (const route of ["/api/auth/me", "/api/mcp", "/api/setup/resume"]) {
+    const response = await fetch(base + route, {
+      method: route === "/api/auth/me" ? "GET" : "POST",
+      headers: { Cookie:"verk_session=expired-fixture" },
+    });
+    if (response.ok) throw new Error("Unexpected cold-launch access to " + route);
+  }
+  if ((await readdir(dataDir,{recursive:true})).some(name=>name.includes(".master-key"))) throw new Error("Unexpected local key material");
   process.stdout.write(`${JSON.stringify({ executable, port, health })}\n`);
 } finally {
   child.kill();

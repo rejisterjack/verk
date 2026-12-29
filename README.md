@@ -7,7 +7,7 @@
 
 **Build products with AI agents. Keep the context.**
 
-Use one team per product, connect its repositories, and review results from your coding agents. On the desktop welcome screen, choose **Start on this device** to save tasks, decisions and acceptance checks locally without an account. **Try a sample workspace** provides a disposable walkthrough. The features described here follow the source tree. Check the release notes for your installer.
+Use one team per product, connect its repositories, and review results from your coding agents. On the desktop welcome screen, choose **Plan a temporary task** to draft work in memory. Sign in to save device tasks and run agents. **Try a sample workspace** provides a disposable walkthrough. The features described here follow the source tree. Check the release notes for your installer.
 
 - **Today** brings together pending reviews, active claims, blockers and suggested work across teams.
 - **Issue briefs** carry decisions, product documents, dependencies and earlier results into a new session.
@@ -27,7 +27,7 @@ In a connected workspace, create an issue with unchecked Markdown tasks such as 
 
 After an agent submits work, **Session & decisions → Sessions** shows the reported outcome, progress, checks, risks and review feedback. Promote a finding to a decision and explain why it matters. **Documents → Product memory** shows the team's decisions and proposed changes. A future session can read the current guidance through MCP.
 
-Verk runs the desktop UI and API on your computer. For a connected workspace, sign in with Google, paste a direct PostgreSQL URL and an S3 bucket URL, and authorize the bucket once. Choose **Remember my workspace across devices** to open it on another trusted computer with just the same Google account. Otherwise, enter both URLs on each new computer. Changes go straight to the same database. The connected workspace needs a working connection. Device tasks stay separate until you choose to copy one into a team.
+Verk runs the desktop UI and API on your computer. For a connected workspace, sign in with Google, paste a direct PostgreSQL URL and an S3 bucket URL, and authorize the bucket once. Choose **Remember my workspace across devices** to open it on another trusted computer with just the same Google account. A full quit requires Google sign-in again. Without a saved Drive profile, enter both URLs after each launch. Changes go straight to the same database. The connected workspace needs a working connection. Device tasks stay separate until you choose to copy one into a team.
 
 [Setup, privacy, recovery and developer instructions](docs/cloud.md) · [Storage decision](docs/decisions/0029-personal-postgres.md)
 
@@ -72,7 +72,7 @@ bun --cwd ui build
 cargo run -p verk-desktop
 ```
 
-For the CLI, run `cargo run -p verk-cli -- login` in the repository root after building the UI. Open the private link locally, finish setup and run `cargo run -p verk-cli -- serve`. The service binds to `127.0.0.1:23817`.
+For the CLI, run `cargo run -p verk-cli -- login` in the repository root after building the UI. Open the one-use link locally, finish setup and keep this process running. The service binds to `127.0.0.1:23817`.
 
 ### CLI & Operations
 

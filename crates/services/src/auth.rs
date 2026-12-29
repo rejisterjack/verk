@@ -328,6 +328,9 @@ pub async fn logout_session(db: &Database, raw_token: &str) -> DomainResult<()> 
 /// Resolves a session cookie token into a `Principal`.
 pub async fn authenticate_session(db: &Database, raw_token: &str) -> DomainResult<Principal> {
     let hash = sha256_hex(raw_token);
+    if !db.accepts_session(&hash) {
+        return Err(DomainError::unauthorized("Sign in again on this device."));
+    }
     let now = now_ms();
     let row: Option<(String, String, Option<String>, i64)> = sqlx::query_as(
         r#"

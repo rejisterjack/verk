@@ -92,7 +92,7 @@ Done when each trial has a written result. Any failure stops the work until the 
 7. **Domain events and their handlers**, run in the same order as today.
 8. **Background jobs**: one statement claims the next due job. Jobs pause while the app is closed and catch up when it starts, without repeating side effects.
 9. **File storage** in a local folder. Keys that escape the folder are rejected.
-10. **Security**: the host and origin of every request are checked, the API and MCP require sign-in even on this machine, the app window has the smallest rights and a strict content security policy, and secrets are kept in the system credential store.
+10. **Security**: the host and origin of every request are checked, the API and MCP require sign-in even on this machine, the app window has the smallest rights and a strict content security policy, and desktop credentials live in process memory after Google sign-in.
 11. **Type generation for the UI** and the OpenAPI document.
 
 Done when the permission, concurrency, migration and job tests pass.

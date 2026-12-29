@@ -25,7 +25,8 @@ pub struct Database {
     reader: PgPool,
     jobs_ready: Arc<Notify>,
     schema: String,
-    url: Arc<str>,
+    url: Arc<zeroize::Zeroizing<String>>,
+    interactive: Option<Arc<std::sync::RwLock<Option<String>>>>,
 }
 
 fn unavailable(_: sqlx::Error) -> DomainError {
@@ -109,6 +110,28 @@ impl WriteTx {
 }
 
 impl Database {
+    /// Pin interactive authentication to this connection handle and its descendants.
+    /// Independently scoped agent grants keep their own authorization checks.
+    pub fn bind_session(&mut self, digest: String) {
+        self.interactive = Some(Arc::new(std::sync::RwLock::new(Some(digest))));
+    }
+    pub fn accepts_session(&self, digest: &str) -> bool {
+        self.interactive.as_ref().is_none_or(|slot| {
+            slot.read().is_ok_and(|guard| {
+                guard.as_ref().is_some_and(|value| {
+                    verk_domain::constant_time_eq(value.as_bytes(), digest.as_bytes())
+                })
+            })
+        })
+    }
+    pub fn invalidate_session(&self) {
+        if let Some(slot) = &self.interactive
+            && let Ok(mut guard) = slot.write()
+        {
+            *guard = None;
+        }
+    }
+
     pub fn schema_name(&self) -> &str {
         &self.schema
     }
@@ -146,7 +169,8 @@ impl Database {
             ));
         }
         Ok(Self {
-            url: raw.into(),
+            url: Arc::new(zeroize::Zeroizing::new(raw.into())),
+            interactive: None,
             reader,
             jobs_ready: Arc::new(Notify::new()),
             schema,

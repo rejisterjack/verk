@@ -57,7 +57,7 @@ pub async fn team_diagnostics(
     db: &Database,
     config: &AppConfig,
     storage: &FileStorage,
-    secrets: &SecretStore,
+    _secrets: &SecretStore,
     actor: &TeamActor,
 ) -> DomainResult<Value> {
     assert_role(actor.role, Role::Admin)?;
@@ -101,7 +101,7 @@ pub async fn team_diagnostics(
         "security": {
             "bindHost": config.host,
             "port": config.port,
-            "keyringAvailable": secrets.keyring_available(),
+            "credentialPersistence": "memory",
             "webhookAllowPrivate": config.webhook_allow_private,
         },
         "surfaces": {
@@ -139,7 +139,7 @@ async fn build_diagnostics_bundle_for_team(
     db: &Database,
     config: &AppConfig,
     storage: &FileStorage,
-    secrets: &SecretStore,
+    _secrets: &SecretStore,
     team_id: Option<&str>,
 ) -> DomainResult<Vec<u8>> {
     let integrity = db.verify_integrity().await?;
@@ -160,7 +160,7 @@ async fn build_diagnostics_bundle_for_team(
         "github": github,
         "scm": scm,
         "storageBytes": match team_id { Some(team) => storage.team_bytes(team).await?, None => storage.total_bytes().await? },
-        "keyringAvailable": secrets.keyring_available(),
+        "credentialPersistence": "memory",
         "port": config.port,
     });
 

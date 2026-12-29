@@ -20,7 +20,7 @@ fn encrypted_connection_is_bound_to_account_installation_and_version() {
                 database_url: "postgresql://someone:private@database.example.test/verk".into(),
                 bucket: "file-bucket".into(),
             },
-            &SecretStore::from_secret(key.clone(), false),
+            &SecretStore::from_secret(key.clone()),
             "owner",
             "workspace".into(),
             1,
@@ -217,7 +217,7 @@ async fn two_devices_restore_existing_installation_without_reentering_credential
         recovery_key: None,
         remember: true,
     };
-    let (first, session, _) = connect_db(config.clone(), &owner, input, db.clone(), None)
+    let (first, session) = connect_db(config.clone(), &owner, input, db.clone(), None)
         .await
         .unwrap()
         .unwrap();
@@ -261,12 +261,23 @@ async fn two_devices_restore_existing_installation_without_reentering_credential
         .is_err()
     );
     let (request, _, _) = lookup(&second).await.unwrap().unwrap();
-    let (_, new_session, _) =
+    let (reopened, new_session) =
         connect_db(config, &second, request, db.clone(), Some((&id, version)))
             .await
             .unwrap()
             .unwrap();
     assert_ne!(session, new_session);
+    use crate::auth::{authenticate_bearer, authenticate_session};
+    assert!(authenticate_session(&first.db, &new_session).await.is_err());
+    assert!(authenticate_session(&reopened.db, &session).await.is_err());
+    assert!(authenticate_bearer(&reopened.db, &session).await.is_err());
+    assert!(
+        authenticate_session(&reopened.db, &new_session)
+            .await
+            .is_ok()
+    );
+    first.db.invalidate_session();
+    assert!(authenticate_session(&first.db, &session).await.is_err());
     let principal = crate::auth::authenticate_session(&db, &new_session)
         .await
         .unwrap();

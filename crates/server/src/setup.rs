@@ -9,8 +9,8 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::{Arc, LazyLock, OnceLock};
-use tokio::sync::{Mutex, broadcast};
+use std::sync::{Arc, LazyLock, RwLock};
+use tokio::sync::{Mutex, broadcast, watch};
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 use verk_domain::{DomainError, constant_time_eq, random_token};
@@ -67,64 +67,146 @@ struct Login {
     failed: bool,
 }
 struct Active {
+    app: AppServices,
     router: Router,
-    workers: Mutex<Option<crate::Workers>>,
+    token: String,
+    _workers: crate::Workers,
+    drive: Option<(bool, i64)>,
+}
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.app.db.invalidate_session();
+        zeroize::Zeroize::zeroize(&mut self.token);
+    }
 }
 #[derive(Clone)]
 pub struct Setup {
     pub config: AppConfig,
-    pub app: Arc<OnceLock<AppServices>>,
     ticket: String,
+    bootstrap: Arc<std::sync::Mutex<Vec<(String, std::time::Instant)>>>,
     login: Arc<Mutex<Login>>,
-    active: Arc<OnceLock<Active>>,
+    active: Arc<RwLock<Option<Active>>>,
     gate: Arc<Mutex<()>>,
+    ended: watch::Sender<bool>,
 }
+
 impl Setup {
     pub fn new(config: AppConfig) -> Self {
         Self {
             config,
-            app: Default::default(),
             ticket: random_token(32),
+            bootstrap: Default::default(),
             login: Default::default(),
             active: Default::default(),
             gate: Default::default(),
+            ended: watch::channel(false).0,
         }
     }
-    pub fn fragment(&self) -> String {
-        format!("#verk-setup={}", self.ticket)
+
+    pub fn services(&self) -> Option<AppServices> {
+        self.active.read().ok()?.as_ref().map(|a| a.app.clone())
+    }
+
+    pub async fn signed_out(&self) {
+        let mut rx = self.ended.subscribe();
+        let _ = rx.wait_for(|v| *v).await;
+    }
+
+    /// The launcher passes each window a short-lived, one-use exchange code.
+    pub fn launch_code(&self) -> String {
+        let code = random_token(32);
+        let mut pending = self.bootstrap.lock().expect("bootstrap lock");
+        pending.retain(|(_, deadline)| *deadline > std::time::Instant::now());
+        if pending.len() >= 32 {
+            pending.remove(0);
+        }
+        pending.push((
+            verk_domain::sha256_hex(&code),
+            std::time::Instant::now() + std::time::Duration::from_secs(120),
+        ));
+        code
     }
     fn authorize(&self, h: &HeaderMap) -> ApiResult<()> {
         let token = h
             .get("x-verk-setup")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        if !constant_time_eq(self.ticket.as_bytes(), token.as_bytes()) {
+        if *self.ended.borrow() || !constant_time_eq(self.ticket.as_bytes(), token.as_bytes()) {
             return Err(DomainError::forbidden("Use the launching Verk window for setup.").into());
         }
         Ok(())
     }
+
+    /// A recovery export requires a new, one-use owner verification in the main window.
+    pub async fn recovery_key(
+        &self,
+        attempt: &str,
+    ) -> Result<zeroize::Zeroizing<String>, DomainError> {
+        let _guard = self.gate.lock().await;
+        let app = self
+            .services()
+            .ok_or_else(|| DomainError::unauthorized("Sign in first."))?;
+        let mut login = self.login.lock().await;
+        if login.attempt.is_empty() || login.attempt != attempt {
+            return Err(DomainError::unauthorized(
+                "Verify your Google account again.",
+            ));
+        }
+        let who = login
+            .identity
+            .take()
+            .ok_or_else(|| DomainError::unauthorized("Verify your Google account again."))?;
+        cloud::recovery_key(&app, &who).await
+    }
+
     fn activate(
         &self,
         app: AppServices,
         token: String,
-        saved: bool,
         remembered: Option<bool>,
     ) -> ApiResult<Response> {
-        if self.app.set(app.clone()).is_err() {
-            return Err(DomainError::conflict("Already connected", None).into());
-        }
         let mut ready = crate::build_router(app.clone());
         ready = ready.layer(axum::middleware::from_fn(personal_auth));
-        let _ = self.active.set(Active {
-            router: ready,
-            workers: Mutex::new(Some(crate::start_workers(app))),
-        });
-        let mut response =
-            Json(json!({"ready":true,"saved":saved,"remembered":remembered})).into_response();
+        let mut active = self.active.write().expect("active session lock");
+        if active.is_some() || *self.ended.borrow() {
+            return Err(DomainError::conflict("Already connected or signed out", None).into());
+        }
+        let mut response = Json(json!({"ready":true,"remembered":remembered})).into_response();
         response
             .headers_mut()
-            .insert(header::SET_COOKIE, build_session_cookie(&token, 30 * 86400));
+            .insert(header::SET_COOKIE, build_session_cookie(&token, None));
+        *active = Some(Active {
+            router: ready,
+            _workers: crate::start_workers(app.clone()),
+            drive: remembered
+                .filter(|v| *v)
+                .map(|v| (v, verk_domain::now_ms())),
+            app,
+            token,
+        });
         Ok(response)
+    }
+    // Do not allow a revoked owner to leave background clients or jobs unlocked.
+    // Transport outages are not proof of revocation.
+    async fn watch_session(&self) {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            let current = self
+                .active
+                .read()
+                .expect("active session lock")
+                .as_ref()
+                .map(|a| (a.app.db.clone(), zeroize::Zeroizing::new(a.token.clone())));
+            let Some((db, token)) = current else { continue };
+            if let Err(DomainError::Unauthorized(_) | DomainError::Forbidden(_)) =
+                verk_services::auth::authenticate_session(&db, &token).await
+            {
+                self.active.write().expect("active session lock").take();
+                self.ended.send_replace(true);
+                db.reader().close().await;
+                return;
+            }
+        }
     }
     pub async fn serve(
         self,
@@ -135,6 +217,7 @@ impl Setup {
             listener.local_addr()?.to_string() == "127.0.0.1:23817",
             "Invalid local server address"
         );
+        let lifecycle = self.clone();
         let router = Router::new()
             .route("/api/setup/status", get(status))
             .route("/api/setup/google", post(start))
@@ -142,8 +225,9 @@ impl Setup {
             .route("/api/setup/connect", post(connect))
             .route("/api/setup/restore", post(restore))
             .route("/api/setup/profile", post(profile))
-            .route("/api/setup/resume", post(resume))
+            .route("/api/setup/bootstrap", post(bootstrap))
             .route("/api/setup/disconnect", post(disconnect))
+            .route("/api/auth/logout", post(disconnect))
             .route("/api/setup/infrastructure", get(infrastructure))
             .fallback(forward)
             .with_state(self)
@@ -152,7 +236,13 @@ impl Setup {
                 crate::middleware::local_security_middleware,
             ));
         axum::serve(listener, router)
-            .with_graceful_shutdown(shutdown)
+            .with_graceful_shutdown(async move {
+                tokio::select! {
+                    _ = shutdown => {},
+                    _ = lifecycle.signed_out() => {},
+                    _ = lifecycle.watch_session() => {},
+                }
+            })
             .await?;
         Ok(())
     }
@@ -165,8 +255,14 @@ pub async fn personal_auth(req: Request, next: axum::middleware::Next) -> Respon
     next.run(req).await
 }
 async fn forward(State(s): State<Setup>, req: Request) -> Response {
-    if let Some(active) = s.active.get() {
-        return active.router.clone().oneshot(req).await.unwrap();
+    let router = s
+        .active
+        .read()
+        .expect("active session lock")
+        .as_ref()
+        .map(|a| a.router.clone());
+    if let Some(router) = router {
+        return router.oneshot(req).await.unwrap();
     }
     if req.uri().path() == "/api/health" && req.method() == axum::http::Method::GET {
         return Json(json!({"ok":true, "runtime":"verk-desktop-rust", "version":env!("CARGO_PKG_VERSION"), "state":"setup"})).into_response();
@@ -184,29 +280,55 @@ async fn forward(State(s): State<Setup>, req: Request) -> Response {
     }
     StatusCode::NOT_FOUND.into_response()
 }
-async fn status(State(s): State<Setup>, h: HeaderMap) -> Json<Value> {
-    if s.active.get().is_some() {
-        if s.authorize(&h).is_err() {
-            return Json(json!({"ready":true}));
-        }
-        let login = s.login.lock().await;
-        return Json(
-            json!({"ready":true,"verified":login.identity.as_ref().is_some_and(Identity::valid),"failed":login.failed}),
+async fn bootstrap(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
+    let code = h
+        .get("x-verk-setup")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let digest = verk_domain::sha256_hex(code);
+    let mut pending = s.bootstrap.lock().expect("bootstrap lock");
+    let index = pending
+        .iter()
+        .position(|(hash, deadline)| {
+            *deadline > std::time::Instant::now()
+                && constant_time_eq(hash.as_bytes(), digest.as_bytes())
+                && !*s.ended.borrow()
+        })
+        .ok_or_else(|| DomainError::forbidden("Reopen Verk to sign in."))?;
+    pending.swap_remove(index);
+    let mut out = Json(json!({"capability":s.ticket})).into_response();
+    if let Some(active) = s.active.read().expect("active session lock").as_ref() {
+        out.headers_mut().insert(
+            header::SET_COOKIE,
+            build_session_cookie(&active.token, None),
         );
     }
+    out.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    Ok(out)
+}
+
+async fn status(State(s): State<Setup>, h: HeaderMap) -> Json<Value> {
+    let ready = s.services().is_some();
     if s.authorize(&h).is_err() {
         return Json(json!({"needsDesktop":true}));
     }
     let login = s.login.lock().await;
-    let saved = std::env::var("VERK_DISABLE_RESUME").as_deref() != Ok("1") && cloud::saved();
-    Json(
-        json!({"ready":false,"saved":saved,"email":login.identity.as_ref().filter(|i|i.valid()).map(|i|&i.email),"failed":login.failed}),
-    )
+    let identity = login.identity.as_ref().filter(|i| i.valid());
+    Json(json!({
+        "ready":ready,
+        "verified":identity.is_some(),
+        "email":identity.map(|i| &i.email),
+        "failed":login.failed
+    }))
 }
 async fn start(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Json<Value>> {
     s.authorize(&h)?;
-    if let Some(app) = s.app.get() {
-        require_session(app, &h).await?;
+    let _guard = s.gate.lock().await;
+    if let Some(app) = s.services() {
+        require_session(&app, &h).await?;
     }
     let (pending, url) = Pending::start()?;
     let attempt = random_token(16);
@@ -219,10 +341,10 @@ async fn start(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let login = Arc::downgrade(&s.login);
     let current = attempt.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(26 * 60)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(600)).await;
         if let Some(login) = login.upgrade() {
             let mut login = login.lock().await;
-            if login.attempt == current {
+            if login.attempt == current && login.identity.is_none() {
                 *login = Login::default();
             }
         }
@@ -240,24 +362,32 @@ async fn callback(State(s): State<Setup>, Query(q): Query<Callback>) -> Response
         return StatusCode::FORBIDDEN.into_response();
     }
     let pending = login.pending.take().unwrap();
-    if let Some(code) = q.code
-        && let Ok(identity) = pending.finish(code).await
-    {
+    let attempt = login.attempt.clone();
+    drop(login);
+    let result = match q.code {
+        Some(code) => pending.finish(code).await.ok(),
+        None => None,
+    };
+    let mut login = s.login.lock().await;
+    if login.attempt != attempt || *s.ended.borrow() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(identity) = result {
         login.identity = Some(identity);
+        let state = Arc::downgrade(&s.login);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(900)).await;
+            if let Some(state) = state.upgrade() {
+                let mut login = state.lock().await;
+                if login.attempt == attempt {
+                    *login = Login::default();
+                }
+            }
+        });
         return "Signed in. You can close this tab and return to Verk.".into_response();
     }
     login.failed = true;
     "Google sign-in failed. Return to Verk and try again.".into_response()
-}
-async fn resume(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
-    s.authorize(&h)?;
-    let _guard = s.gate.lock().await;
-    if s.active.get().is_some() {
-        return Ok(Json(json!({"ready":true})).into_response());
-    }
-    let (app, token) = cloud::reopen(s.config.clone()).await?;
-    *s.login.lock().await = Login::default();
-    s.activate(app, token, true, None)
 }
 async fn connect(
     State(s): State<Setup>,
@@ -266,7 +396,7 @@ async fn connect(
 ) -> ApiResult<Response> {
     s.authorize(&h)?;
     let _guard = s.gate.lock().await;
-    if s.active.get().is_some() {
+    if s.services().is_some() {
         return Err(DomainError::conflict("Already connected", None).into());
     }
     let mut login = s.login.lock().await;
@@ -277,7 +407,7 @@ async fn connect(
     let remember = input.remember;
     match cloud::connect(s.config.clone(), who, input).await? {
         None => Ok(Json(json!({"authorizeStorage":true})).into_response()),
-        Some((app, token, saved)) => {
+        Some((app, token)) => {
             // Saving is optional. A Drive failure must not strand a working installation.
             let remembered = if remember {
                 Some(cloud::remember(&app.db, who).await.is_ok())
@@ -285,14 +415,14 @@ async fn connect(
                 None
             };
             *login = Login::default();
-            s.activate(app, token, saved, remembered)
+            s.activate(app, token, remembered)
         }
     }
 }
 async fn restore(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
     s.authorize(&h)?;
     let _guard = s.gate.lock().await;
-    if s.active.get().is_some() {
+    if s.services().is_some() {
         return Ok(Json(json!({"ready":true})).into_response());
     }
     let mut login = s.login.lock().await;
@@ -302,9 +432,9 @@ async fn restore(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
         .filter(|who| who.valid())
         .ok_or_else(|| DomainError::unauthorized("Sign in with Google first."))?;
     match cloud::restore(s.config.clone(), who).await {
-        Ok(Some((app, token, saved))) => {
+        Ok(Some((app, token))) => {
             *login = Login::default();
-            s.activate(app, token, saved, None)
+            s.activate(app, token, Some(true))
         }
         Ok(None) => Ok(Json(json!({"manual":true})).into_response()),
         Err(_) => Err(DomainError::Unavailable(
@@ -351,7 +481,7 @@ async fn profile(
         }
         return Ok(StatusCode::NO_CONTENT);
     }
-    if matches!(action, ProfileAction::RemoveDuringSetup) && s.app.get().is_none() {
+    if matches!(action, ProfileAction::RemoveDuringSetup) && s.services().is_none() {
         let who = login
             .identity
             .as_ref()
@@ -360,8 +490,8 @@ async fn profile(
         who.remove_profile().await?;
         return Ok(StatusCode::NO_CONTENT);
     }
-    let app = s.app.get().ok_or_else(expired)?;
-    let user = require_session(app, &h).await?.principal.user_id;
+    let app = s.services().ok_or_else(expired)?;
+    let user = require_session(&app, &h).await?.principal.user_id;
     let (attempt, change) = match action {
         ProfileAction::Save {
             attempt,
@@ -391,24 +521,44 @@ async fn profile(
         .take()
         .filter(|who| who.valid())
         .ok_or_else(expired)?;
-    cloud::manage_profile(app, &user, &who, change).await?;
+    let saved = match &change {
+        cloud::ProfileChange::Save(_) => Some(true),
+        cloud::ProfileChange::Remove => Some(false),
+        cloud::ProfileChange::RotateStorage { .. } => None,
+    };
+    let result = cloud::manage_profile(&app, &user, &who, change).await;
+    if let Some(saved) = saved
+        && let Some(active) = s.active.write().expect("active session lock").as_mut()
+    {
+        active.drive = result.is_ok().then(|| (saved, verk_domain::now_ms()));
+    }
+    result?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn disconnect(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
     s.authorize(&h)?;
-    let _guard = s.gate.lock().await;
-    *s.login.lock().await = Login::default();
-    cloud::forget()?;
-    if let Some(active) = s.active.get() {
-        active.workers.lock().await.take();
+    // Publish the local lock before attempting any network cleanup.
+    let active = {
+        let mut slot = s.active.write().expect("active session lock");
+        let active = slot
+            .take()
+            .ok_or_else(|| DomainError::unauthorized("Sign in first."))?;
+        active.app.db.invalidate_session();
+        s.ended.send_replace(true);
+        active
+    };
+    let db = active.app.db.clone();
+    let token = zeroize::Zeroizing::new(active.token.clone());
+    drop(active);
+    if let Ok(mut login) = s.login.try_lock() {
+        *login = Login::default();
     }
-    if let Some(app) = s.app.get() {
-        if let Some(token) = crate::extractors::extract_session_cookie(&h) {
-            let _ = verk_services::auth::logout_session(&app.db, &token).await;
-        }
-        app.db.reader().close().await;
-    }
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        let _ = verk_services::auth::logout_session(&db, &token).await;
+        db.reader().close().await;
+    })
+    .await;
     let mut out = StatusCode::NO_CONTENT.into_response();
     out.headers_mut()
         .insert(header::SET_COOKIE, build_session_cookie("", 0));
@@ -417,10 +567,16 @@ async fn disconnect(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response>
 
 async fn infrastructure(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let app = s
-        .app
-        .get()
+        .services()
         .ok_or_else(|| DomainError::Unavailable("Sign in first.".into()))?;
-    require_session(app, &h).await?;
+    require_session(&app, &h).await?;
+    let drive = s
+        .active
+        .read()
+        .expect("active session lock")
+        .as_ref()
+        .and_then(|a| a.drive)
+        .map(|(saved, checked)| json!({"saved":saved,"checked":checked}));
     let start = std::time::Instant::now();
     let (version, bucket): (String, String) = sqlx::query_as(
         "SELECT current_setting('server_version'),bucket FROM installation WHERE ready",
@@ -429,13 +585,59 @@ async fn infrastructure(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Json<
     .await
     .map_err(|_| DomainError::Unavailable("Database disconnected".into()))?;
     Ok(Json(
-        json!({"version":version,"bucket":format!("s3://{bucket}"),"latency":start.elapsed().as_millis(),"bytes":app.storage.total_bytes().await?,"saved":app.secrets.keyring_available()}),
+        json!({"drive":drive,"version":version,"bucket":format!("s3://{bucket}"),"latency":start.elapsed().as_millis(),"bytes":app.storage.total_bytes().await?}),
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_sign_in_does_not_request_a_persistent_cookie() {
+        let temporary = build_session_cookie("fixture", None);
+        let value = temporary.to_str().unwrap();
+        assert!(value.contains("HttpOnly") && value.contains("SameSite=Lax"));
+        assert!(!value.contains("Max-Age") && !value.contains("Expires"));
+        assert!(
+            build_session_cookie("fixture", 30 * 86400)
+                .to_str()
+                .unwrap()
+                .ends_with("Max-Age=2592000")
+        );
+        assert!(
+            build_session_cookie("", 0)
+                .to_str()
+                .unwrap()
+                .ends_with("Max-Age=0")
+        );
+    }
+
+    #[tokio::test]
+    async fn one_use_window_code_never_reopens_a_workspace() {
+        let setup = Setup::new(AppConfig::from_env());
+        let mut headers = HeaderMap::new();
+        headers.insert("x-verk-setup", setup.launch_code().parse().unwrap());
+        let response = bootstrap(State(setup.clone()), headers.clone())
+            .await
+            .ok()
+            .unwrap();
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+        assert!(
+            bootstrap(State(setup.clone()), headers.clone())
+                .await
+                .is_err()
+        );
+        headers.insert("x-verk-setup", setup.ticket.parse().unwrap());
+        let Json(body) = status(State(setup.clone()), headers.clone()).await;
+        assert_eq!(body["ready"], false);
+        assert!(body.get("canResume").is_none());
+        assert!(
+            Setup::new(AppConfig::from_env())
+                .authorize(&headers)
+                .is_err()
+        );
+    }
 
     #[tokio::test]
     async fn drive_actions_need_the_launch_ticket_and_google_identity() {

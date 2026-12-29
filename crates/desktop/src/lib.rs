@@ -17,25 +17,60 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::oneshot;
 use tracing::{info, warn};
+use verk_services::AppConfig;
 use verk_services::backup::create_backup;
-use verk_services::{AppConfig, AppServices};
 
 #[tauri::command]
 async fn device_board(
+    handle: AppHandle,
+    runner: State<'_, launch::Runner>,
+    import_legacy: Option<bool>,
     state: State<'_, DesktopState>,
     update: Option<verk_services::personal::Board>,
 ) -> Result<serde_json::Value, String> {
     let dir = state.config.data_dir.clone();
-    let (board, keyring) =
-        tokio::task::spawn_blocking(move || verk_services::personal::personal_board(&dir, update))
+    let key = state
+        .setup
+        .services()
+        .ok_or("Sign in to use saved device tasks")?
+        .secrets;
+    if import_legacy.unwrap_or(false) {
+        use tauri_plugin_dialog::DialogExt;
+        if update.is_some() {
+            return Err("Import separately from saving a task.".into());
+        }
+        let source = handle
+            .dialog()
+            .file()
+            .set_title("Select the original device board key file")
+            .blocking_pick_file()
+            .ok_or("Import cancelled.")?
+            .into_path()
+            .map_err(|_| "Choose a local file.")?;
+        state.setup.services().ok_or("Session ended")?;
+        let (worker, root, secret) = (runner.inner().clone(), dir.clone(), key.clone());
+        tokio::task::spawn_blocking(move || worker.import_device(&root, &secret, &source))
             .await
-            .map_err(|_| "Unable to access device work")?
-            .map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({"board":board,"keyring":keyring}))
+            .map_err(|_| "Import failed.")??;
+    }
+    let legacy = (dir.join("device-planner/board.enc").exists()
+        || dir.join("run-history/device").exists())
+        && !dir
+            .join("device-planner")
+            .join(key.local_namespace())
+            .join("board.enc")
+            .exists();
+    let board = tokio::task::spawn_blocking(move || {
+        verk_services::personal::personal_board(&dir, &key, update)
+    })
+    .await
+    .map_err(|_| "Unable to access device work")?
+    .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"board":board,"legacy":legacy}))
 }
 
 pub struct DesktopState {
-    pub services: Arc<std::sync::OnceLock<AppServices>>,
+    pub setup: verk_server::setup::Setup,
     pub config: AppConfig,
     pub run_in_background: Arc<AtomicBool>,
     pub server_url: String,
@@ -49,7 +84,6 @@ pub struct DesktopStatus {
     pub data_dir: String,
     pub run_in_background: bool,
     pub autostart_enabled: bool,
-    pub keyring_available: bool,
 }
 
 /// Returns platform bundle locations without assuming the process working directory.
@@ -152,17 +186,10 @@ pub fn write_mcp_client_config(
     } else {
         existing["mcpServers"] = serde_json::json!({});
     }
-    existing["mcpServers"]["verk"] = if api_key.trim().is_empty() {
-        // Zero-key OAuth 2.1 mode: MCP client auto-discovers OAuth from the 401 challenge.
-        serde_json::json!({
-            "url": format!("{server_url}/api/mcp")
-        })
-    } else {
-        serde_json::json!({
-            "url": format!("{server_url}/api/mcp"),
-            "headers": { "Authorization": format!("Bearer {api_key}") }
-        })
-    };
+    if !api_key.trim().is_empty() {
+        return Err("Use OAuth discovery instead of writing API keys to editor settings.".into());
+    }
+    existing["mcpServers"]["verk"] = serde_json::json!({"url": format!("{server_url}/api/mcp")});
 
     let mut bytes = serde_json::to_vec_pretty(&existing).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
@@ -292,9 +319,14 @@ fn focus_and_navigate(app: &AppHandle, route: &str) {
 }
 
 fn open_main_window(app: &AppHandle, server_url: &str) {
+    if app.state::<DesktopState>().setup.services().is_none() {
+        focus_and_navigate(app, "/");
+        return;
+    }
     let label = format!("window-{}", verk_domain::new_id());
     if let Ok(parsed) = server_url.parse() {
         let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
+            .incognito(true)
             .title("Verk")
             .disable_drag_drop_handler()
             .inner_size(1200.0, 800.0)
@@ -537,6 +569,10 @@ fn build_application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 fn open_quick_capture_window(app: &AppHandle, server_url: &str) {
+    if app.state::<DesktopState>().setup.services().is_none() {
+        focus_and_navigate(app, "/");
+        return;
+    }
     if let Some(existing) = app.get_webview_window("quick-capture") {
         let _ = existing.show();
         let _ = existing.set_focus();
@@ -545,6 +581,7 @@ fn open_quick_capture_window(app: &AppHandle, server_url: &str) {
     let url = format!("{server_url}/quick-capture");
     if let Ok(parsed) = url.parse() {
         let _ = WebviewWindowBuilder::new(app, "quick-capture", WebviewUrl::External(parsed))
+            .incognito(true)
             .title("Quick Capture — Verk")
             .inner_size(560.0, 380.0)
             .resizable(false)
@@ -552,6 +589,20 @@ fn open_quick_capture_window(app: &AppHandle, server_url: &str) {
             .always_on_top(true)
             .build();
     }
+}
+
+#[tauri::command]
+fn setup_code(
+    window: tauri::WebviewWindow,
+    state: State<'_, DesktopState>,
+) -> Result<String, String> {
+    let url = window.url().map_err(|_| "Invalid window")?;
+    if url.origin().ascii_serialization() != state.server_url
+        || (window.label() != "main" && state.setup.services().is_none())
+    {
+        return Err("Sign in from the main Verk window.".into());
+    }
+    Ok(state.setup.launch_code())
 }
 
 #[tauri::command]
@@ -566,10 +617,6 @@ async fn get_desktop_status(
         data_dir: state.config.data_dir.display().to_string(),
         run_in_background: state.run_in_background.load(Ordering::Relaxed),
         autostart_enabled,
-        keyring_available: state
-            .services
-            .get()
-            .is_some_and(|s| s.secrets.keyring_available()),
     })
 }
 
@@ -644,9 +691,14 @@ async fn open_new_window(
     title: Option<String>,
 ) -> Result<(), String> {
     let label = format!("window-{}", verk_domain::new_id());
+    state.setup.services().ok_or("Sign in first")?;
+    if !path.starts_with('/') || path.starts_with("//") || path.contains('\\') {
+        return Err("Invalid window path".into());
+    }
     let full = format!("{}{}", state.server_url, path);
     let parsed = full.parse().map_err(|e| format!("Invalid URL: {e}"))?;
     let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(parsed))
+        .incognito(true)
         .title(title.unwrap_or_else(|| "Verk".to_string()))
         .disable_drag_drop_handler()
         .inner_size(1200.0, 800.0)
@@ -837,12 +889,17 @@ pub fn select_platform_asset<'a>(
 
 #[tauri::command]
 async fn export_recovery_key(
+    attempt: String,
     handle: AppHandle,
     state: State<'_, DesktopState>,
 ) -> Result<bool, String> {
     use std::io::Write;
     use tauri_plugin_dialog::DialogExt;
-    let app = state.services.get().ok_or("Connect a workspace first")?;
+    let key = state
+        .setup
+        .recovery_key(&attempt)
+        .await
+        .map_err(|_| "Confirm the workspace owner and check Drive access")?;
     let Some(target) = handle
         .dialog()
         .file()
@@ -853,9 +910,7 @@ async fn export_recovery_key(
         return Ok(false);
     };
     let path = target.into_path().map_err(|_| "Select a local file")?;
-    let key = verk_services::cloud::recovery_key(app)
-        .await
-        .map_err(|_| "Unlock your saved device first")?;
+    state.setup.services().ok_or("Session ended")?;
     let mut opts = std::fs::OpenOptions::new();
     opts.create_new(true).write(true);
     #[cfg(unix)]
@@ -875,9 +930,9 @@ async fn trigger_local_backup(
     state: State<'_, DesktopState>,
     pre_upgrade: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    let app = state.services.get().ok_or("Connect a workspace first")?;
+    let app = state.setup.services().ok_or("Connect a workspace first")?;
     create_backup(
-        app,
+        &app,
         None,
         if pre_upgrade.unwrap_or(false) {
             "pre-upgrade"
@@ -902,20 +957,15 @@ async fn setup_mcp_client(
     state: State<'_, DesktopState>,
     client: String,
     team_id: String,
-    api_key: Option<String>,
 ) -> Result<String, String> {
+    state.setup.services().ok_or("Sign in first")?;
     let home = directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
         .ok_or("Could not locate the user home directory")?;
     let host = verk_services::mcp_hosts::McpHost::parse(&client).map_err(|e| e.to_string())?;
     let target = host.config_path(&home);
-    let entry = verk_services::mcp_hosts::team_entry(
-        host,
-        &state.server_url,
-        Some(&team_id),
-        api_key.as_deref(),
-    )
-    .map_err(|e| e.to_string())?;
+    let entry = verk_services::mcp_hosts::team_entry(host, &state.server_url, Some(&team_id), None)
+        .map_err(|e| e.to_string())?;
     let outcome =
         verk_services::mcp_hosts::install_entry(host, &target, entry).map_err(|e| e.to_string())?;
     Ok(outcome.target.display().to_string())
@@ -1027,8 +1077,8 @@ pub fn run() {
         }
     };
     let setup = verk_server::setup::Setup::new(config.clone());
-    let setup_fragment = setup.fragment();
-    let services = setup.app.clone();
+    let host = setup.clone();
+    let lifecycle = setup.clone();
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     runtime.spawn(async move {
         if setup
@@ -1049,7 +1099,7 @@ pub fn run() {
 
     let desktop_state = DesktopState {
         config,
-        services,
+        setup: host,
         run_in_background,
         server_url: server_url.clone(),
     };
@@ -1083,6 +1133,17 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                lifecycle.signed_out().await;
+                handle.state::<launch::Runner>().stop_all();
+                for window in handle.webview_windows().values() {
+                    let _ = window.hide();
+                }
+                // Give in-flight logout and managed child cancellation a bounded drain.
+                tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+                handle.restart();
+            });
             // The main window loads from the embedded server so relative `/api` calls work.
             let mut main_window = app
                 .config()
@@ -1099,15 +1160,16 @@ pub fn run() {
                         .map(route_from_deep_link)
                 })
                 .unwrap_or_else(|| "/".into());
-            main_window.url =
-                WebviewUrl::External(format!("{url_for_tray}{initial}{setup_fragment}").parse()?);
+            main_window.url = WebviewUrl::External(format!("{url_for_tray}{initial}").parse()?);
             #[cfg(target_os = "windows")]
             {
                 // On Windows, render a unified single-row VS Code-style titlebar + menu inside
                 // the WebView rather than stacking a separate Win32 menu bar beneath the caption.
                 main_window.decorations = false;
             }
-            WebviewWindowBuilder::from_config(app, &main_window)?.build()?;
+            WebviewWindowBuilder::from_config(app, &main_window)?
+                .incognito(true)
+                .build()?;
 
             // Register global quick-capture shortcut (Ctrl+Shift+V / Cmd+Shift+V)
             if let Err(e) = app.global_shortcut().register("CmdOrCtrl+Shift+V") {
@@ -1198,7 +1260,7 @@ pub fn run() {
                 "menu-backup" => {
                     if let Some(app) = app
                         .try_state::<DesktopState>()
-                        .and_then(|s| s.services.get().cloned())
+                        .and_then(|s| s.setup.services())
                     {
                         tauri::async_runtime::spawn(async move {
                             let _ = create_backup(&app, None, "menu").await;
@@ -1248,6 +1310,7 @@ pub fn run() {
             launch::submit_native_run,
             launch::cancel_native_run,
             get_desktop_status,
+            setup_code,
             set_background_mode,
             set_autostart,
             send_native_notification,

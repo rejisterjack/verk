@@ -19,7 +19,7 @@ directories.workspace = true
 futures.workspace = true
 hex.workspace = true
 hmac.workspace = true
-keyring.workspace = true
+zeroize.workspace = true
 rand.workspace = true
 regex.workspace = true
 reqwest.workspace = true
@@ -43,8 +43,8 @@ webauthn-rs = { version = "0.6.3", default-features = false, features = ["danger
 openidconnect = "4.1.0"
 saml-rs = { version = "0.12.0", default-features = false, features = ["crypto-rustcrypto", "serde"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust", "vendored"] }
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 axum.workspace = true

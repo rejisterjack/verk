@@ -21,12 +21,11 @@ export function AccountPage() {
   const [signingOut, setSigningOut] = useState(false);
 
   async function signOut() {
-    if (launchingWindow && !window.confirm(
-      "Sign out and remove this computer’s saved connection? Your remote data will be preserved.",
-    )) return;
+    if (launchingWindow && !window.confirm("Sign out and stop active runs on this computer? Your Google Drive connection and workspace will be preserved.")) return;
     setSigningOut(true);
     try {
       if (launchingWindow) {
+        qc.clear();
         await disconnect();
         return;
       }

@@ -126,7 +126,12 @@ pub async fn local_security_middleware(req: Request<Body>, next: Next) -> Respon
         .map(ToOwned::to_owned)
         .unwrap_or_else(new_uuid);
 
+    let setup = req.uri().path().starts_with("/api/setup/");
     let mut resp = next.run(req).await;
+    if setup {
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     let headers = resp.headers_mut();
     if let Ok(val) = HeaderValue::from_str(&request_id) {
         headers.insert(HeaderName::from_static("x-request-id"), val);

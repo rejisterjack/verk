@@ -77,11 +77,11 @@ pub struct AppServices {
 }
 
 impl AppServices {
-    pub async fn initialize(config: AppConfig) -> DomainResult<Self> {
+    pub async fn initialize_operator(config: AppConfig) -> DomainResult<Self> {
         config.ensure_dirs().map_err(|e| {
             verk_domain::DomainError::Internal(format!("Failed to create data directories: {e}"))
         })?;
-        cloud::resume(config).await
+        cloud::operator(config).await
     }
 
     pub async fn initialize_test() -> DomainResult<Self> {
@@ -94,6 +94,15 @@ impl AppServices {
         config.ensure_dirs().ok();
         let db = Database::isolated_test().await?;
         let secrets = SecretStore::initialize();
+        // Playwright reads reset deliveries from its disposable schema. Only the
+        // debug test harness shares its mailbox key with the browser test runner.
+        #[cfg(debug_assertions)]
+        let secrets = match std::env::var("VERK_E2E_MAILBOX_KEY") {
+            Ok(key) if !key.is_empty() && std::env::var_os("VERK_E2E_DATA_DIR").is_some() => {
+                SecretStore::from_secret(key)
+            }
+            _ => secrets,
+        };
         let storage = FileStorage::new(
             db.clone(),
             Arc::new(object_store::memory::InMemory::new()),

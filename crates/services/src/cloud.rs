@@ -1,7 +1,7 @@
 use crate::{
     AppConfig, AppServices, FileStorage, SecretStore, auth, google::Identity, storage::Bucket,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use verk_db::Database;
 use verk_domain::{DomainError, DomainResult, new_id, now_ms};
 
@@ -9,7 +9,7 @@ mod profile;
 pub use profile::{ProfileChange, manage_profile, remember, restore};
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Connect {
     pub database_url: String,
     pub storage_url: String,
@@ -17,21 +17,6 @@ pub struct Connect {
     pub recovery_key: Option<String>,
     #[serde(default)]
     pub remember: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Device {
-    url: String,
-    id: String,
-    sub: String,
-    key: String,
-    session: String,
-}
-fn vault() -> DomainResult<keyring::Entry> {
-    keyring::Entry::new("dev.verk.desktop", "active-postgres-profile").map_err(|_| locked())
-}
-fn locked() -> DomainError {
-    DomainError::Unavailable("Unlock your OS credential manager or sign in again.".into())
 }
 fn invalid<T>(_: T) -> DomainError {
     DomainError::Unavailable(
@@ -41,75 +26,51 @@ fn invalid<T>(_: T) -> DomainError {
 fn owner_error() -> DomainError {
     DomainError::forbidden("This installation belongs to a different Google account.")
 }
-fn read() -> DomainResult<Device> {
-    serde_json::from_str(&vault()?.get_password().map_err(|_| locked())?).map_err(|_| locked())
+/// Only explicit CLI maintenance commands may supply operator credentials.
+pub(crate) async fn operator(config: AppConfig) -> DomainResult<AppServices> {
+    let missing = |_| {
+        DomainError::Unavailable("Supply operator credentials for this maintenance command or use the signed-in desktop.".into())
+    };
+    let url = zeroize::Zeroizing::new(std::env::var("VERK_DATABASE_URL").map_err(missing)?);
+    let key = zeroize::Zeroizing::new(std::env::var("CREDENTIAL_ENCRYPTION_KEY").map_err(missing)?);
+    load(config, Database::open(&url).await?, &key).await
 }
-pub fn forget() -> DomainResult<()> {
-    match vault()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err(locked()),
-    }
-}
-pub fn saved() -> bool {
-    read().is_ok()
-}
-pub fn export_key() -> DomainResult<String> {
-    Ok(read()?.key)
-}
-pub async fn recovery_key(app: &AppServices) -> DomainResult<String> {
-    let profile = read()?;
-    let principal = auth::authenticate_session(&app.db, &profile.session).await?;
-    let encrypted:String=sqlx::query_scalar(r#"SELECT storage FROM installation i JOIN "Account" a ON a."providerAccountId"=i.owner_sub AND a.provider='google' WHERE i.id=$1 AND i.owner_sub=$2 AND a."userId"=$3 AND i.ready"#)
-        .bind(profile.id).bind(profile.sub).bind(principal.user_id).fetch_one(app.db.reader()).await.map_err(invalid)?;
-    SecretStore::from_secret(profile.key.clone(), true)
-        .decrypt(&encrypted)
-        .map_err(invalid)?;
-    Ok(profile.key)
-}
-pub async fn logout() -> DomainResult<()> {
-    let device = read()?;
-    forget()?;
-    if let Ok(db) = Database::open(&device.url).await {
-        auth::logout_session(&db, &device.session).await?;
-    }
-    Ok(())
-}
-pub async fn resume(config: AppConfig) -> DomainResult<AppServices> {
-    if let (Ok(url), Ok(key)) = (
-        std::env::var("VERK_DATABASE_URL"),
-        std::env::var("CREDENTIAL_ENCRYPTION_KEY"),
-    ) {
-        let db = Database::open(&url).await?;
-        return load(config, db, &key, false).await;
-    }
-    Ok(reopen(config).await?.0)
-}
-pub async fn reopen(config: AppConfig) -> DomainResult<(AppServices, String)> {
-    let profile = read()?;
-    let db = Database::open(&profile.url).await?;
-    let principal = auth::authenticate_session(&db, &profile.session).await?;
-    let owns:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT FROM installation i JOIN "Account" a ON a."providerAccountId"=i.owner_sub AND a.provider='google' WHERE i.id=$1 AND i.owner_sub=$2 AND a."userId"=$3 AND i.ready)"#)
-        .bind(profile.id).bind(profile.sub).bind(principal.user_id).fetch_one(db.reader()).await.map_err(invalid)?;
-    if !owns {
+
+pub async fn recovery_key(
+    app: &AppServices,
+    who: &Identity,
+) -> DomainResult<zeroize::Zeroizing<String>> {
+    if !who.valid() {
         return Err(owner_error());
     }
-    Ok((load(config, db, &profile.key, true).await?, profile.session))
+    let (id, version, encrypted): (String, i32, String) = sqlx::query_as(
+        "SELECT id,key_version,storage FROM installation WHERE ready AND owner_sub=$1",
+    )
+    .bind(&who.sub)
+    .fetch_optional(app.db.reader())
+    .await
+    .map_err(invalid)?
+    .ok_or_else(owner_error)?;
+    let key = zeroize::Zeroizing::new(who.key(&id, version, false).await?);
+    let store = SecretStore::from_secret(key.to_string());
+    store.decrypt(&encrypted).map_err(invalid)?;
+    if store.local_namespace() != app.secrets.local_namespace() {
+        return Err(invalid(()));
+    }
+    Ok(key)
 }
-async fn load(
-    config: AppConfig,
-    db: Database,
-    key: &str,
-    vault: bool,
-) -> DomainResult<AppServices> {
+
+async fn load(config: AppConfig, db: Database, key: &str) -> DomainResult<AppServices> {
     let (id, encrypted): (String, String) =
         sqlx::query_as("SELECT id,storage FROM installation WHERE ready")
             .fetch_one(db.reader())
             .await
             .map_err(invalid)?;
-    let secrets = SecretStore::from_secret(key.into(), vault);
-    let details = secrets
-        .decrypt(&encrypted)
-        .map_err(|_| DomainError::validation("The recovery key does not match this workspace."))?;
+    let secrets = SecretStore::from_secret(key.into());
+    let details =
+        zeroize::Zeroizing::new(secrets.decrypt(&encrypted).map_err(|_| {
+            DomainError::validation("The recovery key does not match this workspace.")
+        })?);
     let bucket: Bucket = serde_json::from_str(&details).map_err(invalid)?;
     let storage = FileStorage::new(db.clone(), bucket.client()?, &id, secrets.clone());
     let app = AppServices {
@@ -147,7 +108,7 @@ pub async fn connect(
     config: AppConfig,
     who: &Identity,
     request: Connect,
-) -> DomainResult<Option<(AppServices, String, bool)>> {
+) -> DomainResult<Option<(AppServices, String)>> {
     if !who.valid() {
         return Err(DomainError::unauthorized("Google sign-in expired."));
     }
@@ -162,9 +123,9 @@ async fn connect_db(
     request: Connect,
     db: Database,
     expected: Option<(&str, i32)>,
-) -> DomainResult<Option<(AppServices, String, bool)>> {
+) -> DomainResult<Option<(AppServices, String)>> {
+    let _database_url = zeroize::Zeroizing::new(request.database_url);
     let bucket = Bucket::parse_url(&request.storage_url)?;
-    let url = request.database_url.trim();
     let mut install = if db.check_schema().await? {
         installation(&db).await?
     } else {
@@ -226,13 +187,13 @@ async fn connect_db(
     if installation(&db).await?.as_ref() != Some(&row) {
         return Err(invalid(()));
     }
-    let key = match request.recovery_key.filter(|key| !key.is_empty()) {
+    let key = zeroize::Zeroizing::new(match request.recovery_key.filter(|key| !key.is_empty()) {
         Some(key) if ready => key.trim().to_owned(),
         _ => who.key(id, version, !ready).await?,
-    };
+    });
     let user = if !ready {
         let settings = request.storage.ok_or_else(|| invalid(()))?;
-        let encrypted = SecretStore::from_secret(key.clone(), false)
+        let encrypted = SecretStore::from_secret(key.to_string())
             .encrypt(&serde_json::to_string(&settings).map_err(invalid)?)?;
         let user = new_id();
         let mut tx = db.begin_write().await?;
@@ -259,7 +220,7 @@ async fn connect_db(
         .await
         .map_err(invalid)?
     };
-    let mut app = load(config, db, &key, false).await?;
+    let mut app = load(config, db, &key).await?;
     let encrypted: String = sqlx::query_scalar("SELECT storage FROM installation WHERE ready")
         .fetch_one(app.db.reader())
         .await
@@ -273,25 +234,21 @@ async fn connect_db(
     let token = auth::create_session_for_user(&app.db, &user)
         .await?
         .session_token;
-    let device = Device {
-        url: url.into(),
-        id: id.clone(),
-        sub: who.sub.clone(),
-        key: key.clone(),
-        session: token.clone(),
-    };
-    let json = serde_json::to_string(&device).map_err(invalid)?;
-    let stored = !cfg!(test)
-        && vault()
-            .and_then(|entry| entry.set_password(&json).map_err(|_| locked()))
-            .is_ok()
-        && read().is_ok_and(|d| d.session == token);
-    app.secrets = SecretStore::from_secret(key, stored);
-    Ok(Some((app, token, stored)))
+    app.db.bind_session(verk_domain::sha256_hex(&token));
+    Ok(Some((app, token)))
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_setup_rejects_device_login_secrets() {
+        assert!(
+            serde_json::from_str::<Connect>(
+                r#"{"databaseUrl":"url","storageUrl":"s3://files","session":"stale"}"#
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn owner_and_bucket_must_both_match() {
         let install = ("id".into(), "sub".into(), "files".into(), 1, true);
@@ -333,7 +290,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let (first, _, _) = connect(config.clone(), &owner, req(Some(storage)))
+        let (first, _) = connect(config.clone(), &owner, req(Some(storage)))
             .await
             .unwrap()
             .unwrap();
@@ -371,7 +328,7 @@ mod tests {
         wrong.recovery_key = Some("b".repeat(64));
         assert!(connect(config.clone(), &owner, wrong).await.is_err());
         assert!(first.db.upgrade_pending().await.unwrap());
-        let (second, _, _) = connect(config.clone(), &owner, req(None))
+        let (second, _) = connect(config.clone(), &owner, req(None))
             .await
             .unwrap()
             .unwrap();
@@ -420,7 +377,7 @@ mod tests {
         assert_eq!(dest.bucket, "verk-restore");
         crate::backup::restore(&file).await.unwrap();
         let db = Database::open(&target).await.unwrap();
-        let restored = load(config, db, &"a".repeat(64), false).await.unwrap();
+        let restored = load(config, db, &"a".repeat(64)).await.unwrap();
         assert_eq!(
             restored
                 .storage

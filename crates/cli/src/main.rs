@@ -19,9 +19,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Sign in with Google and configure this computer
+    /// Sign in with Google and keep the local server running
     Login,
-    /// Remove this device profile and revoke the session
+    /// Show how to end the active foreground session
     Logout,
     /// Run the headless local HTTP/GraphQL/MCP server on 127.0.0.1:23817
     Serve {
@@ -65,11 +65,8 @@ enum Commands {
         #[arg(long)]
         team: Option<String>,
         /// Use this Git repository root instead of the user-wide configuration (OAuth only)
-        #[arg(long, requires = "team", conflicts_with = "api_key")]
+        #[arg(long, requires = "team")]
         repo: Option<PathBuf>,
-        /// Optional team API key (`verk_...`); omit for zero-key OAuth 2.1 discovery
-        #[arg(long)]
-        api_key: Option<String>,
         /// Write directly into the client's local MCP config file (with automatic backup & validation)
         #[arg(long, conflicts_with = "rollback")]
         write: bool,
@@ -77,6 +74,51 @@ enum Commands {
         #[arg(long)]
         rollback: bool,
     },
+}
+
+fn launch_link(setup: &verk_server::setup::Setup) {
+    eprintln!("Open this single-use link locally within two minutes. Keep Verk running.");
+    eprintln!("http://localhost:23817/#verk-setup={}", setup.launch_code());
+}
+
+async fn interactive(config: AppConfig) -> anyhow::Result<()> {
+    config.ensure_dirs()?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:23817").await?;
+    let setup = verk_server::setup::Setup::new(config);
+    launch_link(&setup);
+    let owner = setup.clone();
+    setup
+        .serve(listener, async move {
+            tokio::select! { _=owner.signed_out()=>{}, _=tokio::signal::ctrl_c()=>{} }
+        })
+        .await
+}
+
+async fn maintenance(config: AppConfig) -> anyhow::Result<AppServices> {
+    // Explicit operator inputs are confined to one-shot maintenance commands.
+    if std::env::var_os("VERK_DATABASE_URL").is_some()
+        || std::env::var_os("CREDENTIAL_ENCRYPTION_KEY").is_some()
+    {
+        return Ok(AppServices::initialize_operator(config).await?);
+    }
+    config.ensure_dirs()?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:23817").await?;
+    let setup = verk_server::setup::Setup::new(config);
+    launch_link(&setup);
+    let owner = setup.clone();
+    let task = tokio::spawn(setup.serve(listener, std::future::pending()));
+    for _ in 0..9000 {
+        if let Some(app) = owner.services() {
+            task.abort();
+            return Ok(app);
+        }
+        if task.is_finished() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    task.abort();
+    anyhow::bail!("Sign-in expired. Run the command again.")
 }
 
 #[tokio::main]
@@ -91,26 +133,12 @@ async fn main() -> anyhow::Result<()> {
     let mut config = AppConfig::from_env();
 
     match cli.command {
-        Commands::Login => {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:23817").await?;
-            let setup = verk_server::setup::Setup::new(config);
-            let state = setup.app.clone();
+        Commands::Login => interactive(config).await?,
+        Commands::Logout => {
             println!(
-                "Open this private sign-in link on this computer only: http://localhost:23817/{}",
-                setup.fragment()
+                "Sign out from Account in the running Verk window, or stop the foreground server with Ctrl+C. No local sign-in is saved."
             );
-            setup
-                .serve(listener, async move {
-                    while state.get().is_none() {
-                        tokio::time::sleep(std::time::Duration::from_millis(500)).await
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                })
-                .await?;
-            println!("Sign-in finished. Use verk serve to start the local server.");
         }
-        Commands::Logout => verk_services::cloud::logout().await?,
-
         Commands::Serve { port } => {
             if let Some(p) = port {
                 anyhow::ensure!(
@@ -131,7 +159,7 @@ async fn main() -> anyhow::Result<()> {
                 test.config = config.into();
                 test
             } else {
-                AppServices::initialize(config).await?
+                return interactive(config).await;
             };
             verk_server::serve(services, async {
                 let _ = tokio::signal::ctrl_c().await;
@@ -139,7 +167,7 @@ async fn main() -> anyhow::Result<()> {
             .await?;
         }
         Commands::Doctor => {
-            let services = AppServices::initialize(config.clone()).await?;
+            let services = maintenance(config.clone()).await?;
             let integrity = services.db.verify_integrity().await?;
             let jobs = verk_services::jobs::job_health(&services.db, None).await?;
             println!(
@@ -152,7 +180,7 @@ async fn main() -> anyhow::Result<()> {
                     "database": integrity,
                     "jobs": jobs,
                     "storageBytes": services.storage.total_bytes().await?,
-                    "keyringAvailable": services.secrets.keyring_available(),
+                    "credentialPersistence": "memory",
                 }))?
             );
             if !integrity.ok {
@@ -160,7 +188,7 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Commands::Backup { output } => {
-            let services = AppServices::initialize(config.clone()).await?;
+            let services = maintenance(config.clone()).await?;
             let rec = verk_services::backup::create_backup(&services, output, "cli").await?;
             println!("{}", serde_json::to_string_pretty(&rec)?);
         }
@@ -169,7 +197,7 @@ async fn main() -> anyhow::Result<()> {
             println!("Restore verified. Sign in with the restored installation's owner account.");
         }
         Commands::Migrate => {
-            let services = AppServices::initialize(config.clone()).await?;
+            let services = maintenance(config.clone()).await?;
             let report = services.db.verify_integrity().await?;
             println!(
                 "Database migrated cleanly ({} tables, integrity: {}).",
@@ -177,7 +205,7 @@ async fn main() -> anyhow::Result<()> {
             );
         }
         Commands::Diagnostics { output } => {
-            let services = AppServices::initialize(config).await?;
+            let services = maintenance(config).await?;
             let bytes = build_diagnostics_bundle(
                 &services.db,
                 &services.config,
@@ -221,7 +249,6 @@ async fn main() -> anyhow::Result<()> {
             client,
             team,
             repo,
-            api_key,
             write,
             rollback,
         } => {
@@ -239,7 +266,7 @@ async fn main() -> anyhow::Result<()> {
                     .map_err(anyhow::Error::msg)?,
                 None => host.config_path(&home),
             };
-            let entry = team_entry(host, &config.base_url, team.as_deref(), api_key.as_deref())
+            let entry = team_entry(host, &config.base_url, team.as_deref(), None)
                 .map_err(anyhow::Error::msg)?;
 
             if rollback {

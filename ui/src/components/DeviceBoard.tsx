@@ -18,7 +18,7 @@ type Task = {
   priority: string;
   updatedAt: number;
 };
-type Data = { board: { revision: number; items: Task[] }; keyring: boolean };
+type Data = { board: { revision: number; items: Task[] }; legacy?: boolean };
 const fresh = (product = ""): Task => ({
   id: crypto.randomUUID(),
   title: "",
@@ -42,7 +42,13 @@ function describe(item: Task) {
     .filter(Boolean)
     .join("\n\n");
 }
-async function read(update?: Data["board"]) {
+// A pre-login scratchpad belongs only to this document's JS realm.
+let scratch: Data["board"] = { revision: 0, items: [] };
+async function read(temporary: boolean, update?: Data["board"]): Promise<Data> {
+  if (temporary) {
+    if (update) scratch = {...update, revision: scratch.revision + 1};
+    return {board:scratch};
+  }
   const result = await invokeTauri<Data>("device_board", { update });
   if (!result) throw Error("Use the Verk desktop app for device work.");
   return result;
@@ -106,7 +112,7 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
   const discard = () => !dirty || window.confirm("Discard unsaved task edits?");
   useEffect(() => {
     let live = true;
-    read()
+    read(!team)
       .then((snapshot) => {
         if (live) {
           setData(snapshot);
@@ -119,7 +125,7 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
     return () => {
       live = false;
     };
-  }, []);
+  }, [team]);
   function select(item: Task) {
     if (busy || !discard()) return;
     setDraft(item);
@@ -145,13 +151,13 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
     const other = items.filter((t) => t.id !== draft.id);
     const item = { ...draft, title: draft.title.trim(), product: draft.product.trim(), updatedAt: Date.now() };
     try {
-      const next = await read({ revision: data.board.revision, items: remove ? other : [item, ...other] });
+      const next = await read(!team, { revision: data.board.revision, items: remove ? other : [item, ...other] });
       setData(next);
       setDraft(next.board.items[0] ?? fresh());
       setFilter("");
       setSearch("");
       setDirty(false);
-      setNotice(remove ? "Task removed" : "Saved on this device");
+      setNotice(remove ? "Task removed" : team ? "Saved on this device" : "Kept in this window until reload or quit");
     } catch (e) {
       setError(message(e));
     } finally {
@@ -210,8 +216,8 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-6 text-[13px]">
       <header className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-[20px] font-semibold">On this device</h1>
-        {data && (
+        <h1 className="mr-auto text-[20px] font-semibold">{team ? "On this device" : "Temporary tasks"}</h1>
+        {data && team && (
           <Button disabled={busy} onClick={() => setHistory(!history)}>
             {history ? "Back to tasks" : "Run history"}
           </Button>
@@ -226,9 +232,31 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
         </Button>
       </header>
       <p className="mb-5 leading-relaxed text-muted">
-        Plan offline in this OS profile. Running Codex shares the saved task and relevant code with your
-        provider after approval. Connect a workspace for sync, team reviews and MCP.
+        {team ? "Tasks stay encrypted on this computer. Running Codex shares the selected task and relevant code with your provider after approval."
+          : "These tasks live only in memory. Copy them before reloading or quitting. Sign in to use saved tasks and run agents."}
       </p>
+      {data?.legacy && <section className="mb-4 space-y-2 rounded-lg border border-separator p-4">
+        <p>Older encrypted tasks or run history were found. Import needs the original device key file. The originals stay untouched.</p>
+        <Button disabled={busy || dirty} onClick={async () => {
+          if (!window.confirm("Import tasks and local run history into this workspace’s encrypted device board? Select the old device key file, not your Google Drive recovery key.")) return;
+          setBusy(true); setError("");
+          try {
+            const next = await invokeTauri<Data>("device_board", {importLegacy:true});
+            if (next) {
+              setData(next); setDraft(next.board.items[0] ?? fresh()); setNotice("Device data imported.");
+              await qc.invalidateQueries({queryKey:["native-runs","device"]});
+            }
+          } catch (error) { setError(message(error)); } finally { setBusy(false); }
+        }}>Import previous device data</Button>
+      </section>}
+      {team && data && scratch.items.length > 0 && <Button disabled={busy || dirty} onClick={async () => {
+        if (!window.confirm("Save temporary tasks to this workspace’s encrypted device board?")) return;
+        setBusy(true);
+        try {
+          const next = await read(false, { revision:data.board.revision, items:[...scratch.items,...data.board.items] });
+          scratch = { revision:0, items:[] }; setData(next); setDraft(next.board.items[0]);
+        } catch (error) { setError(message(error)); } finally { setBusy(false); }
+      }}>Save temporary tasks on this device</Button>}
       {error && (
         <div role="alert" className="mb-3 rounded-lg bg-danger-soft p-3 text-danger-soft-foreground">
           {error}
@@ -238,7 +266,7 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
             onClick={async () => {
               if (!discard()) return;
               try {
-                const next = await read();
+                const next = await read(!team);
                 setData(next);
                 setDraft(next.board.items[0] ?? fresh());
                 setDirty(false);
@@ -302,7 +330,7 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
             ))}
           </section>
           <div className="min-w-0 space-y-3">
-            <section className="space-y-2 rounded-xl border border-separator bg-surface p-4">
+            {team && <section className="space-y-2 rounded-xl border border-separator bg-surface p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <Button disabled={busy} onClick={() => void choose()}>
                   {repo ? "Change repository" : "Start from Git"}
@@ -331,7 +359,7 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
                   Install Codex CLI and sign in to run tasks directly. You can still copy the brief.
                 </p>
               )}
-            </section>
+            </section>}
             <form
               className="min-w-0 rounded-xl border border-separator bg-surface p-5"
               onSubmit={(e) => {
@@ -343,7 +371,7 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
                 <div className="flex flex-wrap justify-between gap-2">
                   <h2 className="text-[15px] font-semibold">{draft.updatedAt ? "Task details" : "New task"}</h2>
                   <Badge tone={dirty ? "warning" : "neutral"}>
-                    {dirty ? "Unsaved edits" : data.keyring ? "OS keychain" : "Local key file"}
+                    {dirty ? "Unsaved edits" : team ? "Encrypted on this device" : "Memory only"}
                   </Badge>
                 </div>
                 <label className="block">
@@ -463,7 +491,7 @@ export function DeviceBoard({ onExit, team }: { onExit: () => void; team?: Team 
                 )}
               </fieldset>
             </form>
-            {draft.updatedAt > 0 && (
+            {team && draft.updatedAt > 0 && (
               <>
                 {draft.status !== "DONE" && (
                   <div className="flex flex-wrap items-center gap-2">

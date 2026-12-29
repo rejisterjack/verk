@@ -37,7 +37,7 @@ struct Session {
 }
 impl Session {
     async fn open(window: &WebviewWindow, state: &DesktopState, team: &str) -> Response<Self> {
-        let services = state.services.get().cloned().ok_or(ACCESS)?;
+        let services = state.setup.services().ok_or(ACCESS)?;
         let url = state.server_url.parse().map_err(|_| ACCESS)?;
         let cookie = window
             .cookies_for_url(url)
@@ -90,6 +90,16 @@ pub struct Runner(
     Arc<Mutex<std::collections::HashMap<String, history::Archive>>>,
     Arc<Mutex<Option<Repo>>>,
 );
+impl Runner {
+    pub fn stop_all(&self) {
+        if let Ok(runs) = self.0.lock() {
+            for run in runs.iter() {
+                run.cancel.send_replace(true);
+                run.review_stop.send_replace(true);
+            }
+        }
+    }
+}
 #[derive(Clone, Serialize, serde::Deserialize)]
 pub struct Run {
     id: String,

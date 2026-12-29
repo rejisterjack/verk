@@ -1,5 +1,7 @@
 # Verk on trusted computers
 
+This guide follows the Google-only desktop source. Check your installed version before upgrading. See [ADR 0030](decisions/0030-google-only-desktop.md) and the [release checklist](google-only-implementation-plan.md#acceptance-and-rollout).
+
 ## Connect a workspace
 
 1. Prepare one dedicated, empty PostgreSQL database and a private S3-compatible bucket. Keep the connection string in a password manager. Each computer must be able to reach both services.
@@ -8,7 +10,21 @@
 4. For a new installation only, enter the S3 endpoint, region, access key ID and secret. Use path-style addressing for a server that expects `endpoint/bucket/key`. For virtual-hosted addressing, supply the endpoint without the bucket name and clear the checkbox. Verk writes, reads and deletes a small test object.
 5. Choose **Remember my workspace across devices** before connecting if you want Google sign-in alone to open this workspace on another trusted computer. The checkbox starts off. With it off, Verk leaves any existing Drive connection unchanged. Create your first team once connected.
 
-The Google account is matched by its verified subject ID. One account owns this installation. The OS credential manager remembers the connection, session and key. A session lasts 30 days. With a locked or unsupported credential manager the session may be temporary. After disconnecting, quit Verk completely, including the tray process, before reconnecting.
+One verified Google subject owns each installation. A full quit, reboot, crash or update ends local access. The server checks account status and session expiry while running. Closing the window to the tray keeps the session alive. Choose **Sign out** to stop active runs and reopen the desktop locked.
+
+### Returning to a workspace
+
+Choose **Continue with Google** after each full launch. The desktop keeps the database connection, decrypted S3 keys and sign-in in memory and uses a private WebView. It has no dependency on macOS Keychain, Windows Credential Manager or Linux Secret Service. Your browser or Google can still request account selection, a passkey or MFA.
+
+Google-only restore works when the same Google app and account have a valid saved profile and key. Without a saved default, enter your database and bucket URLs after sign-in. S3 keys are only required for a new installation or explicit rotation. The local API, scheduled work and agent access require a running, unlocked Verk instance.
+
+### Upgrading from a saved device login
+
+1. Before quitting an older version, save the connection under **Account → Infrastructure** if you want Google-only restore. Verify it on a second trusted device. Keep your connection details and offline recovery key separately. The new build cannot recover a connection that existed solely in an OS credential manager.
+2. Keep a backup of the original Verk data directory. Do not remove old credential entries or files until you have verified access, tasks and attachments. New Verk leaves those entries untouched. Removing a Drive profile cannot revoke previously copied credentials.
+3. **Plan a temporary task** uses memory before sign-in. Copy notes before quitting or reloading. After connecting, use **MCP Hub → Device tasks** in the same window to save temporary tasks to the encrypted local board.
+4. To import older tasks or run history, first close older versions and leave the destination board and history empty. Choose **Import previous device data** and select a private file containing the original device board key. For a file-backed board use the original `device-planner/.master-key`. For vault-backed data, an owner-provided export of the matching device key is required. The marker `device-planner/.master-key-id` identifies the legacy entry under `dev.verk.desktop`. The marker itself and the workspace recovery key cannot decrypt that board. If the old key cannot be exported, keep the older build and use **Copy all saved tasks** there. No automated vault access or deletion occurs.
+5. The importer stages and verifies both collections under the current workspace key before publishing them together. Device tasks and history stay on this computer. Preserve retained worktrees and their original paths.
 
 ### Sign in on other devices
 
@@ -19,9 +35,9 @@ Verk saves one default connection per Google account and Google app. Saving repl
 Under **Account > Infrastructure**, confirm the owner account with Google for each change.
 
 - **Save connection to Drive** enables automatic sign-in for an existing workspace. If setup could not verify a save, use this button to retry.
-- **Update a changed database URL** checks a fresh database connection against the current installation before replacing the Drive profile. Existing sessions and device keychains keep their old URL until you sign in again. If the old URL has stopped working, sign in manually with the new URL and select the checkbox.
+- **Update a changed database URL** checks a fresh database connection against the current installation before replacing the Drive profile. Existing sessions keep their old URL until you sign in again. If the old URL has stopped working, sign in manually with the new URL and select the checkbox.
 - **Replace S3 access keys** probes the configured bucket with the new credentials before replacing the encrypted settings. Restart Verk on each device and verify storage before revoking the previous keys at the provider. No Drive profile update is needed.
-- **Remove from Drive** deletes all copies of the default connection file, including duplicates. This preserves the workspace key, database, files, signed-in devices and local keychains. **Disconnect device** only clears this computer's saved login. Neither action revokes provider credentials.
+- **Remove from Drive** deletes all copies of the default connection file, including duplicates. This preserves the workspace key, database, files and signed-in devices. **Account → Sign out** ends this process’s session. Neither action revokes provider credentials.
 
 Choose **Sign in and enter connection details manually** to bypass a working default, for example when switching to a restored workspace. Missing, stale or unreadable profiles fall back to manual setup. After a failed restore you can remove a damaged profile before reconnecting. If the key file is missing, use offline recovery below. Saving a connection requires a working Drive key.
 
@@ -35,11 +51,11 @@ Choose **Sign in and enter connection details manually** to bypass a working def
 
 ## Recovery and backups
 
-Under **Account > Infrastructure**, check connectivity and usage, create a backup, export a recovery key from a saved device or disconnect. The recovery export is a plaintext secret. Use a private offline destination and store the file separately from backups. If the Drive key is missing, sign in with the original Google account, expand **Recover with an offline key**, and paste its contents. This unlocks the device. It does not rewrite the Drive key. Losing every copy of the key makes encrypted credentials and backups unrecoverable.
+Under **Account > Infrastructure**, check connectivity and usage, create a backup, export a recovery key after confirming the same Google owner or disconnect. The recovery export is a plaintext secret. Use a private offline destination and store the file separately from backups. If the Drive key is missing, sign in with the original Google account, expand **Recover with an offline key**, and paste its contents. This unlocks the current session. It does not rewrite the Drive key. Losing every copy of the key makes encrypted credentials and backups unrecoverable.
 
-Install `pg_dump` and `pg_restore` on PATH, preferably the server's major version. Keep enough free space for a temporary plaintext custom dump and the encrypted archive. Use an encrypted local disk. The desktop updater and schema upgrades require successful backups. A first install starts empty. A future or altered schema is rejected.
+Install `pg_dump` and `pg_restore` on PATH, preferably the server's major version. Verk passes the password through a private pipe to the detached tool. Keep enough free space for a temporary plaintext custom dump and the encrypted archive. Use an encrypted local disk. An abrupt termination can leave a staging dump behind. The desktop updater and schema upgrades require successful backups. A first install starts empty. A future or altered schema is rejected.
 
-Run `verk backup --output ./workspace.verkbackup` using a saved device. The archive includes the exported PostgreSQL snapshot and all ready objects, hashes and an authenticated manifest. Session rows are excluded. Verk verifies the archive before publishing it and refuses to overwrite an existing file. The default backup location is the backups folder under the Verk data directory.
+Run `verk backup --output ./workspace.verkbackup` while the desktop is closed. Complete the one-time Google sign-in in the foreground CLI process. The archive includes the exported PostgreSQL snapshot and all ready objects, hashes and an authenticated manifest. Session rows are excluded. Verk verifies the archive before publishing it and refuses to overwrite an existing file. The default backup location is the backups folder under the Verk data directory.
 
 To restore a trusted archive, prepare a **new empty database and private bucket**. Set the following variables for the command process using your secret manager.
 
@@ -47,7 +63,7 @@ To restore a trusted archive, prepare a **new empty database and private bucket*
 | --- | --- |
 | `VERK_RESTORE_DATABASE_URL` | Direct URL for the new empty database |
 | `VERK_RESTORE_STORAGE` | JSON containing `bucket`, `endpoint`, `region`, `accessKey`, `secretKey` and boolean `pathStyle` |
-| `CREDENTIAL_ENCRYPTION_KEY` | Original recovery key when the saved device profile is unavailable |
+| `CREDENTIAL_ENCRYPTION_KEY` | Original recovery key for this archive |
 
 Run `verk restore ./workspace.verkbackup`. Verify the new installation using the original Google account and the new URLs before retiring the old services. A failed restore can leave objects or a schema on the new targets. Preserve the source and use fresh targets for a retry. The two stores cannot commit atomically. Do not run both copies as active installations because they share identity and queued work.
 
@@ -57,7 +73,7 @@ Configure a Google OAuth **Desktop app** client, enable the Google Drive API, an
 
 The browser returns to `http://127.0.0.1:23817/api/setup/callback`. Rust handles the code exchange with PKCE, state and nonce checks. The requested scopes are `openid`, `email`, `profile` and `https://www.googleapis.com/auth/drive.appdata`. The Drive access token stays in the setup process. The existing key file contains an installation ID, key version and random workspace key. With explicit consent, a separate `verk-connection.json` file stores a format version, installation ID, key version and AES-256-GCM ciphertext. The encryption key is derived from the workspace secret with a separate HMAC-SHA256 context bound to the Google subject, installation and key version. Neither file contains session tokens, Google tokens or S3 keys. Rust handles the restored credentials without returning them to the UI.
 
-Build the SPA and start the native host from the repository root with `bun --cwd ui build` and `cargo run -p verk-desktop`. For headless operation use `verk login` followed by `verk serve`. The CLI also supports a trusted operator supplying `VERK_DATABASE_URL` and `CREDENTIAL_ENCRYPTION_KEY` for an existing installation. Protect those credentials like the underlying database.
+Build the SPA and start the native host from the repository root with `bun --cwd ui build` and `cargo run -p verk-desktop`. Run either `verk login` or `verk serve` in the foreground. Open the single-use local link within two minutes. Keep the terminal open and sign out from Account or stop the process with Ctrl+C. Only one process can own port 23817. Use the desktop controls while it is running. For standalone maintenance commands, a trusted operator can explicitly supply both `VERK_DATABASE_URL` and `CREDENTIAL_ENCRYPTION_KEY` for an existing installation. The desktop and interactive server ignore these variables for sign-in.
 
 ## Testing
 
@@ -85,4 +101,4 @@ cargo test -p verk-services --lib two_devices_and_portable_restore -- --ignored
 docker stop verk-test-pg
 ```
 
-This test substitutes the Google identity and workspace key. The `cloud::profile` service tests use a disposable schema with local HTTP stand-ins for Drive and S3. Before release, use an actual desktop OAuth client, private test database and bucket to verify consent denial, opt-in, keychain restart and sign-in from a second computer. Confirm the second device loads the same workspace and files. Test a changed password, removal, manual sign-in, wrong-account rejection and recovery from a missing key with the offline export.
+This test substitutes the Google identity and workspace key. The `cloud::profile` service tests use a disposable schema with local HTTP stand-ins for Drive and S3. Before release, use an actual desktop OAuth client, private test database and bucket to verify consent denial, opt-in, locked restart and sign-in from a second computer. Confirm the second device loads the same workspace and files. Test a changed password, removal, manual sign-in, wrong-account rejection and recovery from a missing key with the offline export.
