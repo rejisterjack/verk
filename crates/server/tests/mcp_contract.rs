@@ -152,6 +152,17 @@ async fn discovery_toolsets_resources_and_prompts_match_the_current_contract() {
         })
     );
 
+    // Codex sends this without a request ID before fetching the tool list.
+    let notification = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    let (status, _, _) = request(&app, "POST", &endpoint, None, Some(notification.clone())).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    for url in [endpoint.as_str(), "/api/mcp", "/api/mcp/readonly"] {
+        let (status, _, body) =
+            request(&app, "POST", url, Some(&cookie), Some(notification.clone())).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{url}: {body}");
+        assert!(body.is_empty(), "{url} returned a notification body");
+    }
+
     let listed = rpc(&app, &endpoint, &cookie, 2, "tools/list", None).await;
     assert_eq!(
         listed["result"]["tools"].as_array().unwrap().len(),
