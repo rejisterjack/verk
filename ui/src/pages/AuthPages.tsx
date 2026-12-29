@@ -434,6 +434,14 @@ export function OnboardingPage() {
   const [busy, setBusy] = useState(false);
   const [createdTeam, setCreatedTeam] = useState<Team | null>(null);
 
+  const openTeam = (team: Team) => {
+    // WorkspaceHome may have cached an empty team list before onboarding.
+    // Layout must wait for fresh membership before deciding to redirect.
+    qc.removeQueries({ queryKey: ["me"], exact: true });
+    const section = "__TAURI_INTERNALS__" in window ? "today" : "issues";
+    navigate(`/t/${team.slug}/${section}`, { replace: true });
+  };
+
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -447,7 +455,6 @@ export function OnboardingPage() {
           key: key.trim() || undefined,
         }),
       });
-      await qc.invalidateQueries({ queryKey: ["me"] });
       // Offer optional post-setup GitHub connection only when a GitHub App registration is configured.
       try {
         const gh = await apiFetch<GitHubStatusResponse>(
@@ -460,7 +467,7 @@ export function OnboardingPage() {
       } catch {
         // Never block workspace onboarding for a GitHub check failure.
       }
-      navigate(`/t/${res.team.slug}/${"__TAURI_INTERNALS__" in window ? "today" : "issues"}`);
+      openTeam(res.team);
     } catch (err) {
       setError(userMessage(err, "Failed to create team"));
     } finally {
@@ -481,8 +488,8 @@ export function OnboardingPage() {
         <GitHubIntegrationPanel
           team={createdTeam}
           compactOnboarding
-          onSkipOnboarding={() => navigate(`/t/${createdTeam.slug}/${"__TAURI_INTERNALS__" in window ? "today" : "issues"}`)}
-          onFinishOnboarding={() => navigate(`/t/${createdTeam.slug}/${"__TAURI_INTERNALS__" in window ? "today" : "issues"}`)}
+          onSkipOnboarding={() => openTeam(createdTeam)}
+          onFinishOnboarding={() => openTeam(createdTeam)}
         />
       </AuthShell>
     );

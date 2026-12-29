@@ -81,6 +81,35 @@ for (const fresh of [true, false]) {
   });
 }
 
+test("desktop opens the first team after loading an empty workspace", async ({ page }) => {
+  const registration = await page.request.post("/api/auth/register", {
+    data: { name: "First owner", email: "first-owner@verk.test", password: "private-fixture-123" },
+  });
+  expect(registration.status()).toBe(201);
+  await page.route("**/api/setup/status", route => route.fulfill({ json: { ready: true } }));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      value: {
+        transformCallback: () => 1,
+        unregisterCallback: () => {},
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+        invoke: async () => null,
+      },
+    });
+  });
+
+  // Start at home so the initial membership query sees zero teams.
+  await page.goto("/#verk-setup=" + "a".repeat(64));
+  await page.getByLabel("Team name").fill("Engineering");
+  await page.getByLabel("Team URL").fill("engineering");
+  await page.getByLabel("Issue prefix").fill("ENG");
+  await page.getByRole("button", { name: "Create team" }).click();
+  await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/t\/engineering\/today$/);
+  const { teams } = await (await page.request.get("/api/auth/me")).json();
+  expect(teams).toMatchObject([{ slug: "engineering", key: "ENG", role: "OWNER" }]);
+});
+
 const owner = {
   user: {id:"owner",name:"Owner",email:"owner@example.test"},
   teams: [{id:"t1",name:"Demo",slug:"demo",role:"OWNER",key:"DM",workspaceId:"w1"}],
