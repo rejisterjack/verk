@@ -56,6 +56,7 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_BUMP: ${{ inputs.bump || 'auto' }}
+          PROMOTING: ${{ inputs.candidate_run != '' }}
         run: |
           bun -e '
             import { execSync } from "node:child_process";
@@ -69,6 +70,14 @@ jobs:
             const fmt = (t) => `${t[0]}.${t[1]}.${t[2]}`;
 
             const tauriConf = JSON.parse(readFileSync("crates/desktop/tauri.conf.json", "utf8"));
+            // Prereleases build candidates only. Never promote one to the stable updater.
+            if (/^\d+\.\d+\.\d+-beta\.[1-9]\d*$/.test(tauriConf.version)) {
+              if (process.env.PROMOTING === "true" || process.env.INPUT_VERSION || process.env.INPUT_BUMP !== "auto")
+                throw new Error("Beta builds must use the exact checked-in version without stable promotion");
+              const version = tauriConf.version;
+              appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=v${version}\n`);
+              process.exit(0);
+            }
             const base = parse(tauriConf.version);
             if (!base) throw new Error(`Invalid base version: ${tauriConf.version}`);
 
@@ -180,6 +189,8 @@ jobs:
             const tauriPath = "crates/desktop/tauri.conf.json";
             const tauri = JSON.parse(readFileSync(tauriPath, "utf8"));
             tauri.version = ver;
+            // WiX requires numeric version fields. Ship NSIS for opt-in Windows betas.
+            if (ver.includes("-beta.")) tauri.bundle.targets = tauri.bundle.targets.filter(t => t !== "msi");
             tauri.bundle.createUpdaterArtifacts = true;
             tauri.plugins = tauri.plugins || {};
             tauri.plugins.updater = {

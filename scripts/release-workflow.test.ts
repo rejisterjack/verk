@@ -30,6 +30,23 @@ test("only the approved main installer build passes the updater key to Tauri", (
   }
 });
 
+test("beta builds preserve their version and cannot be promoted to stable", () => {
+  const dir = mkdtempSync(join(tmpdir(), "verk-beta-"));
+  try {
+    mkdirSync(join(dir, "crates/desktop"), { recursive: true });
+    writeFileSync(join(dir, "crates/desktop/tauri.conf.json"), '{"version":"0.3.0-beta.1"}');
+    const output = join(dir, "output");
+    const run = (override: Record<string, string>) => execute(jobs["resolve-version"],
+      "Compute next release", dir, { GITHUB_OUTPUT: output, INPUT_BUMP: "auto", ...override });
+    expect(run({ PROMOTING: "true" }).exitCode).not.toBe(0);
+    expect(run({ INPUT_VERSION: "0.3.0" }).exitCode).not.toBe(0);
+    expect(run({}).exitCode).toBe(0);
+    expect(readFileSync(output, "utf8")).toBe("version=0.3.0-beta.1\ntag=v0.3.0-beta.1\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the actual installer preflight refuses incomplete credentials before stamping", () => {
   const dir = mkdtempSync(join(tmpdir(), "verk-stamp-"));
   try {
@@ -37,7 +54,7 @@ test("the actual installer preflight refuses incomplete credentials before stamp
     mkdirSync(join(dir, "ui"));
     writeFileSync(join(dir, "Cargo.toml"), 'version = "0.1.0"');
     for (const file of ["package.json", "ui/package.json", "crates/desktop/tauri.conf.json"])
-      writeFileSync(join(dir, file), '{"bundle":{}}');
+      writeFileSync(join(dir, file), '{"bundle":{"targets":["nsis","msi","dmg","appimage","deb"]}}');
     const config = { HAS_GOOGLE_CLIENT: "true", HAS_PRIVATE_KEY: "true", HAS_KEY_PASSWORD: "true",
       UPDATER_PUBKEY: "fixture", REPO: "owner/project", RELEASE_VERSION: "1.2.3" };
     const run = (override: Record<string, string>) =>
@@ -50,6 +67,10 @@ test("the actual installer preflight refuses incomplete credentials before stamp
     const configAfter = JSON.parse(readFileSync(join(dir, "crates/desktop/tauri.conf.json"), "utf8"));
     expect(configAfter.bundle.createUpdaterArtifacts).toBe(true);
     expect(configAfter.plugins.updater.pubkey).toBe("fixture");
+    expect(configAfter.bundle.targets).toContain("msi");
+    expect(run({ RELEASE_VERSION: "0.3.0-beta.1" }).exitCode).toBe(0);
+    const beta = JSON.parse(readFileSync(join(dir, "crates/desktop/tauri.conf.json"), "utf8"));
+    expect(beta.bundle.targets).toEqual(["nsis", "dmg", "appimage", "deb"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

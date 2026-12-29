@@ -86,6 +86,7 @@ jobs:
     needs: client-surfaces
     runs-on: ubuntu-latest
     env:
+      VERK_E2E_USE_BUILT_CLI: "1"
       VERK_TEST_DATABASE_URL: postgresql://verk_test:verk_test@127.0.0.1:5432/verk_test?sslmode=disable
       RUST_TEST_THREADS: "2"
     services:
@@ -109,6 +110,8 @@ jobs:
       - name: Install Chromium
         working-directory: ui
         run: bunx playwright install --with-deps chromium
+      - name: Compile the test server before starting the browser timeout
+        run: cargo build --locked -p verk-cli
       - name: Run deterministic browser journey
         working-directory: ui
         run: bun run test:e2e
