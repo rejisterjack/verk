@@ -1161,7 +1161,7 @@ pub fn run() {
             )?;
 
             let url_tray_click = url_for_tray.clone();
-            let mut tray_builder = TrayIconBuilder::new()
+            let tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
                 .tooltip("Verk — Local-first Issue Tracker")
                 .on_menu_event(move |app, event| match event.id.as_ref() {
@@ -1181,9 +1181,14 @@ pub fn run() {
                     }
                 });
 
-            if let Some(icon) = app.default_window_icon().cloned() {
-                tray_builder = tray_builder.icon(icon);
-            }
+            #[cfg(target_os = "macos")]
+            let tray_builder =
+                tray_builder.icon_templated(tauri::include_image!("icons/tray-template.png"));
+            #[cfg(not(target_os = "macos"))]
+            let tray_builder = match app.default_window_icon() {
+                Some(icon) => tray_builder.icon(icon.clone()),
+                None => tray_builder,
+            };
             let _ = tray_builder.build(app)?;
 
             let url_menu = url_for_tray.clone();
