@@ -208,3 +208,14 @@ jobs:
         run: |
           cargo check -p verk-desktop
           cargo test -p verk-desktop --test native_contract
+      - name: Check credential independence and process boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          tree="$(cargo tree --locked --workspace --edges normal --prefix none)"
+          if grep -Eq '^(keyring|secret-service|linux-keyutils|dbus-secret-service) v' <<< "$tree"; then
+            echo "Native credential store dependency found"
+            exit 1
+          fi
+          cargo test -p verk-services --lib secrets::tests
+          cargo test -p verk-server --lib setup::tests

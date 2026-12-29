@@ -1,22 +1,42 @@
 import { display, locales, storeDisplay, type DisplayPrefs } from "../lib/localization";
-import { personal } from "../components/CloudGate";
+import { disconnect, launchingWindow, personal } from "../components/CloudGate";
 import { AccountPasskeys } from "../components/AccountPasskeys";
 import { Infrastructure } from "../components/Infrastructure";
 import { userMessage } from "../lib/api";
 import { type FormEvent, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type User } from "../lib/api";
-import { IconAccount, IconDownload, IconShield } from "../components/Icons";
+import { IconAccount, IconDownload, IconLogout, IconShield } from "../components/Icons";
 import { useToast } from "../components/Toast";
 import { Avatar, Badge, Button, PageHeader } from "../components/UI";
 
 export function AccountPage() {
   const { user } = useOutletContext<{ user: User }>();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const { toast } = useToast();
   const [name, setName] = useState(user?.name ?? "");
   const [savingProfile, setSavingProfile] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  async function signOut() {
+    if (launchingWindow && !window.confirm("Sign out and stop active runs on this computer? Your Google Drive connection and workspace will be preserved.")) return;
+    setSigningOut(true);
+    try {
+      if (launchingWindow) {
+        qc.clear();
+        await disconnect();
+        return;
+      }
+      await apiFetch("/api/auth/logout", { method: "POST" });
+      qc.clear();
+      navigate("/login", { replace: true });
+    } catch (error) {
+      setSigningOut(false);
+      toast({ title: userMessage(error, "Could not sign out"), tone: "danger" });
+    }
+  }
 
   const sessionsQ = useQuery({
     queryKey: ["sessions"],
@@ -57,7 +77,16 @@ export function AccountPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <PageHeader icon={<IconAccount size={15} />} title="Account & privacy" />
+      <PageHeader
+        icon={<IconAccount size={15} />}
+        title="Account & privacy"
+        actions={
+          <Button loading={signingOut} onClick={signOut}>
+            <IconLogout size={14} />
+            Sign out
+          </Button>
+        }
+      />
 
       <div className="verk-scroll-thin flex-1 overflow-auto p-5">
         <div className="settings-content">

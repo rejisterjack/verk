@@ -6,7 +6,7 @@ use std::{fs, io::Write};
 use verk_domain::now_ms;
 use verk_services::SecretStore;
 const JOURNAL: &str =
-    "Unable to save or read run history. Check device storage and the credential vault.";
+    "Unable to save or read run history. Check device storage and the current workspace.";
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 pub(super) const DEVICE: &str = "device";
 
@@ -89,18 +89,17 @@ impl Archive {
     fn open(root: &Path, scope: &str, key: Option<&SecretStore>) -> Response<Self> {
         let parent = root.join("run-history");
         prepare(&parent)?;
-        let dir = parent.join(scope);
-        prepare(&dir)?;
-        let store = match key {
-            Some(k) => k.clone(),
-            None => {
-                let vault = root.join("device-planner");
-                prepare(&vault)?;
-                let empty = fs::read_dir(&dir).map_err(|_| JOURNAL)?.next().is_none();
-                SecretStore::open(&vault, empty && !vault.join("board.enc").exists())
-                    .map_err(public)?
-            }
+        let key = key.ok_or(ACCESS)?;
+        let (dir, store) = if scope == DEVICE {
+            let local = root.join("device-planner");
+            prepare(&local)?;
+            let home = local.join(key.local_namespace());
+            prepare(&home)?;
+            (home.join("history"), key.device_history())
+        } else {
+            (parent.join(scope), key.clone())
         };
+        prepare(&dir)?;
         Ok(Self { dir, store })
     }
     fn save(&self, run: &Run) -> Response<()> {
@@ -184,6 +183,31 @@ impl Run {
     }
 }
 impl Runner {
+    pub(crate) fn import_device(
+        &self,
+        root: &Path,
+        key: &SecretStore,
+        source: &Path,
+    ) -> Response<()> {
+        let runs = self.0.lock().map_err(|_| JOURNAL)?;
+        let mut archives = self.1.lock().map_err(|_| JOURNAL)?;
+        if runs.iter().any(|r| r.owner == DEVICE) {
+            return Err("Import requires empty device history.".into());
+        }
+        verk_services::personal::import_device_data(root, key, source, |dir, count| {
+            let archive = Archive {
+                dir: dir.into(),
+                store: key.device_history(),
+            };
+            archive
+                .read(DEVICE)
+                .is_ok_and(|entries| entries.len() == count)
+        })
+        .map_err(public)?;
+        archives.remove(DEVICE);
+        Ok(())
+    }
+
     pub(super) fn load(&self, root: &Path, owner: &str, key: Option<&SecretStore>) -> Response<()> {
         let mut runs = self.0.lock().map_err(|_| JOURNAL)?;
         let mut archives = self.1.lock().map_err(|_| JOURNAL)?;
@@ -293,7 +317,9 @@ impl Runner {
             .as_ref()
             .map(Session::owner)
             .unwrap_or_else(|| DEVICE.into());
-        let key = session.map(|s| s.services.secrets);
+        let key = session
+            .map(|s| s.services.secrets)
+            .or_else(|| state.setup.services().map(|app| app.secrets));
         let (runner, root, scope) = (self.clone(), state.config.data_dir.clone(), owner.clone());
         tokio::task::spawn_blocking(move || runner.load(&root, &scope, key.as_ref()))
             .await

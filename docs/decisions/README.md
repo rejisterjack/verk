@@ -37,6 +37,8 @@ old one and update its status line.
 | [0026](0026-installed-clients-beside-the-pwa.md) | Installed Tauri and Capacitor clients ship beside the PWA, around one shared application | Accepted; supersedes 0002; superseded by 0028 as to what an installed client is |
 | [0027](0027-asks-reviews-and-agents-in-scope.md) | Asks, Reviews, coding agents and the agent platform are in scope, with human control built in | Accepted; supersedes the parity matrix's section 10 and the replacement plan's D8 as to those exclusions |
 | [0028](0028-rust-desktop-rewrite.md) | Verk becomes a local-first desktop app with a Rust backend, SQLite and the React UI in Tauri | Accepted; supersedes 0001, 0014, 0015 and 0026 in part, amends 0008 |
+| [0029](0029-personal-postgres.md) | Personal PostgreSQL workspaces | Amended by 0030 |
+| [0030](0030-google-only-desktop.md) | Google-only desktop sessions and encrypted device work | Accepted |
 
 ## Adding a decision
 

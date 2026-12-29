@@ -5,6 +5,14 @@ All notable changes to Verk are documented here. The format follows
 to follow [Semantic Versioning](https://semver.org/). Until the first tagged
 release, versions are anchored to `package.json`.
 
+## [0.3.0-beta.5] — Google sessions and Codex connectivity
+
+- Sign in with Google after each full quit. Verk keeps the active workspace credentials in memory and no longer opens the operating system's credential store. Closing the window to the tray keeps the session active.
+- Choose **Remember my workspace across devices** to save an encrypted connection in Google Drive's hidden app data. The same Google account and app can reopen it on another trusted computer.
+- Codex can now discover Verk tools after OAuth. Creating a team refreshes membership immediately. The sidebar has clearer controls and macOS uses a monochrome menu bar icon.
+- **Before upgrading**, finish active runs, verify your backup, and keep your connection details and offline recovery key. A login stored only in the old OS vault cannot be restored automatically. Follow the [upgrade guide](docs/cloud.md#upgrading-from-a-saved-device-login) to preserve local tasks and run history.
+- This manual beta has no Windows Authenticode signature, Apple Developer ID signature or Apple notarization. Stable automatic updates remain unchanged.
+
 ## [0.3.0-beta.3] — Resumable agent work and verified reviews
 
 - Start from a Git checkout on this device, choose a Codex model and resume an interrupted run in its retained worktree after approval. Provider usage can incur charges.

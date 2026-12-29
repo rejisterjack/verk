@@ -1426,6 +1426,25 @@ async fn handle_mcp_rpc(
     readonly: bool,
     toolset: Option<&str>,
     req: JsonRpcRequest,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+
+    // Streamable HTTP acknowledges notifications without a JSON-RPC reply.
+    // Never dispatch an ID-less message as a tool call.
+    if req.id.is_none() {
+        return axum::http::StatusCode::ACCEPTED.into_response();
+    }
+    handle_mcp_request(services, actor, readonly, toolset, req)
+        .await
+        .into_response()
+}
+
+async fn handle_mcp_request(
+    services: &AppServices,
+    actor: &TeamActor,
+    readonly: bool,
+    toolset: Option<&str>,
+    req: JsonRpcRequest,
 ) -> Json<Value> {
     let id = req.id.clone().unwrap_or(Value::Null);
     let selected_toolset = match Toolset::parse(toolset) {
@@ -1450,7 +1469,6 @@ async fn handle_mcp_rpc(
                 }
             }
         })),
-        "notifications/initialized" => Json(json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
         "tools/list" => {
             let tools: Vec<Value> = selected_tools.iter().map(ToolDef::protocol_value).collect();
             Json(json!({
@@ -1705,9 +1723,7 @@ pub async fn mcp_root_post(
         Ok(a) => a,
         Err(err) => return ApiError(err).into_response(),
     };
-    handle_mcp_rpc(&services, &actor, false, q.tools.as_deref(), req)
-        .await
-        .into_response()
+    handle_mcp_rpc(&services, &actor, false, q.tools.as_deref(), req).await
 }
 
 pub async fn mcp_readonly_post(
@@ -1759,9 +1775,7 @@ pub async fn mcp_readonly_post(
         Ok(a) => a,
         Err(err) => return ApiError(err).into_response(),
     };
-    handle_mcp_rpc(&services, &actor, true, q.tools.as_deref(), req)
-        .await
-        .into_response()
+    handle_mcp_rpc(&services, &actor, true, q.tools.as_deref(), req).await
 }
 
 pub async fn mcp_team_post(
@@ -1783,7 +1797,5 @@ pub async fn mcp_team_post(
         Ok(r) => r,
         Err(err) => return err.into_response(),
     };
-    handle_mcp_rpc(&services, &actor, false, q.tools.as_deref(), req)
-        .await
-        .into_response()
+    handle_mcp_rpc(&services, &actor, false, q.tools.as_deref(), req).await
 }

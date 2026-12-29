@@ -1,10 +1,10 @@
-//! Device tasks can use the local CLI without a shared workspace. The OS user
+//! Device tasks stay local and require an unlocked workspace. The OS user
 //! explicitly selects the checkout and approves provider access for each run.
 use super::{history::DEVICE, *};
 use verk_services::personal::{Task, personal_board};
 
-fn read_task(root: &Path, id: &str) -> Response<(Task, i64)> {
-    let board = personal_board(root, None).map_err(public)?.0;
+fn read_task(root: &Path, key: &verk_services::SecretStore, id: &str) -> Response<(Task, i64)> {
+    let board = personal_board(root, key, None).map_err(public)?;
     let task = board
         .items
         .into_iter()
@@ -41,7 +41,12 @@ fn choose(app: &AppHandle) -> Response<Repo> {
     Ok(repo)
 }
 #[tauri::command]
-pub async fn device_repository(app: AppHandle, runner: State<'_, Runner>) -> Response<Value> {
+pub async fn device_repository(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    runner: State<'_, Runner>,
+) -> Response<Value> {
+    state.setup.services().ok_or(ACCESS)?;
     let repo = choose(&app)?;
     let info = serde_json::json!({"id":repo.id,"name":repo.name(),"root":repo.root,"head":repo.head()?,"brief":repo.guide(),"codex":executable("codex").is_some()});
     *runner
@@ -64,12 +69,13 @@ pub async fn device_run(
 ) -> Response<String> {
     let model = inspect::model_id(model)?;
     let codex = executable("codex").ok_or("Install and sign in to Codex CLI first.")?;
+    let key = state.setup.services().ok_or(ACCESS)?.secrets;
     let dir = state.config.data_dir.clone();
-    let (task, current) = read_task(&dir, &issue_id)?;
+    let (task, current) = read_task(&dir, &key, &issue_id)?;
     if current != revision {
         return Err("Reload the changed task before continuing.".into());
     }
-    runner.load(&dir, DEVICE, None)?;
+    runner.load(&dir, DEVICE, Some(&key))?;
     let resuming = resume_id.is_some();
     let (id, repo, base) = if let Some(id) = resume_id {
         let prev = runner.entry(DEVICE, &id)?;
@@ -121,7 +127,7 @@ pub async fn device_run(
     ) {
         return Err("Cancelled before sharing data.".into());
     }
-    if read_task(&dir, &issue_id)?.1 != revision || (!resuming && repo.head()? != base) {
+    if read_task(&dir, &key, &issue_id)?.1 != revision || (!resuming && repo.head()? != base) {
         return Err("The task or repository changed. Refresh and try again.".into());
     }
     if resuming {
@@ -157,7 +163,7 @@ pub async fn device_run(
                     .await
                     .map_err(|_| "Cannot prepare the worktree.")??;
             }
-            if read_task(&dir, &issue_id)?.0 != task {
+            if read_task(&dir, &key, &issue_id)?.0 != task {
                 return Err("Task changed before execution.".to_string());
             }
             runner.update(&id, |r| {
@@ -182,7 +188,7 @@ pub async fn device_run(
                     _=tick.tick()=>{
                         let files=changes(&path,&base)?;
                         if runner.entry(DEVICE,&id)?.files!=files{runner.update(&id,|r|r.files=files);}
-                        if read_task(&dir,&issue_id)?.0 != task{return Err("Saved task changed. Inspect the worktree before resuming.".into())}
+                        if read_task(&dir,&key,&issue_id)?.0 != task{return Err("Saved task changed. Inspect the worktree before resuming.".into())}
                     }
                 }
             }

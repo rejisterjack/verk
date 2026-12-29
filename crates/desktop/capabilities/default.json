@@ -9,6 +9,7 @@
   "permissions": [
     "core:default",
     "allow-get-desktop-status",
+    "allow-setup-code",
     "allow-set-background-mode",
     "allow-set-autostart",
     "allow-send-native-notification",

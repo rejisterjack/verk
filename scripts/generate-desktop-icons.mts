@@ -10,6 +10,7 @@
  *   Apple HIG safe-area optical sizing (~80.5% squircle inside 1024x1024 canvas, ~9.75% margin per
  *   side) with multi-resolution ICNS chunks (16..1024px) so macOS Dock & Finder align with native
  *   macOS rounded-square icons.
+ * - macOS menu bar (`tray-template.png`): transparent V for system tinting at 22 pt.
  *
  * - Web & Public Site (`ui/public/`, `site/assets/`):
  *   Full-bleed `favicon.ico`, `icon-192.png`, `icon-256.png`, `icon-512.png`.
@@ -170,12 +171,20 @@ function sampleVerkLogo(u: number, v: number): [number, number, number, number] 
   return [r, g, b, 1];
 }
 
+// Keep the two strokes distinct at menu-bar size without the Dock tile or accent dot.
+function sampleMenuBarMark(u: number, v: number): [number, number, number, number] {
+  const x = 16.1 + (u - 16) * 0.92;
+  const y = 16.5 + (v - 16) * 0.92;
+  const ink = pointInPoly(x + 0.4, y, LEFT_ARM) || pointInPoly(x - 0.4, y, RIGHT_ARM);
+  return [0, 0, 0, ink ? 1 : 0];
+}
+
 /**
  * Renders the Verk icon at `size x size`.
  * `insetRatio` adds transparent padding on each side (0 for full-bleed Windows/Linux/Web;
  * ~0.0975 for macOS Big Sur+ Dock HIG safe area where the squircle occupies 824/1024).
  */
-function makeIconPng(size: number, ssaa: number, insetRatio = 0): Buffer {
+function makeIconPng(size: number, ssaa: number, insetRatio = 0, sample = sampleVerkLogo): Buffer {
   const rows: Buffer[] = [];
   const samples = ssaa * ssaa;
   const span = 1 - insetRatio * 2;
@@ -194,7 +203,7 @@ function makeIconPng(size: number, ssaa: number, insetRatio = 0): Buffer {
           const ny = (y + (sy + 0.5) / ssaa) / size;
           const u = ((nx - insetRatio) / span) * 32;
           const v = ((ny - insetRatio) / span) * 32;
-          const [r, g, b, a] = sampleVerkLogo(u, v);
+          const [r, g, b, a] = sample(u, v);
           sr += r * a;
           sg += g * a;
           sb += b * a;
@@ -313,6 +322,7 @@ writeFileSync(path.join(DESKTOP_OUT, "128x128@2x.png"), png256);
 writeFileSync(path.join(DESKTOP_OUT, "icon.png"), png512);
 writeFileSync(path.join(DESKTOP_OUT, "icon.ico"), ico);
 writeFileSync(path.join(DESKTOP_OUT, "icon.icns"), icns);
+writeFileSync(path.join(DESKTOP_OUT, "tray-template.png"), makeIconPng(44, 8, 0, sampleMenuBarMark));
 
 // Write Vite UI web/taskbar icons
 writeFileSync(path.join(UI_OUT, "icon-192.png"), png192);

@@ -1,4 +1,3 @@
-import { launchingWindow, disconnect } from "./CloudGate";
 import {
   useKeyMap,
   keyLabel,
@@ -14,7 +13,7 @@ import { useModalFocus } from "./useModalFocus";
 import { VerkApiError } from "../lib/api";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { apiFetch, invokeTauri, type Team, type User } from "../lib/api";
 import { useAppearance } from "../lib/appearance";
 import { useAppUpdater } from "./AppUpdater";
@@ -24,14 +23,10 @@ import {
   IconChevronRight,
   IconKeyboard,
   IconSettings,
-  IconLogout,
   IconMenu,
-  IconMonitor,
-  IconMoon,
   IconPlus,
   IconSearch,
   IconSidebar,
-  IconSun,
   IconX,
 } from "./Icons";
 import { Avatar, Kbd } from "./UI";
@@ -95,8 +90,7 @@ export function Layout() {
   const { teamSlug, identifier } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const qc = useQueryClient();
-  const { prefs, isDark, toggleTheme, update } = useAppearance();
+  const { toggleTheme } = useAppearance();
   const updater = useAppUpdater();
   const hasUpdateBadge = updater.status === "available" || updater.status === "ready";
 
@@ -264,13 +258,6 @@ export function Layout() {
     };
   }, [activeTeam, navigate, shortcutsOpen, keys]);
 
-  const handleLogout = async () => {
-    if (launchingWindow) return disconnect();
-    await apiFetch("/api/auth/logout", { method: "POST" });
-    qc.clear();
-    navigate("/login");
-  };
-
   if (meQuery.isLoading) {
     return (
       <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden overscroll-none bg-background text-muted">
@@ -356,21 +343,6 @@ export function Layout() {
       label: name,
       items: groupItems(name),
     }));
-
-  const cycleTheme = () => {
-    const order = ["light", "dark", "system"] as const;
-    const next = order[(order.indexOf(prefs.theme) + 1) % order.length];
-    update({ theme: next });
-  };
-
-  const themeIcon =
-    prefs.theme === "system" ? (
-      <IconMonitor size={13} />
-    ) : isDark ? (
-      <IconMoon size={13} />
-    ) : (
-      <IconSun size={13} />
-    );
 
   const openQuickCapture = () => {
     if ("__TAURI_INTERNALS__" in window) {
@@ -559,73 +531,42 @@ export function Layout() {
 
       </nav>
 
-      {/* Bottom Profile & Theme Dock */}
-      <div className="shrink-0 border-t border-separator/80 p-2">
-        <div className="flex items-center gap-2 rounded-md px-1.5 py-1">
-          <NavLink
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-md hover:bg-default"
-            title="Account"
-            to={`${base}/account`}
-          >
-            <span className="sr-only">Account</span>
-            <Avatar name={meQuery.data?.user.name || meQuery.data?.user.email || "U"} size="md" />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[12px] font-medium leading-tight text-foreground">
-                {meQuery.data?.user.name || meQuery.data?.user.email}
-              </div>
-              <div className="text-[11px] capitalize leading-tight text-muted">
-                {activeTeam.role.toLowerCase()}
-              </div>
+      {/* Account and workspace settings */}
+      <div className="flex shrink-0 items-center gap-2 border-t border-separator/80 p-2">
+        <NavLink
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 hover:bg-default aria-[current=page]:bg-default"
+          title="Account & privacy"
+          to={`${base}/account`}
+        >
+          <span className="sr-only">Account</span>
+          <Avatar name={meQuery.data?.user.name || meQuery.data?.user.email || "U"} size="md" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12px] font-medium leading-tight text-foreground">
+              {meQuery.data?.user.name || meQuery.data?.user.email}
             </div>
-          </NavLink>
-          <div className="flex items-center gap-0.5">
-            <NavLink
-              to={hasUpdateBadge ? `${base}/settings?tab=desktop` : `${base}/settings`}
-              className="relative inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-default hover:text-foreground aria-[current=page]:text-accent"
-              aria-label={hasUpdateBadge ? "Settings (update available)" : "Settings"}
-              title={
-                hasUpdateBadge && updater.info
-                  ? `Update v${updater.info.latestVersion} available`
-                  : "Settings (G S)"
-              }
-            >
-              <IconSettings size={14} />
-              {hasUpdateBadge && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-accent ring-1 ring-surface"
-                />
-              )}
-            </NavLink>
-            <button
-              aria-label={`Theme: ${prefs.theme}`}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
-              onClick={cycleTheme}
-              title={`Theme: ${prefs.theme} (click to cycle)`}
-              type="button"
-            >
-              {themeIcon}
-            </button>
-            <button
-              aria-label="Keyboard shortcuts"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-default hover:text-foreground"
-              onClick={() => setShortcutsOpen(true)}
-              title="Keyboard shortcuts (?)"
-              type="button"
-            >
-              <IconKeyboard size={13} />
-            </button>
-            <button
-              aria-label="Sign out"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-danger-soft hover:text-danger-soft-foreground"
-              onClick={() => void handleLogout()}
-              title="Sign out"
-              type="button"
-            >
-              <IconLogout size={13} />
-            </button>
+            <div className="text-[11px] capitalize leading-tight text-muted">
+              {activeTeam.role.toLowerCase()}
+            </div>
           </div>
-        </div>
+        </NavLink>
+        <NavLink
+          to={hasUpdateBadge ? `${base}/settings?tab=desktop` : `${base}/settings`}
+          className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-default hover:text-foreground aria-[current=page]:bg-default aria-[current=page]:text-accent"
+          aria-label={hasUpdateBadge ? "Settings (update available)" : "Settings"}
+          title={
+            hasUpdateBadge && updater.info
+              ? `Update v${updater.info.latestVersion} available`
+              : `Settings (${navShortcut("G S", keys)})`
+          }
+        >
+          <IconSettings size={17} />
+          {hasUpdateBadge && (
+            <span
+              aria-hidden="true"
+              className="absolute top-0.5 right-0.5 size-2 rounded-full bg-accent ring-1 ring-surface"
+            />
+          )}
+        </NavLink>
       </div>
     </div>
   );

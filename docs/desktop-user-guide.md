@@ -1,6 +1,6 @@
 # Current desktop quick start
 
-Use the [PostgreSQL setup and recovery guide](cloud.md) for the Google sign-in, Drive key, private S3 bucket and database. Start the desktop app or use `verk login` followed by `verk serve`. The local API listens on 127.0.0.1 port 23817. Use `verk doctor` to check infrastructure and `verk diagnostics --output verk-diagnostics.zip` to export a redacted summary. Changes require connectivity.
+Use the [PostgreSQL setup and recovery guide](cloud.md) for the Google sign-in, Drive key, private S3 bucket and database. Start the desktop app or use `verk login` and keep the foreground process running. The local API listens on 127.0.0.1 port 23817. Use `verk doctor` to check infrastructure and `verk diagnostics --output verk-diagnostics.zip` to export a redacted summary. Changes require connectivity.
 
 Open **Today** to review submitted work across products. Follow the [handoff guide](agent-quickstart.md) to connect a trusted repository, attach decisions and resume tasks.
 

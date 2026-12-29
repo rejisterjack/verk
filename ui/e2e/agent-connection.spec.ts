@@ -38,8 +38,18 @@ test("the Hub and editor authorization both target the selected team", async ({ 
   await expect(page.getByRole("button", { name: "Approve access" })).toBeDisabled();
   params.set("resource", endpoint);
   await page.context().clearCookies();
-  await page.route("**/api/setup/status", route => route.fulfill({ json: { ready: true } }));
-  await page.goto("/oauth/authorize?" + params + "#verk-setup=" + "a".repeat(64));
+  const code = "a".repeat(64);
+  const capability = "b".repeat(64);
+  await page.route("**/api/setup/bootstrap", route => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers()["x-verk-setup"]).toBe(code);
+    return route.fulfill({ json: { capability } });
+  });
+  await page.route("**/api/setup/status", route => {
+    expect(route.request().headers()["x-verk-setup"]).toBe(capability);
+    return route.fulfill({ json: { ready: true } });
+  });
+  await page.goto("/oauth/authorize?" + params + "#verk-setup=" + code);
   await expect(page.getByRole("link", { name: "Review in Verk" })).toHaveAttribute("href", "verk://oauth/authorize?" + params);
   await expect(page.getByRole("button", { name: "Approve access" })).toHaveCount(0);
 });

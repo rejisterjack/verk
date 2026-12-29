@@ -2,26 +2,18 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, invokeTauri } from "../lib/api";
 import { Button } from "./UI";
-import { launchingWindow, disconnect, driveDisclosure, openGoogle, removalPrompt, setup } from "./CloudGate";
+import { launchingWindow, driveDisclosure, openGoogle, removalPrompt, setup } from "./CloudGate";
 
 export function Infrastructure() {
   const [message, setMessage] = useState("");
   const query = useQuery({
     queryKey: ["infrastructure"],
     enabled: launchingWindow,
-    queryFn: () => apiFetch<{bucket:string; version:string; latency:number; bytes:number; saved:boolean}>("/api/setup/infrastructure"),
+    queryFn: () => apiFetch<{bucket:string; version:string; latency:number; bytes:number;drive?:{saved:boolean;checked:number}}>("/api/setup/infrastructure"),
     refetchInterval: 60000,
   });
   if (!launchingWindow) return null;
   const data = query.data;
-  async function recovery() {
-    if (!window.confirm("This file can unlock your backups and encrypted credentials. Save it offline in a private location.")) return;
-    try {
-      const saved = await invokeTauri<boolean>("export_recovery_key");
-      if (saved) setMessage("Recovery key exported. Keep it separate from your backups.");
-      if (saved === null) setMessage("Open Verk desktop to export a recovery key.");
-    } catch { setMessage("Unlock your system keychain and choose a new file."); }
-  }
   async function backup() {
     setMessage("Preparing an encrypted backup…");
     try {
@@ -35,17 +27,14 @@ export function Infrastructure() {
       <dt className="text-muted">PostgreSQL</dt><dd>{data.version} · {data.latency} ms</dd>
       <dt className="text-muted">Private storage</dt><dd className="break-all">{data.bucket}</dd>
       <dt className="text-muted">Stored files</dt><dd>{(data.bytes/1048576).toFixed(2)} MB</dd>
-      <dt className="text-muted">Device credentials</dt><dd>{data.saved ? "System keychain" : "Session only"}</dd>
+      <dt className="text-muted">Drive connection</dt><dd>{data.drive ? (data.drive.saved ? "Saved" : "Removed") + " · " + new Date(data.drive.checked).toLocaleString() : "Not verified this session"}</dd>
+      <dt className="text-muted">Device sign-in</dt><dd>Until Verk quits</dd>
     </dl> : <p role="status">{query.isError ? "Connection unavailable" : "Checking connection…"}</p>}
     <div className="flex flex-wrap gap-2">
       <Button variant="secondary" onClick={() => void query.refetch()}>Check connection</Button>
       <Button variant="secondary" onClick={() => void backup()}>Create backup</Button>
-      <Button variant="secondary" disabled={!data?.saved} onClick={() => void recovery()}>Export recovery key</Button>
-      <Button variant="secondary" onClick={() => {
-        if (window.confirm("Remove this computer’s saved connection and sign out? Your remote data will be preserved.")) void disconnect();
-      }}>Disconnect device</Button>
     </div>
-    <DriveConnection />
+    <DriveConnection refresh={query.refetch} />
     {message && <p role="status" className="break-all">{message}</p>}
   </section>;
 }
@@ -54,18 +43,20 @@ export function Infrastructure() {
 type Change =
   | { action: "save"; databaseUrl?: string }
   | { action: "remove" }
+  | { action: "export" }
   | { action: "rotateStorage"; accessKey: string; secretKey: string };
 type PendingChange = Change & { attempt: string };
 const keyInput = "mt-1 block w-full rounded-md border border-separator bg-field-background px-3 py-2 text-foreground focus:border-accent";
 
-function DriveConnection() {
+function DriveConnection({refresh}: {refresh: () => unknown}) {
   const [url, setUrl] = useState("");
   const [pending, setPending] = useState<PendingChange | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
   async function begin(change: Change) {
-    const prompt = change.action === "remove" ? removalPrompt
+    const prompt = change.action === "export" ? "Verify your Google account to export the recovery key. Store it offline, separate from your backups."
+      : change.action === "remove" ? removalPrompt
       : change.action === "rotateStorage" ? "Test and replace S3 credentials for this workspace on all devices?"
       : "Save this workspace for Google sign-in on other devices? This replaces any previously saved connection for this account.";
     if (!window.confirm(prompt)) return;
@@ -97,6 +88,14 @@ function DriveConnection() {
           return;
         }
         setBusy(true);
+        if (request.action === "export") {
+          setMessage("Choose a private destination…");
+          const saved = await invokeTauri<boolean>("export_recovery_key", {attempt: request.attempt});
+          setMessage(saved ? "Recovery key exported. Keep it separate from backups." : "No recovery key exported.");
+          setPending(null);
+          setBusy(false);
+          return;
+        }
         setMessage(request.action === "rotateStorage" ? "Testing S3 credentials…" : "Updating Google Drive…");
         await setup("profile", request);
         if (cancelled) return;
@@ -111,12 +110,13 @@ function DriveConnection() {
         if (cancelled) return;
         setMessage(e instanceof Error ? e.message : "Could not update the connection.");
       }
+      void refresh();
       setPending(null);
       setBusy(false);
     }
     void poll(pending);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [pending]);
+  }, [pending, refresh]);
 
   return <div className="space-y-3 border-t border-separator pt-4">
     <h3 className="font-semibold">Sign in on other devices</h3>
@@ -132,6 +132,7 @@ function DriveConnection() {
     </details>
     <div className="flex flex-wrap gap-2">
       <Button disabled={busy || !!pending} onClick={() => void begin({action:"save",databaseUrl:url.trim() || undefined})}>{url.trim() ? "Save updated connection" : "Save connection to Drive"}</Button>
+      {"__TAURI_INTERNALS__" in window && <Button disabled={busy || !!pending} onClick={() => void begin({action:"export"})}>Export recovery key</Button>}
       <Button disabled={busy || !!pending} onClick={() => void begin({action:"remove"})}>Remove from Drive</Button>
       {pending && !busy && <Button onClick={() => {
         void setup("profile", {action:"cancel", attempt:pending.attempt}).catch(() => {});

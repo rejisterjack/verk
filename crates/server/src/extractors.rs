@@ -142,9 +142,11 @@ pub fn parse_if_match(headers: &HeaderMap) -> Option<i64> {
     stripped.parse::<i64>().ok()
 }
 
-pub fn build_session_cookie(token: &str, max_age_secs: i64) -> HeaderValue {
-    let cookie = format!(
-        "{SESSION_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}"
-    );
+/// None requests a session cookie. Zero explicitly clears the cookie on sign-out.
+pub fn build_session_cookie(token: &str, max_age_secs: impl Into<Option<i64>>) -> HeaderValue {
+    let mut cookie = format!("{SESSION_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax");
+    if let Some(seconds) = max_age_secs.into() {
+        cookie.push_str(&format!("; Max-Age={seconds}"));
+    }
     HeaderValue::from_str(&cookie).unwrap_or_else(|_| HeaderValue::from_static(""))
 }

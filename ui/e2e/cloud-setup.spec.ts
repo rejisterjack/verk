@@ -1,6 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+async function launch(page: Page, url: string) {
+  await page.route("**/api/setup/bootstrap", route => {
+    expect(route.request().headers()["x-verk-setup"]).toBe(url.split("verk-setup=")[1]);
+    return route.fulfill({json:{capability:"a".repeat(64)}});
+  });
+  await page.goto(url);
+}
+
 async function checkSetup(page: Page) {
   const { violations } = await new AxeBuilder({page})
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -44,7 +52,7 @@ for (const fresh of [true, false]) {
       teams: fresh ? [] : [{id:"t1",name:"Demo",slug:"demo",role:"OWNER",key:"DM"}],
       workspaces:[],
     }}));
-    await page.goto("/#verk-setup=" + ticket);
+    await launch(page, "/#verk-setup=" + ticket);
     const googleButton = page.getByRole("button",{name:"Continue with Google"});
     await expect(googleButton).toBeVisible();
     await checkSetup(page);
@@ -81,11 +89,95 @@ for (const fresh of [true, false]) {
   });
 }
 
+test("desktop opens the first team after loading an empty workspace", async ({ page }) => {
+  const registration = await page.request.post("/api/auth/register", {
+    data: { name: "First owner", email: "first-owner@verk.test", password: "private-fixture-123" },
+  });
+  expect(registration.status()).toBe(201);
+  await page.route("**/api/setup/status", route => route.fulfill({ json: { ready: true } }));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      value: {
+        transformCallback: () => 1,
+        unregisterCallback: () => {},
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+        invoke: async () => null,
+      },
+    });
+  });
+
+  // Start at home so the initial membership query sees zero teams.
+  await launch(page, "/#verk-setup=" + "a".repeat(64));
+  await page.getByLabel("Team name").fill("Engineering");
+  await page.getByLabel("Team URL").fill("engineering");
+  await page.getByLabel("Issue prefix").fill("ENG");
+  await page.getByRole("button", { name: "Create team" }).click();
+  await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/t\/engineering\/today$/);
+  const { teams } = await (await page.request.get("/api/auth/me")).json();
+  expect(teams).toMatchObject([{ slug: "engineering", key: "ENG", role: "OWNER" }]);
+});
+
 const owner = {
   user: {id:"owner",name:"Owner",email:"owner@example.test"},
   teams: [{id:"t1",name:"Demo",slug:"demo",role:"OWNER",key:"DM",workspaceId:"w1"}],
   workspaces: [{id:"w1",name:"Demo"}],
 };
+
+test("a previous session cannot bootstrap a cold launch", async ({page}) => {
+  await page.addInitScript(() => sessionStorage.setItem("verk.setup", "b".repeat(64)));
+  let resumes = 0;
+  await page.route("**/api/setup/status", route => route.fulfill({json:{ready:false,canResume:true}}));
+  await page.route("**/api/setup/resume", route => { resumes++; return route.abort(); });
+  await launch(page, "/#verk-setup=" + "a".repeat(64));
+  await expect(page.getByRole("button", {name:"Continue with Google"})).toBeVisible();
+  expect(resumes).toBe(0);
+  expect(await page.evaluate(()=>sessionStorage.getItem("verk.setup"))).toBeNull();
+  expect(page.url()).not.toContain("verk-setup");
+});
+
+test("Drive restore uses Google only and sign-out ends the session", async ({ page }) => {
+  let reads = 0;
+  let polls = 0;
+  let signingIn = false;
+  await page.addInitScript(() => { window.open = () => null; });
+  await page.route("**/api/auth/me", route => route.fulfill({ json: owner }));
+  await page.route("**/api/account/sessions", route => route.fulfill({ json: { sessions: [] } }));
+  await page.route("**/api/setup/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/resume")) {
+      reads++;
+      return route.fulfill({ json: { ready: false, storeUnavailable: true } });
+    }
+    if (path.endsWith("/google")) {
+      signingIn = true;
+      return route.fulfill({ json: { url: "https://accounts.google.com/o/oauth2/v2/auth" } });
+    }
+    if (path.endsWith("/status")) {
+      if (!signingIn) return route.fulfill({ json: { canResume: true } });
+      return route.fulfill({ json: ++polls === 1 ? {} : { email: owner.user.email } });
+    }
+    if (path.endsWith("/restore")) return route.fulfill({ json: { ready: true, saved: false } });
+    if (path.endsWith("/infrastructure")) return route.fulfill({ json: { saved: false, bytes: 0 } });
+    if (path.endsWith("/disconnect")) return route.fulfill({ status: 204 });
+    return route.abort();
+  });
+  await launch(page, "/#verk-setup=" + "c".repeat(64));
+  await expect(page.getByText(/fully quit Verk/)).toBeVisible();
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  await expect(page).toHaveURL(/\/t\/demo\/today$/);
+  await expect(page.getByText("Signed in for this session")).toHaveCount(0);
+  await page.getByRole("link", { name: /Account/ }).first().click();
+  await expect(page.getByText("Until Verk quits")).toBeVisible();
+  page.once("dialog", async dialog => {
+    expect(dialog.message()).toContain("stop active runs");
+    await dialog.accept();
+  });
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByText(/Signed out\./)).toBeVisible();
+  expect(reads).toBe(0);
+  expect(polls).toBe(2);
+});
 
 test("a saved profile opens on Google sign-in without connection fields", async ({page}) => {
   let signedIn = false;
@@ -94,6 +186,7 @@ test("a saved profile opens on Google sign-in without connection fields", async 
   await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
   await page.route("**/api/setup/**", route => {
     const request = route.request();
+    if (request.url().endsWith("/resume")) return route.fulfill({json:{ready:false,storeUnavailable:false}});
     if (request.url().endsWith("/google")) {
       signedIn = true;
       return route.fulfill({json:{url:"https://accounts.google.com/o/oauth2/v2/auth"}});
@@ -104,9 +197,10 @@ test("a saved profile opens on Google sign-in without connection fields", async 
       return route.fulfill({json:{ready:true,saved:true}});
     }
     expect(request.url()).toContain("/status");
-    return route.fulfill({json:signedIn ? {email:owner.user.email} : {saved:false}});
+    return route.fulfill({json:signedIn ? {email:owner.user.email} : {canResume:true}});
   });
-  await page.goto("/#verk-setup=" + "a".repeat(64));
+  await launch(page, "/#verk-setup=" + "a".repeat(64));
+  await expect(page.getByRole("button",{name:"Retry saved sign-in"})).toHaveCount(0);
   await page.getByRole("button",{name:"Continue with Google"}).click();
   await expect(page).toHaveURL(/\/t\/demo\/today$/);
   expect(restores).toBe(1);
@@ -128,7 +222,7 @@ test("failed restore supports removal and manual recovery even if saving fails",
     }
     return route.fulfill({json:{email:owner.user.email}});
   });
-  await page.goto("/#verk-setup=" + "a".repeat(64));
+  await launch(page, "/#verk-setup=" + "a".repeat(64));
   await expect(page.getByRole("alert")).toContainText("Could not restore");
   await expect(page.getByLabel("PostgreSQL URL")).toHaveValue("");
   page.once("dialog", dialog => dialog.accept());
@@ -157,7 +251,14 @@ test("Account requires a new Google confirmation for each save, update and remov
     }
     return route.fulfill({json:{ready:true,verified:starts>0 && starts<5}});
   });
-  await page.goto("/t/demo/account#verk-setup=" + "a".repeat(64));
+  await launch(page, "/t/demo/account#verk-setup=" + "a".repeat(64));
+  const confirmation = page.waitForEvent("dialog");
+  const signOut = page.getByRole("button", { name: "Sign out" }).click();
+  const prompt = await confirmation;
+  await prompt.dismiss();
+  await signOut;
+  expect(prompt.message()).toContain("stop active runs");
+  await expect(page.getByRole("heading", { name: "Account & privacy" })).toBeVisible();
   page.on("dialog", dialog => dialog.accept());
   await page.getByRole("button",{name:"Save connection to Drive"}).click();
   await expect(page.getByText(/Connection saved\. Use this Google account/)).toBeVisible();
@@ -197,7 +298,7 @@ test("manual sign-in bypasses a saved profile without replacing it", async ({pag
     expect(route.request().url()).toContain("/status");
     return route.fulfill({json:signedIn ? {email:owner.user.email} : {saved:false}});
   });
-  await page.goto("/#verk-setup=" + "a".repeat(64));
+  await launch(page, "/#verk-setup=" + "a".repeat(64));
   await page.getByRole("button",{name:/enter connection details manually/}).click();
   await expect(page.getByLabel("PostgreSQL URL")).toHaveValue("");
   await expect(page.getByLabel("Remember my workspace across devices")).not.toBeChecked();
@@ -209,7 +310,7 @@ test("disposable preview hands work off between agents without a workspace", asy
     calls.push(route.request().method());
     return route.fulfill({ json: { saved: false } });
   });
-  await page.goto("/#verk-setup=" + "d".repeat(64));
+  await launch(page, "/#verk-setup=" + "d".repeat(64));
   const preview = page.getByRole("button", {name: /Try a sample workspace/});
   await preview.click();
   await checkSetup(page);
@@ -231,39 +332,81 @@ test("disposable preview hands work off between agents without a workspace", asy
   expect(calls.every(method => method === "GET")).toBe(true);
 });
 
-test("device tasks survive reopening and a conflicting save preserves the draft", async ({page})=>{
+test("pre-login task drafts stay in memory without native credential or agent access", async ({page})=>{
   const ticket="b".repeat(64);
-  await page.route("**/api/setup/**",route=>route.fulfill({json:{saved:false}}));
+  await page.route("**/api/setup/status",route=>route.fulfill({json:{ready:false}}));
   await page.addInitScript(()=>{
-    let board={revision:0,items:[]};
     Object.defineProperty(window,"__TAURI_INTERNALS__",{value:{
       transformCallback:()=>1,unregisterCallback:()=>{},metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},
-      invoke:async (command:string,args?:{update?:typeof board})=>{
-        if(command==="native_runs")return [];
-        if(command!=="device_board")return null;
-        if(args?.update){
-          if(board.revision) throw Error("Device work changed in another window.");
-          board={...args.update,revision:1};
-        }
-        return {board,keyring:true};
+      invoke:async (command:string)=>{
+        if(command.startsWith("device_")) throw Error("Unexpected native device access");
+        return null;
       },
     }});
   });
-  await page.goto("/#verk-setup="+ticket);
-  const open=page.getByRole("button",{name:/Start on this device/});
+  await launch(page, "/#verk-setup="+ticket);
+  const open=page.getByRole("button",{name:/Plan a temporary task/});
   await expect(open).toBeVisible();
   await open.click();
   await page.getByLabel("Product",{exact:true}).fill("Payments");
   await page.getByLabel("Task title").fill("Retry webhook");
   await page.getByLabel("Decisions").fill("Use idempotency keys");
   await page.getByRole("button",{name:"Save task"}).click();
-  await expect(page.getByText("Saved on this device")).toBeVisible();
+  await expect(page.getByText(/Kept in this window/)).toBeVisible();
   await checkSetup(page);
   await page.getByRole("button",{name:"Connect a workspace"}).click();
   await open.click();
   await expect(page.getByLabel("Decisions")).toHaveValue("Use idempotency keys");
-  await page.getByLabel("Task title").fill("New unsaved version");
-  await page.getByRole("button",{name:"Save task"}).click();
-  await expect(page.getByRole("alert")).toContainText("another window");
-  await expect(page.getByLabel("Task title")).toHaveValue("New unsaved version");
+  await expect(page.getByRole("button",{name:"Run on this device"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Run history"})).toHaveCount(0);
+});
+
+test("cancelled sign-in discards its attempt without opening a workspace", async ({ page }) => {
+  const changes: unknown[] = [];
+  await page.addInitScript(() => { window.open = () => null; });
+  await page.route("**/api/setup/**", route => {
+    const req = route.request();
+    if (req.url().endsWith("/google")) return route.fulfill({json:{url:"https://accounts.google.com/",attempt:"pending"}});
+    if (req.url().endsWith("/status")) return route.fulfill({json:{ready:false}});
+    changes.push(req.postDataJSON());
+    return route.fulfill({status:204});
+  });
+  await launch(page, "/#verk-setup=" + "c".repeat(64));
+  await page.getByRole("button", {name:"Continue with Google"}).click();
+  await page.getByRole("button", {name:"Cancel sign-in"}).click();
+  await expect(page.getByRole("button", {name:"Continue with Google"})).toBeVisible();
+  await expect.poll(() => changes).toEqual([{action:"cancel",attempt:"pending"}]);
+});
+
+test("recovery export passes only a freshly verified attempt to native code", async ({ page }) => {
+  let started = false;
+  const exports: unknown[] = [];
+  await page.exposeFunction("recordExport", (args: unknown) => exports.push(args));
+  await page.addInitScript(() => {
+    const hooks = window as unknown as {recordExport:(args:unknown)=>Promise<number>};
+    Object.defineProperty(window,"__TAURI_INTERNALS__",{value:{
+      transformCallback:()=>1,unregisterCallback:()=>{},metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},
+      invoke:async (command:string,args:unknown)=>{
+        if(command==="export_recovery_key"){ await hooks.recordExport(args); return true; }
+        return null;
+      },
+    }});
+  });
+  await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+  await page.route("**/api/account/sessions", route => route.fulfill({json:{sessions:[]}}));
+  await page.route("**/api/setup/**", route => {
+    const req = route.request();
+    if (req.url().endsWith("/infrastructure")) return route.fulfill({json:{bucket:"s3://files",bytes:0,version:"17",latency:8}});
+    if (req.url().endsWith("/google")) {
+      started = true;
+      return route.fulfill({json:{url:"https://accounts.google.com/",attempt:"verified-export"}});
+    }
+    return route.fulfill({json:{ready:true,verified:started}});
+  });
+  await launch(page, "/t/demo/account#verk-setup=" + "e".repeat(64));
+  page.on("dialog", dialog => dialog.accept());
+  expect(exports).toHaveLength(0);
+  await page.getByRole("button",{name:"Export recovery key"}).click();
+  await expect(page.getByText(/Recovery key exported/)).toBeVisible();
+  expect(exports).toEqual([{attempt:"verified-export"}]);
 });

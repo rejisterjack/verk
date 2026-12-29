@@ -47,7 +47,7 @@ impl Envelope {
         if self.format_version != 1 {
             return Err(invalid(()));
         }
-        let plaintext = SecretStore::from_secret(key.clone(), false)
+        let plaintext = SecretStore::from_secret(key.clone())
             .connection_store(subject, &self.installation_id, self.key_version)
             .decrypt(&self.ciphertext)
             .map_err(invalid)?;
@@ -84,7 +84,7 @@ async fn lookup(who: &Identity) -> DomainResult<Option<(Connect, String, i32)>> 
 pub async fn restore(
     config: AppConfig,
     who: &Identity,
-) -> DomainResult<Option<(AppServices, String, bool)>> {
+) -> DomainResult<Option<(AppServices, String)>> {
     let Some((request, id, version)) = lookup(who).await? else {
         return Ok(None);
     };
@@ -103,7 +103,7 @@ pub async fn remember(db: &Database, who: &Identity) -> DomainResult<()> {
     .ok_or_else(owner_error)?;
     // A recovery-key login must not publish a profile that Drive cannot unlock.
     let key = who.key(&id, version, false).await?;
-    let store = SecretStore::from_secret(key, false);
+    let store = SecretStore::from_secret(key);
     let settings: Bucket =
         serde_json::from_str(&store.decrypt(&encrypted).map_err(invalid)?).map_err(invalid)?;
     settings.matches_url(&format!("s3://{bucket}"))?;

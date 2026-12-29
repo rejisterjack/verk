@@ -100,7 +100,7 @@ function RouteFallback() {
   );
 }
 
-import { CloudGate, personal, WorkspaceHome } from "./components/CloudGate";
+import { CloudGate, LiveUpdates, personal, WorkspaceHome } from "./components/CloudGate";
 
 export function App() {
   return (
@@ -110,6 +110,7 @@ export function App() {
         <NativeMenuBridge />
         <div className="flex h-dvh w-full flex-col overflow-hidden overscroll-none bg-background text-foreground">
           <DesktopTitlebar />
+          {personal && <LiveUpdates />}
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <Suspense fallback={<RouteFallback />}>
               <Routes>

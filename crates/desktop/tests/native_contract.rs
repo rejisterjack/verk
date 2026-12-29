@@ -49,7 +49,13 @@ fn mcp_configuration_is_merged_atomically_without_losing_other_servers() {
     )
     .unwrap();
 
-    write_mcp_client_config(&target, "http://127.0.0.1:23817", "secret-token").unwrap();
+    assert!(write_mcp_client_config(&target, "http://127.0.0.1:23817", "secret-token").is_err());
+    assert!(
+        !std::fs::read_to_string(&target)
+            .unwrap()
+            .contains("secret-token")
+    );
+    write_mcp_client_config(&target, "http://127.0.0.1:23817", "").unwrap();
     let document: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&target).unwrap()).unwrap();
     assert_eq!(

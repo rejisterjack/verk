@@ -40,7 +40,7 @@ export default defineConfig({
       AUTH_URL: baseURL,
       VERK_MAIL_TOKEN: "",
       VERK_MAIL_ENDPOINT: "",
-      CREDENTIAL_ENCRYPTION_KEY: "isolated-playwright-fixture",
+      VERK_E2E_MAILBOX_KEY: "isolated-playwright-fixture",
       VERK_DATA_DIR: dataDir,
       VERK_UI_DIST_DIR: uiDist,
     },

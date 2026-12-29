@@ -21,6 +21,12 @@ fn unavailable<T>(_: T) -> DomainError {
         "Storage operation failed. Check bucket access and connectivity.".into(),
     )
 }
+impl Drop for Bucket {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.access_key);
+        zeroize::Zeroize::zeroize(&mut self.secret_key);
+    }
+}
 impl Bucket {
     pub fn parse_url(raw: &str) -> DomainResult<String> {
         let invalid = || DomainError::validation("Enter an S3 bucket URL, e.g. s3://my-bucket.");
