@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, invokeTauri } from "../lib/api";
+import { WorkspaceManagement } from "./WorkspaceManagement";
 import { WorkspaceMigration } from "./WorkspaceMigration";
 import { Button } from "./UI";
 import { launchingWindow, driveDisclosure, openGoogle, removalPrompt, setup } from "./CloudGate";
@@ -19,7 +20,7 @@ export function Infrastructure() {
   const query = useQuery({
     queryKey: ["infrastructure"],
     enabled: launchingWindow,
-    queryFn: () => apiFetch<{bucket:string; version:string; latency:number; bytes:number;databaseBytes?:number;files?:number;pending?:number;drive?:{saved:boolean;checked:number}}>("/api/setup/infrastructure"),
+    queryFn: () => apiFetch<{installationId?:string;bucket:string; version:string; latency:number; bytes:number;databaseBytes?:number;files?:number;pending?:number;drive?:{saved:boolean;checked:number}}>("/api/setup/infrastructure"),
     refetchInterval: 60000,
   });
   if (!launchingWindow) return null;
@@ -35,7 +36,9 @@ export function Infrastructure() {
     } catch { setMessage("Check database access, disk space and storage permissions."); }
     finally { setBackingUp(false); }
   }
-  return <section className="space-y-4 rounded-lg border border-separator bg-background p-5 text-[13px]">
+  return <>
+  <WorkspaceManagement id={data?.installationId} />
+  <section className="space-y-4 rounded-lg border border-separator bg-background p-5 text-[13px]">
     <h2 className="text-[14px] font-semibold">Infrastructure</h2>
     {data ? <dl className="grid grid-cols-2 gap-2">
       <dt className="text-muted">PostgreSQL</dt><dd>{data.version} · {data.latency} ms</dd>
@@ -52,7 +55,7 @@ export function Infrastructure() {
     {message && <p role="status" className="break-all">{message}</p>}
     <WorkspaceMigration data={data} backupRevision={backupRevision} backingUp={backingUp} />
     <DriveConnection refresh={query.refetch} />
-  </section>;
+  </section></>;
 }
 
 
@@ -74,7 +77,7 @@ function DriveConnection({refresh}: {refresh: () => unknown}) {
     const prompt = change.action === "export" ? "Verify your Google account to export the recovery key. Store it offline, separate from your backups."
       : change.action === "remove" ? removalPrompt
       : change.action === "rotateStorage" ? "Test and replace S3 credentials for this workspace on all devices?"
-      : "Save this workspace for Google sign-in on other devices? This replaces any previously saved connection for this account.";
+      : "Save this workspace for Google sign-in on other devices? Your other saved workspaces stay intact.";
     if (!window.confirm(prompt)) return;
     setBusy(true);
     setMessage("");

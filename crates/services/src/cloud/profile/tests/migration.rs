@@ -143,6 +143,8 @@ async fn move_between_providers() {
         remember: true,
         recovery_key: None,
         restore_drive_key: false,
+        mode: Default::default(),
+        label: None,
     };
     let first = cloud::connect(config.clone(), &who(), input)
         .await
@@ -223,6 +225,8 @@ async fn move_between_providers() {
         recovery_key: None,
         remember: false,
         restore_drive_key: false,
+        mode: Default::default(),
+        label: None,
     };
     assert!(cloud::connect(config.clone(), &who(), old).await.is_err());
     assert!(last.db.is_current().await.unwrap());
@@ -232,6 +236,67 @@ async fn move_between_providers() {
             .await
             .unwrap()
     );
-    let (recovered, _) = restore(config, &who()).await.unwrap().unwrap();
+    let (recovered, session) = restore(config.clone(), &who()).await.unwrap().unwrap();
     assert_eq!(recovered.storage.get(key).await.unwrap(), b"contents");
+
+    let id = choices(&who()).await.unwrap().remove(0).id;
+    sqlx::raw_sql(r#"INSERT INTO "Workspace"(id,name,slug,"updatedAt") VALUES ('work','Work','work',1);
+        INSERT INTO "Team"(id,name,slug,"workspaceId","updatedAt") VALUES ('team','Demo','demo','work',1);"#)
+        .execute(recovered.db.reader()).await.unwrap();
+    cloud::change_workspace(
+        &recovered,
+        &session,
+        &who(),
+        cloud::Lifecycle::Reset,
+        &format!("RESET {id}"),
+    )
+    .await
+    .unwrap();
+    assert!(!recovered.db.is_current().await.unwrap());
+    let (empty, token) = restore(config.clone(), &who()).await.unwrap().unwrap();
+    assert!(empty.storage.get(key).await.is_err());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(r#"SELECT count(*) FROM "Team""#)
+            .fetch_one(empty.db.reader())
+            .await
+            .unwrap(),
+        0
+    );
+    cloud::change_workspace(
+        &empty,
+        &token,
+        &who(),
+        cloud::Lifecycle::Delete,
+        &format!("DELETE {id}"),
+    )
+    .await
+    .unwrap();
+    assert!(restore(config.clone(), &who()).await.unwrap().is_none());
+    let fresh = |mode| Connect {
+        database_url: url(25437),
+        storage_url: "s3://third".into(),
+        storage: Some(bucket("third")),
+        mode,
+        label: Some("New workspace".into()),
+        remember: true,
+        recovery_key: None,
+        restore_drive_key: false,
+    };
+    assert!(
+        cloud::connect(config.clone(), &who(), fresh(cloud::Mode::Existing))
+            .await
+            .is_err()
+    );
+    assert!(
+        cloud::connect(config.clone(), &who(), fresh(cloud::Mode::Create))
+            .await
+            .unwrap()
+            .unwrap()
+            .remembered
+            .unwrap()
+    );
+    let saved = choices(&who()).await.unwrap().remove(0);
+    assert_ne!(saved.id, id);
+    assert_eq!(saved.label, "New workspace");
+    assert!(restore(config, &who()).await.unwrap().is_some());
 }

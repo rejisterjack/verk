@@ -157,10 +157,13 @@ impl FileStorage {
         }
     }
     pub(crate) fn path(&self, key: &str) -> DomainResult<Path> {
+        Self::scoped_path(&self.prefix, key)
+    }
+    pub(crate) fn scoped_path(prefix: &str, key: &str) -> DomainResult<Path> {
         if key.contains(':') {
             return Err(DomainError::validation("Invalid object key"));
         }
-        Path::parse(format!("{}{}", self.prefix, validate_storage_key(key)?)).map_err(unavailable)
+        Path::parse(format!("{}{}", prefix, validate_storage_key(key)?)).map_err(unavailable)
     }
     pub async fn put(&self, key: &str, bytes: &[u8]) -> DomainResult<String> {
         if bytes.len() > 25 * 1024 * 1024 {

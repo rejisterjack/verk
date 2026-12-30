@@ -286,6 +286,7 @@ export function SettingsHubPage() {
           <div className="settings-content">
             {tab === "controls" && (
               <div className="space-y-4">
+                {personal && <Link className="text-[13px] font-medium text-accent underline" to={"/t/" + team.slug + "/account#workspaces"}>Manage workspaces in Account</Link>}
                 <WorkspaceControls key={team.id} team={team} />
                 <OperationsConsole key={"ops-" + team.id} team={team} />
               </div>

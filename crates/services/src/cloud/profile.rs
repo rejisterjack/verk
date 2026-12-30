@@ -1,7 +1,8 @@
-//! One opt-in default connection per Google account. The scoped Drive token,
+//! One opt-in connection per installation, including the original single-profile format. The scoped Drive token,
 //! plaintext profile and workspace key never travel back through the setup API.
 use super::{Connect, connect_db, invalid, owner_error};
 use crate::{AppConfig, AppServices, SecretStore, google::Identity, storage::Bucket};
+use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use verk_db::Database;
 use verk_domain::{DomainError, DomainResult};
@@ -22,6 +23,8 @@ struct Envelope {
 struct Connection {
     database_url: String,
     bucket: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
 }
 
 impl Envelope {
@@ -63,32 +66,206 @@ impl Envelope {
             recovery_key: Some(key),
             remember: false,
             restore_drive_key: false,
+            mode: Default::default(),
+            label: connection.label,
         })
     }
 }
 
-async fn lookup(who: &Identity) -> DomainResult<Option<(Connect, String, i32)>> {
-    let Some(profile) = who.profile::<Envelope>().await? else {
-        return Ok(None);
+const LEGACY: &str = "verk-connection.json";
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+pub(super) fn valid_label(label: &str) -> bool {
+    !label.trim().is_empty() && label.chars().count() <= 60 && !label.chars().any(char::is_control)
+}
+
+#[derive(Serialize)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+    pub available: bool,
+}
+
+struct Entry {
+    files: Vec<String>,
+    id: String,
+    envelope: Option<Envelope>,
+    legacy: bool,
+}
+type Catalog = std::collections::BTreeMap<String, Entry>;
+
+// Only file IDs from the scoped inventory may be downloaded or deleted.
+// A damaged named connection must not hide independent installations.
+async fn catalog(who: &Identity) -> DomainResult<Catalog> {
+    if !who.valid() {
+        return Err(owner_error());
+    }
+    let mut all = Catalog::new();
+    for (file, name) in who.profile_files().await? {
+        let legacy = name == LEGACY;
+        let named = name
+            .strip_prefix("verk-connection-")
+            .and_then(|v| v.strip_suffix(".json"))
+            .filter(|v| valid_id(v));
+        if !legacy && named.is_none() {
+            continue;
+        }
+        // The original filename had no ID. Named profiles are downloaded
+        // only when requested so a broken sibling cannot block selection.
+        let body = if legacy {
+            who.legacy_profile(&file).await?
+        } else {
+            serde_json::Value::Null
+        };
+        let id = if legacy {
+            body["installationId"]
+                .as_str()
+                .filter(|v| valid_id(v))
+                .unwrap_or("_legacy")
+        } else {
+            named.ok_or_else(|| invalid(()))?
+        }
+        .to_owned();
+        let entry = all.entry(id.clone()).or_insert_with(|| Entry {
+            id: id.clone(),
+            files: vec![],
+            envelope: None,
+            legacy,
+        });
+        entry.files.push(file);
+        entry.envelope = serde_json::from_value::<Envelope>(body)
+            .ok()
+            .filter(|v| v.installation_id == id && entry.files.len() == 1);
+    }
+    Ok(all)
+}
+
+async fn unlock(who: &Identity, entry: &Entry) -> DomainResult<(Connect, String, i32)> {
+    let [file] = entry.files.as_slice() else {
+        return Err(invalid(()));
+    };
+    let named;
+    let profile = if entry.legacy {
+        entry.envelope.as_ref().ok_or_else(|| invalid(()))?
+    } else {
+        named = who.download::<Envelope>(file).await?;
+        if named.installation_id != entry.id {
+            return Err(invalid(()));
+        }
+        &named
     };
     let key = who
         .key(&profile.installation_id, profile.key_version, false)
         .await?;
-    let request = profile.open(&who.sub, key)?;
-    Ok(Some((
-        request,
-        profile.installation_id,
+    Ok((
+        profile.open(&who.sub, key)?,
+        profile.installation_id.clone(),
         profile.key_version,
-    )))
+    ))
+}
+
+#[cfg(test)]
+async fn choices(who: &Identity) -> DomainResult<Vec<Choice>> {
+    describe(who, catalog(who).await?).await
+}
+async fn describe(who: &Identity, entries: Catalog) -> DomainResult<Vec<Choice>> {
+    let mut items: Vec<Choice> = stream::iter(entries)
+        .map(|(id, entry)| async move {
+            let result = unlock(who, &entry).await;
+            let available = result.is_ok();
+            let label = result
+                .ok()
+                .and_then(|v| v.0.label)
+                .filter(|s| valid_label(s))
+                .unwrap_or_else(|| "Saved workspace".into());
+            Choice {
+                id,
+                label,
+                available,
+            }
+        })
+        .buffered(4)
+        .collect()
+        .await;
+    items.sort_by(|a, b| a.label.cmp(&b.label));
+    Ok(items)
+}
+
+pub async fn forget(who: &Identity, id: &str) -> DomainResult<()> {
+    let mut entries = catalog(who).await?;
+    if let Some(entry) = entries.remove(id) {
+        for file in entry.files {
+            who.remove_connection_file(&file).await?;
+        }
+        if catalog(who).await?.contains_key(id) {
+            return Err(invalid(()));
+        }
+    }
+    Ok(())
+}
+
+pub struct SavedConnection(Connect, String, i32);
+pub enum Saved {
+    Missing,
+    Choices(Vec<Choice>),
+    Single(Box<SavedConnection>),
+}
+
+pub async fn saved_workspaces(
+    who: &Identity,
+    choose: bool,
+    selected: Option<&str>,
+) -> DomainResult<Saved> {
+    let entries = catalog(who).await?;
+    if choose || (selected.is_none() && entries.len() > 1) {
+        return Ok(Saved::Choices(describe(who, entries).await?));
+    }
+    let entry = match selected {
+        Some(id) => entries
+            .get(id)
+            .ok_or_else(|| DomainError::validation("This connection is no longer saved."))?,
+        None => match entries.values().next() {
+            Some(v) => v,
+            None => return Ok(Saved::Missing),
+        },
+    };
+    match unlock(who, entry).await {
+        Ok((req, id, version)) => Ok(Saved::Single(Box::new(SavedConnection(req, id, version)))),
+        Err(_) if selected.is_none() => Ok(Saved::Choices(describe(who, entries).await?)),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+async fn lookup(who: &Identity) -> DomainResult<Option<(Connect, String, i32)>> {
+    match saved_workspaces(who, false, None).await? {
+        Saved::Missing => Ok(None),
+        Saved::Choices(_) => Err(DomainError::validation("Choose a saved workspace.")),
+        Saved::Single(saved) => {
+            let SavedConnection(req, id, version) = *saved;
+            Ok(Some((req, id, version)))
+        }
+    }
 }
 
 pub async fn restore(
     config: AppConfig,
     who: &Identity,
 ) -> DomainResult<Option<(AppServices, String)>> {
-    let Some((request, id, version)) = lookup(who).await? else {
-        return Ok(None);
-    };
+    match saved_workspaces(who, false, None).await? {
+        Saved::Missing => Ok(None),
+        Saved::Choices(_) => Err(DomainError::validation("Choose a saved workspace.")),
+        Saved::Single(saved) => open_connection(config, who, *saved).await,
+    }
+}
+
+pub async fn open_connection(
+    config: AppConfig,
+    who: &Identity,
+    saved: SavedConnection,
+) -> DomainResult<Option<(AppServices, String)>> {
+    let SavedConnection(request, id, version) = saved;
     let db = Database::open(&request.database_url).await?;
     connect_db(config, who, request, db, Some((&id, version)))
         .await
@@ -96,10 +273,15 @@ pub async fn restore(
 }
 
 pub async fn remember(db: &Database, who: &Identity) -> DomainResult<()> {
-    save(db, who, None).await
+    save(db, who, None, None).await
 }
 
-pub(super) async fn save(db: &Database, who: &Identity, repair: Option<&str>) -> DomainResult<()> {
+pub(super) async fn save(
+    db: &Database,
+    who: &Identity,
+    repair: Option<&str>,
+    label: Option<&str>,
+) -> DomainResult<()> {
     if !who.valid() {
         return Err(DomainError::unauthorized("Google sign-in expired."));
     }
@@ -123,17 +305,54 @@ pub(super) async fn save(db: &Database, who: &Identity, repair: Option<&str>) ->
     if let Some(verified) = repair {
         who.ensure_recovered_key(&id, version, verified).await?;
     }
+    if !valid_id(&id) {
+        return Err(invalid(()));
+    }
+    let entries = catalog(who).await?;
+    let previous = entries.get(&id);
+    if previous.is_some_and(|entry| entry.files.len() != 1) {
+        return Err(DomainError::validation(
+            "Remove the duplicate saved connection before saving again.",
+        ));
+    }
+    let legacy = previous.is_some_and(|entry| entry.legacy);
+    let name = if legacy {
+        LEGACY.to_owned()
+    } else {
+        format!("verk-connection-{id}.json")
+    };
+    let label = match label {
+        Some(label) => Some(label.trim().to_owned()),
+        None if legacy => None,
+        None => {
+            let old = match previous {
+                Some(entry) => unlock(who, entry).await.ok().and_then(|v| v.0.label),
+                None => None,
+            };
+            match old {
+                Some(label) => Some(label),
+                None => sqlx::query_scalar::<_, String>(
+                    r#"SELECT name FROM "Team" ORDER BY id LIMIT 1"#,
+                )
+                .fetch_optional(db.reader())
+                .await
+                .map_err(invalid)?
+                .filter(|s| valid_label(s)),
+            }
+        }
+    };
     let envelope = Envelope::seal(
         Connection {
             database_url: db.connection_url().into(),
             bucket,
+            label,
         },
         &store,
         &who.sub,
         id,
         version,
     )?;
-    who.put_profile(&serde_json::to_string(&envelope).map_err(invalid)?)
+    who.put_profile(&name, &serde_json::to_string(&envelope).map_err(invalid)?)
         .await
 }
 
@@ -168,7 +387,7 @@ pub async fn manage_profile(
     .map_err(invalid)?
     .ok_or_else(owner_error)?;
     let replacement = match change {
-        ProfileChange::Remove => return who.remove_profile().await,
+        ProfileChange::Remove => return forget(who, &id).await,
         ProfileChange::RotateStorage {
             access_key,
             secret_key,

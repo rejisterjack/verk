@@ -1,6 +1,6 @@
 import { DeviceBoard } from "./DeviceBoard";
 import { TrialWorkspace } from "./TrialWorkspace";
-import { useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useRef, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useToast } from "./Toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useLocation } from "react-router-dom";
@@ -29,7 +29,11 @@ async function bootstrap(): Promise<string> {
   return value;
 }
 
+type Mode = "auto" | "create" | "existing";
+type Saved = { id: string; label: string; available: boolean };
 type Result = {
+  workspaces?: Saved[];
+  next?: "choose" | "create" | "reset-complete" | "delete-complete";
   ready?: boolean;
   verified?: boolean;
   remembered?: boolean | null;
@@ -56,8 +60,8 @@ export async function setup<T = Result>(path: string, data?: unknown): Promise<T
   return result;
 }
 
-export async function openGoogle() {
-  const { url, attempt } = await setup("google", {});
+export async function openGoogle(purpose?: "reset" | "delete") {
+  const { url, attempt } = await setup("google", {purpose});
   if (!url || new URL(url).origin !== "https://accounts.google.com") throw new Error("Invalid Google sign-in address.");
   if (await invokeTauri("open_external_link", { url }) === null && !("__TAURI_INTERNALS__" in window)) {
     window.open(url, "_blank", "noopener,noreferrer");
@@ -65,11 +69,11 @@ export async function openGoogle() {
   return attempt;
 }
 
-export const driveDisclosure = "Verk saves your encrypted database URL and bucket name in Google Drive. Anyone with access to Verk’s hidden app data can retrieve both the connection and its key.";
-export const removalPrompt = "Remove the saved connection for this Google account? Your workspace, recovery key and signed-in devices will stay intact.";
+export const driveDisclosure = "Verk saves your database URL, bucket name and workspace label in an encrypted connection in Google Drive. Anyone with access to Verk’s hidden app data can retrieve both the connection and its key.";
+export const removalPrompt = "Remove this workspace from saved connections on all your devices? Your workspace, recovery key and signed-in devices will stay intact.";
 
-export async function disconnect() {
-  await setup("disconnect", {});
+export async function disconnect(next?: "create" | "choose") {
+  await setup(next ? "disconnect?next=" + next : "disconnect", {});
   capability = undefined;
   history.replaceState(null, "", "/?disconnected");
   window.dispatchEvent(new Event("verk-signed-out"));
@@ -78,9 +82,28 @@ export async function disconnect() {
 const inputStyle = "mt-1 block w-full rounded-md border border-separator bg-field-background px-3 py-2 text-[13px] text-foreground focus:border-accent focus:outline-none";
 const primary = "w-full rounded-md bg-accent px-4 py-2.5 text-[13px] font-semibold text-accent-foreground disabled:opacity-60";
 const secondary = "rounded-md border border-separator bg-surface px-3 py-2 text-[13px] text-foreground hover:bg-default";
-type Step = "loading" | "google" | "waiting" | "urls" | "storage" | "resume" | "ready";
+type Step = "loading" | "google" | "waiting" | "choose" | "urls" | "storage" | "resume" | "ready";
+
+type WorkspaceRequest = {action:"reset" | "delete"; attempt:string; confirmation:string};
+export const WorkspaceOperation = createContext<(request: WorkspaceRequest) => void>(() => {});
 
 export function CloudGate({ children }: { children: ReactNode }) {
+  // Keep the operation visible even when the database revokes all sessions
+  // and live updates would otherwise send the window back to login.
+  const [operation, setOperation] = useState<{message:string; failed?:boolean}>();
+  const changing = useRef(false);
+  async function changeWorkspace(request: WorkspaceRequest) {
+    if (changing.current) return;
+    changing.current = true;
+    setOperation({message:"Verifying the backup and applying your changes… Keep Verk open."});
+    try {
+      const result = await setup<{backup:string}>("workspace", request);
+      queries.clear();
+      setOperation({message:"Verified backup saved as " + result.backup + ". Verk is restarting."});
+    } catch (error) {
+      setOperation({failed:true, message:error instanceof Error ? error.message : "Couldn’t confirm completion. Reopen Verk to check your workspace."});
+    }
+  }
   const [signedOut,setSignedOut]=useState(location.search === "?disconnected");
   const queries=useQueryClient();
   useEffect(() => {
@@ -88,6 +111,8 @@ export function CloudGate({ children }: { children: ReactNode }) {
     window.addEventListener("verk-signed-out",end);
     return ()=>window.removeEventListener("verk-signed-out",end);
   }, [queries]);
+  const [intent, setIntent] = useState<"choose" | "create">();
+  const [notice, setNotice] = useState("");
   const [device, setDevice] = useState(false);
   const [preview, setPreview] = useState(false);
   const [step, setStep] = useState<Step>(launchingWindow ? "loading" : "ready");
@@ -99,7 +124,9 @@ export function CloudGate({ children }: { children: ReactNode }) {
   const [remember, setRemember] = useState(false);
   const [hasRecovery, setHasRecovery] = useState(false);
   const recoveryInput = useRef<HTMLInputElement>(null);
-  const [manual, setManual] = useState(false);
+  const [mode, setMode] = useState<Mode>("auto");
+  const [saved, setSaved] = useState<Saved[]>([]);
+  const [label, setLabel] = useState("");
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const { toast } = useToast();
@@ -127,14 +154,21 @@ export function CloudGate({ children }: { children: ReactNode }) {
         if (r.needsDesktop) throw new Error("Reopen Verk from the desktop to connect.");
         if (r.email) {
           setEmail(r.email);
-          if (manual) { setStep("urls"); return; }
+          if (mode !== "auto") { setStep("urls"); return; }
           setRestoring(true);
           try {
-            const profile = await setup("restore", {});
+            const profile = await setup("restore", intent === "choose" ? {choose:true} : {});
             if (cancelled) return;
             if (profile.ready) return open(profile);
+            if (profile.workspaces) {
+              setSaved(profile.workspaces);
+              setRestoring(false);
+              setStep("choose");
+              return;
+            }
           } catch {
             if (cancelled) return;
+            setMode("existing");
             setRestoreFailed(true);
             setError("Could not restore your workspace. Sign in again or enter your connection details.");
           }
@@ -147,6 +181,9 @@ export function CloudGate({ children }: { children: ReactNode }) {
           timer = window.setTimeout(poll, 1200);
           return;
         }
+        if (r.next === "reset-complete" || r.next === "delete-complete") {
+          setNotice(r.next === "reset-complete" ? "Workspace reset." : "Workspace deleted.");
+        } else setIntent(r.next);
         setStep("google");
       } catch (e) {
         if (cancelled) return;
@@ -156,25 +193,44 @@ export function CloudGate({ children }: { children: ReactNode }) {
     };
     void poll();
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [step, open, manual]);
+  }, [step, open, mode, intent]);
 
-  async function signIn(skipRestore = false) {
-    setError(""); setBusy(true); setRestoring(false); setDb(""); setStorageUrl("");
+  async function signIn(next: Mode = "auto") {
+    setError(""); setBusy(true); setRestoring(false); setDb(""); setStorageUrl(""); setNotice("");
     try {
       attempt.current = await openGoogle();
-      setManual(skipRestore);
+      setMode(next); setLabel(""); setSaved([]);
       setDb(""); setStorageUrl(""); setRemember(false); setRestoreFailed(false); setHasRecovery(false);
       setStep("waiting");
     } catch (e) { setError(e instanceof Error ? e.message : "Could not open Google."); }
     finally { setBusy(false); }
   }
 
-  async function removeProfile() {
-    if (!window.confirm(removalPrompt)) return;
+  function enter(next: Mode) {
+    if (recoveryInput.current) recoveryInput.current.value = "";
+    setMode(next); setStep("urls"); setDb(""); setStorageUrl(""); setRemember(false);
+    setLabel(""); setError(""); setRestoreFailed(false); setHasRecovery(false);
+  }
+
+  async function choose(id?: string) {
+    setError(""); setBusy(true);
+    try {
+      const result = await setup("restore", id ? {id} : {choose:true});
+      if (result.ready) return open(result);
+      if (!result.workspaces) throw new Error();
+      setSaved(result.workspaces); setDb(""); setStorageUrl(""); setStep("choose");
+    } catch {
+      setError("Could not open this workspace. Check your connection or sign in again.");
+    } finally { setBusy(false); }
+  }
+
+  async function removeProfile(item: Saved) {
+    if (!window.confirm(item.label + " · " + item.id.slice(-8) + "\n" + removalPrompt)) return;
     setBusy(true);
     try {
-      await setup("profile", {action: "removeDuringSetup"});
-      setRestoreFailed(false); setError(""); setRemember(false);
+      await setup("profile", {action: "removeDuringSetup", id:item.id});
+      setSaved(items => items.filter(entry => entry.id !== item.id));
+      setError("");
     } catch { setError("Couldn’t confirm removal. Check your connection and try again."); }
     finally { setBusy(false); }
   }
@@ -218,7 +274,8 @@ export function CloudGate({ children }: { children: ReactNode }) {
       const parsed = new URL(storageUrl.trim());
       const bucket = parsed.protocol === "s3:" ? parsed.hostname : parsed.pathname.split("/").filter(Boolean)[0] ?? parsed.hostname.split(".s3.")[0];
       const result = await setup("connect", {
-        databaseUrl: db.trim(), storageUrl: storageUrl.trim(), remember,
+        databaseUrl: db.trim(), storageUrl: storageUrl.trim(), remember, mode,
+        label: remember && label.trim() ? label.trim() : undefined,
         recoveryKey, restoreDriveKey,
         storage: step === "storage" ? {
           bucket, endpoint: form.get("endpoint"), region: form.get("region"),
@@ -241,7 +298,16 @@ export function CloudGate({ children }: { children: ReactNode }) {
     <DesktopTitlebar />
     <TrialWorkspace onExit={() => setPreview(false)} />
   </div>;
-  if (step === "ready") return children;
+  if (operation) return <div className="flex h-dvh flex-col bg-background text-foreground">
+    <DesktopTitlebar />
+    <main className="m-auto max-w-md space-y-4 p-6 text-center">
+      <p role={operation.failed ? "alert" : "status"}>{operation.message}</p>
+      {operation.failed && <button className={secondary} onClick={() => {
+        changing.current = false; setOperation(undefined);
+      }}>Return to Verk</button>}
+    </main>
+  </div>;
+  if (step === "ready") return <WorkspaceOperation.Provider value={changeWorkspace}>{children}</WorkspaceOperation.Provider>;
   if (restoring || step === "loading") return <div className="flex h-dvh flex-col overflow-auto bg-background">
     <DesktopTitlebar />
     <WorkspaceLoading phase={restoring ? "restoring" : "checking"} />
@@ -249,11 +315,20 @@ export function CloudGate({ children }: { children: ReactNode }) {
   return <div className="flex h-dvh flex-col bg-background text-foreground">
     <DesktopTitlebar />
     <main className="grid flex-1 place-items-center overflow-auto p-6">
-      <section className="w-full max-w-md rounded-xl border border-separator bg-surface p-8 shadow-sm">
+      <section className="w-full min-w-0 max-w-md rounded-xl border border-separator bg-surface p-5 shadow-sm sm:p-8">
         <div className="mb-6 flex items-center gap-2 text-[16px] font-semibold"><img src="/icon.svg" alt="" width="28" height="28" /> Verk</div>
         {(step === "google" || step === "waiting" || step === "resume") && <>
-          <h1 className="text-xl font-semibold">{step === "resume" ? "Reconnect your workspace" : "Welcome to Verk"}</h1>
-          <p className="mb-4 mt-2 text-[14px] leading-relaxed text-muted">Continue with Google to open a saved workspace. When you fully quit Verk, you’ll need to sign in again.</p>
+          {notice && <p role="status" className="mb-4 rounded-lg border border-separator bg-background p-3 text-[13px]">
+            <strong>{notice}</strong> Your verified backup is in the backups folder in Verk’s data directory on this computer.
+          </p>}
+          <h1 className="text-xl font-semibold">{step === "resume" ? "Reconnect your workspace" : intent === "create" ? "Start fresh" : intent === "choose" ? "Switch workspace" : "Welcome to Verk"}</h1>
+          <p className="mb-4 mt-2 text-[14px] leading-relaxed text-muted">{intent === "create" ? "Sign in with Google to set up an empty workspace. Your other workspaces stay intact." : intent === "choose" ? "Sign in with Google to choose a saved workspace." : "Continue with Google to open a saved workspace. When you fully quit Verk, you’ll need to sign in again."}</p>
+          {step !== "waiting" && <div className="mb-5 grid gap-2">
+            <button className={primary} disabled={busy} onClick={() => void signIn(intent === "create" ? "create" : "auto")}>Continue with Google</button>
+            {intent ? <button className={secondary} disabled={busy} onClick={() => setIntent(undefined)}>Back to welcome</button>
+              : <button className={secondary} disabled={busy} onClick={() => void signIn("create")}>Create a new workspace</button>}
+            <button className={secondary} disabled={busy} onClick={() => void signIn("existing")}>Connect an existing workspace</button>
+          </div>}
           {"__TAURI_INTERNALS__" in window && step !== "waiting" && <button type="button" className="mb-3 w-full rounded-lg border border-separator bg-background p-3 text-left text-[13px] hover:bg-default focus-visible:outline-accent" onClick={() => setDevice(true)}>
             <span className="flex justify-between font-semibold">Plan a temporary task <span aria-hidden>→</span></span>
             <span className="text-muted">Work offline in this window. Copy your notes before reloading or quitting.</span>
@@ -273,23 +348,54 @@ export function CloudGate({ children }: { children: ReactNode }) {
           </details>
           {step === "resume" && <button className={primary + " mb-3"} onClick={() => { setError(""); setStep("loading"); }}>Retry connection</button>}
           {step === "waiting" && <p role="status" className="mb-3 text-[13px]">Complete sign-in in your browser, then return here.</p>}
-          <button className={primary} disabled={busy} onClick={() => void signIn()}>{step === "waiting" ? "Open Google again" : "Continue with Google"}</button>
+          {step === "waiting" && <button className={primary} disabled={busy} onClick={() => void signIn(mode)}>Open Google again</button>}
           {step === "waiting" && <button className={secondary + " mt-3 w-full"} disabled={busy} onClick={() => {
             const id = attempt.current;
             if (id) void setup("profile", {action:"cancel", attempt:id}).catch(() => {});
-            setStep("google"); setRestoring(false); setEmail("");
+            setStep("google"); setMode("auto"); setRestoring(false); setEmail("");
           }}>Cancel sign-in</button>}
-          {step !== "waiting" && <button className="mt-3 w-full rounded-md py-1 text-[13px] text-accent" disabled={busy} onClick={() => void signIn(true)}>Sign in and enter connection details manually</button>}
+        </>}
+        {step === "choose" && <>
+          <h1 className="text-xl font-semibold">Choose a workspace</h1>
+          <div className="mt-2 flex items-center justify-between gap-2 text-[13px] text-muted">
+            <span className="truncate">{email}</span>
+            <button className="shrink-0 text-accent" disabled={busy} onClick={() => void signIn()}>Switch account</button>
+          </div>
+          <ul className="my-5 space-y-2">
+            {saved.map(item => <li key={item.id} className="flex items-center gap-2 rounded-lg border border-separator bg-background pr-3">
+              <button disabled={busy || !item.available} onClick={() => void choose(item.id)}
+                className="min-w-0 flex-1 rounded-lg p-3 text-left hover:bg-default">
+                <span className="block break-words text-[14px] font-semibold">{item.label}</span>
+                <span className="text-[12px] text-muted">{item.id.slice(-8)}{!item.available && " · Reconnect manually"}</span>
+              </button>
+              <button disabled={busy} className="text-[12px] text-danger" aria-label={"Remove saved connection for " + item.label}
+                onClick={() => void removeProfile(item)}>Remove</button>
+            </li>)}
+          </ul>
+          {!saved.length && <p role="status" className="mb-4 text-muted">No saved workspaces.</p>}
+          {busy && <p role="status" className="mb-3 text-muted">Updating workspace…</p>}
+          <div className="grid gap-2">
+            <button disabled={busy} className={secondary} onClick={() => enter("create")}>Create a new workspace</button>
+            <button disabled={busy} className={secondary} onClick={() => enter("existing")}>Connect an existing workspace</button>
+          </div>
         </>}
         {(step === "urls" || step === "storage") && <form onSubmit={submit} autoComplete="off" className="space-y-4 text-[13px]">
-          <h1 className="text-xl font-semibold">{step === "urls" ? "Connect your workspace" : "Authorize storage"}</h1>
-          <p className="flex justify-between gap-2 text-muted"><span className="truncate">{email}</span><button type="button" disabled={busy} className="shrink-0 text-accent" onClick={() => void signIn(manual)}>Switch account</button></p>
-          {step === "urls" && restoreFailed && <button type="button" disabled={busy} className="text-danger" onClick={() => void removeProfile()}>Remove saved connection</button>}
+          <h1 className="text-xl font-semibold">{step === "storage" ? "Authorize storage" : mode === "create" ? "Create a new workspace" : mode === "existing" ? "Connect an existing workspace" : "Connect your workspace"}</h1>
+          <p className="flex justify-between gap-2 text-muted"><span className="truncate">{email}</span><button type="button" disabled={busy} className="shrink-0 text-accent" onClick={() => void signIn(mode)}>Switch account</button></p>
+          {step === "urls" && <>
+            <div className="flex flex-wrap gap-3">
+              <button type="button" disabled={busy} className="text-accent" onClick={() => void choose()}>{restoreFailed ? "Manage saved connections" : "Saved workspaces"}</button>
+              {mode !== "create" && <button type="button" disabled={busy} className="text-accent" onClick={() => enter("create")}>Start fresh</button>}
+              {mode !== "existing" && <button type="button" disabled={busy} className="text-accent" onClick={() => enter("existing")}>Use existing workspace</button>}
+            </div>
+            {mode === "create" && <p className="text-muted">Use an empty database and a private bucket. Your other workspaces stay intact.</p>}
+            {mode === "existing" && <p className="text-muted">Use the database and bucket for your existing workspace. Verk won’t create a new one.</p>}
+          </>}
           {step === "urls" ? <>
             <label className="block">PostgreSQL URL<input className={inputStyle} type="password" autoComplete="new-password" placeholder="postgresql://…" value={db} onChange={e=>setDb(e.target.value)} required /></label>
             <p className="text-[12px] text-muted">Use a direct connection. Keep this URL private because it grants database access.</p>
             <label className="block">S3 storage URL<input className={inputStyle} placeholder="s3://my-verk-storage" value={storageUrl} onChange={e=>setStorageUrl(e.target.value)} required /></label>
-            <details>
+            {mode !== "create" && <details>
               <summary className="cursor-pointer text-muted">Recover with an offline key</summary>
               <label className="mt-2 block">Open an exported key file
                 <input type="file" accept=".txt,text/plain" disabled={busy} className={inputStyle}
@@ -301,7 +407,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
                   placeholder="Or paste the key here" className={inputStyle} readOnly={busy}
                   onChange={event => setHasRecovery(!!event.target.value.trim())} />
               </label>
-            </details>
+            </details>}
           </> : <>
             <p className="text-muted">One-time setup for {storageUrl}. Verk encrypts these credentials for your other computers.</p>
             <label className="block">Endpoint<input className={inputStyle} name="endpoint" type="url" placeholder="https://s3.us-east-1.amazonaws.com" required /></label>
@@ -318,14 +424,18 @@ export function CloudGate({ children }: { children: ReactNode }) {
               Remember my workspace across devices
             </label>
             <p className="mt-1.5 text-[12px] leading-relaxed text-muted" id="drive-disclosure">
-              {driveDisclosure} This replaces any previously saved connection. Leave unchecked to connect once without changing Drive.
+              {driveDisclosure} Saving updates only this workspace. Leave unchecked to connect once.
             </p>
+            {remember && <label className="mt-3 block">Saved workspace name
+              <input className={inputStyle} disabled={busy} placeholder="Optional, e.g. Engineering" maxLength={60}
+                value={label} onChange={event => setLabel(event.target.value)} />
+            </label>}
             {remember && hasRecovery && <label className="mt-3 flex items-start gap-2">
               <input type="checkbox" className="mt-1 accent-accent" name="restoreDriveKey" required disabled={busy} />
               Save the verified recovery key to Google Drive if missing. Verk will never replace an existing key.
             </label>}
           </div>
-          <button disabled={busy} className={primary}>{busy ? "Connecting…" : step === "urls" ? "Connect workspace" : "Finish setup"}</button>
+          <button disabled={busy} className={primary}>{busy ? "Connecting…" : step === "urls" ? mode === "create" ? "Continue to storage" : "Connect workspace" : "Finish setup"}</button>
         </form>}
         {error && <p role="alert" className="mt-4 text-[13px] text-danger">{error}</p>}
       </section>

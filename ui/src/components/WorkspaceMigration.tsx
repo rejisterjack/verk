@@ -174,7 +174,7 @@ export function WorkspaceMigration({ data, backupRevision, backingUp }: {
       </div>}
       {job.phase === "review" && <p>Switch within two minutes or Verk will cancel. {job.review?.database && "Verk will stop accepting writes on the old database. "}Restart Verk on every device after switching.</p>}
       {moving && job.phase !== "switching" && <div className="flex flex-wrap gap-2">
-        {job.phase === "review" && <Button variant="primary" onClick={() => void control("switch")}>Switch workspace</Button>}
+        {job.phase === "review" && <Button variant="primary" onClick={() => void control("switch")}>Activate destination</Button>}
         <Button onClick={() => void control("cancel")}>Cancel transfer</Button>
       </div>}
       {job.phase === "complete" && <>

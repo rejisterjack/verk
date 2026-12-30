@@ -196,6 +196,16 @@ impl Identity {
 
     // Only small Verk JSON documents belong here. Never include Google error bodies in errors.
     async fn json<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> DomainResult<T> {
+        serde_json::from_slice(&self.document(request).await?).map_err(drive_error)
+    }
+    pub(crate) async fn legacy_profile(&self, id: &str) -> DomainResult<serde_json::Value> {
+        let request = self
+            .client
+            .get(self.endpoint(&format!("/drive/v3/files/{id}?alt=media")));
+        Ok(serde_json::from_slice(&self.document(request).await?)
+            .unwrap_or(serde_json::Value::Null))
+    }
+    async fn document(&self, request: reqwest::RequestBuilder) -> DomainResult<Vec<u8>> {
         let mut response = self.send(request).await?;
         let mut data = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(drive_error)? {
@@ -204,13 +214,28 @@ impl Identity {
             }
             data.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&data).map_err(drive_error)
+        Ok(data)
     }
 
     async fn files(&self, name: &str) -> DomainResult<Vec<String>> {
+        Ok(self
+            .list_files(&format!("name = '{name}' and trashed = false"))
+            .await?
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect())
+    }
+
+    pub(crate) async fn profile_files(&self) -> DomainResult<Vec<(String, String)>> {
+        self.list_files("name contains 'verk-connection' and trashed = false")
+            .await
+    }
+
+    async fn list_files(&self, query: &str) -> DomainResult<Vec<(String, String)>> {
         #[derive(Deserialize)]
         struct File {
             id: String,
+            name: String,
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -224,9 +249,9 @@ impl Identity {
         let mut token = None;
         for _ in 0..8 {
             let mut request = self.client.get(self.endpoint("/drive/v3/files")).query(&[
-                ("q", format!("name = '{name}' and trashed = false").as_str()),
+                ("q", query),
                 ("spaces", "appDataFolder"),
-                ("fields", "nextPageToken,incompleteSearch,files(id)"),
+                ("fields", "nextPageToken,incompleteSearch,files(id,name)"),
                 ("pageSize", "100"),
             ]);
             if let Some(page) = token {
@@ -244,7 +269,7 @@ impl Identity {
             {
                 return Err(drive_error(()));
             }
-            ids.extend(page.files.into_iter().map(|file| file.id));
+            ids.extend(page.files.into_iter().map(|file| (file.id, file.name)));
             token = page.next_page_token;
             if token.is_none() {
                 return Ok(ids);
@@ -261,7 +286,7 @@ impl Identity {
         Ok(ids.pop())
     }
 
-    async fn download<T: DeserializeOwned>(&self, id: &str) -> DomainResult<T> {
+    pub(crate) async fn download<T: DeserializeOwned>(&self, id: &str) -> DomainResult<T> {
         self.json(
             self.client
                 .get(self.endpoint(&format!("/drive/v3/files/{id}?alt=media"))),
@@ -359,18 +384,30 @@ impl Identity {
         Ok(key)
     }
 
+    #[cfg(test)]
     pub(crate) async fn profile<T: DeserializeOwned>(&self) -> DomainResult<Option<T>> {
-        match self.unique_file(PROFILE).await? {
+        let files = self.profile_files().await?;
+        if files.len() > 1 {
+            return Err(drive_error(()));
+        }
+        match files.first() {
+            Some((id, _)) => Ok(Some(self.download(id).await?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn read_named<T: DeserializeOwned>(&self, name: &str) -> DomainResult<Option<T>> {
+        match self.unique_file(name).await? {
             Some(id) => Ok(Some(self.download(&id).await?)),
             None => Ok(None),
         }
     }
 
-    pub(crate) async fn put_profile(&self, data: &str) -> DomainResult<()> {
+    pub(crate) async fn put_profile(&self, name: &str, data: &str) -> DomainResult<()> {
         if data.len() > 64 * 1024 {
             return Err(drive_error(()));
         }
-        if let Some(id) = self.unique_file(PROFILE).await? {
+        if let Some(id) = self.unique_file(name).await? {
             self.send(
                 self.client
                     .patch(self.endpoint(&format!("/upload/drive/v3/files/{id}?uploadType=media")))
@@ -379,30 +416,25 @@ impl Identity {
             )
             .await?;
         } else {
-            self.create_file(PROFILE, data).await?;
+            self.create_file(name, data).await?;
         }
         // Concurrent creates can leave duplicate names. Never select one arbitrarily.
-        let written: serde_json::Value = self.profile().await?.ok_or_else(|| drive_error(()))?;
+        let written: serde_json::Value = self
+            .read_named(name)
+            .await?
+            .ok_or_else(|| drive_error(()))?;
         if written != serde_json::from_str::<serde_json::Value>(data).map_err(drive_error)? {
             return Err(drive_error(()));
         }
         Ok(())
     }
 
-    pub async fn remove_profile(&self) -> DomainResult<()> {
-        // Explicit removal also repairs duplicate or damaged profiles. Never touch the key files.
-        for id in self.files(PROFILE).await? {
-            self.send(
-                self.client
-                    .delete(self.endpoint(&format!("/drive/v3/files/{id}"))),
-            )
-            .await?;
-        }
-        if !self.files(PROFILE).await?.is_empty() {
-            return Err(drive_error(()));
-        }
+    pub(crate) async fn remove_connection_file(&self, id: &str) -> DomainResult<()> {
+        self.send(
+            self.client
+                .delete(self.endpoint(&format!("/drive/v3/files/{id}"))),
+        )
+        .await?;
         Ok(())
     }
 }
-
-const PROFILE: &str = "verk-connection.json";

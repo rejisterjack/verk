@@ -263,6 +263,52 @@ impl Database {
         }
         Ok(migrations.len())
     }
+    /// Only remove application tables declared by the bundled migrations.
+    /// Refuse schema drift, inheritance and external dependencies. Never CASCADE.
+    pub async fn clear_workspace_rows(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> DomainResult<()> {
+        let mut expected: Vec<_> = MIGRATIONS
+            .iter()
+            .flat_map(|sql| sql.lines())
+            .filter_map(|line| line.trim().strip_prefix("CREATE TABLE "))
+            .filter_map(|v| v.split_whitespace().next())
+            .map(|v| v.trim_matches('"'))
+            .collect();
+        expected.push("_verk_migrations");
+        expected.sort_unstable();
+        let actual:Vec<String>=sqlx::query_scalar("SELECT tablename::text FROM pg_tables WHERE schemaname=current_schema() ORDER BY tablename::text COLLATE \"C\"")
+            .fetch_all(&mut **tx).await.map_err(unavailable)?;
+        if actual != expected
+            || self.schema
+                != sqlx::query_scalar::<_, String>("SELECT current_schema()::text")
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(unavailable)?
+        {
+            return Err(DomainError::validation(
+                "This database has unexpected tables. No workspace data was cleared.",
+            ));
+        }
+        let targets = expected
+            .into_iter()
+            .filter(|v| {
+                !matches!(
+                    *v,
+                    "_verk_migrations" | "objects" | "installation" | "transfer_guard"
+                )
+            })
+            .map(|v| format!("ONLY \"{v}\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        sqlx::query(&format!("TRUNCATE {targets} RESTART IDENTITY RESTRICT"))
+            .execute(&mut **tx)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
     pub async fn initialize_schema(&self) -> DomainResult<()> {
         self.apply_schema(false).await
     }

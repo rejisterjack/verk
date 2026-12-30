@@ -5,8 +5,22 @@ use serde::Deserialize;
 use verk_db::Database;
 use verk_domain::{DomainError, DomainResult, new_id, now_ms};
 
+mod lifecycle;
 mod profile;
-pub use profile::{ProfileChange, manage_profile, remember, restore};
+pub use lifecycle::{Lifecycle, change_workspace};
+pub use profile::{
+    ProfileChange, Saved, forget, manage_profile, open_connection, remember, restore,
+    saved_workspaces,
+};
+
+#[derive(Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    #[default]
+    Auto,
+    Create,
+    Existing,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -19,6 +33,9 @@ pub struct Connect {
     pub remember: bool,
     #[serde(default)]
     pub restore_drive_key: bool,
+    #[serde(default)]
+    pub mode: Mode,
+    pub label: Option<String>,
 }
 
 pub struct Connected {
@@ -116,6 +133,16 @@ fn verify_owner(row: &Install, sub: &str, bucket: &str) -> DomainResult<()> {
     }
     Ok(())
 }
+async fn insert_owner(conn: &mut sqlx::PgConnection, who: &Identity) -> DomainResult<String> {
+    let user = new_id();
+
+    sqlx::query(r#"INSERT INTO "User"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$2,$3,$4,$4,$4)"#)
+            .bind(&user).bind(&who.name).bind(&who.email).bind(now_ms()).execute(&mut *conn).await.map_err(invalid)?;
+    sqlx::query(r#"INSERT INTO "Account"(id,"userId",type,provider,"providerAccountId") VALUES($1,$2,'oidc','google',$3)"#)
+            .bind(new_id()).bind(&user).bind(&who.sub).execute(&mut *conn).await.map_err(invalid)?;
+
+    Ok(user)
+}
 /// None requests the one-time storage form. No database changes occur until storage is authorized.
 pub async fn connect(
     config: AppConfig,
@@ -168,7 +195,19 @@ async fn connect_db(
         verify_owner(row, &who.sub, &bucket)?
     }
     let fresh = !install.as_ref().is_some_and(|row| row.4);
-    if fresh && recovery.is_some() {
+    if let Some(label) = &request.label
+        && !profile::valid_label(label)
+    {
+        return Err(DomainError::validation(
+            "Choose a workspace name of 1–60 characters.",
+        ));
+    }
+    if request.mode == Mode::Create && !fresh {
+        return Err(DomainError::validation(
+            "This database already has a workspace. Choose an empty database or connect to the existing workspace.",
+        ));
+    }
+    if fresh && (recovery.is_some() || request.mode == Mode::Existing) {
         return Err(DomainError::validation(
             "No existing workspace found. Check the database URL before recovering.",
         ));
@@ -192,13 +231,23 @@ async fn connect_db(
         sqlx::query(
             "INSERT INTO installation(id,owner_sub,bucket) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
         )
-        .bind(candidate)
+        .bind(&candidate)
         .bind(&who.sub)
         .bind(&bucket)
         .execute(db.reader())
         .await
         .map_err(invalid)?;
         install = installation(&db).await?;
+        if request.mode == Mode::Create
+            && install
+                .as_ref()
+                .is_none_or(|row| row.0 != candidate || row.4)
+        {
+            return Err(DomainError::conflict(
+                "Another setup is in progress. Check your database.",
+                None,
+            ));
+        }
     }
     let row = install.ok_or_else(|| invalid(()))?;
     verify_owner(&row, &who.sub, &bucket)?;
@@ -206,7 +255,7 @@ async fn connect_db(
     // Session lock spans Drive requests, but never holds a write transaction open.
     let mut guard = db.reader().acquire().await.map_err(invalid)?;
     guard.close_on_drop();
-    let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(2381701)")
+    let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(CASE WHEN current_schema()='verk' THEN 2381701 ELSE hashtextextended(current_schema(),2381701) END)")
         .fetch_one(&mut *guard)
         .await
         .map_err(invalid)?;
@@ -223,18 +272,17 @@ async fn connect_db(
         _ => who.key(id, version, !ready).await?,
     });
     if ready {
+        if db.schema_version().await? >= 10 {
+            lifecycle::resume(&mut guard, who, id, &key, &bucket).await?;
+        }
         crate::backup::transfer::recover(&db, &key, id, &who.sub).await?;
     }
     let user = if !ready {
         let settings = request.storage.ok_or_else(|| invalid(()))?;
         let encrypted = SecretStore::from_secret(key.to_string())
             .encrypt(&serde_json::to_string(&settings).map_err(invalid)?)?;
-        let user = new_id();
         let mut tx = db.begin_write().await?;
-        sqlx::query(r#"INSERT INTO "User"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$2,$3,$4,$4,$4)"#)
-            .bind(&user).bind(&who.name).bind(&who.email).bind(now_ms()).execute(tx.conn()).await.map_err(invalid)?;
-        sqlx::query(r#"INSERT INTO "Account"(id,"userId",type,provider,"providerAccountId") VALUES($1,$2,'oidc','google',$3)"#)
-            .bind(new_id()).bind(&user).bind(&who.sub).execute(tx.conn()).await.map_err(invalid)?;
+        let user = insert_owner(tx.conn(), who).await?;
         sqlx::query(
             "UPDATE installation SET storage=$1,ready=true WHERE id=$2 AND NOT ready RETURNING id",
         )
@@ -273,7 +321,11 @@ async fn connect_db(
     // the authenticated workspace usable and surface a warning on this device.
     let remembered = if request.remember {
         let repair = request.restore_drive_key.then_some(key.as_str());
-        Some(profile::save(&app.db, who, repair).await.is_ok())
+        Some(
+            profile::save(&app.db, who, repair, request.label.as_deref())
+                .await
+                .is_ok(),
+        )
     } else {
         None
     };
@@ -326,6 +378,8 @@ mod tests {
             recovery_key: None,
             remember: false,
             restore_drive_key: false,
+            mode: Default::default(),
+            label: None,
         };
         let owner = Identity::fixture();
         let dir = tempfile::tempdir().unwrap();

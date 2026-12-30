@@ -14,6 +14,7 @@ import { useAppearance } from "../lib/appearance";
 import { GitHubIntegrationPanel, type GitHubStatusResponse } from "../components/GitHubIntegrationPanel";
 import { IconEye, IconEyeOff, IconMoon, IconSun } from "../components/Icons";
 import { Button } from "../components/UI";
+import { disconnect, launchingWindow } from "../components/CloudGate";
 
 function AuthShell({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   const { isDark, toggleTheme } = useAppearance();
@@ -564,6 +565,11 @@ export function OnboardingPage() {
         <Button className="h-9 w-full text-[13px]" loading={busy} size="md" type="submit" variant="primary">
           Create team
         </Button>
+        {launchingWindow && <Button className="w-full" disabled={busy} onClick={() => {
+          if (window.confirm("Discard this form and sign out to choose a different workspace?")) {
+            void disconnect("choose").catch(() => setError("Could not switch workspaces. Try signing in again."));
+          }
+        }}>Switch workspace…</Button>}
       </form>
     </AuthShell>
   );

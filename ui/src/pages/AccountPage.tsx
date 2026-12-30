@@ -3,7 +3,7 @@ import { disconnect, launchingWindow, personal } from "../components/CloudGate";
 import { AccountPasskeys } from "../components/AccountPasskeys";
 import { Infrastructure } from "../components/Infrastructure";
 import { userMessage } from "../lib/api";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type User } from "../lib/api";
@@ -14,6 +14,7 @@ import { Avatar, Badge, Button, PageHeader } from "../components/UI";
 export function AccountPage() {
   const { user } = useOutletContext<{ user: User }>();
   const navigate = useNavigate();
+  useEffect(() => { if (location.hash === "#workspaces") document.getElementById("workspaces")?.scrollIntoView(); }, []);
   const qc = useQueryClient();
   const { toast } = useToast();
   const [name, setName] = useState(user?.name ?? "");
@@ -21,7 +22,7 @@ export function AccountPage() {
   const [signingOut, setSigningOut] = useState(false);
 
   async function signOut() {
-    if (launchingWindow && !window.confirm("Sign out and stop active runs on this computer? Your Google Drive connection and workspace will be preserved.")) return;
+    if (launchingWindow && !window.confirm("Sign out and stop active runs on this computer? Your saved connections and workspaces will be preserved.")) return;
     setSigningOut(true);
     try {
       if (launchingWindow) {
