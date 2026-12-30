@@ -5,6 +5,15 @@ All notable changes to Verk are documented here. The format follows
 to follow [Semantic Versioning](https://semver.org/). Until the first tagged
 release, versions are anchored to `package.json`.
 
+## [0.3.0] — Workspace migration and recovery
+
+- Move PostgreSQL, private S3 storage, or both from **Account → Infrastructure**. Verk creates an encrypted backup, checks the destination and shows a review before you switch.
+- Restore a native backup into fresh PostgreSQL and S3 storage. The picker lists new backups first, refreshes after creation and clears the selection if a backup disappears.
+- Recover a missing Google Drive workspace key with explicit owner confirmation. After fully quitting Verk, sign back in with the same Google account.
+- Find issues by key, preview private attachments and keep review drafts when switching tasks in the sample workspace.
+
+Before moving providers, save edits and pause active agents. After switching, reopen Verk on every device and verify your projects and attachments before retiring the original resources. See the [migration and recovery guide](docs/cloud.md#move-a-workspace-between-providers).
+
 ## [0.3.0-beta.5] — Google sessions and Codex connectivity
 
 - Sign in with Google after each full quit. Verk keeps the active workspace credentials in memory and no longer opens the operating system's credential store. Closing the window to the tray keeps the session active.
