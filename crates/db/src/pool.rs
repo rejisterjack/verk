@@ -18,11 +18,14 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../postgres/0007_agent_safety.sql"),
     include_str!("../postgres/0008_product_memory.sql"),
     include_str!("../postgres/0009_context_recovery.sql"),
+    include_str!("../postgres/0010_transfers.sql"),
 ];
 
 #[derive(Clone)]
 pub struct Database {
     reader: PgPool,
+    generation: i64,
+    imports_ready: Arc<Notify>,
     jobs_ready: Arc<Notify>,
     schema: String,
     url: Arc<zeroize::Zeroizing<String>>,
@@ -138,10 +141,10 @@ impl Database {
     pub fn connection_url(&self) -> &str {
         &self.url
     }
-    async fn connect(raw: &str, schema: String) -> DomainResult<Self> {
+    async fn connect(raw: &str, schema: String, generation: i64) -> DomainResult<Self> {
         let opts = connection_options(raw)?;
         let setup = format!(
-            "SET search_path TO {schema}, pg_catalog; SET TIME ZONE 'UTC'; SET lock_timeout='10s'"
+            "SET search_path TO {schema}, pg_catalog; SET TIME ZONE 'UTC'; SET lock_timeout='10s'; SET verk.generation='{generation}'"
         );
         let reader = PgPoolOptions::new()
             .max_connections(5)
@@ -172,13 +175,24 @@ impl Database {
             url: Arc::new(zeroize::Zeroizing::new(raw.into())),
             interactive: None,
             reader,
+            generation,
+            imports_ready: Arc::new(Notify::new()),
             jobs_ready: Arc::new(Notify::new()),
             schema,
         })
     }
     pub async fn open(raw: &str) -> DomainResult<Self> {
-        let db = Self::connect(raw, "verk".into()).await?;
-        db.check_schema().await?;
+        let mut db = Self::connect(raw, "verk".into(), 0).await?;
+        if db.schema_version().await? >= 10 {
+            let generation: i64 = sqlx::query_scalar("SELECT generation FROM transfer_guard")
+                .fetch_one(db.reader())
+                .await
+                .map_err(unavailable)?;
+            if generation != 0 {
+                db.reader.close().await;
+                db = Self::connect(raw, "verk".into(), generation).await?;
+            }
+        }
         // Verify a persistent listener can receive a commit from another connection.
         let mut listener = sqlx::postgres::PgListener::connect_with(&db.reader)
             .await
@@ -205,7 +219,14 @@ impl Database {
         let version = self.schema_version().await?;
         Ok(version > 0 && version < MIGRATIONS.len())
     }
-    async fn schema_version(&self) -> DomainResult<usize> {
+    pub async fn is_current(&self) -> DomainResult<bool> {
+        sqlx::query_scalar("SELECT state='live' AND generation=$1 FROM transfer_guard")
+            .bind(self.generation)
+            .fetch_one(self.reader())
+            .await
+            .map_err(unavailable)
+    }
+    pub async fn schema_version(&self) -> DomainResult<usize> {
         let exists: bool = sqlx::query_scalar("SELECT to_regclass('_verk_migrations') IS NOT NULL")
             .fetch_one(&self.reader)
             .await
@@ -249,6 +270,17 @@ impl Database {
         self.apply_schema(true).await
     }
     async fn apply_schema(&self, backed_up: bool) -> DomainResult<()> {
+        let tx = self.prepare_schema(backed_up, false).await?;
+        tx.commit().await
+    }
+    /// Keep schema creation and the complete import in a single transaction.
+    pub async fn prepare_import(&self) -> DomainResult<WriteTx> {
+        if self.check_schema().await? {
+            return Err(DomainError::validation("Choose an empty database."));
+        }
+        self.prepare_schema(false, true).await
+    }
+    async fn prepare_schema(&self, backed_up: bool, require_empty: bool) -> DomainResult<WriteTx> {
         let mut tx = self.reader.begin().await.map_err(unavailable)?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
             .bind(&self.schema)
@@ -256,6 +288,9 @@ impl Database {
             .await
             .map_err(unavailable)?;
         let version = self.schema_version().await?;
+        if require_empty && version != 0 {
+            return Err(DomainError::validation("Choose an empty database."));
+        }
         if version > 0 && version < MIGRATIONS.len() && !backed_up {
             return Err(DomainError::validation(
                 "Create a verified backup before upgrading.",
@@ -282,10 +317,23 @@ impl Database {
                 .await
                 .map_err(unavailable)?;
         }
-        tx.commit().await.map_err(unavailable)
+        Ok(WriteTx {
+            conn: tx,
+            jobs_ready: self.jobs_ready.clone(),
+            wake_jobs: false,
+        })
     }
     /// Every test owns a schema in an explicitly disposable local test database.
     pub async fn isolated_test() -> DomainResult<Self> {
+        static SCHEMAS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        let _permit = SCHEMAS.acquire().await.expect("test semaphore stays open");
+        let db = Self::empty_test().await?;
+        db.initialize_schema().await?;
+        Ok(db)
+    }
+
+    /// A blank, randomly named destination for restore tests only.
+    pub async fn empty_test() -> DomainResult<Self> {
         let raw = std::env::var("VERK_TEST_DATABASE_URL").map_err(|_| {
             DomainError::validation(
                 "Set VERK_TEST_DATABASE_URL for a disposable local verk_test database.",
@@ -298,14 +346,13 @@ impl Database {
             return Err(DomainError::validation("Tests require localhost/verk_test"));
         }
         let schema = format!("test_{}", new_id().replace('-', "")).to_ascii_lowercase();
-        // A full schema migration holds hundreds of relation locks until it
-        // commits. Bound only concurrent fixture creation so the stock local
-        // PostgreSQL lock table can accommodate a parallel cargo test run.
-        static SCHEMAS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-        let _permit = SCHEMAS.acquire().await.expect("test semaphore stays open");
-        let db = Self::connect(&raw, schema).await?;
-        db.initialize_schema().await?;
-        Ok(db)
+        Self::connect(&raw, schema, 0).await
+    }
+    pub fn notify_import(&self) {
+        self.imports_ready.notify_one();
+    }
+    pub async fn wait_for_import(&self) {
+        self.imports_ready.notified().await;
     }
     /// The durable queue remains authoritative on restart and across processes.
     pub async fn wait_for_jobs(&self) {

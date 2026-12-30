@@ -138,17 +138,26 @@ fn start_workers(services: AppServices) -> Workers {
     // Import network waits must never stall reminders or notification delivery.
     let imports = services.clone();
     let import_worker = tokio::spawn(async move {
+        let mut delay = 3;
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            if let Err(error) = verk_services::import_export::linear::run_next(
+            tokio::select! {
+                _=tokio::time::sleep(std::time::Duration::from_secs(delay))=>{},
+                _=imports.db.wait_for_import()=>{},
+            }
+            delay = match verk_services::import_export::linear::run_next(
                 &imports.db,
                 &imports.secrets,
                 &imports.storage,
             )
             .await
             {
-                warn!(code = error.code(), "Linear import worker tick failed");
-            }
+                Ok(true) => 3,
+                Ok(false) => (delay * 2).min(30),
+                Err(error) => {
+                    warn!(code = error.code(), "Linear import worker tick failed");
+                    30
+                }
+            };
         }
     });
 

@@ -184,9 +184,10 @@ pub async fn manage_profile(
         .filter(|s| !s.is_empty())
         .unwrap_or(app.db.connection_url());
     let db = Database::open(url).await?;
-    if !super::installation(&db)
-        .await?
-        .is_some_and(|row| row.0 == id && row.4 && row.1 == who.sub)
+    if !db.is_current().await?
+        || !super::installation(&db)
+            .await?
+            .is_some_and(|row| row.0 == id && row.4 && row.1 == who.sub)
     {
         return Err(invalid(()));
     }

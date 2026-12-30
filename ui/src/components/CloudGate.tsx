@@ -40,7 +40,7 @@ type Result = {
   needsDesktop?: boolean;
   error?: string;
 };
-export async function setup(path: string, data?: unknown): Promise<Result> {
+export async function setup<T = Result>(path: string, data?: unknown): Promise<T> {
   capability ??= bootstrap().catch((error) => { capability = undefined; throw error; });
   const ticket = await capability;
   const response = await fetch("/api/setup/" + path, {
@@ -49,8 +49,8 @@ export async function setup(path: string, data?: unknown): Promise<Result> {
     headers: { "X-Verk-Setup": ticket, "Content-Type": "application/json" },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
-  if (response.status === 204) return {};
-  const result: Result = await response.json();
+  if (response.status === 204) return {} as T;
+  const result: T & Result = await response.json();
   if (!response.ok) throw new Error(result.error ?? "Connection failed. Check your settings.");
   return result;
 }

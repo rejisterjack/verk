@@ -246,6 +246,9 @@ impl FileStorage {
             return Ok(());
         }
         conn.close_on_drop();
+        if !self.db.is_current().await? {
+            return Ok(());
+        }
         let keys:Vec<String>=sqlx::query_scalar("SELECT key FROM objects WHERE state='deleting' OR (state='uploading' AND changed<now()-interval '1 day') LIMIT 50").fetch_all(&mut *conn).await.map_err(unavailable)?;
         for key in keys {
             self.api

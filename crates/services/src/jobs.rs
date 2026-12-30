@@ -990,7 +990,7 @@ pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
     let now = now_ms();
     let day_bucket = now / 86_400_000;
     let minute_bucket = now / 60_000;
-    let mut scheduled = 0usize;
+    let mut rows = Vec::new();
 
     // Daily global maintenance & analytics snapshot
     let global_jobs = [
@@ -1021,25 +1021,19 @@ pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
         ),
     ];
     for (kind, dedupe_key, payload) in global_jobs {
-        enqueue_job(
-            db,
-            EnqueueJobInput {
-                kind: kind.to_string(),
-                payload,
-                team_id: None,
-                workspace_id: None,
-                run_at_ms: Some(now),
-                max_attempts: Some(3),
-                dedupe_key: Some(dedupe_key),
-            },
-        )
-        .await?;
-        scheduled += 1;
+        rows.push((
+            new_id(),
+            kind,
+            None::<String>,
+            None::<String>,
+            payload.to_string(),
+            dedupe_key,
+        ));
     }
 
     // Per-team periodic jobs (scheduled automations, knowledge reminders/staleness/compaction)
-    let team_ids: Vec<(String, bool)> = sqlx::query_as(
-        r#"SELECT t."id", EXISTS(SELECT 1 FROM "Automation" a
+    let team_ids: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+        r#"SELECT t."id",t."workspaceId", EXISTS(SELECT 1 FROM "Automation" a
             WHERE a."teamId"=t."id" AND a."enabled"=1 AND a."trigger"='scheduled')
            FROM "Team" t"#,
     )
@@ -1047,7 +1041,7 @@ pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
     .await
     .map_err(|e| DomainError::Internal(e.to_string()))?;
 
-    for (team_id, has_schedules) in team_ids {
+    for (team_id, workspace, has_schedules) in team_ids {
         let team_jobs = [
             (
                 "automation.schedule",
@@ -1074,22 +1068,47 @@ pub async fn enqueue_periodic_jobs(db: &Database) -> DomainResult<usize> {
             if kind == "automation.schedule" && !has_schedules {
                 continue;
             }
-            enqueue_job(
-                db,
-                EnqueueJobInput {
-                    kind: kind.to_string(),
-                    payload,
-                    team_id: Some(team_id.clone()),
-                    workspace_id: None,
-                    run_at_ms: Some(now),
-                    max_attempts: Some(3),
-                    dedupe_key: Some(dedupe_key),
-                },
-            )
-            .await?;
-            scheduled += 1;
+            decode_job_payload(kind, &payload)?;
+            rows.push((
+                new_id(),
+                kind,
+                Some(team_id.clone()),
+                workspace.clone(),
+                payload.to_string(),
+                dedupe_key,
+            ));
         }
     }
-
-    Ok(scheduled)
+    // A single transaction and bounded batches avoid a network round trip per
+    // team and per duplicate when several desktops share one workspace.
+    let mut tx = db.begin_write().await?;
+    for batch in rows.chunks(1000) {
+        let mut insert = sqlx::QueryBuilder::new(
+            r#"INSERT INTO "BackgroundJob"
+            (id,kind,"teamId","workspaceId",payload,"dedupeKey","maxAttempts","runAt","createdAt","updatedAt") "#,
+        );
+        insert.push_values(batch, |mut b, (id, kind, team, workspace, payload, key)| {
+            b.push_bind(id)
+                .push_bind(kind)
+                .push_bind(team)
+                .push_bind(workspace)
+                .push_bind(payload)
+                .push_bind(key)
+                .push("3")
+                .push_bind(now)
+                .push_bind(now)
+                .push_bind(now);
+        });
+        insert.push(r#" ON CONFLICT ("dedupeKey") DO NOTHING"#);
+        let result = insert
+            .build()
+            .execute(tx.conn())
+            .await
+            .map_err(|_| DomainError::Unavailable("Unable to schedule maintenance.".into()))?;
+        if result.rows_affected() > 0 {
+            tx.notify_jobs_on_commit();
+        }
+    }
+    tx.commit().await?;
+    Ok(rows.len())
 }

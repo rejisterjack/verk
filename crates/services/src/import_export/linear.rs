@@ -205,6 +205,7 @@ async fn enqueue_verified(
         .bind(json!({"version":2,"sourceTeamId":source_team_id,"resources":["issues","archives","creator","assignee","parents","inline images"],"onExisting":"update unchanged targets","pageSize":50,"queryDigest":verk_domain::sha256_hex(QUERY)}).to_string())
         .bind(&actor.principal.user_id).bind(now).bind(now).execute(tx.conn()).await.map_err(storage_error)?;
     tx.commit().await?;
+    db.notify_import();
     Ok(id)
 }
 
@@ -254,7 +255,11 @@ pub async fn control(db: &Database, actor: &TeamActor, id: &str, action: &str) -
     }
     crate::reporting::actor_audit_tx(&mut tx, actor, "import.control", "ImportRun", id, action)
         .await?;
-    tx.commit().await
+    tx.commit().await?;
+    if to == "queued" {
+        db.notify_import();
+    }
+    Ok(())
 }
 
 pub(super) async fn has_source(db: &Database, id: &str) -> DomainResult<bool> {
@@ -266,14 +271,15 @@ pub async fn run_next(
     db: &Database,
     secrets: &SecretStore,
     files: &FileStorage,
-) -> DomainResult<()> {
+) -> DomainResult<bool> {
     let id:Option<String>=sqlx::query_scalar(r#"SELECT "id" FROM "ImportRun" WHERE "source"='linear' AND "stage"='issues'
         AND ("status"='queued' OR ("status"='running' AND "lockedAt"<$1)) ORDER BY "updatedAt","id" LIMIT 1"#)
         .bind(now_ms()-120_000).fetch_optional(db.reader()).await.map_err(storage_error)?;
     if let Some(id) = id {
         advance(db, secrets, &id, files).await?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 async fn fetch_page(key: &str, cursor: &Cursor) -> DomainResult<Value> {

@@ -15,7 +15,9 @@ use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 use verk_domain::{DomainError, constant_time_eq, random_token};
 use verk_services::{
-    AppConfig, AppServices, cloud,
+    AppConfig, AppServices,
+    backup::transfer::{self, Transfer},
+    cloud,
     google::{Identity, Pending},
 };
 
@@ -70,7 +72,7 @@ struct Active {
     app: AppServices,
     router: Router,
     token: String,
-    _workers: crate::Workers,
+    workers: Option<crate::Workers>,
     drive: Option<(bool, i64)>,
 }
 impl Drop for Active {
@@ -87,6 +89,7 @@ pub struct Setup {
     login: Arc<Mutex<Login>>,
     active: Arc<RwLock<Option<Active>>>,
     gate: Arc<Mutex<()>>,
+    transfer: Arc<RwLock<Option<Transfer>>>,
     ended: watch::Sender<bool>,
 }
 
@@ -99,6 +102,7 @@ impl Setup {
             login: Default::default(),
             active: Default::default(),
             gate: Default::default(),
+            transfer: Default::default(),
             ended: watch::channel(false).0,
         }
     }
@@ -177,7 +181,7 @@ impl Setup {
             .insert(header::SET_COOKIE, build_session_cookie(&token, None));
         *active = Some(Active {
             router: ready,
-            _workers: crate::start_workers(app.clone()),
+            workers: Some(crate::start_workers(app.clone())),
             drive: remembered
                 .filter(|v| *v)
                 .map(|v| (v, verk_domain::now_ms())),
@@ -198,8 +202,17 @@ impl Setup {
                 .as_ref()
                 .map(|a| (a.app.db.clone(), zeroize::Zeroizing::new(a.token.clone())));
             let Some((db, token)) = current else { continue };
-            if let Err(DomainError::Unauthorized(_) | DomainError::Forbidden(_)) =
-                verk_services::auth::authenticate_session(&db, &token).await
+            let moving_here = self
+                .transfer
+                .read()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|t| matches!(t.status().phase, "switching" | "complete"));
+            if (!moving_here && matches!(db.is_current().await, Ok(false)))
+                || matches!(
+                    verk_services::auth::authenticate_session(&db, &token).await,
+                    Err(DomainError::Unauthorized(_) | DomainError::Forbidden(_))
+                )
             {
                 self.active.write().expect("active session lock").take();
                 self.ended.send_replace(true);
@@ -225,6 +238,10 @@ impl Setup {
             .route("/api/setup/connect", post(connect))
             .route("/api/setup/restore", post(restore))
             .route("/api/setup/profile", post(profile))
+            .route(
+                "/api/setup/transfer",
+                get(transfer_status).post(transfer_action),
+            )
             .route("/api/setup/bootstrap", post(bootstrap))
             .route("/api/setup/disconnect", post(disconnect))
             .route("/api/auth/logout", post(disconnect))
@@ -255,6 +272,19 @@ pub async fn personal_auth(req: Request, next: axum::middleware::Next) -> Respon
     next.run(req).await
 }
 async fn forward(State(s): State<Setup>, req: Request) -> Response {
+    if req.uri().path().starts_with("/api/")
+        && s.transfer
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|job| job.status().phase == "complete")
+    {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error":"Workspace moved. Restart Verk to reconnect."})),
+        )
+            .into_response();
+    }
     let router = s
         .active
         .read()
@@ -489,6 +519,9 @@ async fn profile(
     }
     let app = s.services().ok_or_else(expired)?;
     let user = require_session(&app, &h).await?.principal.user_id;
+    if !app.db.is_current().await? {
+        return Err(DomainError::validation("Workspace moved. Restart Verk.").into());
+    }
     let (attempt, change) = match action {
         ProfileAction::Save {
             attempt,
@@ -533,8 +566,100 @@ async fn profile(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+enum TransferAction {
+    Start {
+        attempt: String,
+        plan: Box<transfer::Plan>,
+    },
+    Cancel {
+        id: String,
+    },
+    Switch {
+        id: String,
+    },
+}
+
+async fn transfer_status(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    s.authorize(&h)?;
+    let app = s
+        .services()
+        .ok_or_else(|| DomainError::unauthorized("Sign in first."))?;
+    let status = s.transfer.read().unwrap().as_ref().map(Transfer::status);
+    if status.is_none() {
+        require_session(&app, &h).await?;
+    }
+    let archives = if status.as_ref().is_none_or(|t| t.phase == "failed") {
+        transfer::archives(&app)
+    } else {
+        vec![]
+    };
+    Ok(Json(json!({"transfer":status,"archives":archives})))
+}
+
+async fn transfer_action(
+    State(s): State<Setup>,
+    h: HeaderMap,
+    Json(action): Json<TransferAction>,
+) -> ApiResult<Json<Value>> {
+    s.authorize(&h)?;
+    let expired = || DomainError::unauthorized("Verify your Google account again.");
+    let app = s.services().ok_or_else(expired)?;
+    let user = require_session(&app, &h).await?.principal.user_id;
+    let job = match action {
+        TransferAction::Start { attempt, plan } => {
+            let gate = s
+                .gate
+                .clone()
+                .try_lock_owned()
+                .map_err(|_| DomainError::validation("Another operation is running."))?;
+            let mut login = s.login.lock().await;
+            if attempt.is_empty() || attempt != login.attempt {
+                return Err(expired().into());
+            }
+            let who = login
+                .identity
+                .take()
+                .filter(|w| w.valid())
+                .ok_or_else(expired)?;
+            let job = Transfer::default();
+            *s.transfer.write().unwrap() = Some(job.clone());
+            let runner = job.clone();
+            let active = s.active.clone();
+            tokio::spawn(async move {
+                let _gate = gate;
+                runner.run(app, user, who, *plan).await;
+                if runner.status().phase == "complete"
+                    && let Some(current) = active.write().unwrap().as_mut()
+                {
+                    current.workers.take();
+                    current.drive = None;
+                }
+            });
+            job
+        }
+        TransferAction::Cancel { ref id } | TransferAction::Switch { ref id } => {
+            let job = s.transfer.read().unwrap().clone().ok_or_else(expired)?;
+            job.control(
+                id,
+                if matches!(action, TransferAction::Cancel { .. }) {
+                    "cancel"
+                } else {
+                    "switch"
+                },
+            )?;
+            job
+        }
+    };
+    Ok(Json(json!({"transfer":job.status()})))
+}
+
 async fn disconnect(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
     s.authorize(&h)?;
+    if let Some(job) = s.transfer.read().unwrap().as_ref() {
+        let _ = job.control(&job.status().id, "cancel");
+    }
     // Publish the local lock before attempting any network cleanup.
     let active = {
         let mut slot = s.active.write().expect("active session lock");
@@ -575,14 +700,17 @@ async fn infrastructure(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Json<
         .and_then(|a| a.drive)
         .map(|(saved, checked)| json!({"saved":saved,"checked":checked}));
     let start = std::time::Instant::now();
-    let (version, bucket): (String, String) = sqlx::query_as(
-        "SELECT current_setting('server_version'),bucket FROM installation WHERE ready",
+    let (version,bucket,db_bytes,files,pending,bytes):(String,String,i64,i64,i64,i64)=sqlx::query_as(
+        "SELECT current_setting('server_version'),bucket,pg_database_size(current_database()),files,pending,bytes
+           FROM installation CROSS JOIN (SELECT count(*) FILTER (WHERE state='ready') AS files,
+           count(*) FILTER (WHERE state<>'ready') AS pending,
+           coalesce(sum(size) FILTER (WHERE state='ready'),0)::bigint AS bytes FROM objects) usage WHERE ready",
     )
     .fetch_one(app.db.reader())
     .await
     .map_err(|_| DomainError::Unavailable("Database disconnected".into()))?;
     Ok(Json(
-        json!({"drive":drive,"version":version,"bucket":format!("s3://{bucket}"),"latency":start.elapsed().as_millis(),"bytes":app.storage.total_bytes().await?}),
+        json!({"drive":drive,"version":version,"bucket":format!("s3://{bucket}"),"latency":start.elapsed().as_millis(),"bytes":bytes,"databaseBytes":db_bytes,"files":files,"pending":pending}),
     ))
 }
 
@@ -668,6 +796,44 @@ mod tests {
             }
             headers.insert("x-verk-setup", setup.ticket.parse().unwrap());
         }
+    }
+
+    #[tokio::test]
+    async fn migration_requires_capability_and_active_session() {
+        let setup = Setup::new(AppConfig::from_env());
+        let mut headers = HeaderMap::new();
+        for expected in [StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED] {
+            assert_eq!(
+                transfer_status(State(setup.clone()), headers.clone())
+                    .await
+                    .into_response()
+                    .status(),
+                expected
+            );
+            for action in [
+                json!({"action":"start","attempt":"stale","plan":{"databaseUrl":"invalid","remember":false}}),
+                json!({"action":"switch","id":"unknown"}),
+                json!({"action":"cancel","id":"unknown"}),
+            ] {
+                let action = serde_json::from_value(action).unwrap();
+                assert_eq!(
+                    transfer_action(State(setup.clone()), headers.clone(), Json(action))
+                        .await
+                        .into_response()
+                        .status(),
+                    expected
+                );
+            }
+            headers.insert("x-verk-setup", setup.ticket.parse().unwrap());
+        }
+        for action in [
+            json!({"action":"start","attempt":"test","plan":{"remember":false,"force":true}}),
+            json!({"action":"start","attempt":"test","plan":{"remember":false,"recoveryKey":"unexpected"}}),
+            json!({"action":"switch","id":"unknown","databaseUrl":"unexpected"}),
+        ] {
+            assert!(serde_json::from_value::<TransferAction>(action).is_err());
+        }
+        assert!(setup.transfer.read().unwrap().is_none());
     }
 
     #[test]

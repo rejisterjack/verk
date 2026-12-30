@@ -91,6 +91,11 @@ async fn load(config: AppConfig, db: Database, key: &str) -> DomainResult<AppSer
         crate::backup::create_backup(&app, None, "pre-migration").await?;
         app.db.upgrade_after_backup().await?;
     }
+    if !app.db.is_current().await? {
+        return Err(DomainError::validation(
+            "This database has moved or is awaiting activation. Reconnect using the new workspace settings.",
+        ));
+    }
     Ok(app)
 }
 type Install = (String, String, String, i32, bool);
@@ -217,6 +222,9 @@ async fn connect_db(
         Some(key) => key.to_owned(),
         _ => who.key(id, version, !ready).await?,
     });
+    if ready {
+        crate::backup::transfer::recover(&db, &key, id, &who.sub).await?;
+    }
     let user = if !ready {
         let settings = request.storage.ok_or_else(|| invalid(()))?;
         let encrypted = SecretStore::from_secret(key.to_string())
@@ -346,6 +354,8 @@ mod tests {
         sqlx::raw_sql(
             r#"
             DROP INDEX "IssueActivity_today_recent", "Issue_today_ready", "Issue_today_done";
+            DROP FUNCTION check_transfer() CASCADE;
+            DROP TABLE transfer_guard;
             DROP TRIGGER preserve_unfinished_claim ON "AgentClaim";
             DROP FUNCTION preserve_unfinished_claim();
             DROP TABLE "AgentClaimHistory";

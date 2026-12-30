@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, invokeTauri } from "../lib/api";
+import { WorkspaceMigration } from "./WorkspaceMigration";
 import { Button } from "./UI";
 import { launchingWindow, driveDisclosure, openGoogle, removalPrompt, setup } from "./CloudGate";
 
@@ -9,7 +10,7 @@ export function Infrastructure() {
   const query = useQuery({
     queryKey: ["infrastructure"],
     enabled: launchingWindow,
-    queryFn: () => apiFetch<{bucket:string; version:string; latency:number; bytes:number;drive?:{saved:boolean;checked:number}}>("/api/setup/infrastructure"),
+    queryFn: () => apiFetch<{bucket:string; version:string; latency:number; bytes:number;databaseBytes?:number;files?:number;pending?:number;drive?:{saved:boolean;checked:number}}>("/api/setup/infrastructure"),
     refetchInterval: 60000,
   });
   if (!launchingWindow) return null;
@@ -19,14 +20,15 @@ export function Infrastructure() {
     try {
       const result = await invokeTauri<{path:string}>("trigger_local_backup", { preUpgrade:false });
       setMessage(result ? "Saved to " + result.path : "Run verk backup from the CLI to export a backup.");
-    } catch { setMessage("Check PostgreSQL client tools, disk space and storage permissions."); }
+    } catch { setMessage("Check database access, disk space and storage permissions."); }
   }
   return <section className="space-y-4 rounded-lg border border-separator bg-background p-5 text-[13px]">
     <h2 className="text-[14px] font-semibold">Infrastructure</h2>
     {data ? <dl className="grid grid-cols-2 gap-2">
       <dt className="text-muted">PostgreSQL</dt><dd>{data.version} · {data.latency} ms</dd>
+      {data.databaseBytes != null && <><dt className="text-muted">Database size</dt><dd>{(data.databaseBytes / 1048576).toFixed(2)} MiB</dd></>}
       <dt className="text-muted">Private storage</dt><dd className="break-all">{data.bucket}</dd>
-      <dt className="text-muted">Stored files</dt><dd>{(data.bytes/1048576).toFixed(2)} MB</dd>
+      <dt className="text-muted">Stored files</dt><dd>{data.files != null && data.files + " files · "}{(data.bytes/1048576).toFixed(2)} MiB{data.pending ? " · " + data.pending + " pending" : ""}</dd>
       <dt className="text-muted">Drive connection</dt><dd>{data.drive ? (data.drive.saved ? "Saved" : "Removed") + " · " + new Date(data.drive.checked).toLocaleString() : "Not verified this session"}</dd>
       <dt className="text-muted">Device sign-in</dt><dd>Until Verk quits</dd>
     </dl> : <p role="status">{query.isError ? "Connection unavailable" : "Checking connection…"}</p>}
@@ -34,6 +36,7 @@ export function Infrastructure() {
       <Button variant="secondary" onClick={() => void query.refetch()}>Check connection</Button>
       <Button variant="secondary" onClick={() => void backup()}>Create backup</Button>
     </div>
+    <WorkspaceMigration data={data} />
     <DriveConnection refresh={query.refetch} />
     {message && <p role="status" className="break-all">{message}</p>}
   </section>;

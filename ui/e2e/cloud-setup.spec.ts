@@ -447,3 +447,61 @@ test("offline file recovery requires explicit consent before repairing Drive", a
   await expect(page).toHaveURL(/\/t\/demo\/today$/);
   expect(connections).toBe(1);
 });
+
+for (const mode of ["database", "files", "both", "restore"]) {
+  test("workspace transfer review and consent · " + mode, async ({page}) => {
+    let verified = false;
+    let phase = "";
+    await page.addInitScript(() => { window.open = () => null; });
+    await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+    await page.route("**/api/account/sessions", route => route.fulfill({json:{sessions:[]}}));
+    await page.route("**/api/setup/**", route => {
+      const req = route.request();
+      if (req.url().endsWith("/infrastructure")) return route.fulfill({json:{bucket:"s3://original",bytes:200,files:1,databaseBytes:4000,version:"17",latency:8}});
+      if (req.url().endsWith("/google")) {
+        verified = true;
+        return route.fulfill({json:{url:"https://accounts.google.com/",attempt:"fresh"}});
+      }
+      if (req.url().endsWith("/transfer")) {
+        expect(req.headers()["x-verk-setup"]).toBe("a".repeat(64));
+        if (req.method() === "POST") {
+          const input = req.postDataJSON();
+          if (input.action === "start") {
+            expect(input.attempt).toBe("fresh");
+            expect(input.plan.remember).toBe(mode === "both");
+            expect(input.plan.databaseUrl).toBe(mode === "files" ? undefined : "postgresql://example.test/db");
+            expect(input.plan.storage?.bucket).toBe(mode === "database" ? undefined : "target");
+            expect(input.plan.archive).toBe(mode === "restore" ? "verk-old.verkbackup" : undefined);
+            phase = "review";
+          } else {
+            expect(input.id).toBe("transfer-id");
+            expect(phase).toBe("review");
+            phase = input.action === "cancel" ? "failed" : "complete";
+          }
+        }
+        return route.fulfill({json:{archives:["verk-old.verkbackup"],transfer:phase ? {id:"transfer-id",phase,remembered:mode==="both"?true:null,done:0,total:0}:null}});
+      }
+      return route.fulfill({json:{ready:true,verified}});
+    });
+    await launch(page, "/t/demo/account#verk-setup=" + "a".repeat(64));
+    await page.getByRole("button",{name:"Move or restore…"}).click();
+    await page.getByLabel("What would you like to move?").selectOption(mode);
+    if (mode === "restore") await page.getByLabel("Local encrypted backup").selectOption("verk-old.verkbackup");
+    if (mode !== "files") await page.getByLabel("Destination PostgreSQL URL").fill("postgresql://example.test/db");
+    if (mode !== "database") {
+      await page.getByLabel("Bucket name", {exact:true}).fill("s3://target");
+      await page.getByLabel("Region",{exact:true}).fill("auto");
+      await page.getByLabel("S3 endpoint").fill("https://example.test");
+      await page.getByLabel("Destination access key ID").fill("fake-access");
+      await page.getByLabel("Destination secret access key").fill("fake-secret");
+    }
+    const remember = page.getByLabel("Update my saved Google Drive connection");
+    await expect(remember).not.toBeChecked();
+    if (mode === "both") await remember.check();
+    await page.getByRole("button",{name:"Verify with Google and copy"}).click();
+    await expect(page.getByText("Verified and ready to switch")).toBeVisible();
+    expect(await page.evaluate(() => JSON.stringify([localStorage,sessionStorage]))).not.toContain("fake-secret");
+    await page.getByRole("button",{name:mode === "restore" ? "Cancel transfer" : "Switch workspace"}).click();
+    await expect(page.getByText(mode === "restore" ? "Transfer stopped" : "Transfer complete")).toBeVisible();
+  });
+}
