@@ -96,6 +96,7 @@ export interface IssueDto {
   creatorId: string;
   cycleId: string | null;
   projectId: string | null;
+  milestoneId: string | null;
   parentId: string | null;
   triageAt: string | null;
   archivedAt: string | null;
@@ -121,6 +122,7 @@ export interface CreateIssueInput {
   assigneeId?: string | null;
   cycleId?: string | null;
   projectId?: string | null;
+  milestoneId?: string | null;
   parentId?: string | null;
   labelIds?: string[] | null;
   toTriage?: boolean | null;
@@ -141,6 +143,7 @@ export interface UpdateIssueInput {
   assigneeId?: string | null;
   cycleId?: string | null;
   projectId?: string | null;
+  milestoneId?: string | null;
   parentId?: string | null;
   labelIds?: string[] | null;
   revision?: number | null;

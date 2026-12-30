@@ -1,3 +1,4 @@
+import { acceptanceItems, defaultIntent } from "../lib/handoff";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -70,7 +71,14 @@ const caption = "text-[12px] leading-relaxed text-muted";
 const date = (ms: number) => new Date(ms).toLocaleDateString();
 
 function suggestedSteps(issue: Issue): Step[] {
-  const checklist = [...issue.description.matchAll(/^\s*[-*] \[ \]\s+(.+)$/gm)].map((m) => m[1].trim());
+  const checklist = acceptanceItems(issue.description);
+  if (defaultIntent(issue.title) === "verify") {
+    return (checklist.length ? checklist : ["Confirm the test environment", "Verify expected behavior", "Record evidence and untested cases"]).map((title, i) => ({
+      title: title.slice(0, 160),
+      description: "Verify " + issue.identifier + " without edits. Record expected and observed results, environment and any unavailable devices.",
+      dependsOn: i ? [i] : [],
+    }));
+  }
   const titles = checklist.length
     ? [...new Set(checklist)].slice(0, 12)
     : ["Define acceptance criteria", "Implement the change", "Verify the result"];

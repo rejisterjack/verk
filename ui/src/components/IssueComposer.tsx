@@ -1,3 +1,5 @@
+import { IssuePlanning, type Planning } from "./IssuePlanning";
+import { confirmIssue } from "../lib/issueCache";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { apiFetch, userMessage, VerkApiError, type Team, type Issue } from "../lib/api";
@@ -6,23 +8,25 @@ import { PRIORITIES, WORKFLOW_STATUSES, priorityLabel, statusLabel } from "./Ico
 import { Button } from "./UI";
 import { useToast } from "./Toast";
 
-type Fields = { description: string; priority: string; status: string };
+type Fields = Planning & { description: string; priority: string; status: string };
 type Content = { title: string; fields: Fields };
 type Draft = Content & { id: string; revision: number };
 type Template = { id: string; name: string; title: string; description: string; priority: string };
 const control = "h-8 min-w-0 rounded-md border border-separator bg-field-background px-2 text-xs";
-const empty = (status: string, priority = "MEDIUM"): Content => ({
+const empty = (status: string, priority = "MEDIUM", projectId?: string): Content => ({
   title: "",
-  fields: { description: "", priority, status },
+  fields: { description: "", priority, status, projectId },
 });
 
 export function IssueComposer({
   team,
   status,
   priority,
+  projectId,
   close,
 }: {
   priority?: string;
+  projectId?: string;
   team: Team;
   status: string;
   close: () => void;
@@ -30,7 +34,7 @@ export function IssueComposer({
   const base = "/api/teams/" + team.id;
   const client = useQueryClient();
   const { toast } = useToast();
-  const [value, setValue] = useState<Content>(() => empty(status, priority));
+  const [value, setValue] = useState<Content>(() => empty(status, priority, projectId));
   const [current, setCurrent] = useState<Draft | null>(null);
   const [templateName, setTemplateName] = useState("");
   const [dirty, setDirty] = useState(false);
@@ -52,7 +56,7 @@ export function IssueComposer({
     mutationFn: () =>
       apiFetch(base + "/templates", {
         method: "POST",
-        body: JSON.stringify({ ...value.fields, title: value.title, name: templateName.trim() }),
+        body: JSON.stringify({ description: value.fields.description, priority: value.fields.priority, status: value.fields.status, title: value.title, name: templateName.trim() }),
       }),
     onSuccess: () => {
       setTemplateName("");
@@ -116,7 +120,7 @@ export function IssueComposer({
             method: "DELETE",
             ifMatchRevision: current.revision,
           });
-        select(null, empty(status, priority));
+        select(null, empty(status, priority, projectId));
         await drafts.refetch();
         return;
       }
@@ -130,7 +134,7 @@ export function IssueComposer({
           base + "/drafts/" + encodeURIComponent(draft.id) + "/publish",
           { method: "POST", ifMatchRevision: draft.revision },
         );
-        void client.invalidateQueries({ queryKey: ["issues", team.id] });
+        confirmIssue(client, issue, true);
         void client.invalidateQueries({ queryKey: draftKey });
         toast({
           title: "Created " + issue.identifier,
@@ -175,7 +179,7 @@ export function IssueComposer({
                   title: draft.title,
                   fields: { ...empty(status, priority).fields, ...draft.fields },
                 });
-              else select(null, empty(status, priority));
+              else select(null, empty(status, priority, projectId));
             }}
           >
             <option value="">New draft</option>
@@ -195,7 +199,7 @@ export function IssueComposer({
               if (t)
                 select(null, {
                   title: t.title,
-                  fields: { priority: t.priority, description: t.description, status },
+                  fields: { projectId, priority: t.priority, description: t.description, status },
                 });
             }}
           >
@@ -229,6 +233,7 @@ export function IssueComposer({
           onChange={(e) => edit({ description: e.target.value })}
           className="min-h-24 w-full rounded-md bg-background p-2 text-sm"
         />
+        <IssuePlanning team={team} value={value.fields} disabled={busy} change={edit} />
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="New issue status"

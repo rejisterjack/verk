@@ -1048,11 +1048,30 @@ async fn search_rows(
         );
     }
     query.push_bind(&actor.team_id);
+    let exact = match parsed.terms.as_slice() {
+        [term] if parsed.phrases.is_empty() => term.split_once('-').and_then(|(key, number)| {
+            if key.eq_ignore_ascii_case(&actor.team_key)
+                && number.bytes().all(|b| b.is_ascii_digit())
+            {
+                number.parse::<i64>().ok().filter(|n| *n > 0)
+            } else {
+                None
+            }
+        }),
+        _ => None,
+    };
     if let Some(fts_expr) = fts_expr.as_ref() {
         query
-            .push(" AND f.document @@ to_tsquery('simple', ")
+            .push(" AND (f.document @@ to_tsquery('simple', ")
             .push_bind(fts_expr)
             .push(")");
+        if let Some(number) = exact {
+            query
+                .push(r#" OR (d."kind" = 'issue' AND i."number" = "#)
+                .push_bind(number)
+                .push(")");
+        }
+        query.push(")");
     }
 
     // Exclude stale issue/comment rows and apply all visibility rules before rank and LIMIT.
@@ -1164,8 +1183,15 @@ async fn search_rows(
         query.push("))");
     }
     if let Some(expr) = fts_expr.as_ref() {
+        query.push(" ORDER BY ");
+        if let Some(number) = exact {
+            query
+                .push(r#"(d."kind" = 'issue' AND i."number" = "#)
+                .push_bind(number)
+                .push(") DESC NULLS LAST, ");
+        }
         query
-            .push(" ORDER BY ts_rank(f.document, to_tsquery('simple', ")
+            .push("ts_rank(f.document, to_tsquery('simple', ")
             .push_bind(expr)
             .push(r#")) DESC, d."updatedAt" DESC,d."id" ASC"#);
     } else {

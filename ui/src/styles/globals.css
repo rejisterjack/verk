@@ -968,7 +968,7 @@ button:disabled {
 }
 
 .issue-inspector {
-  width: clamp(390px, 42%, 540px);
+  width: clamp(380px, 36%, 470px);
 }
 .issue-canvas {
   container: issues / inline-size;

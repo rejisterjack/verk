@@ -1,3 +1,6 @@
+import { AttachmentRow, type Attachment } from "../components/AttachmentRow";
+import { IssuePlanning, type Planning } from "../components/IssuePlanning";
+import { confirmIssue, reconcileIssue } from "../lib/issueCache";
 import { statesByIssue, statusLocked, WorkState, type StatusData } from "../components/WorkState";
 import { IssueWindow } from "../components/IssueWindow";
 import { useKeyMap, keyLabel, editing } from "../lib/shortcuts";
@@ -142,6 +145,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
   const [editTitle, setEditTitle] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [descMode, setDescMode] = useState<"write" | "preview">("write");
+  const panelAnchor = useRef<HTMLDivElement>(null);
   const [drawerTab, setDrawerTab] = useState<"comments" | "attachments" | "activity">("comments");
   const [commentText, setCommentText] = useState("");
   const [conflictBanner, setConflictBanner] = useState<string | null>(null);
@@ -404,16 +408,10 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
 
   const attachmentsQuery = useQuery({
     queryKey: ["attachments", team.id, selected?.id],
-    enabled: Boolean(selected) && drawerTab === "attachments",
+    enabled: Boolean(selected) && team.role !== "GUEST",
     queryFn: () =>
       apiFetch<{
-        attachments: Array<{
-          id: string;
-          name: string;
-          url: string;
-          size: number;
-          contentType: string;
-        }>;
+        attachments: Attachment[];
       }>(`/api/teams/${team.id}/issues/${selected!.id}/attachments`),
   });
 
@@ -443,9 +441,8 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       }),
     onSuccess: (res) => {
       setConflictBanner(null);
-      setSelected((current) => (current?.id === res.issue.id ? res.issue : current));
-      void qc.invalidateQueries({ queryKey: ["issues", team.id] });
-      void qc.invalidateQueries({ queryKey: ["today", team.id] });
+      setSelected((current) => (current?.id === res.issue.id && current.revision <= res.issue.revision ? res.issue : current));
+      confirmIssue(qc, res.issue);
       toast({
         title: `${res.issue.identifier} moved to ${statusLabel(res.issue.status)}`,
         tone: "default",
@@ -455,8 +452,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     onError: (err) => {
       const msg = userMessage(err);
       toast({ title: "Couldn’t move issue", description: msg, tone: "warning" });
-      void qc.invalidateQueries({ queryKey: ["issues", team.id] });
-      void qc.invalidateQueries({ queryKey: ["today", team.id] });
+      reconcileIssue(qc, team.id, selected?.id);
     },
   });
 
@@ -468,9 +464,8 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         body: JSON.stringify({ priority }),
       }),
     onSuccess: (res) => {
-      setSelected((current) => (current?.id === res.issue.id ? res.issue : current));
-      void qc.invalidateQueries({ queryKey: ["issues", team.id] });
-      void qc.invalidateQueries({ queryKey: ["today", team.id] });
+      setSelected((current) => (current?.id === res.issue.id && current.revision <= res.issue.revision ? res.issue : current));
+      confirmIssue(qc, res.issue);
     },
     onError: (err) => {
       toast({
@@ -478,8 +473,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         description: userMessage(err),
         tone: "warning",
       });
-      void qc.invalidateQueries({ queryKey: ["issues", team.id] });
-      void qc.invalidateQueries({ queryKey: ["today", team.id] });
+      reconcileIssue(qc, team.id, selected?.id);
     },
   });
 
@@ -493,19 +487,32 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     onSuccess: (res) => {
       setConflictBanner(null);
       drafts.current.delete(res.issue.id);
-      setSelected((current) => (current?.id === res.issue.id ? res.issue : current));
-      void qc.invalidateQueries({ queryKey: ["issues", team.id] });
-      void qc.invalidateQueries({ queryKey: ["today", team.id] });
+      setSelected((current) => (current?.id === res.issue.id && current.revision <= res.issue.revision ? res.issue : current));
+      confirmIssue(qc, res.issue);
       toast({ title: `Saved ${res.issue.identifier}`, tone: "success", durationMs: 2000 });
     },
     onError: (err) => {
       const msg = userMessage(err);
       setConflictBanner(msg);
-      void qc.invalidateQueries({ queryKey: ["issues", team.id] });
-      void qc.invalidateQueries({ queryKey: ["today", team.id] });
+      reconcileIssue(qc, team.id, selected?.id);
     },
   });
 
+  const planningMut = useMutation({
+    mutationFn: ({ issue, patch }: { issue: Issue; patch: Planning }) =>
+      apiFetch<{ issue: Issue }>("/api/teams/" + team.id + "/issues/" + issue.id, {
+        method: "PATCH", ifMatchRevision: issue.revision, body: JSON.stringify(patch),
+      }),
+    onSuccess: ({ issue }) => {
+      setSelected(current => current?.id === issue.id && current.revision <= issue.revision ? issue : current);
+      confirmIssue(qc, issue);
+    },
+    onError: (error, { issue }) => {
+      toast({ title: "Couldn’t update issue", description: userMessage(error), tone: "warning" });
+      reconcileIssue(qc, team.id, issue.id);
+    },
+  });
+  const writing = moveMut.isPending || priorityMut.isPending || planningMut.isPending || saveEditMut.isPending;
   const bulkMut = useMutation({
     mutationFn: ({ action, patch }: { action: string; patch?: Record<string, unknown> }) =>
       apiFetch(`/api/teams/${team.id}/issues/bulk`, {
@@ -525,16 +532,24 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     },
   });
 
+  type Comments = NonNullable<typeof commentsQuery.data>;
   const commentMut = useMutation({
-    mutationFn: () =>
-      apiFetch(`/api/teams/${team.id}/issues/${selected!.id}/comments`, {
-        method: "POST",
-        body: JSON.stringify({ body: commentText }),
+    mutationFn: ({ id, body }: { id: string; body: string }) =>
+      apiFetch<{ comment: Comments["comments"][number] }>("/api/teams/" + team.id + "/issues/" + id + "/comments", {
+        method: "POST", body: JSON.stringify({ body }),
       }),
-    onSuccess: () => {
-      setCommentText("");
-      void qc.invalidateQueries({ queryKey: ["comments", team.id, selected?.id] });
+    onSuccess: ({ comment }, { id, body }) => {
+      if (selected?.id === id) setCommentText(text => text === body ? "" : text);
+      const draft = drafts.current.get(id);
+      if (draft?.comment === body) drafts.current.set(id, { ...draft, comment: "" });
+      const queryKey = ["comments", team.id, id];
+      void qc.cancelQueries({ queryKey });
+      qc.setQueryData<Comments>(queryKey, current => ({
+        comments: [...(current?.comments ?? []).filter(item => item.id !== comment.id), comment],
+      }));
+      void qc.invalidateQueries({ queryKey });
     },
+    onError: reportError,
   });
 
   const [uploading, setUploading] = useState("");
@@ -555,7 +570,12 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         form.append("issueId", selected.id);
         form.append("file", file);
         try {
-          await apiFetch("/api/teams/" + team.id + "/uploads", { method: "POST", body: form });
+          const { attachment } = await apiFetch<{ attachment: Attachment }>("/api/teams/" + team.id + "/uploads", { method: "POST", body: form });
+          const queryKey = ["attachments", team.id, selected.id];
+          void qc.cancelQueries({ queryKey });
+          qc.setQueryData<{ attachments: Attachment[] }>(queryKey, previous => ({
+            attachments: [attachment, ...(previous?.attachments ?? []).filter(item => item.id !== attachment.id)],
+          }));
           done++;
         } catch (error) {
           reportError(error);
@@ -588,6 +608,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
   // Drag-and-drop handlers for Kanban board
   const onDragStart = (e: DragEvent, issue: Issue) => {
     setDragIssueId(issue.id);
+    e.dataTransfer.setData("text/plain", issue.identifier);
     e.dataTransfer.setData("application/x-verk-issue", issue.id);
     e.dataTransfer.effectAllowed = "move";
   };
@@ -603,7 +624,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     const id = e.dataTransfer.getData("application/x-verk-issue") || dragIssueId;
     setDragIssueId(null);
     setDropStatus(null);
-    if (!id || id !== dragIssueId || team.role === "GUEST") return;
+    if (writing || !id || id !== dragIssueId || team.role === "GUEST") return;
     const issue = issues.find((i) => i.id === id);
     if (!issue || locked(issue.id) || issue.archivedAt || issue.status === targetStatus || (lane && issue.priority !== lane))
       return;
@@ -622,6 +643,8 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
 
   const isDirty = Boolean(selected && (editTitle !== selected.title || editDesc !== selected.description));
 
+  const panelQuery = { comments: commentsQuery, attachments: attachmentsQuery, activity: activityQuery }[drawerTab];
+  const counts = { comments: commentsQuery.data?.comments.length, attachments: attachmentsQuery.data?.attachments.length, activity: activityQuery.data?.activity.length };
   const base = `/t/${team.slug}`;
 
   return (
@@ -629,6 +652,9 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
       className="issue-workspace relative flex h-full flex-col overflow-hidden"
       data-expanded={!!selected && fullPage}
     >
+      {writing && <p role="status" className="shrink-0 bg-surface px-4 py-1 text-xs text-muted">
+        {moveMut.isPending ? "Moving " + moveMut.variables.issue.identifier + " to " + statusLabel(moveMut.variables.status) + "…" : "Saving issue…"}
+      </p>}
       {/* Top Toolbar */}
       <header className="shrink-0 border-b border-separator bg-background/95 backdrop-blur-sm">
         <div className="section-header flex flex-wrap items-center justify-between gap-3 py-2">
@@ -1012,6 +1038,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                   <select
                                     className="verk-select-overlay absolute inset-0 size-full"
                                     aria-label={`Change priority for ${issue.identifier}`}
+                                    disabled={writing || team.role === "GUEST" || !!issue.archivedAt}
                                     value={issue.priority}
                                     onChange={(event) =>
                                       priorityMut.mutate({ issue, priority: event.target.value })
@@ -1033,7 +1060,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                 <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
                                   <button
                                     aria-label={`Change status for ${issue.identifier}`}
-                                    disabled={locked(issue.id)}
+                                    disabled={writing || locked(issue.id) || team.role === "GUEST" || !!issue.archivedAt}
                                     className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-default"
                                     onClick={() => setStatusMenuIssueId(menuOpen ? null : issue.id)}
                                     title={`Status: ${statusLabel(issue.status)}`}
@@ -1199,7 +1226,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                           ? "border-accent ring-1 ring-accent/30"
                                           : "border-separator hover:border-foreground/25 hover:shadow-popover"
                                     }`}
-                                    draggable={team.role !== "GUEST" && !issue.archivedAt && !locked(issue.id)}
+                                    draggable={!writing && team.role !== "GUEST" && !issue.archivedAt && !locked(issue.id)}
                                     onClick={() => openDetail(issue)}
                                     onDragEnd={() => {
                                       setDragIssueId(null);
@@ -1238,7 +1265,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                                     )}
                                     <div className="mt-2.5 flex items-center justify-between text-[11px] text-muted">
                                       <select
-                                        disabled={team.role === "GUEST" || !!issue.archivedAt || locked(issue.id)}
+                                        disabled={writing || team.role === "GUEST" || !!issue.archivedAt || locked(issue.id)}
                                         aria-label={`Move ${issue.identifier}`}
                                         className="max-w-32 rounded-md bg-surface px-1 py-1"
                                         value={issue.status}
@@ -1337,6 +1364,40 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
               </div>
             </div>
 
+              {/* Inspector Tabs */}
+              <div className="flex shrink-0 flex-wrap gap-1 px-2 border-b border-separator bg-background pt-2">
+                {(
+                  [
+                    { id: "comments", label: "Comments", icon: <IconMessage size={12} /> },
+                    { id: "attachments", label: "Attachments", icon: <IconPaperclip size={12} /> },
+                    { id: "activity", label: "Activity", icon: <IconActivity size={12} /> },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    className={`inline-flex items-center gap-1.5 border-b-2 px-1.5 pb-2 text-[12px] font-medium transition-colors ${
+                      drawerTab === t.id
+                        ? "border-accent text-foreground"
+                        : "border-transparent text-muted hover:text-foreground"
+                    }`}
+                    aria-pressed={drawerTab === t.id}
+                    onClick={() => {
+                      setDrawerTab(t.id);
+                      requestAnimationFrame(() => panelAnchor.current?.scrollIntoView({ block: "start" }));
+                    }}
+                    type="button"
+                  >
+                    {t.icon}
+                    <span>{t.label}</span>
+                    {counts[t.id] !== undefined && (
+                      <span className="rounded-full bg-default px-1.5 font-mono text-[11px] text-muted">
+                        {counts[t.id]}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+
             {/* Scrollable Body */}
             <div className="issue-body verk-scroll-thin flex-1 overflow-y-auto p-5">
               {currentIndex >= 0 && (
@@ -1371,6 +1432,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
               {atEnd && followingPage.isError && <LoadError query={followingPage} />}
               {/* Editable Title */}
               <input
+                readOnly={saveEditMut.isPending}
                 aria-label="Issue title"
                 className="w-full rounded-md border border-transparent bg-transparent px-1 py-1 text-[16px] font-semibold leading-snug tracking-tight text-foreground transition-colors hover:bg-default/50 focus:border-accent focus:bg-field-background focus:outline-none"
                 onChange={(e) => setEditTitle(e.target.value)}
@@ -1390,14 +1452,14 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
               )}
 
               {/* Properties Grid */}
-              <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-separator bg-overlay p-3 text-[12px]">
+              <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-separator bg-overlay p-2 text-[12px]">
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] font-medium text-muted">Status</span>
                   <div className="flex items-center gap-1.5">
                     <StatusIcon size={13} status={selected.status} />
                     <select
                       className="h-6 flex-1 rounded-md border border-separator bg-field-background px-1.5 text-[12px] text-foreground focus:border-accent focus:outline-none"
-                      disabled={locked(selected.id) || team.role === "GUEST"}
+                      disabled={writing || locked(selected.id) || team.role === "GUEST" || !!selected.archivedAt}
                       onChange={(e) => moveMut.mutate({ issue: selected, status: e.target.value })}
                       value={selected.status}
                     >
@@ -1417,6 +1479,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                     <select
                       className="h-6 flex-1 rounded-md border border-separator bg-field-background px-1.5 text-[12px] text-foreground focus:border-accent focus:outline-none"
                       onChange={(e) => priorityMut.mutate({ issue: selected, priority: e.target.value })}
+                      disabled={writing || team.role === "GUEST" || !!selected.archivedAt}
                       value={selected.priority}
                     >
                       {PRIORITIES.map((p) => (
@@ -1428,6 +1491,10 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                   </div>
                 </label>
 
+                {team.role !== "GUEST" && <div className="col-span-2">
+                  <IssuePlanning team={team} value={selected} disabled={writing || !!selected.archivedAt}
+                    change={patch => planningMut.mutate({ issue: selected, patch })} />
+                </div>}
                 <div className="flex flex-col gap-0.5 pt-1">
                   <span className="text-[11px] font-medium text-muted">Created</span>
                   <span className="font-mono text-[12px] text-foreground">
@@ -1505,7 +1572,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                     {isDirty ? "Unsaved changes" : "Up to date"}
                   </span>
                   <Button
-                    disabled={!isDirty}
+                    disabled={writing || !isDirty}
                     loading={saveEditMut.isPending}
                     onClick={() => saveEditMut.mutate()}
                     size="sm"
@@ -1516,36 +1583,11 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                 </div>
               </div>
 
-              {/* Inspector Tabs */}
-              <div className="mt-5 flex gap-1 border-b border-separator">
-                {(
-                  [
-                    { id: "comments", label: "Comments", icon: <IconMessage size={12} /> },
-                    { id: "attachments", label: "Attachments", icon: <IconPaperclip size={12} /> },
-                    { id: "activity", label: "Activity", icon: <IconActivity size={12} /> },
-                  ] as const
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 pb-2 text-[12px] font-medium transition-colors ${
-                      drawerTab === t.id
-                        ? "border-accent text-foreground"
-                        : "border-transparent text-muted hover:text-foreground"
-                    }`}
-                    onClick={() => setDrawerTab(t.id)}
-                    type="button"
-                  >
-                    {t.icon}
-                    <span>{t.label}</span>
-                    {t.id === "comments" && (commentsQuery.data?.comments.length ?? 0) > 0 && (
-                      <span className="rounded-full bg-default px-1.5 font-mono text-[11px] text-muted">
-                        {commentsQuery.data?.comments.length}
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-
+              <div ref={panelAnchor} className="h-2" />
+              {drawerTab === "attachments" && team.role === "GUEST" &&
+                <p className="text-xs text-muted">Team membership is required to open attachments.</p>}
+              {panelQuery.isError ? <LoadError query={panelQuery} /> : panelQuery.isFetching &&
+                <p role="status" className="mt-2 text-xs text-muted">{panelQuery.data ? "Refreshing" : "Loading"} {drawerTab}…</p>}
               {/* Tab Content */}
               <div className="mt-3">
                 {drawerTab === "comments" && (
@@ -1627,7 +1669,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                         </div>
                       );
                     })}
-                    {(commentsQuery.data?.comments.length ?? 0) === 0 && (
+                    {commentsQuery.isSuccess && !commentsQuery.isFetching && commentsQuery.data.comments.length === 0 && (
                       <p className="py-4 text-center text-[12px] text-muted">
                         No comments yet. Start the discussion below.
                       </p>
@@ -1679,22 +1721,10 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                         />
                       </label>
                     )}
-                    {(attachmentsQuery.data?.attachments ?? []).map((a) => (
-                      <a
-                        key={a.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-separator bg-overlay px-3 py-2 text-[12px] transition-colors hover:bg-default"
-                        href={a.url}
-                        rel="noreferrer"
-                        target="_blank"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          {a.url.startsWith("/api/files/teams/"+team.id+"/issues/"+selected!.id+"/") && ["image/png","image/jpeg","image/gif","image/webp"].includes(a.contentType) ? <img loading="lazy" className="size-12 shrink-0 rounded-md object-cover" alt="" src={a.url}/> : <IconPaperclip className="text-muted" size={12} />}
-                          <span className="truncate font-medium text-foreground">{a.name}</span>
-                        </div>
-                        <span className="shrink-0 font-mono text-[11px] text-muted">
-                          {(a.size / 1024).toFixed(1)} KB
-                        </span>
-                      </a>
+                    {attachmentsQuery.isSuccess && !attachmentsQuery.isFetching && !uploading && !attachmentsQuery.data.attachments.length &&
+                      <p className="py-4 text-center text-xs text-muted">No attachments yet.</p>}
+                    {(attachmentsQuery.data?.attachments ?? []).map(file => (
+                      <AttachmentRow key={file.id} file={file} team={team.id} issue={selected.id} />
                     ))}
                   </div>
                 )}
@@ -1720,7 +1750,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                         </div>
                       </div>
                     ))}
-                    {(activityQuery.data?.activity.length ?? 0) === 0 && (
+                    {activityQuery.isSuccess && !activityQuery.isFetching && activityQuery.data.activity.length === 0 && (
                       <p className="py-4 text-center text-[12px] text-muted">No activity recorded yet.</p>
                     )}
                   </div>
@@ -1734,7 +1764,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
                 className="flex shrink-0 gap-2 border-t border-separator bg-overlay p-3"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (commentText.trim()) commentMut.mutate();
+                  if (commentText.trim() && !commentMut.isPending) commentMut.mutate({ id: selected.id, body: commentText });
                 }}
               >
                 <input

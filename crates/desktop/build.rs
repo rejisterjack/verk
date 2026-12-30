@@ -11,6 +11,7 @@ fn main() {
         "open_quick_capture",
         "trigger_local_backup",
         "export_recovery_key",
+        "save_attachment",
         "rollback_last_upgrade",
         "setup_mcp_client",
         "install_verk_skill",

@@ -35,6 +35,7 @@ export interface Issue {
   assigneeId: string | null;
   projectId: string | null;
   cycleId: string | null;
+  milestoneId?: string | null;
   parentId?: string | null;
   archivedAt: string | null;
   createdAt: string;

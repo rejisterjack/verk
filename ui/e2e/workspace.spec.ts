@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { bootstrapTeam } from "./helpers";
 
@@ -99,7 +100,16 @@ test("preserves issue edits, filters and keyboard focus, and moves a board card"
   await page.reload();
   await expect(page.getByLabel("Move PAN-1")).toHaveValue("DONE");
   await page.keyboard.press("Control+k");
-  await page.getByLabel("Search or run a command").fill("inspector");
+  let finishSearch!: () => void;
+  const searchGate = new Promise<void>(resolve => { finishSearch = resolve; });
+  await page.route("**/search?q=pan-1&limit=8", async route => {
+    await searchGate;
+    await route.continue();
+  });
+  await page.getByLabel("Search or run a command").fill("pan-1");
+  await expect(page.getByText("Searching workspace…")).toBeVisible();
+  await expect(page.getByText(/No results for/)).toHaveCount(0);
+  finishSearch();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /Test inspector layout/ })
@@ -131,8 +141,18 @@ test("dropping an attachment and using the file picker both persist issue files"
   await page.reload();
   if (!await page.getByText("Attachments", { exact: true }).isVisible()) await issue.click();
   await page.getByText("Attachments", { exact: true }).click();
-  for (const name of ["drop.txt", "picked.txt"]) {
-    await expect(page.getByText(name, { exact: true })).toBeVisible();
+  await page.route("**/api/files/teams/**", route => route.fulfill({ status: 403 }), { times: 1 });
+  await page.getByText("drop.txt", { exact: true }).click();
+  await expect(page.getByText(/Couldn’t retrieve this file/)).toBeVisible();
+  for (const [name, content] of [["drop.txt", "dropped"], ["picked.txt", "picked"]]) {
+    const row = page.getByText(name, { exact: true });
+    await row.click();
+    await expect(page.locator("pre").filter({ hasText: content })).toBeVisible();
+    const download = page.waitForEvent("download");
+    await row.locator("..").getByText("Save as…").click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe(name);
+    expect(await readFile(await file.path(), "utf8")).toBe(content);
   }
 });
 

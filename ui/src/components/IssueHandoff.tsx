@@ -10,7 +10,7 @@ import { Dialog } from "./Dialog";
 import { IconAgents } from "./Icons";
 import { Badge, Button, CopyButton, LoadError } from "./UI";
 
-import { type Brief, type ContextState, handoffGuard, taskPrompt } from "../lib/handoff";
+import { type Brief, type ContextState, type Intent, defaultIntent, handoffGuard, taskPrompt } from "../lib/handoff";
 
 export function DecisionControl({
   teamId, comment, issueId,
@@ -103,7 +103,9 @@ export function IssueHandoff({ team, issue, dirty, decisions }: {
   const guard = brief && handoffGuard(brief, context.data, issue);
   const research = blocked || guard === "blocked";
   const reviewOnly = readOnly || guard !== "ready";
-  const mode = research ? "research" : reviewOnly ? "review" : latest ? "resume" : "implement";
+  const [choice, setChoice] = useState<Intent | null>(null);
+  const intent = choice ?? defaultIntent(issue.title);
+  const mode = research ? "research" : intent !== "implement" ? intent : reviewOnly ? "review" : latest ? "resume" : "implement";
   const prompt = brief ? taskPrompt(team, issue, agent, brief, mode) : "";
   const text = include && brief ? `${prompt}\n\n---\nProject reference material\n\n${brief.markdown}` : prompt;
   return (
@@ -114,7 +116,7 @@ export function IssueHandoff({ team, issue, dirty, decisions }: {
           <Button size="xs" variant="ghost" onClick={() => setMemory(true)}>Session &amp; decisions</Button>
           {decisions > 0 && <Badge tone="accent">{decisions} pinned</Badge>}
         </div>
-        <Button size="xs" disabled={loading} onClick={() => { setInclude(false); setOpen(true); generate.mutate(budget); }}>
+        <Button size="xs" disabled={loading} onClick={() => { setInclude(false); setChoice(null); setOpen(true); generate.mutate(budget); }}>
           {blocked ? "Research blockers" : readOnly ? "Prepare review" : latest ? "Resume with agent" : "Send to agent"}
         </Button>
       </div>
@@ -144,7 +146,18 @@ export function IssueHandoff({ team, issue, dirty, decisions }: {
             {guard === "incomplete" && <p role="alert" className="text-warning">
               A required source is missing. Review the coverage gaps before starting work.
             </p>}
-            {brief && !reviewOnly && <NativeLaunch team={team} issue={issue} contentHash={brief.contentHash} tokenBudget={brief.tokenBudget ?? budget} contextHash={brief.contextHash} onStart={()=>setOpen(false)} />}
+            <label className="flex items-center justify-between">Task mode
+              <select aria-label="Task mode" className="rounded-md border border-separator bg-field-background p-1"
+                disabled={research || !brief} value={mode === "resume" ? "implement" : mode}
+                onChange={e => setChoice(e.target.value as Intent)}>
+                <option value="verify">Verify</option>
+                <option value="review">Review</option>
+                <option value="research">Research</option>
+                <option value="implement" disabled={reviewOnly}>{latest ? "Resume implementation" : "Implement"}</option>
+              </select>
+            </label>
+            <p className="text-xs text-muted">Attachments are excluded from the brief and coverage count. Share any required checklist separately.</p>
+            {brief && !reviewOnly && (mode === "implement" || mode === "resume") && <NativeLaunch team={team} issue={issue} contentHash={brief.contentHash} tokenBudget={brief.tokenBudget ?? budget} contextHash={brief.contextHash} onStart={()=>setOpen(false)} />}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="handoff-agent" className="font-medium">Coding agent</label>
               <select id="handoff-agent" value={agent} onChange={e => setAgent(e.target.value)}

@@ -57,7 +57,7 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
   const searchQuery = useQuery({
     queryKey: ["cmdk-search", team.id, q],
     enabled: open && q.trim().length > 0,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       apiFetch<{
         results: Array<{
           id: string;
@@ -65,7 +65,7 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
           identifier?: string;
           title: string;
         }>;
-      }>(`/api/teams/${team.id}/search?q=${encodeURIComponent(q)}&limit=8`),
+      }>(`/api/teams/${team.id}/search?q=${encodeURIComponent(q)}&limit=8`, { signal }),
   });
 
   const items = useMemo<PaletteItem[]>(() => {
@@ -206,7 +206,15 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
 
         {/* Grouped Command List */}
         <div ref={listRef} className="verk-scroll-thin max-h-[min(52dvh,400px)] overflow-y-auto p-2">
-          {items.length === 0 ? (
+          {searchQuery.isFetching && (
+            <div role="status" className="px-3 py-2 text-xs text-muted">Searching workspace…</div>
+          )}
+          {searchQuery.isError && !searchQuery.isFetching && (
+            <button type="button" className="px-3 py-2 text-xs text-danger" onClick={() => void searchQuery.refetch()}>
+              Couldn’t search the workspace. Retry
+            </button>
+          )}
+          {items.length === 0 && searchQuery.isSuccess && !searchQuery.isFetching ? (
             <div className="px-3 py-8 text-center text-[12px] text-muted">No results for “{q}”.</div>
           ) : (
             groups.map((group) => {

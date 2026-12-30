@@ -435,6 +435,7 @@ test("offline file recovery requires explicit consent before repairing Drive", a
   await expect(page.getByRole("alert")).toContainText("original text file");
   await file.setInputFiles({name:"key.txt",mimeType:"text/plain",buffer:Buffer.from("a".repeat(64)+"\n")});
   await expect(page.getByLabel("Recovery key",{exact:true})).toHaveValue("a".repeat(64));
+  await expect(page.getByText(/Recovery key loaded/)).toBeVisible();
   const consent = page.getByLabel(/Save the verified recovery key/);
   await expect(consent).toHaveCount(0);
   await page.getByLabel("Remember my workspace across devices").check();

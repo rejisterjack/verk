@@ -8216,6 +8216,7 @@ name = "verk-desktop"
 version = "0.3.0-beta.5"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "directories",
  "libc",
  "reqwest 0.12.28",

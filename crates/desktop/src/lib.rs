@@ -887,6 +887,78 @@ pub fn select_platform_asset<'a>(
     }
 }
 
+// Only accept bytes already fetched with the signed-in webview's session.
+// Never resolve a caller-supplied URL or local path in the native host.
+#[tauri::command]
+async fn save_attachment(
+    name: String,
+    data: String,
+    handle: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<bool, String> {
+    use base64::Engine;
+    use std::io::Write;
+    use tauri_plugin_dialog::DialogExt;
+    const MAX: usize = 25 * 1024 * 1024;
+    state.setup.services().ok_or("Session ended")?;
+    if data.len() > MAX.div_ceil(3) * 4 {
+        return Err("Attachment too large".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| "Invalid attachment")?;
+    if bytes.len() > MAX {
+        return Err("Attachment too large".into());
+    }
+    let suggestion: String = name
+        .chars()
+        .take(180)
+        .map(|c| {
+            if c.is_alphanumeric() || " ._-()".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let suggestion = suggestion.trim_matches(['.', ' ']);
+    let Some(target) = handle
+        .dialog()
+        .file()
+        .set_title("Save Verk attachment")
+        .set_file_name(if suggestion.is_empty() {
+            "attachment"
+        } else {
+            suggestion
+        })
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = target.into_path().map_err(|_| "Select a local file")?;
+    state.setup.services().ok_or("Session ended")?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(&path)
+        .map_err(|_| "Choose a new filename in a writable folder")?;
+    if file
+        .write_all(&bytes)
+        .and_then(|_| file.sync_all())
+        .is_err()
+    {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err("Could not save the attachment".into());
+    }
+    Ok(true)
+}
+
 #[tauri::command]
 async fn export_recovery_key(
     attempt: String,
@@ -1320,6 +1392,7 @@ pub fn run() {
             open_quick_capture,
             trigger_local_backup,
             export_recovery_key,
+            save_attachment,
             rollback_last_upgrade,
             setup_mcp_client,
             rollback_mcp_client,

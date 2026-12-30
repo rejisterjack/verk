@@ -292,6 +292,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
                 <input type="file" accept=".txt,text/plain" disabled={busy} className={inputStyle}
                   onChange={event => void importRecovery(event.currentTarget)} />
               </label>
+              {hasRecovery && <p role="status" className="mt-2 text-xs text-success">Recovery key loaded. Connect to verify it.</p>}
               <label className="mt-2 block">Recovery key
                 <input ref={recoveryInput} type="password" name="recovery" autoComplete="new-password"
                   placeholder="Or paste the key here" className={inputStyle} readOnly={busy}
