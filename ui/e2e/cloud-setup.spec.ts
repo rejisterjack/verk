@@ -318,13 +318,20 @@ test("disposable preview hands work off between agents without a workspace", asy
   await handoff.click();
   const submit = page.getByRole("button", {name: "Simulate submission"});
   await submit.click();
-  await page.getByLabel("Feedback for the next run").fill("Cover 4xx responses");
+  const feedback = page.getByLabel("Feedback for the next run");
+  await feedback.fill("Cover 4xx responses");
+  await page.getByRole("button", {name: /Orbit/}).click();
+  await page.getByRole("button", {name: /Ship Notes/}).click();
+  await expect(feedback).toHaveValue("Cover 4xx responses");
   await page.getByRole("button", {name: "Request changes"}).click();
   await page.getByRole("combobox", {name: "Agent"}).selectOption("Claude Code");
   await handoff.click();
   await expect(page.getByText(/Cover 4xx responses/)).toBeVisible();
   await submit.click();
   await expect(page.getByText(/Claude Code · Example report/)).toBeVisible();
+  await expect(page.getByText(/Added a regression test for 4xx responses/)).toBeVisible();
+  await expect(page.getByText(/no dedicated regression test/)).toHaveCount(0);
+  await checkSetup(page);
   await page.getByRole("button", {name: "Accept result"}).click();
   await page.getByRole("button", {name: "Exit to setup"}).click();
   await preview.click();
@@ -446,6 +453,75 @@ test("offline file recovery requires explicit consent before repairing Drive", a
   await page.getByRole("button",{name:"Connect workspace"}).click();
   await expect(page).toHaveURL(/\/t\/demo\/today$/);
   expect(connections).toBe(1);
+});
+
+test("restore lists new native backups without reopening the form", async ({page}) => {
+  const archive = "verk-desktop-1798613142035.verkbackup";
+  const older = "verk-desktop-1798613042035.verkbackup";
+  let removed = false;
+  let created = false;
+  let fail = false;
+  const actions: string[] = [];
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  await page.exposeFunction("fixtureBackup", async () => {
+    await pending;
+    created = true;
+    return {path: "/private/" + archive};
+  });
+  await page.addInitScript(() => {
+    const hooks = window as unknown as {fixtureBackup:()=>Promise<{path:string}>};
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {value:{
+      transformCallback:()=>1, unregisterCallback:()=>{}, metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},
+      invoke:async (command:string)=>command === "trigger_local_backup" ? hooks.fixtureBackup() : null,
+    }});
+  });
+  await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+  await page.route("**/api/account/sessions", route => route.fulfill({json:{sessions:[]}}));
+  await page.route("**/api/setup/**", route => {
+    const req = route.request();
+    if (req.url().endsWith("/infrastructure")) return route.fulfill({json:{bucket:"s3://original",bytes:663,files:1,version:"17",latency:8}});
+    if (req.url().endsWith("/transfer")) {
+      if (req.method() !== "GET") actions.push(req.method());
+      if (fail) return route.fulfill({status:503,json:{error:"Unavailable"}});
+      return route.fulfill({json:{archives:created ? (removed ? [older] : [older, archive]) : [],transfer:null}});
+    }
+    return route.fulfill({json:{ready:true}});
+  });
+  await launch(page, "/t/demo/account#verk-setup=" + "e".repeat(64));
+  await expect(page.getByText("1 file · 663 bytes")).toBeVisible();
+  await page.getByRole("button",{name:"Move or restore…"}).click();
+  await page.getByLabel("What would you like to move?").selectOption("restore");
+  await expect(page.getByText(/No compatible backups found/)).toBeVisible();
+  const copy = page.getByRole("button",{name:"Verify with Google and copy"});
+  const create = page.getByRole("button",{name:"Create backup"});
+  const refresh = page.getByRole("button",{name:"Refresh backups"});
+  const select = page.getByLabel("Local encrypted backup");
+  await expect(copy).toBeDisabled();
+  await create.click();
+  await expect(create).toBeDisabled();
+  await expect(copy).toBeDisabled();
+  finish();
+  await expect(page.getByText(/Saved to .*verk-desktop-1798613142035/)).toBeVisible();
+  await expect(select).toBeEnabled();
+  await expect(select).toHaveValue("");
+  await expect(select.locator("option").nth(1)).toContainText("Manual · " + archive);
+  await expect(copy).toBeDisabled();
+  await select.selectOption(archive);
+  fail = true;
+  await refresh.click();
+  await expect(page.getByText(/Could not load backups/)).toBeVisible();
+  await expect(copy).toBeDisabled();
+  fail = false;
+  await refresh.click();
+  await expect(copy).toBeEnabled();
+  await expect(select).toHaveValue(archive);
+  await checkSetup(page);
+  removed = true;
+  await refresh.click();
+  await expect(select).toHaveValue("");
+  await expect(copy).toBeDisabled();
+  expect(actions).toEqual([]);
 });
 
 for (const mode of ["database", "files", "both", "restore"]) {

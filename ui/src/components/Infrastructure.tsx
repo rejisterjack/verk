@@ -5,7 +5,16 @@ import { WorkspaceMigration } from "./WorkspaceMigration";
 import { Button } from "./UI";
 import { launchingWindow, driveDisclosure, openGoogle, removalPrompt, setup } from "./CloudGate";
 
+function storageSize(bytes: number) {
+  if (bytes < 1024) return bytes + (bytes === 1 ? " byte" : " bytes");
+  if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KiB";
+  if (bytes < 1073741824) return (bytes / 1048576).toFixed(2) + " MiB";
+  return (bytes / 1073741824).toFixed(2) + " GiB";
+}
+
 export function Infrastructure() {
+  const [backingUp, setBackingUp] = useState(false);
+  const [backupRevision, setBackupRevision] = useState(0);
   const [message, setMessage] = useState("");
   const query = useQuery({
     queryKey: ["infrastructure"],
@@ -16,29 +25,33 @@ export function Infrastructure() {
   if (!launchingWindow) return null;
   const data = query.data;
   async function backup() {
+    if (backingUp) return;
+    setBackingUp(true);
     setMessage("Preparing an encrypted backup…");
     try {
       const result = await invokeTauri<{path:string}>("trigger_local_backup", { preUpgrade:false });
+      if (result) setBackupRevision(revision => revision + 1);
       setMessage(result ? "Saved to " + result.path : "Run verk backup from the CLI to export a backup.");
     } catch { setMessage("Check database access, disk space and storage permissions."); }
+    finally { setBackingUp(false); }
   }
   return <section className="space-y-4 rounded-lg border border-separator bg-background p-5 text-[13px]">
     <h2 className="text-[14px] font-semibold">Infrastructure</h2>
     {data ? <dl className="grid grid-cols-2 gap-2">
       <dt className="text-muted">PostgreSQL</dt><dd>{data.version} · {data.latency} ms</dd>
-      {data.databaseBytes != null && <><dt className="text-muted">Database size</dt><dd>{(data.databaseBytes / 1048576).toFixed(2)} MiB</dd></>}
+      {data.databaseBytes != null && <><dt className="text-muted">Database size</dt><dd>{storageSize(data.databaseBytes)}</dd></>}
       <dt className="text-muted">Private storage</dt><dd className="break-all">{data.bucket}</dd>
-      <dt className="text-muted">Stored files</dt><dd>{data.files != null && data.files + " files · "}{(data.bytes/1048576).toFixed(2)} MiB{data.pending ? " · " + data.pending + " pending" : ""}</dd>
+      <dt className="text-muted">Stored files</dt><dd>{data.files != null && data.files + (data.files === 1 ? " file · " : " files · ")}{storageSize(data.bytes)}{data.pending ? " · " + data.pending + " pending" : ""}</dd>
       <dt className="text-muted">Drive connection</dt><dd>{data.drive ? (data.drive.saved ? "Saved" : "Removed") + " · " + new Date(data.drive.checked).toLocaleString() : "Not verified this session"}</dd>
       <dt className="text-muted">Device sign-in</dt><dd>Until Verk quits</dd>
     </dl> : <p role="status">{query.isError ? "Connection unavailable" : "Checking connection…"}</p>}
     <div className="flex flex-wrap gap-2">
-      <Button variant="secondary" onClick={() => void query.refetch()}>Check connection</Button>
-      <Button variant="secondary" onClick={() => void backup()}>Create backup</Button>
+      <Button variant="secondary" loading={query.isFetching} onClick={() => void query.refetch()}>Check connection</Button>
+      <Button variant="secondary" loading={backingUp} onClick={() => void backup()}>Create backup</Button>
     </div>
-    <WorkspaceMigration data={data} />
-    <DriveConnection refresh={query.refetch} />
     {message && <p role="status" className="break-all">{message}</p>}
+    <WorkspaceMigration data={data} backupRevision={backupRevision} backingUp={backingUp} />
+    <DriveConnection refresh={query.refetch} />
   </section>;
 }
 

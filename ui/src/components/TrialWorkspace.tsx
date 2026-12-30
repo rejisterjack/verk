@@ -12,6 +12,7 @@ const examples = [
     summary: "Added a retry worker and a delivery ID check before each attempt.",
     tests: "Timeout recovery and duplicate delivery tests passed.",
     risk: "A 4xx response has no dedicated regression test yet.",
+    followUp: "Added a regression test for 4xx responses. The test passed with zero retries.",
   },
   {
     product: "Orbit", key: "ORB-8", title: "Keep drafts when the network drops",
@@ -21,19 +22,20 @@ const examples = [
     summary: "Drafts now survive a reload. Writers can choose when to send them.",
     tests: "Offline save and recovery tests passed.",
     risk: "Simultaneous edits on two devices still need testing.",
+    followUp: "Tested simultaneous edits on two devices. Both drafts remained available for comparison.",
   },
 ];
 type Trial = typeof examples[number] & {
   agent: string;
   stage: "Ready" | "In progress" | "Needs review" | "Changes requested" | "Done";
+  draft: string;
   notes: string[];
 };
-const initial = (): Trial[] => examples.map(e => ({ ...e, agent: "Codex", stage: "Ready", notes: [] }));
+const initial = (): Trial[] => examples.map(e => ({ ...e, agent: "Codex", stage: "Ready", notes: [], draft: "" }));
 
 export function TrialWorkspace({ onExit }: { onExit: () => void }) {
   const [items, setItems] = useState(initial);
   const [index, setIndex] = useState(0);
-  const [feedback, setFeedback] = useState("");
   const task = items[index];
   const ready = task.stage === "Ready" || task.stage === "Changes requested";
   function edit(patch: Partial<Trial>) {
@@ -45,14 +47,14 @@ export function TrialWorkspace({ onExit }: { onExit: () => void }) {
         <header className="flex flex-wrap items-center gap-3 border-b border-separator pb-5">
           <span aria-hidden className="grid size-7 place-items-center rounded-lg bg-accent font-semibold text-accent-foreground">V</span>
           <h1 className="mr-auto text-[16px] font-semibold">Sample workspace</h1>
-          <Button size="sm" variant="secondary" onClick={() => { setItems(initial()); setIndex(0); setFeedback(""); }}>Reset demo</Button>
+          <Button size="sm" variant="secondary" onClick={() => { setItems(initial()); setIndex(0); }}>Reset demo</Button>
           <Button size="sm" variant="primary" onClick={onExit}>Exit to setup</Button>
         </header>
         <p className="my-4 leading-relaxed text-muted">Try a handoff with simulated agents and results. Changes disappear when you exit. No account or storage is connected.</p>
         <div className="grid items-start gap-5 md:grid-cols-[230px_minmax(0,1fr)]">
           <section aria-label="Sample projects" className="space-y-2">
             {items.map((item,i) => (
-              <button key={item.key} aria-pressed={i === index} onClick={() => { setIndex(i); setFeedback(""); }}
+              <button key={item.key} aria-pressed={i === index} onClick={() => setIndex(i)}
                 className="block w-full rounded-lg border border-separator p-3 text-left hover:bg-default aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent-soft-foreground">
                 <span className="block font-medium">{item.product}</span>
                 <span className="mt-1 block text-[12px]">{item.key} · {item.stage}</span>
@@ -85,16 +87,19 @@ export function TrialWorkspace({ onExit }: { onExit: () => void }) {
               <h3 className="font-semibold">{task.agent} · Example report</h3>
               <p>{task.summary}</p>
               <p>{task.tests}</p>
-              <p className="rounded-md bg-warning-soft p-3 text-warning-soft-foreground">{task.risk}</p>
+              {task.notes.length ? <div className="space-y-1 rounded-md bg-success-soft p-3 text-success-soft-foreground">
+                <p className="font-medium">Follow-up to review {task.notes.length}</p>
+                <p>{task.followUp}</p>
+              </div> : <p className="rounded-md bg-warning-soft p-3 text-warning-soft-foreground">{task.risk}</p>}
               {task.stage === "Needs review" ? <>
                 <label className="block">Feedback for the next run
-                  <textarea className="mt-1 block w-full rounded-md border border-separator bg-field-background p-2" value={feedback} maxLength={1000} onChange={event => setFeedback(event.target.value)} placeholder="What should change?"/>
+                  <textarea className="mt-1 block w-full rounded-md border border-separator bg-field-background p-2" value={task.draft} maxLength={1000} onChange={event => edit({ draft: event.target.value })} placeholder="What should change?"/>
                 </label>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" disabled={!feedback.trim()} onClick={() => {
-                    edit({ stage: "Changes requested", notes: [...task.notes,feedback.trim()] }); setFeedback("");
+                  <Button variant="secondary" disabled={!task.draft.trim()} onClick={() => {
+                    edit({ stage: "Changes requested", notes: [...task.notes,task.draft.trim()], draft: "" });
                   }}>Request changes</Button>
-                  <Button variant="primary" onClick={() => { edit({ stage: "Done" }); setFeedback(""); }}>Accept result</Button>
+                  <Button variant="primary" onClick={() => { edit({ stage: "Done", draft: "" }); }}>Accept result</Button>
                 </div>
               </> : <p className="font-medium text-success">Accepted. The report stays with the issue.</p>}
             </div>}
