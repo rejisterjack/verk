@@ -289,6 +289,33 @@ impl Identity {
     }
 
     pub async fn key(&self, id: &str, version: i32, create: bool) -> DomainResult<String> {
+        self.workspace_key(id, version, create.then(|| random_token(32)))
+            .await
+    }
+
+    pub(crate) async fn ensure_recovered_key(
+        &self,
+        id: &str,
+        version: i32,
+        verified: &str,
+    ) -> DomainResult<()> {
+        let actual = zeroize::Zeroizing::new(
+            self.workspace_key(id, version, Some(verified.to_owned()))
+                .await?,
+        );
+        if actual.as_str() != verified {
+            return Err(drive_error(()));
+        }
+        Ok(())
+    }
+
+    // Only a definitive absence permits creation. Never patch a workspace key.
+    async fn workspace_key(
+        &self,
+        id: &str,
+        version: i32,
+        missing: Option<String>,
+    ) -> DomainResult<String> {
         if id.is_empty()
             || id.len() > 128
             || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
@@ -315,12 +342,11 @@ impl Identity {
                 .map(str::to_owned)
                 .ok_or_else(|| drive_error(()));
         }
-        if !create {
+        let Some(key) = missing else {
             return Err(DomainError::Unavailable(
                 "Workspace key missing. Import a recovery key from an unlocked device.".into(),
             ));
-        }
-        let key = random_token(32);
+        };
         let data = json!({"formatVersion":1,"keyVersion":version,"workspaceKey":key,"installationId":id,"createdAt":now_ms()});
         self.create_file(&name, &data.to_string()).await?;
         let written = self

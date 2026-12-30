@@ -17,6 +17,14 @@ pub struct Connect {
     pub recovery_key: Option<String>,
     #[serde(default)]
     pub remember: bool,
+    #[serde(default)]
+    pub restore_drive_key: bool,
+}
+
+pub struct Connected {
+    pub app: AppServices,
+    pub token: String,
+    pub remembered: Option<bool>,
 }
 fn invalid<T>(_: T) -> DomainError {
     DomainError::Unavailable(
@@ -83,6 +91,11 @@ async fn load(config: AppConfig, db: Database, key: &str) -> DomainResult<AppSer
         crate::backup::create_backup(&app, None, "pre-migration").await?;
         app.db.upgrade_after_backup().await?;
     }
+    if !app.db.is_current().await? {
+        return Err(DomainError::validation(
+            "This database has moved or is awaiting activation. Reconnect using the new workspace settings.",
+        ));
+    }
     Ok(app)
 }
 type Install = (String, String, String, i32, bool);
@@ -108,7 +121,7 @@ pub async fn connect(
     config: AppConfig,
     who: &Identity,
     request: Connect,
-) -> DomainResult<Option<(AppServices, String)>> {
+) -> DomainResult<Option<Connected>> {
     if !who.valid() {
         return Err(DomainError::unauthorized("Google sign-in expired."));
     }
@@ -123,9 +136,22 @@ async fn connect_db(
     request: Connect,
     db: Database,
     expected: Option<(&str, i32)>,
-) -> DomainResult<Option<(AppServices, String)>> {
+) -> DomainResult<Option<Connected>> {
     let _database_url = zeroize::Zeroizing::new(request.database_url);
     let bucket = Bucket::parse_url(&request.storage_url)?;
+    let recovery = request.recovery_key.map(zeroize::Zeroizing::new);
+    let recovery = recovery
+        .as_ref()
+        .map(|key| key.trim())
+        .filter(|key| !key.is_empty());
+    if request.restore_drive_key
+        && (!request.remember
+            || !recovery.is_some_and(|k| k.len() == 64 && k.bytes().all(|c| c.is_ascii_hexdigit())))
+    {
+        return Err(DomainError::validation(
+            "Confirm saving the connection and supply an exported Verk recovery key.",
+        ));
+    }
     let mut install = if db.check_schema().await? {
         installation(&db).await?
     } else {
@@ -142,6 +168,11 @@ async fn connect_db(
         verify_owner(row, &who.sub, &bucket)?
     }
     let fresh = !install.as_ref().is_some_and(|row| row.4);
+    if fresh && recovery.is_some() {
+        return Err(DomainError::validation(
+            "No existing workspace found. Check the database URL before recovering.",
+        ));
+    }
     if fresh {
         let Some(settings) = request.storage.as_ref() else {
             return Ok(None);
@@ -187,10 +218,13 @@ async fn connect_db(
     if installation(&db).await?.as_ref() != Some(&row) {
         return Err(invalid(()));
     }
-    let key = zeroize::Zeroizing::new(match request.recovery_key.filter(|key| !key.is_empty()) {
-        Some(key) if ready => key.trim().to_owned(),
+    let key = zeroize::Zeroizing::new(match recovery {
+        Some(key) => key.to_owned(),
         _ => who.key(id, version, !ready).await?,
     });
+    if ready {
+        crate::backup::transfer::recover(&db, &key, id, &who.sub).await?;
+    }
     let user = if !ready {
         let settings = request.storage.ok_or_else(|| invalid(()))?;
         let encrypted = SecretStore::from_secret(key.to_string())
@@ -235,7 +269,19 @@ async fn connect_db(
         .await?
         .session_token;
     app.db.bind_session(verk_domain::sha256_hex(&token));
-    Ok(Some((app, token)))
+    // Serialize Drive repairs under the setup lock. A failed save must leave
+    // the authenticated workspace usable and surface a warning on this device.
+    let remembered = if request.remember {
+        let repair = request.restore_drive_key.then_some(key.as_str());
+        Some(profile::save(&app.db, who, repair).await.is_ok())
+    } else {
+        None
+    };
+    Ok(Some(Connected {
+        app,
+        token,
+        remembered,
+    }))
 }
 #[cfg(test)]
 mod tests {
@@ -279,6 +325,7 @@ mod tests {
             storage,
             recovery_key: None,
             remember: false,
+            restore_drive_key: false,
         };
         let owner = Identity::fixture();
         let dir = tempfile::tempdir().unwrap();
@@ -290,7 +337,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let (first, _) = connect(config.clone(), &owner, req(Some(storage)))
+        let Connected { app: first, .. } = connect(config.clone(), &owner, req(Some(storage)))
             .await
             .unwrap()
             .unwrap();
@@ -307,6 +354,8 @@ mod tests {
         sqlx::raw_sql(
             r#"
             DROP INDEX "IssueActivity_today_recent", "Issue_today_ready", "Issue_today_done";
+            DROP FUNCTION check_transfer() CASCADE;
+            DROP TABLE transfer_guard;
             DROP TRIGGER preserve_unfinished_claim ON "AgentClaim";
             DROP FUNCTION preserve_unfinished_claim();
             DROP TABLE "AgentClaimHistory";
@@ -328,7 +377,7 @@ mod tests {
         wrong.recovery_key = Some("b".repeat(64));
         assert!(connect(config.clone(), &owner, wrong).await.is_err());
         assert!(first.db.upgrade_pending().await.unwrap());
-        let (second, _) = connect(config.clone(), &owner, req(None))
+        let Connected { app: second, .. } = connect(config.clone(), &owner, req(None))
             .await
             .unwrap()
             .unwrap();

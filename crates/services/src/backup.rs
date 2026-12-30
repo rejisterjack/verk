@@ -1,5 +1,9 @@
-//! Portable backups contain authenticated encrypted chunks. The unencrypted
-//! PostgreSQL custom dump only exists in the private staging directory.
+//! Portable backups use authenticated encrypted chunks. Current versions use
+//! native COPY. The legacy v1 path stages a custom dump in a private directory.
+mod snapshot;
+#[cfg(test)]
+mod tests;
+pub mod transfer;
 use crate::{AppServices, SecretStore, storage::Bucket};
 use aes_gcm::{
     Aes256Gcm, Nonce,
@@ -182,6 +186,9 @@ pub async fn create_backup(
             .backups_dir
             .join(format!("verk-{kind}-{}.verkbackup", now_ms()))
     });
+    if app.db.schema_version().await? >= 9 {
+        return snapshot::create(app, dest, |_, _| Ok(())).await;
+    }
     let parent = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -335,6 +342,9 @@ pub async fn restore(path: &Path) -> DomainResult<()> {
     let secrets = SecretStore::from_secret(key);
     let cipher = secrets.archive_cipher();
     let mut zip = ZipArchive::new(std::fs::File::open(path).map_err(bad)?).map_err(bad)?;
+    if zip.file_names().any(|n| n == "snapshot") {
+        return transfer::restore_snapshot(zip, &url, &settings, &secrets).await;
+    }
     let dir = tempfile::tempdir().map_err(bad)?;
     let mut file = std::fs::File::create(dir.path().join("database.dump")).map_err(bad)?;
     let manifest = verify(&mut zip, &cipher, Some(&mut file))?;

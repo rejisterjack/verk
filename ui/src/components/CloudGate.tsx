@@ -40,7 +40,7 @@ type Result = {
   needsDesktop?: boolean;
   error?: string;
 };
-export async function setup(path: string, data?: unknown): Promise<Result> {
+export async function setup<T = Result>(path: string, data?: unknown): Promise<T> {
   capability ??= bootstrap().catch((error) => { capability = undefined; throw error; });
   const ticket = await capability;
   const response = await fetch("/api/setup/" + path, {
@@ -49,8 +49,8 @@ export async function setup(path: string, data?: unknown): Promise<Result> {
     headers: { "X-Verk-Setup": ticket, "Content-Type": "application/json" },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
-  if (response.status === 204) return {};
-  const result: Result = await response.json();
+  if (response.status === 204) return {} as T;
+  const result: T & Result = await response.json();
   if (!response.ok) throw new Error(result.error ?? "Connection failed. Check your settings.");
   return result;
 }
@@ -96,6 +96,8 @@ export function CloudGate({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [remember, setRemember] = useState(false);
+  const [hasRecovery, setHasRecovery] = useState(false);
+  const recoveryInput = useRef<HTMLInputElement>(null);
   const [manual, setManual] = useState(false);
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -160,7 +162,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
     try {
       attempt.current = await openGoogle();
       setManual(skipRestore);
-      setDb(""); setStorageUrl(""); setRemember(false); setRestoreFailed(false);
+      setDb(""); setStorageUrl(""); setRemember(false); setRestoreFailed(false); setHasRecovery(false);
       setStep("waiting");
     } catch (e) { setError(e instanceof Error ? e.message : "Could not open Google."); }
     finally { setBusy(false); }
@@ -176,9 +178,39 @@ export function CloudGate({ children }: { children: ReactNode }) {
     finally { setBusy(false); }
   }
 
+  async function importRecovery(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    const field = recoveryInput.current;
+    if (!file || !field) return;
+    input.value = "";
+    field.value = "";
+    setHasRecovery(false);
+    setError("");
+    setBusy(true);
+    try {
+      const key = file.size <= 256 ? (await file.text()).trim() : "";
+      if (!/^[a-f0-9]{64}$/i.test(key)) throw new Error();
+      field.value = key;
+      setHasRecovery(true);
+    } catch {
+      setError("Choose the original text file exported by Verk.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const form = new FormData(event.currentTarget);
+    const recoveryKey = String(form.get("recovery") ?? "").trim();
+    const restoreDriveKey = remember && !!recoveryKey && form.has("restoreDriveKey");
+    if (remember && recoveryKey && !restoreDriveKey) {
+      setHasRecovery(true);
+      setError("Confirm saving the verified key or uncheck Remember to connect once.");
+      return;
+    }
+    setHasRecovery(false);
     for (const field of event.currentTarget.querySelectorAll<HTMLInputElement>("input[type=password][name]")) field.value = "";
     setBusy(true); setError("");
     try {
@@ -186,7 +218,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
       const bucket = parsed.protocol === "s3:" ? parsed.hostname : parsed.pathname.split("/").filter(Boolean)[0] ?? parsed.hostname.split(".s3.")[0];
       const result = await setup("connect", {
         databaseUrl: db.trim(), storageUrl: storageUrl.trim(), remember,
-        recoveryKey: form.get("recovery"),
+        recoveryKey, restoreDriveKey,
         storage: step === "storage" ? {
           bucket, endpoint: form.get("endpoint"), region: form.get("region"),
           accessKey: form.get("access"), secretKey: form.get("secret"),
@@ -254,7 +286,19 @@ export function CloudGate({ children }: { children: ReactNode }) {
             <label className="block">PostgreSQL URL<input className={inputStyle} type="password" autoComplete="new-password" placeholder="postgresql://…" value={db} onChange={e=>setDb(e.target.value)} required /></label>
             <p className="text-[12px] text-muted">Use a direct connection. Keep this URL private because it grants database access.</p>
             <label className="block">S3 storage URL<input className={inputStyle} placeholder="s3://my-verk-storage" value={storageUrl} onChange={e=>setStorageUrl(e.target.value)} required /></label>
-            <details><summary className="cursor-pointer text-muted">Recover with an offline key</summary><input aria-label="Recovery key" type="password" name="recovery" className={inputStyle} /></details>
+            <details>
+              <summary className="cursor-pointer text-muted">Recover with an offline key</summary>
+              <label className="mt-2 block">Open an exported key file
+                <input type="file" accept=".txt,text/plain" disabled={busy} className={inputStyle}
+                  onChange={event => void importRecovery(event.currentTarget)} />
+              </label>
+              {hasRecovery && <p role="status" className="mt-2 text-xs text-success">Recovery key loaded. Connect to verify it.</p>}
+              <label className="mt-2 block">Recovery key
+                <input ref={recoveryInput} type="password" name="recovery" autoComplete="new-password"
+                  placeholder="Or paste the key here" className={inputStyle} readOnly={busy}
+                  onChange={event => setHasRecovery(!!event.target.value.trim())} />
+              </label>
+            </details>
           </> : <>
             <p className="text-muted">One-time setup for {storageUrl}. Verk encrypts these credentials for your other computers.</p>
             <label className="block">Endpoint<input className={inputStyle} name="endpoint" type="url" placeholder="https://s3.us-east-1.amazonaws.com" required /></label>
@@ -273,6 +317,10 @@ export function CloudGate({ children }: { children: ReactNode }) {
             <p className="mt-1.5 text-[12px] leading-relaxed text-muted" id="drive-disclosure">
               {driveDisclosure} This replaces any previously saved connection. Leave unchecked to connect once without changing Drive.
             </p>
+            {remember && hasRecovery && <label className="mt-3 flex items-start gap-2">
+              <input type="checkbox" className="mt-1 accent-accent" name="restoreDriveKey" required disabled={busy} />
+              Save the verified recovery key to Google Drive if missing. Verk will never replace an existing key.
+            </label>}
           </div>
           <button disabled={busy} className={primary}>{busy ? "Connecting…" : step === "urls" ? "Connect workspace" : "Finish setup"}</button>
         </form>}

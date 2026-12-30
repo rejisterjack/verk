@@ -25,6 +25,8 @@ async fn policy_history_upgrade_requires_backup_and_preserves_workspace_limits()
         DROP TABLE "WorkspaceEntitlementChange";
         DROP INDEX "WorkspaceUsageEvent_period_idx";
         DROP INDEX "IssueActivity_today_recent", "Issue_today_ready", "Issue_today_done";
+        DROP FUNCTION check_transfer() CASCADE;
+        DROP TABLE transfer_guard;
         DROP TRIGGER preserve_unfinished_claim ON "AgentClaim";
         DROP FUNCTION preserve_unfinished_claim();
         DROP TABLE "AgentClaimHistory";

@@ -318,13 +318,20 @@ test("disposable preview hands work off between agents without a workspace", asy
   await handoff.click();
   const submit = page.getByRole("button", {name: "Simulate submission"});
   await submit.click();
-  await page.getByLabel("Feedback for the next run").fill("Cover 4xx responses");
+  const feedback = page.getByLabel("Feedback for the next run");
+  await feedback.fill("Cover 4xx responses");
+  await page.getByRole("button", {name: /Orbit/}).click();
+  await page.getByRole("button", {name: /Ship Notes/}).click();
+  await expect(feedback).toHaveValue("Cover 4xx responses");
   await page.getByRole("button", {name: "Request changes"}).click();
   await page.getByRole("combobox", {name: "Agent"}).selectOption("Claude Code");
   await handoff.click();
   await expect(page.getByText(/Cover 4xx responses/)).toBeVisible();
   await submit.click();
   await expect(page.getByText(/Claude Code · Example report/)).toBeVisible();
+  await expect(page.getByText(/Added a regression test for 4xx responses/)).toBeVisible();
+  await expect(page.getByText(/no dedicated regression test/)).toHaveCount(0);
+  await checkSetup(page);
   await page.getByRole("button", {name: "Accept result"}).click();
   await page.getByRole("button", {name: "Exit to setup"}).click();
   await preview.click();
@@ -410,3 +417,167 @@ test("recovery export passes only a freshly verified attempt to native code", as
   await expect(page.getByText(/Recovery key exported/)).toBeVisible();
   expect(exports).toEqual([{attempt:"verified-export"}]);
 });
+
+test("offline file recovery requires explicit consent before repairing Drive", async ({page}) => {
+  let connections = 0;
+  await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+  await page.route("**/api/setup/**", route => {
+    const req = route.request();
+    if (req.url().endsWith("/restore")) return route.fulfill({json:{email:owner.user.email}});
+    if (req.url().endsWith("/connect")) {
+      connections++;
+      expect(req.postDataJSON()).toMatchObject({
+        recoveryKey:"a".repeat(64), remember:true, restoreDriveKey:true,
+      });
+      return route.fulfill({json:{ready:true,remembered:true}});
+    }
+    return route.fulfill({json:{email:owner.user.email}});
+  });
+  await launch(page, "/#verk-setup=" + "a".repeat(64));
+  await page.getByLabel("PostgreSQL URL").fill("postgresql://example.test/verk");
+  await page.getByLabel("S3 storage URL").fill("s3://test-files");
+  await page.getByText("Recover with an offline key").click();
+  const file = page.getByLabel("Open an exported key file");
+  await file.setInputFiles({name:"bad.txt",mimeType:"text/plain",buffer:Buffer.from("wrong")});
+  await expect(page.getByRole("alert")).toContainText("original text file");
+  await file.setInputFiles({name:"key.txt",mimeType:"text/plain",buffer:Buffer.from("a".repeat(64)+"\n")});
+  await expect(page.getByLabel("Recovery key",{exact:true})).toHaveValue("a".repeat(64));
+  await expect(page.getByText(/Recovery key loaded/)).toBeVisible();
+  const consent = page.getByLabel(/Save the verified recovery key/);
+  await expect(consent).toHaveCount(0);
+  await page.getByLabel("Remember my workspace across devices").check();
+  await expect(consent).not.toBeChecked();
+  await page.getByRole("button",{name:"Connect workspace"}).click();
+  expect(connections).toBe(0);
+  await consent.check();
+  await page.getByRole("button",{name:"Connect workspace"}).click();
+  await expect(page).toHaveURL(/\/t\/demo\/today$/);
+  expect(connections).toBe(1);
+});
+
+test("restore lists new native backups without reopening the form", async ({page}) => {
+  const archive = "verk-desktop-1798613142035.verkbackup";
+  const older = "verk-desktop-1798613042035.verkbackup";
+  let removed = false;
+  let created = false;
+  let fail = false;
+  const actions: string[] = [];
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  await page.exposeFunction("fixtureBackup", async () => {
+    await pending;
+    created = true;
+    return {path: "/private/" + archive};
+  });
+  await page.addInitScript(() => {
+    const hooks = window as unknown as {fixtureBackup:()=>Promise<{path:string}>};
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {value:{
+      transformCallback:()=>1, unregisterCallback:()=>{}, metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}},
+      invoke:async (command:string)=>command === "trigger_local_backup" ? hooks.fixtureBackup() : null,
+    }});
+  });
+  await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+  await page.route("**/api/account/sessions", route => route.fulfill({json:{sessions:[]}}));
+  await page.route("**/api/setup/**", route => {
+    const req = route.request();
+    if (req.url().endsWith("/infrastructure")) return route.fulfill({json:{bucket:"s3://original",bytes:663,files:1,version:"17",latency:8}});
+    if (req.url().endsWith("/transfer")) {
+      if (req.method() !== "GET") actions.push(req.method());
+      if (fail) return route.fulfill({status:503,json:{error:"Unavailable"}});
+      return route.fulfill({json:{archives:created ? (removed ? [older] : [older, archive]) : [],transfer:null}});
+    }
+    return route.fulfill({json:{ready:true}});
+  });
+  await launch(page, "/t/demo/account#verk-setup=" + "e".repeat(64));
+  await expect(page.getByText("1 file · 663 bytes")).toBeVisible();
+  await page.getByRole("button",{name:"Move or restore…"}).click();
+  await page.getByLabel("What would you like to move?").selectOption("restore");
+  await expect(page.getByText(/No compatible backups found/)).toBeVisible();
+  const copy = page.getByRole("button",{name:"Verify with Google and copy"});
+  const create = page.getByRole("button",{name:"Create backup"});
+  const refresh = page.getByRole("button",{name:"Refresh backups"});
+  const select = page.getByLabel("Local encrypted backup");
+  await expect(copy).toBeDisabled();
+  await create.click();
+  await expect(create).toBeDisabled();
+  await expect(copy).toBeDisabled();
+  finish();
+  await expect(page.getByText(/Saved to .*verk-desktop-1798613142035/)).toBeVisible();
+  await expect(select).toBeEnabled();
+  await expect(select).toHaveValue("");
+  await expect(select.locator("option").nth(1)).toContainText("Manual · " + archive);
+  await expect(copy).toBeDisabled();
+  await select.selectOption(archive);
+  fail = true;
+  await refresh.click();
+  await expect(page.getByText(/Could not load backups/)).toBeVisible();
+  await expect(copy).toBeDisabled();
+  fail = false;
+  await refresh.click();
+  await expect(copy).toBeEnabled();
+  await expect(select).toHaveValue(archive);
+  await checkSetup(page);
+  removed = true;
+  await refresh.click();
+  await expect(select).toHaveValue("");
+  await expect(copy).toBeDisabled();
+  expect(actions).toEqual([]);
+});
+
+for (const mode of ["database", "files", "both", "restore"]) {
+  test("workspace transfer review and consent · " + mode, async ({page}) => {
+    let verified = false;
+    let phase = "";
+    await page.addInitScript(() => { window.open = () => null; });
+    await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+    await page.route("**/api/account/sessions", route => route.fulfill({json:{sessions:[]}}));
+    await page.route("**/api/setup/**", route => {
+      const req = route.request();
+      if (req.url().endsWith("/infrastructure")) return route.fulfill({json:{bucket:"s3://original",bytes:200,files:1,databaseBytes:4000,version:"17",latency:8}});
+      if (req.url().endsWith("/google")) {
+        verified = true;
+        return route.fulfill({json:{url:"https://accounts.google.com/",attempt:"fresh"}});
+      }
+      if (req.url().endsWith("/transfer")) {
+        expect(req.headers()["x-verk-setup"]).toBe("a".repeat(64));
+        if (req.method() === "POST") {
+          const input = req.postDataJSON();
+          if (input.action === "start") {
+            expect(input.attempt).toBe("fresh");
+            expect(input.plan.remember).toBe(mode === "both");
+            expect(input.plan.databaseUrl).toBe(mode === "files" ? undefined : "postgresql://example.test/db");
+            expect(input.plan.storage?.bucket).toBe(mode === "database" ? undefined : "target");
+            expect(input.plan.archive).toBe(mode === "restore" ? "verk-old.verkbackup" : undefined);
+            phase = "review";
+          } else {
+            expect(input.id).toBe("transfer-id");
+            expect(phase).toBe("review");
+            phase = input.action === "cancel" ? "failed" : "complete";
+          }
+        }
+        return route.fulfill({json:{archives:["verk-old.verkbackup"],transfer:phase ? {id:"transfer-id",phase,remembered:mode==="both"?true:null,done:0,total:0}:null}});
+      }
+      return route.fulfill({json:{ready:true,verified}});
+    });
+    await launch(page, "/t/demo/account#verk-setup=" + "a".repeat(64));
+    await page.getByRole("button",{name:"Move or restore…"}).click();
+    await page.getByLabel("What would you like to move?").selectOption(mode);
+    if (mode === "restore") await page.getByLabel("Local encrypted backup").selectOption("verk-old.verkbackup");
+    if (mode !== "files") await page.getByLabel("Destination PostgreSQL URL").fill("postgresql://example.test/db");
+    if (mode !== "database") {
+      await page.getByLabel("Bucket name", {exact:true}).fill("s3://target");
+      await page.getByLabel("Region",{exact:true}).fill("auto");
+      await page.getByLabel("S3 endpoint").fill("https://example.test");
+      await page.getByLabel("Destination access key ID").fill("fake-access");
+      await page.getByLabel("Destination secret access key").fill("fake-secret");
+    }
+    const remember = page.getByLabel("Update my saved Google Drive connection");
+    await expect(remember).not.toBeChecked();
+    if (mode === "both") await remember.check();
+    await page.getByRole("button",{name:"Verify with Google and copy"}).click();
+    await expect(page.getByText("Verified and ready to switch")).toBeVisible();
+    expect(await page.evaluate(() => JSON.stringify([localStorage,sessionStorage]))).not.toContain("fake-secret");
+    await page.getByRole("button",{name:mode === "restore" ? "Cancel transfer" : "Switch workspace"}).click();
+    await expect(page.getByText(mode === "restore" ? "Transfer stopped" : "Transfer complete")).toBeVisible();
+  });
+}

@@ -148,7 +148,7 @@ pub async fn move_issue_to_team(
         r#"
         UPDATE "Issue"
         SET "teamId" = $1, "number" = $2, "workflowStatusId" = $3, "cycleId" = NULL,
-            "projectId" = NULL, "triageElapsedHours" = 0, "triageEscalatedAt" = NULL,
+            "projectId" = NULL, "milestoneId" = NULL, "triageElapsedHours" = 0, "triageEscalatedAt" = NULL,
             "triageSnoozedAt" = NULL, "revision" = "revision" + 1, "updatedAt" = $4
         WHERE "id" = $5
         "#,

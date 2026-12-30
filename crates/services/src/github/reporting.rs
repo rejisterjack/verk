@@ -521,6 +521,7 @@ pub async fn run_issue_import(
                 assignee_id: None,
                 cycle_id: None,
                 project_id: input.project_id.clone(),
+                milestone_id: None,
                 parent_id: None,
                 label_ids: None,
                 to_triage: None,

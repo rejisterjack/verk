@@ -197,8 +197,8 @@ export function Switch({
       >
         <span
           aria-hidden="true"
-          className={`inline-block h-3.5 w-3.5 rounded-full bg-overlay shadow-card transition-transform ${
-            checked ? "translate-x-[18px]" : "translate-x-[2px]"
+          className={`inline-block h-3.5 w-3.5 rounded-full shadow-card transition-transform ${
+            checked ? "translate-x-[18px] bg-accent-foreground" : "translate-x-[2px] bg-foreground"
           }`}
         />
       </button>

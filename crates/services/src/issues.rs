@@ -39,6 +39,7 @@ pub struct IssueDto {
     pub creator_id: String,
     pub cycle_id: Option<String>,
     pub project_id: Option<String>,
+    pub milestone_id: Option<String>,
     pub parent_id: Option<String>,
     pub triage_at: Option<String>,
     pub archived_at: Option<String>,
@@ -66,6 +67,7 @@ pub struct CreateIssueInput {
     pub assignee_id: Option<String>,
     pub cycle_id: Option<String>,
     pub project_id: Option<String>,
+    pub milestone_id: Option<String>,
     pub parent_id: Option<String>,
     pub label_ids: Option<Vec<String>>,
     pub to_triage: Option<bool>,
@@ -100,6 +102,8 @@ pub struct UpdateIssueInput {
     pub cycle_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "nullable_patch")]
     pub project_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable_patch")]
+    pub milestone_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "nullable_patch")]
     pub parent_id: Option<Option<String>>,
     pub label_ids: Option<Vec<String>>,
@@ -151,6 +155,8 @@ struct IssueRow {
     creator_id: String,
     #[sqlx(rename = "cycleId")]
     cycle_id: Option<String>,
+    #[sqlx(rename = "milestoneId")]
+    milestone_id: Option<String>,
     #[sqlx(rename = "projectId")]
     project_id: Option<String>,
     #[sqlx(rename = "parentId")]
@@ -220,6 +226,7 @@ impl IssueRow {
             creator_id: self.creator_id,
             cycle_id: self.cycle_id,
             project_id: self.project_id,
+            milestone_id: self.milestone_id,
             parent_id: self.parent_id,
             triage_at: self.triage_at.map(ms_to_iso),
             archived_at: self.archived_at.map(ms_to_iso),
@@ -236,7 +243,7 @@ impl IssueRow {
 const ISSUE_SELECT: &str = r#"
     SELECT "id", "teamId", "number", "title", "description", "status", "workflowStatusId",
            "priority", "estimate", "dueDate", "startDate", "visibility", "order", "revision",
-           "assigneeId", "creatorId", "cycleId", "projectId", "parentId", "triageAt",
+           "assigneeId", "creatorId", "cycleId", "projectId", "milestoneId", "parentId", "triageAt",
            "triageElapsedHours", "triageEscalatedAt", "triageSnoozedAt",
            "archivedAt", "startedAt", "completedAt", "canceledAt", "createdAt", "updatedAt"
     FROM "Issue"
@@ -651,6 +658,24 @@ pub(crate) async fn create_issue_tx(
     create_issue_with_id_tx(tx, actor, input, new_id()).await
 }
 
+async fn validate_milestone(
+    tx: &mut verk_db::WriteTx,
+    team: &str,
+    project: Option<&str>,
+    milestone: Option<&str>,
+) -> DomainResult<()> {
+    if let Some(id) = milestone {
+        let valid: bool = sqlx::query_scalar(r#"SELECT EXISTS (SELECT 1 FROM "Milestone" m JOIN "Project" p ON p.id=m."projectId" WHERE m.id=$1 AND p.id=$2 AND p."teamId"=$3)"#)
+            .bind(id).bind(project).bind(team).fetch_one(tx.conn()).await.map_err(|e|DomainError::Internal(e.to_string()))?;
+        if !valid {
+            return Err(DomainError::validation(
+                "Select a milestone belonging to this project",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn create_issue_with_id_tx(
     tx: &mut verk_db::WriteTx,
     actor: &TeamActor,
@@ -671,6 +696,13 @@ pub(crate) async fn create_issue_with_id_tx(
         input.project_id.as_deref(),
         input.cycle_id.as_deref(),
         input.label_ids.as_deref(),
+    )
+    .await?;
+    validate_milestone(
+        tx,
+        &actor.team_id,
+        input.project_id.as_deref(),
+        input.milestone_id.as_deref(),
     )
     .await?;
     let priority = if let Some(pv) = input.priority_value {
@@ -745,8 +777,8 @@ pub(crate) async fn create_issue_with_id_tx(
             ("id", "teamId", "number", "title", "description", "status", "workflowStatusId",
              "priority", "estimate", "dueDate", "startDate", "visibility", "order", "revision",
              "assigneeId", "creatorId", "cycleId", "projectId", "parentId", "triageAt",
-             "startedAt", "completedAt", "canceledAt", "createdAt", "updatedAt")
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+             "startedAt", "completedAt", "canceledAt", "createdAt", "updatedAt", "milestoneId")
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
         "#,
     )
     .bind(&issue_id)
@@ -773,6 +805,7 @@ pub(crate) async fn create_issue_with_id_tx(
     .bind(canceled_at)
     .bind(now)
     .bind(now)
+    .bind(&input.milestone_id)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(format!("Failed to insert issue: {e}")))?;
@@ -1262,6 +1295,22 @@ async fn apply_update_tx(
     let new_assignee_id = input.assignee_id.unwrap_or_else(|| old.assignee_id.clone());
     let new_cycle_id = input.cycle_id.unwrap_or_else(|| old.cycle_id.clone());
     let new_project_id = input.project_id.unwrap_or_else(|| old.project_id.clone());
+    let new_milestone_id = input.milestone_id.unwrap_or_else(|| {
+        if new_project_id == old.project_id {
+            old.milestone_id.clone()
+        } else {
+            None
+        }
+    });
+    if new_milestone_id != old.milestone_id || new_project_id != old.project_id {
+        validate_milestone(
+            tx,
+            &old.team_id,
+            new_project_id.as_deref(),
+            new_milestone_id.as_deref(),
+        )
+        .await?;
+    }
     let new_parent_id = input.parent_id.unwrap_or_else(|| old.parent_id.clone());
 
     let new_started_at = if new_status == "IN_PROGRESS" && old.started_at.is_none() {
@@ -1312,7 +1361,7 @@ async fn apply_update_tx(
             "visibility" = $9, "order" = $10, "revision" = $11, "assigneeId" = $12,
             "cycleId" = $13, "projectId" = $14, "parentId" = $15,
             "triageAt" = $16, "triageElapsedHours" = $17, "triageEscalatedAt" = $18, "triageSnoozedAt" = $19,
-            "startedAt" = $20, "completedAt" = $21, "canceledAt" = $22, "updatedAt" = $23
+            "startedAt" = $20, "completedAt" = $21, "canceledAt" = $22, "updatedAt" = $23, "milestoneId" = $26
         WHERE "id" = $24 AND "revision" = $25
         "#,
     )
@@ -1341,6 +1390,7 @@ async fn apply_update_tx(
     .bind(now)
     .bind(&old.id)
     .bind(current_rev)
+    .bind(&new_milestone_id)
     .execute(tx.conn())
     .await
     .map_err(|e| DomainError::Internal(format!("Failed to update issue: {e}")))?;
@@ -1386,6 +1436,11 @@ async fn apply_update_tx(
             "projectId",
             old.project_id.clone().unwrap_or_default(),
             new_project_id.clone().unwrap_or_default(),
+        ),
+        (
+            "milestoneId",
+            old.milestone_id.clone().unwrap_or_default(),
+            new_milestone_id.clone().unwrap_or_default(),
         ),
         (
             "cycleId",

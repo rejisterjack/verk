@@ -28,11 +28,15 @@ async fn schema_parity_matches_tables_columns_indexes_and_check_constraints() {
         .collect();
     assert_eq!(
         core_tables.len(),
-        204,
-        "Expected 139 reference tables, 39 desktop additions through migration 0023, 11 GitHub desktop tables, 7 multi-provider SCM tables, workspace entitlement history, 2 agent handoff tables, acceptance policy, sessions, unfinished claim history, product decisions and task plans"
+        205,
+        "Expected 139 reference tables, 39 desktop additions through migration 0023, 11 GitHub desktop tables, 7 multi-provider SCM tables, workspace entitlement history, 2 agent handoff tables, acceptance policy, sessions, unfinished claim history, product decisions, task plans and transfer control"
     );
 
     let required_columns: &[(&str, &[&str])] = &[
+        (
+            "transfer_guard",
+            &["generation", "state", "operation", "destination"],
+        ),
         (
             "AgentAcceptancePolicy",
             &["teamId", "revision", "settings", "reason"],

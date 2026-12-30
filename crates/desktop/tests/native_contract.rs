@@ -267,6 +267,7 @@ fn native_setup_and_installation_are_limited_to_workspace_windows() {
         "updater:allow-install",
         "allow-rollback-last-upgrade",
         "allow-export-recovery-key",
+        "allow-save-attachment",
         "allow-trigger-local-backup",
     ] {
         let value = serde_json::json!(permission);

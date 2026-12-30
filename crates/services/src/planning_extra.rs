@@ -290,7 +290,33 @@ pub async fn advance_cycle(
 
 // --- Project Milestones, Updates, Dependencies & Phase Gates ---
 
-pub async fn list_project_milestones(db: &Database, project_id: &str) -> DomainResult<Vec<Value>> {
+async fn require_visible_project(
+    db: &Database,
+    actor: &TeamActor,
+    project_id: &str,
+) -> DomainResult<()> {
+    let project: Option<(String,)> = sqlx::query_as(
+        r#"SELECT "id" FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
+    )
+    .bind(project_id)
+    .bind(&actor.team_id)
+    .fetch_optional(db.reader())
+    .await
+    .map_err(|e| DomainError::Internal(e.to_string()))?;
+    if project.is_none()
+        || !guest_can_see_project(actor.role, &actor.guest_project_ids, Some(project_id))
+    {
+        return Err(DomainError::not_found("Project not found"));
+    }
+    Ok(())
+}
+
+pub async fn list_project_milestones(
+    db: &Database,
+    actor: &TeamActor,
+    project_id: &str,
+) -> DomainResult<Vec<Value>> {
+    require_visible_project(db, actor, project_id).await?;
     let rows: Vec<(String, String, Option<i64>, i64, Option<String>)> = sqlx::query_as(
         r#"
         SELECT "id", "name", "targetDate", "sortOrder", "phaseId"
@@ -439,17 +465,7 @@ pub async fn list_project_updates(
     actor: &TeamActor,
     project_id: &str,
 ) -> DomainResult<Vec<Value>> {
-    let project: Option<(String,)> = sqlx::query_as(
-        r#"SELECT "id" FROM "Project" WHERE "id" = $1 AND "teamId" = $2 AND "archivedAt" IS NULL"#,
-    )
-    .bind(project_id)
-    .bind(&actor.team_id)
-    .fetch_optional(db.reader())
-    .await
-    .map_err(|e| DomainError::Internal(e.to_string()))?;
-    if project.is_none() {
-        return Err(DomainError::not_found("Project not found"));
-    }
+    require_visible_project(db, actor, project_id).await?;
     let rows: Vec<(String, String, String, String, Option<String>, i64)> = sqlx::query_as(
         r#"
         SELECT pu."id", pu."body", pu."health", u."id", u."name", pu."createdAt"

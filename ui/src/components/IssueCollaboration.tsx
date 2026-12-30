@@ -101,9 +101,10 @@ export function IssueCollaboration({
           Couldn’t load participants. Retry
         </button>
       )}
-      <details>
+      {people.isLoading && <p role="status" className="text-muted">Loading participants…</p>}
+      {people.data && <details>
         <summary className="cursor-pointer text-muted">
-          {people.data?.people.length ?? 0} participants ·{" "}
+          {people.data?.people.length ?? 0} {people.data?.people.length === 1 ? "participant" : "participants"} ·{" "}
           {people.data?.people.filter((p) => p.watching).length ?? 0} watching
         </summary>
         {people.data?.people.map((p) => (
@@ -121,9 +122,9 @@ export function IssueCollaboration({
             </span>
           </div>
         ))}
-      </details>
+      </details>}
       <details>
-        <summary className="cursor-pointer text-muted">Links ({attached.length})</summary>
+        <summary className="cursor-pointer text-muted">Links{links.data ? " (" + attached.length + ")" : links.isLoading ? " · Loading…" : ""}</summary>
         {links.isError && (
           <button type="button" className="text-danger" onClick={() => void links.refetch()}>
             Couldn’t load links. Retry

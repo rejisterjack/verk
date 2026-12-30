@@ -15,6 +15,7 @@
   "permissions": [
     "allow-trigger-local-backup",
     "allow-export-recovery-key",
+"allow-save-attachment",
     "allow-rollback-last-upgrade",
     "allow-setup-mcp-client",
     "updater:allow-check",

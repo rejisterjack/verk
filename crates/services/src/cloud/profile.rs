@@ -62,6 +62,7 @@ impl Envelope {
             storage: None,
             recovery_key: Some(key),
             remember: false,
+            restore_drive_key: false,
         })
     }
 }
@@ -89,10 +90,19 @@ pub async fn restore(
         return Ok(None);
     };
     let db = Database::open(&request.database_url).await?;
-    connect_db(config, who, request, db, Some((&id, version))).await
+    connect_db(config, who, request, db, Some((&id, version)))
+        .await
+        .map(|result| result.map(|connected| (connected.app, connected.token)))
 }
 
 pub async fn remember(db: &Database, who: &Identity) -> DomainResult<()> {
+    save(db, who, None).await
+}
+
+pub(super) async fn save(db: &Database, who: &Identity, repair: Option<&str>) -> DomainResult<()> {
+    if !who.valid() {
+        return Err(DomainError::unauthorized("Google sign-in expired."));
+    }
     let (id, bucket, version, encrypted): (String, String, i32, String) = sqlx::query_as(
         "SELECT id,bucket,key_version,storage FROM installation WHERE ready AND owner_sub=$1",
     )
@@ -102,11 +112,17 @@ pub async fn remember(db: &Database, who: &Identity) -> DomainResult<()> {
     .map_err(invalid)?
     .ok_or_else(owner_error)?;
     // A recovery-key login must not publish a profile that Drive cannot unlock.
-    let key = who.key(&id, version, false).await?;
+    let key = match repair {
+        Some(verified) => verified.to_owned(),
+        None => who.key(&id, version, false).await?,
+    };
     let store = SecretStore::from_secret(key);
     let settings: Bucket =
         serde_json::from_str(&store.decrypt(&encrypted).map_err(invalid)?).map_err(invalid)?;
     settings.matches_url(&format!("s3://{bucket}"))?;
+    if let Some(verified) = repair {
+        who.ensure_recovered_key(&id, version, verified).await?;
+    }
     let envelope = Envelope::seal(
         Connection {
             database_url: db.connection_url().into(),
@@ -168,9 +184,10 @@ pub async fn manage_profile(
         .filter(|s| !s.is_empty())
         .unwrap_or(app.db.connection_url());
     let db = Database::open(url).await?;
-    if !super::installation(&db)
-        .await?
-        .is_some_and(|row| row.0 == id && row.4 && row.1 == who.sub)
+    if !db.is_current().await?
+        || !super::installation(&db)
+            .await?
+            .is_some_and(|row| row.0 == id && row.4 && row.1 == who.sub)
     {
         return Err(invalid(()));
     }

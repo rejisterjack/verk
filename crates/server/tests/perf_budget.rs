@@ -79,6 +79,29 @@ async fn postgres_list_and_ranked_search_stay_within_latency_budget() {
         "Issue list query exceeded 250ms budget: {list_ms}ms"
     );
 
+    for term in ["SCL-176", "scl-176", "sCl-176 status:IN_PROGRESS"] {
+        let direct = search_team(&services.db, &actor, term, 1).await.unwrap();
+        assert_eq!(direct.len(), 1);
+        assert_eq!(direct[0]["identifier"], "SCL-176");
+    }
+    for term in ["SCL-99999", "ZZZ-176", "SCL-176 status:TODO"] {
+        assert!(
+            search_team(&services.db, &actor, term, 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let mut guest = actor.clone();
+    guest.role = Role::Guest;
+    guest.guest_project_ids = vec!["other-project".into()];
+    assert!(
+        search_team(&services.db, &guest, "SCL-176", 1)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
     let search_started = Instant::now();
     let hits = search_team(&services.db, &actor, "quantum-telemetry", 20)
         .await

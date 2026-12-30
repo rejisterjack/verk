@@ -386,9 +386,9 @@ pub async fn project_milestones_list(
     Path((team_id, project_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let _actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
+    let actor = authenticate_team(&services, &headers, &team_id, Role::Guest).await?;
     Ok(Json(
-        json!({ "milestones": list_project_milestones(&services.db, &project_id).await? }),
+        json!({ "milestones": list_project_milestones(&services.db, &actor, &project_id).await? }),
     ))
 }
 

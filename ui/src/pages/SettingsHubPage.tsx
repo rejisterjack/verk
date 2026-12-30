@@ -10,7 +10,7 @@ import { ScmProvidersPanel } from "../components/ScmProvidersPanel";
 import { LoadError } from "../components/UI";
 import { useReportError } from "../components/Toast";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppUpdater } from "../components/AppUpdater";
 import { apiFetch, invokeTauri, type Team } from "../lib/api";
@@ -748,7 +748,7 @@ export function SettingsHubPage() {
                           Create backup
                         </Button>
                         <p className="text-[12px] text-muted">
-                          Use the Verk CLI to restore a backup into a new database and bucket.
+                          <Link className="text-accent underline" to={"/t/" + team.slug + "/account"}>Open Account → Infrastructure</Link> to move this workspace or restore a backup.
                         </p>
                       </>
                     ) : (

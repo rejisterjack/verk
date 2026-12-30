@@ -1,3 +1,4 @@
+import { ProjectIssues } from "../components/ProjectIssues";
 import {locale as regionalLocale} from "../lib/localization";
 import { DelegatedWork } from "../components/DelegatedWork";
 import { IsolatedRunsPanel } from "../components/IsolatedRunsPanel";
@@ -12,7 +13,7 @@ import { CreateDialog, Dialog } from "../components/Dialog";
 import { useReportError } from "../components/Toast";
 import { LoadError } from "../components/UI";
 import { Link, useSearchParams } from "react-router-dom";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, type Team } from "../lib/api";
@@ -23,7 +24,6 @@ import {
   IconAgents,
   IconBolt,
   IconCalendar,
-  IconCheck,
   IconProjects,
   IconX,
   StatusIcon,
@@ -48,6 +48,22 @@ export function ProjectsPage() {
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("project");
   const setSelectedId = (id: string | null) => setParams(id ? { project: id } : {});
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const closeButton = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!selectedId) {
+      opener.current?.focus();
+      return;
+    }
+    closeButton.current?.focus();
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector('[role="dialog"],dialog[open]')) return;
+      if (event.target instanceof HTMLElement && event.target.closest("input,textarea,select,[contenteditable=true]")) return;
+      setParams({});
+    }
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [selectedId, setParams]);
   const [milestoneName, setMilestoneName] = useState("");
   const [updateBody, setUpdateBody] = useState("");
   const [updateHealth, setUpdateHealth] = useState("ON_TRACK");
@@ -180,7 +196,7 @@ export function ProjectsPage() {
                         ? "border-accent bg-overlay ring-1 ring-accent/25"
                         : "border-separator bg-overlay hover:border-foreground/25 hover:bg-surface"
                     }`}
-                    onClick={() => setSelectedId(p.id)}
+                    onClick={event => { opener.current = event.currentTarget; setSelectedId(p.id); }}
                     type="button"
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -229,7 +245,7 @@ export function ProjectsPage() {
                 </div>
               </div>
               <button
-                aria-label="Close project drawer"
+                ref={closeButton} aria-label="Close project drawer"
                 className="rounded-md p-1 text-muted hover:bg-default hover:text-foreground"
                 onClick={() => setSelectedId(null)}
                 type="button"
@@ -238,28 +254,31 @@ export function ProjectsPage() {
               </button>
             </div>
 
+            <ProjectIssues key={"issues-" + active.id} team={team} projectId={active.id} />
             <ProjectPhases key={active.id} team={team} projectId={active.id} />
 
             <section>
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">Milestones</h3>
               <div className="mt-2 space-y-1.5">
+                {milestonesQuery.isError ? <LoadError query={milestonesQuery} /> : milestonesQuery.isFetching && <p role="status">Loading milestones…</p>}
+                {addMilestone.isError && <p role="alert" className="text-danger">Couldn’t save milestone. Try again.</p>}
                 {(milestonesQuery.data?.milestones ?? []).map((m) => (
                   <div
                     key={m.id}
                     className="flex items-center gap-2 rounded-lg border border-separator bg-overlay px-3 py-2 text-[12px] shadow-card"
                   >
-                    <IconCheck className="text-accent" size={12} />
+                    <IconCalendar className="text-muted" size={12} />
                     <span className="flex-1 truncate font-medium text-foreground">{m.name}</span>
                     {m.targetDate && (
                       <span className="font-mono text-[11px] text-muted">{m.targetDate.slice(0, 10)}</span>
                     )}
                   </div>
                 ))}
-                {(milestonesQuery.data?.milestones.length ?? 0) === 0 && (
+                {milestonesQuery.isSuccess && !milestonesQuery.isFetching && milestonesQuery.data.milestones.length === 0 && (
                   <p className="text-[12px] text-muted">No milestones yet.</p>
                 )}
               </div>
-              <form
+              {team.role !== "GUEST" && <form
                 className="mt-2.5 flex gap-1.5"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -275,14 +294,14 @@ export function ProjectsPage() {
                 <Button loading={addMilestone.isPending} size="sm" type="submit" variant="secondary">
                   Add
                 </Button>
-              </form>
+              </form>}
             </section>
 
             <section className="border-t border-separator pt-4">
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                 Status Updates
               </h3>
-              <form
+              {team.role !== "GUEST" && <form
                 className="mt-2.5 space-y-2"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -314,9 +333,11 @@ export function ProjectsPage() {
                 >
                   Post update
                 </Button>
-              </form>
+              </form>}
 
               <div className="mt-3 space-y-2">
+                {updatesQuery.isError ? <LoadError query={updatesQuery} /> : updatesQuery.isFetching && <p role="status">Loading updates…</p>}
+                {addUpdate.isError && <p role="alert" className="text-danger">Couldn’t post update. Try again.</p>}
                 {(updatesQuery.data?.updates ?? []).map((u) => (
                   <div key={u.id} className="rounded-lg border border-separator bg-overlay p-3 shadow-card">
                     <div className="flex items-center justify-between">
@@ -419,7 +440,12 @@ export function AgentsPage() {
         body: JSON.stringify(claimToken ? { claimToken } : { force: true, claimId: claim.claimId }),
       });
     },
+    onError: reportError,
     onSuccess: (_, claim) => {
+      const queryKey = ["agent-claims", team.id];
+      void qc.cancelQueries({ queryKey });
+      qc.setQueryData<{ claims: AgentClaim[] }>(queryKey, current =>
+        current && { ...current, claims: current.claims.filter(item => item.claimId !== claim.claimId) });
       setLeaseTokens(current => {
         const next = new Map(current);
         next.delete(claim.claimId);
@@ -520,7 +546,7 @@ export function AgentsPage() {
                 {claims.map(claim => (
                   <ClaimRow key={claim.claimId} team={team} claim={claim}
                     actions={(admin || leaseTokens.has(claim.claimId)) && (
-                      <Button onClick={() => setRelease(claim)} variant="danger">
+                      <Button disabled={releaseMut.isPending} onClick={() => setRelease(claim)} variant="danger">
                         {leaseTokens.has(claim.claimId) ? "Release claim" : "Force release"}
                       </Button>
                     )} />
@@ -529,13 +555,13 @@ export function AgentsPage() {
             ) : <p className="text-[12px] text-muted">When an agent reserves work, its issue and claim expiry will appear here.</p>}
         </section>
         {release && (
-          <Dialog title={`Release ${release.identifier}?`} onClose={() => setRelease(null)}>
+          <Dialog title={`Release ${release.identifier}?`} onClose={() => { if (!releaseMut.isPending) setRelease(null); }}>
             <p className="text-[13px]">
               This ends the reservation by {release.agentName}. Another agent can claim the issue immediately.
               A running agent may still be editing its files.
             </p>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
-              <Button onClick={() => setRelease(null)}>Cancel</Button>
+              <Button disabled={releaseMut.isPending} onClick={() => setRelease(null)}>Cancel</Button>
               <Button variant="danger" loading={releaseMut.isPending} onClick={() => releaseMut.mutate(release)}>Release claim</Button>
             </div>
           </Dialog>
