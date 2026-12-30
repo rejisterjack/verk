@@ -281,7 +281,10 @@ async fn forward(State(s): State<Setup>, req: Request) -> Response {
     {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error":"Workspace moved. Restart Verk to reconnect."})),
+            Json(json!({
+                "code": "WORKSPACE_MOVED",
+                "error": "Workspace moved. Restart Verk to reconnect."
+            })),
         )
             .into_response();
     }

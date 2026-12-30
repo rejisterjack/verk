@@ -4,8 +4,9 @@ import { useRef, useCallback, useEffect, useState, type FormEvent, type ReactNod
 import { useToast } from "./Toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { apiFetch, invokeTauri } from "../lib/api";
+import { useWorkspaceSession } from "../lib/workspaceSession";
+import { WorkspaceLoading, WorkspaceUnavailable } from "./WorkspaceConnection";
+import { invokeTauri } from "../lib/api";
 import { DesktopTitlebar } from "./DesktopTitlebar";
 
 const fragment = new URLSearchParams(location.hash.slice(1)).get("verk-setup");
@@ -105,7 +106,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
   const attempt = useRef<string | undefined>(undefined);
   const open = useCallback((result: Result) => {
     if (result.remembered === false) toast({
-      title: "Connected, but Verk could not verify the saved Google Drive connection.",
+      title: "Workspace opened, but Verk couldn’t confirm it was saved for other devices.",
       description: "Retry in Account → Infrastructure.",
       tone: "warning", durationMs: 10000,
     });
@@ -132,10 +133,10 @@ export function CloudGate({ children }: { children: ReactNode }) {
             const profile = await setup("restore", {});
             if (cancelled) return;
             if (profile.ready) return open(profile);
-          } catch (e) {
+          } catch {
             if (cancelled) return;
             setRestoreFailed(true);
-            setError(e instanceof Error ? e.message : "Could not restore the saved connection.");
+            setError("Could not restore your workspace. Sign in again or enter your connection details.");
           }
           setRestoring(false);
           setStep("urls");
@@ -174,7 +175,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
     try {
       await setup("profile", {action: "removeDuringSetup"});
       setRestoreFailed(false); setError(""); setRemember(false);
-    } catch { setError("Could not verify removal. Check Google Drive access and try again."); }
+    } catch { setError("Couldn’t confirm removal. Check your connection and try again."); }
     finally { setBusy(false); }
   }
 
@@ -241,14 +242,16 @@ export function CloudGate({ children }: { children: ReactNode }) {
     <TrialWorkspace onExit={() => setPreview(false)} />
   </div>;
   if (step === "ready") return children;
+  if (restoring || step === "loading") return <div className="flex h-dvh flex-col overflow-auto bg-background">
+    <DesktopTitlebar />
+    <WorkspaceLoading phase={restoring ? "restoring" : "checking"} />
+  </div>;
   return <div className="flex h-dvh flex-col bg-background text-foreground">
     <DesktopTitlebar />
     <main className="grid flex-1 place-items-center overflow-auto p-6">
       <section className="w-full max-w-md rounded-xl border border-separator bg-surface p-8 shadow-sm">
-        <div className="mb-6 flex items-center gap-2 text-[16px] font-semibold"><span aria-hidden className="grid size-7 place-items-center rounded-lg bg-accent text-accent-foreground">V</span> Verk</div>
-        {restoring ? <p role="status">Checking Google Drive for your workspace…</p>
-          : step === "loading" && <p role="status">Connecting your workspace…</p>}
-        {!restoring && (step === "google" || step === "waiting" || step === "resume") && <>
+        <div className="mb-6 flex items-center gap-2 text-[16px] font-semibold"><img src="/icon.svg" alt="" width="28" height="28" /> Verk</div>
+        {(step === "google" || step === "waiting" || step === "resume") && <>
           <h1 className="text-xl font-semibold">{step === "resume" ? "Reconnect your workspace" : "Welcome to Verk"}</h1>
           <p className="mb-4 mt-2 text-[14px] leading-relaxed text-muted">Continue with Google to open a saved workspace. When you fully quit Verk, you’ll need to sign in again.</p>
           {"__TAURI_INTERNALS__" in window && step !== "waiting" && <button type="button" className="mb-3 w-full rounded-lg border border-separator bg-background p-3 text-left text-[13px] hover:bg-default focus-visible:outline-accent" onClick={() => setDevice(true)}>
@@ -262,11 +265,11 @@ export function CloudGate({ children }: { children: ReactNode }) {
           <details className="mb-5 text-[13px] leading-relaxed text-muted">
             <summary className="cursor-pointer font-medium text-foreground">What do I need for my own workspace?</summary>
             <ol className="mt-2 list-decimal space-y-1 pl-4">
-              <li>A Google account for sign-in and your workspace key in Drive.</li>
+              <li>A Google account to sign in.</li>
               <li>A dedicated PostgreSQL 16+ database and direct connection URL.</li>
               <li>A private S3 bucket with an endpoint, region and access keys.</li>
             </ol>
-            <p className="mt-2">Already saved a connection to Drive? Continue with the same Google account.</p>
+            <p className="mt-2">Already saved your workspace? Sign in with the same Google account.</p>
           </details>
           {step === "resume" && <button className={primary + " mb-3"} onClick={() => { setError(""); setStep("loading"); }}>Retry connection</button>}
           {step === "waiting" && <p role="status" className="mb-3 text-[13px]">Complete sign-in in your browser, then return here.</p>}
@@ -281,7 +284,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
         {(step === "urls" || step === "storage") && <form onSubmit={submit} autoComplete="off" className="space-y-4 text-[13px]">
           <h1 className="text-xl font-semibold">{step === "urls" ? "Connect your workspace" : "Authorize storage"}</h1>
           <p className="flex justify-between gap-2 text-muted"><span className="truncate">{email}</span><button type="button" disabled={busy} className="shrink-0 text-accent" onClick={() => void signIn(manual)}>Switch account</button></p>
-          {step === "urls" && restoreFailed && <button type="button" disabled={busy} className="text-danger" onClick={() => void removeProfile()}>Remove saved Drive connection</button>}
+          {step === "urls" && restoreFailed && <button type="button" disabled={busy} className="text-danger" onClick={() => void removeProfile()}>Remove saved connection</button>}
           {step === "urls" ? <>
             <label className="block">PostgreSQL URL<input className={inputStyle} type="password" autoComplete="new-password" placeholder="postgresql://…" value={db} onChange={e=>setDb(e.target.value)} required /></label>
             <p className="text-[12px] text-muted">Use a direct connection. Keep this URL private because it grants database access.</p>
@@ -332,18 +335,12 @@ export function CloudGate({ children }: { children: ReactNode }) {
 
 export function WorkspaceHome() {
   const { state } = useLocation();
-  const {data, isError, refetch} = useQuery({
-    queryKey: ["me"],
-    queryFn: () => apiFetch<{ teams: {slug:string}[]; workspaces:{id:string}[] }>("/api/auth/me"),
-    retry: false,
-  });
-  if (isError) return <main className="m-auto grid gap-3">
-    <p>Unable to open your workspace. Check your connection or sign in again.</p>
-    <button className={primary} onClick={() => void refetch()}>Retry</button>
-    {launchingWindow ? <button className={secondary} onClick={() => void disconnect()}>Disconnect this computer</button>
-      : <p>Sign in from the main Verk window on this computer.</p>}
-  </main>;
-  if (!data) return <p role="status" className="m-auto">Opening workspace…</p>;
+  const session = useWorkspaceSession();
+  const { data } = session;
+  if (!data) return <WorkspaceUnavailable session={session}>
+    {launchingWindow && !session.recoverable && !session.isPaused &&
+      <button className={secondary} onClick={() => void disconnect()}>Disconnect this computer</button>}
+  </WorkspaceUnavailable>;
   const target = data.teams[0] ? "/t/" + data.teams[0].slug + "/today"
     : data.workspaces[0] ? "/w/" + data.workspaces[0].id + "/directory" : "/onboarding";
   const identifier = state?.identifier;
@@ -361,7 +358,14 @@ export function LiveUpdates() {
       socket = new WebSocket("ws://" + location.host + "/api/events/ws");
       socket.onopen = () => { failures = 0; setDown(false); };
       socket.onmessage = () => {
-        if (!refresh) refresh = window.setTimeout(() => { refresh = 0; void queries.invalidateQueries({refetchType:"active"}); }, 300);
+        if (!refresh) refresh = window.setTimeout(() => {
+          refresh = 0;
+          void queries.invalidateQueries({ predicate: query => query.queryKey[0] !== "me" });
+          // Avoid restarting a slow session check or bypassing its retry delay.
+          if (queries.getQueryState(["me"])?.status === "success") {
+            void queries.invalidateQueries({ queryKey: ["me"], exact: true }, { cancelRefetch: false });
+          }
+        }, 300);
       };
       socket.onclose = () => {
         if (stopped) return;

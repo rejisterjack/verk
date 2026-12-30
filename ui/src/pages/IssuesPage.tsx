@@ -1,3 +1,4 @@
+import { temporaryFailure } from "../lib/workspaceSession";
 import { AttachmentRow, type Attachment } from "../components/AttachmentRow";
 import { IssuePlanning, type Planning } from "../components/IssuePlanning";
 import { confirmIssue, reconcileIssue } from "../lib/issueCache";
@@ -202,6 +203,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
     };
   };
   const issuesQuery = useQuery(pageOptions(page));
+  const staleIssues = issuesQuery.data && temporaryFailure(issuesQuery.error);
   // One team read for both views. Never infer review state from the coarse workflow status.
   const overview = useQuery({
     queryKey: ["today", team.id],
@@ -901,6 +903,12 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         </div>
       )}
 
+      {staleIssues && (
+        <div role="status" className="flex flex-wrap items-center gap-2 bg-warning-soft px-4 py-2 text-[12px] text-warning-soft-foreground">
+          Showing the last loaded issues. Changes may not save until you reconnect.
+          <Button size="xs" disabled={issuesQuery.isFetching} onClick={() => void issuesQuery.refetch()}>Refresh issues</Button>
+        </div>
+      )}
       {overview.isError && (
         <div className="flex flex-wrap items-center gap-2 bg-warning-soft px-4 py-2 text-[12px] text-warning-soft-foreground" role="alert">
           Agent and dependency status is unavailable.
@@ -912,7 +920,7 @@ export function IssuesPage({ mode }: { mode: "list" | "board" }) {
         <div
           className={`issue-canvas verk-scroll-thin min-w-0 flex-1 overflow-auto ${mode === "board" ? "p-4" : ""}`}
         >
-          {issuesQuery.isError ? (
+          {issuesQuery.isError && !staleIssues ? (
             <LoadError query={issuesQuery} />
           ) : issuesQuery.isLoading ? (
             <SkeletonRows count={7} />

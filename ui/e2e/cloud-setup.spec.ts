@@ -124,6 +124,24 @@ const owner = {
   workspaces: [{id:"w1",name:"Demo"}],
 };
 
+test("a desktop startup outage retries the workspace read without starting Google again", async ({page}) => {
+  let reads = 0;
+  const posts: string[] = [];
+  await page.route("**/api/setup/**", route => {
+    if (route.request().method() === "POST") posts.push(route.request().url());
+    return route.fulfill({json:{ready:true}});
+  });
+  await page.route("**/api/auth/me", route => ++reads === 1
+    ? route.fulfill({status:503, json:{error:"private connection details"}})
+    : route.fulfill({json:owner}));
+  await launch(page, "/#verk-setup=" + "a".repeat(64));
+  await expect(page.getByRole("heading", {name:"Reconnecting to your workspace…"})).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("private connection details");
+  await expect(page.getByRole("heading", {name:"Today",exact:true})).toBeVisible();
+  expect(posts).toEqual([]);
+  expect(reads).toBe(2);
+});
+
 test("a previous session cannot bootstrap a cold launch", async ({page}) => {
   await page.addInitScript(() => sessionStorage.setItem("verk.setup", "b".repeat(64)));
   let resumes = 0;
@@ -179,6 +197,50 @@ test("Drive restore uses Google only and sign-out ends the session", async ({ pa
   expect(polls).toBe(2);
 });
 
+for (const theme of ["light", "dark"] as const) {
+  test("workspace loading shows only the current activity in " + theme + " mode", async ({page}, info) => {
+    let checked!: () => void;
+    let restored!: () => void;
+    let opened!: () => void;
+    const checking = new Promise<void>(resolve => { checked = resolve; });
+    const restoring = new Promise<void>(resolve => { restored = resolve; });
+    const opening = new Promise<void>(resolve => { opened = resolve; });
+    await page.route("**/api/setup/status", async route => {
+      await checking;
+      await route.fulfill({json:{email:owner.user.email}});
+    });
+    await page.route("**/api/setup/restore", async route => {
+      await restoring;
+      await route.fulfill({json:{ready:true}});
+    });
+    await page.route("**/api/auth/me", async route => {
+      await opening;
+      await route.fulfill({json:owner});
+    });
+    await page.addInitScript(value => localStorage.setItem("verk.theme", value), theme);
+    const compact = theme === "dark";
+    if (compact) await page.setViewportSize({width:320, height:480});
+    await page.emulateMedia({reducedMotion:compact ? "reduce" : "no-preference"});
+    await launch(page, "/#verk-setup=" + "a".repeat(64));
+    const status = page.getByRole("main").getByRole("status");
+    const bar = page.locator(".verk-loading-bar");
+    await expect(status).toHaveText("Checking your sign-in…");
+    checked();
+    await expect(status).toHaveText("Finding your workspace…");
+    await expect(page.getByRole("main")).toHaveText(/^Verk\s*Finding your workspace…$/);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(bar).toHaveCSS("animation-name", compact ? "none" : "verk-loading");
+    await expect(status).toBeInViewport({ratio:1});
+    await checkSetup(page);
+    await page.screenshot({path:info.outputPath("launch-" + theme + ".png")});
+    restored();
+    await expect(status).toHaveText("Opening your workspace…");
+    await expect(page.locator("body")).not.toContainText(/Google Drive|PostgreSQL|S3|owner@example/);
+    opened();
+    await expect(page).toHaveURL(/\/t\/demo\/today$/);
+  });
+}
+
 test("a saved profile opens on Google sign-in without connection fields", async ({page}) => {
   let signedIn = false;
   let restores = 0;
@@ -211,7 +273,7 @@ test("failed restore supports removal and manual recovery even if saving fails",
   await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
   await page.route("**/api/setup/**", route => {
     const request = route.request();
-    if (request.url().endsWith("/restore")) return route.fulfill({status:503,json:{error:"Could not restore the saved connection."}});
+    if (request.url().endsWith("/restore")) return route.fulfill({status:503,json:{error:"Private provider diagnostics"}});
     if (request.url().endsWith("/profile")) {
       expect(request.postDataJSON()).toEqual({action:"removeDuringSetup"});
       return route.fulfill({status:204});
@@ -224,15 +286,16 @@ test("failed restore supports removal and manual recovery even if saving fails",
   });
   await launch(page, "/#verk-setup=" + "a".repeat(64));
   await expect(page.getByRole("alert")).toContainText("Could not restore");
+  await expect(page.locator("body")).not.toContainText("Private provider diagnostics");
   await expect(page.getByLabel("PostgreSQL URL")).toHaveValue("");
   page.once("dialog", dialog => dialog.accept());
-  await page.getByRole("button",{name:"Remove saved Drive connection"}).click();
+  await page.getByRole("button",{name:"Remove saved connection"}).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByLabel("PostgreSQL URL").fill("postgresql://example.test/verk");
   await page.getByLabel("S3 storage URL").fill("s3://test-files");
   await page.getByLabel("Remember my workspace across devices").check();
   await page.getByRole("button",{name:"Connect workspace"}).click();
-  await expect(page.getByText(/could not verify the saved Google Drive connection/)).toBeVisible();
+  await expect(page.getByText(/couldn’t confirm it was saved for other devices/)).toBeVisible();
 });
 
 test("Account requires a new Google confirmation for each save, update and removal", async ({page}) => {

@@ -1,3 +1,4 @@
+import { temporaryFailure } from "../lib/workspaceSession";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
@@ -169,8 +170,8 @@ export default function TodayPage() {
       staleTime: 0,
     })),
   });
-  const rows = queries.flatMap(({ data, isError }, index) =>
-    data && !isError ? [{ team: selected[index], data }] : [],
+  const rows = queries.flatMap(({ data, error }, index) =>
+    data && (!error || temporaryFailure(error)) ? [{ team: selected[index], data }] : [],
   );
   const pending = rows.flatMap(({ team, data }) =>
     data.results.filter(r => r.status === "pending").map(result => ({ team, result })),
@@ -261,7 +262,9 @@ export default function TodayPage() {
           </div>
           {queries.map((query, i) => query.isError && (
             <div key={selected[i].id} role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-warning-soft p-3 text-[13px] text-warning-soft-foreground">
-              Couldn’t load {selected[i].name}. Its work is excluded from this view.
+              {query.data && temporaryFailure(query.error)
+                ? "Showing the last update for " + selected[i].name + ". Refresh before taking action."
+                : "Couldn’t load " + selected[i].name + ". Its work is excluded from this view."}
               <Button onClick={() => void query.refetch()}>Try again</Button>
             </div>
           ))}

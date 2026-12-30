@@ -11,10 +11,12 @@ import { useInboxAlerts } from "./InboxAlerts";
 import { destinations, sections } from "./navigation";
 import { useModalFocus } from "./useModalFocus";
 import { VerkApiError } from "../lib/api";
+import { useWorkspaceSession } from "../lib/workspaceSession";
+import { ConnectionBanner, WorkspaceUnavailable } from "./WorkspaceConnection";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { apiFetch, invokeTauri, type Team, type User } from "../lib/api";
+import { apiFetch, invokeTauri } from "../lib/api";
 import { useAppearance } from "../lib/appearance";
 import { useAppUpdater } from "./AppUpdater";
 import { CommandPalette } from "./CommandPalette";
@@ -30,11 +32,6 @@ import {
   IconX,
 } from "./Icons";
 import { Avatar, Kbd } from "./UI";
-
-interface MeResponse {
-  user: User;
-  teams: Team[];
-}
 
 interface NavGroup {
   id: string;
@@ -132,11 +129,7 @@ export function Layout() {
   const pendingChord = useRef<string | null>(null);
   const chordTimer = useRef<number | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ["me"],
-    queryFn: () => apiFetch<MeResponse>("/api/auth/me"),
-    retry: false,
-  });
+  const meQuery = useWorkspaceSession();
 
   // Close mobile drawer on route change
   useEffect(() => {
@@ -258,29 +251,7 @@ export function Layout() {
     };
   }, [activeTeam, navigate, shortcutsOpen, keys]);
 
-  if (meQuery.isLoading) {
-    return (
-      <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden overscroll-none bg-background text-muted">
-        <img alt="Verk" className="h-8 w-8 rounded-lg animate-verk-pulse-soft" src="/icon.svg" />
-        <span className="text-[12px] font-medium">Loading workspace…</span>
-      </div>
-    );
-  }
-
-  if (meQuery.isError && !(meQuery.error instanceof VerkApiError && meQuery.error.status === 401)) {
-    return (
-      <main className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-hidden overscroll-none">
-        <h1 className="text-[18px] font-semibold">Couldn’t open your workspace</h1>
-        <button
-          className="rounded-md bg-accent px-4 py-2 text-accent-foreground"
-          onClick={() => void meQuery.refetch()}
-        >
-          Try again
-        </button>
-      </main>
-    );
-  }
-  if (meQuery.isError) {
+  if (meQuery.error instanceof VerkApiError && meQuery.error.status === 401) {
     return (
       <Navigate
         replace
@@ -289,6 +260,7 @@ export function Layout() {
       />
     );
   }
+  if (!meQuery.data) return <WorkspaceUnavailable session={meQuery} />;
 
   if (identifier) {
     if (!/^[a-z0-9_]+-[1-9]\d*$/i.test(identifier) || linkedTeams.length !== 1 || !activeTeam) {
@@ -646,6 +618,7 @@ export function Layout() {
           </button>
         </div>
 
+        <ConnectionBanner session={meQuery} />
         <main className="workspace flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none bg-background">
           <Outlet key={activeTeam.id} context={{ team: activeTeam, teams, user: meQuery.data?.user }} />
         </main>
