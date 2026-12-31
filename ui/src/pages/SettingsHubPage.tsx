@@ -12,7 +12,7 @@ import { useReportError } from "../components/Toast";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useAppUpdater } from "../components/AppUpdater";
+import { useAppUpdater, viewReleases } from "../components/AppUpdater";
 import { apiFetch, invokeTauri, type Team } from "../lib/api";
 import { ACCENT_OPTIONS, type ThemeMode, useAppearance } from "../lib/appearance";
 import {
@@ -105,6 +105,7 @@ export function SettingsHubPage() {
     dataDir: string;
     runInBackground: boolean;
     autostartEnabled: boolean;
+    updaterConfigured: boolean;
     credentialPersistence: "memory";
   } | null>(null);
 
@@ -286,6 +287,7 @@ export function SettingsHubPage() {
           <div className="settings-content">
             {tab === "controls" && (
               <div className="space-y-4">
+                {personal && <Link className="text-[13px] font-medium text-accent underline" to={"/t/" + team.slug + "/account#workspaces"}>Manage workspaces in Account</Link>}
                 <WorkspaceControls key={team.id} team={team} />
                 <OperationsConsole key={"ops-" + team.id} team={team} />
               </div>
@@ -619,11 +621,14 @@ export function SettingsHubPage() {
                             In-app updates (GitHub Releases)
                           </h3>
                           <p className="mt-0.5 text-[12px] text-muted">
-                            Installed version {desktopStatus.version}. Verk checks GitHub Releases
-                            automatically and backs up your PostgreSQL database and files before installing.
+                            Installed version {desktopStatus.version}. {desktopStatus.updaterConfigured
+                              ? "Verk checks for updates automatically and backs up your database and files before installing."
+                              : "In-app updates are unavailable in this build. Back up your workspace before installing a new version manually."}
                           </p>
                         </div>
-                        <Button
+                        {!desktopStatus.updaterConfigured ? (
+                          <Button size="sm" variant="secondary" onClick={() => void viewReleases()}>View releases</Button>
+                        ) : <Button
                           disabled={
                             updater.status === "checking" ||
                             updater.status === "downloading" ||
@@ -634,7 +639,7 @@ export function SettingsHubPage() {
                           variant="secondary"
                         >
                           {updater.status === "checking" ? "Checking…" : "Check for updates"}
-                        </Button>
+                        </Button>}
                       </div>
 
                       {updater.status === "up-to-date" && (
@@ -644,7 +649,9 @@ export function SettingsHubPage() {
                       )}
 
                       {updater.status === "error" && updater.error && (
-                        <p className="mt-3 text-[12px] text-danger">{updater.error}</p>
+                        <p role="alert" className="mt-3 text-[12px] text-danger">
+                          {updater.error} <button className="underline" onClick={() => void viewReleases()}>View releases</button>
+                        </p>
                       )}
 
                       {updater.info && updater.info.updateAvailable && (

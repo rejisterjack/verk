@@ -1,7 +1,8 @@
-import { type FormEvent, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { userMessage, apiFetch, type Team } from "../lib/api";
+import { userMessage, invokeTauri, apiFetch, type Team } from "../lib/api";
 import {
   IconArrowRight,
   IconCheck,
@@ -18,7 +19,10 @@ export function QuickCapturePage() {
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState("MEDIUM");
   const [error, setError] = useState("");
-  const [teamId, setTeamId] = useState("");
+  const location = useLocation();
+  const [teamId, setTeamId] = useState(() => new URLSearchParams(location.search).get("teamId"));
+  const inFlight = useRef(false);
+  const detached = "__TAURI_INTERNALS__" in window && getCurrentWindow().label.startsWith("window-capture-");
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -27,10 +31,36 @@ export function QuickCapturePage() {
     queryFn: () => apiFetch<{ teams: Team[] }>("/api/auth/me"),
   });
 
-  const team = me.data?.teams.find((t) => t.id === teamId) ?? me.data?.teams[0];
+  const teams = me.data?.teams.filter(t => t.role !== "GUEST") ?? [];
+  // Resolve a context-free launch only once. Never silently change a draft’s
+  // destination if membership changes or a previously selected team disappears.
+  if (teamId === null && me.data) setTeamId(teams.length === 1 ? teams[0].id : "");
+  const team = teams.find(t => t.id === teamId);
+  const dirty = Boolean(title.trim() || description.trim());
+  useEffect(() => {
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || inFlight.current) return;
+      event.preventDefault();
+      if (dirty && !window.confirm("Discard this draft and close Quick Capture?")) return;
+      if (detached) void getCurrentWindow().close().catch(() => setError("Close this window to exit Quick Capture."));
+      else if (location.state?.fromWorkspace) void navigate(-1);
+      else void navigate(team ? "/t/" + team.slug + "/issues" : "/t", {replace:true});
+    }
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [detached, dirty, location.state, navigate, team]);
+
+  function openTeam() {
+    if (!team || busy) return;
+    const path = "/t/" + team.slug + "/issues";
+    if (detached) {
+      void invokeTauri("open_new_window", {path, title:team.name}).catch(() => setError("Could not open the team."));
+    } else if (!dirty || window.confirm("Discard this draft and open the team?")) void navigate(path);
+  }
 
   const submitIssue = async () => {
-    if (!team || !title.trim() || busy) return;
+    if (!team || !title.trim() || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError("");
     setSaved(null);
@@ -48,6 +78,7 @@ export function QuickCapturePage() {
     } catch (error) {
       setError(userMessage(error, "Couldn’t create the issue. Try again."));
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -65,28 +96,27 @@ export function QuickCapturePage() {
           <div className="flex items-center gap-2">
             <img alt="Verk" className="h-4 w-4 rounded-md" src="/icon.svg" />
             <h1 className="text-[13px] font-semibold text-foreground">Quick capture</h1>
-            {team && (
-              <select
-                className="max-w-32 rounded-md border border-separator bg-background p-1 text-[12px]"
-                aria-label="Team"
-                value={team.id}
-                onChange={(e) => {
-                  setTeamId(e.target.value);
-                  setSaved(null);
-                }}
-              >
-                {me.data?.teams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            )}
+            <select
+              className="max-w-52 rounded-md border border-separator bg-background p-1 text-[12px]"
+              aria-label="Team"
+              value={team?.id ?? ""}
+              disabled={busy || !teams.length}
+              onChange={(e) => {
+                const next = teams.find(t => t.id === e.target.value);
+                if (!next || (dirty && teamId && !window.confirm("Move this draft to " + next.name + "?"))) return;
+                setTeamId(next.id);
+                setSaved(null);
+                setError("");
+              }}
+            >
+              <option value="" disabled>Choose a team</option>
+              {teams.map(t => <option key={t.id} value={t.id}>{t.name} ({t.key})</option>)}
+            </select>
           </div>
           {team && (
             <button
               className="inline-flex items-center gap-1 text-[11px] font-medium text-muted hover:text-foreground"
-              onClick={() => navigate(`/t/${team.slug}/issues`)}
+              onClick={openTeam} disabled={busy}
               type="button"
             >
               <span>Open team</span>
@@ -100,11 +130,17 @@ export function QuickCapturePage() {
             {error}
           </p>
         )}
-        {!team && !me.isLoading && (
+        {!me.data?.teams.length && !me.isLoading && (
           <Button className="m-4" onClick={() => navigate(me.data ? "/onboarding" : "/login")}>
             {me.data ? "Create a team" : "Sign in"}
           </Button>
         )}
+        {!team && <p role="status" className="px-4 pt-3 text-[13px] text-muted">
+          {me.isPending ? "Loading teams…" : me.isError ? "Couldn’t load your teams. Reopen Quick Capture to retry."
+            : !teams.length ? "You need permission to create issues in a team."
+            : teamId ? "This team is unavailable. Choose another team to continue."
+            : "Choose the team that should receive this issue."}
+        </p>}
         <form
           className="p-4"
           onKeyDown={(e) => {
@@ -116,7 +152,7 @@ export function QuickCapturePage() {
           onSubmit={onSubmit}
         >
           <input
-            aria-label="Issue title"
+            aria-label="Issue title" disabled={busy}
             autoFocus
             className="w-full bg-transparent text-[16px] font-semibold tracking-tight text-foreground placeholder:text-muted focus:outline-none"
             onChange={(e) => setTitle(e.target.value)}
@@ -125,7 +161,7 @@ export function QuickCapturePage() {
             value={title}
           />
           <textarea
-            aria-label="Issue details"
+            aria-label="Issue details" disabled={busy}
             className="mt-3 h-24 w-full resize-none bg-transparent text-[13px] leading-relaxed text-foreground placeholder:text-muted focus:outline-none"
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Add a description…"
@@ -137,7 +173,7 @@ export function QuickCapturePage() {
               <div className="inline-flex items-center gap-1.5 rounded-md border border-separator bg-field-background px-2 py-1">
                 <PriorityIcon priority={priority} size={13} />
                 <select
-                  aria-label="Priority"
+                  aria-label="Priority" disabled={busy}
                   className="bg-transparent text-[12px] font-medium text-foreground focus:outline-none"
                   onChange={(e) => setPriority(e.target.value)}
                   value={priority}
@@ -177,7 +213,7 @@ export function QuickCapturePage() {
             {team && (
               <button
                 className="underline hover:opacity-80"
-                onClick={() => navigate(`/t/${team.slug}/issues`)}
+                onClick={openTeam} disabled={busy}
                 type="button"
               >
                 View issues

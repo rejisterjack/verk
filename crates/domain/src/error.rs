@@ -32,6 +32,14 @@ pub enum DomainError {
     #[error("{0}")]
     Unavailable(String),
 
+    #[error("Workspace deletion completed. Create a new workspace to continue.")]
+    WorkspaceDeleted,
+
+    #[error(
+        "Workspace cleanup is pending. Reconnect with the original connection details to retry."
+    )]
+    CleanupPending,
+
     #[error("{0}")]
     Internal(String),
 }
@@ -77,7 +85,8 @@ impl DomainError {
             Self::Validation(_) => 400,
             Self::Conflict { .. } => 409,
             Self::RateLimited { .. } => 429,
-            Self::Unavailable(_) => 503,
+            Self::Unavailable(_) | Self::CleanupPending => 503,
+            Self::WorkspaceDeleted => 410,
             Self::Internal(_) => 500,
         }
     }
@@ -91,6 +100,8 @@ impl DomainError {
             Self::Conflict { .. } => "CONFLICT",
             Self::RateLimited { .. } => "RATE_LIMITED",
             Self::Unavailable(_) => "SERVICE_UNAVAILABLE",
+            Self::WorkspaceDeleted => "WORKSPACE_DELETED",
+            Self::CleanupPending => "CLEANUP_PENDING",
             Self::Internal(_) => "INTERNAL_ERROR",
         }
     }

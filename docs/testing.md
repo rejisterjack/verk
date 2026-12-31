@@ -1,123 +1,68 @@
-# Testing
+# Testing Verk Desktop
 
-How Verk is verified, and how to run each layer while iterating. The required
-gate before any source change is done: `bunx tsc --noEmit && bunx eslint
-<changed files> && bunx vitest run`.
+Run commands from the repository root using stable Rust with rustfmt and Clippy, Bun 1.4.5, Docker, and the native Tauri prerequisites for your platform. Fetch the repository tags for the contract and reference checks. [Desktop CI](../.github/workflows/desktop.yml) runs on pushes to `main`. Run checks locally before merging.
 
-## The layers
+## Prepare a checkout
 
-| Layer | Runner | What it proves | Where |
-| --- | --- | --- | --- |
-| Unit | vitest (122 files) | Services, pure logic, route contracts, MCP tool surface, migrations | `tests/unit/` |
-| Contract | vitest (`linear-contract.test.ts`) | Every GraphQL document the Linear importer sends validates against Linear's published schema, pinned by digest, and none is written where the check cannot see it | `tests/unit/`, `tests/fixtures/linear/` |
-| Browser (e2e) | Playwright, chromium | Sign-in, board, keyboard, offline, releases, phases, system health, an MCP host signing in over OAuth end to end | `tests/e2e/` |
-| MCP smoke / acceptance | `bun run mcp:smoke`, `bun run mcp:acceptance` | The live MCP endpoint speaks the protocol end to end | `scripts/mcp-*.ts` |
-| SCIM smoke | `bun run scim:smoke` | A live SCIM deployment answers RFC 7644 | `scripts/scim-smoke.ts` |
-| Performance gate | `bun run perf:gate` | Hot endpoints stay under p95 thresholds | `scripts/performance-gate.mts` |
-
-CI runs lint, typecheck, the full unit suite, a production build, migrations,
-the drift check and Playwright — on pushes to `main` and PRs targeting
-`main` and `dev` (`.github/workflows/ci.yml`), with an isolated Postgres
-service so e2e never needs a shared database.
-
-## Running unit tests
-
-```bash
-bun run test                                  # the whole suite
-bunx vitest run tests/unit/issue-filter.test.ts   # one file
-bun run test:watch                            # watch mode while iterating
+```sh
+(cd ui && bun install --frozen-lockfile && bunx playwright install chromium)
+(cd sdk && bun install --frozen-lockfile)
+cargo build --locked -p verk-cli
 ```
 
-The default vitest environment is `node`; a test that needs a DOM opts in per
-file with `// @vitest-environment happy-dom` (the `select-field-form` and form
-tests do). The `@/` alias resolves to the repo root. The logger is quiet under
-vitest unless `LOG_LEVEL` is set — set `LOG_LEVEL=debug` to see handler traces
-in a failing run.
+On Linux CI, install Chromium with `bunx playwright install --with-deps chromium`. Build the CLI again after Rust changes if using the prebuilt test server.
 
-Suites with a special job:
+## Run the core and browser suites
 
-- `migrations.test.ts` — fails on any non-additive migration (DROP, RENAME,
-  TRUNCATE) after the platform-kernel baseline, and checks folder structure.
-  The rules: [migrations.md](migrations.md).
-- `migrations` drift (`bun run db:drift`) — the applied migrations must
-  reproduce `schema.prisma` (one documented exception: the pgvector HNSW index).
-- `workflow-history-sql.test.ts` — runs four additive migrations on a real
-  PostgreSQL and checks the history, archive and cascade behaviour they create.
-  It needs a throwaway database with `pg_trgm`, `pgcrypto` and `vector`, given
-  as `TEST_DATABASE_URL`, and is skipped without it.
-- `openapi-sdk.test.ts` — the OpenAPI document has unique operation ids and the
-  SDK sends bearer auth and `If-Match` revisions.
-- `openapi-coverage.test.ts` — every public `app/api/**/route.ts` appears in
-  the OpenAPI document or sits on the justified internal allowlist.
-- `linear-contract.test.ts` — Linear's published schema is pinned under
-  `tests/fixtures/linear/` (its README has the revision, the SHA-256 and the way to
-  re-pin). The suite checks that digest and validates every document in
-  `lib/import/linear-documents.ts` against the schema. That proves names and types
-  only: the deployed API can differ from the published schema, so a read-only run
-  against the real workspace is still needed before a migration.
-- `mcp-tools.test.ts` / `mcp-tool-contract.test.ts` — pin the MCP tool surface
-  (78 tools), annotations, error shape, and role boundaries. Update these when
-  the surface changes, together with the README inventory and the skill
-  reference (see the docs policy in [CONTRIBUTING](../CONTRIBUTING.md)).
+Use a disposable local database named `verk_test`. Never supply workspace credentials or a personal database. This example uses a subshell and stops only the temporary container it starts. The CI database matrix covers PostgreSQL 16 and 17.
 
-## Running browser tests
-
-```bash
-bun run test:e2e                        # whole suite (auto-starts the dev server)
-bunx playwright test tests/e2e/keyboard.spec.ts   # one spec
-bunx playwright test --debug            # headed, with the inspector
+```sh
+(
+  set -eu
+  cid=$(docker run -d --rm -p 127.0.0.1:25434:5432 \
+    -e POSTGRES_USER=verk_test -e POSTGRES_PASSWORD=verk_test \
+    -e POSTGRES_DB=verk_test postgres:17-alpine)
+  trap 'docker stop "$cid" >/dev/null' EXIT
+  for i in $(seq 1 30); do
+    if docker exec "$cid" pg_isready -h 127.0.0.1 -U verk_test -d verk_test; then break; fi
+    sleep 1
+  done
+  docker exec "$cid" pg_isready -h 127.0.0.1 -U verk_test -d verk_test
+  export VERK_TEST_DATABASE_URL='postgresql://verk_test:verk_test@127.0.0.1:25434/verk_test?sslmode=disable'
+  export VERK_E2E_USE_BUILT_CLI=1
+  cargo fmt --all -- --check
+  cargo clippy --workspace --exclude verk-desktop --all-targets -- -D warnings
+  cargo test --workspace --exclude verk-desktop
+  bun --cwd ui lint
+  bun --cwd ui test
+  bun --cwd ui build
+  cargo check -p verk-desktop
+  cargo test -p verk-desktop
+  (cd ui && bunx playwright test)
+)
 ```
 
-Playwright reuses an already-running dev server on `:23817`
-(`reuseExistingServer`), or starts one; point it elsewhere with
-`PLAYWRIGHT_BASE_URL`. The database must be migrated first
-(`bun run db:migrate`) and nothing is seeded: `tests/e2e/global-setup.ts`
-registers the suite''s own account (`e2e@verk.dev` by default — `E2E_EMAIL` and
-`E2E_PASSWORD` override it), creates its team `acme-engineering` through
-onboarding, and adds the few rows some specs open by number. On a database that
-already has them it only signs in, so it needs a host with open registration and
-no email provider — CI''s. Specs sign in through `tests/e2e/helpers/auth.ts`
-(`signIn`), and everything they create is name-prefixed `E2E`; to clean that up:
+The browser suite uses the debug CLI on `127.0.0.1:23819` with a temporary data directory and the built UI. Leave this port free. The installed app uses port 23817. For a focused run, replace the Playwright command inside the subshell with `(cd ui && bunx playwright test e2e/qa-regressions.spec.ts e2e/cloud-setup.spec.ts)`. Inspect failures in `ui/test-results` and `ui/playwright-report`. Treat traces as private.
 
-```bash
-bun scripts/cleanup-e2e-artifacts.mts
+For a second browser engine, install WebKit with `(cd ui && bunx playwright install webkit)`. Inside the same subshell run `(cd ui && VERK_E2E_WEBKIT=1 bunx playwright test e2e/qa-regressions.spec.ts)`. This checks the browser engine separately from the packaged native app.
+
+Run `bun --cwd ui test:a11y` in the same test environment for the accessibility and Lighthouse checks. The explicit load test in CI is `cargo test -p verk-server --test perf_budget postgres_target_scale -- --ignored --nocapture`. It creates 100,000 issues and a million activity records. Use an isolated machine for performance measurements.
+
+## Check contracts and packaging
+
+```sh
+bun --cwd sdk typecheck
+bun --cwd sdk test
+bun run contracts:check
+bun test scripts/read-plan.test.ts scripts/release-workflow.test.ts scripts/evidence.test.ts scripts/package-inputs.test.ts scripts/installer-matrix.test.ts
 ```
 
-Run against a fast server — the container stack, for instance — with one
-worker, `bunx playwright test --workers=1`: every spec signs in and the app
-allows 30 sign-ins a minute per address, and a few specs write to the same
-fixture issue. CI's dev server is slow enough on its own.
+For a GitHub-enabled installer, set the public Actions variables `VERK_GITHUB_APP_CLIENT_ID`, `VERK_GITHUB_APP_SLUG` and `VERK_GITHUB_APP_ID` from the [GitHub App registration](integrations/github-gitlab.md). Keep private keys and client secrets out of these variables. Check device authorization, repository sync, revocation and reconnect using a private test repository. With no client ID, verify the connection control is disabled and MCP Hub remains available.
 
-Install the browser once with `bunx playwright install chromium` (CI uses
-`--with-deps`).
+## Verify the candidate before distribution
 
-## Live checks against a running server
+Use a dedicated test account, database and private bucket for native testing. Exercise sign-in and restore, two teams with independent Quick Capture drafts, keyboard navigation after task approval, and an interrupted cleanup followed by reconnect. Verify the backup is available on the originating computer. Never test reset or deletion in a live workspace.
 
-```bash
-VERK_BASE_URL=http://localhost:23817 VERK_API_KEY=verk_... bun run mcp:smoke
-VERK_BASE_URL=http://localhost:23817 bun run mcp:acceptance   # first agent session, end to end; self-cleaning
-SCIM_TOKEN=... SCIM_TEAM_NAME="Acme" bun run scim:smoke
-PERF_TEAM_ID=... PERF_API_KEY=... bun run perf:gate
-```
+Check a packaged upgrade from the previous installer on every target. Cover unavailable feeds, offline checks, invalid signatures, backup failure and rollback. A local build without a signed feed should offer manual release discovery. A signed build must block installation when verification fails.
 
-The acceptance run needs a team to run as — the first team and its first owner,
-or the ones `VERK_TEAM_SLUG` and `VERK_USER_EMAIL` name — makes a temporary
-admin key, walks a complete agent session (connect, orient, file, change safely,
-read back, remove), deletes everything it created, and exits non-zero if any
-check fails.
-
-## Where a new test goes
-
-- A rule in `lib/services/*` or pure logic in `lib/*` → a unit test next to the
-  existing one for that module.
-- A new MCP tool → extend `mcp-tools.test.ts` and the role/contract tests; the
-  count assertion must change in the same PR as the tool.
-- A new REST route → add it to `lib/openapi` (the coverage test fails
-  otherwise).
-- A GraphQL document sent to Linear → `lib/import/linear-documents.ts`, never
-  inline in a caller: the contract test validates it there and fails on one
-  written anywhere else.
-- A user-visible flow (sign-in, board, keyboard, offline) → a Playwright spec;
-  keep it deterministic: create what it needs, or rely on the rows
-  `global-setup.ts` already made.
-- A migration-sensitive behavior → `migrations.test.ts` plus the drift check.
+Run `bun run release:check` against a clean candidate with the exact commit and artifact hashes, platform signatures and independently signed qualification evidence. Review [release readiness](status/RELEASE_READINESS.md) and the [installer workflow](../.github/workflows/release-desktop.yml). A passing local suite alone cannot qualify a stable release.

@@ -79,7 +79,8 @@ it("renders cleanly when GitHub App registration is not configured and supports 
     ),
   );
 
-  await screen.findByText(/No GitHub App client ID is configured/i);
+  await screen.findByText(/connect coding agents in MCP Hub/i);
+  expect(screen.queryByText(/VERK_GITHUB_APP_CLIENT_ID/)).toBeNull();
   expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
   expect(onSkip).toHaveBeenCalledOnce();

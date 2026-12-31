@@ -212,9 +212,16 @@ jobs:
 
       - name: Inspect desktop resource inputs
         run: bun scripts/package-inputs.mts
+      - name: Report optional GitHub connection availability
+        if: ${{ !vars.VERK_GITHUB_APP_CLIENT_ID }}
+        shell: bash
+        run: echo "::warning::GitHub repository sync will be unavailable in this build."
       - name: Build Tauri 2 installers
         working-directory: crates/desktop
         env:
+          VERK_GITHUB_APP_CLIENT_ID: ${{ vars.VERK_GITHUB_APP_CLIENT_ID }}
+          VERK_GITHUB_APP_SLUG: ${{ vars.VERK_GITHUB_APP_SLUG }}
+          VERK_GITHUB_APP_ID: ${{ vars.VERK_GITHUB_APP_ID }}
           VERK_GOOGLE_DESKTOP_ID: ${{ secrets.VERK_GOOGLE_DESKTOP_ID }}
           VERK_GOOGLE_DESKTOP_SECRET: ${{ secrets.VERK_GOOGLE_DESKTOP_SECRET }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

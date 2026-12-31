@@ -343,6 +343,22 @@
     }
   }
 
+  @keyframes verk-loading {
+    from { transform: translateX(-75%); }
+    to { transform: translateX(75%); }
+  }
+
+  .verk-loading-bar {
+    width: 40%;
+    margin-inline: auto;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .verk-loading-bar {
+      animation: verk-loading 1.2s ease-in-out infinite alternate;
+    }
+  }
+
   @keyframes verk-shimmer {
     0% {
       background-position: -200% 0;

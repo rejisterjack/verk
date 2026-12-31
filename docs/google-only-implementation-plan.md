@@ -11,12 +11,14 @@ On a new computer or after a full quit, choose **Continue with Google**. If the 
 | Event | Expected result |
 | --- | --- |
 | First connection | Sign in with Google, enter the database and bucket details, then supply S3 credentials only for a new installation. Verify the connection. |
-| Save for future sign-ins | Offer **Save connection to Google Drive** with an explanation of what Google stores. Require explicit consent. Confirm only after reading back and validating the saved copy. |
-| Decline saving | **Connect for this session** leaves any existing Drive default unchanged. Without a saved default, the next launch requires manual connection details after Google sign-in. |
+| Save for future sign-ins | Offer **Remember my workspace across devices** with an explanation of what Google stores. Require explicit consent. Confirm only after reading back and validating the saved copy. |
+| Decline saving | Leaving the checkbox off preserves all saved connections. Without a saved connection, the next launch requires manual connection details after Google sign-in. |
 | Close the window, reopen from tray, reload UI or open a second window | Reuse the running owner's session if valid. Explain how to fully quit on each OS. Never open a second workspace process. |
 | Quit, crash, reboot or update | Start locked. Require a new Google authorization flow even if the browser remembers the account. Never launch a browser automatically at login to the OS. |
 | Sign out or switch accounts | End access immediately in every window and agent connection. Return to the sign-in screen without requiring a manual quit. Preserve Drive data. |
 | Remove saved connection | Confirm with the owner and delete only the connection profile. Preserve the Drive key, database, objects and other active sessions. Explain the next manual connection. |
+| Create or switch | Keep other installations and their saved connections intact. Use a fresh Google session after switching and show the picker even if only one connection is saved. |
+| Reset or delete | Confirm the owner for this action, require the exact installation phrase, verify a backup, fence stale writers and test interrupted cleanup. See [the operating guide](cloud.md#reset-or-delete-a-workspace). |
 | Launch offline | Show connection status and retry. No cached workspace unlock. Offer clearly labeled temporary local work as described below. |
 
 The promise covers credential-store calls initiated by Verk and its bundled components on macOS, Windows and Linux. The external browser or Google may request account selection, MFA or a passkey. OS installation checks, browser password managers and third-party coding tools remain outside Verk's control.
@@ -29,7 +31,7 @@ Keep the existing release Google application across platforms and the separate d
 | --- | --- |
 | PKCE verifier, state, nonce, Google identity and access token | Rust memory, one attempt. Keep the existing 10-minute authorization deadline and at most 15 minutes for setup after verification. Drop on completion, cancellation, error or expiry. |
 | Workspace key | Existing installation and key-version file in hidden Drive app data. In memory only while needed locally. A user-requested offline recovery export is a deliberate exception. |
-| Database URL including password and bucket name | Existing encrypted version 1 `verk-connection.json` in Drive after consent. Only one default per Google subject and app. Keep the decrypted values in Rust during use. |
+| Database URL including password and bucket name | One encrypted version 1 connection per installation after consent. Recognize the legacy `verk-connection.json` and named `verk-connection-<installation-id>.json` files under the same Google subject and app. Keep the decrypted values in Rust during use. |
 | S3 credentials | Existing encrypted `installation.storage` in PostgreSQL. Decrypt in the active service. Never copy to the Drive profile. |
 | Desktop login | Fresh opaque process-bound capability, temporary HttpOnly cookie and server-side session verification. PostgreSQL can retain a hashed session record with an expiry. No reusable desktop login on disk. |
 | Manual input | Transient form fields submitted once to the authorized setup endpoint. Clear on submit, cancel, error and unmount. Never prefill from a restored secret. |
@@ -58,15 +60,15 @@ Work in [google.rs](../crates/services/src/google.rs), [cloud.rs](../crates/serv
 
 1. Keep the loopback server on `127.0.0.1:23817`. Bind setup to the launching window with a short-lived, single-use bootstrap capability. Exchange it for a memory-only setup context. Remove the fragment immediately and stop caching `verk.setup` in session storage. Validate Host, Origin and CSRF protections. Restrict callback exceptions to the exact OAuth callback route.
 2. Start one user-initiated attempt. Keep the system browser, PKCE S256, state, nonce, issuer, audience, expiry and verified email checks. Use the verified Google subject for ownership. Request only `openid email profile` and `drive.appdata`. Consume the callback once. Reject late, replayed and superseded results. Never expose OAuth codes or tokens to the SPA, logs, analytics or referrers.
-3. Read exactly one default profile and its matching versioned key. Preserve existing v1 authenticated encryption and key derivation. Validate file size, version, identifiers, key length and ciphertext before using a URL. Reject ambiguous files. A lookup failure must never create a key or initialize an installation.
+3. Group profiles by installation. Open a single saved workspace automatically or let the user choose among multiple installations. Check the selected profile against its matching versioned key. Preserve existing v1 authenticated encryption and key derivation. Validate file size, version, identifiers, key length and ciphertext before using a URL. Reject ambiguous files. A lookup failure must never create a key or initialize an installation.
 4. Validate connection options, require verified remote TLS and check database readiness, expected installation ID, owner subject, key version, schema and bucket. Decrypt and validate storage before publishing a session. Reject mismatches before migrations or writes. Only explicit new setup may initialize empty infrastructure. Keep Google and S3 network calls outside database write transactions.
 5. Create a fresh session and attach the validated workspace once, only if the attempt still owns the current generation. On failure release provisional resources. Return a redacted result to the UI. Drop the Google token when the operation finishes. Require fresh owner confirmation for profile edits, removal, key export and credential changes.
-6. Serialize local profile edits. Check the last observed remote version before replacing a default, use conditional writes where supported, then re-list and decrypt the result. Detect concurrent edits, duplicates and uncertain writes. Never claim atomic cross-device updates without a provider guarantee. Require explicit confirmation to replace another installation.
+6. Serialize local profile edits. Check the last observed remote version before updating a profile, use conditional writes where supported, then re-list and decrypt the result. Detect concurrent edits, duplicates and uncertain writes. Never claim atomic cross-device updates without a provider guarantee. Never replace another installation’s profile.
 
 | Failure | UI action and safety rule |
 | --- | --- |
 | Consent denied, cancelled, timed out or revoked | Return to sign-in with a retry. No automatic browser loop. |
-| Confirmed absence of a default | Offer manual connect or explicit new setup. Never infer that the database is empty. |
+| No saved connections | Offer manual connect or explicit new setup. Never infer that the database is empty. |
 | Drive offline, rate limited or unavailable | Bound retries with backoff. Offer retry and verified manual recovery if a key is available. Preserve remote files. |
 | Missing key, damaged profile or duplicates | Stop restore. Offer owner-confirmed recovery, manual entry or explicit profile removal. Never replace an existing key silently. |
 | Wrong account, owner, version or installation | Reject access. Offer account switch. Disclose no other owner's details. |

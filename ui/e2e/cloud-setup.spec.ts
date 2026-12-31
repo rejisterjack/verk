@@ -124,6 +124,24 @@ const owner = {
   workspaces: [{id:"w1",name:"Demo"}],
 };
 
+test("a desktop startup outage retries the workspace read without starting Google again", async ({page}) => {
+  let reads = 0;
+  const posts: string[] = [];
+  await page.route("**/api/setup/**", route => {
+    if (route.request().method() === "POST") posts.push(route.request().url());
+    return route.fulfill({json:{ready:true}});
+  });
+  await page.route("**/api/auth/me", route => ++reads === 1
+    ? route.fulfill({status:503, json:{error:"private connection details"}})
+    : route.fulfill({json:owner}));
+  await launch(page, "/#verk-setup=" + "a".repeat(64));
+  await expect(page.getByRole("heading", {name:"Reconnecting to your workspace…"})).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("private connection details");
+  await expect(page.getByRole("heading", {name:"Today",exact:true})).toBeVisible();
+  expect(posts).toEqual([]);
+  expect(reads).toBe(2);
+});
+
 test("a previous session cannot bootstrap a cold launch", async ({page}) => {
   await page.addInitScript(() => sessionStorage.setItem("verk.setup", "b".repeat(64)));
   let resumes = 0;
@@ -179,6 +197,50 @@ test("Drive restore uses Google only and sign-out ends the session", async ({ pa
   expect(polls).toBe(2);
 });
 
+for (const theme of ["light", "dark"] as const) {
+  test("workspace loading shows only the current activity in " + theme + " mode", async ({page}, info) => {
+    let checked!: () => void;
+    let restored!: () => void;
+    let opened!: () => void;
+    const checking = new Promise<void>(resolve => { checked = resolve; });
+    const restoring = new Promise<void>(resolve => { restored = resolve; });
+    const opening = new Promise<void>(resolve => { opened = resolve; });
+    await page.route("**/api/setup/status", async route => {
+      await checking;
+      await route.fulfill({json:{email:owner.user.email}});
+    });
+    await page.route("**/api/setup/restore", async route => {
+      await restoring;
+      await route.fulfill({json:{ready:true}});
+    });
+    await page.route("**/api/auth/me", async route => {
+      await opening;
+      await route.fulfill({json:owner});
+    });
+    await page.addInitScript(value => localStorage.setItem("verk.theme", value), theme);
+    const compact = theme === "dark";
+    if (compact) await page.setViewportSize({width:320, height:480});
+    await page.emulateMedia({reducedMotion:compact ? "reduce" : "no-preference"});
+    await launch(page, "/#verk-setup=" + "a".repeat(64));
+    const status = page.getByRole("main").getByRole("status");
+    const bar = page.locator(".verk-loading-bar");
+    await expect(status).toHaveText("Checking your sign-in…");
+    checked();
+    await expect(status).toHaveText("Finding your workspace…");
+    await expect(page.getByRole("main")).toHaveText(/^Verk\s*Finding your workspace…$/);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(bar).toHaveCSS("animation-name", compact ? "none" : "verk-loading");
+    await expect(status).toBeInViewport({ratio:1});
+    await checkSetup(page);
+    await page.screenshot({path:info.outputPath("launch-" + theme + ".png")});
+    restored();
+    await expect(status).toHaveText("Opening your workspace…");
+    await expect(page.locator("body")).not.toContainText(/Google Drive|PostgreSQL|S3|owner@example/);
+    opened();
+    await expect(page).toHaveURL(/\/t\/demo\/today$/);
+  });
+}
+
 test("a saved profile opens on Google sign-in without connection fields", async ({page}) => {
   let signedIn = false;
   let restores = 0;
@@ -211,9 +273,11 @@ test("failed restore supports removal and manual recovery even if saving fails",
   await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
   await page.route("**/api/setup/**", route => {
     const request = route.request();
-    if (request.url().endsWith("/restore")) return route.fulfill({status:503,json:{error:"Could not restore the saved connection."}});
+    if (request.url().endsWith("/restore")) return request.postDataJSON().choose
+      ? route.fulfill({json:{workspaces:[{id:"damaged", label:"Agency", available:false}]}})
+      : route.fulfill({status:503,json:{error:"Private provider diagnostics"}});
     if (request.url().endsWith("/profile")) {
-      expect(request.postDataJSON()).toEqual({action:"removeDuringSetup"});
+      expect(request.postDataJSON()).toEqual({action:"removeDuringSetup",id:"damaged"});
       return route.fulfill({status:204});
     }
     if (request.url().endsWith("/connect")) {
@@ -224,15 +288,19 @@ test("failed restore supports removal and manual recovery even if saving fails",
   });
   await launch(page, "/#verk-setup=" + "a".repeat(64));
   await expect(page.getByRole("alert")).toContainText("Could not restore");
+  await expect(page.locator("body")).not.toContainText("Private provider diagnostics");
   await expect(page.getByLabel("PostgreSQL URL")).toHaveValue("");
   page.once("dialog", dialog => dialog.accept());
-  await page.getByRole("button",{name:"Remove saved Drive connection"}).click();
+  await page.getByRole("button",{name:"Manage saved connections"}).click();
+  await page.getByRole("button",{name:"Remove saved connection for Agency"}).click();
+  await expect(page.getByText("No saved workspaces.")).toBeVisible();
+  await page.getByRole("button",{name:"Connect an existing workspace"}).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByLabel("PostgreSQL URL").fill("postgresql://example.test/verk");
   await page.getByLabel("S3 storage URL").fill("s3://test-files");
   await page.getByLabel("Remember my workspace across devices").check();
   await page.getByRole("button",{name:"Connect workspace"}).click();
-  await expect(page.getByText(/could not verify the saved Google Drive connection/)).toBeVisible();
+  await expect(page.getByText(/couldn’t confirm it was saved for other devices/)).toBeVisible();
 });
 
 test("Account requires a new Google confirmation for each save, update and removal", async ({page}) => {
@@ -299,7 +367,7 @@ test("manual sign-in bypasses a saved profile without replacing it", async ({pag
     return route.fulfill({json:signedIn ? {email:owner.user.email} : {saved:false}});
   });
   await launch(page, "/#verk-setup=" + "a".repeat(64));
-  await page.getByRole("button",{name:/enter connection details manually/}).click();
+  await page.getByRole("button",{name:"Connect an existing workspace"}).click();
   await expect(page.getByLabel("PostgreSQL URL")).toHaveValue("");
   await expect(page.getByLabel("Remember my workspace across devices")).not.toBeChecked();
 });
@@ -577,7 +645,212 @@ for (const mode of ["database", "files", "both", "restore"]) {
     await page.getByRole("button",{name:"Verify with Google and copy"}).click();
     await expect(page.getByText("Verified and ready to switch")).toBeVisible();
     expect(await page.evaluate(() => JSON.stringify([localStorage,sessionStorage]))).not.toContain("fake-secret");
-    await page.getByRole("button",{name:mode === "restore" ? "Cancel transfer" : "Switch workspace"}).click();
+    await page.getByRole("button",{name:mode === "restore" ? "Cancel transfer" : "Activate destination"}).click();
     await expect(page.getByText(mode === "restore" ? "Transfer stopped" : "Transfer complete")).toBeVisible();
+  });
+}
+
+test("start fresh skips restore, preserves other profiles and requires an empty database", async ({page}) => {
+  let google = false;
+  let calls = 0;
+  await page.addInitScript(() => {window.open = () => null;});
+  await page.route("**/api/setup/**", route => {
+    const req = route.request();
+    if (req.url().endsWith("/google")) {
+      google = true;
+      return route.fulfill({json:{url:"https://accounts.google.com/"}});
+    }
+    if (req.url().endsWith("/connect")) {
+      ++calls;
+      expect(req.postDataJSON()).toMatchObject({mode:"create", label:"Agency", remember:true});
+      if (calls === 1) return route.fulfill({status:400,json:{error:"This database already has a workspace."}});
+      return route.fulfill({json:{authorizeStorage:true}});
+    }
+    expect(req.url()).toContain("/status");
+    return route.fulfill({json:google ? {email:owner.user.email} : {}});
+  });
+  await launch(page, "/#verk-setup=" + "a".repeat(64));
+  await page.getByRole("button",{name:"Create a new workspace"}).click();
+  await expect(page.getByText(/Recover with an offline key/)).toHaveCount(0);
+  await page.getByLabel("Remember my workspace across devices").check();
+  await page.getByLabel("Saved workspace name").fill("Agency");
+  await page.getByLabel("PostgreSQL URL").fill("postgresql://example.test/taken");
+  await page.getByLabel("S3 storage URL").fill("s3://files");
+  await page.getByRole("button",{name:"Continue to storage"}).click();
+  await expect(page.getByRole("alert")).toContainText("already has a workspace");
+  await page.getByLabel("PostgreSQL URL").fill("postgresql://example.test/new");
+  await page.getByRole("button",{name:"Continue to storage"}).click();
+  await expect(page.getByLabel("Endpoint")).toBeVisible();
+  expect(calls).toBe(2);
+});
+
+test("chooser removes only the selected entry and opens another without credentials", async ({page}) => {
+  await page.setViewportSize({width:360,height:600});
+  await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+  await page.route("**/api/setup/**", route => {
+    const req = route.request();
+    if (req.url().endsWith("/profile")) {
+      expect(req.postDataJSON()).toEqual({action:"removeDuringSetup",id:"first"});
+      return route.fulfill({status:204});
+    }
+    if (req.url().endsWith("/restore")) {
+      if (!req.postDataJSON().id) return route.fulfill({json:{workspaces:[
+        {id:"first",label:"Agency",available:true}, {id:"second",label:"Personal",available:true},
+      ]}});
+      expect(req.postDataJSON()).toEqual({id:"second"});
+      return route.fulfill({json:{ready:true}});
+    }
+    return route.fulfill({json:{email:owner.user.email}});
+  });
+  await launch(page, "/#verk-setup=" + "a".repeat(64));
+  await expect(page.getByRole("heading",{name:"Choose a workspace"})).toBeVisible();
+  await checkSetup(page);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button",{name:"Remove saved connection for Agency"}).click();
+  await expect(page.getByText("Agency")).toHaveCount(0);
+  await page.getByRole("button",{name:/^Personal/}).click();
+  await expect(page).toHaveURL(/\/t\/demo\/today$/);
+});
+
+for (const action of ["reset", "delete"] as const) {
+  test(action + " waits for owner verification and exact typed confirmation", async ({page}) => {
+    let verifying = false;
+    let requests = 0;
+    const phrase = action.toUpperCase() + " installation1";
+    await page.addInitScript(() => {window.open = () => null;});
+    await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+    await page.route("**/api/setup/**", route => {
+      const req = route.request();
+      if (req.url().endsWith("/infrastructure")) return route.fulfill({json:{installationId:"installation1",bytes:0}});
+      if (req.url().endsWith("/google")) {
+        expect(req.postDataJSON()).toEqual({purpose:action});
+        verifying = true;
+        return route.fulfill({json:{url:"https://accounts.google.com/",attempt:"verify-me"}});
+      }
+      if (req.url().endsWith("/verify-owner")) {
+        expect(req.postDataJSON()).toEqual({attempt:"verify-me", action});
+        return route.fulfill({json:{verified:verifying}});
+      }
+      if (req.url().endsWith("/workspace")) {
+        requests++;
+        expect(req.postDataJSON()).toEqual({action,attempt:"verify-me",confirmation:phrase});
+        return route.fulfill({json:{backup:"safe.verkbackup"}});
+      }
+      return route.fulfill({json:{ready:true}});
+    });
+    await launch(page, "/t/demo/account#verk-setup=" + "a".repeat(64));
+    await page.getByText("Reset or delete this workspace").click();
+    await page.getByRole("button",{name:action === "reset" ? "Reset workspace" : "Delete workspace",exact:true}).click();
+    await expect(page.getByLabel(/Type .* to confirm/)).toHaveCount(0);
+    await page.getByRole("button",{name:"Verify owner with Google"}).click();
+    const field = page.getByLabel(/Type .* to confirm/);
+    await field.fill("wrong");
+    const apply = page.getByRole("button",{name:/^Back up and/});
+    await expect(apply).toBeDisabled();
+    await field.fill(phrase);
+    expect(requests).toBe(0);
+    await apply.click();
+    await expect(page.getByText(/safe\.verkbackup/)).toBeVisible();
+    expect(requests).toBe(1);
+  });
+}
+
+for (const action of ["reset", "delete"] as const) {
+  test("a completed " + action + " shows backup guidance after desktop restart", async ({page}) => {
+    await page.route("**/api/setup/status", route =>
+      route.fulfill({json:{next:action + "-complete"}}));
+    await launch(page, "/#verk-setup=" + "a".repeat(64));
+    const message = page.getByRole("status").filter({hasText:"verified backup"});
+    await expect(message).toContainText(action === "reset" ? "Workspace reset." : "Workspace deleted.");
+    await expect(page.getByRole("button",{name:"Create a new workspace"})).toBeVisible();
+    await checkSetup(page);
+  });
+}
+
+for (const next of ["choose", "create"] as const) {
+  test("Account returns to the requested " + next + " flow without sharing a session", async ({page}) => {
+    let signedOut = false;
+    let verified = false;
+    await page.addInitScript(() => { window.open = () => null; });
+    await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+    await page.route("**/api/setup/**", route => {
+      const req = route.request();
+      if (req.url().includes("/disconnect")) {
+        expect(req.url()).toContain("/disconnect?next=" + next);
+        signedOut = true;
+        return route.fulfill({status:204});
+      }
+      if (req.url().endsWith("/google")) {
+        verified = true;
+        return route.fulfill({json:{url:"https://accounts.google.com/"}});
+      }
+      if (req.url().endsWith("/restore")) {
+        expect(next).toBe("choose");
+        expect(req.postDataJSON()).toEqual({choose:true});
+        return route.fulfill({json:{workspaces:[{id:"one",label:"Only saved workspace",available:true}]}});
+      }
+      return route.fulfill({json:signedOut ? {next,email:verified ? owner.user.email : undefined} : {ready:true}});
+    });
+    await launch(page, "/t/demo/account#verk-setup=" + "a".repeat(64));
+    const leave = page.getByRole("button",{name:next === "choose" ? "Switch workspace…" : "Create a new workspace…"});
+    page.once("dialog", dialog => dialog.dismiss());
+    await leave.click();
+    expect(signedOut).toBe(false);
+    page.once("dialog", dialog => dialog.accept());
+    await leave.click();
+    await expect(page.getByText(/Signed out\./)).toBeVisible();
+    await launch(page, "/#verk-setup=" + "b".repeat(64));
+    await expect(page.getByRole("heading",{name:next === "choose" ? "Switch workspace" : "Start fresh"})).toBeVisible();
+    expect(verified).toBe(false);
+    await page.getByRole("button",{name:"Continue with Google"}).click();
+    await expect(page.getByRole("heading",{name:next === "choose" ? "Choose a workspace" : "Create a new workspace"})).toBeVisible();
+  });
+}
+
+for (const cleanup of ["pending", "deleted"] as const) {
+  test("restoring a workspace reports " + cleanup + " cleanup and the safe next step", async ({page}) => {
+    await page.route("**/api/setup/**", route => {
+      if (route.request().url().endsWith("/restore")) return route.fulfill({json:{cleanup}});
+      return route.fulfill({json:{email:"owner@example.test"}});
+    });
+    await launch(page, "/#verk-setup=" + "a".repeat(64));
+    const notice = page.getByRole("status").filter({hasText:"verified backup"});
+    await expect(notice).toContainText(cleanup === "deleted" ? "deletion completed" : "Reconnect to the original workspace");
+    await expect(page.getByRole("heading", {name: cleanup === "deleted" ? "Create a new workspace" : "Connect an existing workspace"})).toBeVisible();
+    await expect(page.getByText(/Could not restore/)).toHaveCount(0);
+    await checkSetup(page);
+  });
+}
+
+for (const outcome of ["wrong account", "expired", "replaced"] as const) {
+  test("delete blocks " + outcome + " owner verification despite a general sign-in", async ({page}) => {
+    await page.addInitScript(() => { window.open = () => null; });
+    let checked = 0;
+    let submitted = false;
+    await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+    await page.route("**/api/setup/**", route => {
+      const req = route.request();
+      if (req.url().endsWith("/infrastructure")) return route.fulfill({json:{installationId:"installation1",bytes:0}});
+      if (req.url().endsWith("/google")) return route.fulfill({json:{url:"https://accounts.google.com/",attempt:"active"}});
+      if (req.url().endsWith("/verify-owner")) {
+        expect(req.postDataJSON()).toEqual({attempt:"active", action:"delete"});
+        if (outcome === "replaced" && ++checked === 1) return route.fulfill({json:{verified:true}});
+        return route.fulfill({json:outcome === "wrong account" ? {ownerMismatch:true} : {failed:true}});
+      }
+      if (req.url().endsWith("/workspace")) submitted = true;
+      return route.fulfill({json:{ready:true,verified:true}});
+    });
+    await launch(page, "/t/demo/account#verk-setup=" + "a".repeat(64));
+    await page.getByText("Reset or delete this workspace").click();
+    await page.getByRole("button",{name:"Delete workspace",exact:true}).click();
+    await page.getByRole("button",{name:"Verify owner with Google"}).click();
+    const input = page.getByLabel(/Type .* to confirm/);
+    if (outcome === "replaced") {
+      await input.fill("DELETE installation1");
+      await page.getByRole("button",{name:/^Back up and/}).click();
+    }
+    await expect(page.getByText(outcome === "wrong account" ? /doesn’t own this workspace/ : /Verification failed or expired/)).toBeVisible();
+    await expect(input).toHaveCount(0);
+    expect(submitted).toBe(false);
   });
 }

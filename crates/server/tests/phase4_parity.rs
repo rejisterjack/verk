@@ -169,7 +169,7 @@ async fn phase4_areas_1_through_12_full_parity_journey() {
         "POST",
         &format!("/api/teams/{tid}/issues/{parent_id}/schedule"),
         Some(&owner_ck),
-        Some(json!({ "remindAt": "2026-12-31T10:00:00Z" })),
+        Some(json!({ "remindAt": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339() })),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);

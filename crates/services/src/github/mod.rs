@@ -95,7 +95,7 @@ impl GitHubAppConfig {
             .filter(|id| !id.trim().is_empty())
             .ok_or_else(|| {
                 DomainError::Unavailable(
-                    "GitHub App registration is not configured in this build. Set VERK_GITHUB_APP_CLIENT_ID to enable GitHub connections."
+                    "GitHub connections are unavailable in this build. Use a GitHub-enabled build to connect a repository."
                         .to_string(),
                 )
             })

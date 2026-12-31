@@ -20,6 +20,7 @@ fn encrypted_connection_is_bound_to_account_installation_and_version() {
             Connection {
                 database_url: "postgresql://someone:private@database.example.test/verk".into(),
                 bucket: "file-bucket".into(),
+                label: None,
             },
             &SecretStore::from_secret(key.clone()),
             "owner",
@@ -69,6 +70,7 @@ struct Remote {
     files: HashMap<String, (String, Value)>,
     object: Vec<u8>,
     fail: bool,
+    block_delete: bool,
 }
 type Shared = Arc<Mutex<Remote>>;
 
@@ -86,8 +88,12 @@ async fn list(
     let files: Vec<_> = remote
         .files
         .iter()
-        .filter(|(_, (name, _))| q["q"] == format!("name = '{name}' and trashed = false"))
-        .map(|(id, _)| json!({"id":id}))
+        .filter(|(_, (name, _))| {
+            q["q"] == format!("name = '{name}' and trashed = false")
+                || (q["q"] == "name contains 'verk-connection' and trashed = false"
+                    && name.starts_with("verk-connection"))
+        })
+        .map(|(id, (name, _))| json!({"id":id,"name":name}))
         .collect();
     Ok(Json(json!({"files":files})))
 }
@@ -144,10 +150,18 @@ async fn object(
     match method.as_str() {
         "PUT" => remote.object = body.to_vec(),
         "GET" => response = remote.object.clone(),
+        "DELETE" if remote.block_delete => {
+            return (
+                StatusCode::FORBIDDEN,
+                [("etag", ""), ("last-modified", "")],
+                vec![],
+            );
+        }
         "DELETE" => remote.object.clear(),
         _ => panic!("unexpected S3 operation"),
     }
     (
+        StatusCode::OK,
         [
             ("etag", "\"fixture\""),
             ("last-modified", "Wed, 21 Oct 2015 07:28:00 GMT"),
@@ -178,7 +192,7 @@ async fn drive_errors_duplicates_and_removal_preserve_key() {
     assert!(lookup(&owner).await.unwrap().is_none());
     let key = owner.key("installation", 1, true).await.unwrap();
     let data = json!({"formatVersion":1,"installationId":"installation","keyVersion":1,"ciphertext":"broken"});
-    owner.put_profile(&data.to_string()).await.unwrap();
+    owner.put_profile(LEGACY, &data.to_string()).await.unwrap();
     assert!(lookup(&owner).await.is_err());
     remote
         .lock()
@@ -186,14 +200,14 @@ async fn drive_errors_duplicates_and_removal_preserve_key() {
         .files
         .insert("duplicate".into(), ("verk-connection.json".into(), data));
     assert!(owner.profile::<Value>().await.is_err());
-    assert!(owner.put_profile("{}").await.is_err());
+    assert!(owner.put_profile(LEGACY, "{}").await.is_err());
     remote.lock().unwrap().fail = true;
     let error = owner.profile::<Value>().await.unwrap_err();
     assert!(!error.to_string().contains("provider-secret"));
-    assert!(owner.remove_profile().await.is_err());
+    assert!(forget(&owner, "installation").await.is_err());
     remote.lock().unwrap().fail = false;
-    owner.remove_profile().await.unwrap();
-    owner.remove_profile().await.unwrap();
+    forget(&owner, "installation").await.unwrap();
+    forget(&owner, "installation").await.unwrap();
     assert_eq!(remote.lock().unwrap().files.len(), 1);
     assert_eq!(owner.key("installation", 1, false).await.unwrap(), key);
 }
@@ -218,6 +232,8 @@ async fn two_devices_restore_existing_installation_without_reentering_credential
         recovery_key: None,
         remember: false,
         restore_drive_key: false,
+        mode: Default::default(),
+        label: None,
     };
     let super::super::Connected {
         app: first,
@@ -326,6 +342,8 @@ async fn two_devices_restore_existing_installation_without_reentering_credential
         recovery_key: Some(secret.into()),
         remember,
         restore_drive_key,
+        mode: Default::default(),
+        label: None,
     };
     let login = |request| {
         connect_db(
@@ -378,5 +396,264 @@ async fn two_devices_restore_existing_installation_without_reentering_credential
     assert_eq!(
         new_client.key(&id, version, false).await.unwrap(),
         "c".repeat(64)
+    );
+}
+
+async fn workspace(
+    origin: &str,
+    owner: &Identity,
+    label: &str,
+    config: AppConfig,
+) -> super::super::Connected {
+    let db = Database::isolated_test().await.unwrap();
+    let req = Connect {
+        database_url: db.connection_url().into(),
+        storage_url: "s3://fixture-bucket".into(),
+        storage: Some(Bucket {
+            bucket: "fixture-bucket".into(),
+            region: "auto".into(),
+            endpoint: origin.into(),
+            access_key: "fixture".into(),
+            secret_key: "fixture".into(),
+            path_style: true,
+        }),
+        recovery_key: None,
+        remember: true,
+        restore_drive_key: false,
+        mode: super::super::Mode::Create,
+        label: Some(label.into()),
+    };
+    connect_db(config, owner, req, db, None)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn multi_workspace_legacy_selection_and_scoped_removal() {
+    let (origin, state) = remote().await;
+    let owner = Identity::fixture_at(origin.clone());
+    let first = workspace(&origin, &owner, "Agency", AppConfig::from_env()).await;
+    let (_, first_id, _) = lookup(&owner).await.unwrap().unwrap();
+    for (name, _) in state.lock().unwrap().files.values_mut() {
+        if name.starts_with("verk-connection-") {
+            *name = LEGACY.into();
+        }
+    }
+    let second = workspace(&origin, &owner, "Personal", AppConfig::from_env()).await;
+    assert_eq!(second.remembered, Some(true));
+    assert!(lookup(&owner).await.is_err());
+    let list = choices(&owner).await.unwrap();
+    assert_eq!(
+        list.iter().map(|v| v.label.as_str()).collect::<Vec<_>>(),
+        ["Agency", "Personal"]
+    );
+    let view = serde_json::to_string(&list).unwrap();
+    assert!(
+        !view.contains("postgres")
+            && !view.contains("fixture-bucket")
+            && !view.contains("ciphertext")
+    );
+    assert!(!format!("{:?}", state.lock().unwrap().files).contains("Agency"));
+    assert_eq!(list[0].id, first_id);
+    let entries = catalog(&owner).await.unwrap();
+    let (mut request, id, version) = unlock(&owner, &entries[&first_id]).await.unwrap();
+    request.mode = super::super::Mode::Create;
+    assert!(
+        connect_db(
+            AppConfig::from_env(),
+            &owner,
+            request,
+            first.app.db.clone(),
+            None
+        )
+        .await
+        .is_err()
+    );
+    let (request, _, _) = unlock(&owner, &entries[&first_id]).await.unwrap();
+    assert!(
+        connect_db(
+            AppConfig::from_env(),
+            &owner,
+            request,
+            second.app.db.clone(),
+            Some((&id, version))
+        )
+        .await
+        .is_err()
+    );
+    forget(&owner, &first_id).await.unwrap();
+    assert_eq!(lookup(&owner).await.unwrap().unwrap().1, list[1].id);
+    assert!(owner.key(&first_id, 1, false).await.is_ok());
+}
+
+#[tokio::test]
+async fn reset_and_delete_require_the_owner_backup_and_exact_target() {
+    use crate::cloud::{Lifecycle, change_workspace};
+    for action in [Lifecycle::Reset, Lifecycle::Delete] {
+        let (origin, state) = remote().await;
+        let owner = Identity::fixture_at(origin.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = AppConfig::from_env();
+        config.backups_dir = dir.path().join("backups");
+        let connected = workspace(&origin, &owner, "Lifecycle", config).await;
+        let app = &connected.app;
+        let token = &connected.token;
+        let id = choices(&owner).await.unwrap().remove(0).id;
+        let confirmation = format!(
+            "{} {id}",
+            if action == Lifecycle::Reset {
+                "RESET"
+            } else {
+                "DELETE"
+            }
+        );
+        let user = crate::auth::authenticate_session(&app.db, token)
+            .await
+            .unwrap()
+            .user_id;
+        assert!(
+            crate::cloud::is_workspace_owner(app, &owner.sub, &user)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !crate::cloud::is_workspace_owner(app, &owner.sub, "other-session")
+                .await
+                .unwrap()
+        );
+        let mut other = Identity::fixture_at(origin);
+        other.sub = "another".into();
+        assert!(
+            !crate::cloud::is_workspace_owner(app, &other.sub, &user)
+                .await
+                .unwrap()
+        );
+        app.storage
+            .put("teams/test/file.bin", b"original")
+            .await
+            .unwrap();
+        assert!(
+            change_workspace(app, token, &other, action, &confirmation)
+                .await
+                .is_err()
+        );
+        assert!(
+            change_workspace(app, token, &owner, action, "wrong")
+                .await
+                .is_err()
+        );
+        assert!(
+            change_workspace(app, "wrong", &owner, action, &confirmation)
+                .await
+                .is_err()
+        );
+        std::fs::write(&app.config.backups_dir, b"blocked").unwrap();
+        assert!(
+            change_workspace(app, token, &owner, action, &confirmation)
+                .await
+                .is_err()
+        );
+        std::fs::remove_file(&app.config.backups_dir).unwrap();
+        assert_eq!(
+            app.storage.get("teams/test/file.bin").await.unwrap(),
+            b"original"
+        );
+        sqlx::query("CREATE TABLE unrelated (id text)")
+            .execute(app.db.reader())
+            .await
+            .unwrap();
+        assert!(
+            change_workspace(app, token, &owner, action, &confirmation)
+                .await
+                .is_err()
+        );
+        sqlx::query("DROP TABLE unrelated")
+            .execute(app.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(
+            app.storage.get("teams/test/file.bin").await.unwrap(),
+            b"original"
+        );
+        let name = change_workspace(app, token, &owner, action, &confirmation)
+            .await
+            .unwrap();
+        assert!(app.config.backups_dir.join(name).is_file());
+        assert!(state.lock().unwrap().object.is_empty());
+        assert!(!app.db.is_current().await.unwrap());
+        let counts:(i64,i64,i64,i64)=sqlx::query_as(r#"SELECT (SELECT count(*) FROM "User"),(SELECT count(*) FROM "Session"),(SELECT count(*) FROM objects),(SELECT count(*) FROM installation)"#).fetch_one(app.db.reader()).await.unwrap();
+        let keep = i64::from(action == Lifecycle::Reset);
+        assert_eq!(counts, (keep, 0, 0, keep));
+        assert_eq!(choices(&owner).await.unwrap().len(), keep as usize);
+        assert!(owner.key(&id, 1, false).await.is_ok());
+        assert!(
+            change_workspace(app, token, &owner, action, &confirmation)
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn interrupted_deletion_is_fenced_and_retried_with_the_original_key() {
+    let (origin, state) = remote().await;
+    let owner = Identity::fixture_at(origin.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = AppConfig::from_env();
+    config.backups_dir = dir.path().to_owned();
+    let connected = workspace(&origin, &owner, "Pending", config).await;
+    let app = &connected.app;
+    let id = choices(&owner).await.unwrap().remove(0).id;
+    app.storage
+        .put("teams/test/file.bin", b"pending")
+        .await
+        .unwrap();
+    state.lock().unwrap().block_delete = true;
+    assert!(
+        crate::cloud::change_workspace(
+            app,
+            &connected.token,
+            &owner,
+            crate::cloud::Lifecycle::Delete,
+            &format!("DELETE {id}")
+        )
+        .await
+        .is_err()
+    );
+    assert!(!app.db.is_current().await.unwrap());
+    assert!(
+        app.storage
+            .put("teams/test/other.bin", b"blocked")
+            .await
+            .is_err()
+    );
+    assert_eq!(choices(&owner).await.unwrap().len(), 1);
+    assert_eq!(state.lock().unwrap().object, b"pending");
+    for blocked in [true, false] {
+        state.lock().unwrap().block_delete = blocked;
+        let (req, _, _) = lookup(&owner).await.unwrap().unwrap();
+        let result = connect_db(AppConfig::from_env(), &owner, req, app.db.clone(), None).await;
+        if blocked {
+            assert!(matches!(
+                result,
+                Err(verk_domain::DomainError::CleanupPending)
+            ));
+            assert_eq!(choices(&owner).await.unwrap().len(), 1);
+        } else {
+            assert!(matches!(
+                result,
+                Err(verk_domain::DomainError::WorkspaceDeleted)
+            ));
+        }
+    }
+    assert!(state.lock().unwrap().object.is_empty());
+    assert!(choices(&owner).await.unwrap().is_empty());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM installation")
+            .fetch_one(app.db.reader())
+            .await
+            .unwrap(),
+        0
     );
 }

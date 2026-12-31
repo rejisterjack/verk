@@ -67,6 +67,12 @@ struct Login {
     attempt: String,
     identity: Option<Identity>,
     failed: bool,
+    purpose: Option<cloud::Lifecycle>,
+}
+impl Login {
+    fn matches_attempt(&self, attempt: &str, purpose: Option<cloud::Lifecycle>) -> bool {
+        !attempt.is_empty() && self.purpose == purpose && self.attempt == attempt
+    }
 }
 struct Active {
     app: AppServices,
@@ -91,6 +97,7 @@ pub struct Setup {
     gate: Arc<Mutex<()>>,
     transfer: Arc<RwLock<Option<Transfer>>>,
     ended: watch::Sender<bool>,
+    next: Option<&'static str>,
 }
 
 impl Setup {
@@ -104,6 +111,7 @@ impl Setup {
             gate: Default::default(),
             transfer: Default::default(),
             ended: watch::channel(false).0,
+            next: None,
         }
     }
 
@@ -151,7 +159,7 @@ impl Setup {
             .services()
             .ok_or_else(|| DomainError::unauthorized("Sign in first."))?;
         let mut login = self.login.lock().await;
-        if login.attempt.is_empty() || login.attempt != attempt {
+        if !login.matches_attempt(attempt, None) {
             return Err(DomainError::unauthorized(
                 "Verify your Google account again.",
             ));
@@ -214,6 +222,10 @@ impl Setup {
                     Err(DomainError::Unauthorized(_) | DomainError::Forbidden(_))
                 )
             {
+                // A reset can revoke this session before its file cleanup completes.
+                let Ok(_guard) = self.gate.try_lock() else {
+                    continue;
+                };
                 self.active.write().expect("active session lock").take();
                 self.ended.send_replace(true);
                 db.reader().close().await;
@@ -222,7 +234,7 @@ impl Setup {
         }
     }
     pub async fn serve(
-        self,
+        mut self,
         listener: tokio::net::TcpListener,
         shutdown: impl std::future::Future<Output = ()> + Send + 'static,
     ) -> anyhow::Result<()> {
@@ -230,6 +242,9 @@ impl Setup {
             listener.local_addr()?.to_string() == "127.0.0.1:23817",
             "Invalid local server address"
         );
+        // A one-shot navigation hint survives the private WebView restart.
+        // It contains no account or connection data and never starts OAuth.
+        self.next = take_hint(&self.config.data_dir);
         let lifecycle = self.clone();
         let router = Router::new()
             .route("/api/setup/status", get(status))
@@ -238,6 +253,8 @@ impl Setup {
             .route("/api/setup/connect", post(connect))
             .route("/api/setup/restore", post(restore))
             .route("/api/setup/profile", post(profile))
+            .route("/api/setup/verify-owner", post(verify_owner))
+            .route("/api/setup/workspace", post(workspace))
             .route(
                 "/api/setup/transfer",
                 get(transfer_status).post(transfer_action),
@@ -281,7 +298,10 @@ async fn forward(State(s): State<Setup>, req: Request) -> Response {
     {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error":"Workspace moved. Restart Verk to reconnect."})),
+            Json(json!({
+                "code": "WORKSPACE_MOVED",
+                "error": "Workspace moved. Restart Verk to reconnect."
+            })),
         )
             .into_response();
     }
@@ -346,24 +366,42 @@ async fn status(State(s): State<Setup>, h: HeaderMap) -> Json<Value> {
         return Json(json!({"needsDesktop":true}));
     }
     let login = s.login.lock().await;
-    let identity = login.identity.as_ref().filter(|i| i.valid());
+    let identity = login
+        .identity
+        .as_ref()
+        .filter(|i| login.purpose.is_none() && i.valid());
     Json(json!({
         "ready":ready,
+        "next":s.next,
         "verified":identity.is_some(),
         "email":identity.map(|i| &i.email),
         "failed":login.failed
     }))
 }
-async fn start(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Json<Value>> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignIn {
+    purpose: Option<cloud::Lifecycle>,
+}
+
+async fn start(
+    State(s): State<Setup>,
+    h: HeaderMap,
+    Json(input): Json<SignIn>,
+) -> ApiResult<Json<Value>> {
     s.authorize(&h)?;
     let _guard = s.gate.lock().await;
     if let Some(app) = s.services() {
         require_session(&app, &h).await?;
     }
+    if input.purpose.is_some() && s.services().is_none() {
+        return Err(DomainError::unauthorized("Sign in first.").into());
+    }
     let (pending, url) = Pending::start()?;
     let attempt = random_token(16);
     *s.login.lock().await = Login {
         pending: Some(pending),
+        purpose: input.purpose,
         attempt: attempt.clone(),
         ..Default::default()
     };
@@ -434,19 +472,35 @@ async fn connect(
         .identity
         .as_ref()
         .ok_or_else(|| DomainError::unauthorized("Sign in with Google first."))?;
-    match cloud::connect(s.config.clone(), who, input).await? {
-        None => Ok(Json(json!({"authorizeStorage":true})).into_response()),
-        Some(cloud::Connected {
+    match cloud::connect(s.config.clone(), who, input).await {
+        Err(DomainError::WorkspaceDeleted) => {
+            Ok(Json(json!({"cleanup":"deleted"})).into_response())
+        }
+        Err(DomainError::CleanupPending) => Ok(Json(json!({"cleanup":"pending"})).into_response()),
+        Err(error) => Err(error.into()),
+        Ok(None) => Ok(Json(json!({"authorizeStorage":true})).into_response()),
+        Ok(Some(cloud::Connected {
             app,
             token,
             remembered,
-        }) => {
+        })) => {
             *login = Login::default();
             s.activate(app, token, remembered)
         }
     }
 }
-async fn restore(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    id: Option<String>,
+    #[serde(default)]
+    choose: bool,
+}
+async fn restore(
+    State(s): State<Setup>,
+    h: HeaderMap,
+    Json(selection): Json<Selection>,
+) -> ApiResult<Response> {
     s.authorize(&h)?;
     let _guard = s.gate.lock().await;
     if s.services().is_some() {
@@ -458,12 +512,20 @@ async fn restore(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
         .as_ref()
         .filter(|who| who.valid())
         .ok_or_else(|| DomainError::unauthorized("Sign in with Google first."))?;
-    match cloud::restore(s.config.clone(), who).await {
+    let entries = cloud::saved_workspaces(who, selection.choose, selection.id.as_deref()).await?;
+    let connection = match entries {
+        cloud::Saved::Choices(list) => return Ok(Json(json!({"workspaces":list})).into_response()),
+        cloud::Saved::Single(connection) => connection,
+        cloud::Saved::Missing => return Ok(Json(json!({"manual":true})).into_response()),
+    };
+    match cloud::open_connection(s.config.clone(),who,*connection).await {
         Ok(Some((app, token))) => {
             *login = Login::default();
             s.activate(app, token, Some(true))
         }
         Ok(None) => Ok(Json(json!({"manual":true})).into_response()),
+        Err(DomainError::WorkspaceDeleted) => Ok(Json(json!({"cleanup":"deleted"})).into_response()),
+        Err(DomainError::CleanupPending) => Ok(Json(json!({"cleanup":"pending"})).into_response()),
         Err(_) => Err(DomainError::Unavailable(
             "Could not restore the saved connection. Retry Google sign-in or enter the connection details manually.".into()).into()),
     }
@@ -490,7 +552,9 @@ enum ProfileAction {
     Cancel {
         attempt: String,
     },
-    RemoveDuringSetup,
+    RemoveDuringSetup {
+        id: Option<String>,
+    },
 }
 
 async fn profile(
@@ -508,13 +572,19 @@ async fn profile(
         }
         return Ok(StatusCode::NO_CONTENT);
     }
-    if matches!(action, ProfileAction::RemoveDuringSetup) && s.services().is_none() {
+    if let ProfileAction::RemoveDuringSetup { ref id } = action
+        && s.services().is_none()
+    {
         let who = login
             .identity
             .as_ref()
             .filter(|who| who.valid())
             .ok_or_else(expired)?;
-        who.remove_profile().await?;
+        if let Some(id) = id {
+            cloud::forget(who, id).await?;
+        } else {
+            return Err(DomainError::validation("Select the saved connection to remove.").into());
+        }
         return Ok(StatusCode::NO_CONTENT);
     }
     let app = s.services().ok_or_else(expired)?;
@@ -539,11 +609,11 @@ async fn profile(
                 secret_key,
             },
         ),
-        ProfileAction::RemoveDuringSetup | ProfileAction::Cancel { .. } => {
+        ProfileAction::RemoveDuringSetup { .. } | ProfileAction::Cancel { .. } => {
             return Err(expired().into());
         }
     };
-    if attempt != login.attempt {
+    if !login.matches_attempt(&attempt, None) {
         return Err(expired().into());
     }
     let who = login
@@ -615,7 +685,7 @@ async fn transfer_action(
                 .try_lock_owned()
                 .map_err(|_| DomainError::validation("Another operation is running."))?;
             let mut login = s.login.lock().await;
-            if attempt.is_empty() || attempt != login.attempt {
+            if !login.matches_attempt(&attempt, None) {
                 return Err(expired().into());
             }
             let who = login
@@ -655,8 +725,128 @@ async fn transfer_action(
     Ok(Json(json!({"transfer":job.status()})))
 }
 
-async fn disconnect(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Response> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerCheck {
+    attempt: String,
+    action: cloud::Lifecycle,
+}
+
+async fn verify_owner(
+    State(s): State<Setup>,
+    h: HeaderMap,
+    Json(input): Json<OwnerCheck>,
+) -> ApiResult<Json<Value>> {
     s.authorize(&h)?;
+    let _guard = s.gate.lock().await;
+    let app = s
+        .services()
+        .ok_or_else(|| DomainError::unauthorized("Sign in first."))?;
+    let user = require_session(&app, &h).await?.principal.user_id;
+    let mut login = s.login.lock().await;
+    if !login.matches_attempt(&input.attempt, Some(input.action)) || login.failed {
+        return Ok(Json(json!({"failed":true})));
+    }
+    let Some(who) = login.identity.as_ref() else {
+        return Ok(Json(json!({"verified":false})));
+    };
+    if !who.valid() {
+        return Ok(Json(json!({"failed":true})));
+    }
+    if !cloud::is_workspace_owner(&app, &who.sub, &user).await? {
+        *login = Login::default();
+        return Ok(Json(json!({"ownerMismatch":true})));
+    }
+    Ok(Json(json!({"verified":who.valid()})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceAction {
+    attempt: String,
+    action: cloud::Lifecycle,
+    confirmation: String,
+}
+
+async fn workspace(
+    State(s): State<Setup>,
+    h: HeaderMap,
+    Json(input): Json<WorkspaceAction>,
+) -> ApiResult<Json<Value>> {
+    s.authorize(&h)?;
+    let _guard = s
+        .gate
+        .try_lock()
+        .map_err(|_| DomainError::validation("Another operation is running."))?;
+    let expired = || DomainError::unauthorized("Confirm the workspace owner again.");
+    let app = s.services().ok_or_else(expired)?;
+    require_session(&app, &h).await?;
+    let token =
+        zeroize::Zeroizing::new(crate::extractors::extract_session_cookie(&h).ok_or_else(expired)?);
+    let who = {
+        let mut login = s.login.lock().await;
+        if !login.matches_attempt(&input.attempt, Some(input.action)) {
+            return Err(expired().into());
+        }
+        std::mem::take(&mut *login)
+            .identity
+            .filter(|w| w.valid())
+            .ok_or_else(expired)?
+    };
+    let backup =
+        cloud::change_workspace(&app, &token, &who, input.action, &input.confirmation).await?;
+    // The desktop hides every window on sign-out. Carry only a success
+    // notice through restart. A missing notice cannot undo a committed change.
+    let notice = match input.action {
+        cloud::Lifecycle::Reset => "reset-complete",
+        cloud::Lifecycle::Delete => "delete-complete",
+    };
+    let _ = std::fs::File::create_new(s.config.data_dir.join(format!(".next-{notice}")));
+    s.active.write().expect("active session lock").take();
+    s.ended.send_replace(true);
+    Ok(Json(json!({"backup":backup})))
+}
+
+#[derive(Deserialize)]
+struct Navigation {
+    next: Option<String>,
+}
+fn take_hint(dir: &std::path::Path) -> Option<&'static str> {
+    for next in ["reset-complete", "delete-complete", "create", "choose"] {
+        let path = dir.join(format!(".next-{next}"));
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_file()
+            && std::fs::remove_file(path).is_ok()
+            && meta.modified().ok()?.elapsed().ok()?.as_secs() < 120
+        {
+            return Some(next);
+        }
+    }
+    None
+}
+
+async fn disconnect(
+    State(s): State<Setup>,
+    h: HeaderMap,
+    Query(nav): Query<Navigation>,
+) -> ApiResult<Response> {
+    s.authorize(&h)?;
+    if let Some(next @ ("create" | "choose")) = nav.next.as_deref() {
+        let app = s
+            .services()
+            .ok_or_else(|| DomainError::unauthorized("Sign in first."))?;
+        require_session(&app, &h).await?;
+        take_hint(&s.config.data_dir);
+        std::fs::File::create_new(s.config.data_dir.join(format!(".next-{next}"))).map_err(
+            |_| {
+                DomainError::validation(
+                    "Could not prepare the switch. Sign out and choose a workspace manually.",
+                )
+            },
+        )?;
+    }
     if let Some(job) = s.transfer.read().unwrap().as_ref() {
         let _ = job.control(&job.status().id, "cancel");
     }
@@ -700,8 +890,8 @@ async fn infrastructure(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Json<
         .and_then(|a| a.drive)
         .map(|(saved, checked)| json!({"saved":saved,"checked":checked}));
     let start = std::time::Instant::now();
-    let (version,bucket,db_bytes,files,pending,bytes):(String,String,i64,i64,i64,i64)=sqlx::query_as(
-        "SELECT current_setting('server_version'),bucket,pg_database_size(current_database()),files,pending,bytes
+    let (id,version,bucket,db_bytes,files,pending,bytes):(String,String,String,i64,i64,i64,i64)=sqlx::query_as(
+        "SELECT id,current_setting('server_version'),bucket,pg_database_size(current_database()),files,pending,bytes
            FROM installation CROSS JOIN (SELECT count(*) FILTER (WHERE state='ready') AS files,
            count(*) FILTER (WHERE state<>'ready') AS pending,
            coalesce(sum(size) FILTER (WHERE state='ready'),0)::bigint AS bytes FROM objects) usage WHERE ready",
@@ -710,13 +900,95 @@ async fn infrastructure(State(s): State<Setup>, h: HeaderMap) -> ApiResult<Json<
     .await
     .map_err(|_| DomainError::Unavailable("Database disconnected".into()))?;
     Ok(Json(
-        json!({"drive":drive,"version":version,"bucket":format!("s3://{bucket}"),"latency":start.elapsed().as_millis(),"bytes":bytes,"databaseBytes":db_bytes,"files":files,"pending":pending}),
+        json!({"installationId":id,"drive":drive,"version":version,"bucket":format!("s3://{bucket}"),"latency":start.elapsed().as_millis(),"bytes":bytes,"databaseBytes":db_bytes,"files":files,"pending":pending}),
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_confirmation_is_bound_to_one_action() {
+        use cloud::Lifecycle::{Delete, Reset};
+        assert!(!Login::default().matches_attempt("", None));
+        for purpose in [None, Some(Reset), Some(Delete)] {
+            let login = Login {
+                purpose,
+                attempt: "fresh".into(),
+                ..Default::default()
+            };
+            assert!(!login.matches_attempt("stale", purpose));
+            for requested in [None, Some(Reset), Some(Delete)] {
+                assert_eq!(
+                    login.matches_attempt("fresh", requested),
+                    purpose == requested
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn workspace_navigation_is_consumed_once() {
+        let dir = std::env::temp_dir().join(verk_domain::new_id());
+        std::fs::create_dir(&dir).unwrap();
+        for hint in ["reset-complete", "delete-complete", "create", "choose"] {
+            std::fs::File::create_new(dir.join(format!(".next-{hint}"))).unwrap();
+            assert_eq!(take_hint(&dir), Some(hint));
+            assert_eq!(take_hint(&dir), None);
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn workspace_changes_need_launch_ticket_and_active_session() {
+        let setup = Setup::new(AppConfig::from_env());
+        let mut headers = HeaderMap::new();
+        for expected in [StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED] {
+            for action in [cloud::Lifecycle::Reset, cloud::Lifecycle::Delete] {
+                assert_eq!(
+                    verify_owner(
+                        State(setup.clone()),
+                        headers.clone(),
+                        Json(OwnerCheck {
+                            attempt: "stale".into(),
+                            action
+                        })
+                    )
+                    .await
+                    .into_response()
+                    .status(),
+                    expected
+                );
+                let request = WorkspaceAction {
+                    attempt: "stale".into(),
+                    confirmation: "invalid".into(),
+                    action,
+                };
+                assert_eq!(
+                    workspace(State(setup.clone()), headers.clone(), Json(request))
+                        .await
+                        .into_response()
+                        .status(),
+                    expected
+                );
+                assert_eq!(
+                    start(
+                        State(setup.clone()),
+                        headers.clone(),
+                        Json(SignIn {
+                            purpose: Some(action)
+                        })
+                    )
+                    .await
+                    .into_response()
+                    .status(),
+                    expected
+                );
+            }
+            headers.insert("x-verk-setup", setup.ticket.parse().unwrap());
+        }
+    }
 
     #[test]
     fn temporary_sign_in_does_not_request_a_persistent_cookie() {
@@ -770,14 +1042,18 @@ mod tests {
         let mut headers = HeaderMap::new();
         for status in [StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED] {
             assert_eq!(
-                restore(State(setup.clone()), headers.clone())
-                    .await
-                    .into_response()
-                    .status(),
+                restore(
+                    State(setup.clone()),
+                    headers.clone(),
+                    Json(Selection::default())
+                )
+                .await
+                .into_response()
+                .status(),
                 status
             );
             for action in [
-                ProfileAction::RemoveDuringSetup,
+                ProfileAction::RemoveDuringSetup { id: None },
                 ProfileAction::Save {
                     attempt: "stale".into(),
                     database_url: None,

@@ -113,7 +113,11 @@ export function IssueHandoff({ team, issue, dirty, decisions }: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5 font-medium">
           <IconAgents size={14} />
-          <Button size="xs" variant="ghost" onClick={() => setMemory(true)}>Session &amp; decisions</Button>
+          <Button size="xs" variant="ghost" onClick={event => {
+            // WebKit can leave focus on the document when a button is clicked.
+            event.currentTarget.focus({ preventScroll: true });
+            setMemory(true);
+          }}>Session &amp; decisions</Button>
           {decisions > 0 && <Badge tone="accent">{decisions} pinned</Badge>}
         </div>
         <Button size="xs" disabled={loading} onClick={() => { setInclude(false); setChoice(null); setOpen(true); generate.mutate(budget); }}>

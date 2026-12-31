@@ -8178,7 +8178,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "verk-cli"
-version = "0.3.0"
+version = "0.3.0-beta.11"
 dependencies = [
  "anyhow",
  "clap",
@@ -8196,7 +8196,7 @@ dependencies = [
 
 [[package]]
 name = "verk-db"
-version = "0.3.0"
+version = "0.3.0-beta.11"
 dependencies = [
  "chrono",
  "serde",
@@ -8213,7 +8213,7 @@ dependencies = [
 
 [[package]]
 name = "verk-desktop"
-version = "0.3.0"
+version = "0.3.0-beta.11"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8243,7 +8243,7 @@ dependencies = [
 
 [[package]]
 name = "verk-domain"
-version = "0.3.0"
+version = "0.3.0-beta.11"
 dependencies = [
  "chrono",
  "hex",
@@ -8259,7 +8259,7 @@ dependencies = [
 
 [[package]]
 name = "verk-server"
-version = "0.3.0"
+version = "0.3.0-beta.11"
 dependencies = [
  "anyhow",
  "async-graphql",
@@ -8288,7 +8288,7 @@ dependencies = [
 
 [[package]]
 name = "verk-services"
-version = "0.3.0"
+version = "0.3.0-beta.11"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2 0.5.3",

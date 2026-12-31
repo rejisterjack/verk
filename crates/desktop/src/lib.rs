@@ -84,6 +84,7 @@ pub struct DesktopStatus {
     pub data_dir: String,
     pub run_in_background: bool,
     pub autostart_enabled: bool,
+    pub updater_configured: bool,
 }
 
 /// Returns platform bundle locations without assuming the process working directory.
@@ -568,27 +569,38 @@ fn build_application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     )
 }
 
-fn open_quick_capture_window(app: &AppHandle, server_url: &str) {
+fn capture_url(server_url: &str, team_id: Option<&str>) -> Result<tauri::Url, String> {
+    let mut url = tauri::Url::parse(&format!("{server_url}/quick-capture"))
+        .map_err(|_| "Invalid capture URL")?;
+    if let Some(id) = team_id {
+        url.query_pairs_mut().append_pair("teamId", id);
+    }
+    Ok(url)
+}
+
+fn open_quick_capture_window(
+    app: &AppHandle,
+    server_url: &str,
+    team_id: Option<&str>,
+) -> Result<(), String> {
     if app.state::<DesktopState>().setup.services().is_none() {
         focus_and_navigate(app, "/");
-        return;
+        return Ok(());
     }
-    if let Some(existing) = app.get_webview_window("quick-capture") {
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return;
-    }
-    let url = format!("{server_url}/quick-capture");
-    if let Ok(parsed) = url.parse() {
-        let _ = WebviewWindowBuilder::new(app, "quick-capture", WebviewUrl::External(parsed))
-            .incognito(true)
-            .title("Quick Capture — Verk")
-            .inner_size(560.0, 380.0)
-            .resizable(false)
-            .center()
-            .always_on_top(true)
-            .build();
-    }
+    // Isolate drafts. A reused window may already contain a draft for a
+    // different team, even when both launches originated on the same page.
+    let label = format!("window-capture-{}", verk_domain::new_id());
+    let url = capture_url(server_url, team_id)?;
+    WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
+        .incognito(true)
+        .title("Quick Capture — Verk")
+        .inner_size(560.0, 420.0)
+        .resizable(false)
+        .center()
+        .always_on_top(true)
+        .build()
+        .map_err(|_| "Could not open Quick Capture".to_owned())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -605,6 +617,23 @@ fn setup_code(
     Ok(state.setup.launch_code())
 }
 
+// Report the presence of a signed feed. The updater plugin remains
+// responsible for validating the key and verifying each download.
+fn updater_configured(config: &serde_json::Value) -> bool {
+    config["pubkey"]
+        .as_str()
+        .is_some_and(|key| !key.trim().is_empty())
+        && config["endpoints"].as_array().is_some_and(|urls| {
+            !urls.is_empty()
+                && urls.iter().all(|value| {
+                    value
+                        .as_str()
+                        .and_then(|url| tauri::Url::parse(url).ok())
+                        .is_some_and(|url| url.scheme() == "https" && url.host().is_some())
+                })
+        })
+}
+
 #[tauri::command]
 async fn get_desktop_status(
     app: AppHandle,
@@ -617,6 +646,12 @@ async fn get_desktop_status(
         data_dir: state.config.data_dir.display().to_string(),
         run_in_background: state.run_in_background.load(Ordering::Relaxed),
         autostart_enabled,
+        updater_configured: app
+            .config()
+            .plugins
+            .0
+            .get("updater")
+            .is_some_and(updater_configured),
     })
 }
 
@@ -710,9 +745,12 @@ async fn open_new_window(
 }
 
 #[tauri::command]
-async fn open_quick_capture(app: AppHandle, state: State<'_, DesktopState>) -> Result<(), String> {
-    open_quick_capture_window(&app, &state.server_url);
-    Ok(())
+async fn open_quick_capture(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    team_id: Option<String>,
+) -> Result<(), String> {
+    open_quick_capture_window(&app, &state.server_url, team_id.as_deref())
 }
 
 #[tauri::command]
@@ -1199,7 +1237,7 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
-                        open_quick_capture_window(app, &url_for_shortcut);
+                        let _ = open_quick_capture_window(app, &url_for_shortcut, None);
                     }
                 })
                 .build(),
@@ -1300,7 +1338,9 @@ pub fn run() {
                 .tooltip("Verk — Local-first Issue Tracker")
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "tray-show" => focus_and_navigate(app, "/"),
-                    "tray-quick" => open_quick_capture_window(app, &url_tray_click),
+                    "tray-quick" => {
+                        let _ = open_quick_capture_window(app, &url_tray_click, None);
+                    }
                     "tray-quit" => app.exit(0),
                     _ => {}
                 })
@@ -1328,7 +1368,9 @@ pub fn run() {
             let url_menu = url_for_tray.clone();
             app.on_menu_event(move |app, event| match event.id.as_ref() {
                 "menu-new-window" => open_main_window(app, &url_menu),
-                "menu-quick-capture" => open_quick_capture_window(app, &url_menu),
+                "menu-quick-capture" => {
+                    let _ = open_quick_capture_window(app, &url_menu, None);
+                }
                 "menu-backup" => {
                     if let Some(app) = app
                         .try_state::<DesktopState>()
@@ -1411,7 +1453,22 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{menu_section, route_from_deep_link};
+    #[test]
+    fn updater_needs_a_public_key_and_secure_feed() {
+        use serde_json::json;
+        let mut config = json!({"pubkey":"", "endpoints":[]});
+        assert!(!super::updater_configured(&config));
+        config["pubkey"] = json!("public-key");
+        assert!(!super::updater_configured(&config));
+        config["endpoints"] = json!(["http://example.org/latest.json"]);
+        assert!(!super::updater_configured(&config));
+        config["endpoints"] = json!(["https://example.org/latest.json"]);
+        assert!(super::updater_configured(&config));
+        config["pubkey"] = json!("  ");
+        assert!(!super::updater_configured(&config));
+    }
+
+    use super::{capture_url, menu_section, route_from_deep_link};
 
     #[test]
     fn only_local_oauth_listeners_receive_desktop_callbacks() {
@@ -1428,6 +1485,16 @@ mod tests {
             route_from_deep_link("verk://oauth/authorize?client_id=editor&state=abc"),
             "/oauth/authorize?client_id=editor&state=abc"
         );
+    }
+
+    #[test]
+    fn capture_preserves_the_requested_team_as_a_single_parameter() {
+        let base = "http://127.0.0.1:23817";
+        assert!(capture_url(base, None).unwrap().query().is_none());
+        let url = capture_url(base, Some("alpha&teamId=beta")).unwrap();
+        assert_eq!(url.path(), "/quick-capture");
+        assert_eq!(url.query_pairs().count(), 1);
+        assert_eq!(url.query_pairs().next().unwrap().1, "alpha&teamId=beta");
     }
 
     #[test]

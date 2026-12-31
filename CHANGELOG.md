@@ -5,7 +5,12 @@ All notable changes to Verk are documented here. The format follows
 to follow [Semantic Versioning](https://semver.org/). Until the first tagged
 release, versions are anchored to `package.json`.
 
-## [0.3.0] — Workspace migration and recovery
+## [0.3.0-beta.11] — Workspace migration and recovery
+
+- Switch between saved workspaces or start fresh. Reset and deletion require a fresh owner check and an exact confirmation. Interrupted cleanup now explains how to reconnect.
+- Keep drafts open while a workspace reconnects after sleep. Quick Capture keeps the selected team and asks before moving a draft.
+- Keep keyboard focus inside the task plan after approval. Update checks now explain unavailable feeds, connectivity problems and verification failures.
+- Install this public beta manually. macOS and Windows may warn or block installation because it lacks Developer ID signing, Apple notarization and Windows Authenticode signing. Stable automatic updates remain unchanged.
 
 - Move PostgreSQL, private S3 storage, or both from **Account → Infrastructure**. Verk creates an encrypted backup, checks the destination and shows a review before you switch.
 - Restore a native backup into fresh PostgreSQL and S3 storage. The picker lists new backups first, refreshes after creation and clears the selection if a backup disappears.

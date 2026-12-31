@@ -1,7 +1,9 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { launchCapture } from "../lib/quickCapture";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { invokeTauri } from "../lib/api";
+import { invokeTauri, type Team } from "../lib/api";
 import { useAppUpdater } from "./AppUpdater";
 import { useToast } from "./Toast";
 
@@ -113,9 +115,12 @@ export function DesktopTitlebar() {
     }).catch(() => {});
   }, [base]);
 
+  const queries = useQueryClient();
   const openQuickCapture = useCallback(() => {
-    void invokeTauri("open_quick_capture").catch(() => navigate("/quick-capture"));
-  }, [navigate]);
+    const teams = queries.getQueryData<{teams: Team[]}>(["me"])?.teams;
+    const current = teams?.find(t => base === "/t/" + t.slug || base === "/t/" + t.id);
+    launchCapture(navigate, current?.id);
+  }, [base, navigate, queries]);
 
   const runBackup = useCallback(() => {
     void invokeTauri<{ path: string }>("trigger_local_backup", { preUpgrade: false })
@@ -417,13 +422,7 @@ export function DesktopTitlebar() {
             } else if (updater.status === "available") {
               void updater.downloadUpdate();
             } else {
-              void updater.checkForUpdates({ silent: false }).then((result) => {
-                if (result === "up-to-date") {
-                  toast({ title: "Verk is up to date", tone: "success" });
-                } else if (result === "error") {
-                  toast({ title: "Could not check for updates", tone: "warning" });
-                }
-              });
+              void updater.checkForUpdates({ silent: false });
             }
           },
         },

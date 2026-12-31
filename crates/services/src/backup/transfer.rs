@@ -214,7 +214,7 @@ impl Transfer {
                 .map_err(bad)?;
         if !same {
             return Err(invalid(
-                "Storage settings changed. Restart Verk before moving.",
+                "Storage settings changed. Restart Verk before continuing.",
             ));
         }
         let name = format!("verk-transfer-{}-{}.verkbackup", now_ms(), new_id());
@@ -301,13 +301,13 @@ impl Transfer {
     }
 }
 
-pub(super) async fn freeze(
+pub(crate) async fn freeze(
     db: &Database,
 ) -> DomainResult<sqlx::pool::PoolConnection<sqlx::Postgres>> {
     let mut guard = db.reader().acquire().await.map_err(bad)?;
     guard.close_on_drop();
     let acquired: bool = sqlx::query_scalar(
-        "SELECT pg_try_advisory_lock(2381701) AND pg_try_advisory_lock_shared(2381702)
+        "SELECT pg_try_advisory_lock(CASE WHEN current_schema()='verk' THEN 2381701 ELSE hashtextextended(current_schema(),2381701) END) AND pg_try_advisory_lock_shared(2381702)
         AND pg_try_advisory_lock(hashtextextended(current_schema(),2381703))",
     )
     .fetch_one(&mut *guard)
@@ -329,7 +329,7 @@ pub(super) async fn freeze(
         .bind(now_ms()).fetch_one(&mut *guard).await.map_err(bad)?;
     if busy {
         return Err(invalid(
-            "Finish active agent tasks, uploads, file cleanup and background jobs before moving.",
+            "Finish active agent tasks, uploads, file cleanup and background jobs before continuing.",
         ));
     }
     Ok(guard)
