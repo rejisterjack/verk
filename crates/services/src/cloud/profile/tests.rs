@@ -508,8 +508,27 @@ async fn reset_and_delete_require_the_owner_backup_and_exact_target() {
                 "DELETE"
             }
         );
+        let user = crate::auth::authenticate_session(&app.db, token)
+            .await
+            .unwrap()
+            .user_id;
+        assert!(
+            crate::cloud::is_workspace_owner(app, &owner.sub, &user)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !crate::cloud::is_workspace_owner(app, &owner.sub, "other-session")
+                .await
+                .unwrap()
+        );
         let mut other = Identity::fixture_at(origin);
         other.sub = "another".into();
+        assert!(
+            !crate::cloud::is_workspace_owner(app, &other.sub, &user)
+                .await
+                .unwrap()
+        );
         app.storage
             .put("teams/test/file.bin", b"original")
             .await
@@ -611,13 +630,23 @@ async fn interrupted_deletion_is_fenced_and_retried_with_the_original_key() {
     );
     assert_eq!(choices(&owner).await.unwrap().len(), 1);
     assert_eq!(state.lock().unwrap().object, b"pending");
-    state.lock().unwrap().block_delete = false;
-    let (req, _, _) = lookup(&owner).await.unwrap().unwrap();
-    assert!(
-        connect_db(AppConfig::from_env(), &owner, req, app.db.clone(), None)
-            .await
-            .is_err()
-    );
+    for blocked in [true, false] {
+        state.lock().unwrap().block_delete = blocked;
+        let (req, _, _) = lookup(&owner).await.unwrap().unwrap();
+        let result = connect_db(AppConfig::from_env(), &owner, req, app.db.clone(), None).await;
+        if blocked {
+            assert!(matches!(
+                result,
+                Err(verk_domain::DomainError::CleanupPending)
+            ));
+            assert_eq!(choices(&owner).await.unwrap().len(), 1);
+        } else {
+            assert!(matches!(
+                result,
+                Err(verk_domain::DomainError::WorkspaceDeleted)
+            ));
+        }
+    }
     assert!(state.lock().unwrap().object.is_empty());
     assert!(choices(&owner).await.unwrap().is_empty());
     assert_eq!(

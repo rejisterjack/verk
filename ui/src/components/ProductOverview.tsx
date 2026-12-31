@@ -142,7 +142,7 @@ export function ProductLinks({ team }: { team: Team }) {
       <span className="font-mono text-[12px] text-muted">{team.key}</span>
       {[
         ["issues", "Issues"],
-        ["docs", "Architecture"],
+        ["docs", "Documents"],
         ["docs?memory=1", "Memory"],
         ["releases", "Releases"],
         ["mcp", "Repository & MCP"],

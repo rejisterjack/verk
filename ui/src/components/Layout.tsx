@@ -1,3 +1,4 @@
+import { launchCapture } from "../lib/quickCapture";
 import {
   useKeyMap,
   keyLabel,
@@ -16,7 +17,7 @@ import { ConnectionBanner, WorkspaceUnavailable } from "./WorkspaceConnection";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { apiFetch, invokeTauri } from "../lib/api";
+import { apiFetch } from "../lib/api";
 import { useAppearance } from "../lib/appearance";
 import { useAppUpdater } from "./AppUpdater";
 import { CommandPalette } from "./CommandPalette";
@@ -316,11 +317,7 @@ export function Layout() {
       items: groupItems(name),
     }));
 
-  const openQuickCapture = () => {
-    if ("__TAURI_INTERNALS__" in window) {
-      void invokeTauri("open_quick_capture").catch(() => navigate("/quick-capture"));
-    } else navigate("/quick-capture");
-  };
+  const openQuickCapture = () => launchCapture(navigate, activeTeam.id);
 
   const sidebarContent = (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-surface select-none">

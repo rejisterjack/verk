@@ -104,3 +104,10 @@ test("promotion requires a separate qualification run and Ed25519 verification k
   expect(run({ EVIDENCE_KEY: "" }).exitCode).not.toBe(0);
   expect(run({}).exitCode).toBe(0);
 });
+
+test("installer builds take optional GitHub registration from public variables", () => {
+  const step = build.steps.find(step => step.name === "Build Tauri 2 installers");
+  for (const key of ["VERK_GITHUB_APP_CLIENT_ID", "VERK_GITHUB_APP_SLUG", "VERK_GITHUB_APP_ID"]) {
+    expect(step?.env?.[key]).toBe("${{ vars." + key + " }}");
+  }
+});

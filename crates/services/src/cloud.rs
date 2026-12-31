@@ -7,7 +7,7 @@ use verk_domain::{DomainError, DomainResult, new_id, now_ms};
 
 mod lifecycle;
 mod profile;
-pub use lifecycle::{Lifecycle, change_workspace};
+pub use lifecycle::{Lifecycle, change_workspace, is_workspace_owner};
 pub use profile::{
     ProfileChange, Saved, forget, manage_profile, open_connection, remember, restore,
     saved_workspaces,

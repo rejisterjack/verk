@@ -253,6 +253,7 @@ impl Setup {
             .route("/api/setup/connect", post(connect))
             .route("/api/setup/restore", post(restore))
             .route("/api/setup/profile", post(profile))
+            .route("/api/setup/verify-owner", post(verify_owner))
             .route("/api/setup/workspace", post(workspace))
             .route(
                 "/api/setup/transfer",
@@ -365,7 +366,10 @@ async fn status(State(s): State<Setup>, h: HeaderMap) -> Json<Value> {
         return Json(json!({"needsDesktop":true}));
     }
     let login = s.login.lock().await;
-    let identity = login.identity.as_ref().filter(|i| i.valid());
+    let identity = login
+        .identity
+        .as_ref()
+        .filter(|i| login.purpose.is_none() && i.valid());
     Json(json!({
         "ready":ready,
         "next":s.next,
@@ -468,13 +472,18 @@ async fn connect(
         .identity
         .as_ref()
         .ok_or_else(|| DomainError::unauthorized("Sign in with Google first."))?;
-    match cloud::connect(s.config.clone(), who, input).await? {
-        None => Ok(Json(json!({"authorizeStorage":true})).into_response()),
-        Some(cloud::Connected {
+    match cloud::connect(s.config.clone(), who, input).await {
+        Err(DomainError::WorkspaceDeleted) => {
+            Ok(Json(json!({"cleanup":"deleted"})).into_response())
+        }
+        Err(DomainError::CleanupPending) => Ok(Json(json!({"cleanup":"pending"})).into_response()),
+        Err(error) => Err(error.into()),
+        Ok(None) => Ok(Json(json!({"authorizeStorage":true})).into_response()),
+        Ok(Some(cloud::Connected {
             app,
             token,
             remembered,
-        }) => {
+        })) => {
             *login = Login::default();
             s.activate(app, token, remembered)
         }
@@ -515,6 +524,8 @@ async fn restore(
             s.activate(app, token, Some(true))
         }
         Ok(None) => Ok(Json(json!({"manual":true})).into_response()),
+        Err(DomainError::WorkspaceDeleted) => Ok(Json(json!({"cleanup":"deleted"})).into_response()),
+        Err(DomainError::CleanupPending) => Ok(Json(json!({"cleanup":"pending"})).into_response()),
         Err(_) => Err(DomainError::Unavailable(
             "Could not restore the saved connection. Retry Google sign-in or enter the connection details manually.".into()).into()),
     }
@@ -716,6 +727,41 @@ async fn transfer_action(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct OwnerCheck {
+    attempt: String,
+    action: cloud::Lifecycle,
+}
+
+async fn verify_owner(
+    State(s): State<Setup>,
+    h: HeaderMap,
+    Json(input): Json<OwnerCheck>,
+) -> ApiResult<Json<Value>> {
+    s.authorize(&h)?;
+    let _guard = s.gate.lock().await;
+    let app = s
+        .services()
+        .ok_or_else(|| DomainError::unauthorized("Sign in first."))?;
+    let user = require_session(&app, &h).await?.principal.user_id;
+    let mut login = s.login.lock().await;
+    if !login.matches_attempt(&input.attempt, Some(input.action)) || login.failed {
+        return Ok(Json(json!({"failed":true})));
+    }
+    let Some(who) = login.identity.as_ref() else {
+        return Ok(Json(json!({"verified":false})));
+    };
+    if !who.valid() {
+        return Ok(Json(json!({"failed":true})));
+    }
+    if !cloud::is_workspace_owner(&app, &who.sub, &user).await? {
+        *login = Login::default();
+        return Ok(Json(json!({"ownerMismatch":true})));
+    }
+    Ok(Json(json!({"verified":who.valid()})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WorkspaceAction {
     attempt: String,
     action: cloud::Lifecycle,
@@ -900,6 +946,20 @@ mod tests {
         let mut headers = HeaderMap::new();
         for expected in [StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED] {
             for action in [cloud::Lifecycle::Reset, cloud::Lifecycle::Delete] {
+                assert_eq!(
+                    verify_owner(
+                        State(setup.clone()),
+                        headers.clone(),
+                        Json(OwnerCheck {
+                            attempt: "stale".into(),
+                            action
+                        })
+                    )
+                    .await
+                    .into_response()
+                    .status(),
+                    expected
+                );
                 let request = WorkspaceAction {
                     attempt: "stale".into(),
                     confirmation: "invalid".into(),

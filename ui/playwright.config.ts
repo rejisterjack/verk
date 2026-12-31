@@ -24,12 +24,12 @@ export default defineConfig({
     trace: "retain-on-failure",
     video: "off",
   },
-  projects: [
-    {
-      name: "chromium",
-      use: { ...devices["Desktop Chrome"], channel: process.env.VERK_E2E_BROWSER_CHANNEL },
-    },
-  ],
+  projects: process.env.VERK_E2E_WEBKIT === "1"
+    ? [{ name: "webkit", use: { ...devices["Desktop Safari"] } }]
+    : [{
+        name: "chromium",
+        use: { ...devices["Desktop Chrome"], channel: process.env.VERK_E2E_BROWSER_CHANNEL },
+      }],
   webServer: {
     command: process.env.VERK_E2E_USE_BUILT_CLI === "1"
       ? `"${join(repositoryRoot, "target", "debug", "verk")}" serve --port 23819`

@@ -33,6 +33,8 @@ type Mode = "auto" | "create" | "existing";
 type Saved = { id: string; label: string; available: boolean };
 type Result = {
   workspaces?: Saved[];
+  ownerMismatch?: boolean;
+  cleanup?: "deleted" | "pending";
   next?: "choose" | "create" | "reset-complete" | "delete-complete";
   ready?: boolean;
   verified?: boolean;
@@ -45,10 +47,11 @@ type Result = {
   needsDesktop?: boolean;
   error?: string;
 };
-export async function setup<T = Result>(path: string, data?: unknown): Promise<T> {
+export async function setup<T = Result>(path: string, data?: unknown, signal?: AbortSignal): Promise<T> {
   capability ??= bootstrap().catch((error) => { capability = undefined; throw error; });
   const ticket = await capability;
   const response = await fetch("/api/setup/" + path, {
+    signal,
     method: data === undefined ? "GET" : "POST",
     cache: "no-store",
     headers: { "X-Verk-Setup": ticket, "Content-Type": "application/json" },
@@ -131,6 +134,25 @@ export function CloudGate({ children }: { children: ReactNode }) {
   const [restoring, setRestoring] = useState(false);
   const { toast } = useToast();
   const attempt = useRef<string | undefined>(undefined);
+  const handleCleanup = useCallback((result: Result) => {
+    if (!result.cleanup) return false;
+    if (recoveryInput.current) recoveryInput.current.value = "";
+    setSaved([]);
+    setDb("");
+    setStorageUrl("");
+    setRemember(false);
+    setHasRecovery(false);
+    setLabel("");
+    setRestoreFailed(false);
+    setRestoring(false);
+    setError("");
+    setMode(result.cleanup === "deleted" ? "create" : "existing");
+    setNotice(result.cleanup === "deleted"
+      ? "Workspace deletion completed."
+      : "Workspace cleanup is pending. Reconnect to the original workspace to retry.");
+    setStep("urls");
+    return true;
+  }, []);
   const open = useCallback((result: Result) => {
     if (result.remembered === false) toast({
       title: "Workspace opened, but Verk couldn’t confirm it was saved for other devices.",
@@ -159,6 +181,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
           try {
             const profile = await setup("restore", intent === "choose" ? {choose:true} : {});
             if (cancelled) return;
+            if (handleCleanup(profile)) return;
             if (profile.ready) return open(profile);
             if (profile.workspaces) {
               setSaved(profile.workspaces);
@@ -193,7 +216,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
     };
     void poll();
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [step, open, mode, intent]);
+  }, [step, open, mode, intent, handleCleanup]);
 
   async function signIn(next: Mode = "auto") {
     setError(""); setBusy(true); setRestoring(false); setDb(""); setStorageUrl(""); setNotice("");
@@ -207,6 +230,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
   }
 
   function enter(next: Mode) {
+    setNotice("");
     if (recoveryInput.current) recoveryInput.current.value = "";
     setMode(next); setStep("urls"); setDb(""); setStorageUrl(""); setRemember(false);
     setLabel(""); setError(""); setRestoreFailed(false); setHasRecovery(false);
@@ -216,8 +240,10 @@ export function CloudGate({ children }: { children: ReactNode }) {
     setError(""); setBusy(true);
     try {
       const result = await setup("restore", id ? {id} : {choose:true});
+      if (handleCleanup(result)) return;
       if (result.ready) return open(result);
       if (!result.workspaces) throw new Error();
+      setNotice("");
       setSaved(result.workspaces); setDb(""); setStorageUrl(""); setStep("choose");
     } catch {
       setError("Could not open this workspace. Check your connection or sign in again.");
@@ -283,6 +309,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
           pathStyle: form.has("pathStyle"),
         } : undefined,
       });
+      if (handleCleanup(result)) return;
       if (result.authorizeStorage) setStep("storage");
       else if (result.ready) open(result);
     } catch (e) { setDb(""); setStep("urls"); setError(e instanceof Error ? e.message : "Could not connect."); }
@@ -317,10 +344,10 @@ export function CloudGate({ children }: { children: ReactNode }) {
     <main className="grid flex-1 place-items-center overflow-auto p-6">
       <section className="w-full min-w-0 max-w-md rounded-xl border border-separator bg-surface p-5 shadow-sm sm:p-8">
         <div className="mb-6 flex items-center gap-2 text-[16px] font-semibold"><img src="/icon.svg" alt="" width="28" height="28" /> Verk</div>
+        {notice && <p role="status" className="mb-4 rounded-lg border border-separator bg-background p-3 text-[13px]">
+          <strong>{notice}</strong> Find your verified backup in the backups folder in Verk’s data directory on the computer where you started this operation.
+        </p>}
         {(step === "google" || step === "waiting" || step === "resume") && <>
-          {notice && <p role="status" className="mb-4 rounded-lg border border-separator bg-background p-3 text-[13px]">
-            <strong>{notice}</strong> Your verified backup is in the backups folder in Verk’s data directory on this computer.
-          </p>}
           <h1 className="text-xl font-semibold">{step === "resume" ? "Reconnect your workspace" : intent === "create" ? "Start fresh" : intent === "choose" ? "Switch workspace" : "Welcome to Verk"}</h1>
           <p className="mb-4 mt-2 text-[14px] leading-relaxed text-muted">{intent === "create" ? "Sign in with Google to set up an empty workspace. Your other workspaces stay intact." : intent === "choose" ? "Sign in with Google to choose a saved workspace." : "Continue with Google to open a saved workspace. When you fully quit Verk, you’ll need to sign in again."}</p>
           {step !== "waiting" && <div className="mb-5 grid gap-2">

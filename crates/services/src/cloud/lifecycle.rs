@@ -38,6 +38,25 @@ fn proof(op: &str, id: &str, generation: i64, files: &[(String, String)]) -> Dom
     ))
 }
 
+/// Preview the owner check before presenting a destructive confirmation.
+/// The actual change independently checks the identity, session and key under lock.
+pub async fn is_workspace_owner(
+    app: &AppServices,
+    subject: &str,
+    user: &str,
+) -> DomainResult<bool> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (SELECT 1 FROM installation i
+        JOIN "Account" a ON a."providerAccountId"=i.owner_sub AND a.provider='google'
+        WHERE i.ready AND i.owner_sub=$1 AND a."userId"=$2)"#,
+    )
+    .bind(subject)
+    .bind(user)
+    .fetch_one(app.db.reader())
+    .await
+    .map_err(|_| DomainError::Unavailable("Could not verify the workspace owner.".into()))
+}
+
 /// The UI gets only the backup filename. The operation targets the entire
 /// installation, even when opened from a particular team.
 pub async fn change_workspace(
@@ -128,9 +147,7 @@ pub(super) async fn resume(
     bucket: &str,
 ) -> DomainResult<()> {
     if finish(conn, who, id, key, bucket).await? == Some(Lifecycle::Delete) {
-        return Err(DomainError::validation(
-            "Workspace deletion completed. Create a new workspace to continue.",
-        ));
+        return Err(DomainError::WorkspaceDeleted);
     }
     Ok(())
 }
@@ -146,6 +163,28 @@ async fn finish(
         "SELECT operation,destination,generation,storage FROM transfer_guard CROSS JOIN installation
          WHERE state='pending' AND operation IN ('RESET','DELETE') AND id=$1 AND owner_sub=$2 AND ready")
         .bind(id).bind(&who.sub).fetch_optional(&mut *conn).await.map_err(failed)? else {return Ok(None)};
+    // Only signal pending cleanup after observing a committed operation.
+    finish_pending(
+        conn,
+        who,
+        id,
+        key,
+        bucket,
+        (&op, &marker, generation, &encrypted),
+    )
+    .await
+    .map(Some)
+    .map_err(|_| DomainError::CleanupPending)
+}
+
+async fn finish_pending(
+    conn: &mut PgConnection,
+    who: &Identity,
+    id: &str,
+    key: &str,
+    bucket: &str,
+    (op, marker, generation, encrypted): (&str, &str, i64, &str),
+) -> DomainResult<Lifecycle> {
     let action = if op == "RESET" {
         Lifecycle::Reset
     } else {
@@ -153,11 +192,11 @@ async fn finish(
     };
     let store = SecretStore::from_secret(key.to_owned());
     let files = manifest(conn).await?;
-    if store.decrypt(&marker).map_err(failed)? != proof(&op, id, generation, &files)? {
+    if store.decrypt(marker).map_err(failed)? != proof(op, id, generation, &files)? {
         return Err(failed(()));
     }
     let settings: Bucket = serde_json::from_str(&zeroize::Zeroizing::new(
-        store.decrypt(&encrypted).map_err(failed)?,
+        store.decrypt(encrypted).map_err(failed)?,
     ))
     .map_err(failed)?;
     settings.matches_url(&format!("s3://{bucket}"))?;
@@ -194,5 +233,5 @@ async fn finish(
             .map_err(failed)?;
     }
     tx.commit().await.map_err(failed)?;
-    Ok(Some(action))
+    Ok(action)
 }

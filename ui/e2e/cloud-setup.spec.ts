@@ -727,12 +727,16 @@ for (const action of ["reset", "delete"] as const) {
         verifying = true;
         return route.fulfill({json:{url:"https://accounts.google.com/",attempt:"verify-me"}});
       }
+      if (req.url().endsWith("/verify-owner")) {
+        expect(req.postDataJSON()).toEqual({attempt:"verify-me", action});
+        return route.fulfill({json:{verified:verifying}});
+      }
       if (req.url().endsWith("/workspace")) {
         requests++;
         expect(req.postDataJSON()).toEqual({action,attempt:"verify-me",confirmation:phrase});
         return route.fulfill({json:{backup:"safe.verkbackup"}});
       }
-      return route.fulfill({json:{ready:true,verified:verifying}});
+      return route.fulfill({json:{ready:true}});
     });
     await launch(page, "/t/demo/account#verk-setup=" + "a".repeat(64));
     await page.getByText("Reset or delete this workspace").click();
@@ -800,5 +804,53 @@ for (const next of ["choose", "create"] as const) {
     expect(verified).toBe(false);
     await page.getByRole("button",{name:"Continue with Google"}).click();
     await expect(page.getByRole("heading",{name:next === "choose" ? "Choose a workspace" : "Create a new workspace"})).toBeVisible();
+  });
+}
+
+for (const cleanup of ["pending", "deleted"] as const) {
+  test("restoring a workspace reports " + cleanup + " cleanup and the safe next step", async ({page}) => {
+    await page.route("**/api/setup/**", route => {
+      if (route.request().url().endsWith("/restore")) return route.fulfill({json:{cleanup}});
+      return route.fulfill({json:{email:"owner@example.test"}});
+    });
+    await launch(page, "/#verk-setup=" + "a".repeat(64));
+    const notice = page.getByRole("status").filter({hasText:"verified backup"});
+    await expect(notice).toContainText(cleanup === "deleted" ? "deletion completed" : "Reconnect to the original workspace");
+    await expect(page.getByRole("heading", {name: cleanup === "deleted" ? "Create a new workspace" : "Connect an existing workspace"})).toBeVisible();
+    await expect(page.getByText(/Could not restore/)).toHaveCount(0);
+    await checkSetup(page);
+  });
+}
+
+for (const outcome of ["wrong account", "expired", "replaced"] as const) {
+  test("delete blocks " + outcome + " owner verification despite a general sign-in", async ({page}) => {
+    await page.addInitScript(() => { window.open = () => null; });
+    let checked = 0;
+    let submitted = false;
+    await page.route("**/api/auth/me", route => route.fulfill({json:owner}));
+    await page.route("**/api/setup/**", route => {
+      const req = route.request();
+      if (req.url().endsWith("/infrastructure")) return route.fulfill({json:{installationId:"installation1",bytes:0}});
+      if (req.url().endsWith("/google")) return route.fulfill({json:{url:"https://accounts.google.com/",attempt:"active"}});
+      if (req.url().endsWith("/verify-owner")) {
+        expect(req.postDataJSON()).toEqual({attempt:"active", action:"delete"});
+        if (outcome === "replaced" && ++checked === 1) return route.fulfill({json:{verified:true}});
+        return route.fulfill({json:outcome === "wrong account" ? {ownerMismatch:true} : {failed:true}});
+      }
+      if (req.url().endsWith("/workspace")) submitted = true;
+      return route.fulfill({json:{ready:true,verified:true}});
+    });
+    await launch(page, "/t/demo/account#verk-setup=" + "a".repeat(64));
+    await page.getByText("Reset or delete this workspace").click();
+    await page.getByRole("button",{name:"Delete workspace",exact:true}).click();
+    await page.getByRole("button",{name:"Verify owner with Google"}).click();
+    const input = page.getByLabel(/Type .* to confirm/);
+    if (outcome === "replaced") {
+      await input.fill("DELETE installation1");
+      await page.getByRole("button",{name:/^Back up and/}).click();
+    }
+    await expect(page.getByText(outcome === "wrong account" ? /doesn’t own this workspace/ : /Verification failed or expired/)).toBeVisible();
+    await expect(input).toHaveCount(0);
+    expect(submitted).toBe(false);
   });
 }

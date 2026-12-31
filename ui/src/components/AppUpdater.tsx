@@ -9,7 +9,8 @@ import {
   useState,
 } from "react";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
-import { invokeTauri, userMessage } from "../lib/api";
+import { useToast } from "./Toast";
+import { invokeTauri } from "../lib/api";
 import { IconCheck, IconDownload, IconX } from "./Icons";
 import { Button } from "./UI";
 
@@ -28,6 +29,7 @@ export interface GitHubUpdateInfo {
 
 export type UpdateStatus =
   | "idle"
+  | "unconfigured"
   | "checking"
   | "up-to-date"
   | "available"
@@ -76,8 +78,30 @@ export function useAppUpdater(): AppUpdaterContextValue {
   return useContext(AppUpdaterContext);
 }
 
+const releases = "https://github.com/rejisterjack/verk/releases";
+export function viewReleases() {
+  return invokeTauri("open_external_link", { url: releases });
+}
+
+// Native errors may contain URLs, paths or response bodies. Only display
+// fixed messages, even for plugin versions with unfamiliar error formats.
+function updateFailure(error: unknown) {
+  const reason = error instanceof Error ? error.message : String(error);
+  if (/signature|minisign|public key/i.test(reason)) {
+    return "Verk couldn’t verify the update signature. Installation was blocked. Try again later.";
+  }
+  if (/timeout|timed out|network|offline|dns|connect|error sending request/i.test(reason)) {
+    return "Couldn’t reach the update service. Check your internet connection and try again.";
+  }
+  if (/404|release json|platform|manifest|endpoints/i.test(reason)) {
+    return "The update feed is unavailable for this system. Check releases or try again later.";
+  }
+  return "Verk couldn’t confirm a safe update. Try again later.";
+}
+
 export function AppUpdaterProvider({ children }: { children: ReactNode }) {
   const isDesktop = isTauriDesktop();
+  const { toast } = useToast();
   const [status, setStatus] = useState<UpdateStatus>("idle");
   const [info, setInfo] = useState<GitHubUpdateInfo | null>(null);
   const [progress, setProgress] = useState<UpdateProgress>({
@@ -108,11 +132,22 @@ export function AppUpdaterProvider({ children }: { children: ReactNode }) {
         const previous = signedUpdateRef.current;
         signedUpdateRef.current = null;
         await previous?.close();
+        const desktop = await invokeTauri<{ updaterConfigured: boolean }>("get_desktop_status");
+        if (!desktop?.updaterConfigured) {
+          setInfo(null);
+          setStatus("unconfigured");
+          if (!silent) toast({
+            title: "In-app updates are unavailable in this build.",
+            action: { label: "View releases", onClick: () => void viewReleases() },
+          });
+          return "unconfigured";
+        }
         const candidate = await check({ timeout: 12_000 });
         signedUpdateRef.current = candidate;
         if (!candidate) {
           setInfo(null);
           setStatus("up-to-date");
+          if (!silent) toast({ title: "Verk is up to date", tone: "success" });
           return "up-to-date";
         }
         setInfo({
@@ -134,7 +169,9 @@ export function AppUpdaterProvider({ children }: { children: ReactNode }) {
         setInfo(null);
         if (silent) setStatus("idle");
         if (!silent) {
-          setError(userMessage(err, "Could not verify the signed update."));
+          const message = updateFailure(err);
+          setError(message);
+          toast({ title: message, tone: "warning", durationMs: 8000 });
           setStatus("error");
         }
         return "error";
@@ -142,7 +179,7 @@ export function AppUpdaterProvider({ children }: { children: ReactNode }) {
         busy.current = false;
       }
     },
-    [isDesktop],
+    [isDesktop, toast],
   );
 
   const downloadUpdate = useCallback(async () => {
@@ -153,9 +190,11 @@ export function AppUpdaterProvider({ children }: { children: ReactNode }) {
     setProgress({ downloaded: 0, total: info.assetSize, percent: 0 });
     setStatus("downloading");
 
+    let backedUp = false;
     try {
       const backup = await invokeTauri("trigger_local_backup", { preUpgrade: true });
       if (!backup) throw new Error("Pre-update backup unavailable.");
+      backedUp = true;
       let downloaded = 0;
       let total: number | null = null;
       await update.download((ev: DownloadEvent) => {
@@ -175,12 +214,15 @@ export function AppUpdaterProvider({ children }: { children: ReactNode }) {
       setStatus("ready");
       setDismissed(false);
     } catch (err) {
-      setError(userMessage(err, "Could not download or verify the update"));
+      const message = backedUp ? updateFailure(err)
+        : "Verk couldn’t create a backup. Check your storage and connection before updating.";
+      toast({ title: message, tone: "warning", durationMs: 8000 });
+      setError(message);
       setStatus("error");
     } finally {
       busy.current = false;
     }
-  }, [info, isDesktop]);
+  }, [info, isDesktop, toast]);
 
   const restartToUpdate = useCallback(async () => {
     const update = signedUpdateRef.current;
@@ -190,14 +232,16 @@ export function AppUpdaterProvider({ children }: { children: ReactNode }) {
     setStatus("installing");
     try {
       await update.install();
-    } catch (err) {
+    } catch {
       ready.current = false;
-      setError(userMessage(err, "Could not launch the update installer"));
+      const message = "The installer couldn’t finish. Keep your backup and check for updates again.";
+      toast({ title: message, tone: "warning", durationMs: 8000 });
+      setError(message);
       setStatus("error");
     } finally {
       busy.current = false;
     }
-  }, [isDesktop]);
+  }, [isDesktop, toast]);
 
   // Automatic VS Code-style background check: once shortly after launch, then every 4 hours.
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { disconnect, openGoogle, setup, WorkspaceOperation } from "./CloudGate";
 import { Button } from "./UI";
 
@@ -11,6 +11,8 @@ export function WorkspaceManagement({ id }: { id?: string }) {
   const [text, setText] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const pendingSubmission = useRef<AbortController | null>(null);
+  useEffect(() => () => pendingSubmission.current?.abort(), [id]);
   const changeWorkspace = useContext(WorkspaceOperation);
   const phrase = action && id ? action.toUpperCase() + " " + id : "";
   const verified = owner?.verified && owner.id === id && owner.action === action;
@@ -30,7 +32,7 @@ export function WorkspaceManagement({ id }: { id?: string }) {
 
   async function verify() {
     if (!action || !id) return;
-    setBusy(true); setMessage("");
+    setBusy(true); setMessage(""); setText("");
     try {
       const attempt = await openGoogle(action);
       if (!attempt) throw new Error();
@@ -40,17 +42,23 @@ export function WorkspaceManagement({ id }: { id?: string }) {
   }
 
   useEffect(() => {
-    if (!owner || owner.verified) return;
+    if (!owner || busy) return;
     let stopped = false;
     let timer: number;
     const expires = Date.now() + 600_000;
     const poll = async () => {
       try {
-        const result = await setup("status");
+        const result = await setup("verify-owner", { attempt: owner.attempt, action: owner.action });
         if (stopped) return;
+        if (result.ownerMismatch) {
+          setMessage("That account doesn’t own this workspace. Try again with the owner’s Google account.");
+          setOwner(undefined);
+          return;
+        }
         if (result.failed || Date.now() >= expires) throw new Error();
-        if (result.verified) setOwner({...owner, verified:true});
-        else timer = window.setTimeout(poll, 1200);
+        if (owner.verified && !result.verified) throw new Error();
+        if (result.verified && !owner.verified) setOwner({...owner, verified:true});
+        else timer = window.setTimeout(poll, owner.verified ? 15000 : 1200);
       } catch {
         if (!stopped) {
           setMessage("Verification failed or expired. Try again.");
@@ -58,13 +66,35 @@ export function WorkspaceManagement({ id }: { id?: string }) {
         }
       }
     };
-    void poll();
+    if (owner.verified) timer = window.setTimeout(poll, 15000);
+    else void poll();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [owner]);
+  }, [owner, busy]);
 
-  function submit() {
+  // A later sign-in can replace this attempt in another window. Never
+  // authorize from a cached result, even while the confirmation is visible.
+  async function submit() {
     if (!verified || !owner || !phrase || text !== phrase) return;
-    changeWorkspace({action:owner.action, attempt:owner.attempt, confirmation:text});
+    if (busy || pendingSubmission.current) return;
+    const submission = new AbortController();
+    pendingSubmission.current = submission;
+    setBusy(true);
+    try {
+      const result = await setup("verify-owner", {
+        attempt: owner.attempt, action: owner.action,
+      }, submission.signal);
+      if (submission.signal.aborted) return;
+      if (!result.verified) throw new Error();
+      changeWorkspace({action:owner.action, attempt:owner.attempt, confirmation:text});
+    } catch {
+      if (submission.signal.aborted) return;
+      setOwner(undefined);
+      setText("");
+      setMessage("Verification failed or expired. Try again.");
+    } finally {
+      pendingSubmission.current = null;
+      setBusy(false);
+    }
   }
 
   return <section className="space-y-3 rounded-lg border border-separator bg-background p-5 text-[13px]" id="workspaces">
@@ -92,11 +122,11 @@ export function WorkspaceManagement({ id }: { id?: string }) {
       {owner && !verified && <p role="status">Confirm the owner account in your browser.</p>}
       {verified && <label className="block">Type <strong className="break-all font-mono select-all">{phrase}</strong> to confirm
         <input className="mt-1 block w-full rounded-md border border-separator bg-field-background px-3 py-2 font-mono"
-          autoComplete="off" spellCheck={false} value={text} onChange={e => setText(e.target.value)} />
+          disabled={busy} autoComplete="off" spellCheck={false} value={text} onChange={e => setText(e.target.value)} />
       </label>}
         <div className="flex flex-wrap gap-2">
           <Button disabled={busy} onClick={cancel}>Cancel</Button>
-          {verified && <Button variant="danger" disabled={text !== phrase} onClick={submit}>
+          {verified && <Button variant="danger" disabled={busy || text !== phrase} onClick={() => void submit()}>
             {action === "reset" ? "Back up and reset" : "Back up and permanently delete"}
           </Button>}
         </div>

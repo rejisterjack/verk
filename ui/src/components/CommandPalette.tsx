@@ -1,3 +1,4 @@
+import { launchCapture } from "../lib/quickCapture";
 import { useKeyMap, changeLayout, navShortcut, editing } from "../lib/shortcuts";
 import { destinations, resultPath } from "./navigation";
 import { useModalFocus } from "./useModalFocus";
@@ -118,7 +119,7 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
         group: "Actions",
         label: "Open Quick Capture",
         icon: <IconPlus size={14} />,
-        action: () => navigate("/quick-capture"),
+        action: () => launchCapture(navigate, team.id),
       },
       {
         id: "act-theme",
@@ -141,7 +142,7 @@ export function CommandPalette({ team, onToggleTheme }: { team: Team; onToggleTh
       .filter((c) => (term ? c.label.toLowerCase().includes(term) : true));
 
     return [...hits, ...filtered];
-  }, [navigate, onToggleTheme, q, searchQuery.data?.results, team.slug, team.role, keys, name]);
+  }, [navigate, onToggleTheme, q, searchQuery.data?.results, team.slug, team.id, team.role, keys, name]);
 
   useEffect(() => {
     setActiveIndex(0);

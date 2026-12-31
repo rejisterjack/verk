@@ -763,8 +763,8 @@ export function GitHubIntegrationPanel({
       {/* Unconfigured registration notice (never blocks Verk setup or normal work) */}
       {!data.configured && (
         <div className="rounded-lg border border-separator bg-surface p-3 text-[12px] text-muted">
-          No GitHub App client ID is configured for this build (<code>VERK_GITHUB_APP_CLIENT_ID</code>).
-          All existing Verk features remain fully usable without GitHub.
+          Use a GitHub-enabled build to connect repositories and sync pull requests and checks.
+          You can still connect coding agents in MCP Hub without GitHub.
         </div>
       )}
 
